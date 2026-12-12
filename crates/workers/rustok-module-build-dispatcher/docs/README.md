@@ -51,3 +51,10 @@ stops, and any redelivery must recover the exact terminal owner result. The disp
 consumer group before closing the broker transport on a controlled exit,
 including an exit after a delivery failure. Its deployment supervisor must
 restart it with bounded backoff so the replacement can receive that exact offset.
+
+The server's ignored `module_build_owner_rebind_preserves_terminal_results`
+scenario composes this crate through its public delivery source, consumer and
+cursor shutdown API with the actual Module Build owner and global settlement
+adapter. It uses a deterministic terminal-result worker port rather than a
+remote build process. See the [event transport operator guide](../../../../apps/server/docs/event-transport.md)
+for fixture setup and the scoped command. Compilation and execution pending.

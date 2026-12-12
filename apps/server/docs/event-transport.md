@@ -959,3 +959,29 @@ ModuleBuildQueued envelope and retained legacy publication hash. It checks
 both lock directions and retirement refusal. The fence does not span remote
 worker execution. Full live Module Build owner handover and the three-owner
 composition remain unverified.
+
+### Module Build owner handover evidence
+
+The ignored host test `module_build_owner_rebind_preserves_terminal_results`
+uses the real server settlement adapter, the two production queue migrations,
+the database-selected Events publisher, the production independent Iggy
+dispatcher and real PostgreSQL WAL. Only the remote build worker is replaced
+with a deterministic cancelled-result port; it checks that a live claim
+still blocks owner settlement before returning. The test uses distinct
+tenants and broker streams, verifies the queued/live/terminal owner
+lifecycle, idempotent submission and terminal redelivery, closed successor
+and wrong-observation refusal, exact host completions for queue and result
+events and global settlement. A deliberately undersized owner inventory
+must fail. It does not execute Cargo, test the remote mTLS worker, or retire
+the successor.
+
+Use a fresh disposable database named `journal_build_owner` and the
+existing journal fixture environment variables. The dispatcher is a
+server dev-dependency only; no production dependency is added.
+
+```sh
+cargo test --locked -p rustok-server --no-default-features --features mod-forum,mod-social_graph --lib module_build_owner_rebind_preserves_terminal_results -- --ignored --nocapture --test-threads=1
+```
+
+The source scenario has not yet been compiled or executed. It is not
+production cutover evidence or proof of the three-owner composition.

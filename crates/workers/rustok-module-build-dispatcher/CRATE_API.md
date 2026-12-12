@@ -22,7 +22,7 @@ The dispatcher process operates under strict isolation boundaries:
 - `MODULE_BUILD_CONSUMER_GROUP`: Constant identifying the dedicated external consumer group (`"rustok-module-build-dispatcher"`).
 - `ModuleBuildDelivery`: Normalized delivery message containing `delivery_id`, `request_id`, and `tenant_id`.
 - `ModuleBuildDeliverySource`: Asynchronous trait for delivery acknowledgement (`acknowledge(&self, delivery_id: Uuid)`).
-- `IggyModuleBuildDeliverySource`: Production broker delivery source backed by a persistent Iggy consumer group on the `module-build` topic.
+- `IggyModuleBuildDeliverySource`: Production broker delivery source backed by a persistent Iggy consumer group on the `module-build` topic. The public `shutdown()` releases the cursor without acknowledging outstanding work; callers must stop receiving and processing before shutdown.
 - `ModuleBuildDeliveryResult`: Result enum for delivery execution attempts (`Persisted(ModuleBuildResultRecord)`, `AlreadySettled`).
 - `ModuleBuildDeliveryConsumer`: Coordinator executing owner-validated remote build dispatches against `SeaOrmModuleBuildService` and remote `ModuleBuildWorker`.
 - `ModuleBuildDispatcherConfig`: Deployment-owned configuration parsing database URL, worker endpoint, Iggy configuration, and idle polling duration from environment variables.
@@ -67,5 +67,6 @@ Verified via:
 - Contract assertions covering `CRATE_API.md` required sections, debug implementations, and constant identifiers.
 - Envelope validation and idempotent error mapping unit tests in `src/lib.rs`.
 - Scoped verification: `cargo test -p rustok-module-build-dispatcher`.
+- The server's ignored `module_build_owner_rebind_preserves_terminal_results` scenario exercises the actual dispatcher against PostgreSQL WAL and Iggy across two generations using a deterministic terminal-result worker port (authored, not yet executed).
 - Scoped linter: `cargo clippy -p rustok-module-build-dispatcher --all-targets`.
 - Gatekeeper verification: `python scripts/verify/verify-remediation-gate.py`.

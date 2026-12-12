@@ -333,6 +333,7 @@ rustok-ai-product-connector = { workspace = true, optional = true }
 rustok-ai-blog-connector = { workspace = true, optional = true }
 
 [dev-dependencies]
+rustok-module-build-dispatcher = { path = "../../crates/workers/rustok-module-build-dispatcher" }
 hyper = { workspace = true, features = ["client"] }
 # Raw owner-store fixture methods are available only to tests.
 rustok-modules = { workspace = true, features = ["test-support"] }

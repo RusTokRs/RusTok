@@ -155,7 +155,7 @@ impl IggyModuleBuildDeliverySource {
     }
 
     /// Releases the broker group without acknowledging an outstanding build.
-    pub(crate) async fn shutdown(&self) -> Result<(), String> {
+    pub async fn shutdown(&self) -> Result<(), String> {
         self.consumer
             .shutdown()
             .await

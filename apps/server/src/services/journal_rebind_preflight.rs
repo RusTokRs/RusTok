@@ -538,3 +538,7 @@ mod tests {
         assert!(require_manifest_inventory(&inventory, &owners, false).is_err());
     }
 }
+
+#[cfg(test)]
+#[path = "journal_rebind_preflight/module_build_tests.rs"]
+mod module_build_tests;
