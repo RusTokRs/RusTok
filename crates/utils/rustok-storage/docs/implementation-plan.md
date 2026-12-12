@@ -164,3 +164,10 @@ commits an immutable platform-wide cutover and checks it before new version
 dispatch or S3 finalization. Import never establishes terminal evidence.
 Production completeness attestation, IAM isolation (including old binaries),
 process containment and verification remain mandatory before broker activation.
+
+The generation STS and exact-version restore CLI paths now share a Linux
+process-group transport with bounded I/O, cancellation/timeout group SIGKILL,
+leader PID retention until group signaling and explicit normal/error reaping.
+Other platforms fail closed. This is local cooperative containment, not a
+cgroup/service boundary or proof of provider quiescence; independent host
+containment and IAM/provider exclusion remain production obligations.

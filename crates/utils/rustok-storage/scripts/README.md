@@ -418,8 +418,16 @@ role ARN and immutable IDs, single-issuer trust readback before/after issuance,
 denies other actions, resources, versions and resource accounts; reads are
 bucket-wide metadata only. IAM session-policy size is bounded to 2048 bytes;
 unrepresentable versions fail closed, not broadened. Host authorization is
-default-deny. Actual IAM provisioning, administrator exclusion, complete
+default-deny. Actual IAM provisioning, administrator exclusion, deployment-level
 process containment and independent verification remain production gates. Old deployed binaries and external AWS
 clients must be stripped of cleanup authority; removing a CLI command is not
 provider-side isolation. A timeout does not prove descendants or provider
 effects stopped.
+
+The owner subprocess transport requires Linux. Each AWS/Python invocation
+has an isolated process group, bounded output and group termination on
+timeout, cancellation, I/O failure and normal completion. The group leader
+is retained until the group is signaled, avoiding a signal to a recycled PID.
+Do not infer provider quiescence, session revocation or containment of a
+process that escapes the group. Host supervisors/cgroups and independent
+provider reconciliation remain necessary before production activation.

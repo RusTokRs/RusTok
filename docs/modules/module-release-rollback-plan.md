@@ -2782,3 +2782,10 @@ inventory atomically, stores every consumed filename hash (even partial
 or receipt-only), and denies new version dispatch or S3 finalization before
 cutover. The host completeness verifier, production issuer, process containment
 and actual IAM/provider exclusion remain uncomposed.
+
+The owner AWS CLI adapters share Linux process-group supervision with
+bounded output and cancellation/error/timeout termination before leader
+reaping. Successful completion also terminates residual group members.
+This does not establish remote terminal effects, escaped-process containment
+or abrupt host failure recovery; external supervision and IAM exclusion
+remain required.

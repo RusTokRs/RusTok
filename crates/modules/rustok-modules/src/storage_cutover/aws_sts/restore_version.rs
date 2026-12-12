@@ -11,7 +11,6 @@ const READ_ACTIONS: &[&str] = &[
 ];
 const DELETE: &str = "s3:DeleteObjectVersion";
 const MAX_POLICY: usize = 2048;
-const CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(90);
 
 fn denied() -> ArtifactDataError { ArtifactDataError::RestorePrecondition }
 fn uncertain() -> ArtifactDataError {
@@ -113,8 +112,7 @@ impl AwsStsRestoreVersionIssuer {
     async fn call(&self, region: &str, endpoint: &str, args: &[&str])
         -> Result<Vec<u8>, ArtifactDataError>
     {
-        tokio::time::timeout(CALL_TIMEOUT, self.cli.call(&self.bootstrap, region, endpoint, args))
-            .await.map_err(|_| uncertain())?.map_err(|_| uncertain())
+        self.cli.call(&self.bootstrap, region, endpoint, args).await.map_err(|_| uncertain())
     }
 
     async fn verify_role(&self) -> Result<(), ArtifactDataError> {

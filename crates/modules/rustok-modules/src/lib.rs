@@ -141,6 +141,7 @@ mod static_settings_reader;
 mod static_settings_source_locale;
 pub mod static_settings_translation_read;
 mod storage_cutover;
+mod storage_process;
 pub mod translation;
 pub use static_settings_reader::{DatabaseStaticModuleSettingsReader, postgres_discovery_tenants};
 mod transition_coordinator;

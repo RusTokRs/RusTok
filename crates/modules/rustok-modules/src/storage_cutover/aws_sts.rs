@@ -11,14 +11,15 @@ use rustok_secrets::{ExposeSecret, SecretString};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{path::PathBuf, process::Stdio};
+use std::{path::PathBuf, time::Duration};
 use tokio::{io::AsyncReadExt, process::Command};
 
 mod restore_version;
 pub use restore_version::AwsStsRestoreVersionIssuer;
 
 const SESSION_SECONDS: i64 = 900;
-const MAX_RESPONSE: u64 = 256 * 1024;
+const MAX_RESPONSE: usize = 256 * 1024;
+const CALL_TIMEOUT: Duration = Duration::from_secs(90);
 const IAM_ENDPOINT: &str = "https://iam.amazonaws.com";
 const GENERATION_PREFIX: &str = "module-artifact/objects/platform/generations/";
 const OBJECT_ACTIONS: &[&str] = &["s3:GetObject", "s3:PutObject", "s3:DeleteObject"];
@@ -279,7 +280,8 @@ impl AwsStsCli {
         executable: PathBuf,
         executable_digest: String,
     ) -> Result<Self, StorageCredentialProviderError> {
-        if !executable.is_absolute() || !crate::installation::valid_digest(&executable_digest) {
+        if !cfg!(target_os = "linux") || !executable.is_absolute()
+            || !crate::installation::valid_digest(&executable_digest) {
             return Err(StorageCredentialProviderError);
         }
         Ok(Self {
@@ -326,11 +328,10 @@ impl AwsStsCli {
         self.verify_executable().await?;
         // Explicit short-lived bootstrap session only: no ambient profiles,
         // credential_process, chained role resolution or IMDS fallback.
-        let empty_config = if cfg!(windows) { "NUL" } else { "/dev/null" };
-        let mut child = Command::new(&self.executable)
-            .env_clear()
-            .env("AWS_CONFIG_FILE", empty_config)
-            .env("AWS_SHARED_CREDENTIALS_FILE", empty_config)
+        let mut command = Command::new(&self.executable);
+        command.env_clear()
+            .env("AWS_CONFIG_FILE", "/dev/null")
+            .env("AWS_SHARED_CREDENTIALS_FILE", "/dev/null")
             .env("AWS_ACCESS_KEY_ID", bootstrap.access_key_id.expose_secret())
             .env(
                 "AWS_SECRET_ACCESS_KEY",
@@ -352,30 +353,13 @@ impl AwsStsCli {
                 "--endpoint-url",
                 endpoint,
             ])
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|_| StorageCredentialProviderError)?;
-        let stdout = child.stdout.take().ok_or(StorageCredentialProviderError)?;
-        let mut output = Vec::new();
-        stdout
-            .take(MAX_RESPONSE + 1)
-            .read_to_end(&mut output)
-            .await
-            .map_err(|_| StorageCredentialProviderError)?;
-        if output.len() as u64 > MAX_RESPONSE
-            || !child
-                .wait()
-                .await
-                .map_err(|_| StorageCredentialProviderError)?
-                .success()
-        {
-            return Err(StorageCredentialProviderError);
-        }
-        Ok(output)
+            .args(args);
+        // Every IAM/STS operation (including generation credentials) gets
+        // the same bounded process-group transport. Timeout drops its guard.
+        tokio::time::timeout(CALL_TIMEOUT,
+            crate::storage_process::run(command, None, MAX_RESPONSE, 0))
+            .await.map_err(|_| StorageCredentialProviderError)?
+            .map_err(|_| StorageCredentialProviderError)
     }
 }
 

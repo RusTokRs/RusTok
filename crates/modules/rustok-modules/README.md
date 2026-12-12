@@ -553,3 +553,12 @@ dispatch and S3 finalization fail closed before import. Import never settles
 old effects or grants credentials. Production completeness attestation,
 owner-only database/credential isolation and provider verification remain
 open. Direct CLI apply is removed; old binaries still require IAM exclusion.
+
+The AWS generation and restore maintenance adapters share a Linux-only
+bounded subprocess transport. Each invocation owns a new process group;
+error, cancellation and timeout signal the group before the leader can be
+reaped, and successful calls also kill residual group members. Direct child
+reaping is explicit on normal/error paths, best effort on dropped futures.
+This does not contain processes that escape the group, prove remote requests
+stopped or survive abrupt host/process death. Independent deployment process
+containment, credential revocation and provider evidence remain required.

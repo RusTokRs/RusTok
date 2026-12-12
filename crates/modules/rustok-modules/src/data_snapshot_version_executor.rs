@@ -10,8 +10,8 @@ use rustok_secrets::{ExposeSecret, SecretString};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{path::{Path, PathBuf}, process::Stdio, time::Duration};
-use tokio::{io::{AsyncReadExt, AsyncWriteExt}, process::Command};
+use std::{path::{Path, PathBuf}, time::Duration};
+use tokio::{io::AsyncReadExt, process::Command};
 use uuid::Uuid;
 
 const MAX_PLAN: usize = 4 * 1024 * 1024;
@@ -115,7 +115,7 @@ impl AwsRestoreVersionExecutor {
         executor_id: Uuid,
         plan: Vec<u8>,
     ) -> Result<Self, ArtifactDataError> {
-        if !cfg!(unix) || executor_id.is_nil() || plan.is_empty() || plan.len() > MAX_PLAN
+        if !cfg!(target_os = "linux") || executor_id.is_nil() || plan.is_empty() || plan.len() > MAX_PLAN
             || ![&installation.python, &installation.aws, &installation.scripts_dir]
                 .iter().all(|path| path.is_absolute())
             || ![&installation.python_digest, &installation.aws_digest].into_iter()
@@ -221,31 +221,11 @@ impl AwsRestoreVersionExecutor {
     }
 }
 
-async fn run_command(mut command: Command, plan: Option<&[u8]>, exit_code: i32)
+async fn run_command(command: Command, plan: Option<&[u8]>, exit_code: i32)
     -> Result<Vec<u8>, ArtifactDataError>
 {
-    let mut child = command
-        .stdin(if plan.is_some() { Stdio::piped() } else { Stdio::null() })
-        .stdout(Stdio::piped()).stderr(Stdio::null())
-        .kill_on_drop(true).spawn().map_err(|_| uncertain())?;
-    let stdout = child.stdout.take().ok_or_else(uncertain)?;
-    let mut output = Vec::new();
-    let input = child.stdin.take();
-    tokio::try_join!(
-        async {
-            if let Some(plan) = plan {
-                let mut input = input.ok_or_else(|| std::io::Error::other("missing plan pipe"))?;
-                input.write_all(plan).await?;
-                input.shutdown().await?;
-            }
-            Ok::<(), std::io::Error>(())
-        },
-        async { stdout.take((MAX_OBSERVATION + 1) as u64).read_to_end(&mut output).await.map(|_| ()) },
-    ).map_err(|_| uncertain())?;
-    if output.len() > MAX_OBSERVATION || child.wait().await.map_err(|_| uncertain())?.code() != Some(exit_code) {
-        return Err(uncertain());
-    }
-    Ok(output)
+    crate::storage_process::run(command, plan, MAX_OBSERVATION, exit_code)
+        .await.map_err(|_| uncertain())
 }
 
 fn verify_delete_acknowledgement(attempt: &ArtifactDataRestoreVersionAttempt, raw: &[u8])
