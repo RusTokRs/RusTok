@@ -145,8 +145,13 @@ durable binding of route, generation, topic, logical group and observed
 physical group/partition identity before an admitted cursor can resume
 delivery after a restart. This target contract is implemented for explicitly
 enrolled pristine journals and for controlled historical adoption in the
-supported owner composition. It is not yet mandatory for unregistered
-deployments until installer and startup enforcement are integrated.
+supported owner composition. Initial preparation of an unbound checkpoint
+is now mandatory before the first publisher binds its route. It must not
+join groups, advance offsets or admit publication. The first binding retains
+the real replication-slot ownership check and exact initial WAL floor.
+The shared typed installer still needs to orchestrate broker provisioning
+and this preparation, and already bound unregistered deployments still
+need mandatory startup enforcement after controlled adoption.
 Historical adoption must settle the existing route and persist the
 observed acknowledged tails as recovery floors, not infer an unrecorded
 original physical identity or establish a successor.
