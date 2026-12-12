@@ -32,7 +32,7 @@ impl SeoModule {
 #[async_trait]
 impl RusToKModule for SeoModule {
     fn slug(&self) -> &'static str {
-        "seo"
+        migrations::MODULE_SLUG
     }
 
     fn name(&self) -> &'static str {
@@ -98,7 +98,7 @@ impl RusToKModule for SeoModule {
 
 impl MigrationSource for SeoModule {
     fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
-        migrations::migrations()
+        migrations::SeoMigrationSource.migrations()
     }
 }
 

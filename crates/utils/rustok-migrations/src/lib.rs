@@ -588,7 +588,10 @@ mod composition {
                 rustok_marketplace_payout::migrations::MODULE_SLUG,
                 &rustok_marketplace_payout::migrations::MarketplacePayoutMigrationSource,
             ),
-            super::ModuleMigrationSource::new(&rustok_moderation::ModerationModule),
+            super::ModuleMigrationSource::from_source(
+                rustok_moderation::migrations::MODULE_SLUG,
+                &rustok_moderation::migrations::ModerationMigrationSource,
+            ),
             super::ModuleMigrationSource::new(&rustok_content::ContentModule),
             super::ModuleMigrationSource::from_source(
                 rustok_blog::migrations::MODULE_SLUG,
@@ -598,9 +601,18 @@ mod composition {
                 "digital_key",
                 &rustok_digital_key::migrations::DigitalKeyMigrationSource,
             ),
-            super::ModuleMigrationSource::new(&rustok_comments::CommentsModule),
-            super::ModuleMigrationSource::new(&rustok_pages::PagesModule),
-            super::ModuleMigrationSource::new(&rustok_seo::SeoModule),
+            super::ModuleMigrationSource::from_source(
+                rustok_comments::migrations::MODULE_SLUG,
+                &rustok_comments::migrations::CommentsMigrationSource,
+            ),
+            super::ModuleMigrationSource::from_source(
+                rustok_pages::migrations::MODULE_SLUG,
+                &rustok_pages::migrations::PagesMigrationSource,
+            ),
+            super::ModuleMigrationSource::from_source(
+                rustok_seo::migrations::MODULE_SLUG,
+                &rustok_seo::migrations::SeoMigrationSource,
+            ),
             super::ModuleMigrationSource::from_source(rustok_forum::migrations::MODULE_SLUG, forum),
             super::ModuleMigrationSource::new(&rustok_index::IndexModule),
             super::ModuleMigrationSource::new(&rustok_search::SearchModule),

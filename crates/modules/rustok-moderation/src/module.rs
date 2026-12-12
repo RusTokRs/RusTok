@@ -23,7 +23,7 @@ impl ModerationModule {
 #[async_trait]
 impl RusToKModule for ModerationModule {
     fn slug(&self) -> &'static str {
-        "moderation"
+        migrations::MODULE_SLUG
     }
 
     fn name(&self) -> &'static str {
@@ -70,11 +70,11 @@ impl RusToKModule for ModerationModule {
 
 impl MigrationSource for ModerationModule {
     fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
-        migrations::migrations()
+        migrations::ModerationMigrationSource.migrations()
     }
 
     fn migration_dependencies(&self) -> Vec<MigrationDependencyDescriptor> {
-        migrations::migration_dependencies()
+        migrations::ModerationMigrationSource.migration_dependencies()
     }
 }
 

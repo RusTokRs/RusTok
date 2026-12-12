@@ -224,7 +224,7 @@ rustok-build = { workspace = true, optional = true }
 rustok-comments = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
 rustok-modules = { workspace = true, optional = true }
-rustok-seo = { workspace = true, optional = true }
+rustok-seo = { workspace = true, optional = true, features = ["server"] }
 rustok-rbac = { workspace = true, optional = true }
 rustok-search = { workspace = true, optional = true }
 rustok-storage = { workspace = true, optional = true }

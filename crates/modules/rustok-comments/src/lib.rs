@@ -23,7 +23,7 @@ pub mod dto;
 pub mod entities;
 #[cfg(feature = "server")]
 pub mod error;
-#[cfg(feature = "server")]
+#[cfg(feature = "migrations")]
 pub mod migrations;
 #[cfg(feature = "server")]
 pub mod module;

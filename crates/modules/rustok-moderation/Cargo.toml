@@ -15,11 +15,12 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = ["server"]
+migrations = ["dep:sea-orm-migration"]
 server = [
+  "migrations",
   "dep:hex",
   "dep:rustok-runtime",
   "dep:sea-orm",
-  "dep:sea-orm-migration",
   "dep:sha2",
 ]
 

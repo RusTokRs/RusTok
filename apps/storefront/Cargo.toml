@@ -142,7 +142,7 @@ rustok-core = { workspace = true, optional = true }
 rustok-api.workspace = true
 tracing = { workspace = true, optional = true }
 rustok-content = { workspace = true, optional = true }
-rustok-seo = { workspace = true, optional = true }
+rustok-seo = { workspace = true, optional = true, features = ["server"] }
 rustok-seo-storefront = { path = "../../crates/modules/rustok-seo/storefront", default-features = false, optional = true }
 rustok-calendar-storefront = { path = "../../crates/modules/rustok-calendar/storefront", default-features = false, optional = true }
 rustok-calls-storefront = { path = "../../crates/modules/rustok-calls/storefront", default-features = false, optional = true }

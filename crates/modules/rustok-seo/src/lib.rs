@@ -29,7 +29,7 @@ pub mod entities;
 pub mod error;
 #[cfg(feature = "server")]
 pub mod graphql;
-#[cfg(feature = "server")]
+#[cfg(feature = "migrations")]
 pub mod migrations;
 #[cfg(feature = "server")]
 pub mod services;

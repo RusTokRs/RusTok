@@ -84,6 +84,23 @@ lock contains none of them. Use `python3 scripts/verify/test-standalone-build-is
 to exercise the negative fixtures. No platform deployment or SurrealDB
 runtime was exercised in this check.
 
+### Dependency isolation before the consolidated run
+
+Manifest membership is not evidence of compile-time isolation. The historical
+migration inventory now selects schema-only features for Comments,
+Moderation, SEO and Pages. The owner slug, migration identifiers, SQL, order and
+dependency descriptors are preserved. Activated builds still select the
+server feature for these owners. The three pilot profiles resolve only
+their migration features, not their server features.
+
+Do not resume the consolidated PostgreSQL run as evidence of isolation while
+other unselected runtimes remain in the dependency graph. Iggy still enters
+through unconditional host transport wiring, including Events profile control,
+Outbox and the journal crates; it is not just historical schema. Several older
+owners still expose their migration history only through their runtime package
+(e.g. Product, Pricing and Content). Keep upgrade history available when
+splitting those boundaries; do not remove migrations to trim a build.
+
 ## 1. Accepted product rules
 
 There are exactly two module kinds: Core (system) and Optional. A preset is a selection aid, not a third kind, a module, an installation edition, a dependency owner or a lifecycle entity.

@@ -6,6 +6,22 @@ mod m20260807_000004_create_moderation_application_operations;
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::MigrationTrait;
 
+/// Stable owner slug shared by the native registry and migration inventory.
+pub const MODULE_SLUG: &str = "moderation";
+
+/// Historical schema contribution without loading the server feature.
+pub struct ModerationMigrationSource;
+
+impl rustok_core::MigrationSource for ModerationMigrationSource {
+    fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
+        migrations()
+    }
+
+    fn migration_dependencies(&self) -> Vec<MigrationDependencyDescriptor> {
+        migration_dependencies()
+    }
+}
+
 pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
     vec![
         Box::new(m20260720_000001_create_moderation_core::Migration),

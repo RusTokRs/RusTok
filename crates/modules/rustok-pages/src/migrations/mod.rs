@@ -36,6 +36,35 @@ mod m20261208_000239_order_pages_translation_changes;
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::MigrationTrait;
 
+/// Stable Pages owner slug in the history inventory.
+pub const MODULE_SLUG: &str = "pages";
+
+/// Pages schema and release-safety metadata without the application runtime.
+pub struct PagesMigrationSource;
+
+impl rustok_core::MigrationSource for PagesMigrationSource {
+    fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
+        migrations()
+    }
+
+    fn migration_dependencies(&self) -> Vec<MigrationDependencyDescriptor> {
+        migration_dependencies()
+    }
+
+    fn migration_safety_metadata(&self) -> Vec<rustok_core::migrations::MigrationSafetyMetadata> {
+        use rustok_core::migrations::{
+            MigrationPhaseConstraint, MigrationSafetyClass, MigrationSafetyMetadata,
+        };
+        let mut layout_revision = MigrationSafetyMetadata::new(
+            "m20261208_000238_replace_page_template_revision",
+            MigrationSafetyClass::MaintenanceOnly,
+            MigrationPhaseConstraint::MaintenanceWindow,
+        );
+        layout_revision.backfill_required = true;
+        vec![layout_revision]
+    }
+}
+
 pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
     vec![
         Box::new(m20260328_000001_create_pages_tables::Migration),

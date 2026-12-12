@@ -29,7 +29,7 @@ impl PagesModule {
 #[async_trait]
 impl RusToKModule for PagesModule {
     fn slug(&self) -> &'static str {
-        "pages"
+        migrations::MODULE_SLUG
     }
 
     fn name(&self) -> &'static str {
@@ -160,24 +160,15 @@ impl RusToKModule for PagesModule {
 
 impl MigrationSource for PagesModule {
     fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
-        migrations::migrations()
+        migrations::PagesMigrationSource.migrations()
     }
 
     fn migration_dependencies(&self) -> Vec<MigrationDependencyDescriptor> {
-        migrations::migration_dependencies()
+        migrations::PagesMigrationSource.migration_dependencies()
     }
 
     fn migration_safety_metadata(&self) -> Vec<rustok_core::migrations::MigrationSafetyMetadata> {
-        use rustok_core::migrations::{
-            MigrationPhaseConstraint, MigrationSafetyClass, MigrationSafetyMetadata,
-        };
-        let mut layout_revision = MigrationSafetyMetadata::new(
-            "m20261208_000238_replace_page_template_revision",
-            MigrationSafetyClass::MaintenanceOnly,
-            MigrationPhaseConstraint::MaintenanceWindow,
-        );
-        layout_revision.backfill_required = true;
-        vec![layout_revision]
+        migrations::PagesMigrationSource.migration_safety_metadata()
     }
 }
 

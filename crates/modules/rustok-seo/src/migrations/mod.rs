@@ -15,6 +15,18 @@ mod m20261209_000015_order_seo_translation_change_commits;
 
 use sea_orm_migration::prelude::*;
 
+/// Stable owner slug shared by the native registry and migration inventory.
+pub const MODULE_SLUG: &str = "seo";
+
+/// Historical schema contribution without loading the server feature.
+pub struct SeoMigrationSource;
+
+impl rustok_core::MigrationSource for SeoMigrationSource {
+    fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
+        migrations()
+    }
+}
+
 pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
     vec![
         Box::new(m20260419_000002_expand_seo_locale_columns::Migration),

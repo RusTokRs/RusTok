@@ -7,6 +7,18 @@ mod m20261211_000002_add_comment_thread_status_revision;
 
 use sea_orm_migration::MigrationTrait;
 
+/// Stable owner slug shared by the native registry and migration inventory.
+pub const MODULE_SLUG: &str = "comments";
+
+/// Historical schema contribution without loading the server feature.
+pub struct CommentsMigrationSource;
+
+impl rustok_core::MigrationSource for CommentsMigrationSource {
+    fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
+        migrations()
+    }
+}
+
 pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
     vec![
         Box::new(m20260328_000001_create_comments_tables::Migration),

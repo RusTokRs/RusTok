@@ -19,7 +19,7 @@ impl CommentsModule {
 #[async_trait]
 impl RusToKModule for CommentsModule {
     fn slug(&self) -> &'static str {
-        "comments"
+        migrations::MODULE_SLUG
     }
 
     fn name(&self) -> &'static str {
@@ -67,7 +67,7 @@ impl RusToKModule for CommentsModule {
 
 impl MigrationSource for CommentsModule {
     fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
-        migrations::migrations()
+        migrations::CommentsMigrationSource.migrations()
     }
 }
 

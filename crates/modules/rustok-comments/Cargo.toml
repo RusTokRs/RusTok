@@ -18,16 +18,16 @@ workspace = true
 
 [features]
 default = ["server"]
+migrations = ["dep:rustok-core", "dep:sea-orm-migration"]
 server = [
+  "migrations",
   "ports",
   "dep:chrono",
   "dep:rustok-content",
-  "dep:rustok-core",
   "dep:rustok-events",
   "dep:rustok-outbox-storage",
   "dep:rustok-telemetry",
   "dep:sea-orm",
-  "dep:sea-orm-migration",
   "dep:thiserror",
   "dep:tracing",
 ]

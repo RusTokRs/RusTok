@@ -152,7 +152,7 @@ rustok-taxonomy = { workspace = true, optional = true }
 rustok-taxonomy-ports = { workspace = true, optional = true }
 rustok-media = { workspace = true, optional = true }
 rustok-translation.workspace = true
-rustok-seo = { workspace = true, optional = true }
+rustok-seo = { workspace = true, optional = true, features = ["server"] }
 rustok-workflow = { workspace = true, optional = true }
 rustok-security = { path = "../rustok-security", optional = true }
 rustok-ai = { workspace = true, optional = true }

@@ -8,23 +8,32 @@ use uuid::Uuid;
 use rustok_core::SecurityContext;
 use rustok_core::events::TransactionalEventBus;
 
+use crate::drivers::import_navigation;
+#[cfg(feature = "mod-pages")]
+use crate::drivers::import_pages;
 #[cfg(feature = "mod-blog")]
 use crate::drivers::{import_blog_categories, import_blog_posts};
 #[cfg(feature = "mod-forum")]
 use crate::drivers::{import_forum_categories, import_forum_topics};
-use crate::drivers::{import_navigation, import_pages};
 use crate::error::StarterResult;
 use crate::model::{StarterBlueprint, StarterExecutionReport};
 
 /// The canonical orchestrator for importing Starter Blueprints into a tenant workspace.
 pub struct StarterEngine {
     db: DatabaseConnection,
+    #[cfg(any(feature = "mod-blog", feature = "mod-forum", feature = "mod-pages"))]
     event_bus: TransactionalEventBus,
 }
 
 impl StarterEngine {
     pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
-        Self { db, event_bus }
+        #[cfg(not(any(feature = "mod-blog", feature = "mod-forum", feature = "mod-pages")))]
+        let _ = event_bus;
+        Self {
+            db,
+            #[cfg(any(feature = "mod-blog", feature = "mod-forum", feature = "mod-pages"))]
+            event_bus,
+        }
     }
 
     /// Imports a declarative blueprint in topological dependency order.
@@ -44,6 +53,16 @@ impl StarterEngine {
         #[cfg(not(feature = "mod-blog"))]
         if blueprint.content.blog.is_some() || blueprint.content.taxonomy.is_some() {
             return Err(crate::error::StarterError::ModuleNotInstalled("blog"));
+        }
+
+        #[cfg(not(feature = "mod-pages"))]
+        if blueprint
+            .content
+            .pages
+            .as_ref()
+            .is_some_and(|pages| !pages.is_empty())
+        {
+            return Err(crate::error::StarterError::ModuleNotInstalled("pages"));
         }
 
         let start_time = Instant::now();
@@ -86,6 +105,7 @@ impl StarterEngine {
         }
 
         // 2. Landing Pages (Fly / GrapesJS)
+        #[cfg(feature = "mod-pages")]
         if let Some(pages) = &blueprint.content.pages {
             let (created, skipped) = import_pages(
                 &self.db,

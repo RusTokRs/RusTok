@@ -58,6 +58,24 @@ def run(*args, env=None, output=False, cwd=ROOT):
                           stdout=subprocess.PIPE if output else None).stdout
 
 
+SCHEMA_ONLY_CRATES = {
+    "rustok-comments", "rustok-moderation", "rustok-pages", "rustok-seo",
+}
+
+
+def check_schema_only_edges(name, features, env):
+    edges = run("cargo", "tree", "--locked", "-p", "rustok-server",
+                "--no-default-features", "--features", features,
+                "-e", "normal", "--prefix", "none", "--format", "{p}|{f}",
+                env=env, output=True)
+    for line in edges.splitlines():
+        package, _, active = line.partition("|")
+        crate = package.split(" ", 1)[0]
+        if crate in SCHEMA_ONLY_CRATES:
+            require(set(active.removesuffix(" (*)").split(",")) == {"migrations"},
+                    f"{name}: {crate} must be schema-only; found {active}")
+
+
 def build_servers(destination):
     env = os.environ.copy()
     # Use the same target directory for all profiles; copy each linked binary.
@@ -76,6 +94,7 @@ def build_servers(destination):
         if name == "seller":
             expected |= {"mod-digiseller_connector"}
         require(set(features.split(",")) == expected, f"{name}: unexpected pilot feature set: {features}")
+        check_schema_only_edges(name, features, env)
         print(f"[{name}] building {features}", flush=True)
         run("cargo", "build", "--locked", "-p", "rustok-server", "--bin", "rustok-server",
             "--no-default-features", "--features", features, env=env)

@@ -10,6 +10,7 @@ pub enum StarterError {
     #[error("Serialization error: {0}")]
     Json(#[from] serde_json::Error),
 
+    #[cfg(feature = "mod-pages")]
     #[error("Pages domain error: {0}")]
     Pages(#[from] rustok_pages::error::PagesError),
 

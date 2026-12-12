@@ -19,9 +19,13 @@ pub fn default_starter_for_build() -> StarterBlueprint {
         blueprint.content.blog = None;
         blueprint.content.taxonomy = None;
     }
+    if !cfg!(feature = "mod-pages") {
+        blueprint.content.pages = None;
+    }
     if let Some(navigation) = &mut blueprint.content.navigation {
         for menu in &mut navigation.menus {
             menu.items.retain(|item| match item.url.as_str() {
+                "/" => cfg!(feature = "mod-pages"),
                 "/modules/forum" => cfg!(feature = "mod-forum"),
                 "/modules/blog" => cfg!(feature = "mod-blog"),
                 _ => true,
@@ -42,8 +46,13 @@ mod tests {
             blueprint.content.forum.is_some(),
             cfg!(feature = "mod-forum")
         );
+        assert_eq!(
+            blueprint.content.pages.is_some(),
+            cfg!(feature = "mod-pages")
+        );
         let navigation = blueprint.content.navigation.unwrap();
         for (link, enabled) in [
+            ("/", cfg!(feature = "mod-pages")),
             ("/modules/forum", cfg!(feature = "mod-forum")),
             ("/modules/blog", cfg!(feature = "mod-blog")),
         ] {
