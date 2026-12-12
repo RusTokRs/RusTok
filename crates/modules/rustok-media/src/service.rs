@@ -204,6 +204,8 @@ fn reconciliation_snapshot(row: &blob::Model) -> Condition {
         .add(BlobCol::TenantId.eq(row.tenant_id))
         .add(BlobCol::AssetId.eq(row.asset_id))
         .add(BlobCol::ObjectKey.eq(&row.object_key))
+        .add(BlobCol::Size.eq(row.size))
+        .add(BlobCol::ChecksumSha256.eq(&row.checksum_sha256))
         .add(BlobCol::State.eq(&row.state))
         .add(BlobCol::LastReconciledAt.eq(row.last_reconciled_at))
         .add(BlobCol::ReconcileAttempts.eq(row.reconcile_attempts))
@@ -249,6 +251,32 @@ const OBJECT_WRITE_CLEANUP_PENDING: &str = "cleanup_pending";
 const OBJECT_WRITE_PUBLICATION_GRACE_MINUTES: i64 = 15;
 const UPLOAD_FINALIZATION_LEASE_SECONDS: i64 = 60;
 const STAGING_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+const RECONCILIATION_IO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+async fn reconciliation_io_before<T>(
+    timeout: std::time::Duration,
+    operation: impl std::future::Future<Output = object_store::Result<T>>,
+) -> object_store::Result<T> {
+    tokio::time::timeout(timeout, operation).await.map_err(|_| object_store::Error::Generic {
+        store: "Media",
+        source: Box::new(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "Media reconciliation storage operation timed out",
+        )),
+    })?
+}
+
+fn verify_reconciled_size(expected: i64, actual: u64) -> object_store::Result<()> {
+    if u64::try_from(expected).ok().filter(|size| *size > 0) == Some(actual) {
+        return Ok(());
+    }
+    Err(object_store::Error::Generic {
+        store: "Media",
+        source: Box::new(std::io::Error::other(format!(
+            "Media object size mismatch: expected {expected}, observed {actual}"
+        ))),
+    })
+}
 const UPLOAD_SIGNING_MAX_BUDGET_SECONDS: u64 = 5;
 static STAGING_FINALIZATION_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
@@ -967,6 +995,9 @@ impl MediaService {
         } else {
             None
         };
+        if let Some((session, attempt_id)) = upload_claim {
+            self.refresh_upload_claim(session, attempt_id).await?;
+        }
         self.write_unpublished_object(
             input.tenant_id, blob_id, &key, input.data.clone(), verified.mime_type,
         ).await?;
@@ -1470,28 +1501,8 @@ impl MediaService {
             }
         };
 
-        // Avoid starting a new immutable PUT for an expired or replaced
-        // attempt after a slow read. Publication still checks the exact
-        // attempt inside the SQL transaction after PUT.
-        let now = Utc::now().fixed_offset();
-        let refreshed = UploadSessionEntity::update_many()
-            .col_expr(UploadSessionCol::UpdatedAt, sea_orm::sea_query::Expr::value(now))
-            .filter(UploadSessionCol::Id.eq(session_id))
-            .filter(UploadSessionCol::TenantId.eq(tenant_id))
-            .filter(UploadSessionCol::StagingKey.eq(&session.staging_key))
-            .filter(staging_owner_condition(&session))
-            .filter(UploadSessionCol::State.eq(UploadState::Finalizing.as_str()))
-            .filter(UploadSessionCol::AttemptId.eq(attempt_id))
-            .filter(UploadSessionCol::ExpiresAt.gt(now))
-            .exec(&self.db)
-            .await;
-        let error = match refreshed {
-            Ok(result) if result.rows_affected == 1 => None,
-            Ok(_) if session.expires_at <= now => Some(MediaError::UploadSessionExpired(session_id)),
-            Ok(_) => Some(MediaError::RenditionInProgress(session_id)),
-            Err(error) => Some(error.into()),
-        };
-        if let Some(error) = error {
+        // Recheck after the staging read, before expensive image validation.
+        if let Err(error) = self.refresh_upload_claim(&session, attempt_id).await {
             self.settle_upload_session_failure(tenant_id, session_id, attempt_id, &error).await;
             return Err(error);
         }
@@ -1521,6 +1532,35 @@ impl MediaService {
         };
         rustok_telemetry::metrics::record_media_upload_session("completed");
         Ok(item)
+    }
+
+    // Refresh only the exact live claim, including after image validation.
+    // An expired or replaced attempt must not begin a new immutable PUT.
+    async fn refresh_upload_claim(
+        &self,
+        session: &crate::entities::upload_session::Model,
+        attempt_id: Uuid,
+    ) -> Result<()> {
+        let tenant_id = session.tenant_id;
+        let session_id = session.id;
+        let now = Utc::now().fixed_offset();
+        let refreshed = UploadSessionEntity::update_many()
+            .col_expr(UploadSessionCol::UpdatedAt, sea_orm::sea_query::Expr::value(now))
+            .filter(UploadSessionCol::Id.eq(session_id))
+            .filter(UploadSessionCol::TenantId.eq(tenant_id))
+            .filter(UploadSessionCol::StagingKey.eq(&session.staging_key))
+            .filter(staging_owner_condition(session))
+            .filter(UploadSessionCol::State.eq(UploadState::Finalizing.as_str()))
+            .filter(UploadSessionCol::AttemptId.eq(attempt_id))
+            .filter(UploadSessionCol::ExpiresAt.gt(now))
+            .exec(&self.db)
+            .await;
+        match refreshed {
+            Ok(result) if result.rows_affected == 1 => Ok(()),
+            Ok(_) if session.expires_at <= now => Err(MediaError::UploadSessionExpired(session_id)),
+            Ok(_) => Err(MediaError::RenditionInProgress(session_id)),
+            Err(error) => Err(error.into()),
+        }
     }
 
     async fn settle_upload_session_failure(
@@ -2997,11 +3037,11 @@ impl MediaService {
     // A DELETE acknowledgement is not an observation of absence. The
     // metadata remains retryable if the provider still exposes the key.
     async fn delete_and_confirm_absence(&self, path: &Path) -> object_store::Result<()> {
-        match self.storage.objects.delete(path).await {
+        match reconciliation_io_before(RECONCILIATION_IO_TIMEOUT, self.storage.objects.delete(path)).await {
             Ok(()) | Err(object_store::Error::NotFound { .. }) => {}
             Err(error) => return Err(error),
         }
-        match self.storage.objects.head(path).await {
+        match reconciliation_io_before(RECONCILIATION_IO_TIMEOUT, self.storage.objects.head(path)).await {
             Err(object_store::Error::NotFound { .. }) => Ok(()),
             Ok(_) => Err(object_store::Error::Generic {
                 store: "Media",
@@ -3027,7 +3067,7 @@ impl MediaService {
             )
             .col_expr(
                 BlobCol::LastError,
-                sea_orm::sea_query::Expr::value(Some(error.to_string())),
+                sea_orm::sea_query::Expr::value(Some(error.to_string().chars().take(4_096).collect::<String>())),
             )
             .filter(reconciliation_snapshot(row))
             .exec(&self.db)
@@ -3102,7 +3142,13 @@ impl MediaService {
                 continue;
             }
 
-            let probe = self.storage.objects.head(&path).await;
+            let probe = reconciliation_io_before(
+                RECONCILIATION_IO_TIMEOUT,
+                self.storage.objects.head(&path),
+            ).await.and_then(|meta| {
+                verify_reconciled_size(row.size, meta.size)?;
+                Ok(meta)
+            });
             match classify_reconciliation_probe(&probe) {
                 MediaReconciliationDecision::Healthy => {
                     let updated = BlobEntity::update_many()
@@ -3486,6 +3532,22 @@ mod tests {
         assert!(matches!(result, Err(MediaError::Storage(_))));
         drop(permit);
         assert!(super::try_staging_slot(&slots).is_ok());
+    }
+
+    #[tokio::test]
+    async fn reconciliation_timeout_is_retryable_not_missing() {
+        let result = super::reconciliation_io_before(
+            std::time::Duration::from_millis(20),
+            std::future::pending::<object_store::Result<object_store::ObjectMeta>>(),
+        ).await;
+        assert_eq!(
+            classify_reconciliation_probe(&result),
+            MediaReconciliationDecision::RetryLater
+        );
+        assert!(super::verify_reconciled_size(6, 6).is_ok());
+        for (expected, actual) in [(6, 5), (6, 7), (0, 0), (-1, 0)] {
+            assert!(super::verify_reconciled_size(expected, actual).is_err());
+        }
     }
 
     #[tokio::test]

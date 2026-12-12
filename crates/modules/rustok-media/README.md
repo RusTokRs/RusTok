@@ -128,6 +128,7 @@ The same owner, DDL, journal entries and dependencies are used in both modes.
   changing observation instead of returning internally inconsistent facts.
 - Reconciliation rotates delete-pending and ready blobs together by oldest persisted observation, even at limit one, and preserves owner-local lifecycle evidence. Results are conditional on the exact observed row; physical deletion requires a follow-up HEAD returning NotFound. Missing rendition output is isolated from a healthy source asset.
 - Originals and renditions persist a Media-owned write intent before conditional object creation. Publication consumes the confirmed intent atomically with blob metadata; abandoned confirmed writes are fenced and reclaimed by reconciliation. Unknown PUT outcomes retain evidence for offline recovery.
+- Reconciliation checks object metadata size before reporting a ready blob healthy. Size mismatches remain retryable, preserve bytes and metadata for operator repair, and clear the diagnostic on a subsequent matching observation. HEAD and DELETE each have a 30-second owner deadline; a timeout is not absence. HEAD does not verify the object checksum.
 - Upload-session reconciliation removes completed or expired staging objects and preserves retryable failures. Repeating finalization returns the asset already bound to the session.
 - Public-image capability URLs bind the stable asset id to the active blob checksum. Changing the active blob changes the URL; deleting or failing the asset/blob makes the old URL unavailable.
 - The public image handler returns `Cache-Control: public, max-age=31536000, immutable`, a checksum ETag, `nosniff`, and the owner MIME/length. Conditional GET supports weak and repeated `If-None-Match` tags only after full body integrity validation. It never exposes storage keys in the URL or an error body.
@@ -173,7 +174,7 @@ Upload finalization and rendition processing use per-attempt UUID fences. A
 fresh in-progress claim is not displaced; an unexpired upload can be reclaimed
 after 60 seconds and a rendition after five minutes. Retryable storage/DB
 failures release only the matching upload claim; validation failures remain
-terminal. A replaced attempt cannot publish or settle its successor.
+terminal. A replaced attempt cannot publish or settle its successor. Staged finalization rechecks its exact live claim after reading staging and again after image validation before starting the immutable PUT; publication retains the transactional fence.
 
 The owner CLI `media inventory --tenant-id <uuid> --limit <sample-count>` is
 read-only. It lists tenant object/staging prefixes, classifies exact metadata

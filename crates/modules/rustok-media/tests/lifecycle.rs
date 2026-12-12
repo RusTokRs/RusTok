@@ -433,6 +433,41 @@ async fn reconciliation_marks_missing_blob_and_preserves_database_evidence() {
 }
 
 #[tokio::test]
+async fn reconciliation_reports_size_mismatch_and_recovers_after_object_repair() {
+    let (database, storage, _directory) = test_runtime().await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&database, tenant_id).await;
+    let service = MediaService::new(database.clone(), storage.clone());
+    let input = png_upload(tenant_id);
+    let original = input.data.clone();
+    let item = service.upload(input).await.unwrap();
+    let path = object_store::path::Path::from(item.storage_path.as_str());
+
+    // Simulate an external storage incident, not a supported owner mutation.
+    storage.objects.put(&path, Bytes::from_static(b"damaged").into()).await.unwrap();
+    let report = service.reconcile_storage(tenant_id, 100).await.unwrap();
+    assert_eq!(report.inspected, 1);
+    assert_eq!(report.healthy, 0);
+    assert_eq!(report.retry_later, 1);
+    assert_eq!(report.missing_marked, 0);
+    let observed = blob::Entity::find()
+        .filter(blob::Column::AssetId.eq(item.id))
+        .one(&database).await.unwrap().unwrap();
+    assert_eq!(observed.state, BlobState::Ready.as_str());
+    assert_eq!(observed.reconcile_attempts, 1);
+    assert!(observed.last_error.as_deref().is_some_and(|message| message.contains("size mismatch")));
+    assert_eq!(storage.objects.head(&path).await.unwrap().size, 7);
+
+    storage.objects.put(&path, original.into()).await.unwrap();
+    let report = service.reconcile_storage(tenant_id, 100).await.unwrap();
+    assert_eq!(report.healthy, 1);
+    assert_eq!(report.retry_later, 0);
+    let repaired = blob::Entity::find_by_id(observed.id).one(&database).await.unwrap().unwrap();
+    assert!(repaired.last_error.is_none());
+    assert_eq!(repaired.state, BlobState::Ready.as_str());
+}
+
+#[tokio::test]
 async fn corrupt_blob_locator_cannot_read_or_delete_another_tenants_object() {
     use sea_orm::{ActiveModelTrait, Set};
     let (database, storage, _directory) = test_runtime().await;
