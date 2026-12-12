@@ -58,18 +58,11 @@ def run(*args, env=None, output=False, cwd=ROOT):
                           stdout=subprocess.PIPE if output else None).stdout
 
 
-# Keep upgrade history without compiling services of unselected owners.
-# Iggy Connector is Core, so its SDK is allowed; the restart fixture checks
-# that an Outbox deployment does not need the actual broker executable.
-SCHEMA_ONLY_CRATES = {
-    "alloy", "rustok-mcp",
-    "rustok-accounting", "rustok-cart", "rustok-customer",
-    "rustok-comments", "rustok-moderation", "rustok-pages", "rustok-seo",
-    "rustok-content", "rustok-pricing", "rustok-product",
-    "rustok-fulfillment", "rustok-inventory", "rustok-marketplace-listing",
-    "rustok-marketplace-seller", "rustok-navigation", "rustok-payment", "rustok-region",
-    "rustok-product-bundles", "rustok-product-relations",
-    "rustok-social-graph", "rustok-taxonomy", "rustok-workflow",
+# Most native owners expose package metadata. These additional packages
+# have a runtime but are not selectable native modules in every profile.
+EXTRA_SCHEMA_ONLY_CRATES = {
+    "rustok-mcp", "rustok-content", "rustok-pricing", "rustok-product",
+    "rustok-marketplace-listing", "rustok-marketplace-seller",
 }
 
 
@@ -85,11 +78,20 @@ def optional_graph_violations(features, env):
         package, _, active = line.partition("|")
         crate = package.split(" ", 1)[0]
         active = active.removesuffix(" (*)")
-        active_features = set(active.split(","))
-        if crate in SCHEMA_ONLY_CRATES - selected and active_features != {"migrations"}:
-            violations.add(f"{crate} must be schema-only; found {active or '(no feature boundary)'}")
-        if crate == "flex" and crate not in selected and active_features != {"attached", "migrations"}:
-            violations.add(f"Flex standalone code or unexpected features: {active}")
+        active_features = set(filter(None, active.split(",")))
+        _, _, path = package.partition(" (")
+        is_native_owner = bool(path) and (Path(path.removesuffix(")")) / "rustok-module.toml").is_file()
+        if crate not in selected and (is_native_owner or crate in EXTRA_SCHEMA_ONLY_CRATES):
+            allowed = {"migrations"}
+            if crate == "flex":
+                # Shared donor fields are available without standalone Flex.
+                allowed = {"attached", "migrations"}
+            elif crate == "rustok-digital-key":
+                # Its migrations are the entire no-default-feature library.
+                allowed = set()
+            if active_features != allowed:
+                violations.add(f"{crate}: unexpected features {active or '(none)'}; "
+                               f"allowed {','.join(sorted(allowed)) or '(none)'}")
         if crate == "rustok-content-orchestration" and "rustok-content" not in selected:
             violations.add(f"{crate} linked without Content")
     return sorted(violations)
