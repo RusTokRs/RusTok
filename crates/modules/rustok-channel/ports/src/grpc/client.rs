@@ -134,11 +134,17 @@ impl ChannelIndexIdentityReadPort for GrpcChannelIndexIdentity {
         request
             .metadata_mut()
             .insert(AUTHORIZATION, self.credential.clone());
-        let response = self
-            .client
-            .clone()
-            .read_identity(request)
+        // grpc-timeout travels over the wire, but a local timer also bounds
+        // connection setup, client-side buffering and an unresponsive peer.
+        let mut client = self.client.clone();
+        let response = tokio::time::timeout(deadline, client.read_identity(request))
             .await
+            .map_err(|_| {
+                PortError::timeout(
+                    "channel.index_identity_timeout",
+                    "Channel identity request exceeded its deadline",
+                )
+            })?
             .map_err(port_error)?
             .into_inner();
         let channel_ids = response

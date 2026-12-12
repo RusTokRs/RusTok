@@ -12,7 +12,10 @@ owner. Both embedded and remote callers must supply a nonblank service actor,
 the identity-read claim, a tenant UUID and a deadline of at most 30 seconds.
 The gRPC server validates the selector and the owner response before returning
 it; the client independently checks tenant, generation, membership bounds and
-UUID ordering. These are source changes; execution evidence remains pending. See [standalone Channel configuration](../README.md#standalone-index-identity-service).
+UUID ordering. The client bounds the entire RPC locally as well as sending
+the gRPC deadline; the server independently bounds the owner call. Both use
+the existing workspace Tokio runtime only when the gRPC feature is enabled.
+These are source changes; execution evidence remains pending. See [standalone Channel configuration](../README.md#standalone-index-identity-service).
 
 ## Public module availability
 

@@ -114,13 +114,15 @@ impl ChannelIndexIdentityService for ChannelIndexIdentityGrpcService {
         .with_claim(CHANNEL_INDEX_IDENTITY_READ_CLAIM);
         context.deadline_ms = Some(input.deadline_ms);
         context.traceparent = input.traceparent;
-        channel_index_read_scope(&context).map_err(to_status)?;
+        let (_, deadline) = channel_index_read_scope(&context).map_err(to_status)?;
         selector.validate().map_err(to_status)?;
-        let result = self
-            .owner
-            .read_index_identity(context, selector.clone())
-            .await
-            .map_err(to_status)?;
+        let result = tokio::time::timeout(
+            deadline,
+            self.owner.read_index_identity(context, selector.clone()),
+        )
+        .await
+        .map_err(|_| Status::deadline_exceeded("Channel identity owner exceeded its deadline"))?
+        .map_err(to_status)?;
         result.validate_for(tenant_id, &selector).map_err(to_status)?;
         Ok(Response::new(ReadIdentityResponse {
             tenant_id: result.tenant_id.to_string(),
@@ -151,5 +153,54 @@ fn to_status(error: PortError) -> Status {
         PortErrorKind::Timeout => Status::deadline_exceeded(error.message),
         PortErrorKind::Unavailable => Status::unavailable(error.message),
         _ => Status::internal("Invalid Channel identity snapshot"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ChannelIndexIdentitySnapshot;
+
+    struct PendingOwner;
+
+    #[async_trait::async_trait]
+    impl ChannelIndexIdentityReadPort for PendingOwner {
+        async fn read_index_identity(
+            &self,
+            _context: PortContext,
+            _selector: ChannelIndexIdentitySelector,
+        ) -> Result<ChannelIndexIdentitySnapshot, PortError> {
+            std::future::pending().await
+        }
+    }
+
+    #[tokio::test]
+    async fn grpc_server_bounds_even_an_owner_that_ignores_the_deadline() {
+        let tenant = Uuid::new_v4();
+        let secret = "test-credential";
+        let service = ChannelIndexIdentityGrpcService::new(
+            Arc::new(PendingOwner),
+            secret,
+            [tenant],
+        )
+        .unwrap();
+        let mut request = Request::new(ReadIdentityRequest {
+            tenant_id: tenant.to_string(),
+            selector: IdentitySelector::All.into(),
+            slugs: Vec::new(),
+            deadline_ms: 10,
+            correlation_id: "deadline-regression".into(),
+            traceparent: None,
+        });
+        request
+            .metadata_mut()
+            .insert(AUTHORIZATION, authorization(secret).unwrap());
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            service.read_identity(request),
+        )
+        .await
+        .expect("the transport must enforce the owner deadline");
+        assert_eq!(result.unwrap_err().code(), tonic::Code::DeadlineExceeded);
     }
 }
