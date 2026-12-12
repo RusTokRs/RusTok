@@ -123,13 +123,12 @@ fn decimal_aggregate_uses_numeric_order_and_exact_string_wire() {
         .compile_postgres_query(&query(OrderDirection::MaxDesc))
         .unwrap();
 
-    assert!(compiled.sql.contains("SELECT MAX("));
+    assert_eq!(compiled.sql.matches("SELECT MAX(").count(), 1);
+    assert!(compiled.sql.contains("CROSS JOIN LATERAL"));
     assert!(compiled.sql.contains(")::numeric"));
-    assert!(
-        compiled
-            .sql
-            .contains("jsonb_build_object('type', 'decimal', 'value', to_jsonb(((SELECT MAX(")
-    );
+    assert!(compiled.sql.contains(
+        "jsonb_build_object('type', 'decimal', 'value', to_jsonb((\"oa0\".sort_key)::text)"
+    ));
     // The second END closes the projection budget guard, not the Decimal wire conversion.
     assert!(compiled.sql.contains(")::text)) END END AS \"__order_0\""));
     assert!(compiled.sql.contains("DESC NULLS FIRST"));

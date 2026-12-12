@@ -1029,7 +1029,7 @@ async fn build_stored_price_product_query_for_members(
         },
         schema: root_schema,
         fields: vec![FieldPath::new(id)],
-        filter: Some(stored_price_scope(scopes.clone(), allowed)?),
+        filter: Some(stored_price_scope(scopes.clone(), allowed, None)?),
         order_by: vec![OrderExpr {
             field: FieldPath::linked([scopes, price], FieldName::new("amount")?),
             direction: OrderDirection::MinAsc,
@@ -1050,25 +1050,39 @@ async fn build_stored_price_product_query_for_members(
     ))
 }
 
-fn stored_price_scope(scopes: LinkName, allowed: &[Uuid]) -> TestResult<FilterExpr> {
+fn stored_price_scope(
+    scopes: LinkName,
+    allowed: &[Uuid],
+    ceiling: Option<Decimal>,
+) -> TestResult<FilterExpr> {
     let field = |name| FieldName::new(name).map(|field| FieldPath::linked([scopes.clone()], field));
+    let mut predicates = vec![
+        FilterExpr::In(
+            field("variant_id")?,
+            allowed.iter().copied().map(IndexValue::Uuid).collect(),
+        ),
+        FilterExpr::Eq(field("channel_id")?, IndexValue::Uuid(CHANNEL_A_ID)),
+        FilterExpr::Eq(
+            field("channel_slug")?,
+            IndexValue::String(CHANNEL.to_owned()),
+        ),
+        FilterExpr::Eq(
+            field("currency_code")?,
+            IndexValue::String(CURRENCY.to_owned()),
+        ),
+    ];
+    if let Some(ceiling) = ceiling {
+        predicates.push(FilterExpr::Lte(
+            FieldPath::linked(
+                [scopes.clone(), LinkName::new("price")?],
+                FieldName::new("amount")?,
+            ),
+            IndexValue::Decimal(ceiling),
+        ));
+    }
     Ok(FilterExpr::AnyLinked {
-        link: scopes.clone(),
-        predicate: Box::new(FilterExpr::And(vec![
-            FilterExpr::In(
-                field("variant_id")?,
-                allowed.iter().copied().map(IndexValue::Uuid).collect(),
-            ),
-            FilterExpr::Eq(field("channel_id")?, IndexValue::Uuid(CHANNEL_A_ID)),
-            FilterExpr::Eq(
-                field("channel_slug")?,
-                IndexValue::String(CHANNEL.to_owned()),
-            ),
-            FilterExpr::Eq(
-                field("currency_code")?,
-                IndexValue::String(CURRENCY.to_owned()),
-            ),
-        ])),
+        link: scopes,
+        predicate: Box::new(FilterExpr::And(predicates)),
     })
 }
 

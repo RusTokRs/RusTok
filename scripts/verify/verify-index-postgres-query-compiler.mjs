@@ -78,15 +78,17 @@ requireMarkers('crates/modules/rustok-index/src/application/postgres_value_sql.r
   'IndexValueType::Timestamp => format!("(left({text}, -1) COLLATE \\"C\\")")',
 ]);
 
-const basePosition = sql.indexOf('let base = compile_base(plan, &mut bindings, plan.outer_joins());');
+const basePosition = sql.indexOf('let mut base = compile_base(plan, &mut bindings, plan.outer_joins());');
 const projectionPosition = sql.indexOf('compile_many_projections(plan, &mut select, &mut bindings)?');
+const orderKeyPosition = sql.indexOf('compile_order_keys(plan, &mut base.from_sql, &mut bindings)?');
 const filterPosition = sql.indexOf('predicates.push(compile_filter(plan, filter, &mut bindings)?);');
 const paginationPosition = sql.indexOf('let pagination = compile_pagination(&plan.pagination, &mut bindings)?;');
 if (
-  basePosition < 0 || projectionPosition < 0 || filterPosition < 0 || paginationPosition < 0
-  || !(basePosition < projectionPosition && projectionPosition < filterPosition && filterPosition < paginationPosition)
+  basePosition < 0 || projectionPosition < 0 || orderKeyPosition < 0 || filterPosition < 0 || paginationPosition < 0
+  || !(basePosition < projectionPosition && projectionPosition < orderKeyPosition
+    && orderKeyPosition < filterPosition && filterPosition < paginationPosition)
 ) {
-  fail('scope, projections, filters, and pagination must retain deterministic bind order');
+  fail('scope, projections, order keys, filters, and pagination must retain deterministic bind order');
 }
 
 for (const [relative, source] of [[compilerPath, compiler], [sqlPath, sql]]) {

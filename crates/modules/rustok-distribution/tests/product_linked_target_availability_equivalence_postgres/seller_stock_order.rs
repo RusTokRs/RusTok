@@ -104,6 +104,19 @@ pub(super) async fn compare(
         ],
     )
     .await?;
+    // A's selected SKU is too expensive even though the rival SKU on the
+    // same Product has stock and a lower price in the same channel.
+    let capped = port
+        .execute_query(super::composed_query_with_ceiling(
+            query,
+            visible,
+            &selected,
+            quantities,
+            Some(Decimal::new(1525, 2)),
+        )?)
+        .await?;
+    assert!(!capped.has_more && capped.next_cursor.is_none());
+    assert_ids_ordered(capped, &[PRODUCT_B_ID], 1);
     let category_matches = variants(seller_matches(category).await?);
     assert_eq!(category_matches, [VARIANT_A_ID]);
     let page = port

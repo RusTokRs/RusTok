@@ -31,7 +31,7 @@ pub enum FilterExpr {
     IsNull(FieldPath, bool),
     TextLike(FieldPath, String),
     /// Require one live target of the named many-link on the current entity.
-    /// Field paths remain root-qualified and must name the current scope exactly.
+    /// Field paths remain root-qualified and may extend the current scope only through one-cardinality links.
     AnyLinked {
         link: LinkName,
         predicate: Box<FilterExpr>,

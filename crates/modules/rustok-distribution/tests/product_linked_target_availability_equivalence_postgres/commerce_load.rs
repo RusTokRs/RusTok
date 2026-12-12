@@ -10,7 +10,7 @@ use rustok_marketplace_listing::{
 use rustok_marketplace_seller::MarketplaceSellerService;
 use tokio::{sync::Barrier, task::JoinSet};
 
-use super::{channel_stock_order::composed_query, *};
+use super::{channel_stock_order::composed_query_with_ceiling, *};
 
 const PRODUCTS: usize = 512;
 const SELECTED: usize = MAX_BUYER_SELLER_CANDIDATES;
@@ -274,7 +274,6 @@ async fn run_wave(
         let catalog = CatalogService::new(owner.clone(), events()).with_taxonomy_port(
             rustok_distribution::in_process_product_taxonomy_port(owner.clone()),
         );
-        let pricing = PricingService::new(owner.clone(), events());
         let seller = MarketplaceBuyerSellerMatcher::new(
             owner.clone(),
             Arc::new(MarketplaceSellerService::new(owner, events())),
@@ -284,7 +283,7 @@ async fn run_wave(
             let mut samples = Vec::new();
             for _ in 0..JOURNEYS_PER_CLIENT {
                 let started = Instant::now();
-                journey(&catalog, &pricing, &seller, &port, &ctx, &query, &expected).await?;
+                journey(&catalog, &seller, &port, &ctx, &query, &expected).await?;
                 samples.push(started.elapsed());
             }
             Ok::<_, Box<dyn Error + Send + Sync>>(samples)
@@ -315,7 +314,6 @@ async fn run_wave(
 
 async fn journey(
     catalog: &CatalogService,
-    pricing: &PricingService,
     seller: &MarketplaceBuyerSellerMatcher,
     port: &PostgresIndexQueryPort,
     ctx: &PortContext,
@@ -360,7 +358,7 @@ async fn journey(
             variant_id: fixture_id(2, (product_id.as_u128() & u128::from(u64::MAX)) as usize),
         })
         .collect();
-    let mut matching_variants = seller
+    let matching_variants = seller
         .match_buyer_seller_offers(
             ctx.clone(),
             BuyerSellerMatchRequest {
@@ -374,25 +372,6 @@ async fn journey(
         .into_iter()
         .map(|m| m.candidate.variant_id)
         .collect::<Vec<_>>();
-
-    // A scalar predicate through the Price link is not admitted inside
-    // the Variant scope. Resolve the exact ceiling through the bounded native
-    // Pricing reader first. Index still orders through its current Price links.
-    let mut affordable = BTreeSet::new();
-    for chunk in visible.chunks(PRICE_BATCH) {
-        let batch = pricing
-            .read_storefront_variant_base_prices(ctx.clone(), chunk.to_vec(), CURRENCY.to_owned())
-            .await?;
-        for row in batch {
-            if row
-                .price
-                .is_some_and(|price| price.amount <= Decimal::new(MAX_PRICE_CENTS, 2))
-            {
-                affordable.insert(row.variant_id);
-            }
-        }
-    }
-    matching_variants.retain(|id| affordable.contains(id));
 
     let mut cursor = None;
     for (i, chunk) in expected.chunks(PAGE_SIZE).enumerate() {
@@ -417,9 +396,14 @@ async fn journey(
                             Some(CHANNEL),
                         )
                         .await?;
-                        let query =
-                            composed_query(&query, &visible, &matching_variants, &quantities)
-                                .map_err(|err| DbErr::Custom(err.to_string()))?;
+                        let query = composed_query_with_ceiling(
+                            &query,
+                            &visible,
+                            &matching_variants,
+                            &quantities,
+                            Some(Decimal::new(MAX_PRICE_CENTS, 2)),
+                        )
+                        .map_err(|err| DbErr::Custom(err.to_string()))?;
                         keep_query
                             .send(query.clone())
                             .map_err(|_| DbErr::Custom("missing profile query receiver".into()))?;

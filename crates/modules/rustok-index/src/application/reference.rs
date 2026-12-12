@@ -209,28 +209,28 @@ impl<'a> ReferenceIndex<'a> {
     }
 
     fn matches_filter(&self, record: &IndexRecord, filter: &FilterExpr) -> bool {
-        self.matches_filter_on(record, filter, false)
+        self.matches_filter_on(record, filter, 0)
     }
 
-    fn matches_filter_on(&self, record: &IndexRecord, filter: &FilterExpr, scoped: bool) -> bool {
-        let values = |path: &FieldPath| {
-            if scoped {
-                record.fields.get(path.field()).into_iter().collect()
-            } else {
-                self.values_for_path(record, path)
-            }
-        };
+    fn matches_filter_on(
+        &self,
+        record: &IndexRecord,
+        filter: &FilterExpr,
+        scope_depth: usize,
+    ) -> bool {
+        let values =
+            |path: &FieldPath| self.values_from(record, &path.links()[scope_depth..], path.field());
         match filter {
             FilterExpr::AnyLinked { link, predicate } => self
                 .linked_records(record, link)
-                .any(|target| self.matches_filter_on(target, predicate, true)),
+                .any(|target| self.matches_filter_on(target, predicate, scope_depth + 1)),
             FilterExpr::And(filters) => filters
                 .iter()
-                .all(|filter| self.matches_filter_on(record, filter, scoped)),
+                .all(|filter| self.matches_filter_on(record, filter, scope_depth)),
             FilterExpr::Or(filters) => filters
                 .iter()
-                .any(|filter| self.matches_filter_on(record, filter, scoped)),
-            FilterExpr::Not(filter) => !self.matches_filter_on(record, filter, scoped),
+                .any(|filter| self.matches_filter_on(record, filter, scope_depth)),
+            FilterExpr::Not(filter) => !self.matches_filter_on(record, filter, scope_depth),
             FilterExpr::Eq(path, expected) => {
                 values(path).into_iter().any(|value| value == expected)
             }
@@ -299,9 +299,18 @@ impl<'a> ReferenceIndex<'a> {
         record: &'b IndexRecord,
         path: &FieldPath,
     ) -> Vec<&'b IndexValue> {
+        self.values_from(record, path.links(), path.field())
+    }
+
+    fn values_from<'b>(
+        &'b self,
+        record: &'b IndexRecord,
+        links: &[crate::domain::LinkName],
+        field: &crate::domain::FieldName,
+    ) -> Vec<&'b IndexValue> {
         let mut current = vec![record];
 
-        for link_name in path.links() {
+        for link_name in links {
             current = current
                 .into_iter()
                 .flat_map(|record| self.linked_records(record, link_name))
@@ -310,7 +319,7 @@ impl<'a> ReferenceIndex<'a> {
 
         current
             .into_iter()
-            .filter_map(|record| record.fields.get(path.field()))
+            .filter_map(|record| record.fields.get(field))
             .collect()
     }
     fn linked_records<'b>(

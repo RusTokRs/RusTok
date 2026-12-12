@@ -495,7 +495,9 @@ needed for Direct.
       and blue/42 the scoped red/42 query returns zero. Add red/42 and expect one
       product. A cheaper unmatched variant cannot determine its matching minimum price.
       Ordinary queries support `FilterExpr::AnyLinked` on a declared many-link
-      of the current entity, including nested scopes. They preserve independent
+      of the current entity, including nested scopes. Scalar predicates may
+      follow one-cardinality links from the bound child; further many-links
+      still require an explicit scope. They preserve independent
       `And`, match page and exact-count semantics, and keep projections
       unfiltered by the match. Explicit `MIN`/`MAX` uses values from the
       matching chain when every hop through the final many-link has one mandatory
@@ -1148,12 +1150,11 @@ remain open; the mounted storefront stays Direct.
 Run `bash scripts/verify/run-index-m8-evidence.sh --commerce-load` for the
 broad suite plus the bounded combined-query profile. It uses native Product
 category reads, current Marketplace terms, Inventory stock in the Index read
-snapshot, and persisted Pricing links. The native Pricing port resolves the
-exact Decimal ceiling before Index selection; scalar filtering through the
-single Price link inside a Variant scope is not admitted. The admitted SKU
-set intersects prices, seller and stock before Index sorting or counting.
-Ordering uses the same Variant's current Price link in one market, channel
-and currency.
+snapshot, and persisted Pricing links. Index applies the exact Decimal
+ceiling through Variant → Price inside the same scope as seller and stock.
+The same current Price link drives filtering and ordering before pagination and
+exact count, in one market, channel and currency. Pricing publishes these
+base-price rows but does not prefilter the measured request.
 The disposable fixture runs `ANALYZE` after loading owner and Index tables:
 without current planner statistics the eight-client run hit Index's unchanged
 two-second page statement limit. Eight clients use independent PostgreSQL
@@ -1162,18 +1163,19 @@ ordering and Decimal cursor values. The second wave follows a price update,
 a seller listing suspension and a warehouse scope change with no quantity
 adjustment. These waves do not assert a shared snapshot across owner calls or
 pages. The `commerce-load.txt` report includes p50/p95 per complete cursor
-journey, not per HTTP request. On PostgreSQL 16.16 / C.UTF-8 the two waves
-validated 80 journeys and 360 Index pages in total. Exact counts were 61
-and 77, and journey p95 was 654 ms and 998 ms, respectively, on that stand.
+journey, not per HTTP request. The reference profile uses PostgreSQL 16.16 / C.UTF-8 with 80 journeys
+and 360 Index pages across the two waves. Exact totals were 61 and 77;
+journey p95 was 453 ms and 480 ms, respectively, on the reference stand
+after the compiler started reusing one aggregate sort key per Product.
 The separate `--scale` profile measures the generic 100k-row Index
 layout. Neither is a production capacity or latency claim. See the
 [M8 execution sequence](#m8-after-acceptance--preserve-combinations-and-test-other-strategies).
 
 - [ ] Add Pricing, Inventory, Category, Collection, Tags, Region/Currency, and
       Marketplace Seller schemas/sources.
-- [ ] Filter by price, stock, category, channel, and seller in one query.
-      The bounded comparison works with owner-side price preselection; an
-      Index-local price range through the scoped Price link remains unsupported.
+- [x] Filter the bounded embedded comparison by price, stock, category,
+      channel, and seller before ordering, pagination and count. Product and
+      Marketplace still supply the bounded category and seller selections.
 - [x] Add cardinality and load benchmarks.
 
 ### M9 - Content, Flex, and extension schemas

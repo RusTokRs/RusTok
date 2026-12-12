@@ -86,6 +86,12 @@ string derived from typed text; the ordering expression itself remains `numeric`
 
 ### M8: order by matching children
 
+The page compiler binds each aggregate as one correlated lateral value per root,
+including a null row for an empty chain. Projection, sorting, and continuation
+reuse that typed key; exact count does not join it. The compiled SQL can reuse an
+already joined singular terminal when the scoped predicate refers to that exact
+path, but not after a nested scope rebinds to another child.
+
 A mandatory positive `AnyLinked` scope applies the same child predicate
 inside the aggregate subquery. Scoped multi-hop order requires a single
 mandatory scope on every hop through the final many-link. A trailing

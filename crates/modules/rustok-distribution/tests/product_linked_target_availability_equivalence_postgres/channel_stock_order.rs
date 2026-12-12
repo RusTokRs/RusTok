@@ -176,6 +176,16 @@ pub(super) fn composed_query(
     candidates: &[Uuid],
     quantities: &std::collections::HashMap<Uuid, i32>,
 ) -> TestResult<IndexQuery> {
+    composed_query_with_ceiling(original, visible, candidates, quantities, None)
+}
+
+pub(super) fn composed_query_with_ceiling(
+    original: &IndexQuery,
+    visible: &[Uuid],
+    candidates: &[Uuid],
+    quantities: &std::collections::HashMap<Uuid, i32>,
+    ceiling: Option<Decimal>,
+) -> TestResult<IndexQuery> {
     let FilterExpr::AnyLinked { link, .. } = original
         .filter
         .as_ref()
@@ -196,7 +206,7 @@ pub(super) fn composed_query(
     let mut query = original.clone();
     // SKU eligibility enters the same existential as channel/currency and
     // the same MIN aggregate. A separate Product-level IN would be wrong.
-    query.filter = Some(stored_price_scope(link.clone(), &eligible)?);
+    query.filter = Some(stored_price_scope(link.clone(), &eligible, ceiling)?);
     restrict_to_direct_products(query, visible)
 }
 
