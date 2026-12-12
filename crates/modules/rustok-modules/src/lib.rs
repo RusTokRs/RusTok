@@ -403,7 +403,7 @@ pub use data::{
     SeaOrmArtifactDataSchemaValidator, SnapshotArtifactDataObjectRetentionPolicy,
     validate_artifact_data_key, validate_artifact_data_prefix,
 };
-pub use data_snapshot_version_executor::{AwsRestoreVersionExecution, AwsRestoreVersionExecutor, AwsRestoreVersionInstallation};
+pub use data_snapshot_version_executor::{AwsRestoreVersionCredential, AwsRestoreVersionExecution, AwsRestoreVersionExecutor, AwsRestoreVersionInstallation};
 pub use data_snapshot_version_history::{ArtifactDataRestoreVersionHistoryImport, ArtifactDataRestoreVersionJournalExport};
 pub use data_snapshot::{
     ArtifactDataRestoreCancelRequest, ArtifactDataRestoreCancellation,

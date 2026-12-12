@@ -253,6 +253,18 @@ pub trait ArtifactDataRestoreCleanupAuthorizer: Send + Sync {
         Err(ArtifactDataError::PolicyDenied)
     }
 
+    /// Called only after the owner commits single-use physical admission.
+    /// The host must independently bind STS issuance to this exact identity,
+    /// enforce exclusive issuer trust and one-shot issuance, and deny all
+    /// broader or externally issued cleanup sessions. An uncertain return
+    /// consumes the attempt; no automatic retry or alternative issuer.
+    async fn issue_version_credential_after_admission(
+        &self,
+        _identity: &ArtifactDataRestoreVersionIdentity,
+    ) -> Result<crate::AwsRestoreVersionCredential, ArtifactDataError> {
+        Err(ArtifactDataError::PolicyDenied)
+    }
+
     /// Authenticate terminal effect evidence independently of the executor,
     /// including paused dispatchers and in-flight provider requests. This
     /// does not certify that all historical versions are absent.
@@ -1206,7 +1218,8 @@ where
         executor.verify_request(&request, &evidence, &attempt)?;
         executor.verify_installation().await?;
         let identity = self.reserve_restore_version_attempt(request, evidence, attempt, &executor, authorizer).await?;
-        executor.execute_once(identity).await
+        let credential = authorizer.issue_version_credential_after_admission(&identity).await?;
+        executor.execute_once(identity, credential).await
     }
 
     /// Private single-use admission. Commit must succeed before dispatch.

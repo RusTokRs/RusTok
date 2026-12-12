@@ -180,16 +180,15 @@ mutation and checks the expected absence delta afterwards. No automatic
 retries, retention bypass, producer fencing or release authority. Source
 regressions are unrun.
 
-A durable create-only intent precedes each exact version deletion; a separate
-receipt binds the confirmed observation. The same private journal must be
-used across cooperating offline invocations. Ambiguous outcomes remain
-blocked even after replanning the same physical version. Receipt-only
-history also blocks dispatch. A cooperative permanent local seal exports
+The Modules owner commits durable exact-version admission before issuing
+temporary credentials or provider deletion. The read-only Python inspector
+cannot dispatch a mutation. Historical local intents and receipts remain
+permanent evidence, including partial records. A cooperative permanent local seal exports
 all consumed filename identities, including partial records, without AWS
 calls or settlement authority. Modules imports all filename hashes into a
 permanent global cutover receipt and denies new dispatch before cutover or
 for any consumed identity. Production completeness attestation, external
-writer/credential fencing, retirement of direct apply and verification remain open.
+writer/credential fencing and verification remain open.
 
 The [abandoned restore writer fence](../scripts/README.md#aws-s3-abandoned-restore-writer-fence-exclusive-maintenance)
 adds a reviewed AWS bucket-policy deny for all writers in an irrevocably

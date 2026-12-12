@@ -42,8 +42,8 @@ See [module documentation](./docs/README.md) and the
 The [Linux offline physical inventory](./scripts/README.md#local-physical-inventory-linux-offline-read-only)
 reports native staging files and filesystem anomalies without deleting files.
 
-Exact AWS restore version maintenance requires a persistent private local
-attempt journal. Cooperative sealing and bounded history export are
+Exact AWS restore version maintenance uses the Modules owner journal.
+Historical local journals must be preserved and imported. Cooperative sealing and bounded history export are
 implemented in source, including partial and receipt-only records. Modules
 imports this history atomically and gates new dispatch globally; independent
 completeness attestation and production composition remain open. Production external writer fencing and authenticated completion

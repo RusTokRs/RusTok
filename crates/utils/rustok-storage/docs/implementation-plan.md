@@ -119,11 +119,9 @@ must be absent before marker removal. Protected/null-version buckets,
 authenticated writer fencing, replica/reclamation guarantees and production
 completion verifier composition remain open.
 
-Offline version execution now requires a private durable intent/receipt
-journal keyed by exact physical version independently of the reviewed plan.
-An uncertain attempt is not resubmitted through the same journal. The
-trusted journal root and exclusive operator control are host obligations;
-production distributed execution and authenticated writer fencing remain open.
+Historical offline intent/receipt journals must be sealed and imported.
+An uncertain physical identity is never resubmitted. Current exact-version
+mutation is owner-only; authenticated writer fencing remains open.
 
 An opt-in AWS abandoned-namespace writer policy plan/apply/inspect is
 implemented in source: no writer exception, exact cleanup role ARN and
@@ -142,23 +140,24 @@ DELETE effects, with a default-deny host verifier and no automatic resend.
 Production attestation authentication and distributed physical-version
 execution remain open.
 
-The owner database now has exact AWS version admission and settlement
-commands with global physical uniqueness and an unresolved-effect final
-hold gate. The offline operator is not connected to this journal; exclusive
-executor integration, legacy journal migration and production verification
-remain open.
+The owner database has exact AWS version admission and settlement commands
+with global physical uniqueness and an unresolved-effect final hold gate.
+Production credential issuance and verification remain open.
 
-The owner now has a concrete offline executor bridge to the existing Python
-version algorithm, with private commit-before-dispatch admission, raw-plan
-binding, pinned files, explicit temporary credentials and bounded transport.
+The owner has a concrete executor with private commit-before-dispatch
+admission, raw-plan binding, pinned files and bounded transport. Python
+performs read-only pre/post inspection; Rust alone dispatches exact deletion.
+The default-deny host issuer supplies attempt-bound temporary credentials only
+after durable admission. The direct CLI apply command and pre-issued
+executor credentials have been removed.
 Local journal cutover preparation now supports permanent cooperative sealing
 and deterministic bounded export of every intent/receipt filename identity,
 including receipt-only and partially written records. Exact record bytes are
-committed by digest; the export never settles an attempt. Apply refuses sealed
-journals and receipt-only history. Source regressions are unrun.
+committed by digest; the export never settles an attempt. Source regressions
+are unrun.
 Distributed ingestion and global identity denial are implemented in source:
 Modules preserves bounded exact exports and all filename hashes, atomically
 commits an immutable platform-wide cutover and checks it before new version
 dispatch or S3 finalization. Import never establishes terminal evidence.
-Production completeness attestation, IAM isolation, legacy CLI retirement
-and verification remain mandatory before broker activation.
+Production completeness attestation, IAM isolation (including old binaries),
+process containment and verification remain mandatory before broker activation.

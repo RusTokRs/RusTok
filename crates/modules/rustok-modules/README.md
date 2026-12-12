@@ -536,16 +536,17 @@ A permanent global version identity and per-restore pending gate prevent
 cooperating executors from resubmitting. Production dispatch integration and
 provider evidence authentication remain open.
 
-The offline owner version broker now consumes a reviewed plan and pinned
-AWS/Python installation, commits the single-use admission privately, then
-invokes the existing exact-version script once using explicit temporary
-credentials. Its return is only a local observation; production verifier,
-credential isolation and external verification remain open.
+The owner version broker consumes a reviewed plan and pinned AWS/Python
+installation, commits single-use admission, then requests attempt-bound
+temporary credentials from a default-deny host issuer. Python only inspects;
+Rust alone submits the exact version DELETE and validates acknowledgement and
+expected absence. Its return is not settlement. Production issuer, verifier,
+credential isolation and process containment remain open.
 
 Modules now imports the complete independently attested sealed inventory
 in one immutable global transaction. Every filename hash consumes its
 physical identity even for partial or receipt-only records. New physical
 dispatch and S3 finalization fail closed before import. Import never settles
 old effects or grants credentials. Production completeness attestation,
-owner-only database/credential isolation, legacy CLI retirement and provider
-verification remain open.
+owner-only database/credential isolation and provider verification remain
+open. Direct CLI apply is removed; old binaries still require IAM exclusion.

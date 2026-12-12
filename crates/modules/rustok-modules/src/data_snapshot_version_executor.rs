@@ -1,11 +1,13 @@
 //! Offline AWS restore version executor; only the owner broker may dispatch.
 //! The deployment must protect all pinned files, their parent directories,
-//! interpreter/CLI dependencies, journal root and temporary session credentials.
+//! interpreter/CLI dependencies and temporary session credentials.
 use crate::{
     ArtifactDataError, ArtifactDataRestoreCancelRequest, ArtifactDataRestoreCleanupEvidence,
     ArtifactDataRestoreVersionAttempt, ArtifactDataRestoreVersionIdentity,
 };
+use chrono::{DateTime, Utc};
 use rustok_secrets::{ExposeSecret, SecretString};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{path::{Path, PathBuf}, process::Stdio, time::Duration};
@@ -36,18 +38,67 @@ pub struct AwsRestoreVersionInstallation {
     pub aws_digest: String,
     pub scripts_dir: PathBuf,
     pub script_digests: [String; 4],
-    pub journal_dir: PathBuf,
 }
 
-/// One reviewed plan and explicit temporary session. No Clone, Debug or
-/// serialization. The broker consumes this value before any provider dispatch.
+/// Reviewed input only. No pre-issued cleanup credentials enter the executor.
 pub struct AwsRestoreVersionExecutor {
     installation: AwsRestoreVersionInstallation,
     executor_id: Uuid,
     plan: Vec<u8>,
+}
+
+/// Host issuer return, bound to one committed attempt. Never serialized or
+/// returned to a tenant/operator. Only the trusted host can construct it.
+/// Structural validation is not independent AWS issuer/permission evidence.
+pub struct AwsRestoreVersionCredential {
+    attempt_id: Uuid,
     access_key_id: SecretString,
     secret_access_key: SecretString,
     session_token: SecretString,
+    expires_at: DateTime<Utc>,
+}
+
+impl AwsRestoreVersionCredential {
+    pub fn new(
+        attempt_id: Uuid,
+        access_key_id: SecretString,
+        secret_access_key: SecretString,
+        session_token: SecretString,
+        expires_at: DateTime<Utc>,
+    ) -> Result<Self, ArtifactDataError> {
+        if attempt_id.is_nil() || !access_key_id.expose_secret().starts_with("ASIA")
+            || [&access_key_id, &secret_access_key, &session_token].iter()
+                .any(|secret| secret.expose_secret().is_empty()
+                    || secret.expose_secret().chars().any(|c| c.is_whitespace() || c.is_control()))
+            || expires_at <= Utc::now()
+        {
+            return Err(ArtifactDataError::RestorePrecondition);
+        }
+        Ok(Self { attempt_id, access_key_id, secret_access_key, session_token, expires_at })
+    }
+
+    fn verify_for(&self, attempt: &ArtifactDataRestoreVersionAttempt) -> Result<(), ArtifactDataError> {
+        if self.attempt_id != attempt.attempt_id || self.expires_at <= Utc::now() {
+            return Err(uncertain());
+        }
+        Ok(())
+    }
+
+    fn command(&self, program: &Path) -> Command {
+        let mut command = Command::new(program);
+        command.env_clear()
+            .env("AWS_CONFIG_FILE", "/dev/null")
+            .env("AWS_SHARED_CREDENTIALS_FILE", "/dev/null")
+            .env("AWS_ACCESS_KEY_ID", self.access_key_id.expose_secret())
+            .env("AWS_SECRET_ACCESS_KEY", self.secret_access_key.expose_secret())
+            .env("AWS_SESSION_TOKEN", self.session_token.expose_secret())
+            .env("AWS_EC2_METADATA_DISABLED", "true")
+            .env("AWS_MAX_ATTEMPTS", "1")
+            .env("AWS_RETRY_MODE", "standard")
+            .env("AWS_PAGER", "")
+            .env("AWS_CLI_AUTO_PROMPT", "off");
+        command
+    }
 }
 
 /// Local return only. Retain these exact bytes for independent verification.
@@ -63,22 +114,17 @@ impl AwsRestoreVersionExecutor {
         installation: AwsRestoreVersionInstallation,
         executor_id: Uuid,
         plan: Vec<u8>,
-        access_key_id: SecretString,
-        secret_access_key: SecretString,
-        session_token: SecretString,
     ) -> Result<Self, ArtifactDataError> {
         if !cfg!(unix) || executor_id.is_nil() || plan.is_empty() || plan.len() > MAX_PLAN
-            || ![&installation.python, &installation.aws, &installation.scripts_dir,
-                &installation.journal_dir].iter().all(|path| path.is_absolute())
+            || ![&installation.python, &installation.aws, &installation.scripts_dir]
+                .iter().all(|path| path.is_absolute())
             || ![&installation.python_digest, &installation.aws_digest].into_iter()
                 .chain(installation.script_digests.iter())
                 .all(|digest| crate::installation::valid_digest(digest))
-            || [&access_key_id, &secret_access_key, &session_token].iter()
-                .any(|secret| secret.expose_secret().trim().is_empty())
         {
             return Err(ArtifactDataError::RestorePrecondition);
         }
-        Ok(Self { installation, executor_id, plan, access_key_id, secret_access_key, session_token })
+        Ok(Self { installation, executor_id, plan })
     }
 
     pub(crate) fn verify_request(
@@ -109,11 +155,9 @@ impl AwsRestoreVersionExecutor {
         for (name, digest) in SCRIPTS.iter().zip(&i.script_digests) {
             verify_file(&i.scripts_dir.join(name), digest).await?;
         }
-        for directory in [&i.scripts_dir, &i.journal_dir] {
-            let metadata = tokio::fs::symlink_metadata(directory).await.map_err(|_| uncertain())?;
-            if !metadata.is_dir() || metadata.file_type().is_symlink() {
-                return Err(uncertain());
-            }
+        let metadata = tokio::fs::symlink_metadata(&i.scripts_dir).await.map_err(|_| uncertain())?;
+        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+            return Err(uncertain());
         }
         Ok(())
     }
@@ -121,62 +165,104 @@ impl AwsRestoreVersionExecutor {
     pub(crate) async fn execute_once(
         self,
         identity: ArtifactDataRestoreVersionIdentity,
+        credential: AwsRestoreVersionCredential,
     ) -> Result<AwsRestoreVersionExecution, ArtifactDataError> {
-        // Recheck the same files after admission. A failure consumes the
-        // attempt; a paused process or child may still require external fencing.
         self.verify_installation().await?;
         if identity.attempt.executor_id != self.executor_id
             || crate::installation::sha256_digest(&self.plan) != identity.attempt.plan_digest
         {
             return Err(uncertain());
         }
-        let output = tokio::time::timeout(TIMEOUT, self.run(&identity.attempt))
+        credential.verify_for(&identity.attempt)?;
+        let output = tokio::time::timeout(TIMEOUT, self.run(&identity.attempt, &credential))
             .await.map_err(|_| uncertain())??;
-        verify_observation(&self.plan, &identity.attempt, &output)?;
         Ok(AwsRestoreVersionExecution {
             identity, observation_digest: crate::installation::sha256_digest(&output),
             observation: output,
         })
     }
 
-    async fn run(&self, attempt: &ArtifactDataRestoreVersionAttempt) -> Result<Vec<u8>, ArtifactDataError> {
+    // The Python tool is read-only. Exactly one provider mutation lives here,
+    // after owner admission and an unchanged complete reviewed inventory.
+    async fn run(&self, attempt: &ArtifactDataRestoreVersionAttempt, credential: &AwsRestoreVersionCredential)
+        -> Result<Vec<u8>, ArtifactDataError>
+    {
+        let before = self.inspect(attempt, credential, 2).await?;
+        verify_report(&self.plan, attempt, &before, "unchanged")?;
+        self.verify_installation().await?;
+        credential.verify_for(attempt)?;
+        let mut command = credential.command(&self.installation.aws);
+        command.args(["--no-cli-pager", "--no-cli-auto-prompt", "--output", "json",
+            "--region", &attempt.region, "--endpoint-url"])
+            .arg(format!("https://s3.{}.amazonaws.com", attempt.region))
+            .args(["s3api", "delete-object", "--bucket", &attempt.bucket,
+                "--expected-bucket-owner", &attempt.bucket_owner])
+            .arg(format!("--key={}", attempt.storage_key))
+            .arg(format!("--version-id={}", attempt.version_id));
+        let acknowledgement = run_command(command, None, 0).await?;
+        verify_delete_acknowledgement(attempt, &acknowledgement)?;
+        credential.verify_for(attempt)?;
+        let after = self.inspect(attempt, credential, 0).await?;
+        verify_report(&self.plan, attempt, &after, "selected_version_absent")?;
+        Ok(after)
+    }
+
+    async fn inspect(&self, attempt: &ArtifactDataRestoreVersionAttempt,
+        credential: &AwsRestoreVersionCredential, exit_code: i32) -> Result<Vec<u8>, ArtifactDataError>
+    {
         let i = &self.installation;
         let digest = attempt.plan_digest.strip_prefix("sha256:").ok_or_else(uncertain)?;
-        let mut child = Command::new(&i.python)
-            .env_clear()
-            .env("AWS_CONFIG_FILE", "/dev/null")
-            .env("AWS_SHARED_CREDENTIALS_FILE", "/dev/null")
-            .env("AWS_ACCESS_KEY_ID", self.access_key_id.expose_secret())
-            .env("AWS_SECRET_ACCESS_KEY", self.secret_access_key.expose_secret())
-            .env("AWS_SESSION_TOKEN", self.session_token.expose_secret())
-            .env("AWS_EC2_METADATA_DISABLED", "true")
-            .env("AWS_MAX_ATTEMPTS", "1")
-            .env("AWS_RETRY_MODE", "standard")
-            .env("AWS_PAGER", "")
-            .env("AWS_CLI_AUTO_PROMPT", "off")
-            .args(["-I", "-B"])
+        let mut command = credential.command(&i.python);
+        command.args(["-I", "-B"])
             .arg(i.scripts_dir.join(SCRIPTS[0]))
             .arg("--aws-executable").arg(&i.aws)
-            .args(["apply", "--plan", "-", "--confirm-plan-sha256", digest, "--journal-dir"])
-            .arg(&i.journal_dir)
-            .args(["--exclusive-drain", "--owner-approved-abandonment", "--retention-reviewed"])
-            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn().map_err(|_| uncertain())?;
-        let mut input = child.stdin.take().ok_or_else(uncertain)?;
-        let stdout = child.stdout.take().ok_or_else(uncertain)?;
-        let mut output = Vec::new();
-        // Read concurrently with writing the bounded plan; no pipe deadlock.
-        tokio::try_join!(
-            async { input.write_all(&self.plan).await?; input.shutdown().await },
-            async { stdout.take((MAX_OBSERVATION + 1) as u64).read_to_end(&mut output).await.map(|_| ()) },
-        ).map_err(|_| uncertain())?;
-        drop(input);
-        if output.len() > MAX_OBSERVATION || !child.wait().await.map_err(|_| uncertain())?.success() {
-            return Err(uncertain());
-        }
-        Ok(output)
+            .args(["inspect", "--plan", "-", "--confirm-plan-sha256", digest]);
+        run_command(command, Some(&self.plan), exit_code).await
     }
+}
+
+async fn run_command(mut command: Command, plan: Option<&[u8]>, exit_code: i32)
+    -> Result<Vec<u8>, ArtifactDataError>
+{
+    let mut child = command
+        .stdin(if plan.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped()).stderr(Stdio::null())
+        .kill_on_drop(true).spawn().map_err(|_| uncertain())?;
+    let stdout = child.stdout.take().ok_or_else(uncertain)?;
+    let mut output = Vec::new();
+    let input = child.stdin.take();
+    tokio::try_join!(
+        async {
+            if let Some(plan) = plan {
+                let mut input = input.ok_or_else(|| std::io::Error::other("missing plan pipe"))?;
+                input.write_all(plan).await?;
+                input.shutdown().await?;
+            }
+            Ok::<(), std::io::Error>(())
+        },
+        async { stdout.take((MAX_OBSERVATION + 1) as u64).read_to_end(&mut output).await.map(|_| ()) },
+    ).map_err(|_| uncertain())?;
+    if output.len() > MAX_OBSERVATION || child.wait().await.map_err(|_| uncertain())?.code() != Some(exit_code) {
+        return Err(uncertain());
+    }
+    Ok(output)
+}
+
+fn verify_delete_acknowledgement(attempt: &ArtifactDataRestoreVersionAttempt, raw: &[u8])
+    -> Result<(), ArtifactDataError>
+{
+    #[derive(Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct Acknowledgement {
+        version_id: String,
+        #[serde(default)]
+        delete_marker: bool,
+    }
+    let response: Acknowledgement = serde_json::from_slice(raw).map_err(|_| uncertain())?;
+    if response.version_id != attempt.version_id || response.delete_marker != attempt.delete_marker {
+        return Err(uncertain());
+    }
+    Ok(())
 }
 
 async fn verify_file(path: &Path, digest: &str) -> Result<(), ArtifactDataError> {
@@ -243,7 +329,7 @@ fn verify_plan(
         return Err(invalid());
     }
     // The pinned Python parser rejects duplicate keys and performs full
-    // inventory/protection/shape checks before issuing any provider mutation.
+    // inventory/protection/shape checks before the owner issues a mutation.
     Ok(())
 }
 
@@ -260,10 +346,11 @@ fn verify_selection_keys(raw_plan: &[u8], keys: &[String]) -> Result<(), Artifac
     Ok(())
 }
 
-fn verify_observation(
+fn verify_report(
     raw_plan: &[u8],
     attempt: &ArtifactDataRestoreVersionAttempt,
     raw: &[u8],
+    expected_status: &str,
 ) -> Result<(), ArtifactDataError> {
     let plan: Value = serde_json::from_slice(raw_plan).map_err(|_| uncertain())?;
     let report: Value = serde_json::from_slice(raw).map_err(|_| uncertain())?;
@@ -271,7 +358,8 @@ fn verify_observation(
         || report["target"] != target(attempt)
         || report["selection_sha256"] != plan["selection_sha256"]
         || report["key"] != attempt.storage_key || report["version_id"] != attempt.version_id
-        || report["kind"] != kind(attempt) || report["status"] != "selected_version_absent"
+        || report["kind"] != kind(attempt) || report["status"] != expected_status
+        || (expected_status == "unchanged" && report["state"] != plan["before"])
         || report["physical_reclamation_proven"] != false
         || report["external_quiescence_proven"] != false
         || report["finalization_authority"] != false || !report["state"].is_object()
@@ -312,6 +400,23 @@ mod tests {
     }
 
     #[test]
+    fn acknowledgement_requires_exact_version_and_marker() {
+        let mut attempt = attempt();
+        assert!(verify_delete_acknowledgement(&attempt, br#"{"VersionId":"exact-version"}"#).is_ok());
+        for raw in [
+            br#"{"VersionId":"other"}"#.as_slice(),
+            br#"{"VersionId":"exact-version","DeleteMarker":true}"#.as_slice(),
+            br#"{"VersionId":"exact-version","VersionId":"other"}"#.as_slice(),
+            br#"{"VersionId":"exact-version","DeleteMarker":null}"#.as_slice(),
+        ] {
+            assert!(verify_delete_acknowledgement(&attempt, raw).is_err());
+        }
+        attempt.delete_marker = true;
+        assert!(verify_delete_acknowledgement(&attempt, br#"{"VersionId":"exact-version","DeleteMarker":true}"#).is_ok());
+        assert!(verify_delete_acknowledgement(&attempt, br#"{"VersionId":"exact-version"}"#).is_err());
+    }
+
+    #[test]
     fn observation_is_exact_and_never_finalization_authority() {
         let attempt = attempt();
         let plan = serde_json::to_vec(&json!({"selection_sha256": "reviewed"})).unwrap();
@@ -322,12 +427,12 @@ mod tests {
             "status": "selected_version_absent", "physical_reclamation_proven": false,
             "external_quiescence_proven": false, "finalization_authority": false, "state": {}
         });
-        assert!(verify_observation(&plan, &attempt, &serde_json::to_vec(&report).unwrap()).is_ok());
+        assert!(verify_report(&plan, &attempt, &serde_json::to_vec(&report).unwrap(), "selected_version_absent").is_ok());
         for (field, value) in [("version_id", json!("other")), ("kind", json!("delete_marker")),
             ("status", json!("unchanged")), ("finalization_authority", json!(true))] {
             let previous = report[field].clone();
             report[field] = value;
-            assert!(verify_observation(&plan, &attempt, &serde_json::to_vec(&report).unwrap()).is_err());
+            assert!(verify_report(&plan, &attempt, &serde_json::to_vec(&report).unwrap(), "selected_version_absent").is_err());
             report[field] = previous;
         }
     }

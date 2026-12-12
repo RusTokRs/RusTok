@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Reviewed single-version removal for an abandoned, already hidden restore key.
+"""Read-only reviewed version evidence and historical journal export.
 
-Commercial AWS general-purpose buckets only. No retention bypass, unversioned
-delete, multipart abort, automatic retry, policy changes or finalization.
+No provider mutation, credential issuance or finalization. The Modules owner
+alone dispatches exact-version deletion after durable admission.
 """
 import argparse
 import copy
@@ -180,7 +180,7 @@ def open_journal(directory):
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
-            raise Error("version already attempted or journal busy; never dispatch concurrently") from exc
+            raise Error("journal busy; never export concurrently") from exc
         info = os.fstat(fd)
         if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
             raise Error("journal directory must be owned by the operator with mode 0700")
@@ -199,7 +199,7 @@ def journal_record(directory_fd, name, value):
         fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
                      0o600, dir_fd=directory_fd)
     except FileExistsError as exc:
-        raise Error("version already attempted or journal record exists; never resend") from exc
+        raise Error("journal record exists; never replace") from exc
     with os.fdopen(fd, "wb") as handle:
         handle.write(raw)
         handle.flush()
@@ -230,7 +230,7 @@ def journal_file_digest(directory_fd, name):
 
 
 def seal_journal(directory):
-    """Irrevocably stop cooperating local writers and export every consumed stem.
+    """Seal the historical journal and export every consumed stem.
 
     A filename is the durable admission identity even when its body is empty,
     truncated or unreadable as JSON. Never interpret a receipt as settlement.
@@ -263,43 +263,6 @@ def seal_journal(directory):
         os.close(directory_fd)
 
 
-def apply(aws, plan, journal_dir):
-    validate_plan(aws, plan)
-    # A plan is single-use in normal operation: an absent or altered version
-    # is not permission to issue another delete. Uncertain outcomes must be
-    # investigated rather than automatically retried.
-    if make_plan(aws, plan["selection"], plan["selection_sha256"], plan["key"],
-                 plan["version_id"], plan["kind"]) != plan:
-        raise Error("reviewed version inventory or protection drift")
-    identity = journal_identity(plan)
-    shared = _i._m._shared
-    stem = shared.digest(identity).split(":", 1)[1]
-    commitment = {"schema": "rustok-aws-s3-version-attempt-v1", "identity": identity,
-                  "plan_digest": shared.digest(plan)}
-    directory_fd = open_journal(journal_dir)
-    try:
-        if journal_exists(directory_fd, SEAL):
-            raise Error("journal sealed for migration; local dispatch permanently disabled")
-        # A receipt-only history (including a partial receipt) also consumes
-        # the physical identity. Check under the same exclusive journal lock.
-        if journal_exists(directory_fd, stem + ".receipt.json"):
-            raise Error("version already attempted or journal record exists; never resend")
-        journal_record(directory_fd, stem + ".intent.json", commitment)
-        result = aws.call("delete-object", [f"--key={plan['key']}", f"--version-id={plan['version_id']}"])
-        if (not isinstance(result, dict) or result.get("VersionId") != plan["version_id"]
-                or result.get("DeleteMarker", False) is not (plan["kind"] == "delete_marker")):
-            raise Error("delete response did not identify reviewed version; inspect before further action")
-        observation = inspect(aws, plan)
-        if observation["status"] != "selected_version_absent":
-            raise Error("delete acknowledged but exact absence not confirmed")
-        journal_record(directory_fd, stem + ".receipt.json",
-                       {"schema": "rustok-aws-s3-version-observed-v1",
-                        "intent": commitment, "observation_digest": shared.digest(observation)})
-        return observation
-    finally:
-        os.close(directory_fd)
-
-
 def read_plan(path, digest):
     if not re.fullmatch(r"[0-9a-f]{64}", digest):
         raise Error("reviewed plan SHA-256 required")
@@ -328,16 +291,9 @@ def main():
     command.add_argument("--key", required=True)
     command.add_argument("--version-id", required=True)
     command.add_argument("--kind", required=True, choices=("version", "delete_marker"))
-    for action in ("apply", "inspect"):
-        command = sub.add_parser(action)
-        command.add_argument("--plan", required=True)
-        command.add_argument("--confirm-plan-sha256", required=True)
-        if action == "apply":
-            command.add_argument("--journal-dir", required=True,
-                                 help="existing private durable directory shared by all invocations")
-            command.add_argument("--exclusive-drain", action="store_true", required=True)
-            command.add_argument("--owner-approved-abandonment", action="store_true", required=True)
-            command.add_argument("--retention-reviewed", action="store_true", required=True)
+    command = sub.add_parser("inspect")
+    command.add_argument("--plan", required=True)
+    command.add_argument("--confirm-plan-sha256", required=True)
     command = sub.add_parser("seal-journal", help="seal local dispatch and export all consumed identities; no AWS calls")
     command.add_argument("--journal-dir", required=True)
     args = parser.parse_args()
@@ -353,7 +309,7 @@ def main():
         else:
             plan = read_plan(args.plan, args.confirm_plan_sha256)
             aws = _i._m.Aws(plan["selection"]["target"], args.profile, executable=args.aws_executable)
-            report = apply(aws, plan, args.journal_dir) if args.action == "apply" else inspect(aws, plan)
+            report = inspect(aws, plan)
         raw = (json.dumps(report, ensure_ascii=True, sort_keys=True, indent=2) + "\n").encode("ascii")
         if len(raw) > MAX_PLAN:
             raise Error("report exceeds size bound")

@@ -2770,11 +2770,12 @@ settlement, with permanent physical identity uniqueness and one pending
 attempt per restore. Actual trusted dispatch, offline journal cutover,
 provider authentication and production completion remain open.
 
-A concrete offline owner broker now dispatches the pinned existing AWS
-version operator after private durable admission. Production host wiring,
+The owner broker invokes the pinned AWS CLI for exact deletion only after
+private durable admission and an attempt-bound host credential return.
+Python is read-only and direct apply is removed. Production host wiring,
 exclusive credential isolation and independent provider verification remain
 open. The owner now imports the complete independently attested offline
 inventory atomically, stores every consumed filename hash (even partial
 or receipt-only), and denies new version dispatch or S3 finalization before
-cutover. The host completeness verifier, legacy CLI retirement and actual
-IAM/provider exclusion remain uncomposed.
+cutover. The host completeness verifier, production issuer, process containment
+and actual IAM/provider exclusion remain uncomposed.
