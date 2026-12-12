@@ -46,12 +46,26 @@ is owned by connector-module installation; an external-only distribution does
 not install it.
 
 The packaged `iggy-server` executable is an optional deployment component.
-Operators install it independently by placing it at the configured executable
-path. The connector admin exposes installation instructions when the component
-is absent and a mode activation action when installed. The action stages the
-desired connector mode. The existing Events delivery profile and controlled
-restart still govern when the process runs. The default Compose stack starts
-without its separately managed Iggy service.
+See the [Core installation boundary](./2026-12-03-separate-outbox-and-iggy-profiles.md#installation-boundary).
+External mode models a separately managed integration dependency: configure
+its endpoint and credential references without installing a local broker.
+
+For local mode distinguish unsupported platform, module not installed,
+installation pending or failed, and installed artifact ready. If the platform
+is supported but the module is absent, show “Iggy is not installed. Install?”
+After explicit operator confirmation use the existing platform module
+installation workflow to request the optional Iggy Connector build including
+its compatible broker artifact. Until the installed release confirms the
+artifact, do not report it ready. Do not substitute an executable found on
+PATH for proof of a successful platform module installation. The confirmation
+must not activate bundled mode or switch Events from Outbox. Selecting a
+connector mode and admitting a delivery-profile cutover are separate actions.
+
+Implementation gap: the current server image has no connector-owned delivery
+step for the bundled executable. Until artifact delivery is wired to the
+installer, the admin only offers manual provisioning instructions. Do not
+expose an action that claims it will install the broker when it cannot.
+
 
 ## Consequences
 

@@ -22,6 +22,13 @@ after startup has connected and admitted the broker topology.
 The default `docker compose up -d` starts the stack without Iggy. To run a
 separately managed broker for external mode, use `docker compose --profile iggy up -d`.
 
+The [target installation workflow](../../../../DECISIONS/2026-07-23-iggy-bundled-single-node-deployment.md#decision)
+requires explicit operator confirmation and a connector-owned broker artifact.
+The current UI only shows manual provisioning instructions; it cannot yet
+queue an installation that delivers the executable. An external connection
+does not provision a local broker. Neither operation changes the Events
+delivery profile.
+
 For local mode, install a compatible Apache Iggy 0.10 `iggy-server` executable on
 the RusToK host in `PATH` or at the configured `settings.rustok.events.iggy.bundled.executable`
 path. In a container, mount the executable read-only and mount the configured
