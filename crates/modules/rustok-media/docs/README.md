@@ -175,6 +175,16 @@ windows, not worker cancellation or provider quiescence: the older worker may
 continue I/O, but its UUID cannot publish or settle a replacement. Object-write
 intents protect separately keyed output. Retryable staging/storage/DB failures
 release the exact upload claim to Pending; content validation stays terminal.
+Staging finalization has two independent process-local body slots, acquired
+before a new claim and held through publication/settlement. Published replay
+needs no slot. Saturation is a retryable storage-category error without a
+session state change. Staging GET and body collection share a 30-second
+deadline; timeout releases the exact claim for retry. After reading, the
+attempt must still be current and unexpired before starting an immutable PUT,
+and its soft takeover timestamp is refreshed. The publication transaction
+still fences the attempt after PUT; the read deadline does not cancel PUT or
+database publication. These slots are separate from REST and rendition
+admission and do not bound all process memory.
 Recovery is request-driven; there is no autonomous rendition re-encoder.
 The write port marks in-progress conflicts retryable and releases the owner
 operation receipt, so the same idempotency key can resume the exact request.

@@ -223,6 +223,34 @@ const OBJECT_WRITE_WRITTEN: &str = "written";
 const OBJECT_WRITE_CLEANUP_PENDING: &str = "cleanup_pending";
 const OBJECT_WRITE_PUBLICATION_GRACE_MINUTES: i64 = 15;
 const UPLOAD_FINALIZATION_LEASE_SECONDS: i64 = 60;
+const STAGING_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+static STAGING_FINALIZATION_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
+// Use the existing retryable storage-error contract for temporary staging
+// admission/read failures. No new terminal receipt or lifecycle state.
+fn staging_unavailable(kind: std::io::ErrorKind, message: &'static str) -> MediaError {
+    object_store::Error::Generic {
+        store: "Media staging",
+        source: Box::new(std::io::Error::new(kind, message)),
+    }.into()
+}
+
+fn try_staging_slot(
+    slots: &tokio::sync::Semaphore,
+) -> Result<tokio::sync::SemaphorePermit<'_>> {
+    slots.try_acquire().map_err(|_| staging_unavailable(
+        std::io::ErrorKind::WouldBlock, "staging finalization capacity is busy",
+    ))
+}
+
+async fn read_staging_before<T>(
+    timeout: std::time::Duration,
+    read: impl std::future::Future<Output = Result<T>>,
+) -> Result<T> {
+    tokio::time::timeout(timeout, read).await.map_err(|_| staging_unavailable(
+        std::io::ErrorKind::TimedOut, "staging object read timed out",
+    ))?
+}
 const RENDITION_PROCESSING_LEASE_MINUTES: i64 = 5;
 
 // Syntax observation is distinct from owner-row authorization. Historical
@@ -1203,6 +1231,9 @@ impl MediaService {
             return self.get(tenant_id, asset.id).await;
         }
         let staging_path = owned_staging_path(&session)?;
+        // Replay of a published asset above needs no body slot. Reject
+        // excess new work before claiming a session or fetching its bytes.
+        let _permit = try_staging_slot(&STAGING_FINALIZATION_SLOTS)?;
         let now = Utc::now().fixed_offset();
         let attempt_id = generate_id();
         let stale_before = now - chrono::Duration::seconds(UPLOAD_FINALIZATION_LEASE_SECONDS);
@@ -1265,67 +1296,55 @@ impl MediaService {
             )));
         }
 
-        let data = match self
-            .storage
-            .objects
-            .get(&staging_path)
-            .await
-        {
-            Ok(result) => {
-                let staged_size = result.meta.size;
-                if staged_size > DEFAULT_MAX_SIZE {
-                    let error = MediaError::FileTooLarge {
-                        size: staged_size,
-                        max: DEFAULT_MAX_SIZE,
-                    };
-                    self.settle_upload_session_failure(tenant_id, session_id, attempt_id, &error)
-                        .await;
-                    return Err(error);
-                }
-                if session
-                    .expected_size
-                    .is_some_and(|expected| expected != staged_size as i64)
-                {
-                    let reason = format!(
-                        "staged object has {staged_size} bytes; expected {}",
-                        session.expected_size.unwrap_or_default()
-                    );
-                    let error = MediaError::InvalidMediaContent {
-                        declared: session.expected_mime_type,
-                        reason,
-                    };
-                    self.settle_upload_session_failure(tenant_id, session_id, attempt_id, &error).await;
-                    return Err(error);
-                }
-                match read_exact_media_body(result, staged_size, &session.expected_mime_type).await {
-                    Ok(bytes) => bytes,
-                    Err(error) => {
-                        self.settle_upload_session_failure(tenant_id, session_id, attempt_id, &error)
-                            .await;
-                        return Err(error);
-                    }
-                }
+        let read = async {
+            let result = self.storage.objects.get(&staging_path).await?;
+            let staged_size = result.meta.size;
+            if staged_size > DEFAULT_MAX_SIZE {
+                return Err(MediaError::FileTooLarge {
+                    size: staged_size,
+                    max: DEFAULT_MAX_SIZE,
+                });
             }
+            if let Some(expected) = session.expected_size
+                && i64::try_from(staged_size).ok() != Some(expected)
+            {
+                return Err(MediaError::InvalidMediaContent {
+                    declared: session.expected_mime_type.clone(),
+                    reason: format!("staged object has {staged_size} bytes; expected {expected}"),
+                });
+            }
+            read_exact_media_body(result, staged_size, &session.expected_mime_type).await
+        };
+        let data = match read_staging_before(STAGING_READ_TIMEOUT, read).await {
+            Ok(data) => data,
             Err(error) => {
-                let error = MediaError::from(error);
                 self.settle_upload_session_failure(tenant_id, session_id, attempt_id, &error)
                     .await;
                 return Err(error);
             }
         };
-        if session
-            .expected_size
-            .is_some_and(|expected| expected != data.len() as i64)
-        {
-            let reason = format!(
-                "staged object has {} bytes; expected {}",
-                data.len(),
-                session.expected_size.unwrap_or_default()
-            );
-            let error = MediaError::InvalidMediaContent {
-                declared: session.expected_mime_type,
-                reason,
-            };
+
+        // Avoid starting a new immutable PUT for an expired or replaced
+        // attempt after a slow read. Publication still checks the exact
+        // attempt inside the SQL transaction after PUT.
+        let now = Utc::now().fixed_offset();
+        let refreshed = UploadSessionEntity::update_many()
+            .col_expr(UploadSessionCol::UpdatedAt, sea_orm::sea_query::Expr::value(now))
+            .filter(UploadSessionCol::Id.eq(session_id))
+            .filter(UploadSessionCol::TenantId.eq(tenant_id))
+            .filter(UploadSessionCol::StagingKey.eq(&session.staging_key))
+            .filter(UploadSessionCol::State.eq(UploadState::Finalizing.as_str()))
+            .filter(UploadSessionCol::AttemptId.eq(attempt_id))
+            .filter(UploadSessionCol::ExpiresAt.gt(now))
+            .exec(&self.db)
+            .await;
+        let error = match refreshed {
+            Ok(result) if result.rows_affected == 1 => None,
+            Ok(_) if session.expires_at <= now => Some(MediaError::UploadSessionExpired(session_id)),
+            Ok(_) => Some(MediaError::RenditionInProgress(session_id)),
+            Err(error) => Some(error.into()),
+        };
+        if let Some(error) = error {
             self.settle_upload_session_failure(tenant_id, session_id, attempt_id, &error).await;
             return Err(error);
         }
@@ -3263,6 +3282,20 @@ mod tests {
             data: Bytes::from(data),
             owner_module: None,
         }
+    }
+
+    #[tokio::test]
+    async fn staging_admission_and_read_timeout_are_retryable() {
+        let slots = tokio::sync::Semaphore::new(1);
+        let permit = super::try_staging_slot(&slots).unwrap();
+        assert!(matches!(super::try_staging_slot(&slots), Err(MediaError::Storage(_))));
+        let result = super::read_staging_before(
+            std::time::Duration::from_millis(20),
+            std::future::pending::<crate::Result<()>>(),
+        ).await;
+        assert!(matches!(result, Err(MediaError::Storage(_))));
+        drop(permit);
+        assert!(super::try_staging_slot(&slots).is_ok());
     }
 
     #[tokio::test]
