@@ -27,6 +27,7 @@ use super::{
 };
 use crate::{
     CHANNEL_INDEX_IDENTITY_READ_CLAIM, ChannelIndexIdentityReadPort, ChannelIndexIdentitySelector,
+    channel_index_read_scope,
 };
 
 pub struct ChannelIndexIdentityGrpcService {
@@ -113,11 +114,14 @@ impl ChannelIndexIdentityService for ChannelIndexIdentityGrpcService {
         .with_claim(CHANNEL_INDEX_IDENTITY_READ_CLAIM);
         context.deadline_ms = Some(input.deadline_ms);
         context.traceparent = input.traceparent;
+        channel_index_read_scope(&context).map_err(to_status)?;
+        selector.validate().map_err(to_status)?;
         let result = self
             .owner
-            .read_index_identity(context, selector)
+            .read_index_identity(context, selector.clone())
             .await
             .map_err(to_status)?;
+        result.validate_for(tenant_id, &selector).map_err(to_status)?;
         Ok(Response::new(ReadIdentityResponse {
             tenant_id: result.tenant_id.to_string(),
             generation: result.generation,

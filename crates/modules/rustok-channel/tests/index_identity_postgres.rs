@@ -156,14 +156,27 @@ async fn verify_observations(
     );
     let mut denied = context(TENANT);
     denied.claims.clear();
-    assert_eq!(
-        local
-            .read_index_identity(denied, All)
-            .await
-            .unwrap_err()
-            .kind,
-        PortErrorKind::Forbidden,
-    );
+    for port in [
+        local as &dyn ChannelIndexIdentityReadPort,
+        remote as &dyn ChannelIndexIdentityReadPort,
+    ] {
+        assert_eq!(
+            port.read_index_identity(denied.clone(), All)
+                .await
+                .unwrap_err()
+                .kind,
+            PortErrorKind::Forbidden,
+        );
+        let mut blank_actor = context(TENANT);
+        blank_actor.actor = PortActor::service(" ");
+        assert_eq!(
+            port.read_index_identity(blank_actor, All)
+                .await
+                .unwrap_err()
+                .kind,
+            PortErrorKind::Forbidden,
+        );
+    }
     let initial = remote.read_index_identity(context(TENANT), All).await?;
     assert_eq!(initial.generation, 0);
     assert!(initial.channel_ids.is_empty());

@@ -8,7 +8,11 @@ membership, including inactive Channels.
 The optional `grpc-client` and `grpc-server` features provide the
 `rustok.channel.v1.ChannelIndexIdentityService` adapter. The standalone service
 validates the service credential and tenant allowlist before delegating to the
-owner. See [standalone Channel configuration](../README.md#standalone-index-identity-service).
+owner. Both embedded and remote callers must supply a nonblank service actor,
+the identity-read claim, a tenant UUID and a deadline of at most 30 seconds.
+The gRPC server validates the selector and the owner response before returning
+it; the client independently checks tenant, generation, membership bounds and
+UUID ordering. These are source changes; execution evidence remains pending. See [standalone Channel configuration](../README.md#standalone-index-identity-service).
 
 ## Public module availability
 

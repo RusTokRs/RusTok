@@ -9,9 +9,9 @@
  */
 
 use async_trait::async_trait;
-use rustok_api::{PortActorKind, PortContext, PortError};
+use rustok_api::{PortContext, PortError};
 use rustok_channel_ports::{
-    CHANNEL_INDEX_IDENTITY_READ_CLAIM, ChannelIndexIdentityReadPort, ChannelIndexIdentitySelector,
+    ChannelIndexIdentityReadPort, ChannelIndexIdentitySelector,
     ChannelIndexIdentitySnapshot, MAX_CHANNEL_INDEX_IDENTITIES, channel_index_read_scope,
 };
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, Value};
@@ -111,17 +111,6 @@ impl ChannelIndexIdentityReadPort for PostgresChannelIndexIdentity {
         selector: ChannelIndexIdentitySelector,
     ) -> Result<ChannelIndexIdentitySnapshot, PortError> {
         let (tenant_id, deadline) = channel_index_read_scope(&context)?;
-        if context.actor.kind != PortActorKind::Service
-            || !context
-                .claims
-                .iter()
-                .any(|claim| claim == CHANNEL_INDEX_IDENTITY_READ_CLAIM)
-        {
-            return Err(PortError::forbidden(
-                "channel.index_identity_forbidden",
-                "Channel identity snapshots require the dedicated service grant",
-            ));
-        }
         tokio::time::timeout(deadline, Self::read_in(&self.db, tenant_id, selector))
             .await
             .map_err(|_| {
