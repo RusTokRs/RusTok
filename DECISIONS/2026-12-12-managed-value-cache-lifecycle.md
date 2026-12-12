@@ -132,6 +132,9 @@ resolved target allocation, including its policy and Redis client. Their
 existing local observations, bus and metrics remain separate from the
 target. No mutable target is published yet. A value-cache change must not
 redirect authority-bearing rate-limit counters or acquired leases.
+Generation catch-up preserves exact Redis signed-64-bit counters without
+Lua numeric conversion and does not certify a repair rejected by the local
+monotonic observation. Candidate preparation rejects exhausted counters.
 Cross-target atomic publication, owner-specific recovery and distributed
 subscriber coordination remain open.
 This decision does not expose administrative hot switching.

@@ -117,6 +117,8 @@ same resolved target allocation. The generation store's observations and
 the local invalidation bus retain their existing identities. The target
 is still immutable. Rate-limit counters and acquired leases keep their
 coordination authority; changing a value cache must not redirect them.
+Generation catch-up preserves exact Redis signed-64-bit counters and does not
+certify a repair rejected by a newer local observation.
 Redis mode or endpoint changes remain unavailable.
 `wait_for_retired_value_backends` waits for admitted backend I/O and construction
 futures to settle; the host bounds this wait and records failure on timeout.

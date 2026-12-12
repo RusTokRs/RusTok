@@ -15,9 +15,18 @@ const MAX_GENERATION_NAMESPACE_BYTES: usize = 512;
 /// Advance the shared counter to a trusted local observation, never lowering it.
 #[cfg(feature = "redis-cache")]
 const GENERATION_CATCH_UP_SCRIPT: &str = r#"
-local current = tonumber(redis.call('GET', KEYS[1]) or '0')
-local target = tonumber(ARGV[1])
-if current < target then
+-- Lua numbers cannot represent all signed 64-bit integers exactly.
+local maximum = '9223372036854775807'
+local function valid(value)
+    return (value == '0' or string.match(value, '^[1-9][0-9]*$') ~= nil)
+        and (#value < #maximum or (#value == #maximum and value <= maximum))
+end
+local current = redis.call('GET', KEYS[1]) or '0'
+local target = ARGV[1]
+if not valid(current) or not valid(target) then
+    return redis.error_reply('ERR invalid cache generation counter')
+end
+if #current < #target or (#current == #target and current < target) then
     redis.call('SET', KEYS[1], target)
     return target
 end
@@ -215,17 +224,15 @@ impl CacheNamespaceGenerationStore {
                         // trusted observation back and converge on it when Redis accepts the write.
                         match self.catch_up_shared(client, &namespace_key, local).await {
                             Ok(healed) => {
-                                match self.observe_shared(&namespace_key, healed) {
-                                    Ok(()) => {}
-                                    Err(error) => tracing::warn!(
-                                        %error,
-                                        namespace,
-                                        "Shared cache generation catch-up was not recorded locally"
-                                    ),
-                                }
                                 self.metrics
                                     .shared_catch_up_writes
                                     .fetch_add(1, Ordering::Relaxed);
+                                // A concurrent observation can advance the local floor while
+                                // the script is in flight. Never certify an older result.
+                                if let Err(error) = self.observe_shared(&namespace_key, healed) {
+                                    self.metrics.read_failures.fetch_add(1, Ordering::Relaxed);
+                                    return Err(error);
+                                }
                                 self.metrics.shared_reads.fetch_add(1, Ordering::Relaxed);
                                 tracing::warn!(
                                     namespace,
@@ -254,7 +261,7 @@ impl CacheNamespaceGenerationStore {
                                     "Shared cache generation regressed and could not be restored; this namespace stays divergent until Redis recovers"
                                 );
                                 return Ok(CacheNamespaceGeneration {
-                                    value: local,
+                                    value: self.local_snapshot(&namespace_key).unwrap_or(local),
                                     source: CacheGenerationSource::LocalFallback,
                                 });
                             }
@@ -470,10 +477,10 @@ impl CacheNamespaceGenerationStore {
             "generation GET",
             redis::cmd("GET")
                 .arg(key)
-                .query_async::<Option<u64>>(&mut connection),
+                .query_async::<Option<String>>(&mut connection),
         )
         .await?;
-        Ok(value.unwrap_or(0))
+        value.as_deref().map(parse_redis_generation).transpose().map(|value| value.unwrap_or(0))
     }
 
     /// Restore a lost shared counter from this process's trusted local observation.
@@ -493,15 +500,16 @@ impl CacheNamespaceGenerationStore {
             client.get_multiplexed_async_connection(),
         )
         .await?;
-        generation_timeout(
+        let healed = generation_timeout(
             self.operation_timeout,
             "generation catch-up",
             redis::Script::new(GENERATION_CATCH_UP_SCRIPT)
                 .key(key)
-                .arg(trusted_generation)
-                .invoke_async::<u64>(&mut connection),
+                .arg(trusted_generation.to_string())
+                .invoke_async::<String>(&mut connection),
         )
-        .await
+        .await?;
+        parse_redis_generation(&healed)
     }
 
     #[cfg(feature = "redis-cache")]
@@ -734,13 +742,19 @@ pub(crate) async fn read_candidate_generation(
 }
 
 #[cfg(feature = "redis-cache")]
+fn parse_redis_generation(value: &str) -> Result<u64, CacheGenerationError> {
+    value.parse::<u64>().ok().filter(|number| {
+        *number <= i64::MAX as u64 && number.to_string() == value
+    }).ok_or_else(|| CacheGenerationError::Redis("invalid cache generation counter".into()))
+}
+
+#[cfg(feature = "redis-cache")]
 fn parse_candidate_generation(value: Option<&str>) -> rustok_core::Result<Option<u64>> {
     let Some(value) = value else { return Ok(None) };
-    let parsed = value.parse::<u64>().ok().filter(|number| {
-        *number < i64::MAX as u64 && number.to_string() == value
-    }).ok_or_else(|| rustok_core::Error::Cache(
-        "candidate generation is malformed or exhausted".into(),
-    ))?;
+    let parsed = parse_redis_generation(value).ok().filter(|number| *number < i64::MAX as u64)
+        .ok_or_else(|| rustok_core::Error::Cache(
+            "candidate generation is malformed or exhausted".into(),
+        ))?;
     Ok(Some(parsed))
 }
 
@@ -1024,6 +1038,49 @@ mod tests {
             rendered.contains("re-read the generation instead of bumping again"),
             "the message must prevent a double rotation: {rendered}"
         );
+    }
+
+    #[cfg(feature = "redis-cache")]
+    #[test]
+    fn redis_generation_parser_preserves_exact_signed_integer_range() {
+        for value in [0, 9_007_199_254_740_993, i64::MAX as u64] {
+            assert_eq!(parse_redis_generation(&value.to_string()).unwrap(), value);
+        }
+        for invalid in ["-1", "+1", "01", "1.5", "1e3", "9223372036854775808"] {
+            assert!(parse_redis_generation(invalid).is_err());
+        }
+    }
+
+    #[cfg(feature = "redis-cache")]
+    #[tokio::test]
+    #[ignore = "requires an isolated Redis instance via RUSTOK_CACHE_REAL_REDIS_URL"]
+    async fn redis_generation_catch_up_preserves_precision_and_never_rewinds() {
+        let url = std::env::var("RUSTOK_CACHE_REAL_REDIS_URL").unwrap();
+        let service = CacheService::from_mode(crate::CacheDeploymentMode::Redis, Some(&url));
+        let store = service.namespace_generations();
+        let client = service.redis_client().unwrap();
+        let namespace = format!("catch-up-regression-{}", uuid::Uuid::new_v4());
+        let key = generation_key(&namespace).unwrap();
+        let mut connection = client.get_multiplexed_async_connection().await.unwrap();
+        let floor = 9_007_199_254_740_993_u64;
+        store.seed_local(&namespace, floor).unwrap();
+        let healed = store.read_verified_shared(&namespace).await.unwrap();
+        let stored: String = redis::cmd("GET").arg(&key).query_async(&mut connection).await.unwrap();
+        assert_eq!(healed.value(), floor);
+        assert_eq!(stored, floor.to_string());
+        let newer = i64::MAX as u64 - 1;
+        redis::cmd("SET").arg(&key).arg(newer.to_string()).query_async::<()>(&mut connection).await.unwrap();
+        assert_eq!(store.catch_up_shared(client, &key, floor).await.unwrap(), newer);
+        assert_eq!(store.bump(&namespace).await.unwrap().value(), i64::MAX as u64);
+        assert_eq!(store.read_verified_shared(&namespace).await.unwrap().value(), i64::MAX as u64);
+        redis::cmd("SET").arg(&key).arg("01").query_async::<()>(&mut connection).await.unwrap();
+        let malformed = store.catch_up_shared(client, &key, floor).await;
+        let verified = store.read_verified_shared(&namespace).await;
+        let stored: String = redis::cmd("GET").arg(&key).query_async(&mut connection).await.unwrap();
+        redis::cmd("DEL").arg(&key).query_async::<i64>(&mut connection).await.unwrap();
+        assert!(malformed.is_err());
+        assert!(verified.is_err());
+        assert_eq!(stored, "01");
     }
 
     #[test]

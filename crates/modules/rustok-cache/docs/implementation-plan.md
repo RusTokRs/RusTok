@@ -598,6 +598,10 @@ coordinator is introduced. Existing distributed counters and acquired
 leases are intentionally not migrated by value-cache activation. The
 shared target remains immutable until the full authority and subscriber
 handoff can be published safely.
+Shared generation catch-up compares canonical signed-64-bit decimal strings
+atomically, avoiding Lua rounding. A failed local observation after repair
+is not reported as verified shared authority. Serving and candidate GET
+validation share one parser; the candidate still rejects exhausted counters.
 Live activation and fleet cutover remain open.
 The reversible local admission barrier now shares the terminal I/O lock:
 a single owner drains admitted futures within a bounded acquisition deadline;
