@@ -61,8 +61,19 @@ and a retry of the desired allowlist publishes nothing. Without an active
 source baseline it cannot certify refreshed Index data. The command is
 bounded to 128 affected Variants and 4,096 verified levels: overflow or failed
 publication rolls back the complete warehouse edit. Larger changes need a
-separate bounded staging workflow. This adds no public command or stored
-channel-specific stock projection.
+separate bounded staging workflow. This adds no public command.
+
+The separate `refresh_channel_stock_index` operation persists one explicit
+Channel/Variant batch in the configured Index destination. In one native
+PostgreSQL snapshot it binds the active Channel ID and slug and reads
+Inventory's current revision and channel-visible quantity. The scope key
+includes the Channel ID and slug; refresh retries reuse the same delivery
+identity and retained deletions write tombstones. The opt-in query rule
+withholds an old scope when its Inventory revision changes or its Channel
+is disabled, even if the saved row still exists. A freshly observed zero
+remains a row. This is a non-serving materialization primitive, not an
+automatically discovered/backfilled source, public sellability promise, or
+durable cross-database channel refresh worker.
 
 ## Ownership and selection
 

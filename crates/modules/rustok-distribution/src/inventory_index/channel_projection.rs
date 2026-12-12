@@ -1,0 +1,271 @@
+//! Explicit same-schema Inventory → Index materialization for one Channel scope.
+use std::{collections::BTreeMap, time::Duration};
+
+use rustok_api::PortContext;
+use rustok_channel::index_projection::POSTGRES_ACTIVE_CHANNEL_SELECTORS;
+use rustok_index::{
+    DomainError, EntityKey, EntityName, FieldCardinality, FieldName, IndexField, IndexMutation,
+    IndexRecord, IndexSchema, IndexValue, IndexValueType, LocaleMode, ModuleName,
+    MutationApplyOutcome, MutationDelivery, PostgresIndexQueryAdmissionCatalog,
+    PostgresMutationStore, PostgresQueryEntityAdmission, PostgresSchemaRegistrationStore,
+    SchemaRef, SchemaRegistry, SchemaVersion, lock_index_storage_identity,
+};
+use rustok_inventory::source_history::{
+    InventorySourceError, MAX_SOURCE_PAGE, index_projection::POSTGRES_CURRENT_STOCK,
+    load_channel_stock_in_transaction,
+};
+use rustok_product::index_projection::POSTGRES_LIVE_VARIANT_IDENTITIES;
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, DbErr, Statement, TransactionTrait};
+use thiserror::Error;
+use uuid::Uuid;
+
+const STOCK_NAMESPACE: Uuid = Uuid::from_u128(0xa389dffc19e04d439fffd7ea25c25937);
+const DELIVERY_NAMESPACE: Uuid = Uuid::from_u128(0x1145fb5ca0224fcaa028b65bf653a0ed);
+
+#[derive(Debug, Clone)]
+pub struct ChannelStockRefresh {
+    pub context: PortContext,
+    pub channel_id: Uuid,
+    pub baseline_id: Uuid,
+    pub variants: Vec<Uuid>,
+    pub index_storage_id: Uuid,
+}
+
+#[derive(Debug, Error)]
+pub enum ChannelStockRefreshError {
+    #[error("scoped stock refresh requires a valid, bounded PostgreSQL request")]
+    Invalid,
+    #[error("the selected Channel is not active in the current owner schema")]
+    ChannelNotCurrent,
+    #[error("scoped stock refresh reached its deadline; retry the same scope")]
+    Deadline,
+    #[error(transparent)]
+    Inventory(#[from] InventorySourceError),
+    #[error("scoped stock refresh storage is unavailable")]
+    Database(#[from] DbErr),
+    #[error("scoped stock Index write could not be verified")]
+    Index,
+}
+
+pub fn channel_stock_index_schema() -> Result<IndexSchema, DomainError> {
+    let field = |name, value_type| -> Result<IndexField, DomainError> {
+        Ok(IndexField {
+            name: FieldName::new(name)?,
+            value_type,
+            cardinality: FieldCardinality::One,
+            nullable: false,
+            selectable: true,
+            filterable: true,
+            sortable: value_type == IndexValueType::Integer,
+        })
+    };
+    Ok(IndexSchema {
+        reference: SchemaRef {
+            module: ModuleName::new("rustok-inventory")?,
+            entity: EntityName::new("variant-channel-stock")?,
+            version: SchemaVersion::INITIAL,
+        },
+        locale_mode: LocaleMode::None,
+        fields: vec![
+            field("variant_id", IndexValueType::Uuid)?,
+            field("product_id", IndexValueType::Uuid)?,
+            field("baseline_id", IndexValueType::Uuid)?,
+            field("change_id", IndexValueType::Uuid)?,
+            field("channel_id", IndexValueType::Uuid)?,
+            field("channel_slug", IndexValueType::String)?,
+            field("available", IndexValueType::Integer)?,
+        ],
+        links: vec![],
+    })
+}
+
+pub fn channel_stock_entity_id(variant_id: Uuid, channel_id: Uuid, slug: &str) -> Uuid {
+    let mut bytes = Vec::with_capacity(32 + slug.len());
+    bytes.extend_from_slice(variant_id.as_bytes());
+    bytes.extend_from_slice(channel_id.as_bytes());
+    bytes.extend_from_slice(slug.as_bytes());
+    Uuid::new_v5(&STOCK_NAMESPACE, &bytes)
+}
+
+/// Persist one bounded caller-selected batch on the configured Index
+/// destination. This does not register a worker, source or serving route.
+pub async fn refresh_channel_stock_index(
+    db: &DatabaseConnection,
+    request: ChannelStockRefresh,
+) -> Result<Vec<MutationApplyOutcome>, ChannelStockRefreshError> {
+    use ChannelStockRefreshError as E;
+    if db.get_database_backend() != DbBackend::Postgres
+        || request.channel_id.is_nil()
+        || request.baseline_id.is_nil()
+        || request.index_storage_id.is_nil()
+        || !(1..=MAX_SOURCE_PAGE).contains(&request.variants.len())
+    {
+        return Err(E::Invalid);
+    }
+    let tenant = request
+        .context
+        .tenant_id
+        .parse::<Uuid>()
+        .ok()
+        .filter(|id| !id.is_nil())
+        .ok_or(E::Invalid)?;
+    let channel = request
+        .context
+        .channel
+        .as_deref()
+        .filter(|slug| !slug.is_empty() && slug.len() <= 100)
+        .ok_or(E::Invalid)?;
+    let budget = request
+        .context
+        .deadline_ms
+        .filter(|ms| (1..=30_000).contains(ms))
+        .ok_or(E::Invalid)?;
+    tokio::time::timeout(Duration::from_millis(budget), async {
+        let tx = db.begin().await?;
+        let result = async {
+            // No owner read may occur before the repeatable snapshot is set.
+            tx.execute_unprepared("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+                .await?;
+            let observations = load_channel_stock_in_transaction(
+                &tx,
+                &request.context,
+                request.baseline_id,
+                &request.variants,
+            )
+            .await?;
+            let current = tx
+                .query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    format!(
+                        "SELECT channel_id FROM ({POSTGRES_ACTIVE_CHANNEL_SELECTORS}) channel
+                         WHERE tenant_id = $1 AND channel_id = $2 AND slug = $3"
+                    ),
+                    [tenant.into(), request.channel_id.into(), channel.into()],
+                ))
+                .await?;
+            if current.is_none() {
+                return Err(E::ChannelNotCurrent);
+            }
+            lock_index_storage_identity(&tx, request.index_storage_id)
+                .await
+                .map_err(|_| E::Index)?;
+            let schema = channel_stock_index_schema().map_err(|_| E::Index)?;
+            let mut registry = SchemaRegistry::new();
+            registry
+                .register_batch([schema.clone()])
+                .map_err(|_| E::Index)?;
+            PostgresSchemaRegistrationStore::new(db.clone())
+                .register_in_mutation_transaction(&tx, tenant, &schema)
+                .await
+                .map_err(|_| E::Index)?;
+            let store = PostgresMutationStore::new(db.clone());
+            let mut outcomes = Vec::with_capacity(observations.len());
+            for observation in observations {
+                let stock = observation.stock;
+                let entity_id =
+                    channel_stock_entity_id(stock.variant_id, request.channel_id, channel);
+                let key = EntityKey {
+                    tenant_id: tenant,
+                    schema: schema.reference.clone(),
+                    entity_id,
+                    locale: None,
+                };
+                let mut bytes = [0; 32];
+                bytes[..16].copy_from_slice(entity_id.as_bytes());
+                bytes[16..].copy_from_slice(stock.change_id.as_bytes());
+                let event_id = Uuid::new_v5(&DELIVERY_NAMESPACE, &bytes);
+                let mutation = if let Some(available) = observation.available {
+                    let fields = [
+                        ("variant_id", IndexValue::Uuid(stock.variant_id)),
+                        ("product_id", IndexValue::Uuid(stock.product_id)),
+                        ("baseline_id", IndexValue::Uuid(stock.baseline_id)),
+                        ("change_id", IndexValue::Uuid(stock.change_id)),
+                        ("channel_id", IndexValue::Uuid(request.channel_id)),
+                        ("channel_slug", IndexValue::String(channel.to_owned())),
+                        ("available", IndexValue::Integer(i64::from(available))),
+                    ]
+                    .into_iter()
+                    .map(|(name, value)| FieldName::new(name).map(|name| (name, value)))
+                    .collect::<Result<BTreeMap<_, _>, _>>()
+                    .map_err(|_| E::Index)?;
+                    IndexMutation::Upsert {
+                        event_id,
+                        record: IndexRecord {
+                            key,
+                            source_version: stock.source_version,
+                            fields,
+                            links: vec![],
+                        },
+                    }
+                } else {
+                    IndexMutation::Delete {
+                        event_id,
+                        key,
+                        source_version: stock.source_version,
+                    }
+                };
+                let delivery = MutationDelivery::from_event("inventory-channel-stock", mutation)
+                    .map_err(|_| E::Index)?;
+                outcomes.push(
+                    store
+                        .apply_in_transaction(&tx, &registry, &delivery)
+                        .await
+                        .map_err(|_| E::Index)?,
+                );
+            }
+            Ok(outcomes)
+        }
+        .await;
+        match result {
+            Ok(outcomes) => {
+                tx.commit().await?;
+                Ok(outcomes)
+            }
+            Err(error) => {
+                tx.rollback().await?;
+                Err(error)
+            }
+        }
+    })
+    .await
+    .map_err(|_| E::Deadline)?
+}
+
+/// An old row is unavailable until its exact Inventory source revision
+/// has been refreshed. Callers still bind a single selected Channel.
+pub fn register_channel_stock_query_admission(
+    catalog: &mut PostgresIndexQueryAdmissionCatalog,
+) -> rustok_core::Result<SchemaRef> {
+    let error = |_| rustok_core::Error::Validation("channel stock admission is invalid".into());
+    let schema = channel_stock_index_schema().map_err(error)?.reference;
+    let predicate = PostgresQueryEntityAdmission::new(format!(
+        r#"
+EXISTS (
+    SELECT 1 FROM ({POSTGRES_CURRENT_STOCK}) AS stock
+    JOIN ({POSTGRES_LIVE_VARIANT_IDENTITIES}) AS sku
+      ON sku.tenant_id = stock.tenant_id AND sku.variant_id = stock.variant_id
+      AND sku.product_id = stock.product_id
+    JOIN ({POSTGRES_ACTIVE_CHANNEL_SELECTORS}) AS channel ON channel.tenant_id = stock.tenant_id
+    WHERE pg_catalog.to_regclass('index_entities')
+        = pg_catalog.to_regclass(pg_catalog.format('%I.index_entities', pg_catalog.current_schema()))
+      AND stock.tenant_id = {{{{entity}}}}.tenant_id
+      AND stock.variant_id::text = {{{{entity}}}}.payload #>> '{{variant_id,value}}'
+      AND stock.product_id::text = {{{{entity}}}}.payload #>> '{{product_id,value}}'
+      AND stock.baseline_id::text = {{{{entity}}}}.payload #>> '{{baseline_id,value}}'
+      AND stock.last_change_id::text = {{{{entity}}}}.payload #>> '{{change_id,value}}'
+      AND stock.source_version = {{{{entity}}}}.source_version
+      AND channel.channel_id::text = {{{{entity}}}}.payload #>> '{{channel_id,value}}'
+      AND channel.slug = {{{{entity}}}}.payload #>> '{{channel_slug,value}}'
+)
+"#
+    ))
+    .map_err(|_| {
+        rustok_core::Error::Validation("channel stock query predicate is invalid".into())
+    })?;
+    catalog
+        .register("inventory", schema.clone(), predicate)
+        .map_err(|_| {
+            rustok_core::Error::Validation("channel stock query rule is unavailable".into())
+        })?;
+    Ok(schema)
+}

@@ -26,6 +26,9 @@ use sea_orm_migration::MigrationTrait;
 
 use super::*;
 
+#[path = "channel_projection_lifecycle.rs"]
+mod channel_projection_lifecycle;
+
 type TestResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const SECOND: Uuid = Uuid::from_u128(31);
 const PRODUCT_A: Uuid = Uuid::from_u128(4);
@@ -364,6 +367,8 @@ async fn exercise(fixture: &Fixture) -> TestResult<()> {
     assert_stock(&port, &[(VARIANT, row.available)]).await?;
     assert_product_pages(&port, &product_query, &[(PRODUCT_A, row.available)]).await?;
     assert_eq!(fixture.inbox_count().await, initial_inbox_count + 4);
+    channel_projection_lifecycle::exercise(db, &history, &owner, &events, location, row.available)
+        .await?;
     Ok(())
 }
 

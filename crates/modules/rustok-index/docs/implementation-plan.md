@@ -1114,9 +1114,11 @@ Inventory and intersects it with the matching Variant's price scope, so a
 stocked sibling cannot supply stock for a cheaper out-of-channel SKU.
 Inventory's native location visibility command now invalidates the affected
 SKU revisions with the same Events contract, including edits that do not
-change the physical counts. Serving still needs complete Product links,
-a maintained channel-specific projection or admitted live owner joins, large
-warehouse fan-out handling, and a serving gate; the mounted storefront stays Direct. The fixed Product owner
+change the physical counts. An explicit bounded refresh now persists signed
+channel stock and tombstones under the Channel identity and slug, and
+withholds stale revisions before pages and counts. Automatic scope discovery,
+delivery-driven refresh, large warehouse fan-out and serving admission are
+still open; the mounted storefront stays Direct. The fixed Product owner
 category selection can be combined with channel, positive stock, selected
 seller and price order in the same comparison. For repeatable cardinality evidence use
 `bash scripts/verify/run-index-m8-evidence.sh --scale`: the same run adds
