@@ -235,6 +235,7 @@ mod tests {
         ctx.shared_insert(Arc::new(EventRuntime {
             delivery_profile: EventDeliveryProfile::OutboxIggy,
             iggy_mode: None,
+            iggy_consumer_runtime: None,
             transport: std::sync::Arc::new(rustok_outbox::OutboxTransport::new(ctx.db_clone())),
             listener_bus: MemoryTransport::with_capacity(8).event_bus(),
             relay_config: None,

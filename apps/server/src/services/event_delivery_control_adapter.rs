@@ -142,6 +142,7 @@ mod tests {
         ctx.shared_insert(Arc::new(EventRuntime {
             delivery_profile: EventDeliveryProfile::Iggy,
             iggy_mode: None,
+            iggy_consumer_runtime: None,
             transport: Arc::new(MemoryTransport::with_capacity(8)),
             listener_bus: MemoryTransport::with_capacity(8).event_bus(),
             relay_config: None,

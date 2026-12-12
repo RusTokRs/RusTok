@@ -2932,7 +2932,7 @@ mod tests {
         status_change_requested,
     };
     use crate::services::event_bus::outbox_test_context;
-    use chrono::Utc;
+    use chrono::{DateTime, Utc};
     use rustok_auth::AuthAdminMutationError;
     use rustok_core::{UserRole, UserStatus};
     use rustok_rbac::RbacRoleMutationPolicyError;
