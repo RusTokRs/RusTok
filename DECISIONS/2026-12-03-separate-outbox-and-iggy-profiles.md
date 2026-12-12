@@ -132,6 +132,32 @@ effects complete or the delivery is durably quarantined. A lost handoff,
 retention gap, or incompatible route must stop admission or processing with
 actionable status.
 
+## Subscription identity and recovery
+
+Events must distinguish a first subscription admission from recovery of an
+already admitted subscription. The selected backend owns durable physical
+subscription identity; the owner of the effect retains its completion
+evidence. A process-local connector cache is not durable admission authority.
+
+For standalone Iggy, the released generation-2 inventory remains the
+authority for that generation. Generation-1 admission needs an explicit
+durable binding of route, generation, topic, logical group and observed
+physical group/partition identity before an admitted cursor can resume
+delivery after a restart. This is a target requirement, not implemented
+generation-1 behavior. Do not infer a historical binding from a newly
+observed group name, current offsets, or owner receipts that lack physical
+group identity. A fresh subscription and adoption of existing history must
+have distinct admission evidence. Existing deployments require an explicit
+controlled adoption with owner and retained-history verification; missing
+or contradictory evidence must refuse recovery. Ordinary reconnect must
+never reset offsets, create a replacement for a known missing group, or
+implicitly transfer obligations to another backend. A lost group requires
+an explicitly admitted recovery or cutover.
+
+Preserve the existing immutable successor inventory rather than duplicating
+its authority in a second registry. Broker identity observations do not
+replace a broker-issued lease or prove metadata-preserving restores safe.
+
 ## Migration and cutover
 
 Drain old publications and consumer obligations under their pinned route.
