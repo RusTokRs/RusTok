@@ -276,6 +276,7 @@ impl MediaAssetWritePort for MediaService {
                     if expires_at <= now || session.expires_at.with_timezone(&chrono::Utc) <= now {
                         return Err(media_error_to_port_error(MediaError::UploadSessionExpired(session_id)));
                     }
+                    self.validate_pending_upload_session(&session).map_err(media_error_to_port_error)?;
                 }
                 return Ok(target);
             }

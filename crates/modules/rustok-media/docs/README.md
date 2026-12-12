@@ -208,7 +208,7 @@ session's staging object automatically.
 A successful presigned prepare receipt
 never extends its original capability expiry: replay after that advertised
 expiry or the persisted session expiry returns `media.upload_session_expired`;
-a new upload requires a new idempotency key. User actors must supply a non-nil UUID and can complete or
+a new upload requires a new idempotency key. Prepare replay exposes the original URL only for a live pending session with a canonical staging key and no cleanup marker. Finalizing is a retryable conflict; completed and failed sessions cannot return a staging URL. Signing rechecks the actor, pending state, canonical key and persisted expiry after the asynchronous provider call. Previously issued signed URLs are not revoked by these checks. User actors must supply a non-nil UUID and can complete or
 replay only their own user-bound sessions. Finalization rechecks the user
 binding after receipt admission and includes the observed actor in claim,
 refresh and publication predicates. Trusted service/system actors

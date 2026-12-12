@@ -1187,11 +1187,13 @@ impl MediaService {
                 reason: "upload session expiry must be between 2 seconds and 15 minutes".to_string(),
             });
         }
-        if input.content_length == Some(0)
-            || input
-                .content_length
-                .is_some_and(|size| size > DEFAULT_MAX_SIZE)
-        {
+        if input.content_length == Some(0) {
+            return Err(MediaError::InvalidMediaContent {
+                declared: input.content_type,
+                reason: "empty files are not allowed".to_string(),
+            });
+        }
+        if input.content_length.is_some_and(|size| size > DEFAULT_MAX_SIZE) {
             return Err(MediaError::FileTooLarge {
                 size: input.content_length.unwrap_or_default(),
                 max: DEFAULT_MAX_SIZE,
@@ -1210,20 +1212,10 @@ impl MediaService {
             .one(&self.db)
             .await?
         {
-            let now = Utc::now().fixed_offset();
-            if existing.expires_at <= now {
-                return Err(MediaError::UploadSessionExpired(id));
-            }
-            if existing.state != UploadState::Pending.as_str() {
-                return Err(MediaError::InvalidMediaContent {
-                    declared: existing.expected_mime_type,
-                    reason: "only pending upload sessions can be signed".to_string(),
-                });
-            }
-            let path = owned_staging_path(&existing)?;
             if existing.actor_id != input.actor_id {
                 return Err(MediaError::Forbidden);
             }
+            let path = self.validate_pending_upload_session(&existing)?;
             if existing.owner_module.as_deref().unwrap_or("general") != owner_module.as_str()
                 || existing.original_name != original_name
                 || existing.expected_mime_type != content_type
@@ -1235,7 +1227,7 @@ impl MediaService {
                 });
             }
             return self
-                .sign_upload_session(id, &path, existing.expires_at)
+                .sign_upload_session(&existing, &path)
                 .await;
         }
 
@@ -1259,7 +1251,7 @@ impl MediaService {
             "upload",
         )?;
         let timestamp = created_at.fixed_offset();
-        UploadSessionActiveModel {
+        let session = UploadSessionActiveModel {
             id: Set(id),
             tenant_id: Set(input.tenant_id),
             actor_id: Set(input.actor_id),
@@ -1280,17 +1272,39 @@ impl MediaService {
         .insert(&self.db)
         .await?;
 
-        self.sign_upload_session(id, key.as_path(), expires_at.fixed_offset())
-            .await
+        self.sign_upload_session(&session, key.as_path()).await
+    }
+
+    // A prepare receipt is a write capability, not a historical completion
+    // receipt. Only a live pending session can expose its staging URL.
+    pub(crate) fn validate_pending_upload_session(
+        &self,
+        session: &crate::entities::upload_session::Model,
+    ) -> Result<Path> {
+        if session.expires_at <= Utc::now().fixed_offset()
+            || session.state == UploadState::Expired.as_str()
+        {
+            return Err(MediaError::UploadSessionExpired(session.id));
+        }
+        if session.state == UploadState::Finalizing.as_str() {
+            return Err(MediaError::RenditionInProgress(session.id));
+        }
+        if session.state != UploadState::Pending.as_str() || session.staging_deleted_at.is_some() {
+            return Err(MediaError::InvalidMediaContent {
+                declared: session.expected_mime_type.clone(),
+                reason: "only pending upload sessions can expose a staging URL".to_string(),
+            });
+        }
+        owned_staging_path(session)
     }
 
     async fn sign_upload_session(
         &self,
-        id: Uuid,
+        session: &crate::entities::upload_session::Model,
         staging_key: &Path,
-        expires_at: chrono::DateTime<chrono::FixedOffset>,
     ) -> Result<PreparedUploadSession> {
-        let expires_at = expires_at.with_timezone(&Utc);
+        let id = session.id;
+        let expires_at = session.expires_at.with_timezone(&Utc);
         let (lifetime, budget, advertised_expiry) =
             upload_signing_window(id, Utc::now(), expires_at)?;
         let signed = tokio::time::timeout(
@@ -1309,6 +1323,13 @@ impl MediaService {
         };
         match signed {
             Ok(Some(endpoint)) => {
+                // Signing is asynchronous. Do not expose a newly signed URL
+                // if finalization or cleanup won during that operation.
+                let current = self.require_upload_session_actor(session.tenant_id, id, session.actor_id).await?;
+                let current_path = self.validate_pending_upload_session(&current)?;
+                if current_path != *staging_key || current.expires_at != session.expires_at {
+                    return Err(invalid_object_identity());
+                }
                 let now = Utc::now();
                 // Timeout is monotonic; recheck the absolute wall-clock fence
                 // before exposing the capability (including scheduler delay).

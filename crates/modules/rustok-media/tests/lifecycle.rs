@@ -1082,12 +1082,31 @@ async fn presigned_write_port_enforces_user_session_ownership_before_completion_
     }
     let first = service.complete_upload(ctx(PortActor::user(user_id.to_string()), "owner-complete"), session_id).await.unwrap();
     assert_eq!(first.uploaded_by, Some(user_id));
+    let completed_prepare = service.prepare_upload(
+        ctx(PortActor::user(user_id.to_string()), "owner-prepare"), request.clone(),
+    ).await.unwrap_err();
+    assert!(!completed_prepare.retryable);
     assert_eq!(service.complete_upload(ctx(PortActor::user(user_id.to_string()), "owner-complete"), session_id).await.unwrap().id, first.id);
     assert_eq!(service.complete_upload(ctx(PortActor::user(other_id.to_string()), "after-completion"), session_id).await.unwrap_err().kind, PortErrorKind::Forbidden);
     let service_context = || ctx(PortActor::service(user_id.to_string()), "service-prepare");
     let service_target = service.prepare_upload(service_context(), request.clone()).await.unwrap();
     let service_session = upload_session::Entity::find_by_id(service_target.session_id.unwrap()).one(&database).await.unwrap().unwrap();
     assert!(service_session.actor_id.is_none());
+    assert_eq!(service.prepare_upload(service_context(), request.clone()).await.unwrap(), service_target);
+    // Finalizing is a temporary conflict, not permission to return the old URL.
+    upload_session::Entity::update_many()
+        .col_expr(upload_session::Column::State, sea_orm::sea_query::Expr::value(UploadState::Finalizing.as_str()))
+        .col_expr(upload_session::Column::AttemptId, sea_orm::sea_query::Expr::value(Some(Uuid::new_v4())))
+        .filter(upload_session::Column::Id.eq(service_session.id))
+        .exec(&database).await.unwrap();
+    let busy = service.prepare_upload(service_context(), request.clone()).await.unwrap_err();
+    assert_eq!(busy.kind, PortErrorKind::Conflict);
+    assert!(busy.retryable);
+    upload_session::Entity::update_many()
+        .col_expr(upload_session::Column::State, sea_orm::sea_query::Expr::value(UploadState::Pending.as_str()))
+        .col_expr(upload_session::Column::AttemptId, sea_orm::sea_query::Expr::value(Option::<Uuid>::None))
+        .filter(upload_session::Column::Id.eq(service_session.id))
+        .exec(&database).await.unwrap();
     assert_eq!(service.prepare_upload(service_context(), request.clone()).await.unwrap(), service_target);
     // Persisted owner expiry is independently authoritative. No real sleep
     // or test-clock support is needed to exercise rejection of a stale receipt.
