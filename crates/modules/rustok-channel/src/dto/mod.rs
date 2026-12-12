@@ -104,6 +104,7 @@ pub struct UpdateChannelTargetInput {
     pub target_type: String,
     pub value: String,
     pub is_primary: bool,
+    /// Omitted/null preserves the existing settings; an object replaces them.
     pub settings: Option<Value>,
 }
 
@@ -111,6 +112,7 @@ pub struct UpdateChannelTargetInput {
 pub struct BindChannelModuleInput {
     pub module_slug: String,
     pub is_enabled: bool,
+    /// Omitted/null preserves an existing binding's settings, or defaults a new binding to {}.
     pub settings: Option<Value>,
 }
 

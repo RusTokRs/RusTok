@@ -618,7 +618,7 @@ pub(super) fn ChannelCard(
                     target_type: target_type.get_untracked(),
                     value: target_value.get_untracked(),
                     is_primary: target_primary.get_untracked(),
-                    settings: Some(serde_json::json!({})),
+                    settings: None,
                 };
                 let result = match editing_target_id_value.as_deref() {
                     Some(target_id) => {
@@ -694,7 +694,7 @@ pub(super) fn ChannelCard(
                     &BindChannelModulePayload {
                         module_slug: bind_module_slug.get_untracked(),
                         is_enabled: bind_module_enabled.get_untracked(),
-                        settings: Some(serde_json::json!({})),
+                        settings: None,
                     },
                 )
                 .await;

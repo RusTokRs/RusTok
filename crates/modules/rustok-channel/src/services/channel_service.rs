@@ -1326,6 +1326,8 @@ impl ChannelService {
         };
         let target_value = normalize_target_value(target_type, &input.value)
             .ok_or_else(|| ChannelError::InvalidTargetValue(input.value.clone()))?;
+        let settings =
+            normalize_channel_settings(input.settings.unwrap_or_else(|| serde_json::json!({})))?;
         let (txn, tenant_id) = self.begin_channel_child_write(channel_id).await?;
         let now = chrono::Utc::now().into();
         if input.is_primary {
@@ -1339,7 +1341,7 @@ impl ChannelService {
             target_type: Set(target_type.as_str().to_string()),
             value: Set(target_value.clone()),
             is_primary: Set(input.is_primary),
-            settings: Set(input.settings.unwrap_or_else(|| serde_json::json!({}))),
+            settings: Set(settings),
             created_at: Set(now),
             updated_at: Set(now),
         }
@@ -1389,6 +1391,7 @@ impl ChannelService {
         let target_value = normalize_target_value(target_type, &input.value)
             .ok_or_else(|| ChannelError::InvalidTargetValue(input.value.clone()))?;
 
+        let settings = input.settings.map(normalize_channel_settings).transpose()?;
         let (txn, tenant_id) = self.begin_channel_child_write(channel_id).await?;
         let existing_target = Self::load_target_for_write(&txn, channel_id, target_id).await?;
         let now = chrono::Utc::now().into();
@@ -1400,7 +1403,9 @@ impl ChannelService {
         active.target_type = Set(target_type.as_str().to_string());
         active.value = Set(target_value.clone());
         active.is_primary = Set(input.is_primary);
-        active.settings = Set(input.settings.unwrap_or_else(|| serde_json::json!({})));
+        if let Some(settings) = settings {
+            active.settings = Set(settings);
+        }
         active.updated_at = Set(now);
 
         let updated = match active.update(&txn).await {
@@ -1505,6 +1510,7 @@ impl ChannelService {
         }
 
         let module_slug = normalize_module_slug(&input.module_slug)?;
+        let settings = input.settings.map(normalize_channel_settings).transpose()?;
 
         // The binding is upserted in one statement: `idx_channel_module_bindings_unique`
         // makes the database the arbiter, so two concurrent bind requests cannot
@@ -1514,7 +1520,20 @@ impl ChannelService {
         // bind into a spurious storage error.
         let (txn, _) = self.begin_channel_child_write(channel_id).await?;
         let now = chrono::Utc::now().into();
-        let settings = input.settings.unwrap_or_else(|| serde_json::json!({}));
+        // On an existing binding omission is not a replacement. Let the
+        // upsert preserve the stored document without a read/modify/write race.
+        let mut conflict = OnConflict::columns([
+            channel_module_binding::Column::ChannelId,
+            channel_module_binding::Column::ModuleSlug,
+        ]);
+        conflict.update_columns([
+            channel_module_binding::Column::IsEnabled,
+            channel_module_binding::Column::UpdatedAt,
+        ]);
+        if settings.is_some() {
+            conflict.update_column(channel_module_binding::Column::Settings);
+        }
+        let settings = settings.unwrap_or_else(|| serde_json::json!({}));
         channel_module_binding::Entity::insert(ChannelModuleBindingActiveModel {
             id: Set(generate_id()),
             channel_id: Set(channel_id),
@@ -1524,18 +1543,7 @@ impl ChannelService {
             created_at: Set(now),
             updated_at: Set(now),
         })
-        .on_conflict(
-            OnConflict::columns([
-                channel_module_binding::Column::ChannelId,
-                channel_module_binding::Column::ModuleSlug,
-            ])
-            .update_columns([
-                channel_module_binding::Column::IsEnabled,
-                channel_module_binding::Column::Settings,
-                channel_module_binding::Column::UpdatedAt,
-            ])
-            .to_owned(),
-        )
+        .on_conflict(conflict.to_owned())
         .exec_without_returning(&txn)
         .await?;
 
@@ -3103,7 +3111,7 @@ fn normalize_channel_slug(raw: &str) -> ChannelResult<String> {
     Ok(slug)
 }
 
-/// Validates the shape of the open-ended channel `settings` bag.
+/// Validates the shape of an open-ended Channel-owned `settings` bag.
 ///
 /// Channel settings carry module-owned values, so the owner does not validate
 /// their content, but every consumer reads the field as a JSON object: an array
@@ -3789,6 +3797,87 @@ mod tests {
         ));
         service.set_channel_active(tenant_id, channel_id, false).await.unwrap();
         assert!(!service.is_module_enabled_for_tenant(tenant_id, channel_id, "blog").await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn target_and_binding_settings_preserve_omitted_values_and_validate_replacements() {
+        use crate::dto::BindChannelModuleInput;
+        use serde_json::json;
+
+        let db = setup_channel_db().await;
+        let tenant_id = Uuid::new_v4();
+        seed_tenant(&db, tenant_id, "tenant").await;
+        let service = ChannelService::new(db);
+        let channel_id = create_channel(&service, tenant_id, "web").await;
+        let settings = json!({"module_owned": {"key": "value"}});
+        let target_input = |settings| CreateChannelTargetInput {
+            target_type: "web_domain".into(),
+            value: "example.test".into(),
+            is_primary: true,
+            settings,
+        };
+        let target = service
+            .add_target(channel_id, target_input(Some(settings.clone())))
+            .await
+            .unwrap();
+        let target_patch = |settings| UpdateChannelTargetInput {
+            target_type: "web_domain".into(),
+            value: "changed.test".into(),
+            is_primary: true,
+            settings,
+        };
+        let updated = service
+            .update_target(channel_id, target.id, target_patch(None))
+            .await
+            .unwrap();
+        assert_eq!(updated.settings, settings);
+
+        let binding_input = |is_enabled, settings| BindChannelModuleInput {
+            module_slug: "pages".into(),
+            is_enabled,
+            settings,
+        };
+        let binding = service
+            .bind_module(channel_id, binding_input(true, Some(settings.clone())))
+            .await
+            .unwrap();
+        let updated = service
+            .bind_module(channel_id, binding_input(false, None))
+            .await
+            .unwrap();
+        assert_eq!(updated.id, binding.id);
+        assert!(!updated.is_enabled);
+        assert_eq!(updated.settings, settings);
+
+        for invalid in [json!([]), json!(true), json!({"large": "x".repeat(64 * 1024)})] {
+            assert!(matches!(
+                service.add_target(channel_id, target_input(Some(invalid.clone()))).await,
+                Err(ChannelError::Validation(_))
+            ));
+            assert!(matches!(
+                service.update_target(channel_id, target.id, target_patch(Some(invalid.clone()))).await,
+                Err(ChannelError::Validation(_))
+            ));
+            assert!(matches!(
+                service.bind_module(channel_id, binding_input(true, Some(invalid))).await,
+                Err(ChannelError::Validation(_))
+            ));
+        }
+        let detail = service.get_channel_detail(channel_id).await.unwrap();
+        assert_eq!(detail.targets[0].settings, settings);
+        assert_eq!(detail.module_bindings[0].settings, settings);
+        assert!(!detail.module_bindings[0].is_enabled);
+
+        let updated = service
+            .update_target(channel_id, target.id, target_patch(Some(json!({}))))
+            .await
+            .unwrap();
+        assert_eq!(updated.settings, json!({}));
+        let updated = service
+            .bind_module(channel_id, binding_input(false, Some(json!({}))))
+            .await
+            .unwrap();
+        assert_eq!(updated.settings, json!({}));
     }
 
     #[tokio::test]
