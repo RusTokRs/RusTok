@@ -6,6 +6,7 @@ mod m20260924_000005_add_media_asset_reference_holds;
 mod m20261208_000006_order_media_translation_changes;
 mod m20261211_000007_create_media_object_write_intents;
 mod m20261211_000008_add_media_attempt_fences;
+mod m20261212_000009_bind_media_upload_owner;
 
 use rustok_core::{MigrationDependencyDescriptor, MigrationSource};
 use sea_orm_migration::{MigrationTrait, MigratorTrait};
@@ -45,6 +46,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261208_000006_order_media_translation_changes::Migration),
         Box::new(m20261211_000007_create_media_object_write_intents::Migration),
         Box::new(m20261211_000008_add_media_attempt_fences::Migration),
+        Box::new(m20261212_000009_bind_media_upload_owner::Migration),
     ]
 }
 

@@ -349,9 +349,22 @@ pub(crate) fn owned_blob_path(
 }
 
 pub(crate) fn owned_staging_path(row: &crate::entities::upload_session::Model) -> Result<Path> {
-    validated_row_key(
+    let key = validated_row_key(
         row.tenant_id, row.id, ObjectZone::Staging, row.created_at, &row.staging_key,
-    ).map(|key| key.path).ok_or_else(invalid_object_identity)
+    ).ok_or_else(invalid_object_identity)?;
+    // A historical tenant-only key has no module. Never infer a module
+    // owner for a scoped session solely from an untrusted locator.
+    if key.module != row.owner_module.as_deref() {
+        return Err(invalid_object_identity());
+    }
+    Ok(key.path)
+}
+
+fn staging_owner_condition(row: &crate::entities::upload_session::Model) -> Condition {
+    match &row.owner_module {
+        Some(module) => Condition::all().add(UploadSessionCol::OwnerModule.eq(module)),
+        None => Condition::all().add(UploadSessionCol::OwnerModule.is_null()),
+    }
 }
 
 fn record_reconciliation_metrics(report: &MediaReconciliationReport) {
@@ -604,17 +617,6 @@ pub(crate) fn normalize_owner_module(value: Option<&str>) -> Result<String> {
     }
 }
 
-pub(crate) fn extract_module_from_staging_key(key: &str) -> Option<String> {
-    let parts: Vec<&str> = key.split('/').collect();
-    let pos = parts.iter().position(|&segment| segment == "modules")?;
-    let module = parts.get(pos + 1)?;
-    if !module.is_empty() {
-        Some((*module).to_string())
-    } else {
-        None
-    }
-}
-
 pub(crate) fn media_item_from_storage(
     storage: &StorageRuntime,
     asset: crate::entities::asset::Model,
@@ -852,13 +854,13 @@ impl MediaService {
     async fn persist_upload(
         &self,
         input: UploadInput,
-        upload_claim: Option<(Uuid, Uuid)>,
+        upload_claim: Option<(&crate::entities::upload_session::Model, Uuid)>,
         translation: Option<(UpsertTranslationInput, String)>,
     ) -> Result<(MediaItem, Option<MediaTranslationItem>)> {
         if input.tenant_id.is_nil() {
             return Err(MediaError::NilTenantId);
         }
-        let upload_session_id = upload_claim.map(|(session_id, _)| session_id);
+        let upload_session_id = upload_claim.map(|(session, _)| session.id);
         if let Some(upload_session_id) = upload_session_id
             && let Some(existing) = AssetEntity::find()
                 .filter(AssetCol::TenantId.eq(input.tenant_id))
@@ -901,7 +903,8 @@ impl MediaService {
         let locale = translation.as_ref().map(|(_, locale)| locale.clone());
         let persistence = async {
             let transaction = self.db.begin().await?;
-            if let Some((session_id, attempt_id)) = upload_claim {
+            if let Some((session, attempt_id)) = upload_claim {
+                let session_id = session.id;
                 let now = Utc::now().fixed_offset();
                 let completed = UploadSessionEntity::update_many()
                     .col_expr(UploadSessionCol::State, sea_orm::sea_query::Expr::value(UploadState::Completed.as_str()))
@@ -911,6 +914,8 @@ impl MediaService {
                     .col_expr(UploadSessionCol::LastError, sea_orm::sea_query::Expr::value(Option::<String>::None))
                     .filter(UploadSessionCol::Id.eq(session_id))
                     .filter(UploadSessionCol::TenantId.eq(input.tenant_id))
+                    .filter(UploadSessionCol::StagingKey.eq(&session.staging_key))
+                    .filter(staging_owner_condition(session))
                     .filter(UploadSessionCol::State.eq(UploadState::Finalizing.as_str()))
                     .filter(UploadSessionCol::AttemptId.eq(attempt_id))
                     .filter(UploadSessionCol::ExpiresAt.gt(now))
@@ -1097,6 +1102,7 @@ impl MediaService {
             return Err(MediaError::UnsupportedMimeType(content_type));
         }
 
+        let owner_module = normalize_owner_module(input.owner_module.as_deref())?;
         if let Some(existing) = UploadSessionEntity::find_by_id(id)
             .filter(UploadSessionCol::TenantId.eq(input.tenant_id))
             .one(&self.db)
@@ -1119,6 +1125,12 @@ impl MediaService {
                 }
             })?;
             let path = owned_staging_path(&existing)?;
+            if existing.owner_module.as_deref().unwrap_or("general") != owner_module.as_str() {
+                return Err(MediaError::InvalidMediaContent {
+                    declared: content_type,
+                    reason: "upload session is bound to a different owner module".to_string(),
+                });
+            }
             return self
                 .sign_upload_session(id, &path, existing.expires_at, expires_in)
                 .await;
@@ -1132,13 +1144,12 @@ impl MediaService {
                     reason: error.to_string(),
                 }
             })?;
-        let owner_module = normalize_owner_module(input.owner_module.as_deref())?;
         let key = ObjectKey::chronological(
             "media",
             ObjectZone::Staging,
             ObjectScope::TenantModule {
                 tenant_id: input.tenant_id,
-                module: owner_module,
+                module: owner_module.clone(),
             },
             created_at,
             id,
@@ -1149,6 +1160,7 @@ impl MediaService {
             id: Set(id),
             tenant_id: Set(input.tenant_id),
             actor_id: Set(input.actor_id),
+            owner_module: Set(Some(owner_module)),
             staging_key: Set(key.to_string()),
             original_name: Set(normalize_original_name(&input.original_name, "bin")),
             expected_mime_type: Set(content_type),
@@ -1251,6 +1263,7 @@ impl MediaService {
             .filter(UploadSessionCol::Id.eq(session_id))
             .filter(UploadSessionCol::TenantId.eq(tenant_id))
             .filter(UploadSessionCol::StagingKey.eq(&session.staging_key))
+            .filter(staging_owner_condition(&session))
             .filter(Condition::any()
                 .add(UploadSessionCol::State.eq(UploadState::Pending.as_str()))
                 .add(Condition::all()
@@ -1333,6 +1346,7 @@ impl MediaService {
             .filter(UploadSessionCol::Id.eq(session_id))
             .filter(UploadSessionCol::TenantId.eq(tenant_id))
             .filter(UploadSessionCol::StagingKey.eq(&session.staging_key))
+            .filter(staging_owner_condition(&session))
             .filter(UploadSessionCol::State.eq(UploadState::Finalizing.as_str()))
             .filter(UploadSessionCol::AttemptId.eq(attempt_id))
             .filter(UploadSessionCol::ExpiresAt.gt(now))
@@ -1357,9 +1371,9 @@ impl MediaService {
                     original_name: session.original_name.clone(),
                     content_type: session.expected_mime_type.clone(),
                     data,
-                    owner_module: extract_module_from_staging_key(&session.staging_key),
+                    owner_module: session.owner_module.clone(),
                 },
-                Some((session_id, attempt_id)),
+                Some((&session, attempt_id)),
                 None,
             )
             .await
@@ -3204,6 +3218,7 @@ impl MediaService {
                         .filter(UploadSessionCol::Id.eq(session.id))
                         .filter(UploadSessionCol::TenantId.eq(session.tenant_id))
                         .filter(UploadSessionCol::StagingKey.eq(&session.staging_key))
+                        .filter(staging_owner_condition(&session))
                         .filter(needs_cleanup())
                         .exec(&self.db)
                         .await?;
@@ -3498,8 +3513,8 @@ mod tests {
     }
 
     #[test]
-    fn owner_module_normalization_and_key_extraction() {
-        use super::{extract_module_from_staging_key, normalize_owner_module};
+    fn owner_module_normalization() {
+        use super::normalize_owner_module;
 
         assert_eq!(normalize_owner_module(None).unwrap(), "general");
         assert_eq!(normalize_owner_module(Some("")).unwrap(), "general");
@@ -3516,19 +3531,6 @@ mod tests {
         assert!(normalize_owner_module(Some("invalid/module")).is_err());
         assert!(normalize_owner_module(Some("-leading-dash")).is_err());
         assert!(normalize_owner_module(Some(&"a".repeat(65))).is_err());
-
-        assert_eq!(
-            extract_module_from_staging_key(
-                "media/staging/tenants/00000000-0000-0000-0000-000000000001/modules/blog/2026/09/16/00/test.upload"
-            ),
-            Some("blog".to_string())
-        );
-        assert_eq!(
-            extract_module_from_staging_key(
-                "media/staging/tenants/00000000-0000-0000-0000-000000000001/2026/09/16/00/test.upload"
-            ),
-            None
-        );
     }
 
     #[tokio::test]

@@ -8,6 +8,7 @@ pub struct Model {
     pub id: Uuid,
     pub tenant_id: Uuid,
     pub actor_id: Option<Uuid>,
+    pub owner_module: Option<String>,
     pub staging_key: String,
     pub original_name: String,
     pub expected_mime_type: String,

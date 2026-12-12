@@ -189,6 +189,23 @@ Recovery is request-driven; there is no autonomous rendition re-encoder.
 The write port marks in-progress conflicts retryable and releases the owner
 operation receipt, so the same idempotency key can resume the exact request.
 Expired sessions remain terminal conflicts.
+
+### Staging owner binding cutover
+
+Migration `m20261212_000009_bind_media_upload_owner` adds nullable
+`media_upload_sessions.owner_module`. New sessions always persist the
+normalized module independently of the key; signing, finalization, publication
+and cleanup require the same owner. The migration backfills module-scoped
+sessions only from an existing same-tenant asset linked by upload_session_id.
+Historical tenant-only sessions keep NULL and use the general module on
+publication. A module-scoped historical session without a linked asset remains
+unverified: no re-sign, read or delete is authorized from its key alone.
+Drain old writers and outstanding signed sessions before applying the migration
+and deploying new binaries (signed URLs can live up to 15 minutes). Inspect
+unverified historical rows against independent evidence before repairing
+owner_module; do not infer it from the locator or bulk-delete their objects.
+Already published assets remain replayable. Rollback drops the owner field
+and weakens staging identity checks; drain new writers first.
 Drain older binaries before enabling this protocol, and before rollback; old
 writers do not enforce the new attempt fence. Apply the schema migration first.
 
