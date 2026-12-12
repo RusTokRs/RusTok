@@ -339,3 +339,16 @@ credential provider as a single tuple, preventing accidental mixing with
 an ambient token. The native environment/workload chain is unchanged when
 no explicit pair is supplied. Regression sources cover precedence without
 mutating process environment or contacting AWS; execution remains pending.
+
+Scoped concurrency/resource review: pinned object_store 0.14.1 uses
+exclusive staging creation and atomic link/rename publication; normal Local
+abort/drop cleanup is native, while failed completion or process interruption
+can leave staging siblings for the existing offline inventory. Standalone
+native deletes do not fsync. No CRUD wrapper or process-wide lock is added.
+Existing conformance now covers aborted overwrites and concurrent sibling
+delete during multipart publication, with cleanup of all synthetic keys.
+Signed GET is issued after PUT readback to avoid consuming its validity window
+on unrelated operations. Local exact cleanup rejects writable descendants,
+including when the final object is absent, consistent with offline tooling.
+Actual concurrent power-loss durability and provider behavior remain unverified;
+source regressions authored, not executed.

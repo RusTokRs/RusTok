@@ -118,3 +118,13 @@ secret and optional session token form one credential tuple; a token from
 the environment is never mixed into it. If no explicit credential tuple
 is configured, the native object_store environment and workload credential
 chain is preserved. This does not replace host credential or endpoint trust.
+
+### Native Local maintenance preflight
+
+Exact-key cleanup rejects group/world-writable existing descendants as
+well as links and other devices. This is consistent with offline inventory
+and quarantine checks and applies even when the final object is absent.
+The host must provision appropriately protected directories (including the
+service umask), and independently exclude writers and mount changes. Native
+multipart completion and abort retain the library's semantics; no global
+lock, retry wrapper or cancellation guarantee is added here.

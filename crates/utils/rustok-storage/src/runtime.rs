@@ -309,7 +309,7 @@ fn inspect_local_cleanup_path(
     path: &object_store::path::Path,
     require_absence: bool,
 ) -> object_store::Result<Vec<(PathBuf, u64, u64)>> {
-    use std::{fs, os::unix::fs::MetadataExt};
+    use std::{fs, os::unix::fs::{MetadataExt, PermissionsExt}};
     let segments: Vec<_> = path.as_ref().split('/').collect();
     // Native path mapping is only asserted for this canonical ASCII subset.
     if segments.is_empty() || !segments.iter().all(|segment| safe_url_segment(segment)) {
@@ -337,6 +337,9 @@ fn inspect_local_cleanup_path(
         } else {
             if !metadata.is_dir() {
                 return Err(config_error("local cleanup ancestor is not a directory"));
+            }
+            if metadata.permissions().mode() & 0o022 != 0 {
+                return Err(config_error("local cleanup ancestor must not be group- or world-writable"));
             }
             directories.push((current.clone(), metadata.dev(), metadata.ino()));
         }
@@ -831,6 +834,31 @@ mod tests {
         std::fs::hard_link(outside.join("key"), root.join("hardlink")).unwrap();
         assert!(runtime.inspect_local_cleanup_paths(&[Path::from("hardlink")]).await.is_err());
         assert_eq!(std::fs::read(outside.join("key")).unwrap(), b"do not touch");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cleanup_rejects_writable_descendant_even_for_absent_object() {
+        use object_store::path::Path;
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("storage");
+        let runtime = super::StorageRuntime::local(&super::LocalStorageConfig {
+            base_dir: root.display().to_string(), ..Default::default()
+        }).unwrap();
+        let directory = root.join("shared");
+        std::fs::create_dir(&directory).unwrap();
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o777)).unwrap();
+        std::fs::write(directory.join("present.bin"), b"unchanged").unwrap();
+        let present = Path::from("shared/present.bin");
+        let absent = Path::from("shared/absent.bin");
+        assert!(runtime.inspect_local_cleanup_paths(&[present.clone()]).await.is_err());
+        assert!(runtime.inspect_local_cleanup_paths(&[absent.clone()]).await.is_err());
+        assert!(runtime.sync_local_cleanup_absence(&[absent.clone()]).await.is_err());
+        assert_eq!(std::fs::read(directory.join("present.bin")).unwrap(), b"unchanged");
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+        runtime.inspect_local_cleanup_paths(&[present]).await.unwrap();
+        runtime.sync_local_cleanup_absence(&[absent]).await.unwrap();
     }
 
     #[cfg(feature = "s3")]
