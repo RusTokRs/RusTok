@@ -219,7 +219,7 @@ def issuance(event, at):
         return None, "conflicting_role_identity"
     key = key_commitment(credentials.get("accessKeyId"))
     if key is None:
-        return None, "missing_access_key_identity"
+        return (account, role_id, None, None), "missing_access_key_identity"
     expiry = timestamp(credentials.get("expiration"))
     if expiry is None or expiry <= at:
         return (account, role_id, key, None), "unresolved_expiration"
@@ -230,11 +230,18 @@ def analyze(directory, raw_manifest, expected, *, allow_empty=False):
     manifest, start, end = validate_manifest(raw_manifest, expected, allow_empty=allow_empty)
     accounts = set(manifest["accounts"])
     events, sessions, uses, gaps, counts = {}, {}, {}, {}, {}
+    observed_roles = {}
     total_bytes = 0
     total_events = 0
 
     def gap(reason):
         gaps[reason] = gaps.get(reason, 0) + 1
+
+    def observe_role(account, role_id):
+        identity = role_digest(account, role_id)
+        observed_roles[identity] = {"account": account, "role_id": role_id,
+                                    "identity_digest": identity}
+        return identity
 
     try:
         dir_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -278,7 +285,7 @@ def analyze(directory, raw_manifest, expected, *, allow_empty=False):
                     else:
                         account, role_id, key = observed
                         if account in accounts:
-                            identity = role_digest(account, role_id)
+                            identity = observe_role(account, role_id)
                             if key is None:
                                 gap("missing_caller_access_key_identity")
                             else:
@@ -306,7 +313,9 @@ def analyze(directory, raw_manifest, expected, *, allow_empty=False):
                     continue
                 if issue:
                     gap(issue)
-                identity = role_digest(account, role_id)
+                identity = observe_role(account, role_id)
+                if key is None:
+                    continue
                 k = (identity, key)
                 row = {"account": account, "role_id": role_id, "identity_digest": identity,
                        "access_key_digest": key, "issued_at": stamp(at), "expires_at": expires,
@@ -352,7 +361,8 @@ def analyze(directory, raw_manifest, expected, *, allow_empty=False):
               "accounts": sorted(accounts), "start": stamp(start), "end": stamp(end),
               "archive_manifest_digest": expected, "files": len(manifest["files"]),
               "unique_events": len(events), "event_counts": counts,
-              "gaps": gaps, "sessions": [sessions[k] for k in sorted(sessions)],
+              "gaps": gaps, "observed_roles": [observed_roles[k] for k in sorted(observed_roles)],
+              "sessions": [sessions[k] for k in sorted(sessions)],
               "unmatched_session_use": unmatched,
               "aws_archive_authenticity_proven": False, "historical_completeness_proven": False,
               "prior_sessions_revoked": False, "effective_permissions_proven": False,

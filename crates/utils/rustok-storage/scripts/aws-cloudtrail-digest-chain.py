@@ -480,6 +480,109 @@ def analyze_coverage(directory, manifest_raw, expected, keys_raw, keys_expected,
     return raw
 
 
+def compare_principal_history(sts, history_raw, history_expected, iam_inputs):
+    """Compare the existing owner import request, not a second registry.
+
+    All observations are diagnostic. An unclassified AWS role is not
+    necessarily a storage role, and a missing observation proves no absence.
+    """
+    require(len(history_raw) <= 2 * 1024 * 1024, "history request exceeds owner bound")
+    history = committed(history_raw, history_expected)
+    require(shape(history, ("evidence_id", "evidence_digest", "attestor_id", "entries"))
+            and obs.valid_uuid(history["evidence_id"]) and obs.valid_uuid(history["attestor_id"])
+            and obs.match(obs.DIGEST, history["evidence_digest"])
+            and isinstance(history["entries"], list) and len(history["entries"]) <= 4096,
+            "invalid owner history request")
+    accounts = set(sts["accounts"])
+    purposes = ("legacy", "generation", "generation_issuer", "restore_cleanup", "restore_issuer")
+    registered = {}
+    for entry in history["entries"]:
+        require(shape(entry, ("account", "role_id", "purpose", "dispatch_allowed"))
+                and obs.match(obs.ACCOUNT, entry["account"]) and entry["account"] in accounts
+                and obs.match(obs.ROLE_ID, entry["role_id"])
+                and entry["purpose"] in purposes and type(entry["dispatch_allowed"]) is bool
+                and not (entry["purpose"] == "legacy" and entry["dispatch_allowed"]),
+                "invalid or uncovered owner role")
+        identity = obs.role_digest(entry["account"], entry["role_id"])
+        require(identity not in registered, "duplicate owner role")
+        registered[identity] = entry
+
+    input_count, inputs = iam_inputs
+    require(input_count == len(accounts), "IAM account coverage mismatch")
+    current, snapshots = set(), {}
+    remaining = MAX_TOTAL
+    for raw, expected in inputs:
+        remaining -= len(raw)
+        require(remaining >= 0 and len(raw) <= transport.MAX_BYTES, "IAM input exceeds bound")
+        report = committed(raw, expected)
+        require(isinstance(report, dict) and report.get("schema") == transport.SCHEMA
+                and report.get("deployment_id") == sts["deployment_id"]
+                and obs.match(obs.ACCOUNT, report.get("account"))
+                and report["account"] in accounts and report["account"] not in snapshots
+                and report.get("admission_authority") is False,
+                "invalid or duplicate IAM observation scope")
+        account = report["account"]
+        inventory = report.get("inventory")
+        require(shape(inventory, transport.COLLECTIONS)
+                and all(isinstance(items, list) for items in inventory.values())
+                and sum(map(len, inventory.values())) <= transport.MAX_ITEMS
+                and report.get("inventory_digest") == obs.digest(obs.canonical(inventory)),
+                "invalid IAM inventory commitment")
+        started, ended = report.get("started_at"), report.get("ended_at")
+        require(type(started) is int and type(ended) is int
+                and 0 <= started <= ended <= 253402300799
+                and ended - started <= transport.TOTAL_TIMEOUT,
+                "invalid IAM observation interval")
+        seen_arns = set()
+        for role in inventory["RoleDetailList"]:
+            require(isinstance(role, dict) and obs.match(obs.ROLE_ID, role.get("RoleId"))
+                    and obs.match(obs.ROLE_ARN, role.get("Arn"))
+                    and obs.match(obs.ROLE_ARN, role["Arn"])[1] == account
+                    and obs.match(obs.ROLE_ARN, role["Arn"])[2] == role.get("RoleName"),
+                    "invalid current IAM role")
+            identity = obs.role_digest(account, role["RoleId"])
+            require(identity not in current and role["Arn"] not in seen_arns,
+                    "duplicate current IAM role")
+            current.add(identity)
+            seen_arns.add(role["Arn"])
+        snapshots[account] = {"account": account, "observation_digest": expected,
+                              "started_at": started, "ended_at": ended}
+    require(set(snapshots) == accounts, "IAM account coverage mismatch")
+
+    observed = {row["identity_digest"]: row for row in sts["observed_roles"]}
+    rows = []
+    for identity, entry in sorted(registered.items()):
+        rows.append({"identity_digest": identity, **entry,
+                     "present_in_iam_snapshot": identity in current,
+                     "observed_in_selected_sts_history": identity in observed})
+    return {"history_request_digest": history_expected,
+            "iam_observations": [snapshots[a] for a in sorted(snapshots)],
+            "registered_roles": rows,
+            "dispatch_allowed_missing_from_iam_snapshot": [
+                row["identity_digest"] for row in rows
+                if row["dispatch_allowed"] and not row["present_in_iam_snapshot"]],
+            "unclassified_observed_roles": [
+                {**observed[i], "present_in_iam_snapshot": i in current}
+                for i in sorted(set(observed) - set(registered))],
+            "unclassified_current_iam_role_count": len(current - set(registered)),
+            "owner_registry_state_proven": False,
+            "historical_completeness_proven": False,
+            "effective_permissions_proven": False,
+            "prior_sessions_revoked": False,
+            "admission_authority": False}
+
+
+def attach_principal_comparison(output, history_raw, history_expected, iam_inputs):
+    # Only called with an in-process authenticated STS result, never an
+    # externally supplied report claiming to have passed verification.
+    report = obs.parse(output)
+    report["principal_comparison"] = compare_principal_history(
+        report["sts"], history_raw, history_expected, iam_inputs)
+    raw = obs.canonical(report) + b"\n"
+    require(len(raw) <= MAX_REPORT, "combined observation exceeds evidence bound")
+    return raw
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive-dir", type=Path, required=True)
@@ -493,12 +596,22 @@ def main(argv=None):
                         help="verify an explicit multi-stream ordinary coverage manifest")
     parser.add_argument("--sts-selection", type=Path)
     parser.add_argument("--sts-selection-sha256")
+    parser.add_argument("--principal-history", type=Path)
+    parser.add_argument("--principal-history-sha256")
+    parser.add_argument("--iam-observation", nargs=2, action="append", default=[],
+                        metavar=("FILE", "SHA256"))
     args = parser.parse_args(argv)
     try:
         require(sys.platform == "linux", "Linux reviewer host required")
         verify = OpenSslVerifier(args.openssl, args.openssl_sha256)
         require((args.sts_selection is None) == (args.sts_selection_sha256 is None),
                 "STS selection and its reviewed hash must be supplied together")
+        compare = args.principal_history is not None
+        require(compare == (args.principal_history_sha256 is not None)
+                and compare == bool(args.iam_observation)
+                and (not compare or args.sts_selection is not None)
+                and len(args.iam_observation) <= MAX_STREAMS,
+                "principal comparison requires verified STS, history and IAM commitments")
         inputs = (args.archive_dir, obs.read_regular(args.manifest, obs.MAX_MANIFEST),
                   args.manifest_sha256, obs.read_regular(args.trusted_keys, obs.MAX_MANIFEST),
                   args.trusted_keys_sha256, verify)
@@ -510,6 +623,13 @@ def main(argv=None):
             output = validate(*inputs)
         else:
             output = analyze_verified_selection(*inputs, selection, args.sts_selection_sha256)
+        if compare:
+            iam_inputs = ((obs.read_regular(Path(path), transport.MAX_BYTES), expected)
+                          for path, expected in args.iam_observation)
+            # Process one bounded IAM report at a time.
+            output = attach_principal_comparison(
+                output, obs.read_regular(args.principal_history, 2 * 1024 * 1024),
+                args.principal_history_sha256, (len(args.iam_observation), iam_inputs))
         sys.stdout.buffer.write(output)
         sys.stdout.buffer.flush()
         print(obs.digest(output), file=sys.stderr)

@@ -702,3 +702,27 @@ their predecessor chain is complete. For discontinuous history, review
 each continuous interval independently and retain the uncovered periods.
 See the AWS digest structure and [AWS CLI signing implementation](https://github.com/aws/aws-cli/blob/develop/awscli/customizations/cloudtrail/validation.py).
 Source regressions authored, not executed.
+
+### Compare a reviewed owner history request with observed IAM roles
+
+When preparing the existing Modules `AwsStoragePrincipalHistory` import,
+add `--principal-history FILE --principal-history-sha256 SHA256` and one
+`--iam-observation FILE SHA256` per selected account to the authenticated
+STS command. Use the exact existing Rust history request JSON
+(`evidence_id`, `evidence_digest`, `attestor_id`, `entries` with
+`account`, `role_id`, `purpose`, `dispatch_allowed`) and original
+current-account IAM observation outputs. No new registry or database
+access is involved. The reviewer independently establishes the provenance
+and freshness of those snapshots. Hashes bind bytes, not their provenance.
+All accounts must match the authenticated STS selection. The comparison
+uses the same immutable account/RoleId commitment as the Rust owner and
+retains observed role identities even where access-key identity is missing.
+It reports proposed dispatch-enabled roles missing from the IAM snapshots,
+observed roles absent from the proposed history and current unclassified
+role counts. Unclassified AWS roles are not automatically storage roles.
+An old role absent from current IAM may still have outstanding sessions.
+This is a diagnostic for preparing or reviewing the historical import,
+not a readback of the live owner registry (including later admissions or
+retirements), proof of current authorization, or a signed admission.
+The Modules owner retains its own independent registry checks.
+Source regressions authored, not executed.

@@ -287,7 +287,16 @@ Selected supplemental backfills use the same verification path with their
 original signature and generation-time regional key. Ordinary gaps remain
 hard failures; selected supplemental digests do not prove complete backfill
 coverage. Discovery of all historical stream configurations, original S3
-provenance, backfill and event-time coverage, reconciliation with the current IAM registry,
+provenance, backfill and event-time coverage, actual owner registry readback,
 historical completeness, effective authorization and session revocation
 remain independent review requirements. The report never authorizes
 admission or proves provider quiescence. Source regressions authored, unrun.
+
+The existing history import request can now be compared offline with the
+authenticated STS observation and one independently committed current IAM
+snapshot per selected account. The comparison matches immutable RoleId
+commitments and exposes missing dispatch-eligible roles and unclassified
+observations without inferring storage ownership or eligibility from use.
+It does not read or replace the live Modules registry, infer revocation
+from absence, or sign an admission. The owner retains its existing
+transactional history and eligibility checks. Source regressions unrun.

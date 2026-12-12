@@ -123,6 +123,17 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(session["last_observed_at"], "2026-01-01T01:00:00Z")
         self.assertEqual(report["gaps"]["session_use_at_or_after_observed_expiration"], 1)
 
+    def test_role_identity_survives_missing_access_key(self):
+        first, caller = issue(), use()
+        del first["responseElements"]["credentials"]["accessKeyId"]
+        del caller["userIdentity"]["accessKeyId"]
+        report = self.analyze(self.fixture([first, caller]))
+        self.assertEqual(report["observed_roles"], [{"account": ACCOUNT, "role_id": ROLE,
+                                                      "identity_digest": OBS.role_digest(ACCOUNT, ROLE)}])
+        self.assertEqual(report["sessions"], [])
+        self.assertEqual(report["gaps"]["missing_access_key_identity"], 1)
+        self.assertEqual(report["gaps"]["missing_caller_access_key_identity"], 1)
+
     def test_role_mismatch_and_failed_assumption_are_not_issuance(self):
         first = issue()
         first["requestParameters"]["roleArn"] = ROLE_ARN + "-other"

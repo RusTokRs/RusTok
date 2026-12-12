@@ -302,6 +302,50 @@ class ChainTests(unittest.TestCase):
         with self.assertRaises(CHAIN.Error):
             self.validate()
 
+    def test_owner_history_comparison_does_not_infer_role_purpose(self):
+        role, old, other = ("AROAABCDEFGHIJKLMNOP", "AROAZYXWVUTSRQPONM",
+                            "AROA1234567890123456")
+        def entry(role_id, purpose, allowed):
+            return {"account": ACCOUNT, "role_id": role_id, "purpose": purpose,
+                    "dispatch_allowed": allowed}
+        history = {"evidence_id": self.value["deployment_id"],
+                   "attestor_id": "22222222-2222-4222-8222-222222222222",
+                   "evidence_digest": "sha256:" + "a" * 64,
+                   "entries": [entry(role, "generation", True), entry(old, "legacy", False)]}
+        def observed(role_id):
+            return {"account": ACCOUNT, "role_id": role_id,
+                    "identity_digest": OBS.role_digest(ACCOUNT, role_id)}
+        sts = {"accounts": [ACCOUNT], "deployment_id": self.value["deployment_id"],
+               "observed_roles": [observed(old), observed(other)]}
+        inventory = {name: [] for name in CHAIN.transport.COLLECTIONS}
+        inventory["RoleDetailList"] = [{"RoleId": other, "RoleName": "reused",
+                                        "Arn": f"arn:aws:iam::{ACCOUNT}:role/reused"}]
+        iam = {"schema": CHAIN.transport.SCHEMA, "deployment_id": self.value["deployment_id"],
+               "account": ACCOUNT, "started_at": 10, "ended_at": 11,
+               "inventory": inventory, "inventory_digest": OBS.digest(OBS.canonical(inventory)),
+               "admission_authority": False}
+        def run():
+            raw, snapshot = OBS.canonical(history), OBS.canonical(iam)
+            return CHAIN.compare_principal_history(sts, raw, OBS.digest(raw),
+                                                   (1, [(snapshot, OBS.digest(snapshot))]))
+        report = run()
+        self.assertEqual(report["dispatch_allowed_missing_from_iam_snapshot"],
+                         [OBS.role_digest(ACCOUNT, role)])
+        self.assertEqual(report["unclassified_observed_roles"],
+                         [dict(observed(other), present_in_iam_snapshot=True)])
+        self.assertEqual(report["unclassified_current_iam_role_count"], 1)
+        self.assertIs(report["admission_authority"], False)
+        self.assertIs(report["owner_registry_state_proven"], False)
+        self.assertTrue(any(row["role_id"] == old and row["observed_in_selected_sts_history"]
+                            and not row["present_in_iam_snapshot"] for row in report["registered_roles"]))
+        iam["deployment_id"] = history["attestor_id"]
+        with self.assertRaises(CHAIN.Error):
+            run()
+        iam["deployment_id"] = self.value["deployment_id"]
+        history["entries"].append(history["entries"][0])
+        with self.assertRaises(CHAIN.Error):
+            run()
+
     def test_real_rsa_transport_rejects_changed_message(self):
         path = shutil.which("openssl")
         if not path:
