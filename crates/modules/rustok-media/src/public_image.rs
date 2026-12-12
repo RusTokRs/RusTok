@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use bytes::Bytes;
-use object_store::{ObjectStoreExt, path::Path};
+use object_store::ObjectStoreExt;
 use rustok_api::{PortCallPolicy, PortContext, PortError, PortErrorKind};
 use rustok_storage::StorageRuntime;
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
@@ -12,7 +12,7 @@ use crate::{
     entities::{asset, blob},
     error::MediaError,
     lifecycle::{AssetState, BlobState},
-    service::read_exact_media_body,
+    service::{owned_blob_path, read_exact_media_body},
 };
 
 pub const MEDIA_PUBLIC_IMAGE_PATH_PREFIX: &str = "/api/media/public/images";
@@ -73,7 +73,7 @@ impl MediaPublicImageService {
         let result = self
             .storage
             .objects
-            .get(&Path::from(blob.object_key.as_str()))
+            .get(&owned_blob_path(&blob).map_err(|_| public_image_not_found())?)
             .await
             .map_err(map_storage_error)?;
         if result.meta.size != expected || result.range != (0..expected) {
@@ -143,14 +143,18 @@ impl MediaPublicImageService {
             .map_err(map_database_error)?
             .ok_or_else(public_image_not_found)?;
         let active_blob = active_blob.ok_or_else(public_image_not_found)?;
-        if active_blob.state != BlobState::Ready.as_str() {
+        if active_blob.state != BlobState::Ready.as_str()
+            || active_blob.tenant_id != tenant_id
+            || active_blob.asset_id != asset.id
+            || owned_blob_path(&active_blob).is_err()
+        {
             return Err(public_image_not_found());
         }
         Ok((asset, active_blob))
     }
 
-    fn media_item(&self, asset: asset::Model, blob: blob::Model) -> MediaItem {
-        media_item_from_storage(&self.storage, asset, blob)
+    fn media_item(&self, asset: asset::Model, blob: blob::Model) -> Result<MediaItem, PortError> {
+        media_item_from_storage(&self.storage, asset, blob).map_err(|_| public_image_not_found())
     }
 }
 
@@ -158,8 +162,13 @@ pub(crate) fn media_item_from_storage(
     storage: &StorageRuntime,
     asset: asset::Model,
     blob: blob::Model,
-) -> MediaItem {
-    let path = Path::from(blob.object_key.as_str());
+) -> crate::Result<MediaItem> {
+    if blob.tenant_id != asset.tenant_id || blob.asset_id != asset.id
+        || asset.active_blob_id != Some(blob.id)
+    {
+        return Err(MediaError::NotFound(asset.id));
+    }
+    let path = owned_blob_path(&blob)?;
     let public_url = if asset.lifecycle_state == AssetState::Active.as_str()
         && blob.state == BlobState::Ready.as_str()
     {
@@ -179,7 +188,7 @@ pub(crate) fn media_item_from_storage(
         .unwrap_or(&blob.object_key)
         .to_string();
 
-    MediaItem {
+    Ok(MediaItem {
         id: asset.id,
         tenant_id: asset.tenant_id,
         owner_module: asset.owner_module,
@@ -195,7 +204,7 @@ pub(crate) fn media_item_from_storage(
         height: blob.height,
         metadata: asset.metadata,
         created_at: asset.created_at.with_timezone(&chrono::Utc),
-    }
+    })
 }
 
 #[async_trait]
@@ -227,7 +236,7 @@ impl MediaPublicImageReadPort for MediaPublicImageService {
         }
         let (asset, blob) = self.active_asset_blob(tenant_id, media_id).await?;
         let checksum_sha256 = blob.checksum_sha256.clone();
-        let asset = self.media_item(asset, blob);
+        let asset = self.media_item(asset, blob)?;
         let descriptor =
             MediaImageDescriptor::from_media_item(&asset, alt).and_then(|descriptor| {
                 match descriptor.public_url_policy() {
