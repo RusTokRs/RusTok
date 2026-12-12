@@ -100,7 +100,12 @@ async fn canonical_storage_migrations_round_trip_on_sqlite() {
 
     let manager = SchemaManager::new(&db);
     let migrations = IndexModule.migrations();
-    let (locale_migration, foundation) = migrations.split_last().expect("locale scope migration");
+    let locale_position = migrations
+        .iter()
+        .position(|migration| migration.name() == "m20260808_000009_add_index_job_locale_scope")
+        .expect("locale scope migration");
+    let (foundation, locale_and_later) = migrations.split_at(locale_position);
+    let (locale_migration, later) = locale_and_later.split_first().expect("locale scope migration");
     for migration in foundation {
         migration
             .up(&manager)
@@ -152,6 +157,12 @@ async fn canonical_storage_migrations_round_trip_on_sqlite() {
         .up(&manager)
         .await
         .expect("locale scope should apply again");
+    for migration in later {
+        migration
+            .up(&manager)
+            .await
+            .unwrap_or_else(|error| panic!("{} should apply: {error}", migration.name()));
+    }
     let job = db.query_one_raw(Statement::from_string(DbBackend::Sqlite,
         "SELECT attempt_count, retry_epoch, failure_count FROM index_jobs WHERE job_id = '70707070-7070-7070-7070-707070707070'".to_owned(),
     )).await.unwrap().expect("the round trip preserves the original job");

@@ -18,6 +18,10 @@ use rustok_index::{
 use rustok_pricing::{
     PricingService, STOREFRONT_CARD_PRICE_READ_CLAIM, StorefrontVariantBasePriceSnapshot,
 };
+use rustok_product::{
+    PRODUCT_VARIANT_REPLAY_READ_CLAIM, PostgresProductVariantReplay, ProductVariantReplayPort,
+    ProductVariantReplayScan, ProductVariantReplayState,
+};
 use sea_orm::{DbErr, RuntimeErr, TransactionTrait};
 
 use super::*;
@@ -541,7 +545,7 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
     );
     assert_pages(&port, query.clone(), &expected).await?;
     let (stored_port, stored_query) =
-        build_stored_price_product_query(database, &frozen, &allowed).await?;
+        build_stored_price_product_query(database, &context, &allowed).await?;
     assert_pages(&stored_port, stored_query.clone(), &expected).await?;
 
     let shadow = scoped_connection(
@@ -773,11 +777,11 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
     Ok(())
 }
 
-// The Product root is a bounded comparison fixture. Its edges point straight
-// at the real scoped Variant projections, not at rewritten Product records.
+// Build a disposable Product root from the real owner's Variant membership.
+// The root points into the real scoped Price projection without rewriting Product.
 async fn build_stored_price_product_query(
     database: &TestDatabase,
-    snapshot: &StorefrontVariantBasePriceSnapshot,
+    context: &PortContext,
     allowed: &[Uuid],
 ) -> TestResult<(PostgresIndexQueryPort, IndexQuery)> {
     let root_schema = comparison_schema("product-price-order")?;
@@ -814,15 +818,35 @@ async fn build_stored_price_product_query(
     PostgresSchemaRegistrationStore::new(database.mutation.clone())
         .register(TENANT_ID, &root)
         .await?;
+    let product = PostgresProductVariantReplay::new(database.source.clone());
+    let owners = product
+        .scan_variant_replay(
+            context
+                .clone()
+                .with_claim(PRODUCT_VARIANT_REPLAY_READ_CLAIM),
+            ProductVariantReplayScan {
+                after_variant_id: None,
+                limit: 8,
+            },
+        )
+        .await?;
+    assert!(
+        owners.next_after_variant_id.is_none(),
+        "fixture membership must fit the owner page"
+    );
     let mut products = BTreeMap::<Uuid, Vec<LinkedEntityKey>>::new();
-    for row in snapshot.items() {
+    for row in owners.entries {
+        assert_eq!(row.tenant_id, TENANT_ID);
+        let ProductVariantReplayState::Live(owner_row) = row.state else {
+            return Err("fixture Variant must be live in Product".into());
+        };
         products
-            .entry(row.item.product_id)
+            .entry(owner_row.product_id)
             .or_default()
             .push(LinkedEntityKey {
                 schema: scope_schema.reference.clone(),
                 entity_id: base_price_index_entity_id(
-                    row.item.variant_id,
+                    row.variant_id,
                     CHANNEL_A_ID,
                     CHANNEL,
                     CURRENCY,
@@ -830,6 +854,10 @@ async fn build_stored_price_product_query(
                 locale: None,
             });
     }
+    assert_eq!(
+        products.keys().copied().collect::<Vec<_>>(),
+        [PRODUCT_A_ID, PRODUCT_B_ID]
+    );
     let store = PostgresMutationStore::new(database.mutation.clone());
     for (product_id, targets) in products {
         store
