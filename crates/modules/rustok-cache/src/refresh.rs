@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
+use rustok_core::context::CacheWriteEpoch;
 use rustok_core::{CacheBackend, CacheCompareAndSetOutcome};
 
 use crate::{
@@ -53,6 +54,7 @@ struct RefreshEnvelopeRequest {
     backend: Arc<dyn CacheBackend>,
     key: String,
     observed_bytes: Vec<u8>,
+    observed_epoch: Option<CacheWriteEpoch>,
     options: CacheRefreshLoadOptions,
 }
 
@@ -406,7 +408,13 @@ impl CacheService {
         } = options;
         validate_refresh_request(&key, expected_schema_version, max_encoded_bytes)?;
 
+        let observed_epoch = backend.write_epoch();
         if let Some(observed_bytes) = backend.get(&key).await? {
+            if backend.write_epoch() != observed_epoch {
+                return Err(rustok_core::Error::Cache(
+                    "cache backend generation changed during refresh observation".to_string(),
+                ));
+            }
             match CacheEnvelope::<T>::decode_with_limit(
                 &observed_bytes,
                 expected_schema_version,
@@ -426,6 +434,7 @@ impl CacheService {
                                     backend: refresh_backend,
                                     key: refresh_key,
                                     observed_bytes,
+                                    observed_epoch,
                                     options: CacheRefreshLoadOptions {
                                         expected_schema_version,
                                         policy: refresh_policy,
@@ -526,6 +535,7 @@ where
         backend,
         key,
         observed_bytes,
+        observed_epoch,
         options:
             CacheRefreshLoadOptions {
                 expected_schema_version,
@@ -581,7 +591,7 @@ where
         })?;
 
     match backend
-        .compare_and_set(&key, &observed_bytes, bytes, ttl)
+        .compare_and_set_at_epoch(observed_epoch, &key, &observed_bytes, bytes, ttl)
         .await?
     {
         CacheCompareAndSetOutcome::Applied => Ok(()),

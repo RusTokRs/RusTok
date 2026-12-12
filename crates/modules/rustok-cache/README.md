@@ -249,7 +249,14 @@ one millisecond; a zero TTL performs immediate invalidation instead of issuing a
 and cache key. Identical keys belonging to different namespaces/backends do not block one
 another. Gate leases are released on success, loader/storage error and future cancellation,
 so cancelled tasks cannot leak in-flight keys indefinitely. Raw keys and the number of unique
-in-flight gates are bounded.
+in-flight gates are bounded. A generation-aware fill captures the write epoch
+before the source loader runs; a namespace change rejects the fill rather than
+publishing its bytes in a newer namespace. Direct writes and CAS are bound to
+the namespace selected at admission and never replay into another generation.
+Background refresh carries the epoch of its observed bytes in addition to
+the expected bytes. An old epoch cannot authorize a CAS even when a newer
+namespace contains identical bytes. This is a local observed-generation
+fence, not proof of instantaneous fleet-wide invalidation.
 
 `CacheService::load_or_fill_with_policy` adds:
 

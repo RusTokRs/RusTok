@@ -1220,15 +1220,9 @@ impl CacheLoadCoordinator {
             });
         }
 
+        let epoch = backend.write_epoch();
         let value = loader().await?;
-        match ttl {
-            Some(ttl) => {
-                backend
-                    .set_with_ttl(key.clone(), value.clone(), ttl)
-                    .await?
-            }
-            None => backend.set(key, value.clone()).await?,
-        }
+        backend.set_at_epoch(epoch, key, value.clone(), ttl).await?;
 
         Ok(CacheLoadResult {
             value,
@@ -1553,6 +1547,22 @@ mod tests {
         assert_eq!(first.source, CacheLoadSource::Filled);
         assert_eq!(second.source, CacheLoadSource::Coalesced);
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(service.in_flight_loads().await, 0);
+    }
+
+    #[tokio::test]
+    async fn load_or_fill_rejects_value_loaded_before_generation_rotation() {
+        let service = CacheService::from_mode(CacheDeploymentMode::Memory, None);
+        let prefix = format!("load-epoch-{}", uuid::Uuid::new_v4());
+        let backend = service.backend(&prefix, Duration::from_secs(60), 8).await;
+        let result = service
+            .load_or_fill(Arc::clone(&backend), "key", None, || async {
+                crate::observe_cache_backend_generation(&prefix, 1).unwrap();
+                Ok(b"stale".to_vec())
+            })
+            .await;
+        assert!(result.is_err());
+        assert_eq!(backend.get("key").await.unwrap(), None);
         assert_eq!(service.in_flight_loads().await, 0);
     }
 

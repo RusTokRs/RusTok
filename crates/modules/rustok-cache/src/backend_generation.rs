@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use rustok_core::context::CacheWriteEpoch;
 use rustok_core::{CacheBackend, CacheCompareAndSetOutcome, CacheStats};
 use uuid::Uuid;
 
@@ -427,6 +428,12 @@ impl GenerationAwareCacheBackend {
         self.state.snapshot() == snapshot
     }
 
+    fn write_generation_changed() -> rustok_core::Error {
+        rustok_core::Error::Cache(
+            "cache backend generation changed; reload the source value".to_string(),
+        )
+    }
+
     fn generation_changed_error() -> rustok_core::Error {
         rustok_core::Error::Cache(format!(
             "cache backend generation changed during operation for {MAX_GENERATION_OPERATION_ATTEMPTS} consecutive attempts"
@@ -452,15 +459,16 @@ impl CacheBackend for GenerationAwareCacheBackend {
         Err(Self::generation_changed_error())
     }
 
+    fn write_epoch(&self) -> Option<CacheWriteEpoch> {
+        let snapshot = self.state.snapshot();
+        Some(CacheWriteEpoch {
+            generation: snapshot.generation,
+            trusted: snapshot.trusted,
+        })
+    }
+
     async fn set(&self, key: String, value: Vec<u8>) -> rustok_core::Result<()> {
-        for _ in 0..MAX_GENERATION_OPERATION_ATTEMPTS {
-            let (snapshot, physical_key) = self.key_snapshot(&key)?;
-            let result = self.inner.set(physical_key, value.clone()).await;
-            if self.snapshot_is_current(snapshot) {
-                return result;
-            }
-        }
-        Err(Self::generation_changed_error())
+        self.set_at_epoch(self.write_epoch(), key, value, None).await
     }
 
     async fn set_with_ttl(
@@ -469,17 +477,33 @@ impl CacheBackend for GenerationAwareCacheBackend {
         value: Vec<u8>,
         ttl: Duration,
     ) -> rustok_core::Result<()> {
-        for _ in 0..MAX_GENERATION_OPERATION_ATTEMPTS {
-            let (snapshot, physical_key) = self.key_snapshot(&key)?;
-            let result = self
-                .inner
-                .set_with_ttl(physical_key, value.clone(), ttl)
-                .await;
-            if self.snapshot_is_current(snapshot) {
-                return result;
-            }
+        self.set_at_epoch(self.write_epoch(), key, value, Some(ttl)).await
+    }
+
+    async fn set_at_epoch(
+        &self,
+        epoch: Option<CacheWriteEpoch>,
+        key: String,
+        value: Vec<u8>,
+        ttl: Option<Duration>,
+    ) -> rustok_core::Result<()> {
+        let (snapshot, physical_key) = self.key_snapshot(&key)?;
+        if epoch
+            != Some(CacheWriteEpoch {
+                generation: snapshot.generation,
+                trusted: snapshot.trusted,
+            })
+        {
+            return Err(Self::write_generation_changed());
         }
-        Err(Self::generation_changed_error())
+        let result = match ttl {
+            Some(ttl) => self.inner.set_with_ttl(physical_key, value, ttl).await,
+            None => self.inner.set(physical_key, value).await,
+        };
+        if !self.snapshot_is_current(snapshot) {
+            return Err(Self::write_generation_changed());
+        }
+        result
     }
 
     async fn compare_and_set(
@@ -489,17 +513,35 @@ impl CacheBackend for GenerationAwareCacheBackend {
         value: Vec<u8>,
         ttl: Option<Duration>,
     ) -> rustok_core::Result<CacheCompareAndSetOutcome> {
-        for _ in 0..MAX_GENERATION_OPERATION_ATTEMPTS {
-            let (snapshot, physical_key) = self.key_snapshot(key)?;
-            let result = self
-                .inner
-                .compare_and_set(&physical_key, expected, value.clone(), ttl)
-                .await;
-            if self.snapshot_is_current(snapshot) {
-                return result;
-            }
+        self.compare_and_set_at_epoch(self.write_epoch(), key, expected, value, ttl)
+            .await
+    }
+
+    async fn compare_and_set_at_epoch(
+        &self,
+        epoch: Option<CacheWriteEpoch>,
+        key: &str,
+        expected: &[u8],
+        value: Vec<u8>,
+        ttl: Option<Duration>,
+    ) -> rustok_core::Result<CacheCompareAndSetOutcome> {
+        let (snapshot, physical_key) = self.key_snapshot(key)?;
+        if epoch
+            != Some(CacheWriteEpoch {
+                generation: snapshot.generation,
+                trusted: snapshot.trusted,
+            })
+        {
+            return Ok(CacheCompareAndSetOutcome::Mismatch);
         }
-        Err(Self::generation_changed_error())
+        let result = self
+            .inner
+            .compare_and_set(&physical_key, expected, value, ttl)
+            .await;
+        if !self.snapshot_is_current(snapshot) {
+            return Err(Self::write_generation_changed());
+        }
+        result
     }
 
     async fn reconcile_local_state(&self) -> rustok_core::Result<()> {
@@ -697,8 +739,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn set_retries_current_namespace_when_generation_changes_midflight() {
-        let service = CacheService::from_url(None);
+    async fn set_never_replays_old_value_into_new_generation() {
+        let service = CacheService::from_mode(crate::CacheDeploymentMode::Memory, None);
         let prefix = unique_prefix("set-race");
         let raw = Arc::new(BlockingGenerationBackend::new(false, true));
         let raw_backend: Arc<dyn CacheBackend> = raw.clone();
@@ -718,10 +760,29 @@ mod tests {
         observe_cache_backend_generation(&prefix, 1).unwrap();
         set_release.notify_one();
 
-        write.await.unwrap().unwrap();
+        assert!(write.await.unwrap().is_err());
         assert_eq!(raw.get_raw("g-0:key"), Some(b"value".to_vec()));
-        assert_eq!(raw.get_raw("g-1:key"), Some(b"value".to_vec()));
-        assert_eq!(backend.get("key").await.unwrap(), Some(b"value".to_vec()));
+        assert_eq!(raw.get_raw("g-1:key"), None);
+        assert_eq!(backend.get("key").await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn fenced_cas_rejects_identical_bytes_in_a_new_generation() {
+        let service = CacheService::from_mode(crate::CacheDeploymentMode::Memory, None);
+        let prefix = unique_prefix("cas-epoch");
+        let backend = service.backend(&prefix, Duration::from_secs(60), 16).await;
+        backend.set("key".into(), b"same".to_vec()).await.unwrap();
+        let epoch = backend.write_epoch();
+        observe_cache_backend_generation(&prefix, 1).unwrap();
+        backend.set("key".into(), b"same".to_vec()).await.unwrap();
+        assert_eq!(
+            backend
+                .compare_and_set_at_epoch(epoch, "key", b"same", b"stale".to_vec(), None)
+                .await
+                .unwrap(),
+            CacheCompareAndSetOutcome::Mismatch
+        );
+        assert_eq!(backend.get("key").await.unwrap(), Some(b"same".to_vec()));
     }
 
     #[tokio::test]

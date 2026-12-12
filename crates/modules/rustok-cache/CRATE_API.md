@@ -48,6 +48,9 @@
   - `CacheNamespaceGenerationStore::read` heals a lost shared counter from a trusted local
     observation (`GENERATION_CATCH_UP_SCRIPT`, advance-only) and reports
     `rustok_cache_generation_shared_catch_up_{writes,failures}_total`;
+  - `CacheBackend::write_epoch`, `set_at_epoch` and `compare_and_set_at_epoch`
+    fence source-derived writes and refresh against the locally observed namespace;
+    writes never replay into a newer generation.
   - `CacheGenerationError::SharedBumpAppliedLocalLag` marks a bump whose shared counter moved but
     whose local snapshot did not.
 - **Metrics & Observability**:

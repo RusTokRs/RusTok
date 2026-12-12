@@ -522,6 +522,14 @@ factory. The rate-limit architecture guard now reflects the existing
 non-evicting fixed-window implementation, rather than requiring Moka idle
 expiry. Compilation and live verification remain outstanding.
 
+Source step: namespace writes and CAS no longer replay across a generation
+rotation. The coalesced loader captures its epoch before invoking the source,
+and background refresh retains the observed epoch through CAS. Regression
+sources cover an in-flight write, a loader completing after rotation and
+identical bytes in a newer namespace. This is local observed-generation
+protection; owner-specific direct read/load/write sequences and distributed
+cutover admission still require review. Compilation and tests are unrun.
+
 Required cutover evidence includes memory-to-Redis and Redis-to-memory with
 retained clones, in-flight load/CAS, subscriber gap recovery, candidate
 failure, concurrent activation, cancellation/shutdown, and multi-replica

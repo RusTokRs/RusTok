@@ -295,7 +295,7 @@ fn stale_refresh_is_bounded_deduplicated_and_atomic() {
         "distributed fallback CAS must retain fail-closed outage coverage"
     );
     assert!(
-        refresh.contains(".compare_and_set(&key, &observed_bytes, bytes, ttl)"),
+        refresh.contains(".compare_and_set_at_epoch(observed_epoch, &key, &observed_bytes, bytes, ttl)"),
         "background refresh must publish through backend-level atomic CAS"
     );
     assert!(
@@ -363,7 +363,7 @@ fn generation_fallback_is_trusted_monotonic_and_bounded() {
         "MAX_GENERATION_OPERATION_ATTEMPTS",
         "snapshot_is_current",
         "get_discards_old_namespace_result_when_generation_changes_midflight",
-        "set_retries_current_namespace_when_generation_changes_midflight",
+        "set_never_replays_old_value_into_new_generation",
     ] {
         assert!(
             backend_generation.contains(required),
@@ -699,5 +699,19 @@ fn every_cache_backend_wrapper_forwards_state_reconciliation() {
             body.contains("reconcile_local_state"),
             "{wrapper} must forward reconcile_local_state instead of ignoring the recovery contract"
         );
+    }
+}
+
+#[test]
+fn cache_generation_fences_are_forwarded_by_outer_wrappers() {
+    for file in [
+        "crates/modules/rustok-cache/src/instrumentation.rs",
+        "crates/modules/rustok-cache/src/backend_generation_recovery.rs",
+        "crates/modules/rustok-cache/src/cas_observability.rs",
+    ] {
+        let text = source(file);
+        for method in ["write_epoch", "set_at_epoch", "compare_and_set_at_epoch"] {
+            assert!(text.contains(&format!("fn {method}(")), "{file} must forward {method}");
+        }
     }
 }

@@ -14,6 +14,14 @@ pub enum CacheCompareAndSetOutcome {
     Mismatch,
 }
 
+/// Namespace identity, including the transition from an isolated boot
+/// namespace to a trusted generation zero.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CacheWriteEpoch {
+    pub generation: u64,
+    pub trusted: bool,
+}
+
 #[async_trait]
 pub trait CacheBackend: Send + Sync {
     async fn health(&self) -> Result<()>;
@@ -36,6 +44,50 @@ pub trait CacheBackend: Send + Sync {
         Err(Error::Cache(
             "atomic cache compare-and-set is not supported by this backend".to_string(),
         ))
+    }
+
+    /// Snapshot of the namespace used for a later source-derived write.
+    /// None denotes a backend without namespace rotation. Wrappers must forward
+    /// this token and both fenced operations; tokens belong to the same handle.
+    fn write_epoch(&self) -> Option<CacheWriteEpoch> {
+        None
+    }
+
+    /// Write only within the namespace captured before loading the value.
+    /// Rotating backends must bind the physical write to that exact epoch.
+    async fn set_at_epoch(
+        &self,
+        epoch: Option<CacheWriteEpoch>,
+        key: String,
+        value: Vec<u8>,
+        ttl: Option<Duration>,
+    ) -> Result<()> {
+        if epoch.is_some() || self.write_epoch().is_some() {
+            return Err(Error::Cache(
+                "cache backend does not support fenced writes".to_string(),
+            ));
+        }
+        match ttl {
+            Some(ttl) => self.set_with_ttl(key, value, ttl).await,
+            None => self.set(key, value).await,
+        }
+    }
+
+    /// Compare and set within the namespace of the observed bytes.
+    async fn compare_and_set_at_epoch(
+        &self,
+        epoch: Option<CacheWriteEpoch>,
+        key: &str,
+        expected: &[u8],
+        value: Vec<u8>,
+        ttl: Option<Duration>,
+    ) -> Result<CacheCompareAndSetOutcome> {
+        if epoch.is_some() || self.write_epoch().is_some() {
+            return Err(Error::Cache(
+                "cache backend does not support fenced CAS".to_string(),
+            ));
+        }
+        self.compare_and_set(key, expected, value, ttl).await
     }
 
     async fn invalidate(&self, key: &str) -> Result<()>;
