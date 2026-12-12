@@ -2126,3 +2126,51 @@ async fn module_media_pages_use_stable_id_order_for_equal_timestamps() {
         assert_eq!(items[0].id, expected);
     }
 }
+
+#[tokio::test]
+async fn module_purge_pages_past_pending_deletion_and_retries_it_later() {
+    let (database, storage, _directory) = test_runtime().await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&database, tenant_id).await;
+    let service = MediaService::new(database.clone(), storage.clone());
+    let mut ids = Vec::new();
+    for _ in 0..101 {
+        let item = service.upload(UploadInput {
+            tenant_id,
+            uploaded_by: None,
+            original_name: "fixture.pdf".into(),
+            content_type: "application/pdf".into(),
+            data: Bytes::from_static(b"%PDF-1.7\n"),
+            owner_module: Some("blog".into()),
+        }).await.unwrap();
+        ids.push(item.id);
+    }
+    ids.sort_unstable();
+    let pending = ids[0];
+    let row = blob::Entity::find()
+        .filter(blob::Column::AssetId.eq(pending))
+        .one(&database).await.unwrap().unwrap();
+    let original_key = row.object_key.clone();
+    let blob_id = row.id;
+    // An invalid owner locator keeps the first tombstone pending without
+    // failing delete admission. It must not prevent reaching the next page.
+    blob::Entity::update_many()
+        .col_expr(blob::Column::ObjectKey, sea_orm::sea_query::Expr::value("invalid-media-key"))
+        .filter(blob::Column::Id.eq(blob_id))
+        .exec(&database).await.unwrap();
+
+    assert_eq!(service.purge_module_media(tenant_id, "blog").await.unwrap(), 101);
+    for id in ids {
+        let row = asset::Entity::find_by_id(id).one(&database).await.unwrap().unwrap();
+        let expected = if id == pending { AssetState::DeletePending } else { AssetState::Deleted };
+        assert_eq!(row.lifecycle_state, expected.as_str());
+    }
+    assert_eq!(service.purge_module_media(tenant_id, "blog").await.unwrap(), 1);
+    blob::Entity::update_many()
+        .col_expr(blob::Column::ObjectKey, sea_orm::sea_query::Expr::value(original_key))
+        .filter(blob::Column::Id.eq(blob_id))
+        .exec(&database).await.unwrap();
+
+    assert_eq!(service.purge_module_media(tenant_id, "blog").await.unwrap(), 1);
+    assert_eq!(service.purge_module_media(tenant_id, "blog").await.unwrap(), 0);
+}

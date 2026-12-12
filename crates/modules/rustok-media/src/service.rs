@@ -2295,17 +2295,46 @@ impl MediaService {
             return Err(MediaError::NilTenantId);
         }
         let normalized = normalize_owner_module(Some(module))?;
-        let assets = AssetEntity::find()
+        const PAGE_SIZE: u64 = 100;
+        let query = AssetEntity::find()
             .filter(AssetCol::TenantId.eq(tenant_id))
             .filter(AssetCol::OwnerModule.eq(normalized))
             .filter(AssetCol::LifecycleState.ne(AssetState::Deleted.as_str()))
-            .all(&self.db)
-            .await?;
+            .select_only()
+            .column(AssetCol::Id);
+
+        // Bound the traversal to the initial maximum ID. This is not a
+        // snapshot: callers must stop new module writes for complete cleanup.
+        let Some(last_id) = query.clone()
+            .order_by_desc(AssetCol::Id)
+            .into_tuple::<Uuid>()
+            .one(&self.db)
+            .await?
+        else {
+            return Ok(0);
+        };
 
         let mut count = 0u64;
-        for asset in assets {
-            self.delete(tenant_id, asset.id).await?;
-            count += 1;
+        let mut after = None;
+        loop {
+            let mut page = query.clone()
+                .filter(AssetCol::Id.lte(last_id))
+                .order_by_asc(AssetCol::Id)
+                .limit(PAGE_SIZE);
+            if let Some(id) = after {
+                page = page.filter(AssetCol::Id.gt(id));
+            }
+            let ids = page.into_tuple::<Uuid>().all(&self.db).await?;
+            if ids.is_empty() {
+                break;
+            }
+            // Advance even when physical deletion remains pending. A later
+            // invocation or reconciliation can retry those tombstones.
+            for id in ids {
+                self.delete(tenant_id, id).await?;
+                count += 1;
+                after = Some(id);
+            }
         }
         Ok(count)
     }
