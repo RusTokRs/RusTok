@@ -92,11 +92,17 @@ pub(super) async fn register(
             .ok_or_else(missing_owner)?,
         pricing: pricing.clone(),
     });
-    register_base_price_sweep_worker(scheduler, db, pricing, replay, authority, tenants)
-        .await
-        .map_err(|error| {
-            Error::Message(format!("Pricing Index sweep registration failed: {error}"))
-        })
+    register_base_price_sweep_worker(
+        scheduler,
+        db,
+        pricing,
+        replay,
+        authority,
+        rustok_tenant::TenantService::new(host.db_clone()),
+        tenants,
+    )
+    .await
+    .map_err(|error| Error::Message(format!("Pricing Index sweep registration failed: {error}")))
 }
 
 struct ServerPriceSweepAuthority {

@@ -32,6 +32,9 @@
   ascending by UUID value with an exclusive cursor, including across SQLite
   TEXT and BLOB representations. The cursor does not require its tenant row
   to remain present. It does not authorize subsequent effects.
+- `TenantService::filter_active_tenant_ids_postgres(ids: &[Uuid])` filters a
+  bounded deployment allowlist (at most 256 non-nil UUIDs) to its currently
+  active IDs. It is a PostgreSQL scheduling hint, not execution authority.
 - `TenantModule` implements `RusToKModule` with `ModuleKind::Core`.
 
 ## Events

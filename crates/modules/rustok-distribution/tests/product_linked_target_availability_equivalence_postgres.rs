@@ -1884,8 +1884,11 @@ mod m8_base_price {
         };
         use rustok_product::{PRODUCT_VARIANT_REPLAY_READ_CLAIM, PostgresProductVariantReplay};
 
+        const PAUSED_TENANT_ID: Uuid = Uuid::from_u128(2);
+
         struct FixtureAuthority {
             admitted: AtomicBool,
+            resumed_tenant_seen: AtomicBool,
         }
 
         #[async_trait::async_trait]
@@ -1897,6 +1900,13 @@ mod m8_base_price {
                 budget: Duration,
             ) -> Result<(PortContext, Vec<(PortContext, String)>), rustok_api::PortError>
             {
+                if tenant == PAUSED_TENANT_ID {
+                    self.resumed_tenant_seen.store(true, Ordering::Relaxed);
+                    return Err(rustok_api::PortError::forbidden(
+                        "test.no_worker_grant",
+                        "resumed tenant still needs its own worker grant",
+                    ));
+                }
                 assert_eq!(tenant, TENANT_ID);
                 if !self.admitted.load(Ordering::Relaxed) {
                     return Err(rustok_api::PortError::forbidden(
@@ -1942,12 +1952,38 @@ mod m8_base_price {
             serde_json::json!([[CHANNEL_A_ID.to_string(), "alpha", "USD"]]).into(), PRICE_INDEX_STORAGE_ID.into()],
         )).await?;
 
+        // The paused company is due earlier, but should never take this turn.
+        let paused_cursor = Uuid::from_u128(925);
+        writer
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "INSERT INTO tenants (id, is_active) VALUES ($1, false)",
+                [PAUSED_TENANT_ID.into()],
+            ))
+            .await?;
+        writer
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "INSERT INTO pricing_base_price_refresh_config
+                     (tenant_id, configuration_id, scopes, index_storage_id, sweep_due_at, sweep_after_variant_id)
+                 VALUES ($1, $2, $3, $4, TIMESTAMPTZ '2000-01-01 00:00:00+00', $5)",
+                [
+                    PAUSED_TENANT_ID.into(),
+                    Uuid::from_u128(923).into(),
+                    serde_json::json!([[Uuid::from_u128(924), "alpha", "USD"]]).into(),
+                    PRICE_INDEX_STORAGE_ID.into(),
+                    paused_cursor.into(),
+                ],
+            ))
+            .await?;
+
         let pricing = Arc::new(PricingService::new(
             database.source.clone(),
             TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
         ));
         let authority = Arc::new(FixtureAuthority {
             admitted: AtomicBool::new(false),
+            resumed_tenant_seen: AtomicBool::new(false),
         });
         let scheduler = ModuleWorkScheduler::new();
         register_base_price_sweep_worker(
@@ -1956,15 +1992,19 @@ mod m8_base_price {
             pricing.clone(),
             Arc::new(PostgresProductVariantReplay::new(database.query.clone())),
             authority.clone(),
-            vec![TENANT_ID],
+            rustok_tenant::TenantService::new(database.source.clone()),
+            vec![TENANT_ID, PAUSED_TENANT_ID],
         )
         .await?;
         assert_eq!(scheduler.run_once().await?, 0);
         assert!(pricing.base_price_sweep_scopes(TENANT_ID).await.is_err());
         let due_now = || {
-            writer.execute_unprepared(
-                "UPDATE pricing_base_price_refresh_config SET sweep_due_at = clock_timestamp()",
-            )
+            writer.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "UPDATE pricing_base_price_refresh_config SET sweep_due_at = clock_timestamp()
+                 WHERE tenant_id = $1",
+                [TENANT_ID.into()],
+            ))
         };
         due_now().await?;
         assert_eq!(
@@ -2027,6 +2067,41 @@ mod m8_base_price {
             pending_revision(&database.source, VARIANT_A_ID).await?,
             None
         );
+        assert!(!authority.resumed_tenant_seen.load(Ordering::Relaxed));
+        let paused = writer
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT sweep_due_at = TIMESTAMPTZ '2000-01-01 00:00:00+00'
+                    AND sweep_after_variant_id = $2
+                    AND sweep_lease_id IS NULL AND sweep_lease_until IS NULL AS unchanged
+             FROM pricing_base_price_refresh_config WHERE tenant_id = $1",
+                [PAUSED_TENANT_ID.into(), paused_cursor.into()],
+            ))
+            .await?
+            .ok_or("paused sweep state is missing")?;
+        assert!(paused.try_get::<bool>("", "unchanged")?);
+
+        writer
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "UPDATE tenants SET is_active = true WHERE id = $1",
+                [PAUSED_TENANT_ID.into()],
+            ))
+            .await?;
+        assert_eq!(scheduler.run_once().await?, 1);
+        assert!(authority.resumed_tenant_seen.load(Ordering::Relaxed));
+        let resumed = writer
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT sweep_due_at > TIMESTAMPTZ '2000-01-01 00:00:00+00'
+                    AND sweep_after_variant_id = $2
+                    AND sweep_lease_id IS NULL AND sweep_lease_until IS NULL AS deferred
+                 FROM pricing_base_price_refresh_config WHERE tenant_id = $1",
+                [PAUSED_TENANT_ID.into(), paused_cursor.into()],
+            ))
+            .await?
+            .ok_or("resumed sweep state is missing")?;
+        assert!(resumed.try_get::<bool>("", "deferred")?);
         Ok(())
     }
 
@@ -3123,6 +3198,7 @@ async fn create_migration_prerequisites(db: &DatabaseConnection) -> TestResult<(
         r#"
 CREATE TABLE tenants (
     id UUID PRIMARY KEY,
+    is_active BOOLEAN NOT NULL DEFAULT true,
     default_locale VARCHAR(32) NOT NULL DEFAULT 'en'
 );
 CREATE TABLE oauth_apps (

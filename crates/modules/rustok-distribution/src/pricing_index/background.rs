@@ -8,6 +8,7 @@ use rustok_runtime::{
     ModuleWorkError, ModuleWorkHandler, ModuleWorkItem, ModuleWorkOutcome, ModuleWorkScheduler,
     ModuleWorkSource,
 };
+use rustok_tenant::TenantService;
 use sea_orm::{DatabaseConnection, DbBackend};
 use uuid::Uuid;
 
@@ -40,6 +41,7 @@ pub async fn register_base_price_sweep_worker(
     pricing: Arc<PricingService>,
     product: Arc<dyn ProductVariantReplayPort>,
     authority: Arc<dyn BasePriceSweepContexts>,
+    tenant_owner: TenantService,
     tenants: Vec<Uuid>,
 ) -> Result<(), ModuleWorkError> {
     let unique: BTreeSet<_> = tenants.iter().copied().collect();
@@ -57,6 +59,7 @@ pub async fn register_base_price_sweep_worker(
         pricing,
         product,
         authority,
+        tenant_owner,
         tenants,
     });
     scheduler.register(worker.clone(), worker).await
@@ -67,6 +70,7 @@ struct BasePriceSweepWorker {
     pricing: Arc<PricingService>,
     product: Arc<dyn ProductVariantReplayPort>,
     authority: Arc<dyn BasePriceSweepContexts>,
+    tenant_owner: TenantService,
     tenants: Vec<Uuid>,
 }
 
@@ -93,13 +97,23 @@ impl ModuleWorkSource for BasePriceSweepWorker {
         if worker_slug != BASE_PRICE_SWEEP_WORKER {
             return Err(source_failure());
         }
-        tokio::time::timeout(
-            STORAGE_BUDGET,
-            self.pricing.claim_base_price_sweep(&self.tenants),
-        )
+        tokio::time::timeout(STORAGE_BUDGET, async {
+            // An inactive company must not consume a scheduler tick or advance
+            // its retry time. Auth still rechecks live admission after claim.
+            let active = self
+                .tenant_owner
+                .filter_active_tenant_ids_postgres(&self.tenants)
+                .await
+                .map_err(|_| {
+                    ModuleWorkError::Source("Pricing sweep tenant selection unavailable".into())
+                })?;
+            self.pricing
+                .claim_base_price_sweep(&active)
+                .await
+                .map_err(|_| source_failure())
+        })
         .await
-        .map_err(|_| source_failure())?
-        .map_err(|_| source_failure())?
+        .map_err(|_| source_failure())??
         .map(|lease| {
             Ok(ModuleWorkItem {
                 id: lease.configuration_id,

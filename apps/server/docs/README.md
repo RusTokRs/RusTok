@@ -324,6 +324,12 @@ installed Pricing sweep configuration with its exact Channel/currency set,
 the destination Index storage identity, and a due timestamp. Nothing here
 provisions the configuration or switches a storefront route.
 
+Before each PostgreSQL queue claim, the worker intersects the deployment list
+with the Tenant owner's current active IDs. An already paused tenant is skipped
+without touching its cursor, lease or retry time. Once resumed it is eligible
+again without restarting the host. This selection does not replace the live
+Auth and module-policy checks after claim, or cancel work previously admitted.
+
 Use the existing `RUSTOK_WORKER_SERVICE_TOKENS_JSON` reference for the consumer
 `pricing_index_sweep`. The canonical worker Auth provider resolves a current
 tenant OAuth service credential for every page. The worker requires effective
