@@ -258,8 +258,9 @@ const OBJECT_WRITE_PUBLICATION_GRACE_MINUTES: i64 = 15;
 const UPLOAD_FINALIZATION_LEASE_SECONDS: i64 = 60;
 const STAGING_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 const RECONCILIATION_IO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+const OBJECT_WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
-async fn reconciliation_io_before<T>(
+async fn storage_io_before<T>(
     timeout: std::time::Duration,
     operation: impl std::future::Future<Output = object_store::Result<T>>,
 ) -> object_store::Result<T> {
@@ -267,7 +268,7 @@ async fn reconciliation_io_before<T>(
         store: "Media",
         source: Box::new(std::io::Error::new(
             std::io::ErrorKind::TimedOut,
-            "Media reconciliation storage operation timed out",
+            "Media storage operation timed out",
         )),
     })?
 }
@@ -891,13 +892,18 @@ impl MediaService {
         .insert(&self.db)
         .await?;
 
-        self.storage.objects.put_opts(
-            key.as_path(),
-            data.into(),
-            object_store::PutOptions {
-                mode: PutMode::Create,
-                ..self.storage.put_options(mime_type)
-            },
+        // Bound the caller's wait, not the provider's write lifetime.
+        // Timeout leaves the intent in writing: a late PUT may still succeed.
+        storage_io_before(
+            OBJECT_WRITE_TIMEOUT,
+            self.storage.objects.put_opts(
+                key.as_path(),
+                data.into(),
+                object_store::PutOptions {
+                    mode: PutMode::Create,
+                    ..self.storage.put_options(mime_type)
+                },
+            ),
         ).await?;
 
         let confirmed = WriteIntentEntity::update_many()
@@ -3154,11 +3160,11 @@ impl MediaService {
     // A DELETE acknowledgement is not an observation of absence. The
     // metadata remains retryable if the provider still exposes the key.
     async fn delete_and_confirm_absence(&self, path: &Path) -> object_store::Result<()> {
-        match reconciliation_io_before(RECONCILIATION_IO_TIMEOUT, self.storage.objects.delete(path)).await {
+        match storage_io_before(RECONCILIATION_IO_TIMEOUT, self.storage.objects.delete(path)).await {
             Ok(()) | Err(object_store::Error::NotFound { .. }) => {}
             Err(error) => return Err(error),
         }
-        match reconciliation_io_before(RECONCILIATION_IO_TIMEOUT, self.storage.objects.head(path)).await {
+        match storage_io_before(RECONCILIATION_IO_TIMEOUT, self.storage.objects.head(path)).await {
             Err(object_store::Error::NotFound { .. }) => Ok(()),
             Ok(_) => Err(object_store::Error::Generic {
                 store: "Media",
@@ -3259,7 +3265,7 @@ impl MediaService {
                 continue;
             }
 
-            let probe = reconciliation_io_before(
+            let probe = storage_io_before(
                 RECONCILIATION_IO_TIMEOUT,
                 self.storage.objects.head(&path),
             ).await.and_then(|meta| {
@@ -3652,8 +3658,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reconciliation_timeout_is_retryable_not_missing() {
-        let result = super::reconciliation_io_before(
+    async fn storage_timeout_is_retryable_not_missing() {
+        let result = super::storage_io_before(
             std::time::Duration::from_millis(20),
             std::future::pending::<object_store::Result<object_store::ObjectMeta>>(),
         ).await;
@@ -3661,6 +3667,11 @@ mod tests {
             classify_reconciliation_probe(&result),
             MediaReconciliationDecision::RetryLater
         );
+        let error = crate::ports::media_error_to_port_error(
+            MediaError::Storage(result.unwrap_err()),
+        );
+        assert!(error.retryable);
+        assert_eq!(error.kind, rustok_api::PortErrorKind::Unavailable);
         assert!(super::verify_reconciled_size(6, 6).is_ok());
         for (expected, actual) in [(6, 5), (6, 7), (0, 0), (-1, 0)] {
             assert!(super::verify_reconciled_size(expected, actual).is_err());
