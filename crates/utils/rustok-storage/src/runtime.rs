@@ -412,10 +412,9 @@ fn normalize_public_base_url(value: Option<&str>) -> object_store::Result<Option
         return Err(invalid());
     }
     let path = if value.starts_with('/') {
-        if value.starts_with("//") {
-            return Err(invalid());
-        }
-        value
+        // Remove exactly the root separator; an additional separator is
+        // an empty path segment, not a different spelling of the same base.
+        &value[1..]
     } else {
         let authority_and_path = value
             .strip_prefix("https://")
@@ -437,7 +436,10 @@ fn normalize_public_base_url(value: Option<&str>) -> object_store::Result<Option
         }
         path
     };
-    let path = path.trim_matches('/');
+    if path.starts_with('/') || path.contains("//") {
+        return Err(invalid());
+    }
+    let path = path.trim_end_matches('/');
     if !path.is_empty() && !path.split('/').all(safe_url_segment) {
         return Err(invalid());
     }

@@ -312,3 +312,22 @@ sessions do not exist. Actual provider fencing, evidence freshness and
 independent signed review remain deployment/operator obligations. No new
 runtime service or automatic IAM mutation is introduced. Source regressions
 authored, unrun.
+
+## AI Knowledge scope decision
+
+No separate Storage AI integration is required by the current architecture.
+The AI Media vertical and optional AI Media connector already implement the
+named image-generation use case through Media ownership. Storage has no
+content visibility policy, knowledge corpus or tenant-facing file catalog.
+Do not create a raw Storage tool, duplicate index or agent access to operator
+maintenance evidence. Any future knowledge use case requires a named consumer
+and an authorized owner read contract. Existing AI connector deployment and
+remote Media limitations remain in that connector's owner documentation.
+
+## Final scoped review: delivery-base validation
+
+The shared Local/S3 public delivery base validator now rejects empty interior
+path segments, including an extra separator immediately after an HTTP(S)
+authority, rather than validating a trimmed path while retaining a different
+URL. A single trailing separator is still normalized. Local rejection occurs
+before creating a directory. Regression sources authored, not executed.

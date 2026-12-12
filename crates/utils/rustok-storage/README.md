@@ -53,3 +53,14 @@ verification remain incomplete; see the
 The [abandoned restore writer fence](./scripts/README.md#aws-s3-abandoned-restore-writer-fence-exclusive-maintenance)
 provides an opt-in AWS namespace policy with no writer exception. It is
 not a production credential issuance lock or external quiescence proof.
+
+## AI and agent boundary
+
+Storage is infrastructure, not an agent-facing file catalog or knowledge owner.
+AI-generated images already use the optional [AI Media connector](../../modules/rustok-ai-media-connector/README.md)
+and the Media owner; tenant policy and Media permissions are checked before
+inference and again before saving. The [AI Media vertical](../../modules/rustok-ai-media/README.md)
+owns the image task descriptor. Do not expose raw object keys, storage
+credentials, presigners, maintenance scripts or offline IAM evidence as AI
+capabilities. A future knowledge consumer must use the relevant domain owner's
+admitted read contract, not enumerate the physical object store.
