@@ -2532,9 +2532,12 @@ and the locked retention recheck remain mandatory. This removes starvation by
 older locally ineligible snapshots. Individual candidate failures retain
 their unresolved claims and are logged with tenant/snapshot identity; the
 sweep continues independent candidates within its existing scan and success
-limits, then returns the first error rather than reporting success. A
-policy-denied or failing backlog larger than the scan cap can still starve
-later candidates. The bounded SQLite selection and independent-claim
+limits, then returns the first error rather than reporting success. The tenant-local
+collection checkpoint advances past the last examined candidate, even when
+the pass returns an error. The live keyset order is recovery/eligibility rank
+then UUID (not creation time within a rank). A short fully examined page
+wraps; a success-limited page resumes after the last examined row, not the
+last selected row. The bounded SQLite selection and independent-claim
 regressions are authored, not executed.
 
 Snapshot restore validates the locked source manifest and target quota before
@@ -2547,7 +2550,14 @@ intent receipts separately, rechecks parent metadata at commit and continues
 after an individual failure before returning the first error. It does not hold
 a database transaction across the reconciliation storage read. Missing parents
 remain unresolved; no age-based deletion or implicit recovery is authorized.
-An unresolved backlog larger than the reconciliation scan limit remains open.
+Reconciliation uses a separate tenant-local UUID checkpoint and wraps after
+a short page. Migration 000304 persists both scheduling checkpoints with
+revision-checked advancement; neither grants retention, collection, or
+publication authority. Concurrent scans may overlap, but an older checkpoint
+cannot overwrite a newer one. Live inserts and changes of collection rank
+behind the checkpoint are revisited after wrap. A crash before cursor commit
+revisits work; after commit it continues from the saved position. These are
+owner-invoked APIs; no automatic snapshot maintenance worker is enabled.
 Source regressions are authored; runtime execution remains pending.
 
 Restore admission serializes on the immutable target namespace identity

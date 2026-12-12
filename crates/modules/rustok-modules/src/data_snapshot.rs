@@ -15,6 +15,9 @@ use rustok_events::DomainEvent;
 use rustok_storage::{ObjectKey, ObjectScope, ObjectZone, StorageRuntime};
 
 use crate::backend::SupportedBackend;
+use crate::data_snapshot_scan::{
+    ScanCheckpoint, ScanPosition, SnapshotScanKind, advance_scan_checkpoint, load_scan_checkpoint_on,
+};
 use crate::{
     ArtifactDataError, ArtifactDataObject, ArtifactDataQuota, ArtifactDataRecord,
     ArtifactDataScope, ControlPlaneInfrastructure, ModuleCommandContext,
@@ -1238,14 +1241,23 @@ where
             return Err(ArtifactDataError::SnapshotCollectionPrecondition);
         }
         let now = self.infrastructure.now();
-        let candidates = self.load_collection_candidates(&request, now.to_owned()).await?;
+        let (checkpoint, candidates) = self.load_collection_candidates(&request, now.to_owned()).await?;
+        let page_len = candidates.len();
+        let mut examined = 0;
+        let mut last = None;
         let mut result = ArtifactDataSnapshotCollectionResult::default();
         let mut first_error = None;
-        for candidate in candidates {
+        for (position, candidate) in candidates {
             if result.collected >= u64::from(request.limit) {
                 break;
             }
-            match self.collect_candidate(&request, policy, &candidate, now.to_owned()).await {
+            examined += 1;
+            last = Some(position);
+            let outcome = match candidate {
+                Ok(candidate) => self.collect_candidate(&request, policy, &candidate, now.to_owned()).await,
+                Err(error) => Err(error),
+            };
+            match outcome {
                 Ok(Some(resumed)) => {
                     result.collected += 1;
                     if resumed {
@@ -1258,7 +1270,7 @@ where
                     // independent work, but do not report a successful sweep.
                     tracing::warn!(
                         tenant_id = %request.tenant_id,
-                        snapshot_id = %candidate.snapshot.snapshot_id,
+                        snapshot_id = %position.id,
                         "Snapshot collection candidate failed; collection remains unresolved"
                     );
                     if first_error.is_none() {
@@ -1267,6 +1279,14 @@ where
                 }
             }
         }
+        let next = if examined == page_len && page_len < MAX_SNAPSHOT_COLLECTION_SCAN as usize {
+            None
+        } else {
+            last
+        };
+        advance_scan_checkpoint(
+            &self.db, request.tenant_id, SnapshotScanKind::Collection, &checkpoint, next,
+        ).await.map_err(snapshot_storage_error)?;
         if let Some(error) = first_error {
             return Err(error);
         }
@@ -1307,55 +1327,67 @@ where
         Ok(Some(resumed))
     }
 
-    // Prioritize durable recovery and locally eligible ready snapshots before
-    // applying the scan cap; retained rows must not consume the entire window.
-    // Policy approval and the locked retention/hold recheck remain mandatory.
+    // Live keyset scan: rank preserves recovery/retention priority, UUID
+    // makes each rank deterministic. A state change behind the cursor is
+    // revisited on wrap; it never becomes deletion authority.
     async fn load_collection_candidates(
         &self,
         request: &ArtifactDataSnapshotCollectionRequest,
         now: DateTime<Utc>,
-    ) -> Result<Vec<CollectionCandidate>, ArtifactDataError> {
+    ) -> Result<(ScanCheckpoint, Vec<(ScanPosition, Result<CollectionCandidate, ArtifactDataError>)>), ArtifactDataError> {
         let transaction = self.db.begin().await.map_err(snapshot_storage_error)?;
         configure_tenant_scope(&transaction, request.tenant_id).await?;
         let backend = SupportedBackend::new(transaction.get_database_backend())
             .map_err(snapshot_storage_error)?;
-        let rows = transaction
-            .query_all_raw(Statement::from_sql_and_values(
-                backend.db_backend(),
-                format!(
-                    "SELECT snapshot.*, namespace.module_slug, namespace.data_contract_revision, namespace.data_contract_digest
-                     FROM module_artifact_data_snapshots snapshot
-                     JOIN module_artifact_data_namespaces namespace
-                       ON namespace.tenant_id = snapshot.tenant_id AND namespace.data_owner_id = snapshot.data_owner_id
-                      AND namespace.namespace_instance_id = snapshot.namespace_instance_id
-                     WHERE snapshot.tenant_id = {} AND snapshot.status IN ('ready', 'collecting')
-                     AND NOT EXISTS (SELECT 1 FROM module_artifact_data_snapshot_holds hold
-                       WHERE hold.tenant_id = snapshot.tenant_id AND hold.snapshot_id = snapshot.snapshot_id
-                         AND hold.released_at IS NULL)
-                     ORDER BY CASE WHEN snapshot.status = 'collecting' THEN 0
-                                   WHEN snapshot.legal_hold = {} AND snapshot.retain_until <= {} THEN 1
-                                   ELSE 2 END,
-                              snapshot.created_at ASC, snapshot.snapshot_id ASC LIMIT {}",
-                    backend.placeholder(1),
-                    backend.placeholder(2),
-                    backend.placeholder(3),
-                    backend.placeholder(4),
-                ),
-                vec![
-                    backend.uuid_value(request.tenant_id),
-                    backend.bool_value(false),
-                    backend.datetime_value(now),
-                    i64::from(MAX_SNAPSHOT_COLLECTION_SCAN).into(),
-                ],
-            ))
-            .await
-            .map_err(snapshot_storage_error)?;
-        let candidates = rows
-            .into_iter()
-            .map(|row| collection_candidate_from_row(row, backend))
-            .collect::<Result<Vec<_>, _>>()?;
+        let checkpoint = load_scan_checkpoint_on(
+            &transaction, request.tenant_id, SnapshotScanKind::Collection,
+        ).await.map_err(snapshot_storage_error)?;
+        let mark = |n| backend.placeholder(n);
+        let mut values = vec![
+            backend.uuid_value(request.tenant_id),
+            backend.bool_value(false),
+            backend.datetime_value(now),
+        ];
+        let after = if let Some(position) = checkpoint.position {
+            values.push(position.rank.into());
+            values.push(backend.uuid_value(position.id));
+            format!("WHERE scan_rank > {0} OR (scan_rank = {0} AND snapshot_id > {1})",
+                mark(4), mark(5))
+        } else {
+            String::new()
+        };
+        values.push(i64::from(MAX_SNAPSHOT_COLLECTION_SCAN).into());
+        let limit = mark(values.len());
+        let rows = transaction.query_all_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("WITH ranked AS (
+                SELECT snapshot.*, namespace.module_slug, namespace.data_contract_revision,
+                       namespace.data_contract_digest,
+                       CASE WHEN snapshot.status = 'collecting' THEN 0
+                            WHEN snapshot.legal_hold = {} AND snapshot.retain_until <= {} THEN 1
+                            ELSE 2 END AS scan_rank
+                FROM module_artifact_data_snapshots snapshot
+                JOIN module_artifact_data_namespaces namespace
+                  ON namespace.tenant_id = snapshot.tenant_id AND namespace.data_owner_id = snapshot.data_owner_id
+                 AND namespace.namespace_instance_id = snapshot.namespace_instance_id
+                WHERE snapshot.tenant_id = {} AND snapshot.status IN ('ready', 'collecting')
+                AND NOT EXISTS (SELECT 1 FROM module_artifact_data_snapshot_holds hold
+                    WHERE hold.tenant_id = snapshot.tenant_id AND hold.snapshot_id = snapshot.snapshot_id
+                      AND hold.released_at IS NULL)
+            ) SELECT * FROM ranked {after} ORDER BY scan_rank, snapshot_id LIMIT {limit}",
+                mark(2), mark(3), mark(1)),
+            values,
+        )).await.map_err(snapshot_storage_error)?;
+        let mut candidates = Vec::with_capacity(rows.len());
+        for row in rows {
+            let position = ScanPosition {
+                rank: row.try_get("", "scan_rank").map_err(snapshot_storage_error)?,
+                id: uuid_from_row(&row, "snapshot_id", backend)?,
+            };
+            candidates.push((position, collection_candidate_from_row(row, backend)));
+        }
         transaction.commit().await.map_err(snapshot_storage_error)?;
-        Ok(candidates)
+        Ok((checkpoint, candidates))
     }
 
     async fn start_collection(
@@ -2711,6 +2743,10 @@ mod tests {
             "CREATE TABLE module_artifact_data_snapshot_holds (
                 tenant_id TEXT, snapshot_id TEXT, released_at TEXT
             )",
+            "CREATE TABLE module_artifact_data_snapshot_scan_cursors (
+                tenant_id TEXT, scan_kind TEXT, revision BIGINT,
+                after_rank INTEGER, after_id TEXT, PRIMARY KEY (tenant_id, scan_kind)
+            )",
         ] {
             db.execute_raw(Statement::from_string(sea_orm::DbBackend::Sqlite, sql))
                 .await.expect("fixture schema");
@@ -2788,12 +2824,27 @@ mod tests {
             policy_snapshot_id: "test-policy".into(),
             limit: 1,
         };
-        let candidates = service.load_collection_candidates(&request, now)
+        let (checkpoint, candidates) = service.load_collection_candidates(&request, now)
             .await.expect("bounded candidates");
         assert_eq!(candidates.len(), MAX_SNAPSHOT_COLLECTION_SCAN as usize);
-        assert_eq!(candidates[0].snapshot.snapshot_id, collecting);
-        assert_eq!(candidates[1].snapshot.snapshot_id, eligible);
-        assert!(!candidates.iter().any(|candidate| candidate.snapshot.snapshot_id == held));
+        assert_eq!(candidates[0].0.id, collecting);
+        assert_eq!(candidates[1].0.id, eligible);
+        assert!(!candidates.iter().any(|(position, _)| position.id == held));
+        let last = candidates.last().expect("full page").0;
+        advance_scan_checkpoint(&service.db, tenant_id, SnapshotScanKind::Collection,
+            &checkpoint, Some(last)).await.expect("advance");
+        // A stale scanner must not overwrite the checkpoint.
+        advance_scan_checkpoint(&service.db, tenant_id, SnapshotScanKind::Collection,
+            &checkpoint, None).await.expect("stale compare-and-set");
+        let (checkpoint, tail) = service.load_collection_candidates(&request, now)
+            .await.expect("tail");
+        assert_eq!(tail.len(), 2);
+        assert!(tail.iter().all(|(position, _)| position.rank == 2 && position.id > last.id));
+        advance_scan_checkpoint(&service.db, tenant_id, SnapshotScanKind::Collection,
+            &checkpoint, None).await.expect("wrap");
+        let (_, wrapped) = service.load_collection_candidates(&request, now)
+            .await.expect("wrapped");
+        assert_eq!(wrapped[0].0.id, collecting);
     }
 
 

@@ -31,6 +31,7 @@ pub mod data_copier;
 pub mod data_object_migration;
 pub mod data_post_purge_recovery;
 mod data_snapshot;
+mod data_snapshot_scan;
 pub mod data_snapshot_intents;
 pub mod data_snapshot_readiness;
 pub mod data_upgrade;

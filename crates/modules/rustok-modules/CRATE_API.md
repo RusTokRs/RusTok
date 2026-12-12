@@ -432,6 +432,10 @@ commit remain the caller's responsibility.
 - Collection completion for Modules-owned CAS and artifact-data/snapshot GC
   requires observed HEAD NotFound after accepted DELETE; visibility or probe
   failure leaves the claim unresolved. This is not a physical deletion proof.
+  Snapshot collection and copy-intent reconciliation maintain separate
+  tenant-local, revision-checked live scan checkpoints across calls. A
+  checkpoint has no destructive authority; existing holds and claims still
+  govern admission. Short pages wrap and retained/error rows are revisited.
 
 Registry publish-artifact download snapshots require the exact canonical
 checksum-derived object key and a bounded recorded size; inconsistent or

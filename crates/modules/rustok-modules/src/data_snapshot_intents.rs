@@ -13,6 +13,9 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::backend::SupportedBackend;
+use crate::data_snapshot_scan::{
+    ScanPosition, SnapshotScanKind, advance_scan_checkpoint, load_scan_checkpoint_on,
+};
 use crate::{
     ArtifactDataObject, ArtifactDataScope,
     data::{
@@ -327,35 +330,46 @@ impl ArtifactDataSnapshotIntentService {
             .map_err(storage_error)?;
         let backend =
             SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
-        let rows = transaction
-            .query_all_raw(Statement::from_sql_and_values(
-                backend.db_backend(),
-                format!(
-                    "SELECT * FROM module_artifact_data_snapshot_copy_intents WHERE tenant_id = {}
-             AND status IN ('intent','staging') AND created_at < {}
-             ORDER BY created_at, intent_id LIMIT 100",
-                    backend.placeholder(1),
-                    backend.placeholder(2),
-                ),
-                vec![backend.uuid_value(tenant_id), backend.datetime_value(threshold)],
-            ))
-            .await
-            .map_err(storage_error)?;
+        let checkpoint = load_scan_checkpoint_on(
+            &transaction, tenant_id, SnapshotScanKind::CopyIntent,
+        ).await.map_err(storage_error)?;
+        let mut values = vec![backend.uuid_value(tenant_id), backend.datetime_value(threshold)];
+        let after = if let Some(position) = checkpoint.position {
+            values.push(backend.uuid_value(position.id));
+            format!("AND intent_id > {}", backend.placeholder(3))
+        } else {
+            String::new()
+        };
+        let rows = transaction.query_all_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("SELECT * FROM module_artifact_data_snapshot_copy_intents
+                WHERE tenant_id = {} AND status IN ('intent','staging') AND created_at < {}
+                {after} ORDER BY intent_id LIMIT 100",
+                backend.placeholder(1), backend.placeholder(2)),
+            values,
+        )).await.map_err(storage_error)?;
         transaction.commit().await.map_err(storage_error)?;
+        let page_len = rows.len();
         let mut receipt = ReconciledSnapshotIntentsReceipt {
-            total_scanned: u64::try_from(rows.len()).map_err(storage_error)?,
+            total_scanned: u64::try_from(page_len).map_err(storage_error)?,
             committed_resumed: 0,
             retained_unresolved: 0,
         };
         let mut first_error = None;
+        let mut last = None;
         for row in rows {
-            let intent = intent_from_row(&row, backend)?;
-            match self.reconcile_intent(&intent).await {
+            let id = uuid_from_row(&row, "intent_id", backend).map_err(storage_error)?;
+            last = Some(ScanPosition { rank: 0, id });
+            let outcome = match intent_from_row(&row, backend) {
+                Ok(intent) => self.reconcile_intent(&intent).await,
+                Err(error) => Err(error),
+            };
+            match outcome {
                 Ok(true) => receipt.committed_resumed += 1,
                 Ok(false) => receipt.retained_unresolved += 1,
                 Err(error) => {
                     tracing::warn!(
-                        tenant_id = %tenant_id, intent_id = %intent.intent_id,
+                        tenant_id = %tenant_id, intent_id = %id,
                         "Snapshot copy reconciliation failed; intent retained"
                     );
                     if first_error.is_none() {
@@ -364,6 +378,10 @@ impl ArtifactDataSnapshotIntentService {
                 }
             }
         }
+        let next = if page_len < 100 { None } else { last };
+        advance_scan_checkpoint(
+            &self.db, tenant_id, SnapshotScanKind::CopyIntent, &checkpoint, next,
+        ).await.map_err(storage_error)?;
         if let Some(error) = first_error {
             return Err(error);
         }
@@ -618,4 +636,86 @@ pub(crate) async fn mark_copy_intent_committed_on<C: ConnectionTrait>(
 
 fn storage_error(error: impl std::fmt::Display) -> SnapshotIntentError {
     SnapshotIntentError::Storage(error.to_string())
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data_snapshot_scan::{SnapshotScanKind, load_scan_checkpoint_on};
+
+    #[tokio::test]
+    async fn stale_intent_scan_advances_after_unresolved_and_failed_entries() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.expect("sqlite");
+        let backend = SupportedBackend::Sqlite;
+        for sql in [
+            "CREATE TABLE module_artifact_data_snapshot_scan_cursors (
+                tenant_id TEXT, scan_kind TEXT, revision BIGINT,
+                after_rank INTEGER, after_id TEXT, PRIMARY KEY (tenant_id, scan_kind)
+            )",
+            "CREATE TABLE module_artifact_data_snapshot_copy_intents (
+                intent_id TEXT PRIMARY KEY, tenant_id TEXT, data_owner_id TEXT,
+                namespace_instance_id TEXT, source_namespace_instance_id TEXT,
+                snapshot_id TEXT, operation_id TEXT, operation_kind TEXT,
+                status TEXT, operation_request_digest TEXT, object_name TEXT,
+                target_storage_key TEXT, digest_sha256 TEXT, size_bytes INTEGER,
+                created_at TEXT
+            )",
+            "CREATE TABLE module_artifact_data_snapshot_objects (
+                tenant_id TEXT, snapshot_id TEXT, object_name TEXT,
+                snapshot_storage_key TEXT, digest_sha256 TEXT, size_bytes INTEGER
+            )",
+            "CREATE TABLE module_artifact_data_snapshots (
+                tenant_id TEXT, snapshot_id TEXT, data_owner_id TEXT,
+                namespace_instance_id TEXT, request_digest TEXT, status TEXT
+            )",
+        ] {
+            db.execute_raw(Statement::from_string(backend.db_backend(), sql))
+                .await.expect("fixture schema");
+        }
+        let tenant_id = Uuid::new_v4();
+        let other_tenant = Uuid::new_v4();
+        let owner = Uuid::new_v4();
+        let namespace = Uuid::new_v4();
+        let snapshot = Uuid::new_v4();
+        let operation = Uuid::new_v4();
+        let created_at = Utc::now() - chrono::Duration::days(1);
+        for n in 1..=101_u128 {
+            db.execute_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                "INSERT INTO module_artifact_data_snapshot_copy_intents
+                 VALUES (?1,?2,?3,?4,?4,?5,?6,?7,'intent','digest','object','private/test','digest',1,?8)",
+                vec![
+                    backend.uuid_value(Uuid::from_u128(n)),
+                    backend.uuid_value(tenant_id), backend.uuid_value(owner),
+                    backend.uuid_value(namespace), backend.uuid_value(snapshot),
+                    backend.uuid_value(operation),
+                    if n == 1 { "invalid" } else { "snapshot" }.into(),
+                    backend.datetime_value(created_at),
+                ],
+            )).await.expect("fixture intent");
+        }
+        let service = ArtifactDataSnapshotIntentService::new(db.clone(), StorageRuntime::in_memory());
+        // The malformed first intent fails closed; the remaining 99 rows lack
+        // parents and stay unresolved. The durable checkpoint still advances.
+        assert!(matches!(
+            service.reconcile_stale_intents(tenant_id, Duration::ZERO).await,
+            Err(SnapshotIntentError::InvalidCommand)
+        ));
+        let checkpoint = load_scan_checkpoint_on(&db, tenant_id, SnapshotScanKind::CopyIntent)
+            .await.expect("saved cursor");
+        assert_eq!(checkpoint.position, Some(ScanPosition { rank: 0, id: Uuid::from_u128(100) }));
+        assert!(load_scan_checkpoint_on(&db, other_tenant, SnapshotScanKind::CopyIntent)
+            .await.expect("foreign cursor").position.is_none());
+        assert!(load_scan_checkpoint_on(&db, tenant_id, SnapshotScanKind::Collection)
+            .await.expect("separate cursor").position.is_none());
+        let tail = service.reconcile_stale_intents(tenant_id, Duration::ZERO)
+            .await.expect("tail page");
+        assert_eq!(tail.total_scanned, 1);
+        assert_eq!(tail.retained_unresolved, 1);
+        assert_eq!(tail.committed_resumed, 0);
+        assert!(load_scan_checkpoint_on(&db, tenant_id, SnapshotScanKind::CopyIntent)
+            .await.expect("wrapped cursor").position.is_none());
+        assert!(service.reconcile_stale_intents(tenant_id, Duration::ZERO).await.is_err());
+    }
 }

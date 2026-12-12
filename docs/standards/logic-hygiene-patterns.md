@@ -4961,3 +4961,18 @@ PostgreSQL concurrency and SQLite exact transition regression sources authored, 
 - **Detection:** `rg -n 'admit_restore_namespace|find_restore_operation_in' crates/modules/rustok-modules/src/data_snapshot.rs`.
 - **Evidence:** [restore admission and regression](../../crates/modules/rustok-modules/src/data_snapshot.rs).
   Source regression authored, not executed.
+
+### P-SNAPSHOT-SCAN-CONTINUATION — Persist progress independently of claim success
+
+- **Category / dimensions:** bounded maintenance, concurrency, lifecycle.
+- **Failure:** always selecting the first bounded page left later work
+  inaccessible behind permanently retained or failing rows.
+- **Canonical correction:** use an exclusive live keyset and persist the last
+  examined position, including retained and failed entries. Advance using a
+  revision compare-and-set, wrap at the end, and never treat scan progress as
+  deletion or publication authority.
+- **Detection:** `rg -n 'load_scan_checkpoint_on|advance_scan_checkpoint' crates/modules/rustok-modules/src`.
+- **Evidence:** [checkpoint owner](../../crates/modules/rustok-modules/src/data_snapshot_scan.rs),
+  [collection](../../crates/modules/rustok-modules/src/data_snapshot.rs),
+  [copy intents](../../crates/modules/rustok-modules/src/data_snapshot_intents.rs).
+  Source regression authored, not executed.
