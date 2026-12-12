@@ -2297,7 +2297,10 @@ backend preflight.
   directory sync are implemented. Read-only AWS exact-key version/current-object/
   multipart inspection and explicitly reviewed single-version deletion for
   unprotected, already-hidden keys are implemented with a durable offline per-version attempt journal; neither is an external
-  writer fence or production verifier.
+  writer fence or production verifier. An opt-in abandoned-namespace AWS
+  policy tool now denies writes without exceptions and binds cleanup role
+  ARN/ID, but policy propagation, credential issuance and administrator
+  isolation, distributed execution and authenticated completion remain open.
   The default-deny completion port
   requires independent evidence; do not infer physical erasure from a
   logical absence receipt. Runtime evidence is pending.

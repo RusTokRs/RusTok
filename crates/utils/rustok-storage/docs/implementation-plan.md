@@ -124,3 +124,10 @@ journal keyed by exact physical version independently of the reviewed plan.
 An uncertain attempt is not resubmitted through the same journal. The
 trusted journal root and exclusive operator control are host obligations;
 production distributed execution and authenticated writer fencing remain open.
+
+An opt-in AWS abandoned-namespace writer policy plan/apply/inspect is
+implemented in source: no writer exception, exact cleanup role ARN and
+immutable ID, additive predecessor/readback, and bucket configuration
+freeze. Live propagation, IAM issuance and administrator isolation,
+in-flight request drain, distributed execution and production verification
+remain open. Source regressions are unrun.

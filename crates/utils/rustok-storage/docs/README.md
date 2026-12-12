@@ -185,3 +185,11 @@ receipt binds the confirmed observation. The same private journal must be
 used across cooperating offline invocations. Ambiguous outcomes remain
 blocked even after replanning the same physical version. Distributed journal
 authority and external writer/credential fencing remain open.
+
+The [abandoned restore writer fence](../scripts/README.md#aws-s3-abandoned-restore-writer-fence-exclusive-maintenance)
+adds a reviewed AWS bucket-policy deny for all writers in an irrevocably
+abandoned namespace. Cleanup is independently constrained by role ARN and
+immutable role ID; the policy grants nothing. Bucket configuration is
+frozen at bucket scope. Admin exclusion, policy propagation and already
+accepted work, authenticated deployment and role issuance, distributed
+execution and production completion verification remain separate gates.

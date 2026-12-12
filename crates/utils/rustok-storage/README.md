@@ -46,3 +46,7 @@ Exact AWS restore version maintenance requires a persistent private local
 attempt journal. Production external writer fencing, distributed execution
 and authenticated completion verification remain incomplete; see the
 [operator procedure](./scripts/README.md#aws-s3-exact-restore-version-maintenance-exclusive-offline-maintenance).
+
+The [abandoned restore writer fence](./scripts/README.md#aws-s3-abandoned-restore-writer-fence-exclusive-maintenance)
+provides an opt-in AWS namespace policy with no writer exception. It is
+not a production credential issuance lock or external quiescence proof.

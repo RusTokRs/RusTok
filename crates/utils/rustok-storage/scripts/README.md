@@ -356,3 +356,47 @@ authority or production integration is supplied. Review the AWS
 and [delete marker](https://docs.aws.amazon.com/AmazonS3/latest/userguide/ManagingDelMarkers.html)
 contracts. Offline regression source (unrun):
 `python3 -m unittest discover -s crates/utils/rustok-storage/scripts -p test_aws_s3_restore_version_maintenance.py`.
+
+## AWS S3 abandoned restore writer fence (exclusive maintenance)
+
+`aws-s3-restore-writer-fence.py` prepares and applies a reviewed, additive
+bucket policy for an irrevocably abandoned **whole** namespace instance,
+not merely the selected keys. Independently authenticate that abandonment
+and the deployment before applying. It denies every object action except
+enumerated reads and cleanup actions to all principals on that namespace;
+the cleanup exception is separately constrained by both the exact dedicated
+same-account IAM role ARN and its immutable RoleId. It grants no rights.
+In particular, no principal (including a newly issued cleanup session)
+can PUT, copy into, complete multipart uploads, or replicate into that
+namespace through the denied S3 actions after effective policy enforcement.
+Other namespaces are not included in the object denies. The bucket-wide
+configuration deny also prevents versioning, lifecycle, replication, Object
+Lock and ownership changes; coordinate with every bucket owner before
+applying. Prefer dedicated buckets. The tool has no removal, role rotation
+or rollback command. Conflicting reserved statements and the AWS policy
+size limit fail closed.
+
+```sh
+umask 077
+python3 aws-s3-restore-writer-fence.py --profile deployment-admin plan --selection "$PRIVATE_DIR/selection.json" --confirm-selection-sha256 "$REVIEWED_SELECTION_DIGEST" --cleanup-role "$DEDICATED_CLEANUP_ROLE" > "$PRIVATE_DIR/fence-plan.json"
+# Review exact namespace, role ID/trust, policy and canonical sha256: digest.
+python3 aws-s3-restore-writer-fence.py --profile deployment-admin apply --plan "$PRIVATE_DIR/fence-plan.json" --confirm-plan-sha256 "$REVIEWED_FENCE_DIGEST" --exclusive-policy-admin --owner-approved-namespace-abandonment
+python3 aws-s3-restore-writer-fence.py --profile deployment-admin inspect --plan "$PRIVATE_DIR/fence-plan.json" --confirm-plan-sha256 "$REVIEWED_FENCE_DIGEST"
+```
+
+The tool reuses CAS policy transport, predecessor/readback and immutable
+role identity validation. It requires BucketOwnerEnforced, matching region,
+enabled versioning, no MFA Delete, Object Lock, lifecycle or replication.
+Existing IAM grants and trust must independently restrict the dedicated
+cleanup role to the intended exact operations; do not grant it to serving
+workers. Role trust readback is not a credential issuance lock. Policy
+propagation, already admitted requests, existing lifecycle/replication
+effects, access paths, privileged policy replacement, bucket recreation and
+actual deployment identity require separate controls. S3 policy replacement
+is not compare-and-swap. No production worker or completion verifier is
+wired; the exact-version operator journal remains a separate offline gate.
+Do not release holds on policy readback alone. See AWS
+[API policy actions](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-with-s3-policy-actions.html)
+and [bucket policy limitations](https://docs.aws.amazon.com/AmazonS3/latest/userguide/bucket-policies.html).
+Offline regression source (unrun):
+`python3 -m unittest discover -s crates/utils/rustok-storage/scripts -p test_aws_s3_restore_writer_fence.py`.

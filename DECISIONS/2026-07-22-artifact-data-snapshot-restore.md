@@ -109,6 +109,13 @@ a separate durable receipt may record a confirmed expected observation.
 An unresolved attempt is not resubmission authority even under a new plan.
 The local operator journal does not establish distributed admission,
 provider-side writer fencing or terminal completion authority.
+An offline AWS namespace fence may add permanent explicit object-write
+Denies for an independently authorized irrevocably abandoned instance,
+with no writer exception and cleanup restricted by exact role ARN and
+immutable role ID. It grants no permissions and freezes unsafe bucket
+configuration changes at bucket scope. Policy readback is not proof of
+propagation, drained admitted requests, role issuance exclusion or
+privileged administrator isolation; no terminal release follows from it.
 
 ## Consequences
 
