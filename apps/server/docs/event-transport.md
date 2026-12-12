@@ -59,8 +59,14 @@ The standalone host worker entrypoints supervise the WAL publisher and the
 module consumers separately. Consumer failure leaves the affected topic
 unready while its acknowledged offset is pending. The worker reopens its
 cursor and retries that delivery. Publisher recovery reopens the admitted
-PostgreSQL slot independently. During shutdown the host signals both workers
-and joins them before closing their shared connector.
+PostgreSQL slot independently. Both paths share the Events-owned retry
+admission: if stop arrives or the stop watch closes during a reopen, the
+unpublished replacement is closed before returning, without entering the
+delivery loop or restoring readiness. The publisher's previous run/close
+failure remains a drain failure until a replacement is actually admitted.
+A failed replacement close retains both errors when applicable. During
+shutdown the host signals both workers and joins them before closing their
+shared connector. No checkpoint or offset is reset.
 
 ## Operator workflow
 
