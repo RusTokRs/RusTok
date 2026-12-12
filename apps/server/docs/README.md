@@ -1465,6 +1465,12 @@ separate compatibility defaults. The concurrency quota uses a single semaphore s
 by all route services in one composed HTTP router, not a quota per endpoint.
 The permit spans response body production, including streamed frames, rather
 than ending at response headers; queued admission consumes the request budget.
+The request-to-response-header deadline is checked before and after each
+handler poll. A non-yielding poll that completes after expiry cannot publish
+its late response: the edge returns the canonical HTTP 504 envelope. This
+cannot preempt synchronous work, prove rollback of committed effects, or
+bound streaming body production after timely response headers. The focused
+late-poll regression is authored but unrun.
 Only POST `multipart/form-data` requests to `/api/media` or `/api/media/`
 and PUT requests matching the exact registry artifact route grammar receive
 the extended upload timeout budget; repeated separators and unregistered
