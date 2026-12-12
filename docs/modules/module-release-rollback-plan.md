@@ -2772,5 +2772,9 @@ provider authentication and production completion remain open.
 
 A concrete offline owner broker now dispatches the pinned existing AWS
 version operator after private durable admission. Production host wiring,
-exclusive credential isolation, prior offline journal migration and
-independent provider verification remain open.
+exclusive credential isolation and independent provider verification remain
+open. The owner now imports the complete independently attested offline
+inventory atomically, stores every consumed filename hash (even partial
+or receipt-only), and denies new version dispatch or S3 finalization before
+cutover. The host completeness verifier, legacy CLI retirement and actual
+IAM/provider exclusion remain uncomposed.

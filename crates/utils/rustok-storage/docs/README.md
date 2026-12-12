@@ -186,8 +186,10 @@ used across cooperating offline invocations. Ambiguous outcomes remain
 blocked even after replanning the same physical version. Receipt-only
 history also blocks dispatch. A cooperative permanent local seal exports
 all consumed filename identities, including partial records, without AWS
-calls or settlement authority. Distributed import and global admission
-enforcement, external writer/credential fencing and verification remain open.
+calls or settlement authority. Modules imports all filename hashes into a
+permanent global cutover receipt and denies new dispatch before cutover or
+for any consumed identity. Production completeness attestation, external
+writer/credential fencing, retirement of direct apply and verification remain open.
 
 The [abandoned restore writer fence](../scripts/README.md#aws-s3-abandoned-restore-writer-fence-exclusive-maintenance)
 adds a reviewed AWS bucket-policy deny for all writers in an irrevocably

@@ -540,4 +540,12 @@ The offline owner version broker now consumes a reviewed plan and pinned
 AWS/Python installation, commits the single-use admission privately, then
 invokes the existing exact-version script once using explicit temporary
 credentials. Its return is only a local observation; production verifier,
-credential isolation and legacy journal cutover remain open.
+credential isolation and external verification remain open.
+
+Modules now imports the complete independently attested sealed inventory
+in one immutable global transaction. Every filename hash consumes its
+physical identity even for partial or receipt-only records. New physical
+dispatch and S3 finalization fail closed before import. Import never settles
+old effects or grants credentials. Production completeness attestation,
+owner-only database/credential isolation, legacy CLI retirement and provider
+verification remain open.

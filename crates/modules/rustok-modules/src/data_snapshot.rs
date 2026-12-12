@@ -224,6 +224,19 @@ pub trait ArtifactDataRestoreCleanupAuthorizer: Send + Sync {
         evidence: &ArtifactDataRestoreCleanupEvidence,
     ) -> Result<(), ArtifactDataError>;
 
+    /// Independently verify the complete platform-wide sealed journal inventory,
+    /// exact export bytes and source identities, and that every legacy
+    /// dispatcher, credential and in-flight request is fenced. Empty inventory
+    /// requires proof that no historical dispatch exists. Tenant authority
+    /// and operator assertions alone are insufficient.
+    async fn authorize_version_history_import_on(
+        &self,
+        _transaction: &DatabaseTransaction,
+        _request: &crate::ArtifactDataRestoreVersionHistoryImport,
+    ) -> Result<(), ArtifactDataError> {
+        Err(ArtifactDataError::PolicyDenied)
+    }
+
     /// Verify the exact reviewed provider plan, runtime/deployment, fence,
     /// retention policy, executor identity and exclusive dispatch channel.
     /// An offline CLI report or caller-selected role is not authorization.
@@ -1067,6 +1080,9 @@ where
         ).await?.ok_or(ArtifactDataError::RestorePrecondition)?;
         ensure_restore_deletes_settled(&transaction, &request.restore).await?;
         ensure_restore_versions_settled(&transaction, &request.restore).await?;
+        if self.storage.verify_original_backend().map_err(snapshot_storage_error)? == rustok_storage::StorageKind::S3 {
+            crate::data_snapshot_version_history::ensure_cutover_on(&transaction).await?;
+        }
         let observed_at = load_restore_cleanup_absence_on(&transaction, &request.restore, &authorization)
             .await?.ok_or(ArtifactDataError::RestorePrecondition)?;
         authorizer.authorize_cleanup_on(
@@ -1158,6 +1174,23 @@ where
         Ok(receipt)
     }
 
+    /// Atomically consume the complete sealed offline inventory. Exact replay
+    /// requires fresh authorization. Import never grants provider authority
+    /// or establishes terminal effect evidence.
+    pub async fn import_restore_version_history(
+        &self,
+        request: crate::ArtifactDataRestoreVersionHistoryImport,
+        authorizer: &dyn ArtifactDataRestoreCleanupAuthorizer,
+    ) -> Result<(), ArtifactDataError> {
+        let prepared = crate::data_snapshot_version_history::prepare(&request)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await.map_err(snapshot_storage_error)?;
+        authorizer.authorize_version_history_import_on(&transaction, &request).await?;
+        crate::data_snapshot_version_history::persist_on(&transaction, prepared).await?;
+        transaction.commit().await.map_err(snapshot_storage_error)?;
+        Ok(())
+    }
+
     /// Offline owner broker: bind the actual reviewed plan and pinned
     /// executor before committing single-use admission. Only this broker
     /// calls the concrete adapter, once, after a successful commit.
@@ -1192,6 +1225,9 @@ where
         let absence = self.lock_version_cleanup_on(&transaction, &request, &evidence, authorizer).await?;
         let backend = SupportedBackend::new(transaction.get_database_backend()).map_err(snapshot_storage_error)?;
         let mark = |n| backend.placeholder(n);
+        // A historical filename hash consumes the physical version even
+        // when its original JSON body is empty or partial.
+        crate::data_snapshot_version_history::ensure_new_identity_on(&transaction, &attempt).await?;
         // Serializes the whole restore inventory, not merely this version.
         ensure_restore_versions_settled(&transaction, &request.restore).await?;
         let keys = self.load_version_keys_on(&transaction, &request.restore).await?;

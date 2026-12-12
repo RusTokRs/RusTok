@@ -156,6 +156,9 @@ and deterministic bounded export of every intent/receipt filename identity,
 including receipt-only and partially written records. Exact record bytes are
 committed by digest; the export never settles an attempt. Apply refuses sealed
 journals and receipt-only history. Source regressions are unrun.
-Distributed ingestion, immutable global identity denial, completeness
-attestation across all historical journals, IAM isolation and production
-verification remain mandatory before broker activation.
+Distributed ingestion and global identity denial are implemented in source:
+Modules preserves bounded exact exports and all filename hashes, atomically
+commits an immutable platform-wide cutover and checks it before new version
+dispatch or S3 finalization. Import never establishes terminal evidence.
+Production completeness attestation, IAM isolation, legacy CLI retirement
+and verification remain mandatory before broker activation.

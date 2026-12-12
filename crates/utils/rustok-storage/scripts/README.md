@@ -427,9 +427,11 @@ to 8192 records, 64 KiB per record and the existing report size limit.
 Keep original journals, seals, plans and exports; authenticate completeness
 independently. Never delete a seal or a record to resume dispatch. An old
 binary or privileged operator can ignore this cooperative seal. The
-distributed import, durable cross-host identity deny gate and independent
-reconciliation of uncertain history are not implemented by this command.
-Do not enable the broker merely because export succeeds.
+distributed import and global identity deny gate are owned by Modules.
+Submit all exact raw exports and authenticated source identities in one
+complete inventory to the host-only import contract; production transport
+and verifier are not composed. Independent reconciliation remains required.
+Do not enable the broker merely because export or database import succeeds.
 
 The Modules offline owner broker now invokes this same algorithm using
 `--aws-executable /absolute/pinned/aws` and `--plan -` (bounded exact bytes
