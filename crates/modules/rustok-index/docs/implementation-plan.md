@@ -638,9 +638,13 @@ needed for Direct.
       matches a complete, already admitted Product/Variant batch against one
       seller/market/channel and exact current Listing terms. The combined
       PostgreSQL runner covers competing offers, seller suspension, versioned
-      terms and owner failures. It does not yet compose seller filtering with
-      Index ordering/count or qualify a live buyer route. Do not derive
-      eligibility from the Product seller field.
+      terms and owner failures. The same fixture applies seller matches and
+      channel stock inside the scoped Variant predicate before price order,
+      cursor and exact count; category admission stays with Product. An
+      in-stock cheap rival offer cannot change the selected seller's order
+      or keep a withdrawn listing in the result. This is a fixed comparison,
+      not admission of a live buyer route or a Marketplace offer projection.
+      Do not derive eligibility from the Product seller field.
 
 ### M9 after acceptance — admit extensions by use case
 
@@ -1110,8 +1114,8 @@ Inventory and intersects it with the matching Variant's price scope, so a
 stocked sibling cannot supply stock for a cheaper out-of-channel SKU.
 Serving still needs complete Product links, durable channel-specific
 invalidation and a serving gate; the mounted storefront stays Direct. The fixed Product owner
-category selection can be combined with channel, positive stock and price
-order in the same comparison. For repeatable cardinality evidence use
+category selection can be combined with channel, positive stock, selected
+seller and price order in the same comparison. For repeatable cardinality evidence use
 `bash scripts/verify/run-index-m8-evidence.sh --scale`: the same run adds
 the generic 100k-row PostgreSQL Index storage benchmark and retains its
 JSON report. This measures the selected Index layout with generated

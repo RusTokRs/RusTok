@@ -44,6 +44,13 @@ Index stock source, admit remote composition, or implement backorder policy.
 Use `--scale` for the same run plus the generic 100k-row Index storage
 benchmark on the runner's disposable cluster.
 
+With Marketplace selected for the stand, the combined test also intersects
+Listing's real buyer-seller match with the same in-stock Variant scope
+before Index computes price order, the cursor, and exact counts. A stocked
+competitor's cheaper Variant cannot count for the selected seller. This is
+bounded pre-pagination matching, not seller enrichment applied to an
+already paginated storefront response.
+
 ## Ownership and selection
 
 The actual Inventory module contributes `InventoryRuntimeSelected`. Only that selected marker
