@@ -324,7 +324,7 @@ pub fn process_image(
     validate_dimensions(width, height, limits)?;
     // Every encoder materializes RGBA8, even for a grayscale or RGB source.
     validate_rgba_bytes(width, height, limits)?;
-    let bytes = encode_image(&image, recipe)?;
+    let bytes = encode_image(image, recipe)?;
     if bytes.len() > limits.max_output_bytes {
         return Err(ImageProcessingError::OutputBytesLimit {
             actual: bytes.len(),
@@ -412,14 +412,18 @@ fn ensure_single_frame(
 }
 
 fn encode_image(
-    image: &DynamicImage,
+    image: DynamicImage,
     recipe: &ImageRecipe,
 ) -> Result<Vec<u8>, ImageProcessingError> {
     let (width, height) = image.dimensions();
-    let rgba = image.to_rgba8();
+    // Reuse an existing RGBA8 allocation (notably the resize result).
+    // Other raster types are consumed during conversion rather than retained
+    // beside the converted buffer throughout encoding.
+    let rgba = image.into_rgba8();
     match recipe.output {
         ImageOutputFormat::Jpeg => {
             let rgb = flatten_alpha(&rgba, recipe.background);
+            drop(rgba);
             mozjpeg_rs::Encoder::progressive_balanced()
                 .quality(recipe.quality)
                 .encode_rgb(&rgb, width, height)
@@ -433,6 +437,7 @@ fn encode_image(
                 height,
                 ExtendedColorType::Rgba8,
             )?;
+            drop(rgba);
             let preset = match recipe.quality {
                 1..=49 => 1,
                 50..=84 => 2,
@@ -953,6 +958,32 @@ mod tests {
         output_recipe.crop = Some(CropRect { x: 16_382, y: 0, width: 2, height: 1 });
         let output = process_image(&input, &output_recipe, limits).unwrap();
         assert_eq!((output.width, output.height), (2, 1));
+    }
+
+    #[test]
+    fn consuming_encoder_preserves_raster_conversion_and_alpha() {
+        let mut output_recipe = recipe();
+        output_recipe.resize = None;
+        let rgb = ImageBuffer::from_pixel(4, 2, image::Rgb([10, 20, 30]));
+        for format in [
+            ImageOutputFormat::Jpeg,
+            ImageOutputFormat::Png,
+            ImageOutputFormat::Webp,
+            ImageOutputFormat::Avif,
+        ] {
+            output_recipe.output = format;
+            let rgb_input = DynamicImage::ImageRgb8(rgb.clone());
+            let rgba_input = DynamicImage::ImageRgba8(rgb_input.to_rgba8());
+            assert_eq!(
+                encode_image(rgb_input, &output_recipe).unwrap(),
+                encode_image(rgba_input, &output_recipe).unwrap(),
+                "{format:?} must encode equivalent rasters identically",
+            );
+        }
+        output_recipe.output = ImageOutputFormat::Png;
+        let pixels = ImageBuffer::from_fn(4, 2, |x, _| Rgba([30, 60, 90, 64 + x as u8 * 32]));
+        let encoded = encode_image(DynamicImage::ImageRgba8(pixels.clone()), &output_recipe).unwrap();
+        assert_eq!(image::load_from_memory(&encoded).unwrap().into_rgba8(), pixels);
     }
 
     #[test]
