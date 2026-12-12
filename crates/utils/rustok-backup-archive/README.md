@@ -103,9 +103,29 @@ database for inspection or manual cleanup and does not drop it. On success,
 it prints the database name and private staging directory for the next step.
 
 This is not a full RusTok restore. No application or workers are started.
-Storage objects still need importing; target deployment settings, role
-grants, module compatibility and migrations must be handled before the
+Storage still needs to be imported separately; target deployment settings,
+role grants, module compatibility and migrations must be handled before the
 target can serve traffic.
+
+## Rebuild an isolated Local Storage root
+
+```sh
+cargo run -p rustok-backup-archive -- restore-local-storage ./platform-backup.tar ./private-restore-parent
+```
+
+The command creates a fresh directory beneath the existing private parent,
+loads objects through the normal RusTok Local Storage adapter, and checks
+their sizes and hashes again by reading them back under the original keys.
+On success it prints the new directory. It never updates an existing root or
+changes the target's deployment settings. The destination uses one physical
+Storage root and accepts portable lowercase keys. If logical stores contain
+the same key, the import fails.
+Provider-versioned objects are rejected: this command cannot reproduce a
+provider version or know whether restored database records require it.
+S3-compatible and multi-root restore are not implemented by this command.
+
+Do not route traffic to this directory until the database, module
+compatibility and target deployment settings have been verified together.
 
 ## Format 1
 

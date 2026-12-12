@@ -43,6 +43,14 @@ fn main() -> Result<()> {
             )?;
             return Ok(());
         }
+        [command, path, parent] if command == "restore-local-storage" => {
+            let storage = rustok_backup_archive::restore_local_storage(
+                open_archive(Path::new(path))?,
+                Path::new(parent),
+            )?;
+            writeln!(io::stdout().lock(), "{}", storage.display())?;
+            return Ok(());
+        }
         [command, staging, destination] if command == "pack" => (
             rustok_backup_archive::pack(Path::new(staging), Path::new(destination))?,
             "Archive written and verified",
@@ -59,7 +67,7 @@ fn main() -> Result<()> {
             )
         }
         _ => bail!(
-            "usage: rustok-backup-archive verify <archive.tar> | stage-restore <archive.tar> <private-parent> | restore-db --isolated-target --trusted-archive <archive.tar> <private-parent> | pack <staging-dir> <archive.tar> | capture --writers-drained <storage-staging-dir> <archive.tar>"
+            "usage: rustok-backup-archive verify <archive.tar> | stage-restore <archive.tar> <private-parent> | restore-db --isolated-target --trusted-archive <archive.tar> <private-parent> | restore-local-storage <archive.tar> <private-parent> | pack <staging-dir> <archive.tar> | capture --writers-drained <storage-staging-dir> <archive.tar>"
         ),
     };
     writeln!(

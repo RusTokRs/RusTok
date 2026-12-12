@@ -480,9 +480,10 @@ structurally rather than through a broad text allowlist.
   The [offline archive utility](../../crates/utils/rustok-backup-archive/README.md)
   packages and verifies a PostgreSQL + Storage copy, and can dump PostgreSQL
   from an operator-drained source alongside staged Storage. It can also stage
-  verified restore payloads and import PostgreSQL into a new database on an
-  operator-isolated instance. Managed writer fencing, Storage export/import,
-  module compatibility, target topology reconciliation and full drills remain open.
+  verified payloads, import PostgreSQL into a new database on an isolated
+  instance, and rebuild a new Local Storage root under the original keys.
+  Managed writer fencing, Storage export, versioned/S3 import, compatibility,
+  target topology reconciliation and full restore drills remain open.
 - `HARD-305` Add secret rotation, key rotation and emergency credential revocation runbooks.
 - `HARD-306` Add chaos and dependency degradation tests for PostgreSQL, Redis, search, event transport and storage.
 - `HARD-307` Add per-tenant quotas, rate limits, storage budgets and noisy-neighbor protection.

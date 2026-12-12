@@ -3,10 +3,12 @@
 mod capture;
 mod pack;
 mod restore_db;
+mod restore_storage;
 
 pub use capture::capture_quiesced;
 pub use pack::pack;
 pub use restore_db::{DatabaseRestore, restore_database};
+pub use restore_storage::restore_local_storage;
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};

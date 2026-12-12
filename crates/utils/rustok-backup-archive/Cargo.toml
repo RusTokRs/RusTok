@@ -10,8 +10,11 @@ description = "Offline packing and verification of RusTok platform backup archiv
 [dependencies]
 anyhow.workspace = true
 hex.workspace = true
+futures-util.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+rustok-storage.workspace = true
+tokio.workspace = true
 sha2.workspace = true
 tar = { version = "0.4.46", default-features = false }
 tempfile = "3.27"
