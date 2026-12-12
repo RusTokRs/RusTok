@@ -1833,6 +1833,16 @@ tests for long chains and context-sensitive cycles are present but unrun.
   still checks stop. This does not guarantee cleanup after forced process
   termination, panic inside a connector, or a failed compensating close.
   Focused retained-preparation regressions are authored, not executed.
+  The host startup registration's compensating close now returns its actual
+  result to a shared bounded cleanup helper. Close errors and timeouts after
+  connector construction record monotonic runtime shutdown failure evidence
+  and close worker admission, which also makes readiness unhealthy. This
+  includes stop immediately after opening, journal route refusal and later
+  event registration rollback. A successful close does not stop an otherwise
+  retryable initializer. The original startup error remains primary;
+  subsequent shutdown calls cannot report clean completion after an
+  unconfirmed close. Constructor-internal cleanup remains the connector
+  owner's contract. Two focused cleanup regressions are authored, not executed.
 - The HTTP server bootstrap is serialized per `ServerRuntimeContext` and shares
   its initialization fence with shutdown. Shutdown signals workers first, then
   gives bootstrap and direct worker initializers one shared five-second
