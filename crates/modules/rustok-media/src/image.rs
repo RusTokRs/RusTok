@@ -165,6 +165,27 @@ impl Default for ImageProcessingLimits {
     }
 }
 
+// Pass the owner policy to codec constructors where supported, not only to
+// the final raster checks. Codec allocation limits are best-effort; the
+// explicit pixel and decoded-buffer checks remain authoritative.
+fn decoder_limits(limits: ImageProcessingLimits) -> image::Limits {
+    let mut configured = image::Limits::default();
+    configured.max_image_width = Some(limits.max_width);
+    configured.max_image_height = Some(limits.max_height);
+    configured.max_alloc = Some(limits.max_decoded_bytes);
+    configured
+}
+
+fn bounded_reader(
+    input: &[u8],
+    format: ImageFormat,
+    limits: ImageProcessingLimits,
+) -> ImageReader<Cursor<&[u8]>> {
+    let mut reader = ImageReader::with_format(Cursor::new(input), format);
+    reader.limits(decoder_limits(limits));
+    reader
+}
+
 pub fn inspect_image(
     input: &[u8],
     limits: ImageProcessingLimits,
@@ -176,9 +197,7 @@ pub fn inspect_image(
         });
     }
     let format = image::guess_format(input)?;
-    let mut reader = ImageReader::new(Cursor::new(input));
-    reader.set_format(format);
-    let decoder = reader.into_decoder()?;
+    let decoder = bounded_reader(input, format, limits).into_decoder()?;
     let (width, height) = decoder.dimensions();
     validate_dimensions(width, height, limits)?;
     validate_decoded_bytes(decoder.total_bytes(), limits)?;
@@ -197,11 +216,7 @@ fn validate_upload_image(
             max: limits.max_input_bytes,
         });
     }
-    let mut reader = ImageReader::with_format(Cursor::new(input), image::guess_format(input)?);
-    let mut decoder_limits = image::Limits::default();
-    decoder_limits.max_alloc = Some(limits.max_decoded_bytes);
-    reader.limits(decoder_limits);
-    let decoder = reader.into_decoder()?;
+    let decoder = bounded_reader(input, image::guess_format(input)?, limits).into_decoder()?;
     let (width, height) = decoder.dimensions();
     validate_dimensions(width, height, limits)?;
     validate_decoded_bytes(decoder.total_bytes(), limits)?;
@@ -240,9 +255,7 @@ pub fn process_image(
 
     let format = image::guess_format(input)?;
     ensure_single_frame(input, format, limits)?;
-    let mut reader = ImageReader::new(Cursor::new(input));
-    reader.set_format(format);
-    let mut decoder = reader.into_decoder()?;
+    let mut decoder = bounded_reader(input, format, limits).into_decoder()?;
     let (source_width, source_height) = decoder.dimensions();
     validate_dimensions(source_width, source_height, limits)?;
     validate_decoded_bytes(decoder.total_bytes(), limits)?;
@@ -307,7 +320,7 @@ fn ensure_single_frame(
 ) -> Result<(), ImageProcessingError> {
     let frames = match format {
         ImageFormat::Gif => {
-            let decoder = image::codecs::gif::GifDecoder::new(Cursor::new(input))?;
+            let mut decoder = image::codecs::gif::GifDecoder::new(Cursor::new(input))?;
             let (width, height) = decoder.dimensions();
             validate_dimensions(width, height, limits)?;
             let frame_bytes = u64::from(width)
@@ -318,17 +331,28 @@ fn ensure_single_frame(
                     max: limits.max_decoded_bytes,
                 })?;
             validate_decoded_bytes(frame_bytes, limits)?;
+            decoder.set_limits(decoder_limits(limits))?;
             let mut frames = decoder.into_frames();
             let first = usize::from(frames.next().transpose()?.is_some());
             let second = usize::from(frames.next().transpose()?.is_some());
             first + second
         }
         ImageFormat::WebP => {
-            let decoder = image::codecs::webp::WebPDecoder::new(Cursor::new(input))?;
+            let mut decoder = image::codecs::webp::WebPDecoder::new(Cursor::new(input))?;
+            let (width, height) = decoder.dimensions();
+            validate_dimensions(width, height, limits)?;
+            validate_decoded_bytes(decoder.total_bytes(), limits)?;
+            decoder.set_limits(decoder_limits(limits))?;
             usize::from(decoder.has_animation()) + 1
         }
         ImageFormat::Png => {
-            let decoder = image::codecs::png::PngDecoder::new(Cursor::new(input))?;
+            let decoder = image::codecs::png::PngDecoder::with_limits(
+                Cursor::new(input),
+                decoder_limits(limits),
+            )?;
+            let (width, height) = decoder.dimensions();
+            validate_dimensions(width, height, limits)?;
+            validate_decoded_bytes(decoder.total_bytes(), limits)?;
             if decoder.is_apng()? {
                 return Err(ImageProcessingError::InvalidRecipe(
                     "animated PNG rendition input is not supported".to_string(),
@@ -458,9 +482,21 @@ impl ImageWorker {
                 "image worker concurrency is outside the semaphore capacity".to_string(),
             ));
         }
-        if timeout.is_zero() {
+        if timeout.is_zero() || tokio::time::Instant::now().checked_add(timeout).is_none() {
             return Err(ImageProcessingError::InvalidLimits(
-                "image worker timeout must be greater than zero".to_string(),
+                "image worker timeout must be positive and representable".to_string(),
+            ));
+        }
+        if limits.max_input_bytes == 0
+            || limits.max_output_bytes == 0
+            || limits.max_width == 0
+            || limits.max_height == 0
+            || limits.max_pixels == 0
+            || limits.max_decoded_bytes == 0
+            || limits.max_frames != 1
+        {
+            return Err(ImageProcessingError::InvalidLimits(
+                "image worker requires positive resource limits and exactly one frame".to_string(),
             ));
         }
         Ok(Self {
@@ -499,6 +535,7 @@ impl ImageWorker {
         E: From<ImageProcessingError>,
     {
         let limits = self.limits;
+        recipe.validate(limits).map_err(E::from)?;
         self.run_loaded(load, move |input| process_image(&input, &recipe, limits)).await
     }
 
@@ -511,7 +548,11 @@ impl ImageWorker {
         T: Send + 'static,
         E: From<ImageProcessingError>,
     {
-        let deadline = tokio::time::Instant::now() + self.timeout;
+        let deadline = tokio::time::Instant::now()
+            .checked_add(self.timeout)
+            .ok_or_else(|| E::from(ImageProcessingError::InvalidLimits(
+                "image worker deadline is not representable".to_string(),
+            )))?;
         let permit = tokio::time::timeout_at(deadline, self.permits.clone().acquire_owned())
             .await
             .map_err(|_| E::from(ImageProcessingError::Timeout))?
@@ -519,15 +560,21 @@ impl ImageWorker {
         let input = tokio::time::timeout_at(deadline, load)
             .await
             .map_err(|_| E::from(ImageProcessingError::Timeout))??;
-        let task = tokio::task::spawn_blocking(move || {
+        let mut task = tokio::task::spawn_blocking(move || {
             let _permit = permit;
             process(input)
         });
-        tokio::time::timeout_at(deadline, task)
-            .await
-            .map_err(|_| E::from(ImageProcessingError::Timeout))?
-            .map_err(|error| E::from(ImageProcessingError::WorkerJoin(error.to_string())))?
-            .map_err(E::from)
+        match tokio::time::timeout_at(deadline, &mut task).await {
+            Ok(result) => result
+                .map_err(|error| E::from(ImageProcessingError::WorkerJoin(error.to_string())))?
+                .map_err(E::from),
+            Err(_) => {
+                // Tokio can cancel a blocking job that has not started. A
+                // running job cannot be interrupted and retains its permit.
+                task.abort();
+                Err(E::from(ImageProcessingError::Timeout))
+            }
+        }
     }
 }
 
@@ -827,7 +874,8 @@ mod tests {
         };
         assert!(matches!(
             process_image(&png(16, 16), &recipe(), limits),
-            Err(ImageProcessingError::DecodedBytesLimit { .. })
+            Err(ImageProcessingError::DecodedBytesLimit { .. }
+                | ImageProcessingError::Codec(image::ImageError::Limits(_)))
         ));
     }
 
@@ -883,6 +931,11 @@ mod tests {
         output_recipe.resize = None;
         assert!(matches!(
             process_image(grayscale.get_ref(), &output_recipe, limits),
+            Err(ImageProcessingError::DecodedBytesLimit { actual: 16, max: 8 }
+                | ImageProcessingError::Codec(image::ImageError::Limits(_)))
+        ));
+        assert!(matches!(
+            validate_rgba_bytes(2, 2, limits),
             Err(ImageProcessingError::DecodedBytesLimit { actual: 16, max: 8 })
         ));
         let limits = ImageProcessingLimits {
@@ -892,6 +945,12 @@ mod tests {
         output_recipe.resize = Some(ImageResize { width: 8, height: 8, cover: true });
         assert!(matches!(
             process_image(&png(2, 2), &output_recipe, limits),
+            Err(ImageProcessingError::DecodedBytesLimit { actual: 256, max: 64 }
+                | ImageProcessingError::Codec(image::ImageError::Limits(_)))
+        ));
+        let raster = DynamicImage::ImageRgba8(ImageBuffer::from_pixel(2, 2, Rgba([1, 2, 3, 4])));
+        assert!(matches!(
+            resize_rgba(raster, output_recipe.resize.unwrap(), limits),
             Err(ImageProcessingError::DecodedBytesLimit { actual: 256, max: 64 })
         ));
     }
@@ -966,6 +1025,67 @@ mod tests {
             ImageWorker::new(Semaphore::MAX_PERMITS + 1, Duration::from_secs(1), ImageProcessingLimits::default()),
             Err(ImageProcessingError::InvalidLimits(_))
         ));
+    }
+
+    #[test]
+    fn decoder_policy_is_shared_by_inspection_upload_and_rendition() {
+        let limits = ImageProcessingLimits {
+            max_width: 2,
+            max_height: 3,
+            ..ImageProcessingLimits::default()
+        };
+        let configured = decoder_limits(limits);
+        assert_eq!(configured.max_image_width, Some(2));
+        assert_eq!(configured.max_image_height, Some(3));
+        assert_eq!(configured.max_alloc, Some(limits.max_decoded_bytes));
+        let input = png(4, 2);
+        let mut output_recipe = recipe();
+        output_recipe.resize = None;
+        for result in [
+            inspect_image(&input, limits).map(|_| ()),
+            validate_upload_image(&input, limits).map(|_| ()),
+            process_image(&input, &output_recipe, limits).map(|_| ()),
+        ] {
+            assert!(matches!(result, Err(ImageProcessingError::DimensionLimit { .. }
+                | ImageProcessingError::Codec(image::ImageError::Limits(_)))));
+        }
+    }
+
+    #[test]
+    fn worker_rejects_impossible_deadline_and_resource_policy() {
+        let defaults = ImageProcessingLimits::default();
+        assert!(ImageWorker::new(1, Duration::MAX, defaults).is_err());
+        for limits in [
+            ImageProcessingLimits { max_frames: 0, ..defaults },
+            ImageProcessingLimits { max_frames: 2, ..defaults },
+            ImageProcessingLimits { max_input_bytes: 0, ..defaults },
+            ImageProcessingLimits { max_output_bytes: 0, ..defaults },
+            ImageProcessingLimits { max_width: 0, ..defaults },
+            ImageProcessingLimits { max_height: 0, ..defaults },
+            ImageProcessingLimits { max_pixels: 0, ..defaults },
+            ImageProcessingLimits { max_decoded_bytes: 0, ..defaults },
+        ] {
+            assert!(matches!(
+                ImageWorker::new(1, Duration::from_secs(1), limits),
+                Err(ImageProcessingError::InvalidLimits(_))
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn invalid_recipe_does_not_poll_source_loader() {
+        let worker = ImageWorker::new(
+            1, Duration::from_secs(1), ImageProcessingLimits::default(),
+        ).unwrap();
+        let mut invalid = recipe();
+        invalid.quality = 0;
+        let polled = std::cell::Cell::new(false);
+        let result = worker.process_loaded(async {
+            polled.set(true);
+            Ok::<_, ImageProcessingError>(bytes::Bytes::new())
+        }, invalid).await;
+        assert!(matches!(result, Err(ImageProcessingError::InvalidRecipe(_))));
+        assert!(!polled.get());
     }
 
     #[tokio::test]
