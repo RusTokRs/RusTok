@@ -212,13 +212,12 @@ mod sdk {
                     Observation::Running,
                 )
                 .await?;
-            if !observed.same_incarnation(boundary) {
-                return Err(ConnectorError::Topology(
-                    "Iggy cutover group or partition identity changed".into(),
-                ));
-            }
+            require_initialized_incarnation(boundary, &observed)?;
             let stream = identifier(&boundary.stream)?;
-            let topic = identifier(&boundary.topic)?;
+            // Read offsets from the admitted physical topic, not a name
+            // that could resolve to a replacement during observation.
+            let topic = Identifier::numeric(boundary.incarnation.id)
+                .map_err(|error| ConnectorError::Config(error.to_string()))?;
             let consumer = Consumer {
                 kind: ConsumerKind::ConsumerGroup,
                 id: Identifier::numeric(boundary.group_id)
@@ -235,7 +234,19 @@ mod sdk {
                     ));
                 }
             }
-            Ok(())
+            // Group membership and tails can advance normally on running
+            // replicas. Only the physical identity must stay unchanged
+            // across the offset reads; do not demand a frozen live tail.
+            let confirmed = self
+                .observe_boundary(
+                    client,
+                    &boundary.stream,
+                    &boundary.topic,
+                    &boundary.group,
+                    Observation::Running,
+                )
+                .await?;
+            require_initialized_incarnation(boundary, &confirmed)
         }
 
         pub(crate) async fn initialize_boundary(
@@ -421,6 +432,50 @@ mod sdk {
             }
             Ok(())
         }
+    }
+
+    fn require_initialized_incarnation(
+        expected: &ConsumerGroupBoundary,
+        observed: &ConsumerGroupBoundary,
+    ) -> Result<(), ConnectorError> {
+        if !observed.same_incarnation(expected) {
+            return Err(ConnectorError::Topology(
+                "Iggy cutover group or partition identity changed".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn running_boundary_revalidation_accepts_progress_but_rejects_identity_drift() {
+        let expected = ConsumerGroupBoundary {
+            stream: "events".into(),
+            topic: "domain".into(),
+            group: "consumer".into(),
+            group_id: 7,
+            incarnation: crate::TopicIncarnation::new(3, 100, vec![(0, 101)], 1).unwrap(),
+            offsets: BTreeMap::from([(1, None)]),
+            partition_incarnations: BTreeMap::from([(0, 101)]),
+        };
+        let mut observed = expected.clone();
+        observed.offsets.insert(1, Some(42));
+        assert!(require_initialized_incarnation(&expected, &observed).is_ok());
+
+        let mut replaced = observed.clone();
+        replaced.group_id += 1;
+        assert!(require_initialized_incarnation(&expected, &replaced).is_err());
+
+        let mut changed_partition = observed.clone();
+        changed_partition.partition_incarnations.insert(0, 102);
+        assert!(require_initialized_incarnation(&expected, &changed_partition).is_err());
+
+        let mut changed_topic = observed.clone();
+        changed_topic.incarnation.id += 1;
+        assert!(require_initialized_incarnation(&expected, &changed_topic).is_err());
+
+        observed.offsets.insert(2, None);
+        assert!(require_initialized_incarnation(&expected, &observed).is_err());
     }
 
     fn require_exact_drain_offset(
