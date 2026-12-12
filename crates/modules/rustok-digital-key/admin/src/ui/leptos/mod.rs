@@ -4,6 +4,7 @@ use rustok_ui_core::{UiEnabledModules, UiRouteContext};
 use crate::i18n::t;
 
 mod accounting;
+mod actor;
 mod inventory;
 mod orders;
 

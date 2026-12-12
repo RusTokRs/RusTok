@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use super::actor::ActorDetails;
 use leptos::{prelude::*, task::spawn_local};
 use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
 use rustok_ui_leptos::{Button, Input, Select, SelectOption};
@@ -134,6 +135,7 @@ pub(super) fn Accounting(locale: String, flex_enabled: bool) -> impl IntoView {
     let values = RwSignal::new(FieldValues::new());
     let draft = RwSignal::new(BTreeMap::<String, String>::new());
     let selected = RwSignal::new(None::<String>);
+    let editor = RwSignal::new(Ok::<Option<String>, ()>(None));
     let search = RwSignal::new(String::new());
     let (document_id, set_document_id) = signal(String::new());
     let current_filter = RwSignal::new((None::<String>, None::<String>));
@@ -220,8 +222,9 @@ pub(super) fn Accounting(locale: String, flex_enabled: bool) -> impl IntoView {
             }
             busy.set(false);
             match result {
-                Ok(data) => {
+                Ok((data, author)) => {
                     values.set(data);
+                    editor.set(Ok(author));
                     selected.set(Some(id));
                 }
                 Err(error) => feedback.set(Some(Err(error))),
@@ -304,7 +307,14 @@ pub(super) fn Accounting(locale: String, flex_enabled: bool) -> impl IntoView {
         busy.set(true);
         feedback.set(None);
         spawn_local(async move {
-            let result = transport::write_values(scope, &id, patch).await;
+            let result = transport::write_values(scope.clone(), &id, patch).await;
+            let author = if result.is_ok() {
+                transport::annotation_editor(scope, &id)
+                    .await
+                    .map_err(|_| ())
+            } else {
+                Ok(None)
+            };
             if !is_current(request) {
                 return;
             }
@@ -312,6 +322,7 @@ pub(super) fn Accounting(locale: String, flex_enabled: bool) -> impl IntoView {
             match result {
                 Ok(data) => {
                     values.set(data);
+                    editor.set(author);
                     draft.set(BTreeMap::new());
                     feedback.set(Some(Ok(())));
                 }
@@ -385,6 +396,9 @@ pub(super) fn Accounting(locale: String, flex_enabled: bool) -> impl IntoView {
                                                 disabled=move || busy.get()
                                                 on:click=move |_| open(id.clone())>{summary}</button> }.into_any()
                                             } else { view! { <div class="grid gap-1 py-2">{summary}</div> }.into_any() }}
+                                            <div class="pb-2 text-xs">
+                                                <ActorDetails id=row.initiated_by_user_id locale=locale.get_value() label=text("digital-keys-postedBy", "Posted by") />
+                                            </div>
                                         </li>
                                     }
                                 }).collect_view()}
@@ -434,6 +448,10 @@ pub(super) fn Accounting(locale: String, flex_enabled: bool) -> impl IntoView {
                         <form on:submit=save>
                             <fieldset class="grid gap-3" disabled=move || busy.get()>
                             <h3 class="font-medium">{selected_number}</h3>
+                            {move || match editor.get() {
+                                Ok(author) => view! { <ActorDetails id=author locale=locale.get_value() label=text("digital-keys-annotationsEditedBy", "Annotations last edited by") /> }.into_any(),
+                                Err(()) => view! { <p>{text("digital-keys-annotationActorUnavailable", "Annotation author is temporarily unavailable.")}</p> }.into_any(),
+                            }}
                             {move || fields.get().unwrap_or_default().into_iter().filter(editable).map(|field| {
                                 let key = StoredValue::new(field.field_key.clone());
                                 let title = locale.with_value(|locale| label(&field, locale));

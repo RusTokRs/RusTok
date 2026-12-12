@@ -1,3 +1,4 @@
+use super::actor::ActorName;
 use leptos::{html, prelude::*, task::spawn_local};
 use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
 use rustok_grid_leptos::{DataGrid, GridColumnDef, GridCursorPagination};
@@ -370,13 +371,21 @@ fn unit_cell(unit: Unit, column: &str, locale: &str) -> AnyView {
             }
             None => "—".into_any(),
         },
-        "source" => view! {
+        "source" => {
+            let details = NodeRef::<html::Details>::new();
+            let opened = RwSignal::new(false);
+            let locale = locale.to_owned();
+            let actor = unit.recorded_by;
+            view! {
             {unit.source}
-            <details class="mt-1 text-xs">
+            <details class="mt-1 text-xs" node_ref=details on:toggle=move |_| {
+                if details.get_untracked().is_some_and(|element| element.open()) { opened.set(true); }
+            }>
                 <summary class="cursor-pointer">{text("digital-keys-trace", "Batch and activity")}</summary>
                 <dl class="space-y-1 break-all">
                     <dt>{text("digital-keys-batchId", "Batch ID")}</dt><dd class="font-mono">{unit.batch_id}</dd>
-                    <dt>{text("digital-keys-recordedBy", "Recorded by")}</dt><dd class="font-mono">{unit.recorded_by}</dd>
+                    <dt>{text("digital-keys-recordedBy", "Recorded by")}</dt>
+                    <dd><Show when=move || opened.get()><ActorName id=actor.clone() locale=locale.clone() /></Show></dd>
                     {unit.sale.map(|sale| view! {
                         <dt>{text("digital-keys-receiptId", "Issue receipt ID")}</dt><dd class="font-mono">{sale.receipt_id}</dd>
                         <dt>{text("digital-keys-externalInvoiceId", "External invoice ID")}</dt><dd>{sale.invoice_id}</dd>
@@ -386,7 +395,8 @@ fn unit_cell(unit: Unit, column: &str, locale: &str) -> AnyView {
                     })}
                 </dl>
             </details>
-        }.into_any(),
+            }.into_any()
+        }
         "location" => unit.location.into_any(),
         "receivedAt" => chrono::DateTime::from_timestamp_millis(unit.received_at)
             .map(|date| date.format("%Y-%m-%d").to_string()).into_any(),

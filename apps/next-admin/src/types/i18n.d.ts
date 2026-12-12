@@ -766,6 +766,10 @@ export type AppMessageKey =
   | 'digital.keys.addKeys'
   | 'digital-keys-allKeys'
   | 'digital.keys.allKeys'
+  | 'digital-keys-annotationActorUnavailable'
+  | 'digital.keys.annotationActorUnavailable'
+  | 'digital-keys-annotationsEditedBy'
+  | 'digital.keys.annotationsEditedBy'
   | 'digital-keys-approvedBy'
   | 'digital.keys.approvedBy'
   | 'digital-keys-available'
@@ -880,6 +884,8 @@ export type AppMessageKey =
   | 'digital.keys.pool'
   | 'digital-keys-poolHint'
   | 'digital.keys.poolHint'
+  | 'digital-keys-postedBy'
+  | 'digital.keys.postedBy'
   | 'digital-keys-postedJournalId'
   | 'digital.keys.postedJournalId'
   | 'digital-keys-postingDenied'
@@ -944,6 +950,8 @@ export type AppMessageKey =
   | 'digital.keys.unavailable'
   | 'digital-keys-unitCost'
   | 'digital.keys.unitCost'
+  | 'digital-keys-unknownActor'
+  | 'digital.keys.unknownActor'
   | 'digital-keys-unknownSalesChannel'
   | 'digital.keys.unknownSalesChannel'
   | 'digital-keys-unset'
@@ -4006,6 +4014,10 @@ export interface AppMessageArgs {
   'digital.keys.addKeys'?: Record<string, never>;
   'digital-keys-allKeys'?: Record<string, never>;
   'digital.keys.allKeys'?: Record<string, never>;
+  'digital-keys-annotationActorUnavailable'?: Record<string, never>;
+  'digital.keys.annotationActorUnavailable'?: Record<string, never>;
+  'digital-keys-annotationsEditedBy'?: Record<string, never>;
+  'digital.keys.annotationsEditedBy'?: Record<string, never>;
   'digital-keys-approvedBy'?: Record<string, never>;
   'digital.keys.approvedBy'?: Record<string, never>;
   'digital-keys-available'?: Record<string, never>;
@@ -4120,6 +4132,8 @@ export interface AppMessageArgs {
   'digital.keys.pool'?: Record<string, never>;
   'digital-keys-poolHint'?: Record<string, never>;
   'digital.keys.poolHint'?: Record<string, never>;
+  'digital-keys-postedBy'?: Record<string, never>;
+  'digital.keys.postedBy'?: Record<string, never>;
   'digital-keys-postedJournalId'?: Record<string, never>;
   'digital.keys.postedJournalId'?: Record<string, never>;
   'digital-keys-postingDenied'?: Record<string, never>;
@@ -4184,6 +4198,8 @@ export interface AppMessageArgs {
   'digital.keys.unavailable'?: Record<string, never>;
   'digital-keys-unitCost'?: Record<string, never>;
   'digital.keys.unitCost'?: Record<string, never>;
+  'digital-keys-unknownActor'?: Record<string, never>;
+  'digital.keys.unknownActor'?: Record<string, never>;
   'digital-keys-unknownSalesChannel'?: Record<string, never>;
   'digital.keys.unknownSalesChannel'?: Record<string, never>;
   'digital-keys-unset'?: Record<string, never>;
@@ -7247,6 +7263,10 @@ export interface AppMessages {
   'digital.keys.addKeys': Record<string, never>;
   'digital-keys-allKeys': Record<string, never>;
   'digital.keys.allKeys': Record<string, never>;
+  'digital-keys-annotationActorUnavailable': Record<string, never>;
+  'digital.keys.annotationActorUnavailable': Record<string, never>;
+  'digital-keys-annotationsEditedBy': Record<string, never>;
+  'digital.keys.annotationsEditedBy': Record<string, never>;
   'digital-keys-approvedBy': Record<string, never>;
   'digital.keys.approvedBy': Record<string, never>;
   'digital-keys-available': Record<string, never>;
@@ -7361,6 +7381,8 @@ export interface AppMessages {
   'digital.keys.pool': Record<string, never>;
   'digital-keys-poolHint': Record<string, never>;
   'digital.keys.poolHint': Record<string, never>;
+  'digital-keys-postedBy': Record<string, never>;
+  'digital.keys.postedBy': Record<string, never>;
   'digital-keys-postedJournalId': Record<string, never>;
   'digital.keys.postedJournalId': Record<string, never>;
   'digital-keys-postingDenied': Record<string, never>;
@@ -7425,6 +7447,8 @@ export interface AppMessages {
   'digital.keys.unavailable': Record<string, never>;
   'digital-keys-unitCost': Record<string, never>;
   'digital.keys.unitCost': Record<string, never>;
+  'digital-keys-unknownActor': Record<string, never>;
+  'digital.keys.unknownActor': Record<string, never>;
   'digital-keys-unknownSalesChannel': Record<string, never>;
   'digital.keys.unknownSalesChannel': Record<string, never>;
   'digital-keys-unset': Record<string, never>;

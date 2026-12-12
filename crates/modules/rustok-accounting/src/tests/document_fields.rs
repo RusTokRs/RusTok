@@ -127,6 +127,7 @@ async fn annotation_lifecycle(db: DatabaseConnection) {
         tenant_id,
         journal_id: original.id,
     };
+    assert_eq!(document.last_editor(&db).await.unwrap(), None);
 
     let tx = db.begin().await.unwrap();
     let values = document
@@ -144,12 +145,14 @@ async fn annotation_lifecycle(db: DatabaseConnection) {
         Some(json!({"document_note": "Verified", "project_number": 12}))
     );
     tx.commit().await.unwrap();
+    assert_eq!(document.last_editor(&db).await.unwrap(), Some(actor));
 
+    let second_editor = Uuid::new_v4();
     let tx = db.begin().await.unwrap();
     document
         .update_fields(
             &tx,
-            actor,
+            second_editor,
             schema(),
             "de",
             Some(json!({"document_note": "Geprüft"})),
@@ -157,6 +160,19 @@ async fn annotation_lifecycle(db: DatabaseConnection) {
         .await
         .unwrap();
     tx.commit().await.unwrap();
+    assert_eq!(
+        document.last_editor(&db).await.unwrap(),
+        Some(second_editor)
+    );
+    assert!(matches!(
+        AccountingDocument {
+            tenant_id: other_tenant,
+            journal_id: original.id
+        }
+        .last_editor(&db)
+        .await,
+        Err(FlexError::NotFound(_))
+    ));
     assert_eq!(
         document
             .read_fields(&db, &schema(), "de", "en")

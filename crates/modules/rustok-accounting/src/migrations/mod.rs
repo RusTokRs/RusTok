@@ -1,6 +1,7 @@
 mod m20261209_000010_create_accounting_journal;
 mod m20261209_000011_create_accounting_document_fields;
 mod m20261209_000012_index_accounting_journal;
+mod m20261212_000001_add_accounting_journal_initiator;
 
 use rustok_core::{
     MigrationDependencyDescriptor, MigrationPhaseConstraint, MigrationSafetyClass,
@@ -11,6 +12,7 @@ use sea_orm_migration::MigrationTrait;
 const JOURNAL: &str = "m20261209_000010_create_accounting_journal";
 const DOCUMENT_FIELDS: &str = "m20261209_000011_create_accounting_document_fields";
 const JOURNAL_INDEXES: &str = "m20261209_000012_index_accounting_journal";
+const JOURNAL_INITIATOR: &str = "m20261212_000001_add_accounting_journal_initiator";
 
 pub struct AccountingMigrationSource;
 
@@ -20,6 +22,7 @@ impl MigrationSource for AccountingMigrationSource {
             Box::new(m20261209_000010_create_accounting_journal::Migration),
             Box::new(m20261209_000011_create_accounting_document_fields::Migration),
             Box::new(m20261209_000012_index_accounting_journal::Migration),
+            Box::new(m20261212_000001_add_accounting_journal_initiator::Migration),
         ]
     }
 
@@ -28,11 +31,12 @@ impl MigrationSource for AccountingMigrationSource {
             MigrationDependencyDescriptor::new(JOURNAL, vec!["m20250101_000001_create_tenants"]),
             MigrationDependencyDescriptor::new(DOCUMENT_FIELDS, vec![JOURNAL]),
             MigrationDependencyDescriptor::new(JOURNAL_INDEXES, vec![JOURNAL]),
+            MigrationDependencyDescriptor::new(JOURNAL_INITIATOR, vec![JOURNAL]),
         ]
     }
 
     fn migration_safety_metadata(&self) -> Vec<MigrationSafetyMetadata> {
-        [JOURNAL, DOCUMENT_FIELDS, JOURNAL_INDEXES]
+        [JOURNAL, DOCUMENT_FIELDS, JOURNAL_INDEXES, JOURNAL_INITIATOR]
             .into_iter()
             .map(|migration| {
                 MigrationSafetyMetadata::new(

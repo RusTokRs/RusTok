@@ -219,6 +219,7 @@ pub struct JournalTransactionResponse {
     pub document_id: Option<Uuid>,
     pub description: Option<String>,
     pub posted_at: DateTime<Utc>,
+    pub initiated_by_user_id: Option<Uuid>,
     pub is_storno: bool,
     pub postings: Vec<JournalPostingResponse>,
 }
@@ -230,6 +231,7 @@ pub struct JournalSummary {
     pub document_type: String,
     pub document_id: Option<Uuid>,
     pub posted_at: DateTime<Utc>,
+    pub initiated_by_user_id: Option<Uuid>,
     pub is_storno: bool,
 }
 
@@ -409,6 +411,7 @@ mod tests {
             document_id: Some(Uuid::new_v4()),
             description: Some("Sale of goods".into()),
             posted_at: now,
+            initiated_by_user_id: None,
             is_storno: false,
             postings: vec![
                 JournalPostingResponse {

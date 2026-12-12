@@ -27,6 +27,7 @@ pub trait StockPostingPort: Send + Sync {
     async fn post(
         &self,
         context: PortContext,
+        initiated_by: Uuid,
         operation: StockOperation,
         document_id: Uuid,
         amounts_by_currency: BTreeMap<String, i64>,

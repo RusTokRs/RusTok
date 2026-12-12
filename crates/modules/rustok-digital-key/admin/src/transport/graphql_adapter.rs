@@ -43,12 +43,35 @@ pub async fn journal(
     let data: Data = scope.execute(
         "query DigitalKeyJournal($before:UUID,$number:String,$documentId:UUID) {
             accountingJournal(documentType:\"digital_key\", documentId:$documentId, beforeId:$before, transactionNumber:$number, limit:25) {
-                entries { id transactionNumber documentId postedAt isStorno } nextBeforeId
+                entries { id transactionNumber documentId postedAt isStorno initiatedByUserId } nextBeforeId
             }
         }",
         json!({"before":before,"number":number,"documentId":document_id}),
     ).await?;
     Ok(data.accounting_journal)
+}
+
+pub async fn actor_name(scope: Scope, id: &str) -> Result<Option<String>, String> {
+    #[derive(Deserialize)]
+    struct User {
+        id: String,
+        name: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct Data {
+        user: Option<User>,
+    }
+    let data: Data = scope
+        .execute(
+            "query DigitalKeyActor($id: UUID!) { user(id: $id) { id name } }",
+            json!({"id": id}),
+        )
+        .await?;
+    Ok(data
+        .user
+        .filter(|user| user.id == id)
+        .and_then(|user| user.name)
+        .and_then(|name| rustok_ui_core::normalize_ui_text(&name)))
 }
 
 pub async fn fields(scope: Scope) -> Result<Vec<Field>, String> {
@@ -70,7 +93,7 @@ pub async fn fields(scope: Scope) -> Result<Vec<Field>, String> {
     Ok(data.field_definitions)
 }
 
-pub async fn values(scope: Scope, id: &str) -> Result<FieldValues, String> {
+pub async fn values(scope: Scope, id: &str) -> Result<(FieldValues, Option<String>), String> {
     #[derive(Deserialize)]
     struct Values {
         values: Option<FieldValues>,
@@ -79,14 +102,32 @@ pub async fn values(scope: Scope, id: &str) -> Result<FieldValues, String> {
     #[serde(rename_all = "camelCase")]
     struct Data {
         attached_values: Values,
+        accounting_document_annotation_editor: Option<String>,
     }
     let vars = json!({"id":id, "locale":scope.locale});
     let data: Data = scope.execute(
         "query DigitalKeyValues($id:UUID!,$locale:String!) {
             attachedValues(entityType:\"accounting.document\", entityId:$id, preferredLocale:$locale) { values }
+            accountingDocumentAnnotationEditor(journalId:$id)
         }", vars,
     ).await?;
-    Ok(data.attached_values.values.unwrap_or_default())
+    Ok((
+        data.attached_values.values.unwrap_or_default(),
+        data.accounting_document_annotation_editor,
+    ))
+}
+
+pub async fn annotation_editor(scope: Scope, id: &str) -> Result<Option<String>, String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Data {
+        accounting_document_annotation_editor: Option<String>,
+    }
+    let data: Data = scope.execute(
+        "query DigitalKeyAnnotationEditor($id: UUID!) { accountingDocumentAnnotationEditor(journalId: $id) }",
+        json!({"id": id}),
+    ).await?;
+    Ok(data.accounting_document_annotation_editor)
 }
 
 pub async fn add_field(scope: Scope, definition: FieldDefinition) -> Result<(), String> {

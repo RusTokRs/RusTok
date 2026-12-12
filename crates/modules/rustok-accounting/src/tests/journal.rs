@@ -235,7 +235,7 @@ async fn configured_rules_resolve_accounts_and_failed_requests_do_not_consume_ke
     };
     assert_eq!(
         service
-            .post_document(context(tenant, "post"), request.clone())
+            .post_document(context(tenant, "post"), request.clone(), None)
             .await
             .unwrap_err()
             .kind,
@@ -262,7 +262,7 @@ async fn configured_rules_resolve_accounts_and_failed_requests_do_not_consume_ke
         .unwrap();
     assert_eq!(
         service
-            .post_document(context(tenant, "post"), request.clone())
+            .post_document(context(tenant, "post"), request.clone(), None)
             .await
             .unwrap_err()
             .kind,
@@ -270,7 +270,7 @@ async fn configured_rules_resolve_accounts_and_failed_requests_do_not_consume_ke
     );
     request.amounts[0].item_id = Some(Uuid::new_v4());
     let posted = service
-        .post_document(context(tenant, "post"), request.clone())
+        .post_document(context(tenant, "post"), request.clone(), None)
         .await
         .unwrap();
     assert_eq!(posted.document_id, Some(request.document_id));
@@ -282,7 +282,7 @@ async fn configured_rules_resolve_accounts_and_failed_requests_do_not_consume_ke
     );
     assert_eq!(
         service
-            .post_document(context(tenant, "post"), request)
+            .post_document(context(tenant, "post"), request, None)
             .await
             .unwrap(),
         posted,
@@ -295,7 +295,7 @@ async fn storage_rejects_an_unbalanced_header_and_orphan_receipt() {
     provision_chart(&service, tenant).await;
     let ctx = context(tenant, "raw-write");
     let tx = db.begin().await.unwrap();
-    let JournalClaim::New(id) = claim(&tx, &ctx, tenant, "post", "digest".into())
+    let JournalClaim::New(id) = claim(&tx, &ctx, tenant, "post", "digest".into(), None)
         .await
         .unwrap()
     else {
@@ -561,17 +561,22 @@ async fn graphql_workspace_lists_only_matching_tenant_documents() {
         ) -> Result<ModuleEffectivePolicyView, ModuleEffectivePolicyReaderError> {
             Ok(ModuleEffectivePolicyView {
                 policy_revision: "test".into(),
-                decisions: vec![ModuleEffectivePolicyDecisionView {
-                    module_slug: "accounting".into(),
-                    enabled: true,
-                    policy_revision: "test".into(),
-                    denial_reasons: vec![],
-                }],
+                decisions: ["accounting", "flex"]
+                    .into_iter()
+                    .map(|slug| ModuleEffectivePolicyDecisionView {
+                        module_slug: slug.into(),
+                        enabled: true,
+                        policy_revision: "test".into(),
+                        denial_reasons: vec![],
+                    })
+                    .collect(),
             })
         }
     }
 
     let (db, tenant, other, service) = setup().await;
+    let operator = Uuid::new_v4();
+    let mut digital_journal = None;
     for (tenant_id, kind, number) in [
         (tenant, "digital_key", "digital-receipt"),
         (tenant, "physical_stock", "physical-receipt"),
@@ -581,10 +586,14 @@ async fn graphql_workspace_lists_only_matching_tenant_documents() {
         let mut input = journal();
         input.transaction_number = Some(number.into());
         input.document_type = kind.into();
-        service
-            .post_transaction(context(tenant_id, number), input)
-            .await
-            .unwrap();
+        let mut scope = context(tenant_id, number);
+        if number == "digital-receipt" {
+            scope.actor = PortActor::user(operator.to_string());
+        }
+        let transaction = service.post_transaction(scope, input).await.unwrap();
+        if number == "digital-receipt" {
+            digital_journal = Some(transaction.id);
+        }
     }
     let host = HostRuntimeContext::new(db.clone())
         .with_shared_value(SharedModuleEffectivePolicyReader(Arc::new(Enabled)));
@@ -606,7 +615,7 @@ async fn graphql_workspace_lists_only_matching_tenant_documents() {
     })
     .finish();
     let query = r#"{accountingJournal(documentType:"digital_key", limit:25) {
-        entries { id transactionNumber documentId postedAt isStorno } nextBeforeId
+        entries { id transactionNumber documentId postedAt isStorno initiatedByUserId } nextBeforeId
     }}"#;
     for (actor, actual_tenant, permissions, allowed) in [
         (
@@ -655,6 +664,7 @@ async fn graphql_workspace_lists_only_matching_tenant_documents() {
             let entries = data["accountingJournal"]["entries"].as_array().unwrap();
             assert_eq!(entries.len(), 1);
             assert_eq!(entries[0]["transactionNumber"], "digital-receipt");
+            assert_eq!(entries[0]["initiatedByUserId"], operator.to_string());
         } else {
             assert_eq!(response.errors.len(), 1);
             assert_eq!(
@@ -663,6 +673,48 @@ async fn graphql_workspace_lists_only_matching_tenant_documents() {
                     .as_ref()
                     .and_then(|ext| ext.get("code")),
                 Some(&async_graphql::Value::from("PERMISSION_DENIED")),
+            );
+        }
+    }
+    let journal_id = digital_journal.unwrap();
+    let query = format!("{{accountingDocumentAnnotationEditor(journalId:\"{journal_id}\")}}");
+    for (permissions, allowed) in [
+        (
+            vec![Permission::ACCOUNTING_READ, Permission::FLEX_ENTRIES_READ],
+            true,
+        ),
+        (vec![Permission::ACCOUNTING_READ], false),
+        (vec![Permission::FLEX_ENTRIES_READ], false),
+    ] {
+        let response = schema
+            .execute(
+                Request::new(&query)
+                    .data(AuthPrincipalContext {
+                        kind: AuthPrincipalKind::DirectUser,
+                    })
+                    .data(AuthContext {
+                        user_id: operator,
+                        session_id: Uuid::new_v4(),
+                        tenant_id: tenant,
+                        permissions,
+                        client_id: None,
+                        scopes: vec![],
+                        grant_type: "direct".into(),
+                    }),
+            )
+            .await;
+        if allowed {
+            assert!(response.errors.is_empty(), "{:?}", response.errors);
+            assert!(
+                response.data.into_json().unwrap()["accountingDocumentAnnotationEditor"].is_null()
+            );
+        } else {
+            assert_eq!(
+                response.errors[0]
+                    .extensions
+                    .as_ref()
+                    .and_then(|ext| ext.get("code")),
+                Some(&async_graphql::Value::from("PERMISSION_DENIED"))
             );
         }
     }
@@ -682,7 +734,7 @@ async fn retained_history_rejects_sqlite_replace_and_reuses_rolled_back_numbers(
     assert!(
         db.execute_unprepared(
             "INSERT OR REPLACE INTO accounting_journal_receipts
-             SELECT tenant_id, journal_id, actor_kind, actor_id, operation, operation_key, 'forged'
+             SELECT tenant_id, journal_id, actor_kind, actor_id, operation, operation_key, 'forged', initiated_by_user_id
              FROM accounting_journal_receipts"
         )
         .await

@@ -33,6 +33,25 @@ struct DocumentValues {
 }
 
 impl AccountingDocument {
+    /// The latest authenticated editor of this document's annotations.
+    pub(crate) async fn last_editor(
+        self,
+        db: &impl ConnectionTrait,
+    ) -> Result<Option<Uuid>, FlexError> {
+        let row = db
+            .query_one_raw(statement(
+                db,
+                "SELECT f.updated_by FROM accounting_journal_transactions j
+             LEFT JOIN accounting_document_fields f ON f.tenant_id=j.tenant_id AND f.journal_id=j.id
+             WHERE j.tenant_id=$1 AND j.id=$2",
+                [self.tenant_id.into(), self.journal_id.into()],
+            ))
+            .await
+            .map_err(|_| storage())?
+            .ok_or(FlexError::NotFound(self.journal_id))?;
+        row.try_get_by("updated_by").map_err(|_| storage())
+    }
+
     /// Resolve active annotations without exposing journal storage to Flex.
     pub async fn read_fields(
         self,

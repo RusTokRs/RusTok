@@ -225,6 +225,16 @@ async fn run_storage_matrix(db: DatabaseConnection) {
     let workbook = xlsx(&format!(
         r#"<c r="A2" t="inlineStr"><is><t>{WIN}</t></is></c>"#
     ));
+    let forged_actor = format!("{windows_batch}&recorded_by={}", Uuid::new_v4());
+    matrix
+        .request(
+            Operator,
+            Method::POST,
+            &forged_actor,
+            workbook.clone(),
+            S::BAD_REQUEST,
+        )
+        .await;
     let imported = matrix
         .request(
             Operator,
@@ -247,6 +257,7 @@ async fn run_storage_matrix(db: DatabaseConnection) {
     assert_eq!(units.len(), 1);
     assert_eq!(units[0]["pool"], "WINDOWS");
     assert_eq!(units[0]["unit_cost"], "1.25");
+    assert_eq!(units[0]["recorded_by"], json!(matrix.operator));
     assert_eq!(units[0]["issued_at"], Value::Null);
     assert_eq!(units[0]["sale"], Value::Null);
     assert_eq!(page["next_before_id"], Value::Null);

@@ -85,9 +85,28 @@ pub(super) fn journal_from_row(
         document_id: row.try_get_by("document_id")?,
         description: row.try_get_by("description")?,
         posted_at: row.try_get_by("posted_at")?,
+        initiated_by_user_id: journal_initiator(&row)?,
         is_storno: row
             .try_get_by::<Option<uuid::Uuid>, _>("reverses_id")?
             .is_some(),
         postings,
     })
+}
+
+pub(super) fn journal_initiator(row: &QueryResult) -> AccountingResult<Option<uuid::Uuid>> {
+    let initiated_by: Option<uuid::Uuid> = row.try_get_by("initiated_by_user_id")?;
+    if initiated_by.is_some() {
+        return Ok(initiated_by);
+    }
+    if row
+        .try_get_by::<Option<String>, _>("actor_kind")?
+        .as_deref()
+        == Some("user")
+    {
+        let actor_id: String = row.try_get_by("actor_id")?;
+        return Ok(uuid::Uuid::parse_str(&actor_id)
+            .ok()
+            .filter(|id| !id.is_nil()));
+    }
+    Ok(None)
 }

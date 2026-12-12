@@ -189,6 +189,11 @@ ID. Both IDs are in **Batch and activity** for the inventory row, alongside
 the original external invoice and invoice line IDs. The form returns the
 Accounting journal ID. Posting is available with Accounting enabled.
 
+Stock receipt and import take the operator from the authenticated session.
+The inventory records that user once for the whole batch. A posted movement
+identifies the operator who first completed it. A retry by another manager
+returns the same journal entry with its original initiator.
+
 ## Accounting workspace
 
 Enable Digital Keys and Accounting for the tenant. Expand **Digital key
@@ -198,6 +203,12 @@ to open and edit a selected document's configurable fields.
 
 The Accounting section loads on first open. Inventory queries and receiving
 are available through Digital Keys independently of that section.
+
+The inventory trace and accounting author details resolve user display names
+through the tenant's Auth directory. The current user can resolve their own
+name. Viewing another user's name requires `users:read`. If the name is
+unavailable, the record retains its user ID. Flex annotations show their latest
+editor separately from the person responsible for the immutable posting.
 
 Use **Add field** for shared text, whole number and yes/no fields. A definition
 applies across Accounting documents. Use **Required** when the value must be

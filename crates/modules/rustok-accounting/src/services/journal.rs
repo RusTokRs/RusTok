@@ -18,8 +18,8 @@ use crate::{
 };
 
 use super::storage::{
-    account_type_from_row, account_type_name, direction_name, journal_from_row, posting_from_row,
-    statement,
+    account_type_from_row, account_type_name, direction_name, journal_from_row, journal_initiator,
+    posting_from_row, statement,
 };
 
 #[derive(Clone)]
@@ -54,8 +54,10 @@ impl AccountingJournalService {
         }
         with_deadline(&context, async {
             let mut sql = "SELECT j.id, j.transaction_number, j.document_type, j.document_id,
-                                  j.posted_at, j.reverses_id
-                           FROM accounting_journal_transactions j WHERE j.tenant_id = $1"
+                                  j.posted_at, j.reverses_id, r.initiated_by_user_id, r.actor_kind, r.actor_id
+                           FROM accounting_journal_transactions j
+                           LEFT JOIN accounting_journal_receipts r ON r.tenant_id = j.tenant_id AND r.journal_id = j.id
+                           WHERE j.tenant_id = $1"
                 .to_owned();
             let mut parameters: Vec<Value> = vec![tenant_id.into()];
             for (column, value) in [
@@ -98,6 +100,7 @@ impl AccountingJournalService {
                         document_type: row.try_get_by("document_type")?,
                         document_id: row.try_get_by("document_id")?,
                         posted_at: row.try_get_by("posted_at")?,
+                        initiated_by_user_id: journal_initiator(&row)?,
                         is_storno: row.try_get_by::<Option<Uuid>, _>("reverses_id")?.is_some(),
                     })
                 })
@@ -231,15 +234,19 @@ impl AccountingJournalService {
     }
 
     /// Post a document using the tenant's configured account mapping.
+    /// A service may pass the authenticated operator that initiated the document.
     pub async fn post_document(
         &self,
         context: PortContext,
         mut request: PostingRuleRequest,
+        initiated_by: Option<Uuid>,
     ) -> Result<JournalTransactionResponse, PortError> {
         let tenant_id = admit(&context, true)?;
         request.document_type = request.document_type.trim().to_owned();
         request.operation_type = request.operation_type.trim().to_owned();
-        if request.document_type.is_empty()
+        if initiated_by
+            .is_some_and(|id| id.is_nil() || context.actor.kind != PortActorKind::Service)
+            || request.document_type.is_empty()
             || request.document_type.len() > 64
             || request.operation_type.is_empty()
             || request.operation_type.len() > 64
@@ -258,7 +265,8 @@ impl AccountingJournalService {
         let digest = request_digest(&request)?;
         with_deadline(&context, async {
             let tx = self.db.begin().await?;
-            let id = match claim(&tx, &context, tenant_id, "document", digest).await? {
+            let id = match claim(&tx, &context, tenant_id, "document", digest, initiated_by).await?
+            {
                 JournalClaim::Replay(result) => {
                     tx.commit().await?;
                     return Ok(result);
@@ -349,7 +357,7 @@ impl AccountingJournalPort for AccountingJournalService {
         let digest = request_digest(&input)?;
         with_deadline(&context, async {
             let tx = self.db.begin().await?;
-            let id = match claim(&tx, &context, tenant_id, "post", digest).await? {
+            let id = match claim(&tx, &context, tenant_id, "post", digest, None).await? {
                 JournalClaim::Replay(result) => {
                     tx.commit().await?;
                     return Ok(result);
@@ -381,7 +389,7 @@ impl AccountingJournalPort for AccountingJournalService {
         let digest = request_digest(&(original_transaction_id, &reason))?;
         with_deadline(&context, async {
             let tx = self.db.begin().await?;
-            let id = match claim(&tx, &context, tenant_id, "reverse", digest).await? {
+            let id = match claim(&tx, &context, tenant_id, "reverse", digest, None).await? {
                 JournalClaim::Replay(result) => {
                     tx.commit().await?;
                     return Ok(result);
@@ -503,6 +511,7 @@ async fn claim(
     tenant_id: Uuid,
     operation: &str,
     digest: String,
+    initiated_by: Option<Uuid>,
 ) -> AccountingResult<JournalClaim> {
     let actor_kind = match context.actor.kind {
         PortActorKind::User => "user",
@@ -517,8 +526,8 @@ async fn claim(
         .execute_raw(statement(
             tx,
             "INSERT INTO accounting_journal_receipts
-         (tenant_id, actor_kind, actor_id, operation, operation_key, journal_id, request_digest)
-         SELECT $1, $2, $3, $4, $5, $6, $7 WHERE NOT EXISTS (
+         (tenant_id, actor_kind, actor_id, operation, operation_key, journal_id, request_digest, initiated_by_user_id)
+         SELECT $1, $2, $3, $4, $5, $6, $7, $8 WHERE NOT EXISTS (
              SELECT 1 FROM accounting_journal_receipts
              WHERE tenant_id = $1 AND actor_kind = $2 AND actor_id = $3 AND operation = $4 AND operation_key = $5
          )
@@ -531,6 +540,7 @@ async fn claim(
                 operation_key.into(),
                 id.into(),
                 digest.clone().into(),
+                initiated_by.into(),
             ],
         ))
         .await?;
@@ -625,8 +635,11 @@ async fn load_journal(
     id: Uuid,
 ) -> AccountingResult<JournalTransactionResponse> {
     let header = db.query_one_raw(statement(db,
-        "SELECT id, tenant_id, transaction_number, document_type, document_id, description, posted_at, reverses_id
-         FROM accounting_journal_transactions WHERE tenant_id = $1 AND id = $2",
+        "SELECT j.id, j.tenant_id, j.transaction_number, j.document_type, j.document_id, j.description,
+                j.posted_at, j.reverses_id, r.initiated_by_user_id, r.actor_kind, r.actor_id
+         FROM accounting_journal_transactions j
+         LEFT JOIN accounting_journal_receipts r ON r.tenant_id = j.tenant_id AND r.journal_id = j.id
+         WHERE j.tenant_id = $1 AND j.id = $2",
         [tenant_id.into(), id.into()],
     )).await?.ok_or(AccountingError::TransactionNotFound(id))?;
     let postings = db.query_all_raw(statement(db,

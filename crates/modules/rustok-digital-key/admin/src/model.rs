@@ -10,6 +10,7 @@ pub struct JournalDocument {
     pub transaction_number: String,
     pub document_id: Option<String>,
     pub posted_at: String,
+    pub initiated_by_user_id: Option<String>,
     pub is_storno: bool,
 }
 

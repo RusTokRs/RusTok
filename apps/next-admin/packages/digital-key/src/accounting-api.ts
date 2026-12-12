@@ -17,6 +17,7 @@ export type JournalPage = {
     transactionNumber: string;
     documentId: string | null;
     postedAt: string;
+    initiatedByUserId: string | null;
     isStorno: boolean;
   }[];
   nextBeforeId: string | null;
@@ -50,7 +51,7 @@ export async function listJournal(
     `
     query DigitalKeyJournal($before:UUID,$number:String,$documentId:UUID) {
       accountingJournal(documentType:"digital_key", documentId:$documentId, beforeId:$before, transactionNumber:$number, limit:25) {
-        entries { id transactionNumber documentId postedAt isStorno } nextBeforeId
+        entries { id transactionNumber documentId postedAt isStorno initiatedByUserId } nextBeforeId
       }
     }`,
     {
@@ -60,6 +61,19 @@ export async function listJournal(
     }
   );
   return data.accountingJournal;
+}
+
+export async function loadActorName(opts: GqlOpts, id: string, own: boolean) {
+  const data = await execute<{
+    actor: { id: string; name: string | null } | null;
+  }>(
+    opts,
+    own
+      ? `query DigitalKeyOwnActor { actor: me { id name } }`
+      : `query DigitalKeyActor($id: UUID!) { actor: user(id: $id) { id name } }`,
+    own ? {} : { id }
+  );
+  return data.actor?.id === id ? data.actor.name?.trim() || null : null;
 }
 
 export async function listFields(opts: GqlOpts) {
@@ -77,15 +91,33 @@ export async function listFields(opts: GqlOpts) {
 }
 
 export async function loadValues(opts: GqlOpts, id: string, locale: string) {
-  const data = await execute<{ attachedValues: { values: Values | null } }>(
+  const data = await execute<{
+    attachedValues: { values: Values | null };
+    accountingDocumentAnnotationEditor: string | null;
+  }>(
     opts,
     `
     query DigitalKeyValues($id:UUID!,$locale:String!) {
       attachedValues(entityType:"accounting.document", entityId:$id, preferredLocale:$locale) { values }
+      accountingDocumentAnnotationEditor(journalId:$id)
     }`,
     { id, locale }
   );
-  return data.attachedValues.values ?? {};
+  return {
+    values: data.attachedValues.values ?? {},
+    editor: data.accountingDocumentAnnotationEditor
+  };
+}
+
+export async function loadAnnotationEditor(opts: GqlOpts, id: string) {
+  const data = await execute<{
+    accountingDocumentAnnotationEditor: string | null;
+  }>(
+    opts,
+    `query DigitalKeyAnnotationEditor($id: UUID!) { accountingDocumentAnnotationEditor(journalId: $id) }`,
+    { id }
+  );
+  return data.accountingDocumentAnnotationEditor;
 }
 
 export async function createField(

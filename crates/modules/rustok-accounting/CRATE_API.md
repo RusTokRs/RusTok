@@ -43,6 +43,10 @@ provided and applies the chart's dimension requirements.
 - `PostingRuleRequest` supplies document ID, document and operation types, and
   exact amounts grouped as required by the source fact. The owner generates
   one debit and one credit line per amount using the tenant rule.
+- A trusted service calling `post_document` can pass the authenticated user
+  who initiated the posting. The immutable journal receipt retains that user
+  independently of the service's replay identity. A replay by a different
+  operator retains the first committed initiator.
 - Storno reverses the directions of one posted journal while preserving minor
   units, currency and analytical dimensions. Read queries are tenant scoped.
 - `TrialBalanceQuery` accepts currency, party, contract, item, warehouse and
@@ -89,15 +93,21 @@ cursor marks the end. Use an entry's `id` to read its postings from
 
 The GraphQL query `accountingJournal` exposes the same document search to
 direct operators, with camelCase arguments and the response fields
-`entries` and `nextBeforeId`.
+`entries` and `nextBeforeId`. Each entry exposes `initiatedByUserId` when a
+user was recorded. Historical service entries without recorded user evidence
+return null. Direct user journal operations derive attribution from their
+existing receipt actor.
 
 ## Document custom fields
 
 Use the Flex attached entity type `accounting.document` with the posted
 Accounting journal transaction UUID as `entityId`. This applies to every
 journal document type. Flex owns definitions and validation. Accounting stores
-annotations separately from the journal entry and postings. Annotation
-changes preserve the document date, source ID, journal number and
+annotations separately and records the last authenticated editor. GraphQL
+`accountingDocumentAnnotationEditor(journalId:)` returns that user's ID to
+direct operators with `accounting:read` and `flex_entries:read` when both modules
+are enabled for the tenant. The query returns null for an unedited document.
+Annotation changes preserve the document date, source ID, journal number and
 debit/credit lines.
 
 Use `createFieldDefinition` and other field-definition operations to configure

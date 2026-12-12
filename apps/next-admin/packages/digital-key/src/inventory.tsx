@@ -10,6 +10,7 @@ import { Input } from '@/shared/ui/shadcn/input';
 import { Textarea } from '@/shared/ui/shadcn/textarea';
 import { DataTableCursorPagination } from '@/widgets/data-table/data-table-pagination';
 import { DataTableShell } from '@/widgets/data-table/data-table-shell';
+import { ActorName } from './actor';
 import {
   InventoryError,
   listUnits,
@@ -24,6 +25,43 @@ type Selection = UnitFilters & {
   batchId: string | null;
   cursors: (string | null)[];
 };
+
+function InventoryTrace({ unit }: { unit: Unit }) {
+  const t = useTranslations('digital.keys');
+  const [opened, setOpened] = useState(false);
+  return (
+    <details
+      className='mt-1 text-xs'
+      onToggle={(event) => {
+        if (event.currentTarget.open) setOpened(true);
+      }}
+    >
+      <summary className='cursor-pointer'>{t('trace')}</summary>
+      <dl className='space-y-1 break-all'>
+        <dt>{t('batchId')}</dt>
+        <dd className='font-mono'>{unit.batch_id}</dd>
+        <dt>{t('recordedBy')}</dt>
+        <dd>
+          {opened ? <ActorName id={unit.recorded_by} /> : unit.recorded_by}
+        </dd>
+        {unit.sale && (
+          <>
+            <dt>{t('receiptId')}</dt>
+            <dd className='font-mono'>{unit.sale.receipt_id}</dd>
+            <dt>{t('externalInvoiceId')}</dt>
+            <dd>{unit.sale.invoice_id}</dd>
+            <dt>{t('invoiceNumber')}</dt>
+            <dd>{unit.sale.invoice_number}</dd>
+            <dt>{t('lineId')}</dt>
+            <dd>{unit.sale.line_id}</dd>
+            <dt>{t('approvedBy')}</dt>
+            <dd className='font-mono'>{unit.sale.approved_by}</dd>
+          </>
+        )}
+      </dl>
+    </details>
+  );
+}
 const emptyFilters = {
   pool: '',
   salesChannel: '',
@@ -221,29 +259,7 @@ export function Inventory({ scope }: { scope: DashboardSessionScope }) {
         cell: ({ row: { original: unit } }) => (
           <>
             {unit.source}
-            <details className='mt-1 text-xs'>
-              <summary className='cursor-pointer'>{t('trace')}</summary>
-              <dl className='space-y-1 break-all'>
-                <dt>{t('batchId')}</dt>
-                <dd className='font-mono'>{unit.batch_id}</dd>
-                <dt>{t('recordedBy')}</dt>
-                <dd className='font-mono'>{unit.recorded_by}</dd>
-                {unit.sale && (
-                  <>
-                    <dt>{t('receiptId')}</dt>
-                    <dd className='font-mono'>{unit.sale.receipt_id}</dd>
-                    <dt>{t('externalInvoiceId')}</dt>
-                    <dd>{unit.sale.invoice_id}</dd>
-                    <dt>{t('invoiceNumber')}</dt>
-                    <dd>{unit.sale.invoice_number}</dd>
-                    <dt>{t('lineId')}</dt>
-                    <dd>{unit.sale.line_id}</dd>
-                    <dt>{t('approvedBy')}</dt>
-                    <dd className='font-mono'>{unit.sale.approved_by}</dd>
-                  </>
-                )}
-              </dl>
-            </details>
+            <InventoryTrace unit={unit} />
           </>
         )
       },

@@ -4,13 +4,15 @@ use async_graphql::{Context, FieldError, Object, Result, SimpleObject};
 use rustok_api::{
     AuthContext, Permission, PortActor, PortContext, PortErrorKind, TenantContext,
     context::AuthPrincipalContext,
-    graphql::{GraphQLError, require_module_enabled},
+    graphql::{GraphQLError, require_module_enabled, require_modules_enabled},
     has_effective_permission,
 };
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
-use crate::{AccountingJournalService, JournalListQuery, JournalSummary};
+use crate::{
+    AccountingJournalService, JournalListQuery, JournalSummary, document_fields::AccountingDocument,
+};
 
 #[derive(Default)]
 pub struct AccountingQuery;
@@ -28,6 +30,7 @@ pub struct AccountingJournalDocument {
     document_type: String,
     document_id: Option<Uuid>,
     posted_at: String,
+    initiated_by_user_id: Option<Uuid>,
     is_storno: bool,
 }
 
@@ -39,6 +42,7 @@ impl From<JournalSummary> for AccountingJournalDocument {
             document_type: entry.document_type,
             document_id: entry.document_id,
             posted_at: entry.posted_at.to_rfc3339(),
+            initiated_by_user_id: entry.initiated_by_user_id,
             is_storno: entry.is_storno,
         }
     }
@@ -56,19 +60,7 @@ impl AccountingQuery {
         before_id: Option<Uuid>,
         limit: Option<u32>,
     ) -> Result<AccountingJournalPage> {
-        let auth = ctx.data::<AuthContext>()?;
-        let tenant = ctx.data::<TenantContext>()?;
-        let principal = ctx.data::<AuthPrincipalContext>()?;
-        if !tenant.is_active
-            || auth.tenant_id != tenant.id
-            || auth.user_id.is_nil()
-            || !principal.kind.is_direct_user()
-            || !has_effective_permission(&auth.permissions, &Permission::ACCOUNTING_READ)
-        {
-            return Err(FieldError::permission_denied(
-                "Accounting read access required",
-            ));
-        }
+        let (auth, tenant) = require_accounting_reader(ctx)?;
         require_module_enabled(ctx, "accounting").await?;
         let context = PortContext::new(
             tenant.id.to_string(),
@@ -101,4 +93,50 @@ impl AccountingQuery {
             next_before_id: page.next_before_id,
         })
     }
+
+    /// Read the last editor of a tenant-local Accounting document's Flex annotations.
+    async fn accounting_document_annotation_editor(
+        &self,
+        ctx: &Context<'_>,
+        journal_id: Uuid,
+    ) -> Result<Option<Uuid>> {
+        let (auth, tenant) = require_accounting_reader(ctx)?;
+        if !has_effective_permission(&auth.permissions, &Permission::FLEX_ENTRIES_READ) {
+            return Err(FieldError::permission_denied(
+                "Flex annotation read access required",
+            ));
+        }
+        require_modules_enabled(ctx, &["accounting", "flex"]).await?;
+        AccountingDocument {
+            tenant_id: tenant.id,
+            journal_id,
+        }
+        .last_editor(ctx.data::<DatabaseConnection>()?)
+        .await
+        .map_err(|error| match error {
+            rustok_core::field_schema::FlexError::NotFound(_) => {
+                FieldError::not_found("Accounting document was not found")
+            }
+            _ => FieldError::internal_error("Accounting document attribution is unavailable"),
+        })
+    }
+}
+
+fn require_accounting_reader<'ctx>(
+    ctx: &'ctx Context<'_>,
+) -> Result<(&'ctx AuthContext, &'ctx TenantContext)> {
+    let auth = ctx.data::<AuthContext>()?;
+    let tenant = ctx.data::<TenantContext>()?;
+    let principal = ctx.data::<AuthPrincipalContext>()?;
+    if !tenant.is_active
+        || auth.tenant_id != tenant.id
+        || auth.user_id.is_nil()
+        || !principal.kind.is_direct_user()
+        || !has_effective_permission(&auth.permissions, &Permission::ACCOUNTING_READ)
+    {
+        return Err(FieldError::permission_denied(
+            "Accounting read access required",
+        ));
+    }
+    Ok((auth, tenant))
 }

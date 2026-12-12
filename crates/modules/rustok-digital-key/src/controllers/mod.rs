@@ -622,7 +622,7 @@ async fn post_stock(
     headers: HeaderMap,
     Path((operation, id)): Path<(StockOperation, Uuid)>,
 ) -> HttpResult<Json<Receipt>> {
-    state
+    let initiated_by = state
         .admit(
             &tenant,
             &auth,
@@ -671,7 +671,7 @@ async fn post_stock(
     .with_idempotency_key(document_key)
     .with_deadline(std::time::Duration::from_secs(5));
     let journal_id = accounting
-        .post(context, operation, id, amounts)
+        .post(context, initiated_by, operation, id, amounts)
         .await
         .map_err(|failure| {
             let (status, message) = match failure.kind {

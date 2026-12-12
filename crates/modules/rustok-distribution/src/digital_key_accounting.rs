@@ -21,6 +21,7 @@ impl StockPostingPort for DigitalKeyAccounting {
     async fn post(
         &self,
         context: PortContext,
+        initiated_by: Uuid,
         operation: StockOperation,
         document_id: Uuid,
         amounts_by_currency: BTreeMap<String, i64>,
@@ -41,7 +42,11 @@ impl StockPostingPort for DigitalKeyAccounting {
                 })
                 .collect(),
         };
-        Ok(self.journal.post_document(context, request).await?.id)
+        Ok(self
+            .journal
+            .post_document(context, request, Some(initiated_by))
+            .await?
+            .id)
     }
 }
 
@@ -49,7 +54,9 @@ impl StockPostingPort for DigitalKeyAccounting {
 mod tests {
     use std::time::Duration;
 
-    use rustok_accounting::{AccountType, AccountingModule, CreateAccountInput, PostingRule};
+    use rustok_accounting::{
+        AccountType, AccountingModule, CreateAccountInput, JournalListQuery, PostingRule,
+    };
     use rustok_api::{PortActor, PortErrorKind};
     use rustok_core::MigrationSource;
     use sea_orm::{ConnectionTrait, Database, Statement};
@@ -91,10 +98,13 @@ mod tests {
         };
 
         let batch = Uuid::new_v4();
+        let operator = Uuid::new_v4();
+        let other_operator = Uuid::new_v4();
         let money = BTreeMap::from([("USD".to_owned(), 250)]);
         let failed = provider
             .post(
                 context("receive"),
+                operator,
                 StockOperation::Receive,
                 batch,
                 money.clone(),
@@ -146,6 +156,7 @@ mod tests {
         let receipt = provider
             .post(
                 context("receive"),
+                operator,
                 StockOperation::Receive,
                 batch,
                 money.clone(),
@@ -156,6 +167,7 @@ mod tests {
             provider
                 .post(
                     context("receive"),
+                    other_operator,
                     StockOperation::Receive,
                     batch,
                     money.clone()
@@ -169,11 +181,30 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(original.document_id, Some(batch));
+        assert_eq!(original.initiated_by_user_id, Some(operator));
         assert_eq!(original.postings.len(), 2);
+        let summary = journal
+            .list_transactions(
+                context("list"),
+                JournalListQuery {
+                    document_id: Some(batch),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(summary.entries.len(), 1);
+        assert_eq!(summary.entries[0].initiated_by_user_id, Some(operator));
 
         let invoice = Uuid::new_v4();
         let expense = provider
-            .post(context("issue"), StockOperation::Issue, invoice, money)
+            .post(
+                context("issue"),
+                other_operator,
+                StockOperation::Issue,
+                invoice,
+                money,
+            )
             .await
             .unwrap();
         let issue = journal
@@ -181,6 +212,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(issue.document_id, Some(invoice));
+        assert_eq!(issue.initiated_by_user_id, Some(other_operator));
         assert!(
             issue
                 .postings

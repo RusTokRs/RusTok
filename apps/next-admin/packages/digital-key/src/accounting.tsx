@@ -26,6 +26,7 @@ import {
   fieldLabel,
   listFields,
   listJournal,
+  loadAnnotationEditor,
   loadValues,
   makePatch,
   updateValues,
@@ -34,6 +35,7 @@ import {
   type Values
 } from './accounting-api';
 import { InventoryError, postMovement } from './inventory-api';
+import { ActorDetails } from './actor';
 
 export function PostMovement({ scope }: { scope: DashboardSessionScope }) {
   const t = useTranslations('digital.keys');
@@ -187,6 +189,9 @@ function AccountingWorkspace({
   const [values, setValues] = useState<Values>({});
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState<string | null>(null);
+  const [editor, setEditor] = useState<
+    { id: string | null } | { unavailable: true }
+  >({ id: null });
   const [search, setSearch] = useState('');
   const [documentId, setDocumentId] = useState('');
   const [filter, setFilter] = useState(emptyJournalFilter);
@@ -258,7 +263,8 @@ function AccountingWorkspace({
       () => loadValues(scope.current, id, locale),
       (data) => {
         setSelected(id);
-        setValues(data);
+        setValues(data.values);
+        setEditor({ id: data.editor });
         setDraft({});
       }
     );
@@ -296,9 +302,18 @@ function AccountingWorkspace({
       return;
     }
     void run(
-      () => updateValues(scope.current, selected, locale, patch),
-      (saved) => {
+      async () => {
+        const opts = scope.current;
+        const saved = await updateValues(opts, selected, locale, patch);
+        const author = await loadAnnotationEditor(opts, selected).then(
+          (id) => ({ id }),
+          () => ({ unavailable: true as const })
+        );
+        return { saved, author };
+      },
+      ({ saved, author }) => {
         setValues(saved);
+        setEditor(author);
         setDraft({});
         setFeedback({ ok: true, text: t('saved') });
       }
@@ -382,6 +397,13 @@ function AccountingWorkspace({
                     ) : (
                       <div className='grid gap-1 py-2'>{summary}</div>
                     )}
+                    <div className='pb-2 text-xs'>
+                      <ActorDetails
+                        id={row.initiatedByUserId}
+                        label={t('postedBy')}
+                        unknown={t('unknownActor')}
+                      />
+                    </div>
                   </li>
                 );
               })}
@@ -466,6 +488,15 @@ function AccountingWorkspace({
                           ?.transactionNumber
                       }
                     </h3>
+                    {'id' in editor ? (
+                      <ActorDetails
+                        id={editor.id}
+                        label={t('annotationsEditedBy')}
+                        unknown={t('unknownActor')}
+                      />
+                    ) : (
+                      <p>{t('annotationActorUnavailable')}</p>
+                    )}
                     {fields.filter(editable).map((field) => {
                       const value =
                         draft[field.fieldKey] ??
