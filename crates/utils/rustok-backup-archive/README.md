@@ -37,6 +37,29 @@ private temporary archive, computes digests, verifies the result, then
 publishes without overwriting any existing archive. No credentials or target
 deployment settings are accepted in the inventory.
 
+## Capture PostgreSQL during an operator-controlled maintenance window
+
+1. Drain **all** sources of writes to PostgreSQL and Storage, including
+   background jobs, pending uploads, and object deletion or lifecycle tasks.
+2. While they remain drained, export the permanent Storage objects and their
+   inventory as described above (no `postgres.dump` is needed in that directory).
+3. Run `capture` and keep the source stable until the command returns.
+   The flag is the operator's acknowledgement, not an automatic writer fence.
+
+```sh
+PGDATABASE=rustok cargo run -p rustok-backup-archive -- capture --writers-drained ./storage-staging ./platform-backup.tar
+```
+
+The command requires an explicit `PGDATABASE` and uses the normal libpq
+connection settings and credentials (such as `PGHOST` and `.pgpass`), not
+archive metadata. It uses trusted `psql` and `pg_dump` binaries from PATH with
+no interactive password prompt. It checks the source's PostgreSQL major
+against the inventory, creates a private custom-format dump and verifies the
+archive before publishing. The temporary dump and archive require space in
+the destination directory. A nonzero PostgreSQL tool exit prevents
+publication. The command does not start or stop services, export Storage on
+its own, or capture state of an external Events broker.
+
 ## Format 1
 
 Use an uncompressed tar of regular files, in this order:
@@ -73,4 +96,4 @@ point. A future restore must separately validate release/module compatibility
 and referenced objects before switching traffic, keep target deployment
 settings rather than source topology, and must never treat archive contents
 as credentials or instructions. Protect archives as production data. This
-utility does not perform live backup capture, restore, or admin actions.
+utility does not perform unattended live capture, restore, or admin actions.

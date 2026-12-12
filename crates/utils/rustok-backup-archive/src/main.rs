@@ -20,8 +20,19 @@ fn main() -> Result<()> {
             rustok_backup_archive::pack(Path::new(staging), Path::new(destination))?,
             "Archive written and verified",
         ),
+        [command, ack, staging, destination]
+            if command == "capture" && ack == "--writers-drained" =>
+        {
+            (
+                rustok_backup_archive::capture_quiesced(
+                    Path::new(staging),
+                    Path::new(destination),
+                )?,
+                "Database captured; archive written and verified",
+            )
+        }
         _ => bail!(
-            "usage: rustok-backup-archive verify <archive.tar> | pack <staging-dir> <archive.tar>"
+            "usage: rustok-backup-archive verify <archive.tar> | pack <staging-dir> <archive.tar> | capture --writers-drained <storage-staging-dir> <archive.tar>"
         ),
     };
     writeln!(

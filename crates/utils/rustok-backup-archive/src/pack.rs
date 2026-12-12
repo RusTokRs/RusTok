@@ -13,9 +13,9 @@ use std::{
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Capture {
+pub(crate) struct Capture {
     source_release: String,
-    postgres_major: u16,
+    pub(crate) postgres_major: u16,
     objects: Vec<Object>,
 }
 
@@ -30,6 +30,15 @@ struct Object {
 /// Pack a private, immutable staging directory. This operation does not take
 /// a live database snapshot or synchronize it with Storage by itself.
 pub fn pack(staging: &Path, destination: &Path) -> Result<Manifest> {
+    pack_from_dump(
+        staging,
+        &staging.join("postgres.dump"),
+        destination,
+        read_capture(staging)?,
+    )
+}
+
+pub(crate) fn read_capture(staging: &Path) -> Result<Capture> {
     let mut description = Vec::new();
     open_regular(&staging.join("capture.json"))?
         .take(MAX_MANIFEST_BYTES + 1)
@@ -62,11 +71,23 @@ pub fn pack(staging: &Path, destination: &Path) -> Result<Manifest> {
         );
     }
     check_staged_objects(&staging.join("objects"), capture.objects.len())?;
+    Ok(capture)
+}
 
-    let parent = destination
+pub(crate) fn destination_parent(destination: &Path) -> &Path {
+    destination
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
+        .unwrap_or_else(|| Path::new("."))
+}
+
+pub(crate) fn pack_from_dump(
+    staging: &Path,
+    dump: &Path,
+    destination: &Path,
+    capture: Capture,
+) -> Result<Manifest> {
+    let parent = destination_parent(destination);
     let mut temp = tempfile::Builder::new()
         .prefix(".rustok-backup-")
         .tempfile_in(parent)
@@ -74,10 +95,11 @@ pub fn pack(staging: &Path, destination: &Path) -> Result<Manifest> {
     {
         let mut writer = BufWriter::new(temp.as_file_mut());
         let mut archive = tar::Builder::new(&mut writer);
-        let database = append_file(&mut archive, staging, "postgres.dump")?;
+        let database = append_file(&mut archive, dump, "postgres.dump")?;
         let mut objects = Vec::with_capacity(capture.objects.len());
         for (index, object) in capture.objects.into_iter().enumerate() {
-            let payload = append_file(&mut archive, staging, &super::object_entry_name(index))?;
+            let name = super::object_entry_name(index);
+            let payload = append_file(&mut archive, &staging.join(&name), &name)?;
             objects.push(StorageObject {
                 store: object.store,
                 key: object.key,
@@ -162,10 +184,10 @@ fn header(size: u64) -> tar::Header {
 
 fn append_file<W: Write>(
     archive: &mut tar::Builder<W>,
-    staging: &Path,
+    path: &Path,
     name: &str,
 ) -> Result<Payload> {
-    let mut file = open_regular(&staging.join(name))?;
+    let mut file = open_regular(path)?;
     let size = file.metadata()?.len();
     let mut source = HashReader {
         stream: (&mut file).take(size),

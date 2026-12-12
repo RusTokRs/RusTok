@@ -1,7 +1,9 @@
 //! Offline packing and verification of PostgreSQL + Storage backups. Never restores.
 
+mod capture;
 mod pack;
 
+pub use capture::capture_quiesced;
 pub use pack::pack;
 
 use anyhow::{Context, Result, ensure};
