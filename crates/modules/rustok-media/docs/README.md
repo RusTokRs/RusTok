@@ -194,7 +194,12 @@ still owns physical cleanup. A missing rendition result on an active asset
 remains independently retryable.
 The write port marks in-progress conflicts retryable and releases the owner
 operation receipt, so the same idempotency key can resume the exact request.
-Expired sessions remain terminal conflicts. A successful presigned prepare receipt
+Expired sessions remain terminal conflicts. Reconciliation preserves a
+completed session without its linked asset as inconsistent evidence, records
+a retryable observation, and rotates it behind other cleanup candidates
+instead of aborting a tenant or all-tenant batch. It never deletes that
+session's staging object automatically.
+A successful presigned prepare receipt
 never extends its original capability expiry: replay after that advertised
 expiry returns `media.upload_session_expired`; a new upload requires a new
 idempotency key. User actors must supply a non-nil UUID and can complete or

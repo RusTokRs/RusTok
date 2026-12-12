@@ -1104,6 +1104,53 @@ async fn presigned_session_finalization_is_idempotent_and_cleans_staging() {
 }
 
 #[tokio::test]
+async fn inconsistent_completed_session_does_not_starve_expired_staging_cleanup() {
+    let (database, storage, _directory) = test_runtime().await;
+    let storage = storage.with_signer(Arc::new(TestSigner));
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&database, tenant_id).await;
+    let service = MediaService::new(database.clone(), storage.clone());
+    let upload = png_upload(tenant_id);
+    let input = || PrepareUploadSessionInput {
+        tenant_id, actor_id: None,
+        original_name: upload.original_name.clone(),
+        content_type: upload.content_type.clone(),
+        content_length: Some(upload.data.len() as u64),
+        expires_in: Duration::from_secs(300), owner_module: None,
+    };
+    let inconsistent = service.prepare_upload_session(input()).await.unwrap();
+    let expired = service.prepare_upload_session(input()).await.unwrap();
+    let now = chrono::Utc::now().fixed_offset();
+    for (id, state, updated_at) in [
+        (inconsistent.id, UploadState::Completed, now - chrono::Duration::minutes(2)),
+        (expired.id, UploadState::Pending, now - chrono::Duration::minutes(1)),
+    ] {
+        let row = upload_session::Entity::find_by_id(id).one(&database).await.unwrap().unwrap();
+        storage.objects.put(&object_store::path::Path::from(row.staging_key.as_str()), upload.data.clone().into()).await.unwrap();
+        upload_session::Entity::update_many()
+            .col_expr(upload_session::Column::State, sea_orm::sea_query::Expr::value(state.as_str()))
+            .col_expr(upload_session::Column::ExpiresAt, sea_orm::sea_query::Expr::value(now - chrono::Duration::seconds(1)))
+            .col_expr(upload_session::Column::UpdatedAt, sea_orm::sea_query::Expr::value(updated_at))
+            .filter(upload_session::Column::Id.eq(id))
+            .exec(&database).await.unwrap();
+    }
+
+    let first = service.reconcile_storage(tenant_id, 1).await.unwrap();
+    assert_eq!(first.retry_later, 1);
+    let row = upload_session::Entity::find_by_id(inconsistent.id).one(&database).await.unwrap().unwrap();
+    assert_eq!(row.state, UploadState::Completed.as_str());
+    assert!(row.staging_deleted_at.is_none());
+    assert!(row.last_error.as_deref().unwrap().contains("has no asset"));
+    assert!(storage.objects.head(&object_store::path::Path::from(row.staging_key.as_str())).await.is_ok());
+    let second = service.reconcile_storage(tenant_id, 1).await.unwrap();
+    assert_eq!(second.staging_objects_deleted, 1);
+    let row = upload_session::Entity::find_by_id(expired.id).one(&database).await.unwrap().unwrap();
+    assert_eq!(row.state, UploadState::Expired.as_str());
+    assert!(row.staging_deleted_at.is_some());
+    assert!(matches!(storage.objects.head(&object_store::path::Path::from(row.staging_key.as_str())).await, Err(object_store::Error::NotFound { .. })));
+}
+
+#[tokio::test]
 async fn reconciliation_expires_upload_session_and_removes_staging_object() {
     let (database, storage, _directory) = test_runtime().await;
     let storage = storage.with_signer(Arc::new(TestSigner));

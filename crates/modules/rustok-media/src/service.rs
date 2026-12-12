@@ -3318,9 +3318,29 @@ impl MediaService {
             } else if session.state == UploadState::Failed.as_str() {
                 UploadState::Failed
             } else if session.state == UploadState::Completed.as_str() {
-                return Err(MediaError::Db(sea_orm::DbErr::Custom(
-                    "completed media upload session has no asset".to_string(),
-                )));
+                // Preserve inconsistent completion evidence for an operator.
+                // Rotate it behind other candidates instead of aborting the
+                // whole batch or treating the staging object as disposable.
+                let next = session.updated_at
+                    .checked_add_signed(chrono::Duration::microseconds(1))
+                    .unwrap_or(session.updated_at);
+                UploadSessionEntity::update_many()
+                    .col_expr(
+                        UploadSessionCol::UpdatedAt,
+                        sea_orm::sea_query::Expr::value(std::cmp::max(Utc::now().fixed_offset(), next)),
+                    )
+                    .col_expr(
+                        UploadSessionCol::LastError,
+                        sea_orm::sea_query::Expr::value("completed media upload session has no asset"),
+                    )
+                    .filter(UploadSessionCol::Id.eq(session.id))
+                    .filter(UploadSessionCol::TenantId.eq(session.tenant_id))
+                    .exec(&transaction)
+                    .await?;
+                transaction.commit().await?;
+                report.retry_later += 1;
+                tracing::error!(upload_session_id = %session.id, "Completed media upload session has no asset; preserving staging");
+                continue;
             } else {
                 UploadState::Expired
             };
