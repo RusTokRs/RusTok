@@ -80,8 +80,8 @@ test("owner commit cannot precede the required canonical reservation fact", () =
     mutate(
       root,
       "service",
-      "event_plan.publish(&txn).await?;",
-      "txn.commit().await?; event_plan.publish(&txn).await?;",
+      "event_plan.publish(&txn, self.event_bus()).await?;",
+      "txn.commit().await?; event_plan.publish(&txn, self.event_bus()).await?;",
     );
     refused(root);
   }));
@@ -99,14 +99,44 @@ test("Memory cannot regress to a root-only sealed-event adapter", () =>
 
 test("local typed handler errors cannot be discarded before acknowledgement", () =>
   fixture((root) => {
-    mutate(root, "core", "result?;", "drop(result);");
-    refused(root);
+    mutate(root, "core", "handle_sealed_handler(handler.as_ref(), envelope).await?;", "let _ = handle_sealed_handler(handler.as_ref(), envelope).await;");
+    assert.ok(verifyInventoryReservationEvents({ root }).failures.some(
+      (failure) => failure.includes("handler failure is not acknowledgement"),
+    ));
   }));
 
 test("Iggy local projection failure must retain the original outbox identity", () =>
   fixture((root) => {
-    mutate(root, "factory", /return Err\(error\);/, "return Ok(());");
-    refused(root);
+    mutate(root, "iggyConsumer", "process.await?;", "let _ = process.await;");
+    assert.ok(verifyInventoryReservationEvents({ root }).failures.some(
+      (failure) => failure.includes("handler failure leaves cursor and obligations pending"),
+    ));
+  }));
+
+test("Iggy cannot acknowledge the cursor before saving verified completion", () =>
+  fixture((root) => {
+    mutate(
+      root,
+      "iggyConsumer",
+      /let prepared = self[\s\S]*?commit_offset\.await\?;/,
+      (tail) => "commit_offset.await?;\n        " + tail.replace("commit_offset.await?;", ""),
+    );
+    assert.ok(verifyInventoryReservationEvents({ root }).failures.some(
+      (failure) => failure.includes("durable completion proof precedes broker ACK"),
+    ));
+  }));
+
+test("Product owner must prove the original parent still belongs to the tenant", () =>
+  fixture((root) => {
+    mutate(
+      root,
+      "productReferences",
+      "product::Entity::find_by_id(product_id).filter(product::Column::TenantId.eq(tenant_id))",
+      "product::Entity::find_by_id(product_id)",
+    );
+    assert.ok(verifyInventoryReservationEvents({ root }).failures.some(
+      (failure) => failure.includes("locked reference parent tenant ownership"),
+    ));
   }));
 
 test("Search refresh cannot keep a repeatable-read snapshot across the scope lock", () =>

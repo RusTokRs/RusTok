@@ -19,6 +19,8 @@ export const sourceFiles = {
   root: "crates/libs/rustok-events/src/types/domain_event.rs",
   publication: "crates/modules/rustok-inventory/src/reservation_events.rs",
   service: "crates/modules/rustok-inventory/src/services/inventory.rs",
+  productPort: "crates/modules/rustok-inventory/src/product_port.rs",
+  productReferences: "crates/modules/rustok-product/src/services/catalog_references.rs",
   ports: "crates/modules/rustok-inventory/src/ports.rs",
   actor: "crates/modules/rustok-inventory/src/stock_events.rs",
   adoption: "crates/modules/rustok-inventory/src/reservation_adoption.rs",
@@ -30,6 +32,11 @@ export const sourceFiles = {
   handler: "crates/libs/rustok-core/src/events/handler.rs",
   memory: "crates/libs/rustok-core/src/events/memory.rs",
   factory: "apps/server/src/services/event_transport_factory.rs",
+  hostIggy: "apps/server/src/services/event_transport_factory/iggy.rs",
+  eventRuntime: "crates/modules/rustok-events-module/src/event_runtime.rs",
+  iggyWorker: "crates/modules/rustok-events-module/src/iggy_module_delivery_worker.rs",
+  broker: "crates/modules/rustok-outbox/src/iggy_publisher.rs",
+  iggyConsumer: "crates/modules/rustok-outbox/src/iggy_module_delivery.rs",
   dispatcher: "apps/server/src/services/module_event_dispatcher.rs",
   generation: "apps/server/src/services/tenant_cache_generation.rs",
   gate: "apps/server/src/services/tenant_generation_delivery_gate.rs",
@@ -110,7 +117,8 @@ export function verifyInventoryReservationEvents({ root = repository } = {}) {
     "quantity_tenant(context, operation)",
     "event_actor_id(context)",
     "variant.tenant_id != tenant_id",
-    "product::Column::TenantId.eq(tenant_id)",
+    "variant.variant_id.is_nil()",
+    "variant.product_id.is_nil()",
     "InventoryReservationEvent::Changed",
     "events.publish_contract_in_tx(",
   ])
@@ -136,7 +144,26 @@ export function verifyInventoryReservationEvents({ root = repository } = {}) {
     "adoption is binding-only",
   );
 
+  // Product owns the proof. The publisher validates the reference instead of
+  // re-reading Product through an Inventory-owned SQL query.
+  const refs = runtime(sources.productReferences);
+  const productTenant = "product::Column::TenantId.eq(tenant_id)";
+  require(body(refs, "variant_info_query"), "product_variant::Column::TenantId.eq(tenant_id)", "Variant tenant ownership");
+  require(body(refs, "product_in_tenant"), productTenant, "locked reference parent tenant ownership");
+  const joined = body(refs, "tenant_owned_variant_info_query");
+  require(joined, "variant_info_query(tenant_id, variant_id).inner_join(product::Entity)", "nonlocking joined Variant/parent proof");
+  require(joined, productTenant, "nonlocking reference parent tenant ownership");
+  require(body(refs, "find_variant_reference_in_conn"), "read_variant_reference(conn, tenant_owned_variant_info_query(tenant_id, variant_id))", "Product nonlocking proof is actually called");
+  const locked = body(refs, "lock_variant_reference_with_parent_proof_in_tx");
+  require(locked, "product_in_tenant(tenant_id, variant.product_id)", "lock path proves the original parent");
+  before(locked, "if parent_id != Some(variant.product_id)", "Ok(VariantLockLookup::Found(variant))", "do not admit a missing or foreign parent");
+  require(body(sources.productPort, "find_variant_info_for_reservation"), "lock_variant_reference_with_parent_proof_in_tx(txn, tenant_id, variant_id)", "Inventory locks through Product owner");
+  require(body(sources.productPort, "find_variant_info_from_conn"), "find_variant_reference_in_conn(conn, tenant_id, variant_id)", "Inventory reads through Product owner");
+  require(body(sources.productPort, "get_variant_info_from_conn"), "find_variant_info_from_conn(conn, tenant_id, variant_id)", "native Inventory reads use the same proof");
+
   const service = runtime(sources.service);
+  require(body(service, "load_variant"), "get_variant_info_from_conn(conn, tenant_id, variant_id)", "native release reads Product proof in transaction");
+  require(body(sources.ports, "load_tenant_variant"), "find_variant_info_from_conn(conn, tenant_id, variant_id)", "identity release reads Product proof in transaction");
   for (const name of ["reserve", "release_reservation_quantity"]) {
     require(service, new RegExp(
       `pub async fn ${name}\\(\\s*&self,\\s*context: &PortContext,`,
@@ -147,6 +174,14 @@ export function verifyInventoryReservationEvents({ root = repository } = {}) {
       "if quantity == 0",
       "ReservationEventPlan::prepare",
       "zero has no new publication dependency",
+    );
+    before(
+      method,
+      name === "reserve"
+        ? "find_variant_info_for_reservation(&txn, tenant_id, variant_id)"
+        : "self.load_variant(&txn, tenant_id, variant_id)",
+      "ReservationEventPlan::prepare",
+      "native movement requires Product ownership proof",
     );
     const movement = method.slice(method.indexOf("let event_plan"));
     before(
@@ -183,6 +218,14 @@ export function verifyInventoryReservationEvents({ root = repository } = {}) {
         : "if reservation.deleted_at.is_some()",
       "ReservationEventPlan::prepare",
       "identity replay precedes new dependencies",
+    );
+    before(
+      method,
+      name === "reserve_inventory_by_identity"
+        ? "find_variant_info_for_reservation( &txn, tenant_id, request.variant_id,"
+        : "load_tenant_variant(&context, owner_operation, &txn, tenant_id, item.variant_id)",
+      "ReservationEventPlan::prepare",
+      "identity movement requires Product ownership proof",
     );
     const movement = method.slice(method.indexOf("let event_plan"));
     before(
@@ -222,7 +265,6 @@ export function verifyInventoryReservationEvents({ root = repository } = {}) {
     "max_concurrent > Semaphore::MAX_PERMITS",
     "handlers.is_empty()",
     "handler.handle_contract(envelope).await",
-    "result?",
     "impl Drop for ContractListenerRegistration",
   ])
     require(core, marker, "acknowledged bounded local delivery");
@@ -239,39 +281,54 @@ export function verifyInventoryReservationEvents({ root = repository } = {}) {
       marker,
       "domain-neutral delivery, not a second queue/pipeline",
     );
+  const deliver = body(core, "deliver");
   before(
-    body(core, "deliver"),
-    "handler.handle_contract(envelope).await",
-    "result?",
+    deliver,
+    "handle_sealed_handler(handler.as_ref(), envelope).await?",
+    "self.require_active() }",
     "handler failure is not acknowledgement",
+  );
+  require(body(core, "handle_sealed_handler"), "result }).catch_unwind().await.map_err(", "return handler failure and fail closed on unwind");
+  before(
+    body(core, "publish_contract_envelope"),
+    "state.deliver(&envelope).await?",
+    "self.record_contract_published(&envelope)",
+    "record delivery only after handler completion",
   );
   require(sources.memory, "self.bus.publish_contract_envelope(envelope).await", "actual Memory transport delivery");
   require(sources.handler, "start_with_contract_delivery", "explicit registered consumer opt-in");
   require(sources.handler, "self.config.max_queue_depth > Semaphore::MAX_PERMITS", "invalid queue bounds refuse before binding");
   require(sources.handler, "let _contract_registration = registration", "binding follows task abort/unwind");
   require(sources.dispatcher, "dispatcher.start_with_contract_delivery()?", "production module listener startup");
-  const fanout = body(
-    sources.factory.slice(
-      sources.factory.indexOf(
-        "impl EventTransport for LocalDeliveryFanoutTransport",
-      ),
-    ),
-    "publish_contract",
-  );
-  before(
-    fanout,
-    "has_contract_handler(&envelope)?",
-    "self.primary.publish_contract",
-    "do not skip local targets before startup",
-  );
-  before(
-    fanout,
-    "self.primary.publish_contract",
-    "self.local.publish_contract",
-    "Iggy acceptance before local delivery",
-  );
-  require(fanout, "return Err(error)", "retain durable outbox on local failure");
-  require(fanout, "self.primary.publish_contract(envelope.clone()).await?", "preserve the original remote envelope identity");
+  // The old same-call fanout survives only as a test adapter. Production
+  // publishes to Iggy and settles independent durable module obligations.
+  require(runtime(sources.factory), "iggy::prepare_legacy(", "host calls the production legacy route");
+  const legacy = body(sources.hostIggy, "prepare_legacy");
+  require(legacy, "rustok_events_module::legacy_iggy_relay(", "host selects the production broker and module consumer");
+  require(legacy, "Box::new(IggyStartup { broker, module_delivery,", "host installs the selected consumer");
+  require(body(sources.hostIggy, "publish"), "ctx.shared_insert(self.module_delivery)", "consumer config is registered at startup");
+  const route = body(sources.eventRuntime, "legacy_iggy_relay");
+  require(route, "OutboxRelay::new_broker_only(db.clone(), target.clone()).with_delivery_route(route)", "relay dispatch is broker-only");
+  require(route, "IggyModuleDeliveryRoute::Outbox { target, legacy_route,", "consumer uses the same broker route");
+  require(body(sources.broker.slice(sources.broker.indexOf("impl EventTransport for IggyBrokerDelivery")), "publish_contract"),
+    "require_broker_only_route(&self.route)?; self.publisher.publish( envelope.id(), false, true, self.publisher.broker().publish_contract(envelope),",
+    "broker publishes the original sealed identity with a checkpoint");
+  require(body(sources.iggyWorker, "open"), "IggyModuleDelivery::open_with_delivery( self.db.clone(), target,", "worker opens the registered broker route");
+  const open = body(sources.iggyConsumer, "open_with_delivery");
+  require(open, "AcknowledgedModuleDelivery::new(listeners)?", "consumer uses the acknowledged module dispatcher");
+  before(open, "DeliveryReceipts::register(", "open_persistent_contract_consumer_group(", "durable obligations before consuming");
+  const register = body(sources.iggyConsumer, "register");
+  require(register, "register_route_obligations(&[&handler_key, &cursor_key], event_types, route)", "durable obligations for both effects and cursor");
+  const consume = body(sources.iggyConsumer, "process_delivery");
+  require(consume, "SysEvents::find_by_id(consumed.envelope.id())", "read the canonical event by original identity");
+  before(consume, "verify_completed_event(", "self.group.acknowledge(&consumed).await?", "do not acknowledge a missing source without exact completed evidence");
+  before(consume, "verify_source(&self.format, &source, &consumed.envelope)?", "let event = consumed.envelope.clone()", "validate the canonical envelope before dispatch");
+  require(consume, "self.delivery.publish_contract(event)", "dispatch the verified original envelope");
+  require(consume, "(consumed.partition, offset), effects, self.group.acknowledge(&consumed),", "settle the original broker cursor only through durable receipts");
+  const settle = body(sources.iggyConsumer, "settle");
+  before(settle, "process.await?", ".prepare_position(", "handler failure leaves cursor and obligations pending");
+  before(settle, ".prepare_position(", "commit_offset.await?", "durable completion proof precedes broker ACK");
+  before(settle, "commit_offset.await?", ".settle_position(", "broker ACK precedes marking local cursor settled");
   for (const key of ["generation", "gate", "artifacts"])
     require(sources[
       key
@@ -318,9 +375,9 @@ export function verifyInventoryReservationEvents({ root = repository } = {}) {
     failures.push(
       "15 native persistence definitions must remain registered, not claimed executed",
     );
-  if ((sources.companion.match(/\btest\(/g) ?? []).length !== 10)
+  if ((sources.companion.match(/^test\(/gm) ?? []).length < 10)
     failures.push(
-      "10 Node regression definitions must remain separate from source guard execution",
+      "at least the 10 historical Node definitions must remain registered",
     );
   const evidence = JSON.parse(sources.evidence);
   if (
@@ -369,7 +426,7 @@ if (
     process.exitCode = 1;
   } else {
     console.log(
-      "✔ Inventory reservation fact/delivery source contract; 34 Rust/10 Node definitions unrun, digests/compilation/runtime/generic Index/step 8 remain open",
+      "✔ Inventory reservation fact/delivery source contract; source guard does not certify runtime, SQL, broker delivery or step 8",
     );
   }
 }

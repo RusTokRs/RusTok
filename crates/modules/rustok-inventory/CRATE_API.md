@@ -372,9 +372,12 @@ are admission metadata, not an idempotency receipt or verified wall-clock cancel
   than clamping, saturating, omitting a required fact or banning backorders.
 - The existing Core module dispatcher now offers acknowledged sealed opt-in. Memory awaits all
   matching explicit handlers; absent/closed listeners, capacity refusal and handler failure do
-  not acknowledge the local fact. Under `outbox_iggy`, the configured primary accepts the same
-  envelope first, then required local delivery must succeed. A local failure can republish that
-  **same identity** remotely on Outbox retry: at-least-once, not distributed exactly-once.
+  not acknowledge the local fact. The current legacy `outbox_iggy` route separates
+  broker dispatch from module delivery. The relay sends the original envelope to Iggy;
+  the persistent consumer verifies it against the canonical Outbox event, awaits the
+  required effects, and persists completion proof before acknowledging the broker cursor.
+  A failed effect leaves the consumer obligation pending. This is at-least-once delivery,
+  not distributed exactly-once.
 - Artifact subscriptions validate and durably enqueue the sealed envelope with its original
   source identity before forwarding. Search explicitly consumes this Inventory family and
   refetches current persisted state, not a payload quantity/delta or Product revision. Search's
