@@ -108,3 +108,13 @@ catalog is part of this API. AI-generated media uses the existing AI Media
 connector and the Media owner. Raw backend operations, signing handles and
 operator recovery evidence remain outside agent-facing contracts. Domain
 owners enforce access, tenant scope and lifecycle before using this runtime.
+
+### S3 configuration precedence
+
+An explicit endpoint overrides both generic and S3-specific environment
+endpoints. The effective endpoint (including inherited endpoints) is
+validated before constructing the driver. Explicitly supplied access key,
+secret and optional session token form one credential tuple; a token from
+the environment is never mixed into it. If no explicit credential tuple
+is configured, the native object_store environment and workload credential
+chain is preserved. This does not replace host credential or endpoint trust.

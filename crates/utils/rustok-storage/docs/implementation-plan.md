@@ -331,3 +331,11 @@ path segments, including an extra separator immediately after an HTTP(S)
 authority, rather than validating a trimmed path while retaining a different
 URL. A single trailing separator is still normalized. Local rejection occurs
 before creating a directory. Regression sources authored, not executed.
+
+The S3 constructor now applies explicit endpoint configuration at the native
+builder's highest endpoint precedence and validates the effective inherited
+endpoint as well. Explicit key pairs and optional token use the native static
+credential provider as a single tuple, preventing accidental mixing with
+an ambient token. The native environment/workload chain is unchanged when
+no explicit pair is supplied. Regression sources cover precedence without
+mutating process environment or contacting AWS; execution remains pending.
