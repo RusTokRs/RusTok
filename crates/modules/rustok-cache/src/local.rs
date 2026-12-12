@@ -19,7 +19,11 @@ pub struct LocalCache<K, V> {
     inner: Cache<K, V>,
 }
 
-impl<K, V> Clone for LocalCache<K, V> {
+impl<K, V> Clone for LocalCache<K, V>
+where
+    K: Eq + Hash + Send + Sync + 'static,
+    V: Clone + Send + Sync + 'static,
+{
     fn clone(&self) -> Self {
         Self {
             inner: self.inner.clone(),
@@ -176,14 +180,23 @@ mod tests {
         let error = cache.try_get_with(2, async { Err::<u64, _>("owner failed") }).await;
         assert_eq!(*error.unwrap_err(), "owner failed");
         assert_eq!(cache.get(&2).await, None);
-        assert_eq!(cache.try_get_with(2, async { Ok::<_, &'static str>(9) }).await.unwrap(), 9);
+        assert_eq!(
+            cache.try_get_with(2, async { Ok::<_, &'static str>(9) }).await.unwrap(),
+            9
+        );
     }
 
     #[test]
     fn value_ttl_preserves_negative_and_positive_expiration() {
         let expiry = ValueTtl(|value: &bool| Duration::from_secs(if *value { 60 } else { 10 }));
         let now = Instant::now();
-        assert_eq!(expiry.expire_after_create(&1_u64, &false, now), Some(Duration::from_secs(10)));
-        assert_eq!(expiry.expire_after_update(&1_u64, &true, now, Some(Duration::from_secs(2))), Some(Duration::from_secs(60)));
+        assert_eq!(
+            expiry.expire_after_create(&1_u64, &false, now),
+            Some(Duration::from_secs(10))
+        );
+        assert_eq!(
+            expiry.expire_after_update(&1_u64, &true, now, Some(Duration::from_secs(2))),
+            Some(Duration::from_secs(60))
+        );
     }
 }
