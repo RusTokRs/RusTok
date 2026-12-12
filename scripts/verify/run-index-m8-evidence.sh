@@ -144,6 +144,10 @@ run_phase() {
 }
 
 if [[ $scope != inventory ]]; then
+  run_phase 'Index owner contract checks' index-ports \
+    cargo test --locked -p rustok-index-ports --lib -- --test-threads=1
+  run_phase 'Index native source boundary on the host' native-source-contract \
+    cargo test --locked -p rustok-index --test native_source_contract -- --test-threads=1
   run_phase 'Index core checks' index-core \
     cargo test --locked -p rustok-index --lib -- --test-threads=1
   run_phase 'Index versus reference on PostgreSQL' postgres-reference \

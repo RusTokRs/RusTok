@@ -35,6 +35,7 @@ pub(super) async fn exercise_offer_publication(
         &IndexQuery,
         &StorefrontVariantBasePriceSnapshot,
     ),
+    (pricing, pricing_context): (&PricingService, &PortContext),
 ) -> TestResult<()> {
     seed_offers(owner).await?;
     assert!(
@@ -460,7 +461,7 @@ pub(super) async fn exercise_offer_publication(
         [(LISTING_A, 7, None), (LISTING_B, 4, Some(1))]
     );
     assert_eq!(
-        publish(request).await?,
+        publish(request.clone()).await?,
         vec![
             MutationApplyOutcome::Duplicate { source_version: 7 },
             MutationApplyOutcome::Duplicate { source_version: 4 },
@@ -478,13 +479,201 @@ pub(super) async fn exercise_offer_publication(
         read().await.expect_err("unverified owner").kind,
         rustok_api::PortErrorKind::InvariantViolation
     );
+    // Restore verified inputs and then change all three owners during one
+    // buyer read. The bounded comparison never exposes its provisional page.
+    owner
+        .execute_unprepared(&format!(
+            "UPDATE marketplace_listings SET current_terms_version = 1 WHERE id = '{LISTING_B}';
+             UPDATE marketplace_listings SET status = 'active' WHERE id = '{LISTING_A}'"
+        ))
+        .await?;
+    publish(request.clone()).await?;
+    agree(&[(LISTING_A, 2), (LISTING_B, 1)]).await?;
+    let current_prices = || {
+        pricing.read_storefront_variant_base_price_snapshot(
+            pricing_context.clone(),
+            vec![PRODUCT_A_ID, PRODUCT_B_ID],
+            CURRENCY.to_owned(),
+        )
+    };
+    let publish_prices = async |snapshot: &StorefrontVariantBasePriceSnapshot| {
+        publish_base_price_index_scope_to_separate_store(
+            owner,
+            writer,
+            storage,
+            snapshot,
+            Duration::from_secs(10),
+        )
+        .await
+    };
+    let (admitted, wait_admitted) = oneshot::channel();
+    let (advanced, wait_advanced) = oneshot::channel();
+    let read_during_change = async {
+        guarded_commerce_page(owner, async {
+            let eligible = eligible_stock().await?;
+            let snapshot = current_prices().await?;
+            let page = page_after_witness(
+                port,
+                stock_query(query, &eligible)?,
+                &snapshot,
+                async move {
+                    admitted
+                        .send(())
+                        .map_err(|_| DbErr::Custom("writer did not start".into()))?;
+                    wait_advanced
+                        .await
+                        .map_err(|_| DbErr::Custom("writer did not publish".into()))
+                },
+            )
+            .await?;
+            // PostgreSQL itself kept page, cursor and total together, but the
+            // outer guard must not expose that provisional page after drift.
+            assert!(page.has_more && page.next_cursor.is_some());
+            assert_ids_ordered(page.clone(), &[PRODUCT_B_ID], 2);
+            Ok(page)
+        })
+        .await
+    };
+    let write_during_read = async {
+        wait_admitted.await?;
+        let tx = owner.begin().await?;
+        tx.execute_unprepared(&format!(
+            "UPDATE prices SET amount = 900, amount_decimal = 9.00 WHERE variant_id = '{VARIANT_A_ID}';
+             UPDATE marketplace_sellers SET status = 'suspended' WHERE id = '{SELLER}'"
+        )).await?;
+        tx.commit().await?;
+        assert_eq!(route_stock(CHANNEL, "beta").await?.invalidated_variants, 2);
+        let snapshot = current_prices().await?;
+        publish_prices(&snapshot).await?;
+        advanced.send(()).map_err(|_| "reader did not resume")?;
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(snapshot)
+    };
+    let (read_result, write_result) = tokio::join!(read_during_change, write_during_read);
+    let changed_prices = write_result?;
+    assert!(
+        matches!(
+            read_result,
+            Err(ref error) if matches!(error.downcast_ref::<DbErr>(),
+                Some(DbErr::Custom(reason)) if reason == COMMERCE_CHANGED)
+        ),
+        "{read_result:?}"
+    );
+
+    // A fresh read also refuses once per missing projection, rather than
+    // interpreting delay as no eligible products. Once all three are current,
+    // zero results is legitimate. Then restore the warehouse and seller.
+    let fresh_page = || {
+        guarded_commerce_page(owner, async {
+            let eligible = eligible_stock().await?;
+            let snapshot = current_prices().await?;
+            Ok(page(port, stock_query(query, &eligible)?, &snapshot).await?)
+        })
+    };
+    let missing_stock = fresh_page().await.expect_err("only Price has caught up");
+    assert!(matches!(
+        missing_stock.downcast_ref::<ChannelStockRefreshError>(),
+        Some(ChannelStockRefreshError::IndexNotCurrent)
+    ));
+    publish_stock().await?;
+    let missing_offer = fresh_page()
+        .await
+        .expect_err("Marketplace has not caught up");
+    assert!(
+        matches!(missing_offer.downcast_ref::<rustok_api::PortError>(),
+        Some(error) if error.code == "marketplace_listing.buyer_offer_index_unverified")
+    );
+    publish(request.clone()).await?;
+    let empty = fresh_page().await?;
+    assert!(!empty.has_more && empty.next_cursor.is_none());
+    assert_ids_ordered(empty, &[], 0);
+    owner
+        .execute_unprepared(&format!(
+            "UPDATE marketplace_sellers SET status = 'active' WHERE id = '{SELLER}'"
+        ))
+        .await?;
+    route_stock("beta", CHANNEL).await?;
+    publish_stock().await?;
+    publish(request).await?;
+    compare_pages(
+        port,
+        query,
+        &changed_prices,
+        &eligible_stock().await?,
+        &[
+            (Decimal::new(900, 2), PRODUCT_A_ID),
+            (Decimal::new(1525, 2), PRODUCT_B_ID),
+        ],
+    )
+    .await?;
+    owner.execute_unprepared(&format!(
+        "UPDATE prices SET amount = 2250, amount_decimal = 22.50 WHERE variant_id = '{VARIANT_A_ID}'"
+    )).await?;
+    publish_prices(&current_prices().await?).await?;
+
     #[allow(clippy::print_stdout)]
     {
         println!(
-            "M8 separate Index Price, Inventory and Marketplace agree before sorting and exact count"
+            "M8 separate Index Price, Inventory and Marketplace reject a mixed revision during page and count"
         );
     }
     Ok(())
+}
+
+const COMMERCE_CHANGED: &str = "commerce owners changed during the bounded comparison";
+
+/// Test-only optimistic fence. One native owner query brackets the entire
+/// operation, including the destination page/count. Every fixture identity is
+/// explicit; monotonic owner revisions catch drift even if eligibility or the
+/// amount later returns to the same value. This is not a distributed snapshot
+/// or a serving fallback.
+async fn guarded_commerce_page(
+    owner: &DatabaseConnection,
+    read: impl Future<Output = TestResult<IndexQueryPage>>,
+) -> TestResult<IndexQueryPage> {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let before = commerce_revisions(owner).await?;
+        let page = read.await?;
+        if commerce_revisions(owner).await? != before {
+            return Err(DbErr::Custom(COMMERCE_CHANGED.into()).into());
+        }
+        Ok(page)
+    })
+    .await?
+}
+
+async fn commerce_revisions(owner: &DatabaseConnection) -> TestResult<Vec<i64>> {
+    let rows = owner
+        .query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT revision FROM (
+            SELECT 1 AS family, variant_id AS id, revision
+            FROM pricing_base_price_revisions WHERE variant_id = ANY($1::uuid[])
+            UNION ALL
+            SELECT 2, variant_id, source_version FROM inventory_source_records
+            WHERE tenant_id = $2 AND variant_id = ANY($1::uuid[])
+            UNION ALL
+            SELECT 3, id, buyer_revision FROM marketplace_listings
+            WHERE tenant_id = $2 AND id = ANY($3::uuid[])
+            UNION ALL
+            SELECT 4, id, buyer_revision FROM marketplace_sellers WHERE tenant_id = $2 AND id = $4
+         ) pinned ORDER BY family, id",
+            [
+                VARIANTS.to_vec().into(),
+                TENANT_ID.into(),
+                vec![LISTING_A, LISTING_B].into(),
+                SELLER.into(),
+            ],
+        ))
+        .await?;
+    assert_eq!(
+        rows.len(),
+        2 * VARIANTS.len() + 3,
+        "incomplete owner revision vector"
+    );
+    Ok(rows
+        .into_iter()
+        .map(|row| row.try_get("", "revision"))
+        .collect::<Result<_, _>>()?)
 }
 
 async fn read_offers(index: &TestDatabase) -> TestResult<Vec<(Uuid, i64, Option<i32>)>> {

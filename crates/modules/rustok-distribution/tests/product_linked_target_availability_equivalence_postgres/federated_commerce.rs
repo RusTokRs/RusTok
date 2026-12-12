@@ -308,14 +308,18 @@ async fn exercise(
     .await?;
 
     #[cfg(feature = "mod-marketplace_listing")]
-    marketplace::exercise_offer_publication(
-        owner,
-        index,
-        storage,
-        _owner_url,
-        (&port, &query, &initial),
-    )
-    .await?;
+    let initial = {
+        marketplace::exercise_offer_publication(
+            owner,
+            index,
+            storage,
+            _owner_url,
+            (&port, &query, &initial),
+            (&pricing, &context),
+        )
+        .await?;
+        prices().await?
+    };
 
     // Once the old witness is admitted, commit through the other connections
     // before the paused read gets to its SQL page or count.

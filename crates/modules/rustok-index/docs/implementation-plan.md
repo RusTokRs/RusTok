@@ -1202,9 +1202,14 @@ and stored Price links by the same SKU, and compares against the native
 owners. A warehouse scope edit and seller suspension refuse a partial read
 until both projections catch up. An active offer without visible stock and a
 stocked zero-price rival do not enter the exact count. This is a bounded
-comparison with sequential owner checks, not a distributed Commerce snapshot
-or a storefront cutover. The mounted storefront
-stays Direct.
+comparison, not a distributed Commerce snapshot or a storefront cutover.
+The two-database scenario pauses a buyer read after its Price witness, then
+changes Pricing, warehouse scope and Seller state on the owner side and
+publishes only Price first. A test-only revision fence rejects the provisional
+old page and count even though the Index read itself is snapshot-consistent.
+Fresh attempts refuse until Inventory and Marketplace also catch up, then
+show the correct zero total and recover the new order and cursor. The mounted
+storefront stays Direct.
 
 Run `bash scripts/verify/run-index-m8-evidence.sh --commerce-load` for the
 broad suite plus the bounded combined-query profile. It uses native Product
