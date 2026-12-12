@@ -81,6 +81,18 @@ pub(super) fn materialize_worker_service_context(
         Some(secrets) => secrets,
         None => local_secret_registry(&bindings)?,
     };
+    bind_worker_service_context(
+        ServerAuthRuntime::new(server.clone(), auth_config.clone()),
+        bindings,
+        secrets,
+    )
+}
+
+fn bind_worker_service_context(
+    auth: ServerAuthRuntime,
+    bindings: Vec<CredentialBinding>,
+    secrets: SecretResolverRegistry,
+) -> Result<WorkerServiceContextRuntime> {
     for binding in &bindings {
         secrets
             .validate_reference_for_tenant(binding.tenant_id, &binding.access_token)
@@ -88,7 +100,7 @@ pub(super) fn materialize_worker_service_context(
     }
     Ok(WorkerServiceContextRuntime::new(Arc::new(
         ServerWorkerServiceContext {
-            auth: ServerAuthRuntime::new(server.clone(), auth_config.clone()),
+            auth,
             bindings: Arc::new(
                 bindings
                     .into_iter()
@@ -98,6 +110,15 @@ pub(super) fn materialize_worker_service_context(
             secrets,
         },
     )))
+}
+
+#[cfg(test)]
+pub(crate) fn worker_service_context_fixture(
+    auth: ServerAuthRuntime,
+    raw: &str,
+    secrets: SecretResolverRegistry,
+) -> Result<WorkerServiceContextRuntime> {
+    bind_worker_service_context(auth, parse_bindings(raw)?, secrets)
 }
 
 fn parse_bindings(raw: &str) -> Result<Vec<CredentialBinding>> {

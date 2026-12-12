@@ -148,6 +148,19 @@ other company stays usable. It leaves fixture rows in the disposable database.
 Discard that database and the test credential afterward. This check does not
 replace separate worker or multi-replica cache coverage.
 
+### Background service authority
+
+The server also has a separate regression for the worker Auth adapter. It binds
+two registered OAuth service credentials through tenant-specific mounted secret
+references and checks that pausing one company denies its next worker admission
+without changing the other company's service actor or effective grants. This
+covers credential admission against a disposable SQLite database, not queue
+execution, external delivery or multi-replica cache convergence.
+
+```bash
+cargo test -p rustok-server --lib worker_service_context_isolated_across_two_companies
+```
+
 ## Observability
 
 Tenant resolution records the dedicated metric:
