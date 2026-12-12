@@ -263,7 +263,13 @@ or publication semantics.
 The owner applies partial rule patches to the latest committed definition.
 Each submitted field contains its observed and desired values. The owner
 compares the observed value under lock: a stale field rejects the whole edit,
-while changes to omitted fields are preserved.
+while changes to omitted fields are preserved. An unchanged patch does not
+write the row, update its timestamp or advance the durable resolution generation.
+Re-enabling a disabled rule validates the complete definition and its tenant
+action identity, and rechecks any OAuth application for active, unrevoked
+admission. Invalid legacy rules can still be disabled, and repaired and enabled
+in one atomic patch. This does not require the target Channel to be active:
+the resolver still skips inactive targets at runtime.
 Rule creation, edits, removal and reorder share transaction admission with
 channel deletion, which can remove rules through a cascade. Reorder takes the
 observed order and proposed order. Both must list the same rules exactly once;

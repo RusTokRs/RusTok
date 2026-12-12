@@ -990,6 +990,14 @@ mod tests {
             Err(crate::ChannelError::InvalidPolicyOperation(_))
         ));
         patch.locale = None;
+        patch.is_active = Some(crate::ChannelRuleFieldEdit::new(true, false));
+        service.update_resolution_rule(rule.policy_set_id, rule.id, patch.clone())
+            .await.unwrap();
+        patch.is_active = Some(crate::ChannelRuleFieldEdit::new(false, true));
+        assert!(matches!(
+            service.update_resolution_rule(rule.policy_set_id, rule.id, patch.clone()).await,
+            Err(crate::ChannelError::InvalidPolicyOperation(_))
+        ));
         patch.action_channel_id = Some(crate::ChannelRuleFieldEdit::new(
             policy_channel_id,
             other_channel_id,
@@ -1063,13 +1071,29 @@ mod tests {
             .unwrap()
             .remove(0);
         assert_eq!(rule.definition, definition);
+        let toggle = |expected, value| crate::UpdateChannelResolutionRuleInput {
+            priority: None,
+            is_active: Some(crate::ChannelRuleFieldEdit::new(expected, value)),
+            action_channel_id: None,
+            host_equals: None,
+            host_suffix: None,
+            oauth_app_id: None,
+            surface: None,
+            locale: None,
+        };
+        service.update_resolution_rule(rule.policy_set_id, rule.id, toggle(true, false))
+            .await.unwrap();
+        assert!(matches!(
+            service.update_resolution_rule(rule.policy_set_id, rule.id, toggle(false, true)).await,
+            Err(crate::ChannelError::InvalidPolicyDefinition(_))
+        ));
         service
             .update_resolution_rule(
                 rule.policy_set_id,
                 rule.id,
                 crate::UpdateChannelResolutionRuleInput {
                     priority: None,
-                    is_active: None,
+                    is_active: Some(crate::ChannelRuleFieldEdit::new(false, true)),
                     action_channel_id: None,
                     host_equals: None,
                     host_suffix: None,

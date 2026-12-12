@@ -1944,6 +1944,7 @@ impl ChannelService {
         if rule_id.is_nil() {
             return Err(ChannelError::NotFound(rule_id));
         }
+        let has_oauth_app_patch = input.oauth_app_id.is_some();
         let has_definition_patch = input.action_channel_id.is_some()
             || input.host_equals.is_some()
             || input.host_suffix.is_some()
@@ -2069,9 +2070,6 @@ impl ChannelService {
                     &parse_optional_rule_oauth_app(edit.expected)?,
                 )?;
                 oauth_app_id = parse_optional_rule_oauth_app(edit.value)?;
-                if let Some(app_id) = oauth_app_id {
-                    Self::lock_active_oauth_app(&txn, tenant_id, app_id).await?;
-                }
             }
             if let Some(edit) = input.surface {
                 let expected = normalize_optional_patch_text(edit.expected)
@@ -2115,6 +2113,46 @@ impl ChannelService {
             next_definition = next_definition.validated()?;
         }
 
+        let priority = priority.filter(|value| *value != rule.priority);
+        let is_active = is_active.filter(|value| *value != rule.is_active);
+        let enabling = is_active == Some(true);
+        if enabling {
+            // A disabled legacy rule remains editable, but cannot be published
+            // again without passing the same admission as a new rule.
+            next_definition.clone().validated()?;
+            if !has_definition_patch && next_definition.action_channel_id() != rule.action_channel_id {
+                return Err(ChannelError::InvalidPolicyOperation(
+                    "policy action is inconsistent; explicitly select its channel before enabling the rule".into(),
+                ));
+            }
+            Self::ensure_channel_for_tenant_on(
+                &txn,
+                tenant_id,
+                next_definition.action_channel_id(),
+            )
+            .await?;
+        }
+        if enabling || has_oauth_app_patch {
+            for predicate in &next_definition.predicates {
+                if let ResolutionPredicate::OAuthAppEquals(app_id) = predicate {
+                    Self::lock_active_oauth_app(&txn, tenant_id, *app_id).await?;
+                }
+            }
+        }
+
+        let definition_change = if has_definition_patch {
+            let value = serde_json::to_value(&next_definition)?;
+            (rule.definition != value || rule.action_channel_id != next_definition.action_channel_id())
+                .then_some(value)
+        } else {
+            None
+        };
+        if priority.is_none() && is_active.is_none() && definition_change.is_none() {
+            let response = to_channel_resolution_rule_response(rule)?;
+            txn.commit().await?;
+            return Ok(response);
+        }
+
         let now = chrono::Utc::now().into();
         let mut active: channel_resolution_policy_rule::ActiveModel = rule.into();
         if let Some(priority) = priority {
@@ -2123,9 +2161,9 @@ impl ChannelService {
         if let Some(is_active) = is_active {
             active.is_active = Set(is_active);
         }
-        if has_definition_patch {
+        if let Some(definition) = definition_change {
             active.action_channel_id = Set(next_definition.action_channel_id());
-            active.definition = Set(serde_json::to_value(&next_definition)?);
+            active.definition = Set(definition);
         }
         active.updated_at = Set(now);
 
@@ -4227,6 +4265,42 @@ mod tests {
         let rules = service.list_active_resolution_rules(tenant).await.unwrap();
         assert_eq!(rules.len(), 1);
         assert_eq!(rules[0].definition.predicates, vec![ResolutionPredicate::OAuthAppEquals(app)]);
+
+        let toggle = |expected, value| UpdateChannelResolutionRuleInput {
+            priority: None,
+            is_active: Some(ChannelRuleFieldEdit::new(expected, value)),
+            action_channel_id: None,
+            host_equals: None,
+            host_suffix: None,
+            oauth_app_id: None,
+            surface: None,
+            locale: None,
+        };
+        service.update_resolution_rule(policy.id, rule.id, toggle(true, false))
+            .await.unwrap();
+        db.execute_raw(Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "UPDATE oauth_apps SET revoked_at = CURRENT_TIMESTAMP WHERE id = ?",
+            [app.into()],
+        )).await.unwrap();
+        let generation = crate::read_resolution_invalidation_generation(&db).await.unwrap();
+        assert!(matches!(
+            service.update_resolution_rule(policy.id, rule.id, toggle(false, true)).await,
+            Err(ChannelError::NotFound(id)) if id == app
+        ));
+        assert!(service.list_active_resolution_rules(tenant).await.unwrap().is_empty());
+        assert_eq!(
+            crate::read_resolution_invalidation_generation(&db).await.unwrap(),
+            generation
+        );
+        // Removing the revoked predicate and supplying a valid replacement
+        // in the same command is allowed.
+        let mut repair = toggle(false, true);
+        repair.oauth_app_id = Some(ChannelRuleFieldEdit::new(app.to_string(), String::new()));
+        repair.surface = Some(ChannelRuleFieldEdit::new(String::new(), "http".into()));
+        let repaired = service.update_resolution_rule(policy.id, rule.id, repair).await.unwrap();
+        assert!(repaired.is_active);
+        assert_eq!(repaired.definition.predicates, vec![ResolutionPredicate::SurfaceIs(crate::TargetSurface::Http)]);
     }
 
     #[tokio::test]
@@ -4333,6 +4407,27 @@ mod tests {
         let generation = crate::read_resolution_invalidation_generation(&db)
             .await
             .unwrap();
+        let unchanged = service.update_resolution_rule(
+            policy_set.id,
+            rule.id,
+            UpdateChannelResolutionRuleInput {
+                priority: Some(ChannelRuleFieldEdit::new(40, 40)),
+                is_active: Some(ChannelRuleFieldEdit::new(false, false)),
+                action_channel_id: Some(ChannelRuleFieldEdit::new(channel_id, channel_id)),
+                host_equals: None,
+                host_suffix: None,
+                oauth_app_id: None,
+                surface: Some(ChannelRuleFieldEdit::new("http".into(), "http".into())),
+                locale: None,
+            },
+        ).await.unwrap();
+        assert_eq!(unchanged.updated_at, updated.updated_at);
+        assert_eq!(unchanged.definition, updated.definition);
+        assert_eq!(
+            crate::read_resolution_invalidation_generation(&db).await.unwrap(),
+            generation
+        );
+
         let stale = service
             .update_resolution_rule(
                 policy_set.id,
