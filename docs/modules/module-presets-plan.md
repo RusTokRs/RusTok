@@ -11,12 +11,31 @@ language: markdown
 
 - Decision: [Module presets and installation defaults](../../DECISIONS/2026-12-08-module-presets.md).
 - Original planning baseline (2026-12-08) was `412b3ef775e7d8968d226ff42b8869f5532c54d6`.
-- **0 / 10 acceptance stages closed** as of 2026-12-12. The catalog, initial preview, four automatic AI connectors and a limited additive build queue exist. The release selector rejects the twelve-module Core target. HTTP and CLI apply still lack deployment support.
-- **Next work** starts with [P0 composition and Core isolation](#p0-make-the-selected-composition-buildable). Resolve the catalog and build checks before expanding the installer UI. The first [end-to-end scenario](#first-end-to-end-scenario) starts from a fresh Core deployment.
+- **0 / 10 full acceptance stages closed** as of 2026-12-12. The catalog, initial preview, four automatic AI connectors and a limited additive build queue exist. Local commit `599a1fff1d` passes release feature selection for exact Core and the dedicated Digital Keys profile. HTTP and CLI apply still lack deployment support.
+- **Pilot and next target:** [Core and Digital Keys](#current-pilot-and-digital-keys). Let the in-flight 12/14-owner baseline finish. Reconcile native build membership before accepting or retesting the 12/15-owner target.
 - **Reducing modules and connectors.** Start with the [execution order](#83-execution-order). The target is zero separately installed first-party modules whose only job is to connect two owners. The current four AI connectors remain governed by the accepted decision until the replacement is approved and each operation is verified.
-- [Review evidence](#composition-review-on-2026-12-12) supersedes earlier checkpoint descriptions of current readiness. The ten MP stages remain the acceptance record. Priorities below sequence work within those stages.
+- [Review evidence](#composition-review-on-2026-12-12) records the pre-fix baseline. The current pilot records newer evidence; the ten MP stages remain the full acceptance record.
 
 This is the separate feature plan for functional module sets, initial composition, optional infrastructure selection and demo content. It complements the [module control-plane plan](module-control-plane-consolidation-plan.md) and [installer owner plan](../../crates/utils/rustok-installer/docs/implementation-plan.md); it does not replace them, their lifecycle work, or any audit ledger. Track preset delivery here; owner plans link here rather than maintain competing checklists.
+
+## Current pilot and Digital Keys
+
+**Digital Keys** is the selected build name for the digital-keys use case. Its target is the twelve Core owners plus `digital_key`, `accounting` and `media` (15 registered modules). Shared `rustok-storage` is host infrastructure, not a sixteenth module. Core stays at 12 without the Media runtime. Media is selected for supplier documents, cards and photographs. Attachments that contain redeemable keys must stay private and respect the owner's existing disclosure permissions; do not route them through public asset delivery. Selecting Media does not by itself implement attachment workflows.
+
+The project variant adds the separate optional `digiseller_connector` (16
+registered modules). Generic Digital Keys remains at 15 with the connector
+absent. Local commit `3645c03c0a` scaffolds the connector and its opt-in
+feature; the current manifest does not select the draft. Move and verify
+the existing supplier behavior before enabling it in the project variant
+or removing the standalone service. See the
+[connector owner plan](../../crates/modules/rustok-digiseller-connector/docs/implementation-plan.md).
+
+The [in-flight baseline](../../modules.digital-keys.toml) still contains only Digital Keys and Accounting beyond Core (14 owners). It uses external Next.js Admin with no embedded storefront. Record its result against that composition, then align native features and dependencies with the new target before rerunning. Retain the existing Distribution posting adapter and the external Magento boundary.
+
+- [x] **Feature selection:** CLI selects Core and the dedicated target without enabling unrelated application modules. Verified by the scoped Manifest and release CLI tests. This evidence does not establish the compiled registry, dependency isolation or deployment.
+- [ ] **Fresh deployment acceptance:** build and start each reviewed target against a separate disposable PostgreSQL database. Verify the registry after migration and restart (12/14 in the baseline, 12/15 in the new target), Core auth and Outbox, no embedded storefront, and no active optional infrastructure. No demo data. Record failures before widening the test matrix.
+- [ ] **One business flow:** on the dedicated target, import synthetic keys, issue a test unit, post its document through the existing Accounting adapter, and replay posting to verify no duplicates. Verify the document in the existing Admin workspace. No live Magento, provider traffic or new connector module is needed for this first pass.
+- [ ] **Installer execution:** carry the reviewed composition into the existing owner-controlled bundle rollout and verify apply, convergence and recovery before calling this a supported installer path. Until then retain the HTTP/CLI refusal and use the documented explicit build for the pilot.
 
 ## 1. Accepted product rules
 
@@ -472,22 +491,17 @@ cargo test -p rustok-server --no-default-features --test platform_composition_bu
 
 ### P0. Make the selected composition buildable
 
-1. **MP-01 and MP-02. Reconcile discovery and build checks.** The shipped
-   [manifest](../../modules.toml) includes `digital_key`. The [built-in catalog](../../apps/server/src/modules/manifest/validation.rs)
-   omits it and the [server](../../apps/server/Cargo.toml) puts its runtime feature
-   in `native-composition-opt-ins` outside Cargo defaults. Reconcile the shipped
-   selection, catalog and compiled registry. Verify a reduced deployment can still
-   discover every supported first-party package. Keep Security unavailable until
-   its owner review is complete.
+1. **MP-01 and MP-02. Reconcile discovery and build checks.** The built-in
+   catalog now lists Digital Keys even though the stock composition excludes it.
+   The dedicated manifest opts into its server feature. The catalog regression
+   is authored; compiled registry and discovery on a reduced deployment remain
+   unverified. Keep Security unavailable until its owner review is complete.
 2. **MP-01 and MP-05. Close the CI blind spot.** The [feature check](../../scripts/ci/modules-manifest-features.mjs)
-   guesses package directories from slugs. It missed 15 entry-bearing packages,
-   including all four AI connectors, `page_builder` and `digital_key`. Read each
-   declared package path, expand feature groups and compare required and actual
-   membership in both directions. Verify that removing a connector from
-   `native-default-connectors`, losing a package file or adding an undeclared
-   runtime fails the check. Run the [catalog regression](../../apps/server/src/modules/manifest/tests.rs)
-   and validate the full compiled registry even when its count is smaller than
-   the manifest. The [current test](../../apps/server/src/modules/mod.rs) can skip that case.
+   follows declared package paths and expands feature groups. Eight focused
+   tests pass, including missing packages, missing connectors and unexpected
+   runtime features. The default-build registry test no longer skips on a short
+   registry count; run it and the [catalog regression](../../apps/server/src/modules/manifest/tests.rs)
+   before closing the gate.
 3. **MP-01, MP-03 and MP-05. Fix manifest validation for automatic connectors.**
    `npm run verify:manifest` fails in [xtask](../../xtask/src/server_feature_contracts.rs).
    It requires every optional dependency of a default-enabled connector to be
@@ -498,15 +512,15 @@ cargo test -p rustok-server --no-default-features --test platform_composition_bu
    before checking server coverage. Test all shipped profiles, a dormant
    connector, a missing build owner and a missing ordinary dependency.
 4. **MP-02 and MP-05. Derive features from the reviewed target.** The
-   [selector](../../crates/libs/rustok-manifest/src/native_build.rs) starts from
-   server defaults and filters only some optional roots. Start explicit builds
-   with the required backend and selected technical features, then add the
-   resolved owners, eligible bridges and requested surfaces. Reuse one rule
+   [selector](../../crates/libs/rustok-manifest/src/native_build.rs) now filters
+   default module roots by reviewed membership and selects the explicit Digital
+   Keys feature only when requested. The wider plan still needs to derive
+   technical roots, eligible bridges and surfaces consistently across targets. Reuse one rule
    across preview, candidate, [release CLI](../../crates/libs/rustok-manifest/src/bin/rustok-release-composition.rs)
    and [worker](../../crates/workers/rustok-static-distribution-worker/src/job/native_plan.rs).
-   The CLI currently calls `select` while the server and worker pass the
-   requested embedding flags to `composition_roots`. Check exact parity for
-   the same reviewed server role.
+   The CLI, server and worker now call `composition_roots` with the requested
+   embedding flags. CLI checks passed for both pilot profiles; exact parity for
+   additional targets and embedded surfaces still needs verification.
    Keep live membership admission separate from feature selection. Automate the
    [matrix below](#composition-review-on-2026-12-12) and require zero unexpected
    or missing runtime features for supported targets. Test Admin and Storefront
