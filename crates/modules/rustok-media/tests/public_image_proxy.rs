@@ -509,3 +509,72 @@ async fn public_image_pages_filter_before_counting_and_offset() {
         Err(rustok_media::MediaError::InvalidFilenameSearch),
     ));
 }
+
+#[tokio::test]
+async fn general_and_module_pages_exclude_missing_or_misowned_active_blobs() {
+    let (database, storage, _directory, tenant_id) = setup().await;
+    let other_tenant = Uuid::new_v4();
+    database
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO tenants (id) VALUES (?)",
+            [other_tenant.into()],
+        ))
+        .await
+        .unwrap();
+    let service = MediaService::new(database.clone(), storage);
+    let mut ids = Vec::new();
+    for tenant in [tenant_id, tenant_id, tenant_id, tenant_id, other_tenant] {
+        let item = service
+            .upload(UploadInput {
+                tenant_id: tenant,
+                uploaded_by: None,
+                original_name: "fixture.pdf".into(),
+                content_type: "application/pdf".into(),
+                data: Bytes::from_static(b"%PDF-1.7\n"),
+                owner_module: Some("general".into()),
+            })
+            .await
+            .unwrap();
+        ids.push(item.id);
+    }
+
+    database
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE media_assets SET active_blob_id = NULL WHERE id = ?",
+            [ids[1].into()],
+        ))
+        .await
+        .unwrap();
+    for (bad, target) in [(ids[2], ids[0]), (ids[3], ids[4])] {
+        database
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "UPDATE media_assets SET active_blob_id = (SELECT active_blob_id FROM media_assets WHERE id = ?) WHERE id = ?",
+                [target.into(), bad.into()],
+            ))
+            .await
+            .unwrap();
+    }
+
+    let admin: &dyn MediaAdminPort = &service;
+    let (items, total) = admin.list(tenant_id, 1, 0, false, Some("fixture")).await.unwrap();
+    assert_eq!(total, 1);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].id, ids[0]);
+
+    let (items, total) = service.list_by_module(tenant_id, "general", 1, 0).await.unwrap();
+    assert_eq!(total, 1);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].id, ids[0]);
+
+    for offset in [1, u64::MAX] {
+        let (items, total) = service.list(tenant_id, 1, offset).await.unwrap();
+        assert!(items.is_empty());
+        assert_eq!(total, 1);
+        let (items, total) = service.list_by_module(tenant_id, "general", 1, offset).await.unwrap();
+        assert!(items.is_empty());
+        assert_eq!(total, 1);
+    }
+}

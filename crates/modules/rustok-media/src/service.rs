@@ -2186,10 +2186,8 @@ impl MediaService {
             .filter(AssetCol::TenantId.eq(tenant_id))
             .filter(AssetCol::LifecycleState.eq(AssetState::Active.as_str()))
             .order_by_desc(AssetCol::CreatedAt)
-            .order_by_desc(AssetCol::Id);
-        if public_images_only {
-            query = query.filter(ready_image_filter(tenant_id));
-        }
+            .order_by_desc(AssetCol::Id)
+            .filter(active_blob_filter(tenant_id, public_images_only));
 
         if let Some(search) = filename_search
             .map(str::trim)
@@ -2199,6 +2197,9 @@ impl MediaService {
         }
 
         let total = query.clone().count(&self.db).await?;
+        if limit == 0 || offset >= total {
+            return Ok((Vec::new(), total));
+        }
         let rows = query
             .find_also_related(BlobEntity)
             .limit(limit)
@@ -2267,10 +2268,14 @@ impl MediaService {
             .filter(AssetCol::TenantId.eq(tenant_id))
             .filter(AssetCol::OwnerModule.eq(normalized))
             .filter(AssetCol::LifecycleState.eq(AssetState::Active.as_str()))
+            .filter(active_blob_filter(tenant_id, false))
             .order_by_desc(AssetCol::CreatedAt)
             .order_by_desc(AssetCol::Id);
 
         let total = query.clone().count(&self.db).await?;
+        if limit == 0 || offset >= total {
+            return Ok((Vec::new(), total));
+        }
         let rows = query
             .find_also_related(BlobEntity)
             .limit(limit)
@@ -3599,22 +3604,26 @@ fn own_ready_image_query(tenant_id: Uuid, actor_id: Uuid) -> Result<sea_orm::Sel
         .filter(AssetCol::TenantId.eq(tenant_id))
         .filter(AssetCol::UploadedBy.eq(actor_id))
         .filter(AssetCol::LifecycleState.eq(AssetState::Active.as_str()))
-        .filter(ready_image_filter(tenant_id)))
+        .filter(active_blob_filter(tenant_id, true)))
 }
 
-fn ready_image_filter(tenant_id: Uuid) -> sea_orm::sea_query::SimpleExpr {
+fn active_blob_filter(tenant_id: Uuid, ready_images_only: bool) -> sea_orm::sea_query::SimpleExpr {
     use sea_orm::sea_query::{Expr, Query};
 
-    // Older blobs cannot make the active asset eligible.
-    let ready_images = Query::select()
+    // Count and page only assets whose active blob belongs to that exact
+    // asset and tenant. Older blobs cannot make an asset eligible.
+    let mut active_blobs = Query::select()
         .column(BlobCol::Id)
         .from(BlobEntity)
         .and_where(BlobCol::TenantId.eq(tenant_id))
         .and_where(Expr::col((BlobEntity, BlobCol::AssetId)).equals((AssetEntity, AssetCol::Id)))
-        .and_where(BlobCol::State.eq(BlobState::Ready.as_str()))
-        .and_where(BlobCol::MimeType.like("image/%"))
         .to_owned();
-    AssetCol::ActiveBlobId.in_subquery(ready_images)
+    if ready_images_only {
+        active_blobs
+            .and_where(BlobCol::State.eq(BlobState::Ready.as_str()))
+            .and_where(BlobCol::MimeType.like("image/%"));
+    }
+    AssetCol::ActiveBlobId.in_subquery(active_blobs)
 }
 
 #[cfg(test)]

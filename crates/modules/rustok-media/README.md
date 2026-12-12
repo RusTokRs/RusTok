@@ -36,7 +36,7 @@ The same owner, DDL, journal entries and dependencies are used in both modes.
 ## Responsibilities
 
 - Provide the shared media domain service and SeaORM entities for uploads and localized metadata with normalized locale/text translation inputs.
-- Own media GraphQL and REST transport adapters for module-facing APIs. REST list supports the same optional literal filename and ready-image filters as GraphQL; GraphQL owner errors preserve retryability in extensions. gRPC requires non-nil UUID tenant authority and does not echo malformed request JSON diagnostics.
+- Own media GraphQL and REST transport adapters for module-facing APIs. REST list supports the same optional literal filename and ready-image filters as GraphQL; general and module lists exclude missing or misowned active blob references before counting and paging; GraphQL owner errors preserve retryability in extensions. gRPC requires non-nil UUID tenant authority and does not echo malformed request JSON diagnostics.
 - Keep REST upload/list/get/delete/translation handlers on narrow `MediaHttpRuntime` state; the manifest-declared Axum router builds it from `HostRuntimeContext` and a typed storage handle.
 - Publish the module-owned Leptos admin UI crate `rustok-media-admin`.
 - Own storage-backed media lifecycle state while calling the shared `object_store` runtime directly.
