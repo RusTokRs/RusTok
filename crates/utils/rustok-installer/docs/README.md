@@ -155,6 +155,24 @@ thin HTTP adapter; `rustok-cli install plan|preflight|apply|status` and
 standalone apply adapter opens the target database itself, so a requested
 database may be created before a CLI runtime database exists.
 
+### Iggy first-route installation boundary
+
+The existing typed InstallPlan has no event delivery-profile or broker
+provisioning input. Do not infer Iggy from the instance root or silently
+select a broker. Deployments using standalone Iggy must explicitly provision
+the selected journal schema, slot/publication, topology and required
+groups, then perform
+[initial subscription preparation](../../../../crates/modules/rustok-iggy/docs/README.md#prepare-initial-subscriptions-before-publisher-startup)
+before first publisher startup and before business seed publication.
+The first publisher verifies the prepared inventory and binds the route
+under actual slot ownership. Unbound checkpoints fence independent
+database writers. An exact pre-binding preparation retry is read-only;
+a conflicting retry is refused rather than resetting offsets.
+The shared installer executor does not yet provision the broker, select
+Iggy through its typed plan, or orchestrate this phase automatically.
+Complete that integration through the existing canonical installer path,
+not a second installer state machine.
+
 When Channel is in the target composition, the shared tenant setup step creates
 an active `default` channel with the English source name `Default Channel` on an
 otherwise empty tenant. This is baseline setup, even for `SeedProfile::None`,
