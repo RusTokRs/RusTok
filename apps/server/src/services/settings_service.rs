@@ -1332,7 +1332,7 @@ fn preserve_cache_secret_fields(existing: Value, mut incoming: Value) -> Value {
 /// Deployment-resolved cache settings: the only truthful description of the runtime target.
 fn deployment_cache_settings(ctx: &ServerRuntimeContext) -> rustok_cache::CacheSettings {
     let cache = crate::services::cache_runtime::ensure_cache_service(ctx);
-    rustok_cache::CacheSettings::for_resolved_target(cache.redis_url())
+    cache.settings_projection()
 }
 
 /// Redis target of a settings document, with the password stripped.
