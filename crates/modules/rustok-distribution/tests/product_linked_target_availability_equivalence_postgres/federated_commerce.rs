@@ -14,7 +14,7 @@ use std::{
 
 use rustok_distribution::pricing_index::{
     BasePriceIndexLinkFenceError, base_price_link_index_schema,
-    publish_base_price_index_scope_to_separate_store,
+    publish_base_price_index_scope_to_separate_store, verify_base_price_scope_in_index_snapshot,
 };
 use rustok_index::{IndexQueryExecutionError, MutationApplyOutcome};
 use rustok_inventory::services::public_channel::load_available_inventory_by_variant_for_public_channel;
@@ -28,6 +28,8 @@ use super::{
     channel_stock_order::{OTHER_LOCATION, VARIANTS, seed_inventory},
     *,
 };
+
+const SEPARATE_STORAGE: Uuid = Uuid::from_u128(761);
 
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL with CREATE DATABASE; run by the M8 evidence runner"]
@@ -148,7 +150,7 @@ async fn exercise(
         ))
     };
     assert!(owner_revision().await?.is_none());
-    let storage = Uuid::from_u128(761);
+    let storage = SEPARATE_STORAGE;
     index
         .mutation
         .execute_raw(Statement::from_sql_and_values(
@@ -286,6 +288,51 @@ async fn exercise(
         ],
     )
     .await?;
+
+    // The existing canonical payload and its version cannot stand in for
+    // either the exact receipt or the physical graph. Break each independently.
+    let price_key = base_price_index_entity_id(VARIANT_A_ID, CHANNEL_A_ID, CHANNEL, CURRENCY);
+    let reject = async || {
+        let observed = page(&port, stock_query(&query, &quantities)?, &initial).await;
+        assert!(
+            matches!(&observed, Err(IndexQueryExecutionError::Storage { operation: "owner read", details })
+                if details.contains(STALE_WITNESS)),
+            "{observed:?}"
+        );
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+    };
+    let mutation = &index.mutation;
+    mutation
+        .execute_unprepared(&format!(
+            "UPDATE index_links SET ordinal = 1
+         WHERE source_entity = 'variant-base-price-link' AND source_entity_id = '{price_key}'"
+        ))
+        .await?;
+    reject().await?;
+    mutation
+        .execute_unprepared(&format!(
+            "UPDATE index_links SET ordinal = 0
+         WHERE source_entity = 'variant-base-price-link' AND source_entity_id = '{price_key}'"
+        ))
+        .await?;
+    // Keep deterministic receipt contents to restore the disposable fixture.
+    mutation
+        .execute_unprepared(
+            "CREATE TABLE m8_saved_price_receipts AS
+         SELECT * FROM index_inbox WHERE source_name = 'pricing-variant-base-price-link-postgres';
+         DELETE FROM index_inbox WHERE source_name = 'pricing-variant-base-price-link-postgres'",
+        )
+        .await?;
+    reject().await?;
+    mutation
+        .execute_unprepared(
+            "INSERT INTO index_inbox SELECT * FROM m8_saved_price_receipts;
+         DROP TABLE m8_saved_price_receipts",
+        )
+        .await?;
+    let recovered = page(&port, stock_query(&query, &quantities)?, &initial).await?;
+    assert!(recovered.has_more && recovered.next_cursor.is_some());
+    assert_ids_ordered(recovered, &[PRODUCT_B_ID], 2);
 
     // Changing only location visibility makes the cheap sibling eligible.
     owner.execute_unprepared(&format!(
@@ -775,111 +822,9 @@ async fn page_after_witness(
     let snapshot = snapshot.clone();
     port.execute_query_from_snapshot(Instant::now() + Duration::from_secs(10), move |tx| {
         Box::pin(async move {
-            let schema =
-                base_price_index_schema().map_err(|error| DbErr::Custom(error.to_string()))?;
-            let fingerprint = schema
-                .fingerprint()
-                .map_err(|error| DbErr::Custom(error.to_string()))?;
-            // Validate the complete bounded Price witness in the same read-only
-            // Index snapshot as page/count. No owner calls use this connection.
-            for row in snapshot.items() {
-                let key = base_price_index_entity_id(
-                    row.item.variant_id,
-                    snapshot.channel_id(),
-                    snapshot.channel_slug(),
-                    snapshot.currency_code(),
-                );
-                let expected = row.item.price.as_ref().map(|price| {
-                    serde_json::json!({
-                        "variant_id": IndexValue::Uuid(row.item.variant_id),
-                        "channel_id": IndexValue::Uuid(snapshot.channel_id()),
-                        "channel_slug": IndexValue::String(snapshot.channel_slug().to_owned()),
-                        "currency_code": IndexValue::String(snapshot.currency_code().to_owned()),
-                        "amount": IndexValue::Decimal(price.amount),
-                    })
-                });
-                let matched = tx
-                    .query_one_raw(Statement::from_sql_and_values(
-                        DbBackend::Postgres,
-                        "SELECT entity_id FROM index_entities
-                     WHERE tenant_id = $1 AND module_name = 'rustok-pricing'
-                       AND entity_name = 'variant-base-price' AND schema_version = $2
-                       AND schema_fingerprint = $3 AND entity_id = $4 AND locale_key = ''
-                       AND source_version = $5 AND
-                       (($6::jsonb IS NULL AND is_deleted AND payload IS NULL) OR
-                        ($6::jsonb IS NOT NULL AND NOT is_deleted AND payload @> $6::jsonb))",
-                        [
-                            snapshot.tenant_id().into(),
-                            i64::from(schema.reference.version.get()).into(),
-                            fingerprint.to_string().into(),
-                            key.into(),
-                            row.base_price_revision.into(),
-                            expected.into(),
-                        ],
-                    ))
-                    .await?;
-                let link = tx.query_one_raw(Statement::from_sql_and_values(
-                    DbBackend::Postgres,
-                    "SELECT source.entity_id FROM index_entities source
-                     WHERE source.tenant_id = $1 AND source.module_name = 'rustok-pricing'
-                       AND source.entity_name = 'variant-base-price-link'
-                       AND source.schema_version = $2 AND source.entity_id = $3 AND source.locale_key = ''
-                       AND source.source_version = $4 AND NOT source.is_deleted
-                       AND (SELECT count(*) FROM index_links edge WHERE edge.tenant_id = source.tenant_id
-                             AND edge.source_module = source.module_name
-                             AND edge.source_entity = source.entity_name
-                             AND edge.source_schema_version = source.schema_version
-                             AND edge.source_entity_id = source.entity_id AND edge.source_locale_key = ''
-                           ) = CASE WHEN $5 THEN 1 ELSE 0 END
-                       AND (NOT $5 OR EXISTS (
-                           SELECT 1 FROM index_links edge WHERE edge.tenant_id = source.tenant_id
-                             AND edge.source_module = source.module_name
-                             AND edge.source_entity = source.entity_name
-                             AND edge.source_schema_version = source.schema_version
-                             AND edge.source_entity_id = source.entity_id AND edge.source_locale_key = ''
-                             AND edge.source_version = source.source_version AND edge.link_name = 'price'
-                             AND edge.target_module = source.module_name AND edge.target_entity = 'variant-base-price'
-                             AND edge.target_schema_version = $2 AND edge.target_entity_id = $3
-                             AND edge.target_locale_key = ''
-                       ))",
-                    [
-                        snapshot.tenant_id().into(),
-                        i64::from(schema.reference.version.get()).into(),
-                        key.into(),
-                        row.base_price_revision.into(),
-                        row.item.price.is_some().into(),
-                    ],
-                )).await?;
-                if matched.is_none() || link.is_none() {
-                    return Err(DbErr::Custom(STALE_WITNESS.into()));
-                }
-            }
-            for (&variant, &revision) in snapshot.deleted_revisions() {
-                let key = base_price_index_entity_id(
-                    variant, snapshot.channel_id(), snapshot.channel_slug(), snapshot.currency_code(),
-                );
-                let row = tx.query_one_raw(Statement::from_sql_and_values(
-                    DbBackend::Postgres,
-                    "SELECT count(*) AS retired FROM index_entities retired
-                     WHERE tenant_id = $1 AND module_name = 'rustok-pricing'
-                       AND entity_name IN ('variant-base-price', 'variant-base-price-link')
-                       AND schema_version = $2 AND entity_id = $3 AND locale_key = ''
-                       AND source_version = $4 AND is_deleted AND payload IS NULL
-                       AND NOT EXISTS (
-                           SELECT 1 FROM index_links edge WHERE edge.tenant_id = retired.tenant_id
-                             AND edge.source_module = retired.module_name
-                             AND edge.source_entity = retired.entity_name
-                             AND edge.source_schema_version = retired.schema_version
-                             AND edge.source_entity_id = retired.entity_id
-                             AND edge.source_locale_key = retired.locale_key
-                       )",
-                    [snapshot.tenant_id().into(), i64::from(schema.reference.version.get()).into(),
-                     key.into(), revision.into()],
-                )).await?;
-                if row.and_then(|row| row.try_get::<i64>("", "retired").ok()) != Some(2) {
-                    return Err(DbErr::Custom(STALE_WITNESS.into()));
-                }
-            }
+            verify_base_price_scope_in_index_snapshot(tx, SEPARATE_STORAGE, &snapshot)
+                .await
+                .map_err(|error| DbErr::Custom(format!("{STALE_WITNESS}: {error}")))?;
             after_witness.await?;
             Ok(query)
         })

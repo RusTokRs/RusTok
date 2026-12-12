@@ -1209,7 +1209,11 @@ publishes only Price first. A test-only revision fence rejects the provisional
 old page and count even though the Index read itself is snapshot-consistent.
 Fresh attempts refuse until Inventory and Marketplace also catch up, then
 show the correct zero total and recover the new order and cursor. The mounted
-storefront stays Direct.
+storefront stays Direct. The explicit Price witness now checks the exact
+Price/link deliveries, receipts and physical outgoing edges on the same
+read-only Index snapshot as page/count. The broad run rejects a changed edge
+ordinal and missing receipts even if the entity and revision still match.
+It does not replace the separate fence against owner changes.
 
 Run `bash scripts/verify/run-index-m8-evidence.sh --commerce-load` for the
 broad suite plus the bounded combined-query profile. It uses native Product

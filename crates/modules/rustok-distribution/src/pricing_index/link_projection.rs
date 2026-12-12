@@ -4,7 +4,7 @@ use rustok_index::{
     DomainError, EntityKey, EntityName, FieldName, IndexLink, IndexLinkValue, IndexMutation,
     IndexRecord, IndexSchema, IndexValue, LinkCardinality, LinkName, MutationApplyOutcome,
     MutationDelivery, PostgresMutationStore, SchemaRegistry, derive_index_schema_source_event_id,
-    lock_index_storage_identity,
+    lock_index_storage_identity, verify_index_storage_identity_in_snapshot,
 };
 use rustok_pricing::{
     StorefrontVariantBasePriceSnapshot, index_projection::provision_base_price_baselines,
@@ -130,30 +130,14 @@ pub async fn publish_base_price_index_scope_to_separate_store(
     if budget < Duration::from_millis(1) || budget > Duration::from_secs(30) {
         return Err(BasePriceIndexLinkFenceError::InvalidPublicationBudget);
     }
-    if snapshot.items().is_empty() && snapshot.deleted_revisions().is_empty() {
-        return Err(BasePriceIndexLinkFenceError::Empty);
-    }
-
-    let plan = plan_base_price_index_links(snapshot)?;
-    let price = base_price_index_schema().map_err(BasePriceIndexApplyError::from)?;
-    let scope = base_price_link_index_schema().map_err(BasePriceIndexApplyError::from)?;
-    let mut registry = SchemaRegistry::new();
-    registry
-        .register_batch([price.clone(), scope.clone()])
-        .map_err(BasePriceIndexApplyError::from)?;
-    let mut prices = snapshot_price_deliveries(snapshot, &price.reference, None, true)?;
-    prices.sort_unstable_by_key(|delivery| delivery.mutation().key().entity_id);
-    let mut links = link_deliveries(&scope, &plan)?;
-    for (&variant, &revision) in snapshot.deleted_revisions() {
-        let key = super::snapshot_price_key(snapshot, &scope.reference, variant);
-        let source_version = super::price_source_version(revision)?;
-        links.push(link_delivery(IndexMutation::Delete {
-            event_id: link_event_id(&key, source_version)?,
-            key,
-            source_version,
-        })?);
-    }
-    links.sort_unstable_by_key(|delivery| delivery.mutation().key().entity_id);
+    let SeparatePriceScope {
+        plan,
+        price,
+        scope,
+        registry,
+        prices,
+        links,
+    } = separate_price_scope(snapshot)?;
 
     tokio::time::timeout(budget, async {
         if snapshot
@@ -243,6 +227,78 @@ pub async fn publish_base_price_index_scope_to_separate_store(
     })
     .await
     .map_err(|_| BasePriceIndexLinkFenceError::PublicationDeadline)?
+}
+
+/// Verify the complete owner-issued Price/link witness in the Index snapshot
+/// used for page and count. Missing receipt, mismatched graph, missing amount
+/// provenance, or the wrong destination rejects the batch. This is not proof
+/// that the owner's snapshot is still current; the caller owns that fence,
+/// the read deadline and the admitted Product/Variant selection.
+pub async fn verify_base_price_scope_in_index_snapshot(
+    tx: &DatabaseTransaction,
+    expected_storage: Uuid,
+    snapshot: &StorefrontVariantBasePriceSnapshot,
+) -> Result<(), BasePriceIndexLinkFenceError> {
+    let SeparatePriceScope {
+        registry,
+        mut prices,
+        links,
+        ..
+    } = separate_price_scope(snapshot)?;
+    verify_index_storage_identity_in_snapshot(tx, expected_storage).await?;
+    prices.extend(links);
+    if !PostgresMutationStore::verify_current_deliveries_in_snapshot(tx, &registry, &prices).await?
+    {
+        return Err(BasePriceIndexLinkFenceError::NotDelivered);
+    }
+    Ok(())
+}
+
+struct SeparatePriceScope {
+    plan: BasePriceIndexLinkPlan,
+    price: IndexSchema,
+    scope: IndexSchema,
+    registry: SchemaRegistry,
+    prices: Vec<MutationDelivery>,
+    links: Vec<MutationDelivery>,
+}
+
+fn separate_price_scope(
+    snapshot: &StorefrontVariantBasePriceSnapshot,
+) -> Result<SeparatePriceScope, BasePriceIndexLinkFenceError> {
+    if snapshot.items().is_empty() && snapshot.deleted_revisions().is_empty() {
+        return Err(BasePriceIndexLinkFenceError::Empty);
+    }
+
+    let plan = plan_base_price_index_links(snapshot)?;
+    let price = base_price_index_schema().map_err(BasePriceIndexApplyError::from)?;
+    let scope = base_price_link_index_schema().map_err(BasePriceIndexApplyError::from)?;
+    let mut registry = SchemaRegistry::new();
+    registry
+        .register_batch([price.clone(), scope.clone()])
+        .map_err(BasePriceIndexApplyError::from)?;
+    let mut prices = snapshot_price_deliveries(snapshot, &price.reference, None, true)?;
+    prices.sort_unstable_by_key(|delivery| delivery.mutation().key().entity_id);
+    let mut links = link_deliveries(&scope, &plan)?;
+    for (&variant, &revision) in snapshot.deleted_revisions() {
+        let key = super::snapshot_price_key(snapshot, &scope.reference, variant);
+        let source_version = super::price_source_version(revision)?;
+        links.push(link_delivery(IndexMutation::Delete {
+            event_id: link_event_id(&key, source_version)?,
+            key,
+            source_version,
+        })?);
+    }
+    links.sort_unstable_by_key(|delivery| delivery.mutation().key().entity_id);
+
+    Ok(SeparatePriceScope {
+        plan,
+        price,
+        scope,
+        registry,
+        prices,
+        links,
+    })
 }
 
 async fn cap_publication_statement_timeout(
