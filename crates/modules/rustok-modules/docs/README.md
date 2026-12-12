@@ -2625,3 +2625,20 @@ post-copy cancellation from retirement, age, or HEAD alone. The legacy CAS
 fleet drain is not a namespace-copy writer fence. A future operation-scoped
 dispatch/settlement contract must establish external quiescence before deleting
 reserved keys or releasing source holds; this remains an open safety gate.
+
+### Snapshot PUT dispatch evidence
+
+Migration 000307 introduces the owner-local per-attempt PUT journal, using the
+same admission/terminal-response pattern as legacy CAS without reusing its
+platform-wide drain authority. A fresh dispatch must commit before external
+PUT. Admission locks the source snapshot and requires the exact reserved
+intent/key, active restore hold where applicable, and eligible source state.
+One unresolved attempt per intent is allowed. Only a terminal provider return
+is recorded; transport errors, process loss and ambiguous settlement remain
+unresolved. Visible bytes, age and retry do not settle an effect. Unresolved
+attempts prevent intent publication, snapshot finalization and collection of
+snapshot-owned bytes. Stop old writers and establish external quiescence before
+rollout: historical unjournaled writes cannot be reconstructed. Operator
+reconciliation and post-copy cancellation remain open; do not delete reserved
+objects or release holds on the strength of this journal alone. Regressions
+are authored and unrun.

@@ -559,6 +559,27 @@ async fn snapshot_restore_reuses_reserved_keys_and_preserves_tombstones_and_hold
         .put(&Path::from(snapshot_key.as_str()), bytes.clone().into())
         .await
         .expect("repair fixture bytes");
+    // Model a worker lost after dispatch. A visible object is not evidence
+    // that this attempt cannot still write; neither retry nor publish is safe.
+    let effect_id = Uuid::new_v4();
+    execute(&db, "INSERT INTO module_artifact_data_snapshot_put_effects
+        (effect_id,tenant_id,intent_id,started_at)
+        SELECT ?1,tenant_id,intent_id,?2 FROM module_artifact_data_snapshot_copy_intents
+        WHERE operation_kind='restore'",
+        vec![effect_id.to_string().into(),now.into()]).await;
+    assert!(service.restore(restore.clone()).await.is_err());
+    storage.objects.put(&Path::from(reserved.as_str()), bytes.clone().into())
+        .await.expect("simulate visible target despite unresolved dispatch");
+    assert!(service.restore(restore.clone()).await.is_err());
+    assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_restore_operations").await, 0);
+    assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_snapshot_put_effects WHERE returned_at IS NULL").await, 1);
+    assert!(db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+        "DELETE FROM module_artifact_data_snapshot_put_effects WHERE effect_id=?1",
+        vec![effect_id.to_string().into()])).await.is_err());
+    // Fixture-only terminal response; production has no operator settlement API yet.
+    execute(&db, "UPDATE module_artifact_data_snapshot_put_effects SET returned_at=?1,outcome='success' WHERE effect_id=?2",
+        vec![now.into(),effect_id.to_string().into()]).await;
+    storage.objects.delete(&Path::from(reserved.as_str())).await.expect("reset fixture target");
     let restored = service
         .restore(restore.clone())
         .await

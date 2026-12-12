@@ -847,7 +847,8 @@ where
         ).await?;
         let mut options = self.storage.put_options(&object.content_type);
         options.mode = PutMode::Create;
-        match self
+        let effect_id = service.admit_put(&intent).await.map_err(snapshot_storage_error)?;
+        let outcome = match self
             .storage
             .objects
             .put_opts(
@@ -857,11 +858,14 @@ where
             )
             .await
         {
-            Ok(_)
-            | Err(object_store::Error::AlreadyExists { .. })
-            | Err(object_store::Error::Precondition { .. }) => {}
+            Ok(_) => "success",
+            Err(object_store::Error::AlreadyExists { .. }) => "already_exists",
+            Err(object_store::Error::Precondition { .. }) => "precondition",
+            // Unknown provider outcomes deliberately leave the dispatch open.
             Err(error) => return Err(snapshot_storage_error(error)),
-        }
+        };
+        service.record_put_returned(&intent, effect_id, outcome)
+            .await.map_err(snapshot_storage_error)?;
         // Re-read also after successful create: the receipt attests actual
         // durable target bytes rather than the request or put acknowledgement.
         service
@@ -876,7 +880,8 @@ where
         tenant_id: Uuid,
         snapshot_id: Uuid,
     ) -> Result<ArtifactDataSnapshot, ArtifactDataError> {
-        let transaction = self.db.begin().await.map_err(snapshot_storage_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await.map_err(snapshot_storage_error)?;
         configure_tenant_scope(&transaction, tenant_id).await?;
         let backend = SupportedBackend::new(transaction.get_database_backend())
             .map_err(snapshot_storage_error)?;
@@ -897,6 +902,7 @@ where
         if status != "staging" {
             return Err(ArtifactDataError::SnapshotPrecondition);
         }
+        ensure_snapshot_puts_settled(&transaction, tenant_id, snapshot_id).await?;
         let context = command_context_from_row(&row, tenant_id, backend)?;
         let manifest = load_manifest(&transaction, tenant_id, snapshot_id).await?;
         if !manifest_within_limits(&manifest)
@@ -1611,6 +1617,7 @@ where
         let row = lock_snapshot(&transaction, request.tenant_id, candidate.snapshot_id).await?;
         ensure_snapshot_has_no_active_holds(&transaction, request.tenant_id, candidate.snapshot_id)
             .await?;
+        ensure_snapshot_puts_settled(&transaction, request.tenant_id, candidate.snapshot_id).await?;
         let status: String = row.try_get("", "status").map_err(snapshot_storage_error)?;
         if status == "collecting" {
             let work =
@@ -1742,6 +1749,7 @@ where
             return Err(ArtifactDataError::SnapshotCollectionPrecondition);
         }
         ensure_snapshot_has_no_active_holds(&transaction, tenant_id, snapshot_id).await?;
+        ensure_snapshot_puts_settled(&transaction, tenant_id, snapshot_id).await?;
         let work = collection_work_in(&transaction, tenant_id, snapshot_id).await?;
         transaction.commit().await.map_err(snapshot_storage_error)?;
         Ok(work)
@@ -2601,6 +2609,29 @@ async fn release_restore_snapshot_hold_on<C: ConnectionTrait>(
         .await.map_err(snapshot_storage_error)?;
     if released.rows_affected() != 1 {
         return Err(ArtifactDataError::RestorePrecondition);
+    }
+    Ok(())
+}
+
+// Called with the source snapshot lock held. Admission takes that same lock.
+async fn ensure_snapshot_puts_settled<C: ConnectionTrait>(
+    db: &C,
+    tenant_id: Uuid,
+    snapshot_id: Uuid,
+) -> Result<(), ArtifactDataError> {
+    let backend = SupportedBackend::new(db.get_database_backend()).map_err(snapshot_storage_error)?;
+    let unresolved = db.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("SELECT 1 FROM module_artifact_data_snapshot_put_effects effect
+            JOIN module_artifact_data_snapshot_copy_intents intent
+              ON intent.tenant_id=effect.tenant_id AND intent.intent_id=effect.intent_id
+            WHERE effect.tenant_id={} AND intent.snapshot_id={}
+              AND intent.operation_kind='snapshot' AND effect.returned_at IS NULL LIMIT 1",
+            backend.placeholder(1),backend.placeholder(2)),
+        vec![backend.uuid_value(tenant_id),backend.uuid_value(snapshot_id)],
+    )).await.map_err(snapshot_storage_error)?;
+    if unresolved.is_some() {
+        return Err(ArtifactDataError::SnapshotPrecondition);
     }
     Ok(())
 }
