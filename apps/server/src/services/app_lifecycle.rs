@@ -3706,8 +3706,8 @@ mod tests {
                 .expect_err("mismatched relay configuration must fail before startup");
             assert!(error.to_string().contains("Outbox relay configuration does not match"));
             assert!(!ctx.shared_contains::<OutboxRelayWorkerHandle>());
-            assert!(!ctx.shared_contains::<IggyModuleDeliveryWorkerHandle>());
-            assert!(!ctx.shared_contains::<IggyJournalPublisherHandle>());
+            assert!(!ctx.shared_contains::<super::IggyModuleDeliveryWorkerHandle>());
+            assert!(!ctx.shared_contains::<super::IggyJournalPublisherHandle>());
         }
     }
 
