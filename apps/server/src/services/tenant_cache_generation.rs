@@ -40,6 +40,12 @@ const LISTENER_RESTART_DELAY: Duration = Duration::from_secs(1);
 const GENERATION_RECONCILE_INTERVAL: Duration = Duration::from_secs(30);
 const PREFLIGHT_GENERATION: u64 = 1;
 
+#[derive(Clone, Copy)]
+enum RemoteGenerationRecovery {
+    OnSubscribe,
+    Periodic,
+}
+
 pub(crate) fn bind_tenant_backend_generations() -> Result<()> {
     bind_cache_backend_generation_aliases(
         TENANT_CACHE_BACKEND_PREFIX,
@@ -355,6 +361,42 @@ impl TenantCacheGenerationListener {
     async fn recover_shared_generation(&self) -> Result<u64> {
         let _operation_guard = self.operation_gate.lock().await;
         self.recover_shared_generation_locked().await
+    }
+
+    async fn reconcile_remote_generation(
+        &self,
+        state: &TenantCacheGenerationListenerState,
+        source: RemoteGenerationRecovery,
+    ) -> Result<()> {
+        // Keep the durable observation and its health result under the same gate.
+        // An older subscribe/periodic result must not overwrite a newer check.
+        let _operation_guard = self.operation_gate.lock().await;
+        let result = self.recover_shared_generation_locked().await;
+        match (&result, source) {
+            (Ok(_), RemoteGenerationRecovery::OnSubscribe) => {
+                state.mark_subscriber_ready_after_recovery().await;
+            }
+            (Ok(_), RemoteGenerationRecovery::Periodic) => {
+                state.mark_reconciliation_healthy().await;
+            }
+            (Err(_), source) => {
+                let reason = match source {
+                    RemoteGenerationRecovery::OnSubscribe => {
+                        "tenant cache generation post-subscribe recovery failed"
+                    }
+                    RemoteGenerationRecovery::Periodic => {
+                        "periodic tenant cache generation reconciliation failed"
+                    }
+                };
+                state.mark_reconciliation_degraded(reason).await;
+                if matches!(source, RemoteGenerationRecovery::OnSubscribe) {
+                    // The transport did subscribe. Its messages alone, including
+                    // duplicates, are not proof that durable reconciliation worked.
+                    state.mark_subscriber_activity_healthy().await;
+                }
+            }
+        }
+        result.map(|_| ())
     }
 
     // Caller owns operation_gate; the message handler uses this inner form
@@ -678,25 +720,22 @@ pub async fn start_tenant_cache_generation_listener(
                             let ready_listener = ready_listener.clone();
                             let ready_state = Arc::clone(&ready_state);
                             async move {
-                                match ready_listener.recover_shared_generation().await {
-                                    Ok(_) => {
-                                        ready_state.mark_subscriber_ready_after_recovery().await;
-                                    }
-                                    Err(_error) => {
-                                        ready_state
-                                            .mark_subscriber_degraded(
-                                                "tenant cache generation post-subscribe recovery failed",
-                                            )
-                                            .await;
-                                        tracing::warn!(
-                                            error_code = "tenant_cache_generation_post_subscribe_recovery_failed",
-                                            "Tenant cache generation post-subscribe recovery failed"
-                                        );
-                                        rustok_telemetry::metrics::record_event_error(
-                                            "tenant.cache.generation",
-                                            "redis_ready_recovery",
-                                        );
-                                    }
+                                if ready_listener
+                                    .reconcile_remote_generation(
+                                        &ready_state,
+                                        RemoteGenerationRecovery::OnSubscribe,
+                                    )
+                                    .await
+                                    .is_err()
+                                {
+                                    tracing::warn!(
+                                        error_code = "tenant_cache_generation_post_subscribe_recovery_failed",
+                                        "Tenant cache generation post-subscribe recovery failed"
+                                    );
+                                    rustok_telemetry::metrics::record_event_error(
+                                        "tenant.cache.generation",
+                                        "redis_ready_recovery",
+                                    );
                                 }
                             }
                         },
@@ -747,23 +786,22 @@ pub async fn start_tenant_cache_generation_listener(
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 interval.tick().await;
-                match reconcile_listener.recover_shared_generation().await {
-                    Ok(_) => reconcile_state.mark_reconciliation_healthy().await,
-                    Err(_error) => {
-                        reconcile_state
-                            .mark_reconciliation_degraded(
-                                "periodic tenant cache generation reconciliation failed",
-                            )
-                            .await;
-                        tracing::warn!(
-                            error_code = "tenant_cache_generation_periodic_reconciliation_failed",
-                            "Periodic tenant cache generation reconciliation failed"
-                        );
-                        rustok_telemetry::metrics::record_event_error(
-                            "tenant.cache.generation",
-                            "periodic_reconciliation",
-                        );
-                    }
+                if reconcile_listener
+                    .reconcile_remote_generation(
+                        &reconcile_state,
+                        RemoteGenerationRecovery::Periodic,
+                    )
+                    .await
+                    .is_err()
+                {
+                    tracing::warn!(
+                        error_code = "tenant_cache_generation_periodic_reconciliation_failed",
+                        "Periodic tenant cache generation reconciliation failed"
+                    );
+                    rustok_telemetry::metrics::record_event_error(
+                        "tenant.cache.generation",
+                        "periodic_reconciliation",
+                    );
                 }
             }
         }));
@@ -1634,5 +1672,31 @@ mod tests {
         let cache = CacheService::from_url(Some("://invalid-redis-url"));
         let listener = TenantCacheGenerationListener::new(cache, None);
         assert!(listener.recover_shared_generation().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn reconnect_read_failure_keeps_routing_cache_unready_after_subscriber_activity() {
+        let cache = CacheService::from_url(Some("://invalid-redis-url"));
+        let listener = TenantCacheGenerationListener::new(cache, None);
+        let state = TenantCacheGenerationListenerState::new(true);
+        state.mark_subscriber_ready_after_recovery().await;
+        assert!(state.routing_cache_ready());
+
+        state.mark_subscriber_starting();
+        assert!(
+            listener
+                .reconcile_remote_generation(&state, RemoteGenerationRecovery::OnSubscribe)
+                .await
+                .is_err()
+        );
+        state.mark_subscriber_activity_healthy().await;
+        let snapshot = state.snapshot().await;
+        assert!(snapshot.subscriber_ready);
+        assert!(!snapshot.reconciliation_healthy);
+        assert!(!state.routing_cache_ready());
+        assert_eq!(
+            snapshot.last_error.as_deref(),
+            Some("reconciliation: tenant cache generation post-subscribe recovery failed")
+        );
     }
 }
