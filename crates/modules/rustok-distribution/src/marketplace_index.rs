@@ -255,59 +255,23 @@ impl MarketplaceBuyerSellerMatchPort for SeparateIndexBuyerSellerMatcher {
                 .await
                 .map_err(|_| unreadable_offer_index())?;
 
-            if !observations.is_empty() {
-                let schema = buyer_offer_index_schema().map_err(|_| unreadable_offer_index())?;
-                let mut registry = SchemaRegistry::new();
-                registry
-                    .register_batch([schema.clone()])
-                    .map_err(|_| unreadable_offer_index())?;
-                let deliveries = observations
-                    .iter()
-                    .map(|row| {
-                        offer_delivery(
-                            tenant,
-                            &schema,
-                            request.seller_id,
-                            &request.market_slug,
-                            &request.channel_slug,
-                            *row,
-                        )
-                    })
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(|_| unreadable_offer_index())?;
-                if !PostgresMutationStore::lock_current_deliveries_in_transaction(
+            let (registry, deliveries) = buyer_offer_deliveries(tenant, &request, &observations)?;
+            if !deliveries.is_empty()
+                && !PostgresMutationStore::lock_current_deliveries_in_transaction(
                     &target,
                     &registry,
                     &deliveries,
                 )
                 .await
                 .map_err(|_| unreadable_offer_index())?
-                {
-                    // A missing/stale row or receipt is not a confirmed non-match.
-                    return Err(unreadable_offer_index());
-                }
-                source
-                    .execute_unprepared("SELECT 1")
-                    .await
-                    .map_err(|_| unreadable_offer_index())?;
+            {
+                return Err(unreadable_offer_index());
             }
-            let mut by_variant = observations
-                .into_iter()
-                .map(|row| (row.variant_id, row))
-                .collect::<BTreeMap<_, _>>();
-            let matches = request
-                .candidates
-                .into_iter()
-                .filter_map(|candidate| {
-                    let row = by_variant.remove(&candidate.variant_id)?;
-                    Some(BuyerSellerOfferMatch {
-                        listing_id: row.listing_id,
-                        seller_id: request.seller_id,
-                        candidate,
-                        terms_version: row.eligible_terms_version?,
-                    })
-                })
-                .collect();
+            source
+                .execute_unprepared("SELECT 1")
+                .await
+                .map_err(|_| unreadable_offer_index())?;
+            let matches = matches_from_observations(&request, observations);
             target
                 .rollback()
                 .await
@@ -325,6 +289,88 @@ impl MarketplaceBuyerSellerMatchPort for SeparateIndexBuyerSellerMatcher {
         }
         result
     }
+}
+
+#[cfg(all(feature = "mod-pricing", feature = "mod-inventory"))]
+pub(crate) async fn verify_buyer_offers_in_index_snapshot(
+    owner: &DatabaseTransaction,
+    index: &DatabaseTransaction,
+    expected_storage: Uuid,
+    context: &PortContext,
+    request: &BuyerSellerMatchRequest,
+) -> Result<Vec<BuyerSellerOfferMatch>, PortError> {
+    let observations = lock_buyer_offer_candidates(owner, context, request).await?;
+    let tenant = context
+        .tenant_id
+        .parse()
+        .map_err(|_| unreadable_offer_index())?;
+    rustok_index::verify_index_storage_identity_in_snapshot(index, expected_storage)
+        .await
+        .map_err(|_| unreadable_offer_index())?;
+    let (registry, deliveries) = buyer_offer_deliveries(tenant, request, &observations)?;
+    if !deliveries.is_empty()
+        && !PostgresMutationStore::verify_current_deliveries_in_snapshot(
+            index,
+            &registry,
+            &deliveries,
+        )
+        .await
+        .map_err(|_| unreadable_offer_index())?
+    {
+        return Err(unreadable_offer_index());
+    }
+    Ok(matches_from_observations(request, observations))
+}
+
+fn buyer_offer_deliveries(
+    tenant: Uuid,
+    request: &BuyerSellerMatchRequest,
+    observations: &[BuyerOfferObservation],
+) -> Result<(SchemaRegistry, Vec<MutationDelivery>), PortError> {
+    let mut registry = SchemaRegistry::new();
+    let schema = buyer_offer_index_schema().map_err(|_| unreadable_offer_index())?;
+    registry
+        .register_batch([schema.clone()])
+        .map_err(|_| unreadable_offer_index())?;
+    let deliveries = observations
+        .iter()
+        .map(|row| {
+            offer_delivery(
+                tenant,
+                &schema,
+                request.seller_id,
+                &request.market_slug,
+                &request.channel_slug,
+                *row,
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| unreadable_offer_index())?;
+    Ok((registry, deliveries))
+}
+
+fn matches_from_observations(
+    request: &BuyerSellerMatchRequest,
+    observations: Vec<BuyerOfferObservation>,
+) -> Vec<BuyerSellerOfferMatch> {
+    let mut by_variant = observations
+        .into_iter()
+        .map(|row| (row.variant_id, row))
+        .collect::<BTreeMap<_, _>>();
+    request
+        .candidates
+        .iter()
+        .copied()
+        .filter_map(|candidate| {
+            let row = by_variant.remove(&candidate.variant_id)?;
+            Some(BuyerSellerOfferMatch {
+                listing_id: row.listing_id,
+                seller_id: request.seller_id,
+                candidate,
+                terms_version: row.eligible_terms_version?,
+            })
+        })
+        .collect()
 }
 
 fn unreadable_offer_index() -> PortError {

@@ -411,7 +411,11 @@ pub async fn publish_channel_stock_to_separate_store(
     request: ChannelStockRefresh,
 ) -> Result<Vec<MutationApplyOutcome>, ChannelStockRefreshError> {
     use ChannelStockRefreshError as E;
-    let scope = SeparateStockScope::new(owner, index, &request)?;
+    let scope = SeparateStockScope::new(
+        owner.get_database_backend(),
+        index.get_database_backend(),
+        &request,
+    )?;
     tokio::time::timeout(Duration::from_millis(scope.budget), async {
         let owner_tx = owner.begin().await?;
         let result = async {
@@ -488,7 +492,11 @@ pub async fn read_verified_channel_stock_from_separate_store(
     request: ChannelStockRefresh,
 ) -> Result<Vec<VerifiedChannelStock>, ChannelStockRefreshError> {
     use ChannelStockRefreshError as E;
-    let scope = SeparateStockScope::new(owner, index, &request)?;
+    let scope = SeparateStockScope::new(
+        owner.get_database_backend(),
+        index.get_database_backend(),
+        &request,
+    )?;
     let deadline = tokio::time::Instant::now() + Duration::from_millis(scope.budget);
     let result = tokio::time::timeout_at(deadline, async {
         let source = owner.begin().await?;
@@ -509,14 +517,7 @@ pub async fn read_verified_channel_stock_from_separate_store(
         source.execute_unprepared("SELECT 1").await?;
         target.rollback().await?;
         source.rollback().await?;
-        Ok(observations
-            .into_iter()
-            .map(|row| VerifiedChannelStock {
-                variant_id: row.stock.variant_id,
-                product_id: row.stock.product_id,
-                available: row.available,
-            })
-            .collect())
+        Ok(verified_stock(observations))
     })
     .await
     .map_err(|_| E::Deadline)?;
@@ -524,6 +525,46 @@ pub async fn read_verified_channel_stock_from_separate_store(
         return Err(E::Deadline);
     }
     result
+}
+
+/// Verify the bounded Inventory batch on a caller-owned Index query snapshot.
+#[cfg(all(feature = "mod-pricing", feature = "mod-marketplace_listing"))]
+pub(crate) async fn verify_channel_stock_in_index_snapshot(
+    owner: &DatabaseTransaction,
+    index: &DatabaseTransaction,
+    request: &ChannelStockRefresh,
+) -> Result<Vec<VerifiedChannelStock>, ChannelStockRefreshError> {
+    use ChannelStockRefreshError as E;
+    let scope = SeparateStockScope::new(
+        owner.get_database_backend(),
+        index.get_database_backend(),
+        request,
+    )?;
+    let observations = scope.lock_current_owner(owner).await?;
+    let (_, registry, deliveries) = scope.deliveries(&observations)?;
+    rustok_index::verify_index_storage_identity_in_snapshot(index, request.index_storage_id)
+        .await
+        .map_err(|_| E::Index)?;
+    if !PostgresMutationStore::verify_current_deliveries_in_snapshot(index, &registry, &deliveries)
+        .await
+        .map_err(|_| E::Index)?
+    {
+        return Err(E::IndexNotCurrent);
+    }
+    Ok(verified_stock(observations))
+}
+
+fn verified_stock(
+    observations: Vec<InventoryChannelStockObservation>,
+) -> Vec<VerifiedChannelStock> {
+    observations
+        .into_iter()
+        .map(|row| VerifiedChannelStock {
+            variant_id: row.stock.variant_id,
+            product_id: row.stock.product_id,
+            available: row.available,
+        })
+        .collect()
 }
 
 struct SeparateStockScope<'a> {
@@ -535,8 +576,8 @@ struct SeparateStockScope<'a> {
 
 impl<'a> SeparateStockScope<'a> {
     fn new(
-        owner: &DatabaseConnection,
-        index: &DatabaseConnection,
+        owner: DbBackend,
+        index: DbBackend,
         request: &'a ChannelStockRefresh,
     ) -> Result<Self, ChannelStockRefreshError> {
         use ChannelStockRefreshError as E;
@@ -558,8 +599,8 @@ impl<'a> SeparateStockScope<'a> {
             .deadline_ms
             .filter(|ms| (1..=30_000).contains(ms))
             .ok_or(E::Invalid)?;
-        if owner.get_database_backend() != DbBackend::Postgres
-            || index.get_database_backend() != DbBackend::Postgres
+        if owner != DbBackend::Postgres
+            || index != DbBackend::Postgres
             || request.index_storage_id.is_nil()
             || request.channel_id.is_nil()
             || request.baseline_id.is_nil()
@@ -583,6 +624,13 @@ impl<'a> SeparateStockScope<'a> {
             .execute_unprepared("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             .await?;
         cap_statement_timeout(transaction, self.budget).await?;
+        self.lock_current_owner(transaction).await
+    }
+
+    async fn lock_current_owner(
+        &self,
+        transaction: &DatabaseTransaction,
+    ) -> Result<Vec<InventoryChannelStockObservation>, ChannelStockRefreshError> {
         let observations = lock_channel_stock_in_transaction(
             transaction,
             &self.request.context,

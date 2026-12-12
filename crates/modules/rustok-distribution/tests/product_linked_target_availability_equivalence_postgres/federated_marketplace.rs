@@ -1,5 +1,6 @@
 //! One offer lifecycle in the shared two-database M8 scenario.
 use rustok_core::MigrationTrait;
+use rustok_distribution::commerce_index::{CommerceIndexScope, verify_commerce_in_index_snapshot};
 use rustok_distribution::inventory_index::{
     ChannelStockRefresh, ChannelStockRefreshError, publish_channel_stock_to_separate_store,
     read_verified_channel_stock_from_separate_store,
@@ -287,6 +288,48 @@ pub(super) async fn exercise_offer_publication(
         assert_eq!(eligible.len(), selection.candidates.len());
         Ok::<_, Box<dyn std::error::Error + Send + Sync>>(eligible)
     };
+    type Pause = (oneshot::Sender<()>, oneshot::Receiver<()>);
+    let joined_page = async |query: IndexQuery,
+                             prices: &StorefrontVariantBasePriceSnapshot,
+                             pause: Option<Pause>|
+           -> TestResult<IndexQueryPage> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        tokio::time::timeout_at(deadline.into(), async {
+            let source = Arc::new(owner.begin().await?);
+            source.execute_unprepared(
+                "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ; SET LOCAL statement_timeout = '2s'",
+            ).await?;
+            let pinned = source.clone();
+            let prices = prices.clone();
+            let stock = stock_request.clone();
+            let buyer = selection.clone();
+            let buyer_context = context.clone();
+            let result = port.execute_query_from_snapshot(deadline, move |target| {
+                Box::pin(async move {
+                    let eligible = verify_commerce_in_index_snapshot(
+                        &pinned,
+                        target,
+                        CommerceIndexScope {
+                            prices: &prices,
+                            stock: &stock,
+                            buyer: &buyer,
+                            buyer_context: &buyer_context,
+                        },
+                    ).await.map_err(|error| DbErr::Custom(error.to_string()))?;
+                    if let Some((admitted, resume)) = pause {
+                        admitted.send(()).map_err(|_| DbErr::Custom("writer stopped".into()))?;
+                        resume.await.map_err(|_| DbErr::Custom("writer did not resume".into()))?;
+                    }
+                    stock_query(&query, &eligible.into_iter().collect())
+                        .map_err(|error| DbErr::Custom(error.to_string()))
+                })
+            }).await;
+            // Keep the owner locks and check the original session through page/count.
+            source.execute_unprepared("SELECT 1").await?;
+            Arc::try_unwrap(source).map_err(|_| "owner snapshot still in use")?.rollback().await?;
+            Ok(result?)
+        }).await?
+    };
     let agree = async |expected: &[(Uuid, i32)]| -> TestResult<()> {
         let current = buyer
             .match_buyer_seller_offers(context.clone(), selection.clone())
@@ -319,7 +362,34 @@ pub(super) async fn exercise_offer_publication(
         .filter(|(variant, _, _)| native_eligible[variant] > 0)
         .map(|(_, amount, product)| (amount, product))
         .collect::<Vec<_>>();
-        compare_pages(port, query, prices, &eligible, &ordered).await?;
+        let mut next = query.clone();
+        for index in 0..ordered.len().max(1) {
+            let page = joined_page(next.clone(), prices, None).await?;
+            let has_more = index + 1 < ordered.len();
+            assert_eq!(page.has_more, has_more);
+            assert_eq!(page.next_cursor.is_some(), has_more);
+            if let Some(token) = &page.next_cursor {
+                assert_eq!(
+                    CursorCodec::decode_scoped_for_query(
+                        token,
+                        &stock_query(&next, &eligible)?,
+                        port.registry(),
+                    )?
+                    .order_values,
+                    [IndexValue::Decimal(ordered[index].0)]
+                );
+                next.pagination = Pagination::Cursor {
+                    first: 1,
+                    after: Some(token.clone()),
+                };
+            }
+            let ids = ordered
+                .get(index)
+                .map(|(_, id)| *id)
+                .into_iter()
+                .collect::<Vec<_>>();
+            assert_ids_ordered(page, &ids, ordered.len() as u64);
+        }
         assert_eq!(
             current
                 .iter()
@@ -354,6 +424,58 @@ pub(super) async fn exercise_offer_publication(
     );
     agree(&[(LISTING_A, 1), (LISTING_B, 1)]).await?;
 
+    // A target update can land after the joined witness. The in-flight page
+    // must still use the admitted snapshot; a fresh request must reject it.
+    let stock_key = rustok_distribution::inventory_index::channel_stock_entity_id(
+        VARIANT_A_ID,
+        prices.channel_id(),
+        CHANNEL,
+    );
+    let stock_payload = |quantity| {
+        format!(
+        "UPDATE index_entities SET payload = jsonb_set(payload, '{{available,value}}', '{quantity}')
+         WHERE entity_id = '{stock_key}' AND entity_name = 'variant-channel-stock'",
+    )
+    };
+    let (admitted, wait_admitted) = oneshot::channel();
+    let (resume, wait_resume) = oneshot::channel();
+    let during = joined_page(query.clone(), prices, Some((admitted, wait_resume)));
+    let change = async {
+        wait_admitted.await?;
+        // Independent owner connection: a Pricing row used for this page must
+        // still be held, not re-read from a potentially newer owner snapshot.
+        let competitor = connect(owner_url).await?;
+        let blocked = competitor
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                format!(
+                    "SELECT revision FROM pricing_base_price_revisions
+                 WHERE variant_id = '{VARIANT_A_ID}' FOR UPDATE NOWAIT"
+                ),
+            ))
+            .await;
+        competitor.close().await?;
+        assert!(
+            matches!(&blocked, Err(DbErr::Query(sea_orm::RuntimeErr::SqlxError(error)))
+                if error.as_database_error().and_then(|d| d.code()).as_deref() == Some("55P03")),
+            "{blocked:?}"
+        );
+        let changed = writer.execute_unprepared(&stock_payload(99)).await?;
+        assert_eq!(changed.rows_affected(), 1);
+        resume
+            .send(())
+            .map_err(|_| "snapshot reader did not resume")?;
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+    };
+    let (during, change) = tokio::join!(during, change);
+    change?;
+    let during = during?;
+    assert!(during.has_more && during.next_cursor.is_some());
+    assert_ids_ordered(during, &[PRODUCT_B_ID], 2);
+    assert!(joined_page(query.clone(), prices, None).await.is_err());
+    writer.execute_unprepared(&stock_payload(2)).await?;
+    agree(&[(LISTING_A, 1), (LISTING_B, 1)]).await?;
+
     // A changed stored payload with its old revision and receipt is not current.
     for version in [99, 1] {
         writer.execute_unprepared(&format!(
@@ -362,6 +484,7 @@ pub(super) async fn exercise_offer_publication(
         )).await?;
         if version == 99 {
             assert_unverified().await;
+            assert!(joined_page(query.clone(), prices, None).await.is_err());
         }
     }
     agree(&[(LISTING_A, 1), (LISTING_B, 1)]).await?;
@@ -583,7 +706,7 @@ pub(super) async fn exercise_offer_publication(
         Some(error) if error.code == "marketplace_listing.buyer_offer_index_unverified")
     );
     publish(request.clone()).await?;
-    let empty = fresh_page().await?;
+    let empty = joined_page(query.clone(), &changed_prices, None).await?;
     assert!(!empty.has_more && empty.next_cursor.is_none());
     assert_ids_ordered(empty, &[], 0);
     owner

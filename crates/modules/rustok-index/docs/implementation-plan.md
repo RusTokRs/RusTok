@@ -1213,7 +1213,14 @@ storefront stays Direct. The explicit Price witness now checks the exact
 Price/link deliveries, receipts and physical outgoing edges on the same
 read-only Index snapshot as page/count. The broad run rejects a changed edge
 ordinal and missing receipts even if the entity and revision still match.
-It does not replace the separate fence against owner changes.
+A non-serving composition now verifies the Price, Inventory and buyer-offer
+batches on that same Index snapshot, while the native owner transaction
+holds their revisions. A mismatched tenant, Channel or incomplete SKU set
+cannot produce a buyer page. The two-database run compares the real page,
+cursor and total against native owners, verifies lock contention, and
+distinguishes an already-admitted in-flight snapshot from a fresh read after
+an Index change. It does not adopt a live route or treat Product visibility
+and completeness as decisions made by Index.
 
 Run `bash scripts/verify/run-index-m8-evidence.sh --commerce-load` for the
 broad suite plus the bounded combined-query profile. It uses native Product

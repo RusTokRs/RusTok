@@ -6,6 +6,13 @@
 //! module-local CLI adapters.
 
 mod channel_index;
+#[cfg(all(
+    feature = "mod-inventory",
+    feature = "mod-marketplace_listing",
+    feature = "mod-pricing"
+))]
+pub mod commerce_index;
+
 #[cfg(all(feature = "mod-digital_key", feature = "mod-accounting"))]
 mod digital_key_accounting;
 mod generated_promotions;
