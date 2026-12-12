@@ -697,8 +697,15 @@ topic/partition incarnations and partition inventory, not just group name.
 Host delivery, standalone contract consumers and the independent build
 dispatcher check before joining and again before exposing the opened cursor;
 failed checks close the cursor without polling or committing offsets. The
-running-group observation does not reset positions and permits replicas.
-It is not a broker-issued lease against later administrative mutations.
+running-group observation reads offsets on the pinned physical topic and
+rechecks the saved group/topic/partition identity after those reads. It
+does not reset positions or require live tails to remain frozen, and permits
+replicas. The connector also checks the physical group ID around SDK
+initialization. Generation 1 retains its existing deployment-owned group
+contract; there is no new durable generation-1 group ledger or automatic
+restoration of a lost group. These observations are not a broker-issued
+lease against later administrative mutations. Source regressions are
+authored but unrun.
 
 ### Released successor same-route lifecycle
 
