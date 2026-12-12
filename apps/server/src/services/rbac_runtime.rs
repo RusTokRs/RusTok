@@ -1,7 +1,7 @@
 use crate::error::Error;
 use crate::error::Result;
 use async_trait::async_trait;
-use moka::future::Cache;
+use rustok_cache::LocalCache;
 use once_cell::sync::Lazy;
 use sea_orm::DatabaseConnection;
 use std::collections::hash_map::DefaultHasher;
@@ -131,13 +131,13 @@ struct CachedPermissionSnapshot {
     revision: Option<std::sync::Arc<rustok_rbac::StaticActorAuthorityRevision>>,
 }
 
-static USER_PERMISSION_CACHE: Lazy<Cache<PermissionCacheKey, CachedPermissionSnapshot>> =
+static USER_PERMISSION_CACHE: Lazy<LocalCache<PermissionCacheKey, CachedPermissionSnapshot>> =
     Lazy::new(|| {
-        Cache::builder()
-            .weigher(permission_cache_entry_weight)
-            .max_capacity(RBAC_PERMISSION_CACHE_MAX_WEIGHT_BYTES)
-            .time_to_live(Duration::from_secs(60))
-            .build()
+        LocalCache::weighted(
+            Duration::from_secs(60),
+            RBAC_PERMISSION_CACHE_MAX_WEIGHT_BYTES,
+            permission_cache_entry_weight,
+        )
     });
 
 fn permission_cache_entry_weight(
@@ -225,8 +225,7 @@ pub(crate) async fn invalidate_user_permissions_cache(
 pub(crate) async fn invalidate_all_user_permissions_cache() {
     super::rbac_request_scope::invalidate_current_rbac_request_scope_for_all();
     advance_permission_cache_global_epoch();
-    USER_PERMISSION_CACHE.invalidate_all();
-    USER_PERMISSION_CACHE.run_pending_tasks().await;
+    USER_PERMISSION_CACHE.invalidate_all().await;
 }
 
 pub(crate) async fn invalidate_user_rbac_caches(tenant_id: &uuid::Uuid, user_id: &uuid::Uuid) {
