@@ -52,8 +52,10 @@ pub enum ChannelStockRefreshError {
     Inventory(#[from] InventorySourceError),
     #[error("scoped stock refresh storage is unavailable")]
     Database(#[from] DbErr),
-    #[error("scoped stock Index write could not be verified")]
+    #[error("scoped stock Index storage or operation could not be verified")]
     Index,
+    #[error("the full channel stock batch is not current in the selected Index")]
+    IndexNotCurrent,
 }
 
 pub fn channel_stock_index_schema() -> Result<IndexSchema, DomainError> {
@@ -312,7 +314,7 @@ pub(super) async fn refresh_batch(
             for (channel_id, channel, observations) in batches {
                 for observation in observations {
                     let delivery =
-                        stock_delivery(tenant, &schema, channel_id, channel, observation)?;
+                        stock_delivery(tenant, &schema, channel_id, channel, &observation)?;
                     outcomes.push(
                         store
                             .apply_in_transaction(&tx, &registry, &delivery)
@@ -351,10 +353,10 @@ fn stock_delivery(
     schema: &IndexSchema,
     channel_id: Uuid,
     channel: &str,
-    observation: InventoryChannelStockObservation,
+    observation: &InventoryChannelStockObservation,
 ) -> Result<MutationDelivery, ChannelStockRefreshError> {
     use ChannelStockRefreshError as E;
-    let stock = observation.stock;
+    let stock = &observation.stock;
     let entity_id = channel_stock_entity_id(stock.variant_id, channel_id, channel);
     let key = EntityKey {
         tenant_id: tenant,
@@ -409,81 +411,17 @@ pub async fn publish_channel_stock_to_separate_store(
     request: ChannelStockRefresh,
 ) -> Result<Vec<MutationApplyOutcome>, ChannelStockRefreshError> {
     use ChannelStockRefreshError as E;
-    let channel = request
-        .context
-        .channel
-        .as_deref()
-        .filter(|slug| !slug.is_empty() && slug.len() <= 100)
-        .ok_or(E::Invalid)?;
-    let tenant = request
-        .context
-        .tenant_id
-        .parse::<Uuid>()
-        .ok()
-        .filter(|id| !id.is_nil())
-        .ok_or(E::Invalid)?;
-    let budget = request
-        .context
-        .deadline_ms
-        .filter(|ms| (1..=30_000).contains(ms))
-        .ok_or(E::Invalid)?;
-    if owner.get_database_backend() != DbBackend::Postgres
-        || index.get_database_backend() != DbBackend::Postgres
-        || request.index_storage_id.is_nil()
-        || request.channel_id.is_nil()
-        || request.baseline_id.is_nil()
-        || !(1..=MAX_SOURCE_PAGE).contains(&request.variants.len())
-    {
-        return Err(E::Invalid);
-    }
-
-    tokio::time::timeout(Duration::from_millis(budget), async {
+    let scope = SeparateStockScope::new(owner, index, &request)?;
+    tokio::time::timeout(Duration::from_millis(scope.budget), async {
         let owner_tx = owner.begin().await?;
         let result = async {
-            owner_tx
-                .execute_unprepared("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-                .await?;
-            cap_statement_timeout(&owner_tx, budget).await?;
-            let observations = lock_channel_stock_in_transaction(
-                &owner_tx,
-                &request.context,
-                request.baseline_id,
-                &request.variants,
-            )
-            .await?;
-            let selected = owner_tx
-                .query_one_raw(Statement::from_sql_and_values(
-                    DbBackend::Postgres,
-                    format!(
-                        "SELECT channel_id FROM ({POSTGRES_ACTIVE_CHANNEL_SELECTORS}) channel
-                         WHERE tenant_id = $1 AND channel_id = $2 AND slug = $3
-                         FOR SHARE OF channel NOWAIT"
-                    ),
-                    [tenant.into(), request.channel_id.into(), channel.into()],
-                ))
-                .await?;
-            if selected.is_none() {
-                return Err(E::ChannelNotCurrent);
-            }
-            lock_live_stock_identities(&owner_tx, tenant, &observations).await?;
-            let schema = channel_stock_index_schema().map_err(|_| E::Index)?;
-            let mut registry = SchemaRegistry::new();
-            registry
-                .register_batch([schema.clone()])
-                .map_err(|_| E::Index)?;
-            let mut deliveries = observations
-                .into_iter()
-                .map(|row| stock_delivery(tenant, &schema, request.channel_id, channel, row))
-                .collect::<Result<Vec<_>, _>>()?;
-            deliveries.sort_unstable_by_key(|delivery| delivery.mutation().key().entity_id);
+            let observations = scope.lock_owner(&owner_tx).await?;
+            let (schema, registry, deliveries) = scope.deliveries(&observations)?;
             let index_tx = index.begin().await?;
             let write = async {
-                cap_statement_timeout(&index_tx, budget).await?;
-                lock_index_storage_identity(&index_tx, request.index_storage_id)
-                    .await
-                    .map_err(|_| E::Index)?;
+                scope.lock_target(&index_tx).await?;
                 PostgresSchemaRegistrationStore::new(index.clone())
-                    .register_in_mutation_transaction(&index_tx, tenant, &schema)
+                    .register_in_mutation_transaction(&index_tx, scope.tenant, &schema)
                     .await
                     .map_err(|_| E::Index)?;
                 let store = PostgresMutationStore::new(index.clone());
@@ -528,6 +466,188 @@ pub async fn publish_channel_stock_to_separate_store(
     })
     .await
     .map_err(|_| E::Deadline)?
+}
+
+/// Verified availability for one SKU in the requested channel and snapshot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VerifiedChannelStock {
+    pub variant_id: Uuid,
+    pub product_id: Uuid,
+    /// None only for a confirmed retained deletion; Some(0) is live zero.
+    pub available: Option<i32>,
+}
+
+/// Verify the whole bounded, Product-admitted candidate batch before applying
+/// stock predicates, ordering or pagination. This explicit shadow read takes
+/// one owner snapshot, holds its original revisions and requires the exact
+/// current payload or tombstone and receipt in the selected Index. It does not
+/// repair either database, fall back, or certify buyer visibility.
+pub async fn read_verified_channel_stock_from_separate_store(
+    owner: &DatabaseConnection,
+    index: &DatabaseConnection,
+    request: ChannelStockRefresh,
+) -> Result<Vec<VerifiedChannelStock>, ChannelStockRefreshError> {
+    use ChannelStockRefreshError as E;
+    let scope = SeparateStockScope::new(owner, index, &request)?;
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(scope.budget);
+    let result = tokio::time::timeout_at(deadline, async {
+        let source = owner.begin().await?;
+        let observations = scope.lock_owner(&source).await?;
+        let (_, registry, deliveries) = scope.deliveries(&observations)?;
+        let target = index.begin().await?;
+        scope.lock_target(&target).await?;
+        if !PostgresMutationStore::lock_current_deliveries_in_transaction(
+            &target,
+            &registry,
+            &deliveries,
+        )
+        .await
+        .map_err(|_| E::Index)?
+        {
+            return Err(E::IndexNotCurrent);
+        }
+        source.execute_unprepared("SELECT 1").await?;
+        target.rollback().await?;
+        source.rollback().await?;
+        Ok(observations
+            .into_iter()
+            .map(|row| VerifiedChannelStock {
+                variant_id: row.stock.variant_id,
+                product_id: row.stock.product_id,
+                available: row.available,
+            })
+            .collect())
+    })
+    .await
+    .map_err(|_| E::Deadline)?;
+    if tokio::time::Instant::now() >= deadline {
+        return Err(E::Deadline);
+    }
+    result
+}
+
+struct SeparateStockScope<'a> {
+    request: &'a ChannelStockRefresh,
+    tenant: Uuid,
+    channel: &'a str,
+    budget: u64,
+}
+
+impl<'a> SeparateStockScope<'a> {
+    fn new(
+        owner: &DatabaseConnection,
+        index: &DatabaseConnection,
+        request: &'a ChannelStockRefresh,
+    ) -> Result<Self, ChannelStockRefreshError> {
+        use ChannelStockRefreshError as E;
+        let channel = request
+            .context
+            .channel
+            .as_deref()
+            .filter(|slug| !slug.is_empty() && slug.len() <= 100)
+            .ok_or(E::Invalid)?;
+        let tenant = request
+            .context
+            .tenant_id
+            .parse::<Uuid>()
+            .ok()
+            .filter(|id| !id.is_nil())
+            .ok_or(E::Invalid)?;
+        let budget = request
+            .context
+            .deadline_ms
+            .filter(|ms| (1..=30_000).contains(ms))
+            .ok_or(E::Invalid)?;
+        if owner.get_database_backend() != DbBackend::Postgres
+            || index.get_database_backend() != DbBackend::Postgres
+            || request.index_storage_id.is_nil()
+            || request.channel_id.is_nil()
+            || request.baseline_id.is_nil()
+            || !(1..=MAX_SOURCE_PAGE).contains(&request.variants.len())
+        {
+            return Err(E::Invalid);
+        }
+        Ok(Self {
+            request,
+            tenant,
+            channel,
+            budget,
+        })
+    }
+
+    async fn lock_owner(
+        &self,
+        transaction: &DatabaseTransaction,
+    ) -> Result<Vec<InventoryChannelStockObservation>, ChannelStockRefreshError> {
+        transaction
+            .execute_unprepared("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            .await?;
+        cap_statement_timeout(transaction, self.budget).await?;
+        let observations = lock_channel_stock_in_transaction(
+            transaction,
+            &self.request.context,
+            self.request.baseline_id,
+            &self.request.variants,
+        )
+        .await?;
+        let selected = transaction
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                format!(
+                    "SELECT channel_id FROM ({POSTGRES_ACTIVE_CHANNEL_SELECTORS}) channel
+                 WHERE tenant_id = $1 AND channel_id = $2 AND slug = $3
+                 FOR SHARE OF channel NOWAIT"
+                ),
+                [
+                    self.tenant.into(),
+                    self.request.channel_id.into(),
+                    self.channel.into(),
+                ],
+            ))
+            .await?;
+        if selected.is_none() {
+            return Err(ChannelStockRefreshError::ChannelNotCurrent);
+        }
+        lock_live_stock_identities(transaction, self.tenant, &observations).await?;
+        Ok(observations)
+    }
+
+    async fn lock_target(
+        &self,
+        transaction: &DatabaseTransaction,
+    ) -> Result<(), ChannelStockRefreshError> {
+        cap_statement_timeout(transaction, self.budget).await?;
+        lock_index_storage_identity(transaction, self.request.index_storage_id)
+            .await
+            .map_err(|_| ChannelStockRefreshError::Index)
+    }
+
+    fn deliveries(
+        &self,
+        observations: &[InventoryChannelStockObservation],
+    ) -> Result<(IndexSchema, SchemaRegistry, Vec<MutationDelivery>), ChannelStockRefreshError>
+    {
+        use ChannelStockRefreshError as E;
+        let schema = channel_stock_index_schema().map_err(|_| E::Index)?;
+        let mut registry = SchemaRegistry::new();
+        registry
+            .register_batch([schema.clone()])
+            .map_err(|_| E::Index)?;
+        let mut deliveries = observations
+            .iter()
+            .map(|row| {
+                stock_delivery(
+                    self.tenant,
+                    &schema,
+                    self.request.channel_id,
+                    self.channel,
+                    row,
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        deliveries.sort_unstable_by_key(|delivery| delivery.mutation().key().entity_id);
+        Ok((schema, registry, deliveries))
+    }
 }
 
 async fn lock_live_stock_identities(

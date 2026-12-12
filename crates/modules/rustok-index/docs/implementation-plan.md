@@ -1171,8 +1171,12 @@ An explicit Inventory publisher
 pins one Channel and up to 128 native SKU revisions, including retained
 deletions, while another PostgreSQL database commits the complete stock page
 and its receipts. It preserves a live zero, refuses unmatched storage, and
-does not acknowledge an event or advance a backfill checkpoint. Listing and
-Seller now provide a native PostgreSQL revision fence for one bounded
+does not acknowledge an event or advance a backfill checkpoint. Its explicit
+shadow reader requires a matching row (or retained tombstone), exact payload,
+and receipt for every selected SKU before returning the batch. A warehouse
+visibility change with unchanged physical stock invalidates old channel rows;
+untracked SKU, stale payload, missing receipt and unavailable owner state do
+not become a zero or a partial page. Listing and Seller now provide a native PostgreSQL revision fence for one bounded
 seller/market/channel batch. The non-serving Marketplace publisher holds both
 sets of owner locks while committing the entire batch and its receipts in the
 separate Index. Seller suspension, reactivation, changed terms and archival

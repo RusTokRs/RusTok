@@ -1,8 +1,8 @@
 use crate::inventory_index::{
-    ChannelStockEventScopes, ChannelStockRefresh, ChannelStockRefreshError,
+    ChannelStockEventScopes, ChannelStockRefresh, ChannelStockRefreshError, VerifiedChannelStock,
     channel_stock_entity_id, channel_stock_index_schema, configure_channel_stock_events,
-    publish_channel_stock_to_separate_store, refresh_channel_stock_index,
-    register_channel_stock_query_admission,
+    publish_channel_stock_to_separate_store, read_verified_channel_stock_from_separate_store,
+    refresh_channel_stock_index, register_channel_stock_query_admission,
 };
 use rustok_index::MutationApplyOutcome;
 use rustok_inventory::source_history::{
@@ -469,6 +469,12 @@ async fn exercise_separate_target(
     )).await?;
     let publish =
         async |request| publish_channel_stock_to_separate_store(db, target, request).await;
+    let read =
+        async |request| read_verified_channel_stock_from_separate_store(db, target, request).await;
+    assert!(matches!(
+        read(request.clone()).await,
+        Err(ChannelStockRefreshError::IndexNotCurrent)
+    ));
     let mut unauthorized = request.clone();
     unauthorized.context.claims.clear();
     unauthorized.channel_id = Uuid::new_v4();
@@ -483,6 +489,35 @@ async fn exercise_separate_target(
     assert!(matches!(
         publish(wrong_destination).await,
         Err(ChannelStockRefreshError::Index)
+    ));
+
+    let mut wrong_read_target = request.clone();
+    wrong_read_target.index_storage_id = Uuid::from_u128(71);
+    assert!(matches!(
+        read(wrong_read_target).await,
+        Err(ChannelStockRefreshError::Index)
+    ));
+    let mut unauthorized_read = request.clone();
+    unauthorized_read.context.claims.clear();
+    assert!(matches!(
+        read(unauthorized_read).await,
+        Err(ChannelStockRefreshError::Inventory(
+            InventorySourceError::Forbidden
+        ))
+    ));
+    let mut wrong_read_channel = request.clone();
+    wrong_read_channel.context = wrong_read_channel.context.with_channel("beta");
+    assert!(matches!(
+        read(wrong_read_channel).await,
+        Err(ChannelStockRefreshError::ChannelNotCurrent)
+    ));
+    let mut untracked = request.clone();
+    untracked.variants.push(Uuid::new_v4());
+    assert!(matches!(
+        read(untracked).await,
+        Err(ChannelStockRefreshError::Inventory(
+            InventorySourceError::StateUnverified
+        ))
     ));
 
     // Refuse the second sorted key after the first key was written. Neither
@@ -531,6 +566,36 @@ async fn exercise_separate_target(
     registry.register_batch([schema.clone()])?;
     let port = PostgresIndexQueryPort::new(target.clone(), Arc::new(registry));
     assert_channel(&port, alpha, "alpha", Some(0)).await?;
+    let verified = |available| {
+        [
+            VerifiedChannelStock {
+                variant_id: VARIANT,
+                product_id: PRODUCT_A,
+                available: Some(available),
+            },
+            VerifiedChannelStock {
+                variant_id: SECOND,
+                product_id: PRODUCT_B,
+                available: None,
+            },
+        ]
+    };
+    assert_eq!(read(request.clone()).await?, verified(0));
+    let live = channel_stock_entity_id(VARIANT, alpha, "alpha");
+    for quantity in [99, 0] {
+        target.execute_unprepared(&format!(
+            "UPDATE index_entities SET payload = jsonb_set(payload, '{{available,value}}', '{quantity}')
+             WHERE entity_id = '{live}'"
+        )).await?;
+        if quantity != 0 {
+            assert!(matches!(
+                read(request.clone()).await,
+                Err(ChannelStockRefreshError::IndexNotCurrent)
+            ));
+            // Verification never repairs a mismatched payload or replaces its receipt.
+            assert_channel(&port, alpha, "alpha", Some(quantity)).await?;
+        }
+    }
     let deleted = channel_stock_entity_id(SECOND, alpha, "alpha");
     assert!(target.query_one_raw(Statement::from_string(
         DbBackend::Postgres,
@@ -549,6 +614,13 @@ async fn exercise_separate_target(
         )
         .await?;
     assert_channel(&port, alpha, "alpha", Some(0)).await?;
+    assert!(
+        matches!(
+            read(request.clone()).await,
+            Err(ChannelStockRefreshError::IndexNotCurrent)
+        ),
+        "unchanged physical stock still needs a new channel projection after routing changes"
+    );
     let refreshed = publish(request.clone()).await?;
     assert!(
         refreshed
@@ -556,12 +628,33 @@ async fn exercise_separate_target(
             .any(|outcome| matches!(outcome, MutationApplyOutcome::Applied { .. }))
     );
     assert_channel(&port, alpha, "alpha", Some(available)).await?;
-    let outcome = publish(request).await?;
+    assert_eq!(
+        read(request.clone()).await?,
+        verified(i32::try_from(available)?)
+    );
+    let outcome = publish(request.clone()).await?;
     assert!(
         outcome
             .iter()
             .all(|result| matches!(result, MutationApplyOutcome::Duplicate { .. }))
     );
+    // Keep the correct rows but lose one tombstone receipt. The reader
+    // must not return the still-current live SKU as a partial batch.
+    target
+        .execute_unprepared(&format!(
+            "DELETE FROM index_inbox WHERE source_name = 'inventory-channel-stock'
+          AND entity_id = '{deleted}'"
+        ))
+        .await?;
+    assert_channel(&port, alpha, "alpha", Some(available)).await?;
+    assert!(matches!(
+        read(request).await,
+        Err(ChannelStockRefreshError::IndexNotCurrent)
+    ));
+    #[allow(clippy::print_stdout)]
+    {
+        println!("M8 separate Index verifies current channel stock before returning a batch");
+    }
     assert_eq!(
         fixture.inbox_count().await,
         owner_receipts,

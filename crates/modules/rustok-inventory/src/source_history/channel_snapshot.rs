@@ -29,7 +29,7 @@ pub async fn load_channel_stock_in_transaction(
 }
 
 /// Pin the baseline and requested revision rows until an explicit destination
-/// write finishes. Inventory changes, including warehouse routing and retained
+/// write or verified read finishes. Inventory changes, including warehouse routing and retained
 /// deletion, update these revisions in their owner transaction. A contested
 /// lock or a changed repeatable-read snapshot refuses instead of waiting.
 pub async fn lock_channel_stock_in_transaction(

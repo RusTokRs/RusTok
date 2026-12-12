@@ -21,9 +21,10 @@ use rustok_index::{
 use sea_orm::DatabaseConnection;
 
 pub use channel_projection::{
-    ChannelStockRefresh, ChannelStockRefreshError, channel_stock_entity_id,
+    ChannelStockRefresh, ChannelStockRefreshError, VerifiedChannelStock, channel_stock_entity_id,
     channel_stock_index_schema, publish_channel_stock_to_separate_store,
-    refresh_channel_stock_index, register_channel_stock_query_admission,
+    read_verified_channel_stock_from_separate_store, refresh_channel_stock_index,
+    register_channel_stock_query_admission,
 };
 pub use channel_scope::{
     ChannelStockBackfillPage, ChannelStockCheckpoint, ChannelStockEventScopes,

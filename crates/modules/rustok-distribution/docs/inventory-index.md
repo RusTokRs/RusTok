@@ -237,6 +237,23 @@ worker/lease-owner label, not source authority; the canonical runner acquires/fe
 original durable job before mutations. Busy is held, a bounded yield is resumable, and completion
 checks the retained job/checkpoint rather than adding an independent ACK ledger.
 
+## Verified shadow reads with separate storage
+
+`read_verified_channel_stock_from_separate_store` checks one selected Index
+database against a complete, Product-admitted batch of up to 128 SKUs in one
+active channel. It shares the native PostgreSQL fences used by publication:
+exact tenant, active Inventory baseline, Channel UUID and slug, and live
+Product/Variant bindings. The caller supplies the complete batch before any
+stock filter, sort, page or exact count. For every SKU, including retained
+deletions, the read verifies the current revision, stored payload or tombstone
+and original receipt under one bounded call. A warehouse visibility change
+invalidates the old quantity even if physical stock is unchanged.
+
+`Some(0)` is live zero, `None` is a confirmed deletion, and a stale, missing
+or unverifiable record rejects the whole batch. This read never publishes or
+repairs records. It does not establish a joint Commerce snapshot, serving
+admission, automatic delivery or a storefront change.
+
 ## Known Limitations / Pending Implementation
 
 - **Failed-job recovery is not covered by the Inventory evidence.** The scenario
