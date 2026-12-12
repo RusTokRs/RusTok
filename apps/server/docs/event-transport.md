@@ -233,9 +233,12 @@ persistence and broker offsets. Social Graph also settles its exact Outbox
 retention obligations when consuming the transitional route.
 
 On worker hosts, Events checks the Iggy consumer whenever the selected profile
-requires Iggy. Outbox relay startup follows the presence of a relay in the
-selected runtime. In `outbox_iggy`, the consumer opens its cursors before the
-relay starts. Repeated startup checks the Iggy worker even while the relay is
+requires Iggy. Outbox relay admission and its required-worker readiness
+inventory follow the selected profile, not the presence of a configuration.
+Outbox and the historical drain require a relay; standalone Iggy prohibits
+one. A missing or unexpected relay configuration refuses startup before
+starting any delivery worker. In `outbox_iggy`, the consumer opens its
+cursors before the relay starts. Repeated startup checks the Iggy worker even while the relay is
 running. During shutdown both workers drain before the dispatcher and broker
 close. If a topic is waiting to reopen its cursor on a delivery error when
 shutdown arrives, the topic reports the most recent cursor close result. A
