@@ -2191,7 +2191,12 @@ tenant-lifecycle fence must see platform-scope transitions for the same
 slug from inside a tenant transaction. Scope discrimination for this
 table is application-level (`tenant_id` predicate plus the
 Platform-before-Tenant activation lock order), consistent with the
-transition watchdog reading all checkpoints.
+transition watchdog reading candidates across tenants. Its own query excludes
+known settled, intervention-required, and point-of-no-return states before
+loading checkpoint rows. Invalid candidate data is reported per row without
+blocking other candidates or being repaired. Operator and fence reads still
+use their existing unresolved-checkpoint contract. The watchdog query does
+not paginate eligible rows.
 
 ## Verification
 

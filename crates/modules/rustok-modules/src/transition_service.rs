@@ -894,18 +894,22 @@ impl SeaOrmModuleTransitionService {
         let security_registry = SeaOrmSecurityEpochStore::load_registry(&self.db)
             .await
             .map_err(database_error)?;
-        let active = TransitionCheckpointStore::list_active_checkpoints(&self.db)
+        let candidates = TransitionCheckpointStore::watchdog_candidates(&self.db)
             .await
             .map_err(store_error)?;
         let mut updated = Vec::new();
         let mut first_failure = None;
-        for observed in active {
-            // The unresolved listing deliberately includes
-            // intervention-required checkpoints for operator discovery.
-            // Ordinary intervention is already waiting for an operator.
-            // A point-of-no-return checkpoint remains discoverable, but must
-            // never be replaced with rollback-capable intervention.
-            if observed.state.requires_operator_attention()
+        for candidate in candidates {
+            let observed = match candidate {
+                Ok(checkpoint) => checkpoint,
+                Err(error) => {
+                    if first_failure.is_none() {
+                        first_failure = Some(store_error(error));
+                    }
+                    continue;
+                }
+            };
+            if observed.state.is_terminal()
                 || matches!(&observed.state, ModuleTransitionState::PointOfNoReturn { .. })
             {
                 continue;

@@ -403,3 +403,93 @@ async fn watchdog_reports_one_failed_append_and_still_commits_the_other_checkpoi
     // The failed checkpoint is still eligible on the next sweep.
     assert_eq!(service.evaluate_watchdog().await.unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn watchdog_skips_history_and_isolates_invalid_live_checkpoint_data() {
+    let db = setup_test_db().await;
+    let epoch = SeaOrmSecurityEpochStore::current(&db).await.unwrap();
+    let now = Utc::now();
+    let mut ids = Vec::new();
+    for (slug, state) in [
+        ("catalog", ModuleTransitionState::Converged { finalized_at: now }),
+        (
+            "checkout",
+            ModuleTransitionState::Observing {
+                timeout_at: now - Duration::minutes(1),
+            },
+        ),
+        (
+            "orders",
+            ModuleTransitionState::Observing {
+                timeout_at: now - Duration::minutes(1),
+            },
+        ),
+    ] {
+        let operation_id = Uuid::new_v4();
+        let checkpoint = ModuleTransitionCheckpoint {
+            operation_id,
+            revision: 1,
+            module_slug: slug.to_string(),
+            tenant_id: None,
+            predecessor_digest: None,
+            candidate_digest: "sha256:candidate".to_string(),
+            state,
+            security_epoch: epoch,
+            fences: ConflictFenceSet::new(vec![]),
+            recovery_attempt_count: 0,
+            created_at: now - Duration::minutes(2),
+            updated_at: now,
+        };
+        TransitionCheckpointStore::save_checkpoint_for_test(&db, &checkpoint)
+            .await
+            .unwrap();
+        ids.push(operation_id);
+    }
+
+    // SQLite fixtures intentionally contain invalid JSON. A terminal row is
+    // not automatic work, even if its other fields are no longer readable.
+    for (sql, operation_id) in [
+        (
+            "UPDATE module_transition_checkpoints SET fences = '{' WHERE operation_id = ?1",
+            ids[0],
+        ),
+        (
+            "UPDATE module_transition_checkpoints SET state = '{' WHERE operation_id = ?1",
+            ids[1],
+        ),
+    ] {
+        let changed = db
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                sql,
+                [operation_id.into()],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(changed.rows_affected(), 1);
+    }
+
+    assert!(evaluate_transition_watchdog(&db).await.is_err());
+    let healthy = TransitionCheckpointStore::load_checkpoint(&db, ids[2])
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(healthy.revision, 2);
+    assert!(matches!(
+        healthy.state,
+        ModuleTransitionState::InterventionRequired { .. }
+    ));
+    assert!(TransitionCheckpointStore::load_checkpoint(&db, ids[1]).await.is_err());
+
+    // Removing the bad live fixture leaves only records that the watchdog
+    // must ignore. The operator/store reader has not hidden malformed history.
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "DELETE FROM module_transition_checkpoints WHERE operation_id = ?1",
+        [ids[1].into()],
+    ))
+    .await
+    .unwrap();
+    assert!(evaluate_transition_watchdog(&db).await.unwrap().is_empty());
+    assert!(TransitionCheckpointStore::load_checkpoint(&db, ids[0]).await.is_err());
+}

@@ -6,8 +6,8 @@
 use chrono::{DateTime, Utc};
 use sea_orm::{
     ActiveModelBehavior, ActiveModelTrait, ColumnTrait, ConnectionTrait, DeriveEntityModel,
-    DerivePrimaryKey, DeriveRelation, EntityTrait, EnumIter, PrimaryKeyTrait, QueryFilter, Set,
-    Statement,
+    DerivePrimaryKey, DeriveRelation, EntityTrait, EnumIter, FromQueryResult, PrimaryKeyTrait,
+    QueryFilter, Set, Statement,
 };
 use thiserror::Error;
 use uuid::Uuid;
@@ -266,6 +266,58 @@ impl TransitionCheckpointStore {
     ) -> Result<Vec<ModuleTransitionCheckpoint>, TransitionStoreError> {
         let models = transition_checkpoint_entity::Entity::find().all(db).await?;
         active_checkpoints_from_models(models)
+    }
+
+    /// Reads only checkpoints the automatic watchdog may still advance.
+    /// Keep the operator/fence readers separate: they must still see
+    /// intervention-required and point-of-no-return checkpoints.
+    ///
+    /// Rows with unknown or unreadable state tags remain candidates. Decode
+    /// each selected row independently so a corrupt checkpoint is reported
+    /// without preventing the watchdog from seeing other rows.
+    pub(crate) async fn watchdog_candidates<C: ConnectionTrait>(
+        db: &C,
+    ) -> Result<Vec<Result<ModuleTransitionCheckpoint, TransitionStoreError>>, TransitionStoreError>
+    {
+        let backend =
+            SupportedBackend::new(db.get_database_backend()).map_err(sea_orm::DbErr::from)?;
+        // These tags are the durable serde variant names, not the UI labels
+        // returned by ModuleTransitionState::name().
+        let state_tag = match backend {
+            SupportedBackend::Postgres => "state ->> 'state'",
+            SupportedBackend::Sqlite => {
+                "CASE WHEN json_valid(state) THEN json_extract(state, '$.state') END"
+            }
+        };
+        let rows = db
+            .query_all_raw(Statement::from_string(
+                backend.db_backend(),
+                format!(
+                    "SELECT operation_id, revision, module_slug, tenant_id, predecessor_digest, \
+                     candidate_digest, state, security_epoch, fences, recovery_attempt_count, \
+                     created_at, updated_at FROM module_transition_checkpoints \
+                     WHERE COALESCE({state_tag}, '') NOT IN (\
+                        'Converged', 'RecoveredToPredecessor', 'InterventionRequired', 'PointOfNoReturn'\
+                     )"
+                ),
+            ))
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                let checkpoint = transition_checkpoint_entity::Model::from_query_result(&row, "")
+                    .map_err(TransitionStoreError::from)
+                    .and_then(checkpoint_from_model);
+                if checkpoint.is_err() {
+                    tracing::warn!(
+                        operation_id = ?backend.uuid_from_row(&row, "operation_id").ok(),
+                        error_code = "module_transition_watchdog_invalid_checkpoint",
+                        "Watchdog could not decode one checkpoint"
+                    );
+                }
+                checkpoint
+            })
+            .collect())
     }
 
     /// Lists unresolved checkpoints for a slug in every scope. Platform
