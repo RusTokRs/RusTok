@@ -248,6 +248,21 @@ generation-1 identity after a lost group, metadata-preserving broker
 restores, and cross-backend subscription restoration are not solved by
 these observations. Source regressions are authored but unrun.
 
+The connector now retains a connection-local pin for the admitted physical
+group ID across cursor reopen attempts and verifies it before exposing
+delivery and before ACK. A known missing or changed group is refused
+rather than recreated. Concurrent successful joins must agree on the pin.
+An explicit connector reconnect or process restart loses this in-memory
+pin; it is not the generation-1 durable registry.
+
+The accepted [subscription identity contract](../../../../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md#subscription-identity-and-recovery)
+requires durable generation-1 admission and controlled historical adoption.
+Next implementation must establish the fresh/adopted binding before
+delivery, verify it across independent processes and restarts, and retain
+the existing generation-2 release authority. Completion rows alone cannot
+establish group identity or prove that pending offsets survived. No schema
+or adoption command has been implemented yet.
+
 ## Host-global authority boundary
 
 Events delivery and Iggy connector controls are host-global. They must never
