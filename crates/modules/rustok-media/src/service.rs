@@ -2392,6 +2392,31 @@ impl MediaService {
     }
 
     #[tracing::instrument(skip(self), fields(tenant_id = %tenant_id, id = %id))]
+    // Called under the owner asset write fence. Keep result_blob_id as
+    // historical evidence, but invalidate every live claim and ready result.
+    async fn invalidate_asset_renditions(
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+        asset_id: Uuid,
+        reason: &str,
+    ) -> Result<()> {
+        RenditionEntity::update_many()
+            .col_expr(RenditionCol::State, sea_orm::sea_query::Expr::value(RenditionState::Failed.as_str()))
+            .col_expr(RenditionCol::AttemptId, sea_orm::sea_query::Expr::value(Option::<Uuid>::None))
+            .col_expr(RenditionCol::LastError, sea_orm::sea_query::Expr::value(reason))
+            .col_expr(RenditionCol::UpdatedAt, sea_orm::sea_query::Expr::value(Utc::now().fixed_offset()))
+            .filter(RenditionCol::TenantId.eq(tenant_id))
+            .filter(RenditionCol::AssetId.eq(asset_id))
+            .filter(RenditionCol::State.is_in([
+                RenditionState::Pending.as_str(),
+                RenditionState::Processing.as_str(),
+                RenditionState::Ready.as_str(),
+            ]))
+            .exec(transaction)
+            .await?;
+        Ok(())
+    }
+
     pub async fn delete(&self, tenant_id: Uuid, id: Uuid) -> Result<()> {
         if tenant_id.is_nil() {
             return Err(MediaError::NilTenantId);
@@ -2405,6 +2430,7 @@ impl MediaService {
             .await?
             .ok_or(MediaError::NotFound(id))?;
         if asset.lifecycle_state == AssetState::Deleted.as_str() {
+            Self::invalidate_asset_renditions(&transaction, tenant_id, id, "owner asset deleted").await?;
             transaction.commit().await?;
             return Ok(());
         }
@@ -2417,6 +2443,7 @@ impl MediaService {
             return Err(MediaError::AssetReferenced(id));
         }
         if asset.lifecycle_state == AssetState::DeletePending.as_str() {
+            Self::invalidate_asset_renditions(&transaction, tenant_id, id, "owner asset deleted").await?;
             transaction.commit().await?;
             self.reconcile_asset_deletion(tenant_id, id).await?;
             return Ok(());
@@ -2436,6 +2463,7 @@ impl MediaService {
             .update(&transaction)
             .await
             .map_err(|error| map_asset_reference_delete_error(error, id))?;
+        Self::invalidate_asset_renditions(&transaction, tenant_id, id, "owner asset deleted").await?;
         BlobEntity::update_many()
             .col_expr(
                 BlobCol::State,
@@ -2445,6 +2473,7 @@ impl MediaService {
                 BlobCol::DeleteRequestedAt,
                 sea_orm::sea_query::Expr::value(now),
             )
+            .filter(BlobCol::TenantId.eq(tenant_id))
             .filter(BlobCol::AssetId.eq(id))
             .filter(BlobCol::State.ne(BlobState::Deleted.as_str()))
             .exec(&transaction)
@@ -3100,6 +3129,9 @@ impl MediaService {
                             .exec(&transaction)
                             .await?;
                         if update.rows_affected == 1 {
+                            Self::invalidate_asset_renditions(
+                                &transaction, tenant_id, asset_id, "owner source object missing from storage",
+                            ).await?;
                             let updated_asset = AssetEntity::find_by_id(asset_id)
                                 .filter(AssetCol::TenantId.eq(tenant_id))
                                 .one(&transaction)
@@ -3149,6 +3181,8 @@ impl MediaService {
                                 sea_orm::sea_query::Expr::value(Utc::now().fixed_offset()),
                             )
                             .filter(RenditionCol::TenantId.eq(tenant_id))
+                            .filter(RenditionCol::AssetId.eq(asset_id))
+                            .filter(RenditionCol::State.eq(RenditionState::Ready.as_str()))
                             .filter(RenditionCol::ResultBlobId.eq(blob_id))
                             .exec(&transaction)
                             .await?;

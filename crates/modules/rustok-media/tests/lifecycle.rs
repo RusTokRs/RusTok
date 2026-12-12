@@ -738,6 +738,57 @@ async fn rendition_is_content_addressed_by_source_and_recipe_and_reuses_ready_re
 }
 
 #[tokio::test]
+async fn source_deletion_or_loss_invalidates_ready_and_processing_renditions() {
+    use sea_orm::{ActiveModelTrait, Set};
+    let (database, storage, _directory) = test_runtime().await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&database, tenant_id).await;
+    let service = MediaService::new(database.clone(), storage.clone());
+
+    for delete in [true, false] {
+        let item = service.upload(png_upload(tenant_id)).await.unwrap();
+        let ready = service.create_rendition(CreateRenditionInput {
+            tenant_id, asset_id: item.id, purpose: "thumbnail".into(), recipe: webp_recipe(),
+        }).await.unwrap();
+        let mut pending_recipe = webp_recipe();
+        pending_recipe.quality = 70;
+        let id = Uuid::new_v4();
+        let now = chrono::Utc::now().fixed_offset();
+        rendition::ActiveModel {
+            id: Set(id), tenant_id: Set(tenant_id), asset_id: Set(item.id),
+            source_blob_id: Set(ready.source_blob_id), result_blob_id: Set(None),
+            recipe_hash: Set(pending_recipe.digest().unwrap()),
+            recipe: Set(serde_json::to_value(&pending_recipe).unwrap()),
+            purpose: Set("preview".into()), state: Set(RenditionState::Processing.as_str().into()),
+            attempt_id: Set(Some(Uuid::new_v4())), created_at: Set(now), updated_at: Set(now),
+            last_error: Set(None),
+        }.insert(&database).await.unwrap();
+
+        if delete {
+            service.delete(tenant_id, item.id).await.unwrap();
+        } else {
+            storage.objects.delete(&object_store::path::Path::from(item.storage_path.as_str())).await.unwrap();
+            service.reconcile_storage(tenant_id, 100).await.unwrap();
+        }
+
+        let ready_row = rendition::Entity::find_by_id(ready.id).one(&database).await.unwrap().unwrap();
+        let pending_row = rendition::Entity::find_by_id(id).one(&database).await.unwrap().unwrap();
+        for row in [&ready_row, &pending_row] {
+            assert_eq!(row.state, RenditionState::Failed.as_str());
+            assert!(row.attempt_id.is_none());
+            assert!(row.last_error.is_some());
+        }
+        assert_eq!(ready_row.result_blob_id, Some(ready.result_blob_id));
+        assert!(pending_row.result_blob_id.is_none());
+        assert!(matches!(service.create_rendition(CreateRenditionInput {
+            tenant_id, asset_id: item.id, purpose: "preview".into(), recipe: pending_recipe,
+        }).await, Err(MediaError::NotFound(found)) if found == item.id));
+        let result_blob = blob::Entity::find_by_id(ready.result_blob_id).one(&database).await.unwrap().unwrap();
+        assert_eq!(result_blob.state, if delete { BlobState::Deleted.as_str() } else { BlobState::Ready.as_str() });
+    }
+}
+
+#[tokio::test]
 async fn rendition_reclaims_stale_processing_attempt_and_clears_fence() {
     use sea_orm::{ActiveModelTrait, Set};
     let (database, storage, _directory) = test_runtime().await;

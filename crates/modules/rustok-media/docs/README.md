@@ -186,6 +186,12 @@ still fences the attempt after PUT; the read deadline does not cancel PUT or
 database publication. These slots are separate from REST and rendition
 admission and do not bound all process memory.
 Recovery is request-driven; there is no autonomous rendition re-encoder.
+Asset deletion and confirmed loss of the active source invalidate Pending,
+Processing and Ready renditions in the owner asset transaction. Attempt IDs
+are cleared, but result blob IDs remain as historical evidence. Source loss
+does not delete otherwise intact rendition bytes; explicit asset deletion
+still owns physical cleanup. A missing rendition result on an active asset
+remains independently retryable.
 The write port marks in-progress conflicts retryable and releases the owner
 operation receipt, so the same idempotency key can resume the exact request.
 Expired sessions remain terminal conflicts. A successful presigned prepare receipt
