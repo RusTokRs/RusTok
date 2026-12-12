@@ -73,12 +73,36 @@ fn require_installed_transport(
 #[async_trait::async_trait]
 trait EventStartupRegistration: Send + Sync {
     fn publish(self: Box<Self>, ctx: &ServerRuntimeContext);
-    async fn abort(&self);
+    async fn abort(&self) -> rustok_core::Result<()>;
 }
 
-async fn abort_registration(registration: Option<&dyn EventStartupRegistration>) {
+/// Compensating cleanup is part of the host's shutdown evidence, not just a
+/// diagnostic log. Preserve the original startup error while closing
+/// admission if the resources cannot be proven released.
+async fn settle_startup_cleanup(
+    ctx: &ServerRuntimeContext,
+    cleanup: impl std::future::Future<Output = rustok_core::Result<()>>,
+    grace: Duration,
+) {
+    let failure = match tokio::time::timeout(grace, cleanup).await {
+        Ok(Ok(())) => return,
+        Ok(Err(_)) => "event_startup_cleanup_failed",
+        Err(_) => "event_startup_cleanup_timeout",
+    };
+    crate::services::app_lifecycle::record_runtime_shutdown_failure(
+        ctx,
+        "event startup resource cleanup",
+    );
+    StopHandle::ensure(ctx).request_stop();
+    tracing::warn!(failure_code = failure, "Event startup resource cleanup incomplete");
+}
+
+async fn abort_registration(
+    ctx: &ServerRuntimeContext,
+    registration: Option<&dyn EventStartupRegistration>,
+) {
     if let Some(registration) = registration {
-        registration.abort().await;
+        settle_startup_cleanup(ctx, registration.abort(), Duration::from_secs(5)).await;
     }
 }
 
@@ -328,13 +352,13 @@ async fn prepare_event_runtime(ctx: &ServerRuntimeContext, stop: &StopHandle) ->
             .ok_or_else(event_runtime_shutdown_error)
             .and_then(|result| result.map_err(|error| Error::BadRequest(error.to_string())));
         if let Err(error) = verification {
-            abort_registration(registration.as_deref()).await;
+            abort_registration(ctx, registration.as_deref()).await;
             return Err(error);
         }
     }
 
     if stop.is_stopping() {
-        abort_registration(registration.as_deref()).await;
+        abort_registration(ctx, registration.as_deref()).await;
         return Err(event_runtime_shutdown_error());
     }
 
@@ -342,7 +366,7 @@ async fn prepare_event_runtime(ctx: &ServerRuntimeContext, stop: &StopHandle) ->
     // generation listeners before returning the runtime, so no relay can publish into
     // an unobserved cache-generation channel.
     if let Err(error) = start_tenant_cache_generation_listener(ctx, cache.clone()).await {
-        abort_registration(registration.as_deref()).await;
+        abort_registration(ctx, registration.as_deref()).await;
         return Err(error.into());
     }
     if let Err(error) = start_rbac_cache_invalidation_listener(ctx, cache.clone()).await {
@@ -361,7 +385,7 @@ async fn prepare_event_runtime(ctx: &ServerRuntimeContext, stop: &StopHandle) ->
                 );
             }
         }
-        abort_registration(registration.as_deref()).await;
+        abort_registration(ctx, registration.as_deref()).await;
         return Err(error);
     }
     crate::services::cache_redis_status_monitor::start_cache_redis_status_monitor(
@@ -371,7 +395,7 @@ async fn prepare_event_runtime(ctx: &ServerRuntimeContext, stop: &StopHandle) ->
     .await;
 
     if !publish_event_runtime(ctx, stop, &runtime, &mut registration) {
-        abort_registration(registration.as_deref()).await;
+        abort_registration(ctx, registration.as_deref()).await;
         return Err(event_runtime_shutdown_error());
     }
     Ok(runtime)
@@ -736,8 +760,9 @@ mod tests {
                 panic!("stopped startup published an optional transport");
             }
 
-            async fn abort(&self) {
+            async fn abort(&self) -> rustok_core::Result<()> {
                 self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
             }
         }
         let aborted = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -753,9 +778,49 @@ mod tests {
             registration.is_some(),
             "refused publication must leave rollback authority intact"
         );
-        abort_registration(registration.as_deref()).await;
+        abort_registration(&ctx, registration.as_deref()).await;
         assert!(aborted.load(std::sync::atomic::Ordering::SeqCst));
         assert!(!ctx.shared_contains::<Arc<EventRuntime>>());
+    }
+
+    #[tokio::test]
+    async fn successful_startup_cleanup_does_not_close_admission() {
+        let ctx = ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            RustokSettings::default(),
+        );
+        settle_startup_cleanup(&ctx, async { Ok(()) }, Duration::from_secs(1)).await;
+        assert!(!StopHandle::ensure(&ctx).is_stopping());
+        crate::services::app_lifecycle::shutdown_runtime_workers(&ctx)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn failed_or_timed_out_startup_cleanup_remains_visible_to_shutdown() {
+        for timed_out in [false, true] {
+            let ctx = ServerRuntimeContext::new(
+                sea_orm::DatabaseConnection::default(),
+                RustokSettings::default(),
+            );
+            settle_startup_cleanup(
+                &ctx,
+                async {
+                    if timed_out {
+                        std::future::pending::<()>().await;
+                    }
+                    Err(rustok_core::Error::External("cleanup refused".into()))
+                },
+                Duration::ZERO,
+            ).await;
+            assert!(StopHandle::ensure(&ctx).is_stopping());
+            for _ in 0..2 {
+                let error = crate::services::app_lifecycle::shutdown_runtime_workers(&ctx)
+                    .await
+                    .expect_err("cleanup failure must survive subsequent drains");
+                assert!(error.to_string().contains("event startup resource cleanup"));
+            }
+        }
     }
 
     #[tokio::test]
