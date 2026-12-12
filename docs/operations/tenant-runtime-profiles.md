@@ -150,6 +150,12 @@ replace separate worker or multi-replica cache coverage.
 
 ### Background service authority
 
+The [Tenant Background and Persistence Evidence workflow](../../.github/workflows/tenant-background-evidence.yml)
+runs the Tenant owner tests, the worker OAuth admission regression, and the
+two-company Pricing queue regression independently. It uses a disposable
+PostgreSQL service on the runner and does not replace the HTTP smoke above.
+
+
 The server also has a separate regression for the worker Auth adapter. It binds
 two registered OAuth service credentials through tenant-specific mounted secret
 references and checks that pausing one company denies its next worker admission
