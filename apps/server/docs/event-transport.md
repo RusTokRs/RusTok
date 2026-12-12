@@ -55,6 +55,14 @@ label remains visible only for a previously saved route during a controlled
 drain. See the
 [journal startup contract](../../../crates/modules/rustok-iggy/docs/README.md#postgresql-journal-startup).
 
+Installer plans explicitly select `outbox` or `iggy`. Iggy install apply
+requires the prepared PostgreSQL migration plan and a bound, open journal
+with durable subscription evidence before owner schema or seed operations.
+The setup wizard and CLI use the same selection contract. This verifies
+database admission only; preparing the broker and starting the publisher
+remain operator-controlled steps. See the
+[installer boundary](../../../crates/utils/rustok-installer/docs/README.md#iggy-first-route-installation-boundary).
+
 The standalone host worker entrypoints supervise the WAL publisher and the
 module consumers separately. Consumer failure leaves the affected topic
 unready while its acknowledged offset is pending. The worker reopens its

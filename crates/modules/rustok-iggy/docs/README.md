@@ -207,9 +207,13 @@ and after acquiring the slot and requires the exact WAL floor and saved
 fresh inventory when binding. The Events host additionally requires its
 configured owner groups to be included. Startup no longer creates missing
 groups; prepare them explicitly. This is the source-level installation
-boundary, not yet an automated step of the shared InstallPlan. Existing
-bound deployments follow historical/fresh enrollment as appropriate.
-The known live journal fixtures use this preparation path but are unrun.
+boundary, not yet an automated step of the shared InstallPlan. The explicit
+Iggy installer selection accepts only an already prepared, bound journal
+with open writer admission and generation-appropriate durable subscription
+evidence. It checks database admission without launching a broker or
+changing profile. Existing bound deployments follow historical/fresh
+enrollment as appropriate. The known live journal fixtures use this
+preparation path but are unrun.
 
 ### Reverse drain boundary
 

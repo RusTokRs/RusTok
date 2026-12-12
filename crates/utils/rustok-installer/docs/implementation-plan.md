@@ -16,6 +16,15 @@ public preparation ID, distribution release ID, bundle-root digest, role-set
 digest, and the exact role-to-artifact digest list. Every topology is invalid without that binding: a monolith is
 the same role-bundle contract with one role, not a deployment shortcut.
 
+InstallTopology also records the requested Events delivery
+(`InstallEventDelivery::Outbox` or `Iggy`), independently of frontend profile.
+The CLI and setup wizard feed the same typed choice and redacted snapshot.
+The shared SeaORM adapter checks migration selection and durable writer
+admission before schema/session mutations and rechecks before seed. A
+prepared standalone Iggy database is required today; automatic infrastructure
+provisioning and first-route activation in the executor remain open.
+The check does not certify a live broker or distribution rollout.
+
 Next.js is optional, external, and manually deployed, so it is not installer
 topology or apply state. The former Next-specific profile and compatibility
 alias have been removed from the canonical executable contract.

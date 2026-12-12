@@ -157,21 +157,35 @@ database may be created before a CLI runtime database exists.
 
 ### Iggy first-route installation boundary
 
-The existing typed InstallPlan has no event delivery-profile or broker
-provisioning input. Do not infer Iggy from the instance root or silently
-select a broker. Deployments using standalone Iggy must explicitly provision
-the selected journal schema, slot/publication, topology and required
-groups, then perform
+The typed InstallPlan records the requested Events delivery in
+`topology.event_delivery` (`outbox` by default or `iggy`). This is installation
+intent, not the authoritative persisted runtime profile. The redacted plan
+and receipts preserve the choice. CLI uses `--event-delivery outbox|iggy`;
+the Leptos setup page and HTTP plan carry the same typed choice. Historical
+`outbox_iggy` is not selectable. An Iggy request needs PostgreSQL and must not
+request database creation.
+
+For now standalone Iggy requires a pre-admitted target: explicitly provision
+the Iggy schema, slot/publication, topology and required groups, then perform
 [initial subscription preparation](../../../../crates/modules/rustok-iggy/docs/README.md#prepare-initial-subscriptions-before-publisher-startup)
-before first publisher startup and before business seed publication.
-The first publisher verifies the prepared inventory and binds the route
-under actual slot ownership. Unbound checkpoints fence independent
-database writers. An exact pre-binding preparation retry is read-only;
-a conflicting retry is refused rather than resetting offsets.
-The shared installer executor does not yet provision the broker, select
-Iggy through its typed plan, or orchestrate this phase automatically.
-Complete that integration through the existing canonical installer path,
-not a second installer state machine.
+before the publisher binds its route. The first publisher verifies the
+inventory under actual slot ownership. Unbound checkpoints fence independent
+writers. An exact pre-binding preparation retry is read-only; a conflicting
+retry is refused rather than resetting offsets.
+
+The shared SeaORM adapter verifies the requested migration inventory and
+durable writer admission before installer sessions or owner-schema changes,
+applies the selected owner-schema plan, and rechecks the writer before
+seeding. Iggy must have open admission and durable generation-1 inventory
+or released generation-2 authority. A mismatch never silently selects another
+writer. This is a database admission check, not a live broker readiness probe.
+Keep profile changes and administrative mutations quiescent during install.
+Plan/preflight is offline and does not establish database readiness.
+
+Automatic broker/slot provisioning, subscription creation, initial preparation
+and publisher activation within the shared installer remain open. Integrate
+them into the existing executor and host adapters, not a second installer
+state machine. The existing distribution rollout availability gate also remains.
 
 When Channel is in the target composition, the shared tenant setup step creates
 an active `default` channel with the English source name `Default Channel` on an

@@ -28,9 +28,12 @@ the schema created by `rustok-migrations`.
   profiles and administrator provisioning without duplicating them in HTTP or
   CLI hosts. The tenant seed adapter resolves the transactional publisher
   from the target database through Events. A broker-bound journal selects Iggy.
-  An initialized journal awaiting broker admission blocks seeding. Without a
-  checkpoint, Events requires the Outbox schema. The current composed
-  installer applies that schema during its remaining-schema phase.
+  An initialized journal awaiting broker admission blocks seeding.
+  The installer validates its requested delivery against the selected
+  migration inventory and authoritative database writer before schema/session
+  mutation, explicitly applies the requested owner-schema plan, and checks
+  the writer again before seed. Iggy requires open journal admission and
+  durable subscription evidence; Outbox is the default installation intent.
 - Provision the initial active `default` channel through the Channel owner
   after the tenant exists, including for no-demo installations. HTTP and CLI
   use the same path. A retry can finish an interrupted first install without
@@ -67,11 +70,13 @@ second mapping or persistence implementation.
 
 ## Known Limitations / Pending Implementation
 
-The composed remaining-schema phase installs the Outbox delivery tables.
-An Iggy-first installer needs an admitted PostgreSQL schema plan without those
-tables and must bind the journal before the seed port creates the first tenant.
-The [Events implementation plan](../../libs/rustok-events/docs/implementation-plan.md)
-tracks the required migration replacement and installer verification.
+The standard installation schema includes Outbox. An explicit Iggy plan
+requires a previously prepared PostgreSQL target with the Iggy schema and
+bound writer; this adapter does not provision a broker or replication slot,
+create subscriptions or start the publisher. Its gate verifies durable
+database admission, not live delivery readiness. The
+[Events implementation plan](../../modules/rustok-events-module/docs/implementation-plan.md)
+tracks remaining automated provisioning and mandatory startup enforcement.
 
 ## PostgreSQL bootstrap test
 
