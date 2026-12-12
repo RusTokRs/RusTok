@@ -1011,9 +1011,16 @@ provisioning the initial tenant and SuperAdmin. A combined Iggy host starts
 the WAL publisher before these writes to bind its route. API-only startup
 requires the route to be bound already. The Tenant owner publishes tenant
 creation in its transaction, and Auth publishes account registration through
-the same writer. Consumers start after handler composition. Router bootstrap
-checks stop again after the worker starters, which may return a stopped-host
-no-op.
+the same writer. Consumers start after handler composition. The worker-host
+startup path registers an opened WAL publisher under the direct worker
+registration gate before awaiting module consumer cursor admission. A
+cancelled consumer startup therefore cannot detach a running publisher.
+If cursor startup fails after this new publisher was registered, close
+admission and retain its handle for the normal ordered host drain; direct
+callers must await shutdown for its result. Relay publication still follows
+successful consumer admission. Router bootstrap checks stop again after
+the worker starters, which may return a stopped-host no-op. Two focused
+registration and cancellation regressions are authored, not executed.
 Readiness and Prometheus use the same runtime snapshot for Outbox relay,
 Outbox retention, and remote-executor reaper, including host-mode admission.
 The cache reconciliation workers retain their independent serving-profile
