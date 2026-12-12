@@ -181,6 +181,10 @@ persistent orphan if setting a TTL fails after a write. Existing positive
 counters retain their expiry; persistent legacy keys still receive the
 configured expiry before GET/INCR. TTL above the configured window denies
 admission before charging, and the host independently checks returned TTL.
+The Redis fixed-window counter is now owned by `rustok-cache` and composed
+through `CacheService::redis_fixed_window_counter`. The host retains quota
+policy, local non-evicting counters and transport-specific error mapping.
+The Redis counter never falls back to a local quota on timeout or failure.
 Redis readiness and runtime metrics now exercise the admission script
 twice on a unique hashed probe identity with a five-second expiry, checking
 creation, increment and nonextended TTL rather than PING. No DEL or CONFIG
@@ -1993,6 +1997,10 @@ tests for long chains and context-sensitive cycles are present but unrun.
   owner readiness checks remain mandatory and separate from physical
   eviction. This API is deliberately process-local, not a Redis-backed
   value cache. Shared adaptive backends remain owned by CacheService.
+  Marketplace registry catalog and module detail caches now also use
+  LocalCache, preserving provider isolation, weighted capacity, single-flight
+  loads, positive/negative TTL policy and existing failure semantics.
+  The production and test detail constructors share the same factory.
   Flex field-definition and RBAC permission snapshot storage also use
   LocalCache. Flex retains synchronous generation rotation and clear,
   a 30-second TTL and a 16 MiB weight budget. RBAC retains its 60-second
