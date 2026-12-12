@@ -147,8 +147,9 @@ Navigation; built-in seeds omit it when unavailable and authored blueprints
 fail before writes. The Content bridge is no longer an unconditional host
 dependency.
 
-Ordinary default builds retain MCP through an explicit `mcp-host`
-feature. Reduced builds keep its migration inventory only; its HTTP and
+Ordinary default builds retain MCP through the selected Alloy authoring
+surface (`mod-alloy` enables `mcp-host`). Reduced builds keep its migration
+inventory only; its HTTP and
 GraphQL surfaces, authentication bypass for protocol credentials, and
 artifact capability registration are omitted together. Readiness uses the
 same advertised capability set. Alloy then also resolves to migrations

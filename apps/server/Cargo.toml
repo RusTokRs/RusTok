@@ -21,7 +21,6 @@ workspace = true
 [features]
 iggy-schema = ["rustok-installer-persistence/iggy-schema"]
 default = [
-    "mcp-host",
     "redis-cache",
     "embed-admin",
     "embed-storefront",
@@ -142,7 +141,7 @@ mod-forms     = ["dep:rustok-forms", "rustok-distribution/mod-forms", "rustok-ad
 mod-newsletter = ["dep:rustok-newsletter", "rustok-newsletter/server", "rustok-distribution/mod-newsletter"]
 mod-page_builder = ["dep:rustok-page-builder", "rustok-distribution/mod-page_builder"]
 mod-taxonomy  = ["dep:rustok-taxonomy", "dep:rustok-translation-targets", "rustok-distribution/mod-taxonomy"]
-mod-alloy     = ["dep:alloy", "dep:rustok-translation-targets", "rustok-distribution/mod-alloy"]
+mod-alloy     = ["mcp-host", "dep:alloy", "dep:rustok-translation-targets", "rustok-distribution/mod-alloy"]
 mcp-host      = ["dep:rustok-mcp"]
 mod-flex      = ["flex/server", "dep:rustok-translation-targets", "rustok-distribution/mod-flex"]
 mod-docs      = ["dep:rustok-docs", "mod-flex", "rustok-distribution/mod-docs"]
