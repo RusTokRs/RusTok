@@ -229,8 +229,11 @@ def apply(aws, plan, journal_dir):
 def read_plan(path, digest):
     if not re.fullmatch(r"[0-9a-f]{64}", digest):
         raise Error("reviewed plan SHA-256 required")
-    with open(path, "rb") as handle:
-        raw = handle.read(MAX_PLAN + 1)
+    if path == "-":
+        raw = sys.stdin.buffer.read(MAX_PLAN + 1)
+    else:
+        with open(path, "rb") as handle:
+            raw = handle.read(MAX_PLAN + 1)
     if len(raw) > MAX_PLAN or not hmac.compare_digest(hashlib.sha256(raw).hexdigest(), digest):
         raise Error("reviewed plan digest mismatch or size bound exceeded")
     plan = _i._m._shared.parse_json(raw)
@@ -242,6 +245,8 @@ def read_plan(path, digest):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile")
+    parser.add_argument("--aws-executable", default="aws",
+                        help="deployment-pinned absolute AWS CLI path for owner broker")
     sub = parser.add_subparsers(dest="action", required=True)
     command = sub.add_parser("plan")
     command.add_argument("--selection", required=True)
@@ -261,13 +266,15 @@ def main():
             command.add_argument("--retention-reviewed", action="store_true", required=True)
     args = parser.parse_args()
     try:
+        if args.aws_executable != "aws" and not Path(args.aws_executable).is_absolute():
+            raise Error("explicit AWS executable must be absolute")
         if args.action == "plan":
             selection = _i.read_selection(args.selection, args.confirm_selection_sha256)
-            aws = _i._m.Aws(selection["target"], args.profile)
+            aws = _i._m.Aws(selection["target"], args.profile, executable=args.aws_executable)
             report = make_plan(aws, selection, args.confirm_selection_sha256, args.key, args.version_id, args.kind)
         else:
             plan = read_plan(args.plan, args.confirm_plan_sha256)
-            aws = _i._m.Aws(plan["selection"]["target"], args.profile)
+            aws = _i._m.Aws(plan["selection"]["target"], args.profile, executable=args.aws_executable)
             report = apply(aws, plan, args.journal_dir) if args.action == "apply" else inspect(aws, plan)
         raw = (json.dumps(report, ensure_ascii=True, sort_keys=True, indent=2) + "\n").encode("ascii")
         if len(raw) > MAX_PLAN:

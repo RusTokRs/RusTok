@@ -234,6 +234,8 @@ pub trait ArtifactDataRestoreCleanupAuthorizer: Send + Sync {
         _scope: &ArtifactDataScope,
         _absence: &ArtifactDataRestoreCleanupAbsence,
         _attempt: &ArtifactDataRestoreVersionAttempt,
+        _installation: &crate::AwsRestoreVersionInstallation,
+        _raw_plan: &[u8],
     ) -> Result<(), ArtifactDataError> {
         Err(ArtifactDataError::PolicyDenied)
     }
@@ -1156,14 +1158,32 @@ where
         Ok(receipt)
     }
 
-    /// Single-use admission for a trusted external executor. A replay, even
-    /// with the same attempt ID, never returns fresh dispatch permission.
-    /// Commit must succeed before dispatch. No AWS I/O occurs here.
-    pub async fn reserve_restore_version_attempt(
+    /// Offline owner broker: bind the actual reviewed plan and pinned
+    /// executor before committing single-use admission. Only this broker
+    /// calls the concrete adapter, once, after a successful commit.
+    /// The returned observation is not settlement or finalization authority.
+    pub async fn execute_restore_version_attempt(
         &self,
         request: ArtifactDataRestoreCancelRequest,
         evidence: ArtifactDataRestoreCleanupEvidence,
         attempt: ArtifactDataRestoreVersionAttempt,
+        executor: crate::AwsRestoreVersionExecutor,
+        authorizer: &dyn ArtifactDataRestoreCleanupAuthorizer,
+    ) -> Result<crate::AwsRestoreVersionExecution, ArtifactDataError> {
+        executor.verify_request(&request, &evidence, &attempt)?;
+        executor.verify_installation().await?;
+        let identity = self.reserve_restore_version_attempt(request, evidence, attempt, &executor, authorizer).await?;
+        executor.execute_once(identity).await
+    }
+
+    /// Private single-use admission. Commit must succeed before dispatch.
+    /// A duplicate never returns fresh dispatch permission.
+    async fn reserve_restore_version_attempt(
+        &self,
+        request: ArtifactDataRestoreCancelRequest,
+        evidence: ArtifactDataRestoreCleanupEvidence,
+        attempt: ArtifactDataRestoreVersionAttempt,
+        executor: &crate::AwsRestoreVersionExecutor,
         authorizer: &dyn ArtifactDataRestoreCleanupAuthorizer,
     ) -> Result<ArtifactDataRestoreVersionIdentity, ArtifactDataError> {
         validate_restore_version_attempt(&request.restore.target, &attempt)?;
@@ -1174,12 +1194,14 @@ where
         let mark = |n| backend.placeholder(n);
         // Serializes the whole restore inventory, not merely this version.
         ensure_restore_versions_settled(&transaction, &request.restore).await?;
-        let allowed_key = self.load_version_key_on(&transaction, &request.restore, &attempt.storage_key).await?;
-        if !allowed_key {
+        let keys = self.load_version_keys_on(&transaction, &request.restore).await?;
+        executor.verify_keys(&keys)?;
+        if !keys.contains(&attempt.storage_key) {
             return Err(ArtifactDataError::RestorePrecondition);
         }
         authorizer.authorize_version_attempt_on(
             &transaction, &self.storage, &request.restore.target, &absence, &attempt,
+            executor.installation(), executor.raw_plan(),
         ).await?;
         let mut values = scope_values(&request.restore.target, backend)?;
         values.extend([
@@ -1239,7 +1261,7 @@ where
         let row = load_restore_version_attempt_on(&transaction, &request.restore, attempt_id).await?;
         let attempt = restore_version_attempt_from_row(&row, backend)?;
         validate_restore_version_attempt(&request.restore.target, &attempt)?;
-        if !self.load_version_key_on(&transaction, &request.restore, &attempt.storage_key).await?
+        if !self.load_version_keys_on(&transaction, &request.restore).await?.contains(&attempt.storage_key)
             || settlement.attestor_id == attempt.executor_id
             || [attempt.plan_digest.as_str(), attempt.fence_digest.as_str(), attempt.deployment_digest.as_str()]
                 .contains(&settlement.evidence_digest.as_str())
@@ -1308,12 +1330,11 @@ where
         Ok(ArtifactDataRestoreCleanupAbsence { authorization, observed_at })
     }
 
-    async fn load_version_key_on(
+    async fn load_version_keys_on(
         &self,
         transaction: &DatabaseTransaction,
         restore: &ArtifactDataRestoreRequest,
-        key: &str,
-    ) -> Result<bool, ArtifactDataError> {
+    ) -> Result<Vec<String>, ArtifactDataError> {
         let backend = SupportedBackend::new(transaction.get_database_backend()).map_err(snapshot_storage_error)?;
         let mark = |n| backend.placeholder(n);
         let mut values = scope_values(&restore.target, backend)?;
@@ -1327,7 +1348,7 @@ where
         )).await.map_err(snapshot_storage_error)?.ok_or(ArtifactDataError::SnapshotIntegrity)?;
         let keys: Vec<String> = serde_json::from_str(&row.try_get::<String>("", "target_keys_json")
             .map_err(snapshot_storage_error)?).map_err(snapshot_storage_error)?;
-        Ok(keys.iter().any(|candidate| candidate == key))
+        Ok(keys)
     }
 
     /// Settle an uncertain logical DELETE with independent terminal-effect

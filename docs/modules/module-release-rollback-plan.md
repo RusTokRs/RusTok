@@ -2769,3 +2769,8 @@ Modules has source-level distributed exact-version admission and independent
 settlement, with permanent physical identity uniqueness and one pending
 attempt per restore. Actual trusted dispatch, offline journal cutover,
 provider authentication and production completion remain open.
+
+A concrete offline owner broker now dispatches the pinned existing AWS
+version operator after private durable admission. Production host wiring,
+exclusive credential isolation, prior offline journal migration and
+independent provider verification remain open.

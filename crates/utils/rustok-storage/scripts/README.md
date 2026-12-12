@@ -406,3 +406,15 @@ but this offline tool is not wired to it. Do not run the two admission
 paths concurrently or treat a local receipt as a distributed authorization.
 A trusted production executor and migration of prior attempt evidence are
 required before switching to distributed execution.
+
+The Modules offline owner broker now invokes this same algorithm using
+`--aws-executable /absolute/pinned/aws` and `--plan -` (bounded exact bytes
+on stdin; the raw SHA-256 is still mandatory). The broker commits its
+database admission before starting the process and still requires the
+private local journal directory. Direct `apply` is the legacy offline
+operator mode, not a distributed permit. Never issue cleanup-role sessions
+to direct CLI users during broker operation; exclusively migrate and account
+for all prior journals/attempts first. Interpreter and CLI dependencies,
+process containment, IAM isolation and independent verification are host
+obligations. A process timeout does not prove its descendants or provider
+effects stopped.

@@ -535,3 +535,9 @@ for exact AWS physical version effects after logical restore absence.
 A permanent global version identity and per-restore pending gate prevent
 cooperating executors from resubmitting. Production dispatch integration and
 provider evidence authentication remain open.
+
+The offline owner version broker now consumes a reviewed plan and pinned
+AWS/Python installation, commits the single-use admission privately, then
+invokes the existing exact-version script once using explicit temporary
+credentials. Its return is only a local observation; production verifier,
+credential isolation and legacy journal cutover remain open.

@@ -2841,3 +2841,21 @@ The ports default deny and require the original S3 runtime. No external
 worker, CLI integration, legacy journal migration or production verifier is
 composed. Do not mix the separate offline operator path with this journal.
 Regression sources unrun.
+
+The owner `execute_restore_version_attempt` broker replaces public bare
+reservation with private commit-before-dispatch admission. The concrete
+`AwsRestoreVersionExecutor` consumes one exact reviewed raw plan (SHA-256),
+checks selection identity, full authorized key inventory and deployment against
+the owner request, supplies the actual installation manifest and raw plan to
+the authorizer, pins the
+Python/AWS executables and all four script files, and launches the existing
+operator algorithm with cleared environment, explicit temporary credentials,
+fixed CLI path, bounded stdin/stdout and no automatic provider retry. It
+retains the local journal as an additional gate, not a substitute for the
+owner database. The host must independently authenticate the reviewed fence,
+credential/role/executor and immutable installation, reconcile prior offline
+attempts, and guarantee exclusive access to the cleanup role. Timeouts or
+process cancellation may leave subprocesses or provider effects alive;
+no outcome is settled automatically. The returned exact observation bytes
+are local evidence only; independent settlement remains mandatory.
+No serving composition or production deployment is claimed. Tests unrun.

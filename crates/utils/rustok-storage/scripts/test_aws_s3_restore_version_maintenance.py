@@ -1,5 +1,8 @@
 """Offline tests for exact reviewed version deletion; never contact AWS."""
 import copy
+import hashlib
+import io
+import json
 import importlib.util
 from pathlib import Path
 import unittest
@@ -84,6 +87,16 @@ class VersionTests(unittest.TestCase):
 
     def plan(self, aws, version="v1", kind="version"):
         return m.make_plan(aws, SELECTION, DIGEST, KEY, version, kind)
+
+    def test_stdin_plan_is_exact_digest_bound(self):
+        plan = self.plan(Fake())
+        raw = json.dumps(plan).encode("ascii")
+        digest = hashlib.sha256(raw).hexdigest()
+        with patch.object(m.sys, "stdin", io.TextIOWrapper(io.BytesIO(raw))):
+            self.assertEqual(m.read_plan("-", digest), plan)
+        with patch.object(m.sys, "stdin", io.TextIOWrapper(io.BytesIO(raw + b" "))):
+            with self.assertRaises(m.Error):
+                m.read_plan("-", digest)
 
     def test_single_version_removal_and_no_blind_replay(self):
         aws = Fake()

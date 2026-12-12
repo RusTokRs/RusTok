@@ -158,3 +158,12 @@ Unresolved attempts block terminal cancellation. The host must authenticate
 the exact reviewed plan, fence, deployment and exclusive executor, and
 prove terminal effects independently. No live executor or offline-journal
 integration is implied; the completion verifier remains mandatory.
+
+The offline owner broker consumes the exact reviewed raw plan and pins the
+executor installation before private admission, then calls the existing AWS
+version operator algorithm once after commit. It retains the local durable
+journal as an additional gate and returns observation bytes without settling
+the effect. Explicit temporary credentials and cleared ambient configuration
+do not establish IAM isolation or process/provider quiescence. Legacy
+journals must be reconciled before exclusive cutover; independently
+authenticated settlement and completion remain required.

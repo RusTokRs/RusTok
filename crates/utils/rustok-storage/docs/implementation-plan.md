@@ -147,3 +147,8 @@ commands with global physical uniqueness and an unresolved-effect final
 hold gate. The offline operator is not connected to this journal; exclusive
 executor integration, legacy journal migration and production verification
 remain open.
+
+The owner now has a concrete offline executor bridge to the existing Python
+version algorithm, with private commit-before-dispatch admission, raw-plan
+binding, pinned files, explicit temporary credentials and bounded transport.
+Legacy offline journal cutover and production verifier remain mandatory.
