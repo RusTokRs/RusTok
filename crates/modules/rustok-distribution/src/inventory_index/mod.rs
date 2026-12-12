@@ -2,6 +2,7 @@
 //! All stock conversion stays here; source authority/state remain with Auth/Inventory.
 
 mod channel_projection;
+mod channel_scope;
 mod consumer;
 mod query_admission;
 mod schema;
@@ -23,7 +24,10 @@ pub use channel_projection::{
     channel_stock_index_schema, refresh_channel_stock_index,
     register_channel_stock_query_admission,
 };
-pub use consumer::ChannelStockEventScopes;
+pub use channel_scope::{
+    ChannelStockBackfillPage, ChannelStockCheckpoint, ChannelStockEventScopes,
+    configure_channel_stock_events,
+};
 pub use query_admission::register_inventory_stock_query_admission;
 
 pub const INVENTORY_STOCK_INDEX_SOURCE: &str = "inventory-stock-primary";

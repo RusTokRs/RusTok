@@ -113,6 +113,31 @@ and [Media connection contract](../../crates/modules/rustok-media/ports/README.m
 for exact options and limits. There is no current whole-module `RUSTOK_MEDIA_PROVIDER`
 selector. See [FBA scope](../backend/module-backend-architecture.md#fba-contracts).
 
+**Channel stock Index projection (opt-in).** With native Inventory selected
+on PostgreSQL, `RUSTOK_CHANNEL_STOCK_INDEX_SCOPES_JSON` enables the existing
+Inventory Events consumer to refresh explicitly configured stock scopes:
+
+```json
+[
+  {
+    "tenant_id": "11111111-1111-1111-1111-111111111111",
+    "index_storage_id": "22222222-2222-2222-2222-222222222222",
+    "channels": [{"id": "33333333-3333-3333-3333-333333333333", "slug": "retail"}]
+  }
+]
+```
+
+Use the same allowlist on hosts that can handle these events. IDs must be
+non-nil; at most 256 tenants and 16 distinct Channel IDs/slugs per tenant
+are accepted, in at most 64 KiB. Unset or `[]` leaves the projection off
+on builds with Inventory; invalid configuration fails composition.
+The Index UUID must match the provisioned local Index identity, not a tenant
+or Channel UUID. The setting neither fills existing rows at startup nor
+switches storefront reads. See the
+[Inventory bridge](../../crates/modules/rustok-distribution/docs/inventory-index.md)
+for initial fill and replay requirements.
+
+
 ---
 
 ## 6. Rate Limiting & Protection

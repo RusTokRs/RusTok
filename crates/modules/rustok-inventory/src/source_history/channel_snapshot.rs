@@ -1,9 +1,12 @@
 //! A bounded native channel quantity read tied to Inventory's original source facts.
 use rustok_api::PortContext;
-use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, Statement};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, EntityTrait, QueryFilter,
+    QueryOrder, QuerySelect, Statement,
+};
 use uuid::Uuid;
 
-use super::{InventorySourceError as E, InventorySourceRecord};
+use super::{InventorySourceError as E, InventorySourceRecord, MAX_SOURCE_PAGE, model::record};
 use crate::services::load_available_inventory_by_variant_for_public_channel;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,35 +24,13 @@ pub async fn load_channel_stock_in_transaction(
     baseline_id: Uuid,
     variants: &[Uuid],
 ) -> Result<Vec<InventoryChannelStockObservation>, E> {
-    let (tenant, _) = super::scope(context, false)?;
     let keys = super::reader::owner_keys(variants)?;
     let channel = context
         .channel
         .as_deref()
         .filter(|slug| !slug.is_empty())
         .ok_or(E::InvalidRequest)?;
-    if tx.get_database_backend() != DbBackend::Postgres {
-        return Err(E::Unsupported);
-    }
-    let state = tx.query_one_raw(Statement::from_string(DbBackend::Postgres,
-        "SELECT current_setting('transaction_isolation') = 'repeatable read' AS pinned,
-         NOT EXISTS (
-             SELECT 1 FROM unnest(ARRAY['inventory_source_baselines','inventory_source_baseline_pages',
-                 'inventory_source_records','inventory_source_changes','inventory_items',
-                 'inventory_levels','stock_locations','products','product_variants']) AS required(name)
-             WHERE pg_catalog.to_regclass(name) IS NULL OR pg_catalog.to_regclass(name)
-                 IS DISTINCT FROM pg_catalog.to_regclass(pg_catalog.format('%I.%I', pg_catalog.current_schema(), name))
-         ) AS selected"
-    )).await?.ok_or(E::StateUnverified)?;
-    if !state.try_get::<bool>("", "pinned")? || !state.try_get::<bool>("", "selected")? {
-        return Err(E::StateUnverified);
-    }
-    let baseline = super::saved_baseline(tx, tenant)
-        .await?
-        .ok_or(E::BaselineUnavailable)?;
-    if !baseline.active || baseline.baseline_id != baseline_id {
-        return Err(E::BaselineUnavailable);
-    }
+    let tenant = snapshot_tenant(tx, context, baseline_id).await?;
     let records = super::reader::load_records(tx, tenant, baseline_id, variants, keys).await?;
     let live = records
         .iter()
@@ -74,4 +55,66 @@ pub async fn load_channel_stock_in_transaction(
             Ok(InventoryChannelStockObservation { stock, available })
         })
         .collect()
+}
+
+/// Keyset page of native Inventory identities, including retained deletions.
+/// Must share the bound PostgreSQL snapshot with the caller's projection write.
+pub async fn scan_channel_stock_keys_in_transaction(
+    tx: &DatabaseTransaction,
+    context: &PortContext,
+    baseline_id: Uuid,
+    after: Option<Uuid>,
+    limit: usize,
+) -> Result<(Vec<Uuid>, bool), E> {
+    let tenant = snapshot_tenant(tx, context, baseline_id).await?;
+    if !(1..=MAX_SOURCE_PAGE).contains(&limit) || after.is_some_and(|id| id.is_nil()) {
+        return Err(E::InvalidRequest);
+    }
+    let mut query = record::Entity::find()
+        .select_only()
+        .column(record::Column::VariantId)
+        .filter(record::Column::TenantId.eq(tenant))
+        .order_by_asc(record::Column::VariantId)
+        .limit((limit + 1) as u64);
+    if let Some(after) = after {
+        query = query.filter(record::Column::VariantId.gt(after));
+    }
+    let mut keys = query.into_tuple::<Uuid>().all(tx).await?;
+    let more = keys.len() > limit;
+    keys.truncate(limit);
+    if keys.iter().any(Uuid::is_nil) || keys.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return Err(E::StateUnverified);
+    }
+    Ok((keys, more))
+}
+
+async fn snapshot_tenant(
+    tx: &DatabaseTransaction,
+    context: &PortContext,
+    baseline_id: Uuid,
+) -> Result<Uuid, E> {
+    let (tenant, _) = super::scope(context, false)?;
+    if tx.get_database_backend() != DbBackend::Postgres {
+        return Err(E::Unsupported);
+    }
+    let state = tx.query_one_raw(Statement::from_string(DbBackend::Postgres,
+        "SELECT current_setting('transaction_isolation') = 'repeatable read' AS pinned,
+         NOT EXISTS (
+             SELECT 1 FROM unnest(ARRAY['inventory_source_baselines','inventory_source_baseline_pages',
+                 'inventory_source_records','inventory_source_changes','inventory_items',
+                 'inventory_levels','stock_locations','products','product_variants']) AS required(name)
+             WHERE pg_catalog.to_regclass(name) IS NULL OR pg_catalog.to_regclass(name)
+                 IS DISTINCT FROM pg_catalog.to_regclass(pg_catalog.format('%I.%I', pg_catalog.current_schema(), name))
+         ) AS selected"
+    )).await?.ok_or(E::StateUnverified)?;
+    if !state.try_get::<bool>("", "pinned")? || !state.try_get::<bool>("", "selected")? {
+        return Err(E::StateUnverified);
+    }
+    let baseline = super::saved_baseline(tx, tenant)
+        .await?
+        .ok_or(E::BaselineUnavailable)?;
+    if !baseline.active || baseline.baseline_id != baseline_id {
+        return Err(E::BaselineUnavailable);
+    }
+    Ok(tenant)
 }

@@ -21,7 +21,10 @@ use uuid::Uuid;
 pub use rustok_events::{INVENTORY_SOURCE_CHANGED_EVENT_TYPE, InventorySourceEvent};
 
 pub use baseline::{InventoryBaselinePageRequest, InventoryBaselineProgress};
-pub use channel_snapshot::{InventoryChannelStockObservation, load_channel_stock_in_transaction};
+pub use channel_snapshot::{
+    InventoryChannelStockObservation, load_channel_stock_in_transaction,
+    scan_channel_stock_keys_in_transaction,
+};
 pub use location_visibility::{
     StockLocationChannelVisibilityChange, StockLocationChannelVisibilityOutcome,
 };
