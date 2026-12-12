@@ -678,12 +678,16 @@ async fn distributed_limiter_never_admits_from_local_memory_after_redis_failure(
     // Hold a TCP listener without accepting or answering Redis commands.
     // This makes connection/handshake failure independent of a live Redis.
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let client = redis::Client::open(format!("redis://{}/", listener.local_addr().unwrap())).unwrap();
-    let limiter = RateLimiter::with_redis(
+    let url = format!("redis://{}/", listener.local_addr().unwrap());
+    let cache = CacheService::from_mode(rustok_cache::CacheDeploymentMode::Redis, Some(&url));
+    let limiter = RateLimiter::build_for_backend(
         RateLimitConfig::new(10, 60),
-        client,
-        "rate-limit-fail-closed-regression".to_string(),
-    );
+        RateLimitBackendKind::Redis,
+        "rate-limit-fail-closed-regression",
+        "default",
+        &cache,
+    )
+    .expect("configured distributed limiter");
     let result = tokio::time::timeout(Duration::from_secs(6), limiter.check_rate_limit("client"))
         .await.expect("Redis admission must settle within bounded I/O");
     assert!(matches!(result, Err(RateLimitCheckError::BackendUnavailable(_))));

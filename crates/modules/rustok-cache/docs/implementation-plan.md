@@ -477,6 +477,51 @@ RUSTOK_CACHE_REDIS_SERVER_BIN=/usr/bin/redis-server \
   -- --ignored --nocapture --test-threads=1
 ```
 
+## Administrative backend switching (proposed, not implemented)
+
+The current deployment-selected runtime remains immutable. Do not replace the
+registered `CacheService` or re-run application bootstrap to change cache mode.
+Existing backend handles, invalidation subscriptions, Redis coordination and
+worker readiness would continue to refer to the old runtime.
+
+Before implementation, record the changed ownership and cutover semantics in
+an ADR extending the Platform and module settings and Single-generation
+runtime bootstrap decisions. The proposed boundary is:
+
+- One stable, clone-shared Cache-owned runtime handle; backend handles retained
+  by consumers resolve the admitted backend generation on each operation.
+  Keep local invalidation channel identity independent of the selected backend.
+- A globally authorized, revision-checked operational command owns desired
+  mode and activation state, not a tenant settings write. Keep credentials
+  deployment-owned; never persist or expose them through activation receipts.
+  Define fleet scope and durable admission before exposing a cluster-wide switch.
+- Prepare and verify the candidate without serving it. Fence new cache fills,
+  drain or reject stale in-flight work (including CAS and coalesced loads),
+  recover generation authority and establish required subscriptions before
+  publishing the new generation. Cache misses must remain safe during cutover;
+  generation regression or incomplete recovery must not admit cached values.
+- Supervise the Redis monitor and subscription workers across both directions
+  of the transition, with explicit readiness and bounded retirement of the old
+  generation. Stop/shutdown must prevent further activation.
+- Keep distributed coordination (rate-limit counters, leases and other
+  authority-bearing primitives) separate from evictable cache data. A cache
+  mode change must not reset quotas, silently fall back to local admission,
+  or redirect a live coordination authority.
+- Preserve the current administrative rejection of incompatible settings
+  until an end-to-end activation contract exists. Do not report persisted
+  intent as effective runtime state.
+
+The first source cleanup removes the alternate rate-limit constructor accepting
+a raw Redis client; production and regression fixtures use the CacheService
+factory. The rate-limit architecture guard now reflects the existing
+non-evicting fixed-window implementation, rather than requiring Moka idle
+expiry. Compilation and live verification remain outstanding.
+
+Required cutover evidence includes memory-to-Redis and Redis-to-memory with
+retained clones, in-flight load/CAS, subscriber gap recovery, candidate
+failure, concurrent activation, cancellation/shutdown, and multi-replica
+admission. No hot-switch capability is claimed by this plan.
+
 ## Completion gates
 
 - Source-complete work becomes **compiled verified** only after the targeted commands pass on the same
