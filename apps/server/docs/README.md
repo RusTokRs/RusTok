@@ -1393,6 +1393,17 @@ When Redis rate limiting is enabled, startup accepts the same explicit
 continues to defer to the environment resolver; rate limiting and cache
 construction therefore cannot disagree about whether a Redis target is configured.
 
+The Cache settings API (single read, aggregate read and update response)
+projects the registered CacheService's resolved target, not a new
+environment lookup or the tenant's stored mirror. A write may mirror that
+target only; redundant input host/port fields cannot replace the canonical
+runtime fields in storage. The revision remains the stored CAS revision.
+Malformed Redis URLs are omitted from client documents rather than
+returned with possible credentials; a configured but invalid target
+still reports Redis mode and unhealthy runtime status, not memory mode.
+Changing the configured target still requires restart. Focused regressions
+are authored, not executed.
+
 Tenant resolution data and negative entries continue to use the CacheService
 backend factories, including their generation and degradation policy.
 Tenant hit/miss, negative-cache and coalescing counters are now replica-local
