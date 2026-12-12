@@ -1092,8 +1092,11 @@ owner revisions, retained deletion and redelivery. Run
 `bash scripts/verify/run-index-m8-evidence.sh` for prices and Inventory together.
 An opt-in same-schema comparison now checks the current Inventory owner
 revision and Variant ownership before stock filters, cursor order and exact
-totals. Serving still needs complete Product links, channel-specific stock
-semantics and a serving gate; the mounted storefront stays Direct. See the proposed
+totals. The combined run also reads positive channel-local quantity from
+Inventory and intersects it with the matching Variant's price scope, so a
+stocked sibling cannot supply stock for a cheaper out-of-channel SKU.
+Serving still needs complete Product links, durable channel-specific
+invalidation and a serving gate; the mounted storefront stays Direct. See the proposed
 [M8 execution sequence](#m8-after-acceptance--preserve-combinations-and-test-other-strategies).
 
 - [ ] Add Pricing, Inventory, Category, Collection, Tags, Region/Currency, and

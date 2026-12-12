@@ -30,6 +30,16 @@ stock. A lookalike table cannot substitute for the selected owner schema.
 This uses disposable Product roots linked to real Inventory rows, not a
 mounted relationship source or channel-specific sellable availability.
 
+The combined price/stock phase additionally reads channel-local quantities
+from Inventory's native bounded selection. It intersects SKU eligibility
+with channel and currency in the same Variant price scope before computing
+the minimum price and cursor. A stocked sibling cannot make a cheaper
+out-of-channel SKU eligible. Changing only location visibility reruns the
+owner read and changes Index ordering and exact membership without a price
+update. This is a fixed, non-serving comparison of positive quantity; it
+does not create a channel-specific Index stock source, prove a cross-owner
+transactional snapshot, or implement backorder policy.
+
 ## Ownership and selection
 
 The actual Inventory module contributes `InventoryRuntimeSelected`. Only that selected marker

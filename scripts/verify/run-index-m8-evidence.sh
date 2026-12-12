@@ -125,8 +125,12 @@ if [[ $scope != inventory ]]; then
     cargo test --locked -p rustok-index --lib -- --test-threads=1
   run_phase 'Index versus reference on PostgreSQL' postgres-reference \
     cargo test --locked -p rustok-index --lib postgres_reference_equivalence_tests -- --ignored --test-threads=1
-  run_phase 'Product/Pricing owners, Price refresh and saved Index links' price-chain \
-    cargo test --locked -p rustok-distribution --features mod-pricing,mod-region \
+  price_features=mod-pricing,mod-region
+  if [[ $scope == commerce ]]; then
+    price_features+=,mod-inventory
+  fi
+  run_phase 'Product/Pricing owners, saved Price links and selected channel stock' price-chain \
+    cargo test --locked -p rustok-distribution --features "$price_features" \
       --test product_linked_target_availability_equivalence_postgres -- --include-ignored --test-threads=1
   grep -Fx 'test current_price_order::current_price_orders_products_by_the_matching_variant_minimum ... ok' \
     "$output/price-chain.log" >/dev/null
