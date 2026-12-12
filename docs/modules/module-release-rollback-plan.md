@@ -2839,8 +2839,10 @@ in its durable dispatch and response transactions; a globally denied but
 locally valid response is uncertain and its secret is not returned. Restore
 rechecks both roles before handing the returned session to its executor.
 The append-only change ledger serializes PostgreSQL admission readers
-against change writers; SQLite owner write transactions fail on stale
-snapshot upgrades. A separate replacement admission and permanent revoke
+against change writers, and change writers against CAS registration and
+retirement. A new admission must insert a new purpose; it cannot adopt a
+concurrent claim or reuse the original historical seal's evidence ID.
+SQLite owner write transactions fail on stale snapshot upgrades. A separate replacement admission and permanent revoke
 do not alter AWS. Already admitted provider requests and delivered sessions
 require independent AWS fencing and reconciliation. Replacement roles still
 need exact provider plans, drain-bound CAS registration where applicable,

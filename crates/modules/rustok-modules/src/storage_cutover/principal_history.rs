@@ -227,6 +227,11 @@ async fn lock_changes_on(tx: &DatabaseTransaction, backend: SupportedBackend, wr
             "LOCK TABLE module_artifact_storage_principal_changes IN SHARE MODE NOWAIT"
         };
         tx.execute_unprepared(sql).await?;
+        if writer {
+            // The registry mirror and local retirement also change the
+            // eligibility boundary. Freeze them before independent review.
+            tx.execute_unprepared("LOCK TABLE module_artifact_storage_principals, module_artifact_storage_principal_retirements, module_artifact_storage_principal_purposes IN SHARE ROW EXCLUSIVE MODE NOWAIT").await?;
+        }
     }
     Ok(())
 }
@@ -275,7 +280,12 @@ async fn persist_change_on(tx: &DatabaseTransaction, backend: SupportedBackend,
         .await.map_err(store_error)?;
     if result.rows_affected()!=1 { return Err(store_error("storage principal change not recorded")); }
     if request.action == AwsStoragePrincipalChangeAction::Admit {
-        principal_purpose::claim(tx, backend, &identity, request.purpose.as_str()).await.map_err(store_error)?;
+        // A new admission must create the purpose, not reuse a concurrent
+        // registration. The deferred FK is satisfied in this transaction.
+        let claimed = tx.execute_raw(Statement::from_sql_and_values(backend.db_backend(),
+            format!("INSERT INTO module_artifact_storage_principal_purposes(identity_digest,purpose) VALUES({p}1,{p}2)"),
+            vec![identity.into(),request.purpose.as_str().into()])).await.map_err(store_error)?;
+        if claimed.rows_affected()!=1 { return Err(store_error("new storage role purpose not recorded")); }
     }
     Ok(())
 }
@@ -356,7 +366,7 @@ mod tests {
         let legacy_id=legacy.identity_digest().unwrap();
         db.execute_raw(Statement::from_sql_and_values(db.get_database_backend(),
             "INSERT INTO module_artifact_storage_principals VALUES('legacy',?,'legacy')",vec![legacy_id.into()])).await.unwrap();
-        for name in ["m20261212_000319_storage_principal_purposes","m20261212_000320_storage_principal_history","m20261212_000322_storage_principal_changes"]{
+        for name in ["m20261212_000319_storage_principal_purposes","m20261212_000320_storage_principal_history","m20261212_000322_storage_principal_changes","m20261212_000323_storage_principal_change_fence"]{
             crate::migrations::migrations().into_iter().find(|m|m.name()==name).unwrap()
                 .up(&SchemaManager::new(&db)).await.unwrap();
         }
@@ -397,6 +407,12 @@ mod tests {
             action:AwsStoragePrincipalChangeAction::Admit,
         };
         let new_id=aws_sts::role_identity_digest(&change.account,&change.role_id);
+        // Evidence used for the historical seal cannot authorize a new role.
+        let mut reused=change.clone();
+        reused.evidence_id=request.evidence_id;
+        let tx=db.begin().await.unwrap();
+        assert!(persist_change_on(&tx,backend,&reused).await.is_err());
+        tx.rollback().await.unwrap();
         let tx=db.begin().await.unwrap();
         persist_change_on(&tx,backend,&change).await.unwrap();
         persist_change_on(&tx,backend,&change).await.unwrap();
