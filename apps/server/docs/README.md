@@ -1986,9 +1986,14 @@ tests for long chains and context-sensitive cycles are present but unrun.
   bounded registry eviction and exhaustion remain fail-closed; value storage,
   coalescing, TTLs and durable invalidation contracts are unchanged.
   A shared-fence isolation and exhaustion regression is authored, not run.
-  Migrating typed local value storage itself to the Cache module requires
-  a module-owned typed local cache API; this host change does not switch
-  those values to Redis. Focused mode/freshness regression authored,
+  Locale and Channel value storage now uses the cache module's typed
+  LocalCache API rather than importing Moka. Locale keeps its 60-second
+  TTL and 8 MiB weight budget; Channel keeps 60-second positive and
+  10-second negative TTLs and a 16 MiB weight budget. Local tokens and
+  owner readiness checks remain mandatory and separate from physical
+  eviction. This API is deliberately process-local, not a Redis-backed
+  value cache. Shared adaptive backends remain owned by CacheService.
+  Focused mode/freshness and local-cache regressions are authored,
   not executed.
   A monotonic failure epoch now fences readiness publication from older
   in-flight observations. Recovering trust clears every local locale cache
