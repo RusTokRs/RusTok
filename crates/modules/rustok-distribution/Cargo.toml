@@ -41,8 +41,8 @@ mod-marketplace_payout = ["dep:rustok-marketplace-payout", "mod-marketplace_bala
 mod-marketplace = ["dep:rustok-marketplace", "mod-marketplace_seller", "mod-marketplace_listing", "mod-marketplace_allocation", "mod-marketplace_commission", "mod-marketplace_balance", "mod-marketplace_payout"]
 mod-accounting = ["dep:rustok-accounting"]
 mod-moderation = ["dep:rustok-moderation"]
-mod-content = ["dep:rustok-content", "rustok-content/graphql", "rustok-content-orchestration/mod-content"]
-mod-blog = ["dep:rustok-manifest", "dep:rustok-blog", "dep:rustok-content", "mod-content", "mod-taxonomy", "rustok-content-orchestration/mod-blog"]
+mod-content = ["dep:rustok-content", "rustok-content/graphql"]
+mod-blog = ["dep:rustok-manifest", "dep:rustok-blog", "dep:rustok-content", "mod-content", "mod-taxonomy"]
 mod-tasks = ["dep:rustok-tasks"]
 mod-calendar = ["dep:rustok-calendar"]
 mod-calls = ["dep:rustok-calls"]
@@ -51,9 +51,9 @@ mod-billing = ["dep:rustok-billing"]
 mod-deal = ["dep:rustok-deal"]
 mod-party = ["dep:rustok-party"]
 mod-reactions = ["dep:rustok-reactions"]
-mod-forum = ["dep:rustok-forum", "mod-content", "mod-media", "mod-taxonomy", "rustok-content-orchestration/mod-forum"]
+mod-forum = ["dep:rustok-forum", "mod-content", "mod-media", "mod-taxonomy"]
 mod-notifications = ["dep:rustok-notifications"]
-mod-comments = ["dep:rustok-comments", "rustok-comments/tcp-transport", "rustok-content-orchestration/mod-comments"]
+mod-comments = ["dep:rustok-comments", "rustok-comments/tcp-transport"]
 mod-pages = ["dep:rustok-pages", "mod-content", "mod-page_builder"]
 mod-navigation = ["dep:rustok-navigation"]
 mod-forms = ["dep:rustok-forms", "rustok-page-builder?/forms-intake"]
@@ -136,7 +136,6 @@ rustok-marketplace = { workspace = true, optional = true }
 rustok-accounting = { workspace = true, optional = true }
 rustok-moderation = { workspace = true, optional = true, features = ["server"] }
 rustok-content = { workspace = true, optional = true }
-rustok-content-orchestration.workspace = true
 rustok-blog = { workspace = true, optional = true }
 rustok-reactions = { path = "../rustok-reactions", optional = true }
 rustok-forum = { workspace = true, optional = true }
@@ -186,10 +185,10 @@ tokio-stream = { version = "0.1", features = ["net"] }
 tonic.workspace = true
 
 [package.metadata.cargo-udeps.ignore]
-normal = ["rustok-groups", "rustok-content-orchestration", "rustok-social-graph", "flex", "rustok-docs"]
+normal = ["rustok-groups", "rustok-social-graph", "flex", "rustok-docs"]
 
 [package.metadata.cargo-machete]
-ignored = ["hex", "rustok-content-orchestration", "rustok-groups", "rustok-social-graph", "flex", "rustok-docs"]
+ignored = ["hex", "rustok-groups", "rustok-social-graph", "flex", "rustok-docs"]
 
 [lints]
 workspace = true

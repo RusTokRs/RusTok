@@ -14308,7 +14308,6 @@ dependencies = [
  "rustok-comments",
  "rustok-commerce",
  "rustok-content",
- "rustok-content-orchestration",
  "rustok-core",
  "rustok-customer",
  "rustok-deal",

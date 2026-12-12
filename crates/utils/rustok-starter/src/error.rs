@@ -25,6 +25,7 @@ pub enum StarterError {
     #[error("Starter contains data for the uninstalled module '{0}'")]
     ModuleNotInstalled(&'static str),
 
+    #[cfg(feature = "mod-navigation")]
     #[error("Navigation domain error: {0}")]
     Navigation(#[from] rustok_navigation::error::NavigationError),
 

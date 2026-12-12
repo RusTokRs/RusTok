@@ -15,37 +15,55 @@
 
 #![deny(clippy::float_arithmetic)]
 
+#[cfg(feature = "server")]
 pub mod controllers;
+#[cfg(feature = "server")]
 pub mod domain;
+#[cfg(feature = "server")]
 pub mod dto;
+#[cfg(feature = "server")]
 pub mod error;
+#[cfg(feature = "server")]
 pub mod events;
+#[cfg(feature = "server")]
 pub mod graphql;
+#[cfg(feature = "migrations")]
 pub mod migrations;
+#[cfg(feature = "server")]
 pub mod module;
+#[cfg(feature = "server")]
 pub mod ports;
+#[cfg(feature = "server")]
 mod services;
 
 #[cfg(test)]
+#[cfg(feature = "server")]
 mod tests;
 
+#[cfg(feature = "server")]
 pub use domain::{
     AccountDefinition, AccountType, PostingDirection, PostingRule, standard_accounts,
     validate_transaction_balance,
 };
+#[cfg(feature = "server")]
 pub use dto::{
     AccountResponse, CreateAccountInput, JournalListQuery, JournalPage, JournalPostingItem,
     JournalPostingResponse, JournalSummary, JournalTransactionResponse,
     PostJournalTransactionInput, TrialBalanceLine, TrialBalanceQuery, TrialBalanceResponse,
 };
+#[cfg(feature = "server")]
 pub use error::{AccountingError, AccountingResult};
+#[cfg(feature = "server")]
 pub use events::{
     ACCOUNTING_EVENT_ACCOUNT_CREATED, ACCOUNTING_EVENT_ACCOUNT_UPDATED,
     ACCOUNTING_EVENT_TRANSACTION_POSTED, AccountCreatedEvent, AccountUpdatedEvent,
     JournalTransactionPostedEvent,
 };
+#[cfg(feature = "server")]
 pub use module::AccountingModule;
+#[cfg(feature = "server")]
 pub use ports::{
     AccountingBalanceReadPort, AccountingJournalPort, PostingRuleAmount, PostingRuleRequest,
 };
+#[cfg(feature = "server")]
 pub use services::{AccountingJournalService, document_fields};

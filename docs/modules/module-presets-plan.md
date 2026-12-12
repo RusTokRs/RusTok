@@ -135,6 +135,26 @@ unchanged. Do not solve Cargo isolation by deleting modules from the migration
 inventory. Verify the inverse Cargo graph and migration inventory before
 the single consolidated PostgreSQL run.
 
+### Migration-only split checkpoint
+
+Content, Pricing, Product and their inbound module dependencies now expose
+the historical migration sources through owner-local `migrations` features.
+The same boundary covers Accounting, Cart, Customer, Fulfillment,
+Marketplace Seller, Navigation, Payment, Region, Social Graph, Taxonomy and
+Workflow. Accounting uses its runtime in both Digital Keys profiles but only
+its migration source in Core. Navigation's Starter driver is selected with
+Navigation; built-in seeds omit it when unavailable and authored blueprints
+fail before writes. The Content bridge is no longer an unconditional host
+dependency.
+
+The pilot must still refuse to run while Alloy, Flex or MCP includes more
+than the intended migration or neutral host capabilities. Alloy's runtime
+is also brought in by MCP authoring, not just the global migrator. Flex
+requires a separate attached-capability versus standalone-admin boundary:
+Auth and host field-definition code use shared Flex behavior even without an
+installed Flex module. Do not drop those contracts or the migration history
+to make the dependency report green.
+
 ### Events transport dependency map
 
 CodeGraph caller and implementation edges were checked against source and

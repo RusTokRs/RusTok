@@ -19,7 +19,7 @@ impl NavigationModule {
 #[async_trait]
 impl RusToKModule for NavigationModule {
     fn slug(&self) -> &'static str {
-        "navigation"
+        crate::migrations::MODULE_SLUG
     }
 
     fn name(&self) -> &'static str {
@@ -60,11 +60,11 @@ impl RusToKModule for NavigationModule {
 
 impl MigrationSource for NavigationModule {
     fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
-        migrations::migrations()
+        migrations::NavigationMigrationSource.migrations()
     }
 
     fn migration_dependencies(&self) -> Vec<MigrationDependencyDescriptor> {
-        migrations::migration_dependencies()
+        migrations::NavigationMigrationSource.migration_dependencies()
     }
 }
 

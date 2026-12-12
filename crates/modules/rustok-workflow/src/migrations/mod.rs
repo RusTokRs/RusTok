@@ -13,3 +13,15 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261123_000009_add_durable_cron::Migration),
     ]
 }
+
+/// Stable owner slug shared by the registry and the migration inventory.
+pub const MODULE_SLUG: &str = "workflow";
+
+/// Historical schema contribution without loading the runtime.
+pub struct WorkflowMigrationSource;
+
+impl rustok_core::MigrationSource for WorkflowMigrationSource {
+    fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
+        self::migrations()
+    }
+}

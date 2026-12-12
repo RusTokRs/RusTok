@@ -22,7 +22,7 @@ impl SocialGraphModule {
 #[async_trait]
 impl RusToKModule for SocialGraphModule {
     fn slug(&self) -> &'static str {
-        "social_graph"
+        crate::migrations::MODULE_SLUG
     }
 
     fn name(&self) -> &'static str {
@@ -90,11 +90,11 @@ impl RusToKModule for SocialGraphModule {
 
 impl MigrationSource for SocialGraphModule {
     fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
-        migrations::migrations()
+        migrations::SocialGraphMigrationSource.migrations()
     }
 
     fn migration_dependencies(&self) -> Vec<MigrationDependencyDescriptor> {
-        migrations::migration_dependencies()
+        migrations::SocialGraphMigrationSource.migration_dependencies()
     }
 }
 

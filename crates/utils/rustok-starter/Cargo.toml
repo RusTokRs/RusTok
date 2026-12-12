@@ -19,6 +19,7 @@ workspace = true
 mod-blog = ["dep:rustok-blog"]
 mod-forum = ["dep:rustok-forum"]
 mod-pages = ["dep:rustok-pages"]
+mod-navigation = ["dep:rustok-navigation"]
 
 [dependencies]
 async-trait.workspace = true
@@ -28,7 +29,7 @@ rustok-blog = { workspace = true, optional = true }
 rustok-channel.workspace = true
 rustok-core.workspace = true
 rustok-forum = { workspace = true, optional = true }
-rustok-navigation.workspace = true
+rustok-navigation = { workspace = true, optional = true }
 rustok-pages = { workspace = true, optional = true }
 sea-orm.workspace = true
 serde.workspace = true
@@ -39,7 +40,7 @@ uuid.workspace = true
 
 [[test]]
 name = "starter_import_integration"
-required-features = ["mod-blog", "mod-forum", "mod-pages"]
+required-features = ["mod-blog", "mod-forum", "mod-pages", "mod-navigation"]
 
 [dev-dependencies]
 rustok-taxonomy.workspace = true

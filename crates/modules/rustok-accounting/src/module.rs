@@ -9,7 +9,7 @@ pub struct AccountingModule;
 #[async_trait]
 impl RusToKModule for AccountingModule {
     fn slug(&self) -> &'static str {
-        "accounting"
+        crate::migrations::MODULE_SLUG
     }
 
     fn name(&self) -> &'static str {

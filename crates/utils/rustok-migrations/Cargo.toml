@@ -109,21 +109,21 @@ flex = { workspace = true, optional = true }
 rustok-auth = { workspace = true, optional = true }
 rustok-rbac = { workspace = true, optional = true }
 rustok-channel = { workspace = true, optional = true }
-rustok-navigation = { workspace = true, optional = true }
-rustok-cart = { workspace = true, optional = true }
-rustok-customer = { workspace = true, optional = true }
+rustok-navigation = { path = "../../modules/rustok-navigation", default-features = false, optional = true, features = ["migrations"] }
+rustok-cart = { path = "../../modules/rustok-cart", default-features = false, optional = true, features = ["migrations"] }
+rustok-customer = { path = "../../modules/rustok-customer", default-features = false, optional = true, features = ["migrations"] }
 rustok-product = { path = "../../modules/rustok-product", default-features = false, optional = true, features = ["migrations"] }
 rustok-product-bundles = { path = "../../modules/rustok-product-bundles", default-features = false, optional = true, features = ["migrations"] }
 rustok-product-relations = { path = "../../modules/rustok-product-relations", default-features = false, optional = true, features = ["migrations"] }
-rustok-region = { workspace = true, optional = true }
+rustok-region = { path = "../../modules/rustok-region", default-features = false, optional = true, features = ["migrations"] }
 rustok-pricing = { path = "../../modules/rustok-pricing", default-features = false, optional = true, features = ["migrations"] }
 rustok-inventory = { path = "../../modules/rustok-inventory", default-features = false, optional = true, features = ["migrations"] }
-rustok-accounting = { workspace = true, optional = true }
+rustok-accounting = { path = "../../modules/rustok-accounting", default-features = false, optional = true, features = ["migrations"] }
 rustok-order = { workspace = true, optional = true, features = ["migrations"] }
-rustok-payment = { workspace = true, optional = true }
-rustok-fulfillment = { workspace = true, optional = true }
+rustok-payment = { path = "../../modules/rustok-payment", default-features = false, optional = true, features = ["migrations"] }
+rustok-fulfillment = { path = "../../modules/rustok-fulfillment", default-features = false, optional = true, features = ["migrations"] }
 rustok-commerce = { workspace = true, optional = true, features = ["migrations"] }
-rustok-marketplace-seller = { workspace = true, optional = true }
+rustok-marketplace-seller = { path = "../../modules/rustok-marketplace-seller", default-features = false, optional = true, features = ["migrations"] }
 rustok-marketplace-listing = { path = "../../modules/rustok-marketplace-listing", default-features = false, optional = true, features = ["migrations"] }
 rustok-marketplace-allocation = { workspace = true, optional = true, features = ["migrations"] }
 rustok-marketplace-commission = { workspace = true, optional = true, features = ["migrations"] }
@@ -140,11 +140,11 @@ rustok-forum = { path = "../../modules/rustok-forum", optional = true, default-f
 rustok-forms = { path = "../../modules/rustok-forms", optional = true, default-features = false, features = ["migrations"] }
 rustok-index = { workspace = true, optional = true }
 rustok-search = { workspace = true, optional = true }
-rustok-taxonomy = { workspace = true, optional = true }
-rustok-workflow = { workspace = true, optional = true }
+rustok-taxonomy = { path = "../../modules/rustok-taxonomy", default-features = false, optional = true, features = ["migrations"] }
+rustok-workflow = { path = "../../modules/rustok-workflow", default-features = false, optional = true, features = ["migrations"] }
 rustok-media = { path = "../../modules/rustok-media", default-features = false, optional = true, features = ["migrations"] }
 rustok-profiles = { workspace = true, default-features = false, optional = true, features = ["migrations"] }
-rustok-social-graph = { workspace = true, optional = true }
+rustok-social-graph = { path = "../../modules/rustok-social-graph", default-features = false, optional = true, features = ["migrations"] }
 rustok-translation = { workspace = true, optional = true }
 rustok-ai = { workspace = true, optional = true, default-features = false, features = ["migrations"] }
 rustok-outbox = { workspace = true, optional = true }

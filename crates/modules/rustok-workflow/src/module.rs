@@ -20,7 +20,7 @@ impl WorkflowModule {
 #[async_trait]
 impl RusToKModule for WorkflowModule {
     fn slug(&self) -> &'static str {
-        "workflow"
+        crate::migrations::MODULE_SLUG
     }
 
     fn name(&self) -> &'static str {
@@ -71,7 +71,7 @@ impl RusToKModule for WorkflowModule {
 
 impl MigrationSource for WorkflowModule {
     fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
-        migrations::migrations()
+        migrations::WorkflowMigrationSource.migrations()
     }
 }
 

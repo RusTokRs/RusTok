@@ -15,28 +15,52 @@ rustdoc-args = ["--cfg", "docsrs"]
 [lints]
 workspace = true
 
+[features]
+default = ["server"]
+migrations = ["dep:async-trait", "dep:rustok-core", "dep:sea-orm", "dep:sea-orm-migration"]
+server = [
+    "migrations",
+    "dep:axum",
+    "dep:chrono",
+    "dep:rust_decimal",
+    "dep:rustok-api",
+    "dep:rustok-cart-ports",
+    "dep:rustok-fulfillment",
+    "dep:rustok-region",
+    "dep:rustok-tax",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:sha2",
+    "dep:thiserror",
+    "dep:tokio",
+    "dep:tracing",
+    "dep:utoipa",
+    "dep:uuid",
+    "dep:validator",
+]
+
 [dependencies]
-async-trait.workspace = true
-axum.workspace = true
-chrono.workspace = true
-rust_decimal.workspace = true
-rustok-core.workspace = true
-rustok-api.workspace = true
-rustok-cart-ports.workspace = true
-rustok-region.workspace = true
-rustok-fulfillment.workspace = true
-rustok-tax.workspace = true
-sea-orm.workspace = true
-sea-orm-migration.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-sha2.workspace = true
-thiserror.workspace = true
-tokio.workspace = true
-tracing.workspace = true
-utoipa = { workspace = true, features = ["uuid", "chrono", "decimal"] }
-uuid.workspace = true
-validator.workspace = true
+async-trait = { workspace = true, optional = true }
+axum = { workspace = true, optional = true }
+chrono = { workspace = true, optional = true }
+rust_decimal = { workspace = true, optional = true }
+rustok-core = { workspace = true, optional = true }
+rustok-api = { workspace = true, optional = true }
+rustok-cart-ports = { workspace = true, optional = true }
+rustok-region = { workspace = true, optional = true }
+rustok-fulfillment = { workspace = true, optional = true }
+rustok-tax = { workspace = true, optional = true }
+sea-orm = { workspace = true, optional = true }
+sea-orm-migration = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
+utoipa = { workspace = true, features = ["uuid", "chrono", "decimal"], optional = true }
+uuid = { workspace = true, optional = true }
+validator = { workspace = true, optional = true }
 
 [dev-dependencies]
 sea-orm-migration.workspace = true

@@ -11,3 +11,15 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20260721_000105_expand_customer_locale_contract::Migration),
     ]
 }
+
+/// Stable owner slug shared by the registry and the migration inventory.
+pub const MODULE_SLUG: &str = "customer";
+
+/// Historical schema contribution without loading the runtime.
+pub struct CustomerMigrationSource;
+
+impl rustok_core::MigrationSource for CustomerMigrationSource {
+    fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
+        self::migrations()
+    }
+}

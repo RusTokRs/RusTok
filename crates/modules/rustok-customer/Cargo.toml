@@ -12,21 +12,38 @@ description = "Customer domain module extracted from rustok-commerce"
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[features]
+default = ["server"]
+migrations = ["dep:async-trait", "dep:rustok-core", "dep:sea-orm", "dep:sea-orm-migration"]
+server = [
+    "migrations",
+    "dep:chrono",
+    "dep:rustok-api",
+    "dep:rustok-profiles-ports",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:thiserror",
+    "dep:tracing",
+    "dep:utoipa",
+    "dep:uuid",
+    "dep:validator",
+]
+
 [dependencies]
-async-trait.workspace = true
-chrono.workspace = true
-rustok-core.workspace = true
-rustok-api.workspace = true
-rustok-profiles-ports.workspace = true
-sea-orm.workspace = true
-sea-orm-migration.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-thiserror.workspace = true
-tracing.workspace = true
-utoipa = { workspace = true, features = ["uuid", "chrono"] }
-uuid.workspace = true
-validator.workspace = true
+async-trait = { workspace = true, optional = true }
+chrono = { workspace = true, optional = true }
+rustok-core = { workspace = true, optional = true }
+rustok-api = { workspace = true, optional = true }
+rustok-profiles-ports = { workspace = true, optional = true }
+sea-orm = { workspace = true, optional = true }
+sea-orm-migration = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
+utoipa = { workspace = true, features = ["uuid", "chrono"], optional = true }
+uuid = { workspace = true, optional = true }
+validator = { workspace = true, optional = true }
 
 [dev-dependencies]
 rustok-profiles = { workspace = true, features = ["server"] }

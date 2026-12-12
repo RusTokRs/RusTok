@@ -19,3 +19,15 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261208_000114_order_region_translation_change_commits::Migration),
     ]
 }
+
+/// Stable owner slug shared by the registry and the migration inventory.
+pub const MODULE_SLUG: &str = "region";
+
+/// Historical schema contribution without loading the runtime.
+pub struct RegionMigrationSource;
+
+impl rustok_core::MigrationSource for RegionMigrationSource {
+    fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
+        self::migrations()
+    }
+}

@@ -58,15 +58,18 @@ def run(*args, env=None, output=False, cwd=ROOT):
                           stdout=subprocess.PIPE if output else None).stdout
 
 
-# No pilot manifest selects any of these domain owners. Keep their
-# upgrade history, but don't count their full runtime as Core. Iggy
-# Connector is intentionally not on this list: the Core connector may
-# link its SDK; the boot/restart fixture checks for broker independence.
+# Keep upgrade history without compiling services of unselected owners.
+# Iggy Connector is Core, so its SDK is allowed; the restart fixture checks
+# that an Outbox deployment does not need the actual broker executable.
 SCHEMA_ONLY_CRATES = {
+    "alloy", "flex", "rustok-mcp",
+    "rustok-accounting", "rustok-cart", "rustok-customer",
     "rustok-comments", "rustok-moderation", "rustok-pages", "rustok-seo",
     "rustok-content", "rustok-pricing", "rustok-product",
-    "rustok-inventory", "rustok-marketplace-listing",
+    "rustok-fulfillment", "rustok-inventory", "rustok-marketplace-listing",
+    "rustok-marketplace-seller", "rustok-navigation", "rustok-payment", "rustok-region",
     "rustok-product-bundles", "rustok-product-relations",
+    "rustok-social-graph", "rustok-taxonomy", "rustok-workflow",
 }
 
 
@@ -75,13 +78,18 @@ def optional_graph_violations(features, env):
                 "--no-default-features", "--features", features,
                 "-e", "normal", "--prefix", "none", "--format", "{p}|{f}",
                 env=env, output=True)
+    manifest = ROOT / env["RUSTOK_MODULES_MANIFEST"]
+    selected = {spec["crate"] for spec in tomllib.loads(manifest.read_text())["modules"].values()}
     violations = set()
     for line in edges.splitlines():
         package, _, active = line.partition("|")
         crate = package.split(" ", 1)[0]
-        active_features = set(active.removesuffix(" (*)").split(","))
-        if crate in SCHEMA_ONLY_CRATES and active_features != {"migrations"}:
-            violations.add(f"{crate} must be schema-only; found {active}")
+        active = active.removesuffix(" (*)")
+        active_features = set(active.split(","))
+        if crate in SCHEMA_ONLY_CRATES - selected and active_features != {"migrations"}:
+            violations.add(f"{crate} must be schema-only; found {active or '(no feature boundary)'}")
+        if crate == "rustok-content-orchestration" and "rustok-content" not in selected:
+            violations.add(f"{crate} linked without Content")
     return sorted(violations)
 
 

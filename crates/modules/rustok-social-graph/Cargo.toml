@@ -14,28 +14,42 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 async-graphql = { workspace = true, optional = true }
-async-trait.workspace = true
-chrono.workspace = true
-rustok-api.workspace = true
-rustok-core.workspace = true
-rustok-events.workspace = true
+async-trait = { workspace = true, optional = true }
+chrono = { workspace = true, optional = true }
+rustok-api = { workspace = true, optional = true }
+rustok-core = { workspace = true, optional = true }
+rustok-events = { workspace = true, optional = true }
 rustok-events-module = { workspace = true, optional = true, features = ["iggy-worker", "profile-read"] }
 rustok-index = { workspace = true, optional = true }
 rustok-outbox = { workspace = true, optional = true }
-sea-orm.workspace = true
-sea-orm-migration.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-sha2.workspace = true
-thiserror.workspace = true
-tokio.workspace = true
-tracing.workspace = true
-uuid.workspace = true
+sea-orm = { workspace = true, optional = true }
+sea-orm-migration = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
+uuid = { workspace = true, optional = true }
 
 [features]
-default = []
-graphql = ["dep:async-graphql", "rustok-api/server"]
-index = ["dep:rustok-index"]
+default = ["server"]
+migrations = ["dep:async-trait", "dep:rustok-core", "dep:sea-orm", "dep:sea-orm-migration"]
+server = [
+    "migrations",
+    "dep:chrono",
+    "dep:rustok-api",
+    "dep:rustok-events",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:sha2",
+    "dep:thiserror",
+    "dep:tokio",
+    "dep:tracing",
+    "dep:uuid",
+]
+graphql = ["server", "dep:async-graphql", "rustok-api/server"]
+index = ["server", "dep:rustok-index"]
 index-consumer = ["index", "dep:rustok-events-module", "dep:rustok-outbox"]
 
 [dev-dependencies]

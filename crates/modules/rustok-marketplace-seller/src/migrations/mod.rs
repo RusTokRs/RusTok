@@ -19,3 +19,15 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261209_000007_order_seller_translation_change_commits::Migration),
     ]
 }
+
+/// Stable owner slug shared by the registry and the migration inventory.
+pub const MODULE_SLUG: &str = "marketplace_seller";
+
+/// Historical schema contribution without loading the server feature.
+pub struct MarketplaceSellerMigrationSource;
+
+impl rustok_core::MigrationSource for MarketplaceSellerMigrationSource {
+    fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
+        migrations()
+    }
+}

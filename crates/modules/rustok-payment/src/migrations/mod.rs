@@ -43,3 +43,15 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261007_000122_add_provider_operation_admission::Migration),
     ]
 }
+
+/// Stable owner slug shared by the registry and the migration inventory.
+pub const MODULE_SLUG: &str = "payment";
+
+/// Historical schema contribution without loading the runtime.
+pub struct PaymentMigrationSource;
+
+impl rustok_core::MigrationSource for PaymentMigrationSource {
+    fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
+        self::migrations()
+    }
+}

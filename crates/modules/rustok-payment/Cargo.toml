@@ -16,33 +16,49 @@ rustdoc-args = ["--cfg", "docsrs"]
 workspace = true
 
 [features]
-default = []
-server = ["dep:anyhow", "dep:axum", "rustok-api/server"]
-stripe = ["dep:hmac", "dep:reqwest", "dep:secrecy"]
+default = ["runtime"]
+migrations = ["dep:async-trait", "dep:rust_decimal", "dep:rustok-core", "dep:sea-orm", "dep:sea-orm-migration"]
+runtime = [
+    "migrations",
+    "dep:chrono",
+    "dep:rustok-api",
+    "dep:rustok-events",
+    "dep:rustok-telemetry",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:sha2",
+    "dep:thiserror",
+    "dep:tracing",
+    "dep:utoipa",
+    "dep:uuid",
+    "dep:validator",
+]
+server = ["runtime", "dep:anyhow", "dep:axum", "rustok-api/server"]
+stripe = ["runtime", "dep:hmac", "dep:reqwest", "dep:secrecy"]
 
 [dependencies]
 anyhow = { workspace = true, optional = true }
-async-trait.workspace = true
+async-trait = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
-chrono.workspace = true
+chrono = { workspace = true, optional = true }
 hmac = { version = "0.13", optional = true }
 reqwest = { workspace = true, optional = true, features = ["json"] }
-rust_decimal.workspace = true
-rustok-core.workspace = true
-rustok-api.workspace = true
-rustok-events.workspace = true
-rustok-telemetry.workspace = true
-sea-orm.workspace = true
-sea-orm-migration.workspace = true
+rust_decimal = { workspace = true, optional = true }
+rustok-core = { workspace = true, optional = true }
+rustok-api = { workspace = true, optional = true }
+rustok-events = { workspace = true, optional = true }
+rustok-telemetry = { workspace = true, optional = true }
+sea-orm = { workspace = true, optional = true }
+sea-orm-migration = { workspace = true, optional = true }
 secrecy = { workspace = true, optional = true }
-serde.workspace = true
-serde_json.workspace = true
-sha2.workspace = true
-thiserror.workspace = true
-tracing.workspace = true
-utoipa = { workspace = true, features = ["uuid", "chrono", "decimal"] }
-uuid.workspace = true
-validator.workspace = true
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
+utoipa = { workspace = true, features = ["uuid", "chrono", "decimal"], optional = true }
+uuid = { workspace = true, optional = true }
+validator = { workspace = true, optional = true }
 
 [dev-dependencies]
 tokio.workspace = true

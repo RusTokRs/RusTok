@@ -29,7 +29,7 @@ rustok-installer.workspace = true
 rustok-installer-persistence.workspace = true
 rustok-events-module = { workspace = true, features = ["outbox-publisher"] }
 rustok-runtime.workspace = true
-rustok-starter = { workspace = true, features = ["mod-blog", "mod-forum", "mod-pages"] }
+rustok-starter = { workspace = true, features = ["mod-blog", "mod-forum", "mod-pages", "mod-navigation"] }
 rustok-tenant.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

@@ -296,6 +296,12 @@ pub(super) async fn bootstrap_app_runtime_inner(
             ));
         };
         tenant_cache_result?;
+        #[cfg(all(
+            feature = "mod-content",
+            feature = "mod-blog",
+            feature = "mod-forum",
+            feature = "mod-comments"
+        ))]
         runtime_ctx.shared_insert(
             rustok_content_orchestration::build_content_orchestration_service(
                 runtime_ctx.db_clone(),

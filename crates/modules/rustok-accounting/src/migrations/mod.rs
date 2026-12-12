@@ -48,3 +48,6 @@ impl MigrationSource for AccountingMigrationSource {
             .collect()
     }
 }
+
+/// Stable owner slug shared by the registry and the migration inventory.
+pub const MODULE_SLUG: &str = "accounting";

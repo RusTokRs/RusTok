@@ -5,52 +5,80 @@
 //! Exposes neutral command, privacy read, revision-bearing follow-state read,
 //! and maintenance ports for idempotency receipts and relation event replay.
 
+#[cfg(feature = "server")]
 pub mod entities;
+#[cfg(feature = "server")]
 pub mod error;
+#[cfg(feature = "server")]
 mod external_events;
+#[cfg(feature = "server")]
 pub mod follow_read;
 #[cfg(feature = "graphql")]
+#[cfg(feature = "server")]
 pub mod graphql;
 #[cfg(feature = "index")]
+#[cfg(feature = "server")]
 pub mod index;
 #[cfg(feature = "index-consumer")]
+#[cfg(feature = "server")]
 pub mod index_consumer;
 #[cfg(feature = "index-consumer")]
+#[cfg(feature = "server")]
 mod index_dlq_message_id;
 #[cfg(feature = "index-consumer")]
+#[cfg(feature = "server")]
 pub mod index_dlq_receipt;
 #[cfg(feature = "index")]
+#[cfg(feature = "server")]
 pub mod index_privacy;
 #[cfg(feature = "index")]
+#[cfg(feature = "server")]
 pub mod index_privacy_shadow;
 #[cfg(feature = "index")]
+#[cfg(feature = "server")]
 pub mod index_source;
+#[cfg(feature = "server")]
 pub mod maintenance;
+#[cfg(feature = "migrations")]
 pub mod migrations;
+#[cfg(feature = "server")]
 pub mod model;
+#[cfg(feature = "server")]
 pub mod module;
+#[cfg(feature = "server")]
 pub mod observability;
+#[cfg(feature = "server")]
 pub mod ports;
+#[cfg(feature = "server")]
 mod receipts;
+#[cfg(feature = "server")]
 pub mod service;
 
+#[cfg(feature = "server")]
 pub use error::{SocialGraphError, SocialGraphResult};
+#[cfg(feature = "server")]
 pub use follow_read::{SocialGraphFollowReadPort, SocialGraphFollowState};
 #[cfg(feature = "index")]
+#[cfg(feature = "server")]
 pub use index_privacy::IndexSocialGraphPrivacyReadPort;
 #[cfg(feature = "index")]
+#[cfg(feature = "server")]
 pub use index_privacy_shadow::{
     IndexPrivacyShadowFailureCode, IndexPrivacyShadowObservation, IndexPrivacyShadowObserver,
     IndexPrivacyShadowOperation, IndexPrivacyShadowOutcome, IndexShadowSocialGraphPrivacyReadPort,
     SOCIAL_GRAPH_INDEX_PRIVACY_SHADOW_TARGET,
 };
+#[cfg(feature = "server")]
 pub use maintenance::{
     SocialGraphReceiptMaintenanceService, SocialGraphRelationEventMaintenanceService,
 };
+#[cfg(feature = "server")]
 pub use model::SocialRelationKind;
+#[cfg(feature = "server")]
 pub use observability::{
     SOCIAL_GRAPH_OPERATION_TARGET, SocialGraphCommandOperation, SocialGraphCommandTimer,
 };
+#[cfg(feature = "server")]
 pub use ports::{
     MAX_SOCIAL_GRAPH_FOLLOW_TARGETS, MAX_SOCIAL_GRAPH_RECEIPT_CLEANUP_BATCH,
     MAX_SOCIAL_GRAPH_RELATION_EVENT_REPLAY_BATCH, SetSocialRelationCommand, SocialGraphCommandPort,
@@ -60,14 +88,18 @@ pub use ports::{
     SocialGraphRelationEventMaintenancePort, SocialGraphRelationEventReplayCommand,
     SocialGraphRelationEventReplayResult, in_process_social_graph_privacy_port,
 };
+#[cfg(feature = "server")]
 pub use service::SocialGraphService;
 
+#[cfg(feature = "server")]
 pub use module::SocialGraphModule;
 
 #[cfg(test)]
+#[cfg(feature = "server")]
 mod contract_tests;
 
 #[cfg(test)]
+#[cfg(feature = "server")]
 mod tests {
     #[cfg(feature = "index")]
     use rustok_core::ModuleRuntimeExtensions;

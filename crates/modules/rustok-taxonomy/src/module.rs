@@ -31,7 +31,7 @@ impl TaxonomyModule {
 #[async_trait]
 impl RusToKModule for TaxonomyModule {
     fn slug(&self) -> &'static str {
-        "taxonomy"
+        crate::migrations::MODULE_SLUG
     }
 
     fn name(&self) -> &'static str {
@@ -88,11 +88,11 @@ impl RusToKModule for TaxonomyModule {
 
 impl MigrationSource for TaxonomyModule {
     fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
-        migrations::migrations()
+        migrations::TaxonomyMigrationSource.migrations()
     }
 
     fn migration_dependencies(&self) -> Vec<MigrationDependencyDescriptor> {
-        migrations::migration_dependencies()
+        migrations::TaxonomyMigrationSource.migration_dependencies()
     }
 }
 

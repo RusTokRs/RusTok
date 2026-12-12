@@ -18,7 +18,7 @@ impl CustomerModule {
 #[async_trait]
 impl RusToKModule for CustomerModule {
     fn slug(&self) -> &'static str {
-        "customer"
+        crate::migrations::MODULE_SLUG
     }
 
     fn name(&self) -> &'static str {
@@ -55,7 +55,7 @@ impl RusToKModule for CustomerModule {
 
 impl MigrationSource for CustomerModule {
     fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
-        migrations::migrations()
+        migrations::CustomerMigrationSource.migrations()
     }
 }
 

@@ -3,9 +3,85 @@ use sea_orm::{
 };
 use sea_orm_migration::prelude::*;
 
-use crate::entities::{seller, seller_translation};
-use crate::translation::resource_revision;
-use crate::translation_changes::translation_lifecycle_for_status;
+use sha2::{Digest, Sha256};
+
+// Frozen schema and revision format for this historical data backfill.
+mod seller {
+    use sea_orm::entity::prelude::*;
+
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    #[sea_orm(table_name = "marketplace_sellers")]
+    pub struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub id: Uuid,
+        pub tenant_id: Uuid,
+        pub handle: String,
+        pub legal_name: Option<String>,
+        pub status: String,
+        pub onboarding_status: String,
+        pub metadata: Json,
+        pub created_at: DateTimeWithTimeZone,
+        pub updated_at: DateTimeWithTimeZone,
+        pub activated_at: Option<DateTimeWithTimeZone>,
+        pub suspended_at: Option<DateTimeWithTimeZone>,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {}
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
+mod seller_translation {
+    use sea_orm::entity::prelude::*;
+
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    #[sea_orm(table_name = "marketplace_seller_translations")]
+    pub struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub id: Uuid,
+        pub tenant_id: Uuid,
+        pub seller_id: Uuid,
+        pub locale: String,
+        pub display_name: String,
+        pub created_at: DateTimeWithTimeZone,
+        pub updated_at: DateTimeWithTimeZone,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {}
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
+fn resource_revision(
+    seller: &seller::Model,
+    translations: &[seller_translation::Model],
+) -> String {
+    let mut digest = Sha256::new();
+    append_text(
+        &mut digest,
+        "rustok-marketplace-seller/translation-resource/v1",
+    );
+    append_text(&mut digest, &seller.id.to_string());
+    append_text(&mut digest, &seller.tenant_id.to_string());
+    for translation in translations {
+        append_translation(&mut digest, translation);
+    }
+    format!("sha256:{}", hex::encode(digest.finalize()))
+}
+
+fn append_translation(digest: &mut Sha256, translation: &seller_translation::Model) {
+    append_text(digest, &translation.tenant_id.to_string());
+    append_text(digest, &translation.seller_id.to_string());
+    append_text(digest, &translation.locale);
+    append_text(digest, &translation.display_name);
+}
+
+fn append_text(digest: &mut Sha256, value: &str) {
+    digest.update((value.len() as u64).to_be_bytes());
+    digest.update(value.as_bytes());
+}
 
 #[derive(DeriveMigrationName)]
 pub struct Migration;
@@ -123,8 +199,11 @@ async fn backfill_existing_resources(manager: &SchemaManager<'_>) -> Result<(), 
         if translations.is_empty() {
             continue;
         }
-        let lifecycle = translation_lifecycle_for_status(&seller.status)
-            .map_err(|error| DbErr::Custom(error.to_string()))?;
+        let lifecycle = match seller.status.as_str() {
+            "draft" | "active" | "suspended" => "active",
+            "closed" => "archived",
+            status => return Err(DbErr::Custom(format!("unknown marketplace seller status `{status}`"))),
+        };
         let revision = resource_revision(&seller, &translations);
         let sql = match backend {
             DatabaseBackend::Postgres => {
@@ -150,7 +229,7 @@ INSERT INTO marketplace_seller_translation_change_journal (
                     seller.tenant_id.into(),
                     seller.id.into(),
                     revision.into(),
-                    lifecycle.as_str().into(),
+                    lifecycle.into(),
                 ],
             ))
             .await?;

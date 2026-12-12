@@ -18,7 +18,7 @@ impl CartModule {
 #[async_trait]
 impl RusToKModule for CartModule {
     fn slug(&self) -> &'static str {
-        "cart"
+        crate::migrations::MODULE_SLUG
     }
 
     fn name(&self) -> &'static str {
@@ -48,11 +48,11 @@ impl RusToKModule for CartModule {
 
 impl MigrationSource for CartModule {
     fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
-        migrations::migrations()
+        migrations::CartMigrationSource.migrations()
     }
 
     fn migration_dependencies(&self) -> Vec<MigrationDependencyDescriptor> {
-        migrations::migration_dependencies()
+        migrations::CartMigrationSource.migration_dependencies()
     }
 }
 

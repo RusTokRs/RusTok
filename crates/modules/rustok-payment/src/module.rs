@@ -18,7 +18,7 @@ impl PaymentModule {
 #[async_trait]
 impl RusToKModule for PaymentModule {
     fn slug(&self) -> &'static str {
-        "payment"
+        crate::migrations::MODULE_SLUG
     }
 
     fn name(&self) -> &'static str {
@@ -55,7 +55,7 @@ impl RusToKModule for PaymentModule {
 
 impl MigrationSource for PaymentModule {
     fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
-        migrations::migrations()
+        migrations::PaymentMigrationSource.migrations()
     }
 }
 

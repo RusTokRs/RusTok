@@ -19,7 +19,7 @@ impl FulfillmentModule {
 #[async_trait]
 impl RusToKModule for FulfillmentModule {
     fn slug(&self) -> &'static str {
-        "fulfillment"
+        crate::migrations::MODULE_SLUG
     }
 
     fn name(&self) -> &'static str {
@@ -56,11 +56,11 @@ impl RusToKModule for FulfillmentModule {
 
 impl MigrationSource for FulfillmentModule {
     fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
-        migrations::migrations()
+        migrations::FulfillmentMigrationSource.migrations()
     }
 
     fn migration_dependencies(&self) -> Vec<MigrationDependencyDescriptor> {
-        migrations::migration_dependencies()
+        migrations::FulfillmentMigrationSource.migration_dependencies()
     }
 }
 

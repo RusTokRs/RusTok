@@ -22,6 +22,9 @@ pub fn default_starter_for_build() -> StarterBlueprint {
     if !cfg!(feature = "mod-pages") {
         blueprint.content.pages = None;
     }
+    if !cfg!(feature = "mod-navigation") {
+        blueprint.content.navigation = None;
+    }
     if let Some(navigation) = &mut blueprint.content.navigation {
         for menu in &mut navigation.menus {
             menu.items.retain(|item| match item.url.as_str() {
@@ -50,18 +53,20 @@ mod tests {
             blueprint.content.pages.is_some(),
             cfg!(feature = "mod-pages")
         );
-        let navigation = blueprint.content.navigation.unwrap();
-        for (link, enabled) in [
-            ("/", cfg!(feature = "mod-pages")),
-            ("/modules/forum", cfg!(feature = "mod-forum")),
-            ("/modules/blog", cfg!(feature = "mod-blog")),
-        ] {
-            let present = navigation
-                .menus
-                .iter()
-                .flat_map(|menu| &menu.items)
-                .any(|item| item.url == link);
-            assert_eq!(present, enabled);
+        assert_eq!(blueprint.content.navigation.is_some(), cfg!(feature = "mod-navigation"));
+        if let Some(navigation) = blueprint.content.navigation.as_ref() {
+            for (link, enabled) in [
+                ("/", cfg!(feature = "mod-pages")),
+                ("/modules/forum", cfg!(feature = "mod-forum")),
+                ("/modules/blog", cfg!(feature = "mod-blog")),
+            ] {
+                let present = navigation
+                    .menus
+                    .iter()
+                    .flat_map(|menu| &menu.items)
+                    .any(|item| item.url == link);
+                assert_eq!(present, enabled);
+            }
         }
         assert_eq!(blueprint.content.blog.is_some(), cfg!(feature = "mod-blog"));
         assert_eq!(

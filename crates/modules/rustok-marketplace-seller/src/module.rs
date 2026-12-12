@@ -16,7 +16,7 @@ pub struct MarketplaceSellerModule;
 #[async_trait]
 impl RusToKModule for MarketplaceSellerModule {
     fn slug(&self) -> &'static str {
-        "marketplace_seller"
+        migrations::MODULE_SLUG
     }
 
     fn name(&self) -> &'static str {
@@ -49,6 +49,6 @@ impl RusToKModule for MarketplaceSellerModule {
 
 impl MigrationSource for MarketplaceSellerModule {
     fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
-        migrations::migrations()
+        migrations::MarketplaceSellerMigrationSource.migrations()
     }
 }

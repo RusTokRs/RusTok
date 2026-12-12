@@ -28,7 +28,7 @@ impl RegionModule {
 #[async_trait]
 impl RusToKModule for RegionModule {
     fn slug(&self) -> &'static str {
-        "region"
+        crate::migrations::MODULE_SLUG
     }
 
     fn name(&self) -> &'static str {
@@ -69,7 +69,7 @@ impl RusToKModule for RegionModule {
 
 impl MigrationSource for RegionModule {
     fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
-        migrations::migrations()
+        migrations::RegionMigrationSource.migrations()
     }
 }
 

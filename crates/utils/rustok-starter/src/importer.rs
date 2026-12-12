@@ -8,6 +8,7 @@ use uuid::Uuid;
 use rustok_core::SecurityContext;
 use rustok_core::events::TransactionalEventBus;
 
+#[cfg(feature = "mod-navigation")]
 use crate::drivers::import_navigation;
 #[cfg(feature = "mod-pages")]
 use crate::drivers::import_pages;
@@ -63,6 +64,11 @@ impl StarterEngine {
             .is_some_and(|pages| !pages.is_empty())
         {
             return Err(crate::error::StarterError::ModuleNotInstalled("pages"));
+        }
+
+        #[cfg(not(feature = "mod-navigation"))]
+        if blueprint.content.navigation.as_ref().is_some_and(|navigation| !navigation.menus.is_empty()) {
+            return Err(crate::error::StarterError::ModuleNotInstalled("navigation"));
         }
 
         let start_time = Instant::now();
@@ -167,6 +173,7 @@ impl StarterEngine {
         }
 
         // 5. Navigation
+        #[cfg(feature = "mod-navigation")]
         if let Some(navigation) = &blueprint.content.navigation {
             let (created, skipped) = import_navigation(
                 &self.db,
