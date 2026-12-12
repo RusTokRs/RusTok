@@ -1,7 +1,9 @@
+#[cfg(feature = "mod-flex")]
 use rustok_core::field_schema::{CustomFieldsSchema, FieldDefinition, FlexError};
 
 pub use super::_entities::flex_schemas::{ActiveModel, Column, Entity, Model, Relation};
 
+#[cfg(feature = "mod-flex")]
 impl Model {
     /// Deserialize `fields_config` JSONB into field definitions.
     pub fn parse_field_definitions(&self) -> Result<Vec<FieldDefinition>, FlexError> {
@@ -14,6 +16,7 @@ impl Model {
     }
 }
 
+#[cfg(feature = "mod-flex")]
 impl flex::StandaloneSchemaViewSource for Model {
     fn schema_id(&self) -> uuid::Uuid {
         self.id

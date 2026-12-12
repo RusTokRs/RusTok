@@ -1,5 +1,6 @@
 pub use super::_entities::flex_entries::{ActiveModel, Column, Entity, Model, Relation};
 
+#[cfg(feature = "mod-flex")]
 impl flex::StandaloneEntryViewSource for Model {
     fn entry_id(&self) -> uuid::Uuid {
         self.id
