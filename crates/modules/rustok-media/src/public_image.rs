@@ -56,7 +56,7 @@ impl MediaPublicImageService {
         }
         let checksum_sha256 =
             normalize_checksum(checksum_sha256).ok_or_else(public_image_not_found)?;
-        let (_, blob) = self.active_asset_blob(tenant_id, media_id).await?;
+        let (asset, blob) = self.active_asset_blob(tenant_id, media_id).await?;
         if !blob.mime_type.starts_with("image/")
             || !blob.checksum_sha256.eq_ignore_ascii_case(&checksum_sha256)
         {
@@ -73,7 +73,7 @@ impl MediaPublicImageService {
         let result = self
             .storage
             .objects
-            .get(&owned_blob_path(&blob).map_err(|_| public_image_not_found())?)
+            .get(&owned_blob_path(&blob, &asset).map_err(|_| public_image_not_found())?)
             .await
             .map_err(map_storage_error)?;
         if result.meta.size != expected || result.range != (0..expected) {
@@ -146,7 +146,7 @@ impl MediaPublicImageService {
         if active_blob.state != BlobState::Ready.as_str()
             || active_blob.tenant_id != tenant_id
             || active_blob.asset_id != asset.id
-            || owned_blob_path(&active_blob).is_err()
+            || owned_blob_path(&active_blob, &asset).is_err()
         {
             return Err(public_image_not_found());
         }
@@ -168,7 +168,7 @@ pub(crate) fn media_item_from_storage(
     {
         return Err(MediaError::NotFound(asset.id));
     }
-    let path = owned_blob_path(&blob)?;
+    let path = owned_blob_path(&blob, &asset)?;
     let public_url = if asset.lifecycle_state == AssetState::Active.as_str()
         && blob.state == BlobState::Ready.as_str()
     {

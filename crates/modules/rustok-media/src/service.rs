@@ -225,32 +225,67 @@ const OBJECT_WRITE_PUBLICATION_GRACE_MINUTES: i64 = 15;
 const UPLOAD_FINALIZATION_LEASE_SECONDS: i64 = 60;
 const RENDITION_PROCESSING_LEASE_MINUTES: i64 = 5;
 
-// Reconstruct rather than trusting a string prefix. A malformed owner key
-// must never become deletion authority, even if its terminal UUID matches.
-fn canonical_write_intent_path(tenant_id: Uuid, id: Uuid, raw: &str) -> Option<Path> {
-    let segments: Vec<_> = raw.split('/').collect();
-    let ["media", "objects", "tenants", _tenant, "modules", module, year, month, day, _shard, file] =
-        segments.as_slice()
-    else {
-        return None;
-    };
-    let (_, extension) = file.split_once('.')?;
-    let date = chrono::NaiveDate::from_ymd_opt(year.parse().ok()?, month.parse().ok()?, day.parse().ok()?)?
-        .and_hms_opt(0, 0, 0)?
-        .and_utc();
-    let canonical = ObjectKey::chronological(
-        "media",
-        ObjectZone::Objects,
-        ObjectScope::TenantModule { tenant_id, module: (*module).to_string() },
-        date,
-        id,
-        extension,
-    ).ok()?.into_path();
-    (canonical.as_ref() == raw).then_some(canonical)
+// Syntax observation is distinct from owner-row authorization. Historical
+// tenant-only keys remain recognizable, but only the owner row can authorize
+// access to a published object.
+pub(crate) struct CanonicalMediaKey<'a> {
+    pub(crate) id: Uuid,
+    module: Option<&'a str>,
+    date: chrono::NaiveDate,
+    extension: &'a str,
+    path: Path,
 }
 
-// Published rows have their original key date; unlike an unpublished
-// intent, their identity is fully established by owner metadata.
+pub(crate) fn parse_media_key(
+    tenant_id: Uuid,
+    zone: ObjectZone,
+    raw: &str,
+) -> Option<CanonicalMediaKey<'_>> {
+    let segments: Vec<_> = raw.split('/').collect();
+    let (module, year, month, day, file) = match segments.as_slice() {
+        ["media", _, "tenants", _, "modules", module, year, month, day, _, file] =>
+            (Some(*module), *year, *month, *day, *file),
+        ["media", _, "tenants", _, year, month, day, _, file] =>
+            (None, *year, *month, *day, *file),
+        _ => return None,
+    };
+    let (id, extension) = file.split_once('.')?;
+    let id = Uuid::parse_str(id).ok()?;
+    let date = chrono::NaiveDate::from_ymd_opt(
+        year.parse().ok()?, month.parse().ok()?, day.parse().ok()?,
+    )?;
+    let scope = match module {
+        Some(module) => ObjectScope::TenantModule { tenant_id, module: module.to_string() },
+        None => ObjectScope::Tenant(tenant_id),
+    };
+    let path = ObjectKey::chronological(
+        "media", zone, scope, date.and_hms_opt(0, 0, 0)?.and_utc(), id, extension,
+    ).ok()?.into_path();
+    (path.as_ref() == raw).then_some(CanonicalMediaKey { id, module, date, extension, path })
+}
+
+fn canonical_write_intent_path(tenant_id: Uuid, id: Uuid, raw: &str) -> Option<Path> {
+    let key = parse_media_key(tenant_id, ObjectZone::Objects, raw)?;
+    // Write intents are generated only for module-scoped keys. Their
+    // created_at is the intent insertion time, not the key allocation time.
+    (key.id == id && key.module.is_some()).then_some(key.path)
+}
+
+fn validated_row_key(
+    tenant_id: Uuid,
+    id: Uuid,
+    zone: ObjectZone,
+    created_at: chrono::DateTime<chrono::FixedOffset>,
+    raw: &str,
+) -> Option<CanonicalMediaKey<'_>> {
+    let key = parse_media_key(tenant_id, zone, raw)?;
+    (key.id == id
+        && key.date == created_at.with_timezone(&Utc).date_naive()
+        && (zone != ObjectZone::Staging || key.extension == "upload"))
+        .then_some(key)
+}
+
+#[cfg(test)]
 fn canonical_row_path(
     tenant_id: Uuid,
     id: Uuid,
@@ -258,26 +293,7 @@ fn canonical_row_path(
     created_at: chrono::DateTime<chrono::FixedOffset>,
     raw: &str,
 ) -> Option<Path> {
-    let segments: Vec<_> = raw.split('/').collect();
-    let (scope, file) = match segments.as_slice() {
-        ["media", _, "tenants", _, "modules", module, _, _, _, _, file] => (
-            ObjectScope::TenantModule { tenant_id, module: (*module).to_string() },
-            *file,
-        ),
-        ["media", _, "tenants", _, _, _, _, _, file] => (
-            ObjectScope::Tenant(tenant_id),
-            *file,
-        ),
-        _ => return None,
-    };
-    let (_, extension) = file.split_once('.')?;
-    if zone == ObjectZone::Staging && extension != "upload" {
-        return None;
-    }
-    let path = ObjectKey::chronological(
-        "media", zone, scope, created_at.with_timezone(&Utc), id, extension,
-    ).ok()?.into_path();
-    (path.as_ref() == raw).then_some(path)
+    validated_row_key(tenant_id, id, zone, created_at, raw).map(|key| key.path)
 }
 
 fn invalid_object_identity() -> MediaError {
@@ -286,16 +302,28 @@ fn invalid_object_identity() -> MediaError {
     ))
 }
 
-pub(crate) fn owned_blob_path(row: &blob::Model) -> Result<Path> {
-    canonical_row_path(
+pub(crate) fn owned_blob_path(
+    row: &blob::Model,
+    asset: &crate::entities::asset::Model,
+) -> Result<Path> {
+    if row.tenant_id != asset.tenant_id || row.asset_id != asset.id {
+        return Err(invalid_object_identity());
+    }
+    let key = validated_row_key(
         row.tenant_id, row.id, ObjectZone::Objects, row.created_at, &row.object_key,
-    ).ok_or_else(invalid_object_identity)
+    ).ok_or_else(invalid_object_identity)?;
+    // Historical tenant-only keys predate owner_module. New keys must bind
+    // the module to independent asset metadata, not to the path itself.
+    if key.module.is_some_and(|module| module != asset.owner_module.as_str()) {
+        return Err(invalid_object_identity());
+    }
+    Ok(key.path)
 }
 
-fn owned_staging_path(row: &crate::entities::upload_session::Model) -> Result<Path> {
-    canonical_row_path(
+pub(crate) fn owned_staging_path(row: &crate::entities::upload_session::Model) -> Result<Path> {
+    validated_row_key(
         row.tenant_id, row.id, ObjectZone::Staging, row.created_at, &row.staging_key,
-    ).ok_or_else(invalid_object_identity)
+    ).map(|key| key.path).ok_or_else(invalid_object_identity)
 }
 
 fn record_reconciliation_metrics(report: &MediaReconciliationReport) {
@@ -1403,7 +1431,7 @@ impl MediaService {
             .one(&transaction)
             .await?
             .ok_or(MediaError::NotFound(asset.id))?;
-        let source_path = owned_blob_path(&source_blob)?;
+        let source_path = owned_blob_path(&source_blob, &asset)?;
         if !source_blob.mime_type.starts_with("image/") {
             return Err(MediaError::UnsupportedMimeType(source_blob.mime_type));
         }
@@ -1418,7 +1446,7 @@ impl MediaService {
             .one(&transaction)
             .await?;
         let claimed = if let Some(existing) = existing {
-            if let Some(item) = self.ready_rendition_item_on(&transaction, &existing).await? {
+            if let Some(item) = self.ready_rendition_item_on(&transaction, &existing, &asset).await? {
                 transaction.commit().await?;
                 return Ok(item);
             }
@@ -1649,7 +1677,7 @@ impl MediaService {
                         .await?
                         .ok_or(MediaError::NotFound(rendition_id))?;
                     if rendition.result_blob_id == Some(result_blob_id)
-                        && let Some(item) = self.ready_rendition_item_on(&self.db, &rendition).await?
+                        && let Some(item) = self.ready_rendition_item_on(&self.db, &rendition, &asset).await?
                     {
                         return Ok(item);
                     }
@@ -1708,6 +1736,7 @@ impl MediaService {
         &self,
         connection: &impl ConnectionTrait,
         rendition: &crate::entities::rendition::Model,
+        asset: &crate::entities::asset::Model,
     ) -> Result<Option<MediaRenditionItem>> {
         if rendition.state != RenditionState::Ready.as_str() {
             return Ok(None);
@@ -1724,7 +1753,7 @@ impl MediaService {
         else {
             return Ok(None);
         };
-        let path = owned_blob_path(&blob)?;
+        let path = owned_blob_path(&blob, asset)?;
         Ok(Some(MediaRenditionItem {
             id: rendition.id,
             asset_id: rendition.asset_id,
@@ -2718,6 +2747,7 @@ impl MediaService {
                 .filter(WriteIntentCol::Id.eq(intent.id))
                 .filter(WriteIntentCol::TenantId.eq(intent.tenant_id))
                 .filter(WriteIntentCol::State.eq(&intent.state))
+                .filter(WriteIntentCol::ObjectKey.eq(&intent.object_key))
                 .filter(WriteIntentCol::UpdatedAt.eq(intent.updated_at))
                 .exec(&self.db)
                 .await?;
@@ -2743,6 +2773,7 @@ impl MediaService {
                     let removed = WriteIntentEntity::delete_many()
                         .filter(WriteIntentCol::Id.eq(intent.id))
                         .filter(WriteIntentCol::TenantId.eq(intent.tenant_id))
+                        .filter(WriteIntentCol::ObjectKey.eq(&intent.object_key))
                         .filter(WriteIntentCol::State.eq(OBJECT_WRITE_CLEANUP_PENDING))
                         .exec(&self.db)
                         .await?;
@@ -2829,9 +2860,23 @@ impl MediaService {
         rows: Vec<blob::Model>,
     ) -> Result<MediaReconciliationReport> {
         let mut report = MediaReconciliationReport::default();
+        // Batch owner metadata lookups instead of one query per blob. Use
+        // bounded IN lists for both SQLite and PostgreSQL.
+        let mut owners = std::collections::HashMap::new();
+        for batch in rows.chunks(100) {
+            for asset in AssetEntity::find()
+                .filter(AssetCol::Id.is_in(batch.iter().map(|row| row.asset_id)))
+                .all(&self.db).await?
+            {
+                owners.insert(asset.id, asset);
+            }
+        }
         for row in rows {
             report.inspected += 1;
-            let path = match owned_blob_path(&row) {
+            let path = match owners.get(&row.asset_id)
+                .ok_or_else(invalid_object_identity)
+                .and_then(|asset| owned_blob_path(&row, asset))
+            {
                 Ok(path) => path,
                 Err(_) => {
                     let error = object_store::Error::Generic {
