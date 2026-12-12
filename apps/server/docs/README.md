@@ -2289,6 +2289,13 @@ before the event forwarder. The Outbox relay supervisor directly owns and gracef
   substate and do not pass framework context into request/connection data.
 - GraphQL WebSocket transport requires explicit subprotocol negotiation, bounds frames/messages and its incoming queue, caps active operation ids (32, 128-byte ids; duplicate 4409, overflow 4429, invalid id 4400), and admits operations as the protocol engine consumes the queue rather than when the socket receives them. Slots are released on engine `complete` before the engine consumes subsequent input. The `graphql-transport-ws` surface suppresses the engine's completion response to an active client cancellation, while legacy `graphql-ws` forwards it. Messages already in flight before cancellation can still arrive; immediate ID reuse cannot disambiguate those messages. It revalidates the connection lease on a 30-second interval and before delivery, schedules closure at signed access-token expiry, bounds outbound writes to five seconds or the remaining token lifetime, fails closed with a 10-second `connection_init` wait (close code 4408) and a separate 15-second initialization-validation limit, and never logs the raw tenant slug from the initialization payload. Operation cancellation/id-reuse behavior depends on the locked GraphQL protocol engine's completion ordering and must be exercised by the protocol regression tests when upgrading it.
 
+Both module-management workspaces expose a read-only Deployment panel for
+platform operators. The `moduleDeployment` query reports the responding node's
+published role and embedding flags independently of the existing active
+composition's admin and storefront entries. It does not initialize a missing
+composition or check external hosts. Only HTTP(S) origins are exposed; URL paths,
+parameters, credentials and private manifest data are omitted.
+
 - Users REST handlers also extract `ServerRuntimeContext` and use `rustok_web::json_response`
   for JSON response formatting.
 - Metrics handler and the entire metrics helper pipeline use `ServerRuntimeContext`; the mailer

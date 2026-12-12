@@ -364,6 +364,9 @@ pub(super) async fn bootstrap_app_runtime_inner(
         init_rate_limit_layers(&runtime_ctx, &settings, &cache_service, Some(auth_config))?;
     let graphql_schema = if settings.runtime.serves_http() {
         initialize_serving_runtime_services(&runtime_ctx)?;
+        // Use the same validated surfaces that the router mounts, not a
+        // subsequent read of a potentially newer composition manifest.
+        runtime_ctx.shared_insert(deployment_surfaces.clone());
         Some(init_graphql_schema(&runtime_ctx)?)
     } else {
         None

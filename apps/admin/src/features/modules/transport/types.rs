@@ -11,6 +11,15 @@ pub const MODULE_REGISTRY_QUERY: &str = "query ModuleRegistry { moduleRegistry {
 
 pub const INSTALLED_MODULES_QUERY: &str = "query InstalledModules { installedModules { slug source crateName version required dependencies } }";
 
+pub const MODULE_DEPLOYMENT_QUERY: &str =
+    "query ModuleDeployment { moduleDeployment { compositionRevision hostMode hostProfile embeddedAdmin embeddedStorefront admin { id stack publicOrigin } storefronts { id stack publicOrigin } } }";
+
+#[derive(serde::Deserialize)]
+pub struct ModuleDeploymentResponse {
+    #[serde(rename = "moduleDeployment")]
+    pub module_deployment: Option<rustok_api::module_composition::ModuleDeploymentView>,
+}
+
 pub const MODULE_COMPOSITION_SNAPSHOT_QUERY: &str =
     "query ModuleCompositionSnapshot { moduleCompositionSnapshot { revision } }";
 

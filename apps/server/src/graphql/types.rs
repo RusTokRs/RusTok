@@ -2,6 +2,7 @@ use async_graphql::{
     ComplexObject, Context, Enum, InputObject, Json, Result, SimpleObject, dataloader::DataLoader,
 };
 use rustok_api::graphql::{GraphQLError, PageInfo};
+use rustok_api::module_composition::{ModuleDeploymentSurfaceView, ModuleDeploymentView};
 use rustok_api::{
     ArtifactBindingExecutionAuditEntry, ArtifactUiContributionView,
     ArtifactUiContributionViewContent, ArtifactUiSurface as ArtifactUiSurfaceContract,
@@ -831,6 +832,48 @@ impl From<ModuleCompositionSnapshotView> for ModuleCompositionSnapshot {
     fn from(snapshot: ModuleCompositionSnapshotView) -> Self {
         Self {
             revision: snapshot.revision,
+        }
+    }
+}
+
+#[derive(SimpleObject)]
+pub struct ModuleDeployment {
+    pub composition_revision: i64,
+    pub host_mode: Option<String>,
+    pub host_profile: Option<String>,
+    pub embedded_admin: Option<bool>,
+    pub embedded_storefront: Option<bool>,
+    pub admin: ModuleDeploymentSurface,
+    pub storefronts: Vec<ModuleDeploymentSurface>,
+}
+
+#[derive(SimpleObject)]
+pub struct ModuleDeploymentSurface {
+    pub id: String,
+    pub stack: Option<String>,
+    pub public_origin: Option<String>,
+}
+
+impl From<ModuleDeploymentSurfaceView> for ModuleDeploymentSurface {
+    fn from(surface: ModuleDeploymentSurfaceView) -> Self {
+        Self {
+            id: surface.id,
+            stack: surface.stack,
+            public_origin: surface.public_origin,
+        }
+    }
+}
+
+impl From<ModuleDeploymentView> for ModuleDeployment {
+    fn from(view: ModuleDeploymentView) -> Self {
+        Self {
+            composition_revision: view.composition_revision,
+            host_mode: view.host_mode,
+            host_profile: view.host_profile,
+            embedded_admin: view.embedded_admin,
+            embedded_storefront: view.embedded_storefront,
+            admin: view.admin.into(),
+            storefronts: view.storefronts.into_iter().map(Into::into).collect(),
         }
     }
 }

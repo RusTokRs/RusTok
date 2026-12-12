@@ -21,7 +21,7 @@ use crate::graphql::types::{
     ActivityItem, ActivityUser, ArtifactDataPurgePreview, ArtifactSettingsPurgePreview,
     ArtifactTenantLifecycle, ArtifactUiActionAudit, ArtifactUiContribution, BuildJob,
     DashboardStats, InstalledModule, MarketplaceModule, MarketplaceRegistryFreshness,
-    ModuleCompositionSnapshot, ModuleDependencyAction, ModuleDependencyPreview,
+    ModuleCompositionSnapshot, ModuleDependencyAction, ModuleDependencyPreview, ModuleDeployment,
     ModuleEffectivePolicyGql, ModuleNavigationPage, ModuleOperationRecoveryPlan,
     ModuleRegistryItem, Tenant, TenantModule, User, UserConnection, UserEdge, UserInvite,
     UsersFilter,
@@ -773,6 +773,19 @@ impl RootQuery {
             .await
             .map_err(|error| graphql_internal_error("GraphQL query failed", error))?;
         Ok(ModuleCompositionSnapshot::from(snapshot))
+    }
+
+    /// Configured frontend entries and surfaces mounted by the responding node.
+    /// The query neither bootstraps composition nor probes external deployments.
+    async fn module_deployment(&self, ctx: &Context<'_>) -> Result<Option<ModuleDeployment>> {
+        super::mutations::ensure_platform_composition_operator(ctx).await?;
+        let view = PlatformCompositionService::deployment_view(
+            ctx.data::<DatabaseConnection>()?,
+            ctx.data_opt::<ServerRuntimeContext>(),
+        )
+        .await
+        .map_err(|error| graphql_internal_error("Module deployment is unavailable", error))?;
+        Ok(view.map(Into::into))
     }
 
     async fn module_dependency_preview(
