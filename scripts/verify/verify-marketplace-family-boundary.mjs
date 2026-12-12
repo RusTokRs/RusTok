@@ -5,7 +5,7 @@ import process from "node:process";
 const root = process.cwd();
 const files = {
   workspace: "Cargo.toml",
-  modules: "modules.toml",
+  modules: "modules.marketplace.toml",
   ecommercePlan: "crates/modules/rustok-commerce/docs/implementation-plan.md",
   rootManifest: "crates/modules/rustok-marketplace/rustok-module.toml",
   rootRegistry: "crates/modules/rustok-marketplace/contracts/marketplace-fba-registry.json",

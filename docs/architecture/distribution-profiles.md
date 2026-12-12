@@ -209,6 +209,23 @@ cargo xtask profile apply ecommerce
 # Automatically updates active modules.toml and validates dependency graphs
 ```
 
+### Marketplace build
+
+The checked-in `modules.toml` and plain server Cargo defaults exclude the
+Marketplace family. Use the Marketplace preset in the installer, or the
+checked-in [extended composition](../../modules.marketplace.toml) for a manual
+native build. Keep the same manifest for compilation and startup:
+
+```bash
+export RUSTOK_MODULES_MANIFEST="$PWD/modules.marketplace.toml"
+features="$(cargo run --locked --quiet -p rustok-manifest --bin rustok-release-composition -- server "$RUSTOK_MODULES_MANIFEST" apps/server/Cargo.toml)"
+cargo run --locked -p rustok-server --no-default-features --features "$features"
+```
+
+This selects server modules, not tenant activation or the optional
+`commerce-marketplace-financial` runtime. Use the existing release builder
+for packaged admin and storefront assets.
+
 ---
 
 ## 5. Developer & AI Agent Workflows

@@ -275,6 +275,85 @@ mod tests {
     use super::*;
 
     #[test]
+    fn marketplace_server_features_follow_reviewed_membership() {
+        let graph =
+            ServerFeatureGraph::from_cargo_toml(include_str!("../../../../apps/server/Cargo.toml"))
+                .unwrap();
+        let family = [
+            "marketplace_seller",
+            "marketplace_listing",
+            "marketplace_allocation",
+            "marketplace_commission",
+            "marketplace_balance",
+            "marketplace_payout",
+            "marketplace",
+        ];
+        let base = crate::parse_modules_manifest(include_str!("../../../../modules.toml")).unwrap();
+        let explicit =
+            crate::parse_modules_manifest(include_str!("../../../../modules.marketplace.toml"))
+                .unwrap();
+        crate::validate_modules_manifest(&base).unwrap();
+        crate::validate_modules_manifest(&explicit).unwrap();
+        assert_eq!(
+            explicit
+                .modules
+                .keys()
+                .filter(|slug| !base.modules.contains_key(*slug))
+                .map(String::as_str)
+                .collect::<BTreeSet<_>>(),
+            BTreeSet::from(family)
+        );
+        for (slug, spec) in &base.modules {
+            assert_eq!(explicit.modules.get(slug), Some(spec), "{slug}");
+        }
+        assert_eq!(
+            base.settings
+                .as_ref()
+                .and_then(|settings| settings.default_enabled.as_ref()),
+            explicit
+                .settings
+                .as_ref()
+                .and_then(|settings| settings.default_enabled.as_ref())
+        );
+        let market_modules = |roots: &[String]| {
+            graph
+                .effective_module_slugs(roots)
+                .unwrap()
+                .into_iter()
+                .filter(|slug| family.contains(&slug.as_str()))
+                .collect::<BTreeSet<_>>()
+        };
+        assert!(market_modules(&graph.features["default"]).is_empty());
+
+        let commerce = graph.select(|slug| slug == "commerce").unwrap();
+        assert!(market_modules(&commerce).is_empty());
+
+        let listing = graph
+            .select(|slug| {
+                matches!(
+                    slug,
+                    "product" | "marketplace_seller" | "marketplace_listing"
+                )
+            })
+            .unwrap();
+        assert_eq!(
+            market_modules(&listing),
+            BTreeSet::from(["marketplace_seller".into(), "marketplace_listing".into()])
+        );
+
+        let selected_family = graph
+            .select(|slug| explicit.modules.contains_key(slug))
+            .unwrap();
+        for slug in family {
+            assert!(selected_family.contains(&format!("mod-{slug}")));
+        }
+        assert_eq!(
+            market_modules(&["mod-marketplace".into()]),
+            family.into_iter().map(str::to_owned).collect()
+        );
+    }
+
+    #[test]
     fn default_connector_group_does_not_restore_removed_connector() {
         let graph = ServerFeatureGraph::from_cargo_toml(
             r#"

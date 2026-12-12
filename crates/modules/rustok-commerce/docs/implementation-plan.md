@@ -1383,12 +1383,11 @@ Source inspection is not execution evidence.
 Admin payment HTTP diagnostics use the host request correlation, not a
 collection/refund ID disguised as a correlation value. The caller's
 `Idempotency-Key` remains independent of correlation and is still required.
-The aggregate currently stops at the Marketplace listing boundary: the static
-check requires Marketplace and Listing to be absent from the server's default
-Cargo features, while the manifest compiles them without enabling them for
-tenants by default. The [distribution profile](../../../../docs/architecture/distribution-profiles.md#41-tier-1-cargo-feature-bundles-in-appsserver)
-places Marketplace in the Global build. Keep the build-profile discrepancy
-separate from tenant enablement.
+The standard server composition excludes Marketplace. Select
+[`modules.marketplace.toml`](../../../../modules.marketplace.toml) with the
+[native build procedure](../../../../docs/architecture/distribution-profiles.md#marketplace-build)
+to add the Marketplace family without changing default tenant enablement.
+This does not select the separate Commerce marketplace-financial capability.
 
 - [ ] `cargo fmt --all -- --check`
 - [ ] `npm run verify:ecommerce:fba`

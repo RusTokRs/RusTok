@@ -5,6 +5,7 @@ import process from "node:process";
 const root = process.cwd();
 const files = {
   modules: "modules.toml",
+  marketplaceModules: "modules.marketplace.toml",
   manifest: "crates/modules/rustok-marketplace-listing/rustok-module.toml",
   registry: "crates/modules/rustok-marketplace-listing/contracts/marketplace-listing-fba-registry.json",
   lib: "crates/modules/rustok-marketplace-listing/src/lib.rs",
@@ -47,10 +48,17 @@ const sources = Object.fromEntries(Object.entries(files).map(([key, file]) => [k
 for (const marker of [
   "marketplace_listing =",
   'depends_on = ["marketplace_seller", "product"]',
-]) requireMarker(sources.modules, marker, files.modules);
+]) requireMarker(sources.marketplaceModules, marker, files.marketplaceModules);
+for (const slug of ["marketplace", "marketplace_seller", "marketplace_listing",
+  "marketplace_allocation", "marketplace_commission", "marketplace_balance", "marketplace_payout"]) {
+  forbidMarker(sources.modules, `${slug} =`, files.modules);
+}
 const defaultEnabled = sources.modules.split("default_enabled =")[1] ?? "";
 forbidMarker(defaultEnabled, "marketplace_listing", files.modules);
 forbidMarker(defaultEnabled, '"marketplace"', files.modules);
+const marketplaceDefaults = sources.marketplaceModules.split("default_enabled =")[1] ?? "";
+forbidMarker(marketplaceDefaults, "marketplace_listing", files.marketplaceModules);
+forbidMarker(marketplaceDefaults, '"marketplace"', files.marketplaceModules);
 
 for (const marker of [
   'slug = "marketplace_listing"',

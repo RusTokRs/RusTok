@@ -147,7 +147,7 @@ function parseOverview() {
     parseOverviewTable(
       source,
       "### Capability Extensions",
-      "## What Lives Next to Modules",
+      "## Marketplace build opt-in",
       "extension",
     ),
   ];
@@ -196,9 +196,22 @@ function compareMaps(leftName, left, rightName, right) {
 const canonical = parseManifest("modules.toml");
 const example = parseManifest("modules.toml.example");
 const overview = parseOverview();
+const marketplace = parseManifest("modules.marketplace.toml");
+const marketplaceOverview = parseOverviewTable(
+  readRepo("docs/modules/overview.md"),
+  "## Marketplace build opt-in",
+  "## What Lives Next to Modules",
+  "optional",
+);
 
 compareMaps("modules.toml", canonical, "modules.toml.example", example);
 compareMaps("modules.toml", canonical, "docs/modules/overview.md", overview);
+compareMaps(
+  "modules.marketplace.toml opt-ins",
+  new Map([...marketplace].filter(([slug]) => !canonical.has(slug))),
+  "docs/modules/overview.md Marketplace build opt-in",
+  marketplaceOverview,
+);
 
 if (failures.length > 0) {
   console.error("Module manifest documentation drift check failed:");
