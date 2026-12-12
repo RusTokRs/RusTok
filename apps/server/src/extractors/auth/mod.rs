@@ -629,6 +629,7 @@ async fn resolve_service_token_permissions(
 pub(crate) enum HttpUserResolutionError {
     Other(StatusCode, &'static str),
     DirectSessionUnavailable(&'static str),
+    RbacEpochChanged,
 }
 
 impl HttpUserResolutionError {
@@ -636,6 +637,10 @@ impl HttpUserResolutionError {
         match self {
             Self::Other(status, message) => (status, message),
             Self::DirectSessionUnavailable(message) => (StatusCode::UNAUTHORIZED, message),
+            Self::RbacEpochChanged => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Request authority is temporarily unavailable",
+            ),
         }
     }
 }
@@ -714,13 +719,7 @@ where
             .await
             .map_err(|_| (StatusCode::UNAUTHORIZED, "Missing or invalid token"))?;
 
-    resolve_current_user_from_access_token_with_policy(
-        &auth_runtime,
-        tenant_id,
-        bearer.token(),
-        true,
-    )
-    .await
+    resolve_fresh_access_token(&auth_runtime, tenant_id, bearer.token()).await
 }
 
 /// The canonical native server-function route must never use standalone
@@ -852,9 +851,38 @@ pub async fn resolve_current_user_from_access_token(
     tenant_id: uuid::Uuid,
     access_token: &str,
 ) -> Result<CurrentUser, (StatusCode, &'static str)> {
-    resolve_current_user_from_access_token_with_policy(ctx, tenant_id, access_token, true)
+    resolve_fresh_access_token(ctx, tenant_id, access_token)
         .await
         .map_err(HttpUserResolutionError::into_status)
+}
+
+async fn resolve_fresh_access_token(
+    ctx: &ServerAuthRuntime,
+    tenant_id: uuid::Uuid,
+    access_token: &str,
+) -> Result<CurrentUser, HttpUserResolutionError> {
+    retry_fresh_admission_after_rbac_invalidation(|| {
+        resolve_current_user_from_access_token_with_policy(ctx, tenant_id, access_token, true)
+    })
+    .await
+}
+
+async fn retry_fresh_admission_after_rbac_invalidation<T, Attempt>(
+    mut admit: impl FnMut() -> Attempt + Send,
+) -> Result<T, HttpUserResolutionError>
+where
+    Attempt: std::future::Future<Output = Result<T, HttpUserResolutionError>> + Send,
+{
+    match admit().await {
+        Err(HttpUserResolutionError::RbacEpochChanged) => {
+            // No request scope or handler has started. Discard the whole
+            // snapshot and re-read live credentials and grants, never rebase
+            // old evidence onto the new epoch. Existing admissions cannot retry.
+            tracing::debug!("Retrying fresh credential admission after RBAC invalidation");
+            admit().await
+        }
+        result => result,
+    }
 }
 
 /// An existing WebSocket lease must not bootstrap missing composition while
@@ -1268,10 +1296,10 @@ async fn resolve_current_user_from_access_token_with_policy(
 
     // Do not label a pre-invalidation grant read with a fresh epoch.
     // The original token travels with the admitted user into HTTP/WS scopes.
-    if crate::services::rbac_runtime::request_authority_epoch(tenant_id, user.id)
-        != Some(rbac_epoch)
-    {
-        return Err(authority_changed.into());
+    match crate::services::rbac_runtime::request_authority_epoch(tenant_id, user.id) {
+        Some(current) if current == rbac_epoch => {}
+        Some(_) => return Err(HttpUserResolutionError::RbacEpochChanged),
+        None => return Err(authority_changed.into()),
     }
 
     Ok(CurrentUser {

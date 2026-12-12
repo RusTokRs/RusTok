@@ -27,6 +27,15 @@ fence against local invalidation after commit is submitted. The regression
 injects terminal scope invalidation during a successful transactional event
 callback and requires rollback of the invite ledger update. Sources unrun.
 
+## Fresh access-token admission during RBAC invalidation
+
+If the process-local RBAC epoch changes mid-admission, the server discards
+the unbound credential and permission snapshot and retries admission once.
+It revalidates the same token against live tenant, session, policy and
+grant state. Repeated epoch changes or unavailable authority still deny
+admission. An already admitted HTTP request or WebSocket lease never gets
+a replacement permission snapshot through this retry.
+
 ## Request-owned lifetime for captured RBAC authority
 
 The task-local admission wrapper now owns a non-cloneable RAII scope guard.
