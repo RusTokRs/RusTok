@@ -18,6 +18,8 @@ mod error;
 mod event_dedupe;
 #[cfg(feature = "redis-cache")]
 mod fallback;
+#[cfg(feature = "redis-cache")]
+mod fixed_window_counter;
 mod generation;
 mod instrumentation;
 mod invalidation;
@@ -91,6 +93,8 @@ pub use event_dedupe::{
 };
 #[cfg(feature = "redis-cache")]
 pub use fallback::DegradationAwareFallbackBackend;
+#[cfg(feature = "redis-cache")]
+pub use fixed_window_counter::{FixedWindowCounterError, RedisFixedWindowCounter};
 pub use generation::{
     CacheGenerationError, CacheGenerationSource, CacheGenerationStats, CacheNamespaceGeneration,
     CacheNamespaceGenerationStore, DEFAULT_MAX_LOCAL_GENERATION_SNAPSHOTS,
