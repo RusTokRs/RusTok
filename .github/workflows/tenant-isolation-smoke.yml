@@ -9,6 +9,8 @@ on:
       - .github/workflows/tenant-isolation-smoke.yml
       - .github/workflows/rust-host-browser-smoke.yml
       - apps/next-admin/tests/rust-hosts/tenant-company-isolation.spec.ts
+      - crates/utils/rustok-migrations/Cargo.toml
+      - crates/utils/rustok-migrations/tests/postgres_zero_migration_smoke.rs
 
 permissions:
   contents: read
