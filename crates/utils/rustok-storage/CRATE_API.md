@@ -100,3 +100,11 @@ or serving API.
 The [AWS exact restore version maintenance](scripts/README.md#aws-s3-exact-restore-version-maintenance-exclusive-offline-maintenance)
 procedure is an offline explicit single-version operator mutation, not a
 serving API, provider fence or owner lifecycle authority.
+
+## AI capability boundary
+
+No independent Storage agent descriptor, MCP tool, knowledge index or file
+catalog is part of this API. AI-generated media uses the existing AI Media
+connector and the Media owner. Raw backend operations, signing handles and
+operator recovery evidence remain outside agent-facing contracts. Domain
+owners enforce access, tenant scope and lifecycle before using this runtime.

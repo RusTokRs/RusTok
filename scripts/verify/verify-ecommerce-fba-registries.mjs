@@ -78,6 +78,11 @@ const containsStringLiteral = (source, value) =>
 const containsAsyncFunction = (source, functionName) =>
   new RegExp(`async\\s+fn\\s+${escapeRegExp(functionName)}\\s*\\(`).test(source);
 
+const hasWorkspaceApiDependency = (cargo) => {
+  const dependencies = cargo.split(/^\[dependencies\][^\S\r\n]*\r?\n/m)[1]?.split(/^\[/m)[0] ?? '';
+  return /^\s*rustok-api(?:\.workspace\s*=\s*true\b|\s*=\s*\{[^}\n]*?\bworkspace\s*=\s*true\b[^}\n]*\})/m.test(dependencies);
+};
+
 const findFunctionBody = (source, functionName) => {
   const signature = new RegExp(`(?:async\\s+)?fn\\s+${escapeRegExp(functionName)}\\s*\\(`, 'gm');
   let match;
@@ -216,9 +221,16 @@ export function verifyEcommerceFbaRegistries({
     const manifest = read(`crates/modules/rustok-${module}/rustok-module.toml`);
     const cargo = read(`crates/modules/rustok-${module}/Cargo.toml`);
     const ownerDir = `crates/modules/rustok-${module}`;
-    const publishedPorts = existsSync(new URL(`${ownerDir}/ports/Cargo.toml`, root));
+    const ownerPortSource = readPortModule(root, `${ownerDir}/src`);
+    // Some companion crates publish a different capability, not the registry's ports.
+    const ownerDeclaresRegistry = ownerPortSource && registry.ports?.length > 0
+      && registry.ports.every(({ name }) => new RegExp(`\\btrait\\s+${escapeRegExp(name)}\\b`).test(ownerPortSource));
+    const ownerExportsRegistry = ownerDeclaresRegistry && requirePortSurface(
+      read(`${ownerDir}/src/lib.rs`), registry,
+    ).ok;
+    const publishedPorts = !ownerExportsRegistry && existsSync(new URL(`${ownerDir}/ports/Cargo.toml`, root));
     const portDir = `${ownerDir}/${publishedPorts ? 'ports/' : ''}src`;
-    const portSource = readPortModule(root, portDir);
+    const portSource = publishedPorts ? readPortModule(root, portDir) : ownerPortSource;
     if (!portSource) fail(`${module} ports source not found in ${portDir}`);
     const libSource = read(`${ownerDir}/src/lib.rs`);
 
@@ -296,7 +308,7 @@ export function verifyEcommerceFbaRegistries({
     if (!manifest.includes(`contract_version = "${registry.contract_version}"`)) fail(`${module} manifest contract version drift`);
     if (!manifest.includes('context = "rustok_api::ports::PortContext"')) fail(`${module} manifest context drift`);
     if (!manifest.includes('error = "rustok_api::ports::PortError"')) fail(`${module} manifest error drift`);
-    if (!cargo.includes('rustok-api.workspace = true')) fail(`${module} Cargo.toml lacks rustok-api dependency`);
+    if (!hasWorkspaceApiDependency(cargo)) fail(`${module} Cargo.toml lacks rustok-api dependency`);
     const contractLibSource = publishedPorts ? read(`${portDir}/lib.rs`) : libSource;
     const ownerSurface = requirePortSurface(contractLibSource, registry, { label: `${portDir}/lib.rs` });
     if (!ownerSurface.ok) fail(ownerSurface.message);

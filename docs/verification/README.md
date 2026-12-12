@@ -710,10 +710,11 @@ packet for exact command/output identities; none of these checks executes the 33
 
 Read-only: `node scripts/verify/verify-inventory-source-history.mjs` or
 `npm run verify:inventory:source-history`. The separate companion command
-`npm run test:verify:inventory:source-history` executes eight Node definitions and is maintainer-run.
+`npm run test:verify:inventory:source-history` executes eight Node checks.
+Both checks also run at the start of the combined Index M8 runner (except `--price`).
 The [source packet](../../crates/modules/rustok-inventory/contracts/evidence/source-history-source.json)
 records 18 new Rust definitions (six owner pure, one isolated physical-plan storage definition and eleven Commerce persistence/caller definitions),
-all uncompiled/unrun. Maintainer commands: `cargo test -p rustok-inventory source_history::`,
+uncompiled/unrun at that historical checkpoint. Maintainer commands: `cargo test -p rustok-inventory source_history::`,
 `cargo test -p rustok-commerce --test catalog_service_test inventory_source_history::`.
 
 I027 creates four empty owner tables and refuses downgrade while any has retained state. It
@@ -727,7 +728,11 @@ Baseline identities are creator-actor bound; automatic reassignment/reset/abort 
 
 The quantity packet's old migration-registry hash remains historical evidence, not a ban on
 adding governed migrations to executable `mod.rs`. Its immutable payload/shared-helper/event
-checks remain pinned; the current source-history guard checks I027 and the real fixture registry.
+checks remain pinned; the source-history guard checks I027, the real fixture registry, and
+the tenant proof delegated to Product for both the Variant and its parent. The original
+Event digest hash verifies the [byte-for-byte task-entry copy](../../crates/modules/rustok-inventory/contracts/evidence/source-history-event-digests.json)
+from `16cb22206ca19de8218f47a1056d946105c7b09f`, not the evolving Events registry. The
+source packet and its original hash are unchanged.
 No wire/GraphQL/HTTP schema changed, so no such generated artifacts were edited; the unchanged
 canonical event digest is not a generation/runtime certification. Native actionable error/client
 parity, canonical versioned publication/relay and selected generic Index integration remain open.

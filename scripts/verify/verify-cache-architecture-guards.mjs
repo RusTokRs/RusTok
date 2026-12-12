@@ -91,7 +91,8 @@ for (const rel of [
 // 5. weighted_backend_uses_cache_service_owned_redis_client
 {
   const weighted = source('crates/modules/rustok-cache/src/weighted.rs');
-  assert(weighted.includes('SharedClientRedisCacheBackend::new'), 'weighted backend must reuse the CacheService-owned Redis client');
+  const shared = source('crates/modules/rustok-cache/src/shared_backend.rs');
+  assert(weighted.includes('self.shared_value_backend(prefix, ttl, max_weight_bytes, true, options)') && shared.includes('SharedClientRedisCacheBackend::new'), 'weighted backend must reuse the CacheService-owned Redis client');
   assert(!weighted.includes('redis_url()'), 'weighted backend must not reopen Redis from a URL');
   assert(!weighted.includes('RedisCacheBackend::with_circuit_breaker'), 'weighted backend must not use the legacy URL constructor');
 }
@@ -131,7 +132,7 @@ for (const rel of [
   const weighted = source('crates/modules/rustok-cache/src/weighted.rs');
   const shared = source('crates/modules/rustok-cache/src/shared_backend.rs');
   assert(fallback.includes('self.primary.health().await'), 'fallback health must report the shared primary state');
-  assert(weighted.includes('DegradationAwareFallbackBackend::new'), 'weighted Redis backends must use degradation-aware fallback');
+  assert(weighted.includes('self.shared_value_backend(') && !weighted.includes('DegradationAwareFallbackBackend::new'), 'weighted Redis backends must delegate to the common degradation-aware fallback');
   assert(shared.includes('DegradationAwareFallbackBackend::new'), 'entry-count shared Redis backends must use degradation-aware fallback');
 }
 
@@ -175,7 +176,7 @@ for (const rel of [
     assert(s.includes('compare_and_set'), `${name} must delegate the atomic CAS contract`);
   }
   assert(fallback.includes('compare_and_set_fails_closed_when_shared_primary_is_unavailable'), 'distributed fallback CAS must retain fail-closed outage coverage');
-  assert(refresh.includes('.compare_and_set(&key, &observed_bytes, bytes, ttl)'), 'background refresh must publish through backend-level atomic CAS');
+  assert(refresh.includes('.compare_and_set_at_epoch(observed_epoch, &key, &observed_bytes, bytes, ttl)'), 'background refresh must publish through backend-level atomic CAS');
   assert(!refresh.includes('backend.get(&key).await?.as_deref() != Some(observed_bytes.as_slice())'), 'background refresh must not use a racy prewrite GET check');
   assert(refresh.includes('concurrent_replacement_wins_over_slow_stale_refresh'), 'SWR must retain regression coverage for superseded refresh writes');
   assert(atomic_cas.includes('real_redis_compare_and_set_is_binary_safe_and_conditionally_deletes'), 'atomic Redis CAS must retain live integration coverage');
@@ -204,7 +205,7 @@ for (const rel of [
     'MAX_GENERATION_OPERATION_ATTEMPTS',
     'snapshot_is_current',
     'get_discards_old_namespace_result_when_generation_changes_midflight',
-    'set_retries_current_namespace_when_generation_changes_midflight',
+    'set_never_replays_old_value_into_new_generation',
   ]) {
     assert(backend_generation.includes(required), `generation-aware cache operations must retain ${required}`);
   }
@@ -333,6 +334,7 @@ for (const rel of [
 
 // 20. every_cache_backend_wrapper_forwards_state_reconciliation
 for (const [file, wrapper] of [
+  ['crates/modules/rustok-cache/src/backend_lifecycle.rs', 'ManagedValueBackend'],
   ['crates/modules/rustok-cache/src/backend_generation.rs', 'GenerationAwareCacheBackend'],
   ['crates/modules/rustok-cache/src/backend_generation_recovery.rs', 'GenerationRecoveryHealthBackend'],
   ['crates/modules/rustok-cache/src/cas_observability.rs', 'ObservedCacheBackend'],
@@ -419,8 +421,10 @@ console.log('Verifying tenant_cache_architecture_guard invariants...');
 // Tenant Guard 8: weighted_factories_apply_generation_before_instrumentation
 {
   const weighted = source('crates/modules/rustok-cache/src/weighted.rs');
-  const wrap = weighted.indexOf('self.wrap_generation_aware_backend(prefix, backend).await');
-  const instrument = weighted.indexOf('InstrumentedWeightedCacheBackend::new(prefix, backend)');
+  const shared = source('crates/modules/rustok-cache/src/shared_backend.rs');
+  assert(weighted.includes('self.shared_value_backend(prefix, ttl, max_weight_bytes, true, options)'), 'weighted backend must delegate to the canonical factory');
+  const wrap = shared.indexOf('self.wrap_generation_aware_backend(prefix, backend).await');
+  const instrument = shared.indexOf('SharedInstrumentedCacheBackend::new(prefix, backend)');
   assert(wrap !== -1, 'weighted backend must be generation-aware');
   assert(instrument !== -1, 'weighted backend instrumentation must remain present');
   assert(wrap < instrument, 'generation mapping must occur before metrics instrumentation');

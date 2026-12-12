@@ -220,23 +220,6 @@ impl RateLimiter {
         }
     }
 
-    pub fn with_redis(config: RateLimitConfig, client: redis::Client, key_prefix: String) -> Self {
-        Self::with_redis_in_namespace(config, client, key_prefix, "default")
-    }
-
-    pub fn with_redis_in_namespace(
-        config: RateLimitConfig,
-        client: redis::Client,
-        key_prefix: String,
-        namespace: impl Into<String>,
-    ) -> Self {
-        Self::with_distributed_counter(
-            config,
-            RedisFixedWindowCounter::from_client(client, key_prefix),
-            namespace,
-        )
-    }
-
     fn with_distributed_counter(
         config: RateLimitConfig,
         counter: RedisFixedWindowCounter,
@@ -998,11 +981,18 @@ mod window_bounds_tests {
             enabled: true,
         };
         let memory = RateLimiter::new(config.clone());
-        let redis = RateLimiter::with_redis(
-            config,
-            redis::Client::open("redis://127.0.0.1/").unwrap(),
-            "rate-limit-test".to_string(),
+        let cache = CacheService::from_mode(
+            rustok_cache::CacheDeploymentMode::Redis,
+            Some("redis://127.0.0.1/"),
         );
+        let redis = RateLimiter::build_for_backend(
+            config,
+            RateLimitBackendKind::Redis,
+            "rate-limit-test",
+            "default",
+            &cache,
+        )
+        .expect("configured distributed limiter");
 
         assert_eq!(memory.config.window, Duration::from_millis(1501));
         assert_eq!(memory.config.window, redis.config.window);

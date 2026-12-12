@@ -42,11 +42,24 @@
     document, `settings:manage` for a write, or the matching host-global authority)
 - **Shared backends**: identity = prefix + TTL + capacity + weighted/entry mode + instrumentation +
   Redis circuit-breaker policy; construction is single-flight per identity and the registry is
-  bounded ([`DEFAULT_MAX_SHARED_CACHE_BACKENDS`])
+  bounded ([`DEFAULT_MAX_SHARED_CACHE_BACKENDS`]); in-flight construction reserves capacity,
+  new identities at capacity fail closed, and cleanup never detaches live handles.
+  Entry-count and byte-weighted shared factories delegate to one canonical construction path.
+  Retained managed handles share terminal value-backend admission; `retire_value_backends`
+  releases targets and rejects late publication. `wait_for_retired_value_backends`
+  drains locally admitted I/O and construction futures after retirement; the host owns the timeout.
+  Managed write epochs also fence target activation. Neither method switches modes or closes coordination.
+  `prepare_value_backend_target` verifies an explicit unpublished target with bounded value
+  operations and no fallback or active-generation mutation; `PreparedCacheTarget` exposes
+  mode and Redis requirement only. Authorization and deployment secret resolution remain
+  the host's responsibility; no activation API is exposed.
 - **Generation convergence**:
   - `CacheNamespaceGenerationStore::read` heals a lost shared counter from a trusted local
     observation (`GENERATION_CATCH_UP_SCRIPT`, advance-only) and reports
     `rustok_cache_generation_shared_catch_up_{writes,failures}_total`;
+  - `CacheBackend::write_epoch`, `set_at_epoch` and `compare_and_set_at_epoch`
+    fence source-derived writes and refresh against the locally observed namespace;
+    writes never replay into a newer generation.
   - `CacheGenerationError::SharedBumpAppliedLocalLag` marks a bump whose shared counter moved but
     whose local snapshot did not.
 - **Metrics & Observability**:

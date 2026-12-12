@@ -642,7 +642,11 @@ needed for Direct.
       that witness in the same Index snapshot as page and exact count. A Variant
       stocked only in another channel cannot affect the minimum; a location scope
       edit can change the order without a quantity edit. Stale Price rejects the
-      comparison, and replay cannot undo a confirmed deletion. This comparison
+      comparison, and replay cannot undo a confirmed deletion. A deterministic
+      race pauses the read after witness validation while another connection
+      publishes the owner's deletion to Index. The in-flight page retains its
+      original cursor and exact total; a fresh read refuses the old witness and
+      sees the new total only with a matching witness. This comparison
       uses test-only roots and one channel/currency. It does not prove a common
       owner/Index snapshot, cross-store stock or Price-link publication, a live
       federation transport for commerce, or a serving route.
@@ -1159,6 +1163,9 @@ ceiling through Variant → Price inside the same scope as seller and stock.
 The same current Price link drives filtering and ordering before pagination and
 exact count, in one market, channel and currency. Pricing publishes these
 base-price rows but does not prefilter the measured request.
+The runner first executes the Inventory source-history guard and its Node checks,
+then runs the PostgreSQL suite. Historical evidence is checked against archived
+bytes, not the current Events contract digest.
 The disposable fixture runs `ANALYZE` after loading owner and Index tables:
 without current planner statistics the eight-client run hit Index's unchanged
 two-second page statement limit. Eight clients use independent PostgreSQL

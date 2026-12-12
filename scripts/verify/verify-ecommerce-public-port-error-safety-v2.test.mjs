@@ -404,7 +404,11 @@ order_checkout_identity_error_to_port_error(
                     error,
                 );
 order_error_to_port_error(context, owner_operation, error);
-order_error_to_port_error(&context, owner_operation, error);
+order_error_to_port_error(
+    &context,
+    owner_operation,
+    create_error,
+);
 let owner_operation = "read_checkout_identity_by_operation";
 let owner_operation = "read_checkout_identity_by_cart";
 let owner_operation = "bind_checkout_identity";
@@ -474,6 +478,15 @@ function fixture(options = {}) {
   let pricing = `${canonicalPricing()}${options.pricingAppend ?? ''}`;
   if (options.removePricingCorrelation) pricing = pricing.replace('correlation_id = %context.correlation_id', 'correlation_id = omitted');
   put(root, 'crates/modules/rustok-pricing/src/ports.rs', pricing);
+  const pricingAdapterPath = 'crates/modules/rustok-pricing/src/integrations/read_context.rs';
+  let pricingAdapter = readFileSync(path.join(repoRoot, pricingAdapterPath), 'utf8');
+  if (options.removePricingMismatchMapping) {
+    pricingAdapter = pricingAdapter.replace('"pricing.variant_product_mismatch"', '"pricing.unknown"');
+  }
+  put(root, pricingAdapterPath, pricingAdapter);
+  const priceListServicePath = 'crates/modules/rustok-pricing/src/services/price_list_owner.rs';
+  put(root, priceListServicePath, readFileSync(path.join(repoRoot, priceListServicePath), 'utf8')
+    + (options.priceListServiceAppend ?? ''));
 
   let payment = `${canonicalPayment()}${options.paymentAppend ?? ''}`;
   if (options.removePaymentOperation) payment = payment.replaceAll('operation = owner_operation', 'operation = omitted');
@@ -542,7 +555,16 @@ function fixture(options = {}) {
     'crates/modules/rustok-marketplace-balance/src/ports.rs',
   ];
   for (const rel of staticSources) {
-    put(root, rel, readFileSync(path.join(repoRoot, rel), 'utf8'));
+    let source = readFileSync(path.join(repoRoot, rel), 'utf8');
+    if (rel.endsWith('/payments_owner_reads.rs')) {
+      if (options.removeAdminPaymentRequestCorrelation) {
+        source = source.replace('request_context.correlation_id.clone()', '"generated-correlation"');
+      }
+      if (options.replacePaymentReplayKey) {
+        source = source.replace('.with_idempotency_key(idempotency_key)', '.with_idempotency_key("generated-key")');
+      }
+    }
+    put(root, rel, source);
   }
   let customerReadContext = readFileSync(path.join(repoRoot, 'crates/modules/rustok-customer/src/read_context.rs'), 'utf8');
   if (options.removeCustomerCorrelation) {
@@ -607,6 +629,11 @@ const failureCases = [
   ["raw pricing validation diagnostics", { pricingAppend: 'cause = %message;' }, /pricing payload diagnostics: forbidden/],
   ["raw pricing tenant diagnostics", { pricingAppend: 'tenant_id = %context.tenant_id;' }, /pricing payload diagnostics: forbidden/],
   ["pricing resource diagnostic identity", { pricingAppend: 'variant_id = %variant_id;' }, /pricing payload diagnostics: forbidden/],
+  ["raw price-list identity in diagnostics", { pricingAppend: 'tracing::debug!(price_list_id = %price_list_id);' }, /pricing payload diagnostics: forbidden/],
+  ["raw price-list identity in service spans", { priceListServiceAppend: '#[tracing::instrument(skip_all, fields(price_list_id = %price_list_id))]' }, /price-list service payload diagnostics: forbidden/],
+  ["missing Pricing wrapper mismatch outcome", { removePricingMismatchMapping: true }, /pricing read adapter local diagnostics: missing/],
+  ["generated payment correlation", { removeAdminPaymentRequestCorrelation: true }, /admin payment request correlation: missing/],
+  ["generated payment replay key", { replacePaymentReplayKey: true }, /authorize_payment_collection caller-owned replay key: missing/],
   ["exact pricing stock diagnostics", { pricingAppend: 'code = "pricing.insufficient_inventory",\n                requested,\n                available,' }, /pricing payload diagnostics: forbidden/],
   ["raw fulfillment validation cause", { fulfillmentAppend: 'PortError::validation("fulfillment.validation", message);' }, /fulfillment public error mapping: forbidden/],
   ["raw tax validation cause", { taxAppend: 'PortError::validation("tax.validation", message);' }, /tax public error mapping: forbidden/],

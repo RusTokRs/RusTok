@@ -135,7 +135,9 @@ fn redis_rate_limit_operations_are_bounded_and_redacted() {
 fn weighted_backend_uses_cache_service_owned_redis_client() {
     let weighted = source("crates/modules/rustok-cache/src/weighted.rs");
     assert!(
-        weighted.contains("SharedClientRedisCacheBackend::new"),
+        weighted.contains("self.shared_value_backend(prefix, ttl, max_weight_bytes, true, options)")
+            && source("crates/modules/rustok-cache/src/shared_backend.rs")
+                .contains("SharedClientRedisCacheBackend::new"),
         "weighted backend must reuse the CacheService-owned Redis client"
     );
     assert!(
@@ -216,7 +218,8 @@ fn shared_fallback_health_does_not_mask_primary_degradation() {
         "fallback health must report the shared primary state"
     );
     assert!(
-        weighted.contains("DegradationAwareFallbackBackend::new"),
+        weighted.contains("self.shared_value_backend(")
+            && !weighted.contains("DegradationAwareFallbackBackend::new"),
         "weighted Redis backends must use degradation-aware fallback"
     );
     assert!(
@@ -295,7 +298,7 @@ fn stale_refresh_is_bounded_deduplicated_and_atomic() {
         "distributed fallback CAS must retain fail-closed outage coverage"
     );
     assert!(
-        refresh.contains(".compare_and_set(&key, &observed_bytes, bytes, ttl)"),
+        refresh.contains(".compare_and_set_at_epoch(observed_epoch, &key, &observed_bytes, bytes, ttl)"),
         "background refresh must publish through backend-level atomic CAS"
     );
     assert!(
@@ -363,7 +366,7 @@ fn generation_fallback_is_trusted_monotonic_and_bounded() {
         "MAX_GENERATION_OPERATION_ATTEMPTS",
         "snapshot_is_current",
         "get_discards_old_namespace_result_when_generation_changes_midflight",
-        "set_retries_current_namespace_when_generation_changes_midflight",
+        "set_never_replays_old_value_into_new_generation",
     ] {
         assert!(
             backend_generation.contains(required),
@@ -669,6 +672,10 @@ fn every_cache_backend_wrapper_forwards_state_reconciliation() {
     // that forgets to forward it leaves every caller behind that wrapper permanently suspended.
     for (file, wrapper) in [
         (
+            "crates/modules/rustok-cache/src/backend_lifecycle.rs",
+            "ManagedValueBackend",
+        ),
+        (
             "crates/modules/rustok-cache/src/backend_generation.rs",
             "GenerationAwareCacheBackend",
         ),
@@ -700,4 +707,50 @@ fn every_cache_backend_wrapper_forwards_state_reconciliation() {
             "{wrapper} must forward reconcile_local_state instead of ignoring the recovery contract"
         );
     }
+}
+
+#[test]
+fn cache_generation_fences_are_forwarded_by_outer_wrappers() {
+    for file in [
+        "crates/modules/rustok-cache/src/backend_lifecycle.rs",
+        "crates/modules/rustok-cache/src/instrumentation.rs",
+        "crates/modules/rustok-cache/src/backend_generation_recovery.rs",
+        "crates/modules/rustok-cache/src/cas_observability.rs",
+    ] {
+        let text = source(file);
+        for method in ["write_epoch", "set_at_epoch", "compare_and_set_at_epoch"] {
+            assert!(text.contains(&format!("fn {method}(")), "{file} must forward {method}");
+        }
+    }
+}
+
+#[test]
+fn shared_value_backend_retirement_is_runtime_owned() {
+    let service = source("crates/modules/rustok-cache/src/service.rs");
+    let runtime = source("apps/server/src/services/cache_runtime.rs");
+    let lifecycle = source("apps/server/src/services/app_lifecycle.rs");
+    assert!(service.contains("ManagedValueBackend::new("));
+    assert!(service.contains("in_flight_construction_cannot_publish_after_retirement"));
+    assert!(service.contains("source_load_cannot_publish_after_value_backend_retirement"));
+    assert!(runtime.contains("cache.retire_value_backends()"));
+    let drain = lifecycle.find("event_forwarder_drain.await;").unwrap();
+    let retire = lifecycle.find("cache.retire_value_backends();").unwrap();
+    assert!(drain < retire, "value backend retirement must follow event drain");
+    let wait = lifecycle.find("cache.wait_for_retired_value_backends()").unwrap();
+    assert!(retire < wait, "value backend drain must follow terminal admission closure");
+    assert!(lifecycle.contains("failures.record(\"Cache value backend drain\")"));
+    assert!(service.contains("recreated_handle_rejects_epoch_from_previous_activation"));
+}
+
+#[test]
+fn candidate_preparation_is_isolated_from_serving_generation() {
+    let target = source("crates/modules/rustok-cache/src/backend_target.rs");
+    let service = source("crates/modules/rustok-cache/src/service.rs");
+    assert!(target.contains("SharedClientRedisCacheBackend::new("));
+    assert!(target.contains("verify_value_operations("));
+    assert!(!target.contains("DegradationAwareFallbackBackend::new("));
+    assert!(!target.contains("CacheService::from_"));
+    assert!(!target.contains("wrap_generation_aware_backend("));
+    assert!(service.contains("candidate_preparation_does_not_replace_serving_state"));
+    assert!(service.contains("unreachable_redis_candidate_does_not_fall_back_to_memory"));
 }

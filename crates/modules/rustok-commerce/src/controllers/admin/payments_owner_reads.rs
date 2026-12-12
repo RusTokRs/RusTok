@@ -43,19 +43,16 @@ const ADMIN_REFUND_COMMAND_BOUNDARY: &str = "commerce_admin_refund_command_http"
 type AdminPaymentReadHttpPolicy = (StatusCode, &'static str, &'static str, &'static str);
 type AdminPaymentCommandHttpPolicy = (StatusCode, &'static str, &'static str, &'static str);
 
-fn admin_payment_read_context(
+fn admin_payment_context(
     tenant: &TenantContext,
     auth: &AuthContext,
     request_context: &RequestContext,
-    resource_id: Option<Uuid>,
-    operation: &'static str,
 ) -> PortContext {
-    let scope = resource_id.unwrap_or(tenant.id);
     let context = PortContext::new(
         tenant.id.to_string(),
         PortActor::user(auth.user_id.to_string()),
         request_context.locale.as_str(),
-        format!("commerce-admin-payment-read:{operation}:{scope}"),
+        request_context.correlation_id.clone(),
     )
     .with_deadline(std::time::Duration::from_secs(2));
     match request_context.channel_slug.as_deref() {
@@ -94,71 +91,6 @@ fn require_command_idempotency_key(headers: &HeaderMap) -> Result<String, HttpEr
     }
 
     Ok(value)
-}
-
-fn admin_payment_collection_command_context(
-    tenant: &TenantContext,
-    auth: &AuthContext,
-    request_context: &RequestContext,
-    collection_id: Uuid,
-    operation: &'static str,
-    idempotency_key: String,
-) -> PortContext {
-    let context = PortContext::new(
-        tenant.id.to_string(),
-        PortActor::user(auth.user_id.to_string()),
-        request_context.locale.as_str(),
-        format!("admin-payment-collection:{collection_id}:{operation}"),
-    )
-    .with_idempotency_key(idempotency_key)
-    .with_deadline(std::time::Duration::from_secs(2));
-    match request_context.channel_slug.as_deref() {
-        Some(channel) => context.with_channel(channel),
-        None => context,
-    }
-}
-
-fn admin_refund_create_context(
-    tenant: &TenantContext,
-    auth: &AuthContext,
-    request_context: &RequestContext,
-    collection_id: Uuid,
-    creation_key: &str,
-) -> PortContext {
-    let context = PortContext::new(
-        tenant.id.to_string(),
-        PortActor::user(auth.user_id.to_string()),
-        request_context.locale.as_str(),
-        format!("commerce-admin-refund-command:create:{collection_id}"),
-    )
-    .with_idempotency_key(creation_key.to_string())
-    .with_deadline(std::time::Duration::from_secs(2));
-    match request_context.channel_slug.as_deref() {
-        Some(channel) => context.with_channel(channel),
-        None => context,
-    }
-}
-
-fn admin_refund_transition_context(
-    tenant: &TenantContext,
-    auth: &AuthContext,
-    request_context: &RequestContext,
-    refund_id: Uuid,
-    operation: &'static str,
-    idempotency_key: String,
-) -> PortContext {
-    let context = PortContext::new(
-        tenant.id.to_string(),
-        PortActor::user(auth.user_id.to_string()),
-        request_context.locale.as_str(),
-        format!("commerce-admin-refund-command:{operation}:{refund_id}"),
-    )
-    .with_idempotency_key(idempotency_key)
-    .with_deadline(std::time::Duration::from_secs(2));
-    match request_context.channel_slug.as_deref() {
-        Some(channel) => context.with_channel(channel),
-        None => context,
-    }
 }
 
 fn payment_read_error_policy(error: &PortError) -> AdminPaymentReadHttpPolicy {
@@ -407,18 +339,11 @@ pub async fn list_payment_collections(
     tracing::debug!(
         boundary = ADMIN_PAYMENT_READ_BOUNDARY,
         operation = "list_payment_collections",
-        tenant_id = %tenant.id,
-        actor_id = %auth.user_id,
+        correlation_id = %request_context.correlation_id,
         "handling list_payment_collections"
     );
     let pagination = params.pagination.unwrap_or_default();
-    let context = admin_payment_read_context(
-        &tenant,
-        &auth,
-        &request_context,
-        None,
-        "list_payment_collections",
-    );
+    let context = admin_payment_context(&tenant, &auth, &request_context);
     let page = runtime
         .payment_admin_read_port()
         .list_payment_collection_projections(
@@ -487,18 +412,10 @@ pub async fn show_payment_collection(
     tracing::debug!(
         boundary = ADMIN_PAYMENT_READ_BOUNDARY,
         operation = "show_payment_collection",
-        tenant_id = %tenant.id,
-        actor_id = %auth.user_id,
-        collection_id = %id,
+        correlation_id = %request_context.correlation_id,
         "handling show_payment_collection"
     );
-    let context = admin_payment_read_context(
-        &tenant,
-        &auth,
-        &request_context,
-        Some(id),
-        "show_payment_collection",
-    );
+    let context = admin_payment_context(&tenant, &auth, &request_context);
     let collection = runtime
         .payment_admin_read_port()
         .read_payment_collection_projection(
@@ -559,20 +476,12 @@ pub async fn authorize_payment_collection(
     tracing::debug!(
         boundary = ADMIN_PAYMENT_COMMAND_BOUNDARY,
         operation = "authorize_payment_collection",
-        tenant_id = %tenant.id,
-        actor_id = %auth.user_id,
-        collection_id = %id,
+        correlation_id = %request_context.correlation_id,
         "handling authorize_payment_collection"
     );
     let idempotency_key = require_command_idempotency_key(&headers)?;
-    let context = admin_payment_collection_command_context(
-        &tenant,
-        &auth,
-        &request_context,
-        id,
-        "authorize",
-        idempotency_key,
-    );
+    let context = admin_payment_context(&tenant, &auth, &request_context)
+        .with_idempotency_key(idempotency_key);
     let collection = runtime
         .payment_admin_collection_command_port()
         .authorize_payment_collection(
@@ -636,20 +545,12 @@ pub async fn capture_payment_collection(
     tracing::debug!(
         boundary = ADMIN_PAYMENT_COMMAND_BOUNDARY,
         operation = "capture_payment_collection",
-        tenant_id = %tenant.id,
-        actor_id = %auth.user_id,
-        collection_id = %id,
+        correlation_id = %request_context.correlation_id,
         "handling capture_payment_collection"
     );
     let idempotency_key = require_command_idempotency_key(&headers)?;
-    let context = admin_payment_collection_command_context(
-        &tenant,
-        &auth,
-        &request_context,
-        id,
-        "capture",
-        idempotency_key,
-    );
+    let context = admin_payment_context(&tenant, &auth, &request_context)
+        .with_idempotency_key(idempotency_key);
     let collection = runtime
         .payment_admin_collection_command_port()
         .capture_payment_collection(
@@ -713,20 +614,12 @@ pub async fn cancel_payment_collection(
     tracing::debug!(
         boundary = ADMIN_PAYMENT_COMMAND_BOUNDARY,
         operation = "cancel_payment_collection",
-        tenant_id = %tenant.id,
-        actor_id = %auth.user_id,
-        collection_id = %id,
+        correlation_id = %request_context.correlation_id,
         "handling cancel_payment_collection"
     );
     let idempotency_key = require_command_idempotency_key(&headers)?;
-    let context = admin_payment_collection_command_context(
-        &tenant,
-        &auth,
-        &request_context,
-        id,
-        "cancel",
-        idempotency_key,
-    );
+    let context = admin_payment_context(&tenant, &auth, &request_context)
+        .with_idempotency_key(idempotency_key);
     let collection = runtime
         .payment_admin_collection_command_port()
         .cancel_payment_collection(
@@ -795,14 +688,12 @@ pub async fn create_refund(
     tracing::debug!(
         boundary = ADMIN_REFUND_COMMAND_BOUNDARY,
         operation = "create_refund",
-        tenant_id = %tenant.id,
-        actor_id = %auth.user_id,
-        collection_id = %id,
+        correlation_id = %request_context.correlation_id,
         "handling create_refund"
     );
     let creation_key = refund_creation_key(&headers)?;
-    let context =
-        admin_refund_create_context(&tenant, &auth, &request_context, id, creation_key.as_str());
+    let context = admin_payment_context(&tenant, &auth, &request_context)
+        .with_idempotency_key(creation_key.clone());
     let refund = runtime
         .payment_admin_refund_command_port()
         .create_refund(
@@ -856,13 +747,11 @@ pub async fn list_refunds(
     tracing::debug!(
         boundary = ADMIN_PAYMENT_READ_BOUNDARY,
         operation = "list_refunds",
-        tenant_id = %tenant.id,
-        actor_id = %auth.user_id,
+        correlation_id = %request_context.correlation_id,
         "handling list_refunds"
     );
     let pagination = params.pagination.unwrap_or_default();
-    let context =
-        admin_payment_read_context(&tenant, &auth, &request_context, None, "list_refunds");
+    let context = admin_payment_context(&tenant, &auth, &request_context);
     let page = runtime
         .payment_admin_read_port()
         .list_refund_projections(
@@ -930,13 +819,10 @@ pub async fn show_refund(
     tracing::debug!(
         boundary = ADMIN_PAYMENT_READ_BOUNDARY,
         operation = "show_refund",
-        tenant_id = %tenant.id,
-        actor_id = %auth.user_id,
-        refund_id = %id,
+        correlation_id = %request_context.correlation_id,
         "handling show_refund"
     );
-    let context =
-        admin_payment_read_context(&tenant, &auth, &request_context, Some(id), "show_refund");
+    let context = admin_payment_context(&tenant, &auth, &request_context);
     let refund = runtime
         .payment_admin_read_port()
         .read_refund_projection(
@@ -997,20 +883,12 @@ pub async fn complete_refund(
     tracing::debug!(
         boundary = ADMIN_REFUND_COMMAND_BOUNDARY,
         operation = "complete_refund",
-        tenant_id = %tenant.id,
-        actor_id = %auth.user_id,
-        refund_id = %id,
+        correlation_id = %request_context.correlation_id,
         "handling complete_refund"
     );
     let idempotency_key = require_command_idempotency_key(&headers)?;
-    let context = admin_refund_transition_context(
-        &tenant,
-        &auth,
-        &request_context,
-        id,
-        "complete",
-        idempotency_key,
-    );
+    let context = admin_payment_context(&tenant, &auth, &request_context)
+        .with_idempotency_key(idempotency_key);
     let refund = runtime
         .payment_admin_refund_command_port()
         .complete_refund(
@@ -1075,20 +953,12 @@ pub async fn cancel_refund(
     tracing::debug!(
         boundary = ADMIN_REFUND_COMMAND_BOUNDARY,
         operation = "cancel_refund",
-        tenant_id = %tenant.id,
-        actor_id = %auth.user_id,
-        refund_id = %id,
+        correlation_id = %request_context.correlation_id,
         "handling cancel_refund"
     );
     let idempotency_key = require_command_idempotency_key(&headers)?;
-    let context = admin_refund_transition_context(
-        &tenant,
-        &auth,
-        &request_context,
-        id,
-        "cancel",
-        idempotency_key,
-    );
+    let context = admin_payment_context(&tenant, &auth, &request_context)
+        .with_idempotency_key(idempotency_key);
     let refund = runtime
         .payment_admin_refund_command_port()
         .cancel_refund(
@@ -1132,4 +1002,58 @@ fn refund_creation_key(headers: &HeaderMap) -> HttpResult<String> {
         ));
     }
     Ok(value.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn payment_retry_keeps_the_caller_key_but_uses_each_requests_correlation() {
+        let tenant = TenantContext {
+            id: Uuid::from_u128(1),
+            name: "Test tenant".into(),
+            slug: "test".into(),
+            domain: None,
+            settings: serde_json::json!({}),
+            default_locale: "en".into(),
+            is_active: true,
+        };
+        let auth = AuthContext {
+            user_id: Uuid::from_u128(2),
+            session_id: Uuid::from_u128(3),
+            tenant_id: tenant.id,
+            permissions: vec![],
+            client_id: None,
+            scopes: vec![],
+            grant_type: "password".into(),
+        };
+        let mut request = RequestContext {
+            tenant_id: tenant.id,
+            user_id: Some(auth.user_id),
+            channel_id: None,
+            channel_slug: Some("retail".into()),
+            channel_resolution_source: None,
+            locale: "fr".into(),
+            correlation_id: "payment-request-1".into(),
+        };
+        let mut headers = HeaderMap::new();
+        headers.insert("idempotency-key", "caller-key".parse().unwrap());
+
+        let read = admin_payment_context(&tenant, &auth, &request);
+        let first = read
+            .clone()
+            .with_idempotency_key(require_command_idempotency_key(&headers).unwrap());
+        request.correlation_id = "payment-request-2".into();
+        let retry = admin_payment_context(&tenant, &auth, &request)
+            .with_idempotency_key(require_command_idempotency_key(&headers).unwrap());
+
+        assert_eq!(read.idempotency_key, None);
+        assert_eq!(first.correlation_id, "payment-request-1");
+        assert_eq!(retry.correlation_id, "payment-request-2");
+        assert_eq!(first.idempotency_key.as_deref(), Some("caller-key"));
+        assert_eq!(first.idempotency_key, retry.idempotency_key);
+        assert_eq!(retry.channel.as_deref(), Some("retail"));
+        assert_eq!(retry.locale, "fr");
+    }
 }

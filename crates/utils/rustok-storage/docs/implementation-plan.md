@@ -249,3 +249,85 @@ AWS and historical checks. This adapter authenticates that decision, not
 live AWS state; a concrete independent AWS evidence collector/reviewer and
 deployment trust-root provisioning remain required. No signing key, IAM
 readback-only fallback or caller-selected trust root is supplied by the owner.
+
+An independent, read-only current-account IAM observation collector is
+available in `rustok-storage/scripts/aws-iam-principal-inventory.py`.
+It pins the CLI and reviewer identity, consumes all service pages, verifies
+managed policy references and default versions, and rejects observed drift
+between two reads. Its exact output is an unsigned evidence input, never an
+admission decision. Historical completeness, effective access, external
+administration, prior-session exclusion, multi-account coverage and
+production signing remain independent review obligations. See the storage
+script README for deployment requirements and bounded failure behavior.
+
+Historical STS observations can now be derived offline from explicitly
+committed CloudTrail gzip log selections using
+`rustok-storage/scripts/aws-cloudtrail-sts-observation.py`. The report
+correlates immutable role IDs and hashed access-key identities, rejects
+conflicting duplicate events, and records unresolved issuance, observed
+use and expiration gaps without exporting session tokens. Local byte
+commitments do not establish AWS archive authenticity or complete
+historical coverage. Independently verify original AWS digest chains,
+trail configuration and account/region/time coverage before any signed
+decision; no automatic revocation or admission follows from this report.
+
+The offline ordinary CloudTrail chain verifier
+(`rustok-storage/scripts/aws-cloudtrail-digest-chain.py`) checks exact
+AWS RSA signatures against independently pinned regional public keys,
+predecessor locations/hashes, contiguous delivery intervals and every
+referenced uncompressed log hash. Its report binds the exact compressed
+log selection for historical STS analysis. Explicit multi-stream ordinary
+coverage verifies one continuous chain per independently declared
+account/region/trail/location over the same reviewed delivery interval,
+with a separately pinned regional key collection and aggregate resource
+limits. STS analysis runs once over the exact authenticated union. Missing
+streams, shortened intervals and conflicting archive identities fail closed.
+Starting digests are supported at the selected lower boundary only.
+Selected supplemental backfills use the same verification path with their
+original signature and generation-time regional key. Ordinary gaps remain
+hard failures; selected supplemental digests do not prove complete backfill
+coverage. Discovery of all historical stream configurations, original S3
+provenance, backfill and event-time coverage, actual owner registry readback,
+historical completeness, effective authorization and session revocation
+remain independent review requirements. The report never authorizes
+admission or proves provider quiescence. Source regressions authored, unrun.
+
+The existing history import request can now be compared offline with the
+authenticated STS observation and one independently committed current IAM
+snapshot per selected account. The comparison matches immutable RoleId
+commitments and exposes missing dispatch-eligible roles and unclassified
+observations without inferring storage ownership or eligibility from use.
+It does not read or replace the live Modules registry, infer revocation
+from absence, or sign an admission. The owner retains its existing
+transactional history and eligibility checks. Source regressions unrun.
+
+Identified STS sessions are classified at the explicit selected event-time
+end, separating observed expiration, potential remaining lifetime and
+unresolved evidence. Contradictory issuance or key/role observations cannot
+be reported as resolved expiration; missing credentials do not discard a
+known role identity. The existing history comparison reports per-role
+session counts and unresolved archive gaps. This is the bounded offline
+diagnostic, not a provider revocation check or proof that unobserved
+sessions do not exist. Actual provider fencing, evidence freshness and
+independent signed review remain deployment/operator obligations. No new
+runtime service or automatic IAM mutation is introduced. Source regressions
+authored, unrun.
+
+## AI Knowledge scope decision
+
+No separate Storage AI integration is required by the current architecture.
+The AI Media vertical and optional AI Media connector already implement the
+named image-generation use case through Media ownership. Storage has no
+content visibility policy, knowledge corpus or tenant-facing file catalog.
+Do not create a raw Storage tool, duplicate index or agent access to operator
+maintenance evidence. Any future knowledge use case requires a named consumer
+and an authorized owner read contract. Existing AI connector deployment and
+remote Media limitations remain in that connector's owner documentation.
+
+## Final scoped review: delivery-base validation
+
+The shared Local/S3 public delivery base validator now rejects empty interior
+path segments, including an extra separator immediately after an HTTP(S)
+authority, rather than validating a trimmed path while retaining a different
+URL. A single trailing separator is still normalized. Local rejection occurs
+before creating a directory. Regression sources authored, not executed.

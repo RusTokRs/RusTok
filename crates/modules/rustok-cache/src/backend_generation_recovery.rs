@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use rustok_core::context::CacheWriteEpoch;
 use rustok_core::{CacheBackend, CacheCompareAndSetOutcome, CacheStats};
 
 use crate::CacheService;
@@ -351,6 +352,33 @@ impl CacheBackend for GenerationRecoveryHealthBackend {
     ) -> rustok_core::Result<()> {
         self.ensure_owner()?;
         self.inner.set_with_ttl(key, value, ttl).await
+    }
+
+    fn write_epoch(&self) -> Option<CacheWriteEpoch> {
+        self.inner.write_epoch()
+    }
+
+    async fn set_at_epoch(
+        &self,
+        epoch: Option<CacheWriteEpoch>,
+        key: String,
+        value: Vec<u8>,
+        ttl: Option<Duration>,
+    ) -> rustok_core::Result<()> {
+        self.ensure_owner()?;
+        self.inner.set_at_epoch(epoch, key, value, ttl).await
+    }
+
+    async fn compare_and_set_at_epoch(
+        &self,
+        epoch: Option<CacheWriteEpoch>,
+        key: &str,
+        expected: &[u8],
+        value: Vec<u8>,
+        ttl: Option<Duration>,
+    ) -> rustok_core::Result<CacheCompareAndSetOutcome> {
+        self.ensure_owner()?;
+        self.inner.compare_and_set_at_epoch(epoch, key, expected, value, ttl).await
     }
 
     async fn compare_and_set(

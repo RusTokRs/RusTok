@@ -1,7 +1,7 @@
 //! Bounded, non-serving comparison of owner stock and canonical Price rows on
 //! two databases. A frozen Pricing witness is checked before Index page/count;
 //! it is not a distributed snapshot or a remote publisher for Price links.
-use std::{collections::HashMap, time::Instant};
+use std::{collections::HashMap, future, time::Instant};
 
 use rustok_index::IndexQueryExecutionError;
 use rustok_inventory::services::public_channel::load_available_inventory_by_variant_for_public_channel;
@@ -9,6 +9,7 @@ use rustok_test_utils::{
     create_postgres_database, drop_postgres_database_if_exists, postgres_database_url,
     unique_postgres_database_name,
 };
+use tokio::sync::oneshot;
 
 use super::{
     channel_stock_order::{OTHER_LOCATION, VARIANTS, seed_inventory},
@@ -115,7 +116,8 @@ async fn exercise(owner: &DatabaseConnection, index: &TestDatabase) -> TestResul
         "the bounded comparison must cover the entire candidate set"
     );
     apply_base_price_index_snapshot(&index.mutation, &initial).await?;
-    let (port, query) = build_query(index, &initial).await?;
+    let (registry, query) = build_query(index, &initial).await?;
+    let port = PostgresIndexQueryPort::new(index.query.clone(), Arc::clone(&registry));
 
     let quantities = stock().await?;
     assert_eq!(quantities[&EXTRA_VARIANT_ID], 0);
@@ -151,19 +153,59 @@ async fn exercise(owner: &DatabaseConnection, index: &TestDatabase) -> TestResul
     )
     .await?;
 
-    // A price deleted in the owner cannot silently shrink the total while
-    // Index still holds the old row. Reject the entire comparison first.
-    owner
-        .execute_unprepared(&format!("DELETE FROM prices WHERE id = '{PRICE_B}'"))
-        .await?;
-    let current = prices().await?;
-    let stale = page(&port, stock_query(&query, &quantities)?, &current).await;
+    // Once the old witness is admitted, commit through the other connections
+    // before the paused read gets to its SQL page or count.
+    let (verified, wait_verified) = oneshot::channel();
+    let (published, wait_published) = oneshot::channel();
+    let stock_filtered = stock_query(&query, &quantities)?;
+    let probe = PostgresIndexQueryPort::new(index.work.clone(), registry);
+    let in_flight = page_after_witness(&port, stock_filtered.clone(), &initial, async move {
+        verified
+            .send(())
+            .map_err(|_| DbErr::Custom("writer stopped before witness".into()))?;
+        wait_published
+            .await
+            .map_err(|_| DbErr::Custom("writer stopped before publication".into()))
+    });
+    let write = async {
+        wait_verified.await?;
+        owner
+            .execute_unprepared(&format!("DELETE FROM prices WHERE id = '{PRICE_B}'"))
+            .await?;
+        let current = prices().await?;
+        let stale = page(&probe, stock_filtered.clone(), &current).await;
+        assert!(
+            matches!(&stale, Err(IndexQueryExecutionError::Storage { operation: "owner read", details })
+                if details.contains(STALE_WITNESS)),
+            "stale Price must prevent page and count: {stale:?}",
+        );
+        apply_base_price_index_snapshot(&index.mutation, &current).await?;
+        published
+            .send(())
+            .map_err(|_| "admitted comparison stopped before publication")?;
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(current)
+    };
+    let (in_flight, current) = tokio::join!(in_flight, write);
+    let current = current?;
+    let in_flight = in_flight?;
+    assert_ids_ordered(in_flight.clone(), &[PRODUCT_A_ID], 2);
+    let cursor = in_flight
+        .next_cursor
+        .expect("the pre-delete page can continue");
+    assert!(in_flight.has_more);
+    assert_eq!(
+        CursorCodec::decode_scoped_for_query(&cursor, &stock_filtered, port.registry())?
+            .order_values,
+        [IndexValue::Decimal(Decimal::ONE)],
+    );
+
+    // A fresh snapshot must no longer accept the old witness.
+    let stale = page(&port, stock_filtered, &initial).await;
     assert!(
         matches!(&stale, Err(IndexQueryExecutionError::Storage { operation: "owner read", details })
             if details.contains(STALE_WITNESS)),
-        "stale Price must prevent page and count: {stale:?}",
+        "the old Price witness must not be reused: {stale:?}",
     );
-    apply_base_price_index_snapshot(&index.mutation, &current).await?;
     // An older snapshot must not resurrect the deleted price.
     apply_base_price_index_snapshot(&index.mutation, &initial).await?;
     compare_pages(
@@ -204,7 +246,7 @@ async fn exercise(owner: &DatabaseConnection, index: &TestDatabase) -> TestResul
 async fn build_query(
     index: &TestDatabase,
     snapshot: &StorefrontVariantBasePriceSnapshot,
-) -> TestResult<(PostgresIndexQueryPort, IndexQuery)> {
+) -> TestResult<(Arc<SchemaRegistry>, IndexQuery)> {
     let schema = comparison_schema("standalone-product-price")?;
     let price = base_price_index_schema()?;
     let link = LinkName::new("prices")?;
@@ -297,10 +339,7 @@ async fn build_query(
         },
         include_exact_count: true,
     };
-    Ok((
-        PostgresIndexQueryPort::new(index.query.clone(), Arc::new(registry)),
-        query,
-    ))
+    Ok((Arc::new(registry), query))
 }
 
 fn stock_query(query: &IndexQuery, quantities: &HashMap<Uuid, i32>) -> TestResult<IndexQuery> {
@@ -332,6 +371,15 @@ async fn page(
     port: &PostgresIndexQueryPort,
     query: IndexQuery,
     snapshot: &StorefrontVariantBasePriceSnapshot,
+) -> Result<IndexQueryPage, IndexQueryExecutionError> {
+    page_after_witness(port, query, snapshot, future::ready(Ok(()))).await
+}
+
+async fn page_after_witness(
+    port: &PostgresIndexQueryPort,
+    query: IndexQuery,
+    snapshot: &StorefrontVariantBasePriceSnapshot,
+    after_witness: impl Future<Output = Result<(), DbErr>> + Send + 'static,
 ) -> Result<IndexQueryPage, IndexQueryExecutionError> {
     let snapshot = snapshot.clone();
     port.execute_query_from_snapshot(Instant::now() + Duration::from_secs(10), move |tx| {
@@ -383,6 +431,7 @@ async fn page(
                     return Err(DbErr::Custom(STALE_WITNESS.into()));
                 }
             }
+            after_witness.await?;
             Ok(query)
         })
     })

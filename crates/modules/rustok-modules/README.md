@@ -640,3 +640,36 @@ AWS and historical checks. This adapter authenticates that decision, not
 live AWS state; a concrete independent AWS evidence collector/reviewer and
 deployment trust-root provisioning remain required. No signing key, IAM
 readback-only fallback or caller-selected trust root is supplied by the owner.
+
+An independent, read-only current-account IAM observation collector is
+available in `rustok-storage/scripts/aws-iam-principal-inventory.py`.
+It pins the CLI and reviewer identity, consumes all service pages, verifies
+managed policy references and default versions, and rejects observed drift
+between two reads. Its exact output is an unsigned evidence input, never an
+admission decision. Historical completeness, effective access, external
+administration, prior-session exclusion, multi-account coverage and
+production signing remain independent review obligations. See the storage
+script README for deployment requirements and bounded failure behavior.
+
+Historical STS observations can now be derived offline from explicitly
+committed CloudTrail gzip log selections using
+`rustok-storage/scripts/aws-cloudtrail-sts-observation.py`. The report
+correlates immutable role IDs and hashed access-key identities, rejects
+conflicting duplicate events, and records unresolved issuance, observed
+use and expiration gaps without exporting session tokens. Local byte
+commitments do not establish AWS archive authenticity or complete
+historical coverage. Independently verify original AWS digest chains,
+trail configuration and account/region/time coverage before any signed
+decision; no automatic revocation or admission follows from this report.
+
+The offline ordinary CloudTrail chain verifier
+(`rustok-storage/scripts/aws-cloudtrail-digest-chain.py`) checks exact
+AWS RSA signatures against independently pinned regional public keys,
+predecessor locations/hashes, contiguous delivery intervals and every
+referenced uncompressed log hash. Its report binds the exact compressed
+log selection for historical STS analysis. The supported scope is one
+ordinary continuous account/region/trail chain; starting/restarted chains,
+backfill and missing objects fail closed. Original S3 provenance, backfill
+and event-time coverage, historical completeness, effective authorization
+and session revocation remain independent review requirements. The report
+never authorizes admission or proves provider quiescence.

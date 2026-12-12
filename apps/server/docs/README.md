@@ -185,6 +185,14 @@ The Redis fixed-window counter is now owned by `rustok-cache` and composed
 through `CacheService::redis_fixed_window_counter`. The host retains quota
 policy, local non-evicting counters and transport-specific error mapping.
 The Redis counter never falls back to a local quota on timeout or failure.
+
+Deployment-selected value caches now retain runtime-managed backend handles.
+The terminal value-cache admission fence closes after worker and event drains
+have been attempted; a cache service initialized after shutdown starts is born
+with that admission closed. After retirement the host waits for admitted
+value-backend I/O and construction within the shutdown timeout, recording
+incomplete drain evidence on failure. This does not retire distributed counters,
+leases, or the invalidation bus and is not an administrative mode change.
 Redis readiness and runtime metrics now exercise the admission script
 twice on a unique hashed probe identity with a five-second expiry, checking
 creation, increment and nonextended TTL rather than PING. No DEL or CONFIG

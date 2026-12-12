@@ -289,6 +289,11 @@ None of these are claimed as compiled or live verified until the P0 evidence ste
 - [x] Process-local registries are bounded and prune dead entries (`shared_backends` 4096 with
   `strong_count` pruning; backend-generation registry prunes states that only the registry still
   references). Backend construction is single-flighted per key.
+- [x] Reserve one bounded registry identity before backend construction and preserve active
+  reservations and retained handles through cleanup. Saturation rejects new identities without
+  constructing an unmanaged Redis/fallback backend; rejected handles return errors rather than
+  reporting successful cache operations. Regression sources cover saturation and retained identity;
+  compilation and execution remain pending.
 - [x] Degenerate backend configuration (zero TTL / zero capacity) is floored, logged at `error`
   level and counted in `rustok_cache_invalid_backend_configuration_total`; `load_or_fill` rejects a
   zero TTL outright.
@@ -476,6 +481,99 @@ RUSTOK_CACHE_REDIS_SERVER_BIN=/usr/bin/redis-server \
   cargo test -p rustok-server --test channel_cache_resolved_value \
   -- --ignored --nocapture --test-threads=1
 ```
+
+## Administrative backend switching (proposed, not implemented)
+
+The current deployment-selected runtime remains immutable. Do not replace the
+registered `CacheService` or re-run application bootstrap to change cache mode.
+Existing backend handles, invalidation subscriptions, Redis coordination and
+worker readiness would continue to refer to the old runtime.
+
+Before implementation, record the changed ownership and cutover semantics in
+an ADR extending the Platform and module settings and Single-generation
+runtime bootstrap decisions. The proposed boundary is:
+
+- One stable, clone-shared Cache-owned runtime handle; backend handles retained
+  by consumers resolve the admitted backend generation on each operation.
+  Keep local invalidation channel identity independent of the selected backend.
+- A globally authorized, revision-checked operational command owns desired
+  mode and activation state, not a tenant settings write. Keep credentials
+  deployment-owned; never persist or expose them through activation receipts.
+  Define fleet scope and durable admission before exposing a cluster-wide switch.
+- Prepare and verify the candidate without serving it. Fence new cache fills,
+  drain or reject stale in-flight work (including CAS and coalesced loads),
+  recover generation authority and establish required subscriptions before
+  publishing the new generation. Cache misses must remain safe during cutover;
+  generation regression or incomplete recovery must not admit cached values.
+- Supervise the Redis monitor and subscription workers across both directions
+  of the transition, with explicit readiness and bounded retirement of the old
+  generation. Stop/shutdown must prevent further activation.
+- Keep distributed coordination (rate-limit counters, leases and other
+  authority-bearing primitives) separate from evictable cache data. A cache
+  mode change must not reset quotas, silently fall back to local admission,
+  or redirect a live coordination authority.
+- Preserve the current administrative rejection of incompatible settings
+  until an end-to-end activation contract exists. Do not report persisted
+  intent as effective runtime state.
+
+The first source cleanup removes the alternate rate-limit constructor accepting
+a raw Redis client; production and regression fixtures use the CacheService
+factory. The rate-limit architecture guard now reflects the existing
+non-evicting fixed-window implementation, rather than requiring Moka idle
+expiry. Compilation and live verification remain outstanding.
+
+Source step: namespace writes and CAS no longer replay across a generation
+rotation. The coalesced loader captures its epoch before invoking the source,
+and background refresh retains the observed epoch through CAS. Regression
+sources cover an in-flight write, a loader completing after rotation and
+identical bytes in a newer namespace. This is local observed-generation
+protection; owner-specific direct read/load/write sequences and distributed
+cutover admission still require review. Compilation and tests are unrun.
+
+Source step: deployment-selected entry-count and weighted factories share one
+construction path for admission, Redis/fallback selection, namespace fencing,
+recovery and instrumentation. Capacity policy remains distinct in the registry.
+The Rust and script architecture guards follow that owner boundary. Explicit
+memory-only factories and distributed coordination retain their contracts.
+Runtime mode selection is still immutable; activation and retirement of backend
+generations have not been implemented. Compilation and regression execution
+remain pending.
+
+Source step: the registry now publishes stable managed value-backend handles
+with a shared terminal admission fence. Runtime shutdown closes admission after
+worker/event drains have been attempted; initialization after shutdown cannot
+publish a value backend. Retirement releases concrete targets and rejects late
+construction and source fills, without changing the invalidation bus or
+coordination authority. This is terminal retirement only: replacement-target
+activation, an in-flight I/O drain barrier for live cutover, and coordinated
+subscription changes remain open. Regression sources are unrun.
+
+Source step: managed value-backend I/O and construction share cancellation-safe
+read leases, with terminal retirement followed by a bounded exclusive drain in
+server shutdown. Managed write epochs now include a unique process-local target
+activation identity; stale tokens cannot cross target recreation even when the
+namespace generation is equal. Regression sources exercise blocked reads,
+cancelled operations, late construction and cross-activation CAS. Source loaders
+are fenced, not awaited by the I/O drain. The live cutover protocol, candidate
+validation and coordinated subscription activation remain unimplemented.
+Compilation and regression execution are pending.
+
+Source step: serving clones now share one resolved deployment target and client.
+Candidate preparation uses the same target constructor and the production
+primary without fallback or generation registration. Explicit target validation,
+a single-flight admission limit, bounded binary CRUD/CAS probes, secret-free
+returned errors and shutdown fencing are implemented. Regression sources cover
+serving-state isolation, malformed or missing targets, concurrent preparation,
+retired admission and Redis unavailability (including feature-disabled builds).
+Candidate success is limited to its probe prefix, not all application ACLs,
+distributed coordination, namespace recovery or subscriber readiness.
+Live activation, reversible admission and fleet cutover remain open.
+Compilation and tests are unrun.
+
+Required cutover evidence includes memory-to-Redis and Redis-to-memory with
+retained clones, in-flight load/CAS, subscriber gap recovery, candidate
+failure, concurrent activation, cancellation/shutdown, and multi-replica
+admission. No hot-switch capability is claimed by this plan.
 
 ## Completion gates
 

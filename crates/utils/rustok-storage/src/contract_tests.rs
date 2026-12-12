@@ -286,6 +286,8 @@ fn public_delivery_rejects_unsafe_base_before_creating_local_directory() {
         "https://user:secret@cdn.example", "https://cdn.example?token=secret",
         "/media#fragment", "/media/../private", "/media/%2e%2e/private",
         "/\\other.example", "https:///other.example",
+        "https://cdn.example//assets", "https://cdn.example//",
+        "https://cdn.example/assets//", "/cdn//", "/cdn//assets",
     ] {
         let config = crate::LocalStorageConfig {
             base_dir: target.display().to_string(),
@@ -315,6 +317,7 @@ async fn public_delivery_base_and_key_contract() {
         ("/", Some("")),
         ("/cdn/", Some("/cdn")),
         ("https://cdn.example/assets/", Some("https://cdn.example/assets")),
+        ("https://cdn.example/", Some("https://cdn.example")),
     ] {
         let expected = normalized.map(|base| format!("{base}/{object}"));
         let runtime = StorageRuntime::local_async(&crate::LocalStorageConfig {

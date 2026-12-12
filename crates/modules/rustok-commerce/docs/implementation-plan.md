@@ -1380,6 +1380,16 @@ Source inspection is not execution evidence.
 
 ### Static
 
+Admin payment HTTP diagnostics use the host request correlation, not a
+collection/refund ID disguised as a correlation value. The caller's
+`Idempotency-Key` remains independent of correlation and is still required.
+The aggregate currently stops at the Marketplace listing boundary: the static
+check requires Marketplace and Listing to be absent from the server's default
+Cargo features, while the manifest compiles them without enabling them for
+tenants by default. The [distribution profile](../../../../docs/architecture/distribution-profiles.md#41-tier-1-cargo-feature-bundles-in-appsserver)
+places Marketplace in the Global build. Keep the build-profile discrepancy
+separate from tenant enablement.
+
 - [ ] `cargo fmt --all -- --check`
 - [ ] `npm run verify:ecommerce:fba`
 - [ ] `npm run verify:marketplace`

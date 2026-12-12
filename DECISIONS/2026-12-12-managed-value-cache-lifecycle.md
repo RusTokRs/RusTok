@@ -1,0 +1,87 @@
+# Managed value-cache lifecycle
+
+- Date: 2026-12-12
+- Decision status: Accepted
+- Implementation status: In progress
+- Owners: `rustok-cache`, `apps/server`
+- Extends: [Cache namespace write fencing](./2026-12-12-cache-namespace-write-fencing.md), [Single-generation runtime bootstrap](./2026-12-01-runtime-bootstrap-single-generation.md)
+- Supersedes: None
+- Superseded by: None
+
+## Context
+
+A registry of concrete backends cannot retire targets held by existing
+consumers. Replacing the service or clearing its registry is not a valid
+lifecycle transition. Shutdown must retain value caches while admitted
+workers and event handlers are being drained.
+
+## Decision and ownership
+
+The Cache service registry publishes stable managed handles for all
+deployment-selected value backends. Concrete targets remain behind the
+handle. All handles share the runtime-owned terminal admission fence.
+The registry serializes terminal admission closure against construction
+publication. It releases registered targets after closing admission.
+Retained consumer handles cannot resume serving after retirement, and
+late construction cannot publish a target.
+
+The host invokes terminal retirement after attempting the ordered worker
+and event drains. A cache service first initialized after the stop signal
+is born with value-backend admission closed. Existing caches remain
+available during the drain. Repeated retirement is safe.
+
+## Concurrency and failure semantics
+
+The handle takes a short target snapshot without holding a mutex across
+I/O, checking terminal admission before and after target selection.
+Admitted I/O may still settle against the retired target; an operation
+that observes retirement before acknowledging its result returns an error.
+A source load spanning retirement cannot publish through a retained handle.
+Retirement itself does not wait. The runtime follows it with
+`wait_for_retired_value_backends`, which takes exclusive access to the
+shared admission barrier after terminal closure. Backend I/O and actual
+construction hold cancellation-safe read leases. A bounded host timeout
+records an incomplete drain rather than claiming success. Source loaders
+outside backend I/O are fenced, not awaited; cancellation of a local I/O
+future does not prove a remote command was not executed.
+
+Managed write tokens include an independent process-local target activation
+identity, stripped only after verifying it against the admitted target.
+Equal namespace generations across target recreation do not authorize stale
+writes. This extends the namespace fence without changing Redis key formats
+or durable generations. The drain does not supersede host worker failure
+accounting or provide a compensation guarantee.
+
+Explicit local caches, Redis coordination, namespace generation authority
+and invalidation transport remain separate. Terminal value-cache retirement
+does not stop them or change their backend. The current runtime mode and
+Redis target remain immutable.
+
+## Migration and verification
+
+No persistent migration or dependencies. Regressions cover retained clones,
+late construction, late source fills, and initialization after shutdown.
+Architecture guards require generation and reconciliation delegation.
+Compilation and scoped test execution remain pending.
+
+## Consequences and next boundary
+
+Candidate preparation is separate from activation: the serving runtime and
+its clones own one resolved target, and preparation constructs an unpublished
+target using the same constructor. Require an explicit deployment mode and
+resolved URL rather than reading environment again. The host must authorize
+the operation and resolve secrets; no tenant settings write invokes it.
+Only one preparation may run per runtime at once; it holds a cancellation-safe
+admission lease, uses a bounded deadline and cannot succeed after observing
+terminal retirement. A probe uses the existing production Redis primary with
+no fallback, or the existing memory capacity policies, and verifies health,
+binary write/read, CAS and invalidation. Probe keys are unique and expire;
+the probe does not register generations or update serving health metrics.
+A prepared target is not proof of fleet readiness, all namespace ACLs, or
+authority to activate. Activation must revalidate and establish a
+generation-wide admission/drain barrier before publication.
+It must use a distinct write-token activation identity for every replacement,
+coordinate namespace recovery and subscribers, and reject activation after
+shutdown. The terminal drain is implemented; reversible live admission and
+atomic replacement publication are not.
+This decision does not expose administrative hot switching.

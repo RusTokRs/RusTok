@@ -318,8 +318,8 @@ const missingBatchPriceInsert = copyFixture();
 replaceAllInFixture(
   missingBatchPriceInsert,
   'crates/modules/rustok-product/src/services/catalog/commands.rs',
-  '.create_initial_prices_in_tx(&txn, tenant_id, initial_prices)',
-  '.create_initial_prices_one_by_one(&txn, tenant_id, initial_prices)',
+  '.create_initial_prices_in_tx(&txn, tenant_id, actor_id, initial_prices)',
+  '.create_initial_prices_one_by_one(&txn, tenant_id, actor_id, initial_prices)',
 );
 const missingBatchPriceInsertResult = run(missingBatchPriceInsert);
 assert(missingBatchPriceInsertResult.status !== 0, 'expected missing batch price insert to fail');
@@ -539,11 +539,13 @@ assert(
 
 // Keep transaction-aware replacements protected: the former markers pinned
 // category-only preflight and out-of-transaction projection/event plumbing.
-for (const [file, marker] of [
+for (const [file, marker, expected = marker] of [
   ['crates/modules/rustok-product/src/services/catalog/commands.rs',
-    'validate_product_publish_requirements_in(&txn, tenant_id, product_id)'],
+    'ProductCatalogSchemaService::validate_product_publish_requirements_in(', 'validate_product_publish_requirements_in'],
+  ['crates/modules/rustok-product/src/services/catalog_schema_service/categories.rs',
+    'Self::load_effective_form_for_category_in(', 'load_effective_form_for_category_in'],
   ['crates/modules/rustok-product/src/services/catalog/projection.rs',
-    'port.load_available_quantities(conn.as_inventory_connection(), &variant_ids)'],
+    'port.load_available_quantities(', 'load_available_quantities'],
   ['crates/modules/rustok-product/src/services/write_transaction.rs',
     'publish_in_tx_with_envelope_id(self.active_transaction()'],
   ['crates/modules/rustok-product/src/services/write_transaction.rs',
@@ -553,7 +555,7 @@ for (const [file, marker] of [
   replaceAllInFixture(root, file, marker, 'transaction_contract_removed');
   const result = run(root);
   assert(result.status !== 0, `expected removed transaction marker to fail: ${marker}`);
-  assert(result.stderr.includes(marker), `expected transaction marker failure, got ${result.stderr}`);
+  assert(result.stderr.includes(expected), `expected transaction marker failure, got ${result.stderr}`);
 }
 
 console.log('[verify-product-catalog-schema.test] fixture coverage passed');

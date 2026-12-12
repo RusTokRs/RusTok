@@ -14,7 +14,8 @@ const fail = (message) => {
   process.exit(1);
 };
 const requireSource = (source, marker, label) => {
-  if (!source.includes(marker)) fail(`${label} missing marker: ${marker}`);
+  const found = marker instanceof RegExp ? marker.test(source) : source.includes(marker);
+  if (!found) fail(`${label} missing marker: ${marker}`);
 };
 const forbidSource = (source, marker, label) => {
   if (source.includes(marker)) fail(`${label} must not contain marker: ${marker}`);
@@ -493,7 +494,7 @@ for (const marker of [
   'pub async fn list_categories',
   'parse_virtual_category_rule_v1(&input.rule_config)',
   'validate_virtual_category_rule_references',
-  'Self::load_effective_form_for_category_in(&txn, tenant_id, source_category_id, &[])',
+  /Self::load_effective_form_for_category_in\(\s*&txn,\s*taxonomy_port\.as_ref\(\),\s*tenant_id,\s*source_category_id,\s*&\[\],?\s*\)/,
   'serde_json::to_value(form.attributes)',
   'ensure_structural_category(&txn, tenant_id, input.category_id)',
   'sync_created_category_to_taxonomy_in_tx',
@@ -532,14 +533,14 @@ for (const marker of [
   'Primary category must be structural',
   'DomainEvent::ProductPrimaryCategoryChanged',
   // Validate the inserted document/EAV in the transaction, not category-only preflight.
-  'validate_product_publish_requirements_in(&txn, tenant_id, product_id)',
+  /validate_product_publish_requirements_in\(\s*&txn,\s*taxonomy_port\.as_ref\(\),\s*tenant_id,\s*product_id,?\s*\)/,
   'DomainEvent::ProductPublished { product_id }',
   // Zero-legacy policy: the legacy product_options subsystem was dropped
   // (m20250130_000013); variant option axes now live in the attribute tables.
   'INSERT INTO product_variant_attribute_values (',
   'INSERT INTO product_variant_attribute_value_options (tenant_id, value_id, option_id) VALUES ({tenant_ph}, {value_ph}, {option_ph})',
   'variant_translation::Entity::insert_many(variant_translation_models)',
-  '.create_initial_prices_in_tx(&txn, tenant_id, initial_prices)',
+  /\.create_initial_prices_in_tx\(\s*&txn,\s*tenant_id,\s*actor_id,\s*initial_prices,?\s*\)/,
 ]) {
   requireSource(catalogServiceAggregate, marker, 'product catalog service aggregate');
 }
@@ -551,14 +552,15 @@ for (const marker of [
   requireSource(catalogTagsService, marker, catalogTagsServicePath);
 }
 for (const marker of [
-  'rustok-product-ports.workspace = true',
+  /^rustok-product-ports\s*=\s*\{\s*workspace\s*=\s*true,\s*optional\s*=\s*true\s*\}/m,
+  '"dep:rustok-product-ports"',
 ]) {
   requireSource(productManifest, marker, productManifestPath);
 }
 for (const marker of [
   'self.inventory()',
   '.bootstrap_variants_in_tx(',
-  'port.load_available_quantities(conn.as_inventory_connection(), &variant_ids)',
+  /port\.load_available_quantities\(\s*conn\.as_inventory_connection\(\),\s*tenant_id,\s*&variant_ids,?\s*\)/,
   '.delete_records_for_variants_in_tx(',
 ]) {
   requireSource(catalogServiceAggregate, marker, 'product catalog service aggregate');
@@ -709,8 +711,9 @@ for (const marker of [
   'first-class',
   'legacy `metadata.tags`',
   '`variant.shipping_profile_slug -> product.shipping_profile_slug -> default`',
-  'Transport-level validation for `shipping_profile_slug`',
-  'active shipping profiles from the typed',
+  'Product commands validate new Shipping Profile assignments',
+  'through `ProductShippingProfilePort`',
+  'not on completed receipt replay',
 ]) {
   requireSource(docsReadme, marker, 'crates/modules/rustok-product/docs/README.md');
 }

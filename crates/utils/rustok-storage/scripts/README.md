@@ -470,3 +470,271 @@ Noncanonical or conflicting historical records fail closed and require
 independent remediation. The generic credential provider entry is test-only;
 production uses the concrete AWS adapter. This inventory is not evidence of
 provider-side revocation or quiescence. No AWS policies are changed by import.
+
+## Independent AWS IAM account observation (offline, read-only)
+
+`aws-iam-principal-inventory.py` collects the unfiltered account IAM
+authorization details using an independently provisioned, read-only temporary
+reviewer role. It checks the exact account, reviewer RoleId and session
+identity before and after two full reads, follows service Marker pagination
+with bounded pages/items/bytes, rejects duplicate identities, checks all
+referenced managed policy default versions and permission boundaries, and
+rejects any observed drift. The result covers current IAM users, groups,
+roles, managed and inline policies returned by the API. It is not an atomic
+AWS snapshot or an effective authorization decision.
+
+Use a trusted Linux reviewer host, immutable pinned AWS CLI v2 installation
+and dependencies, separate credentials supplied as explicit environment
+variables, and a private output directory. The reviewer role needs
+`iam:GetAccountAuthorizationDetails` and STS caller identity access only for
+this collector. The tool does not assume a role or run credential helpers.
+Do not use the storage issuer or cleanup role as reviewer.
+
+```sh
+umask 077
+python3 -I -B aws-iam-principal-inventory.py \
+  --aws-executable /trusted/aws-cli/v2/current/bin/aws \
+  --aws-sha256 "$PINNED_CLI_SHA256" --deployment-id "$DEPLOYMENT_UUID" \
+  --account "$ACCOUNT" --reviewer-role-id "$REVIEWER_ROLE_ID" \
+  --reviewer-role-name "$REVIEWER_ROLE_NAME" > "$PRIVATE_DIR/iam-observation.json"
+```
+
+Use the actual non-symlink executable path and a deployment-pinned digest,
+not a digest obtained from an untrusted installation. The exact stdout
+bytes (including the newline) are hashed on stderr. A failed/partial
+collection is not evidence; only accept a successful exit and matching hash.
+Retain privately; IAM policy metadata can be sensitive. The tool is limited
+to one commercial AWS account per invocation and refuses partial or oversized
+inventories rather than silently truncating them.
+
+The signed principal decision must still be issued independently, after
+reviewing historical inventory, provider-side fencing, all relevant accounts,
+organization SCPs/RCPs, resource policies, federation and session policies,
+external administration and old session exclusion. CloudTrail Event History
+alone is regional and limited to 90 days. This unsigned observation always
+sets admission authority, historical completeness, effective permissions,
+session revocation and quiescence to false. Do not use it as an automatic
+signing input. No live AWS operation or test was run during implementation.
+
+Offline regression source: `python3 -m unittest discover -s . -p 'test_aws_iam_principal_inventory.py'`
+from this directory.
+
+## Independent historical CloudTrail STS observation (offline)
+
+`aws-cloudtrail-sts-observation.py` analyzes an explicit byte-committed
+selection of original gzip CloudTrail log files on a trusted Linux reviewer
+host. It accepts only flat filenames, refuses links and nonregular files,
+verifies each exact compressed-byte digest, bounds decompression and total
+events, rejects conflicting duplicate event IDs, and correlates observed
+STS role issuance and assumed-role API use by canonical immutable RoleId
+and a domain-separated access-key ID digest. Session names are not unique.
+The report never copies session tokens, raw access key IDs or full events.
+It preserves missing issuance, inconsistent identity and unresolved expiration
+as gaps. Expiration without explicit timezone is not interpreted.
+
+The private selection JSON has exactly these fields:
+
+```json
+{
+  "schema": "rustok-aws-cloudtrail-archive-selection-v1",
+  "deployment_id": "11111111-1111-4111-8111-111111111111",
+  "accounts": ["123456789012"],
+  "start": "2026-01-01T00:00:00Z",
+  "end": "2026-02-01T00:00:00Z",
+  "files": [{"name": "example.json.gz", "sha256": "sha256:<64 lowercase hex>"}]
+}
+```
+
+The interval is half-open; files may contain events outside it. The reviewer
+must separately authenticate original AWS log objects, signatures and digest
+chains before export, track every required account, region, trail and time
+interval, and retain the original source locations/version IDs and validation
+output. See [AWS CLI log validation](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-log-file-validation-cli.html)
+and [IAM/STS logging](https://docs.aws.amazon.com/IAM/latest/UserGuide/cloudtrail-integration.html).
+AWS validates only logs referenced by corresponding digests. Matching
+local file hashes or an empty set of observed sessions is not archive
+authenticity, historical coverage, effective permissions or proof of
+revocation. Other STS APIs and service/federated issuance paths require
+independent investigation. Do not automatically sign an admission from
+this report. Keep raw CloudTrail logs and derived metadata private.
+
+```sh
+umask 077
+python3 -I -B aws-cloudtrail-sts-observation.py \
+  --archive-dir "$PRIVATE_LOG_DIR" --manifest "$PRIVATE_SELECTION" \
+  --manifest-sha256 "$REVIEWED_SELECTION_SHA256" > "$PRIVATE_DIR/sts-observation.json"
+```
+
+Only a successful exit with the exact output-byte hash printed on stderr
+is a valid observation. No network, AWS mutation, signing or credential
+issuance occurs. Regression source:
+`python3 -m unittest discover -s . -p 'test_aws_cloudtrail_sts_observation.py'`.
+Tests and live AWS validation were not run during implementation.
+
+## Offline ordinary CloudTrail digest-chain authentication
+
+`aws-cloudtrail-digest-chain.py` independently checks the RSA SHA-256
+signature of each selected digest, the signed S3 location, the previous
+digest location and uncompressed hash, and every referenced log's exact
+uncompressed hash. It additionally pins local compressed bytes and checks
+contiguous delivery intervals. The newest digest signature must come
+from original S3 object metadata; previous signatures come from the
+authenticated successor. No JSON reserialization is used for AWS hashes.
+
+This is a deliberately narrow offline verifier: one commercial account,
+region, trail, home region and bucket, ordinary digests newest to oldest,
+with an exact delivery interval. A starting digest (all five predecessor
+fields null) is accepted only at the lower boundary, using the AWS CLI
+literal `null` signing convention. A restart inside the selected interval,
+moved objects, unsupported paths and missing references are rejected.
+Optional individually signed supplemental backfills are described below.
+Empty signed hourly digests are accepted. A delivery interval is not an
+event-time completeness assertion. In particular, the reviewer must
+separately establish backfill coverage, original S3 provenance, historical
+trail settings and all required accounts and regions.
+
+The reviewed chain manifest has exactly these fields:
+```json
+{
+  "schema": "rustok-aws-cloudtrail-digest-chain-v1",
+  "deployment_id": "11111111-1111-4111-8111-111111111111",
+  "account": "123456789012",
+  "region": "us-east-1",
+  "home_region": "us-east-1",
+  "trail": "review-trail",
+  "bucket": "archive-bucket",
+  "prefix": "AWSLogs/123456789012/",
+  "delivery_start": "2026-01-01T00:00:00Z",
+  "delivery_end": "2026-01-01T02:00:00Z",
+  "head_signature": "<hex from x-amz-meta-signature>",
+  "digests": [{"name":"local-digest.json.gz","object":"<original S3 key>","sha256":"sha256:<compressed hex>"}],
+  "logs": [{"name":"local-log.json.gz","object":"<original S3 key>","sha256":"sha256:<compressed hex>"}]
+}
+```
+
+The separately trusted key bundle uses schema
+`rustok-aws-cloudtrail-public-keys-v1`, `region`, and `keys` (each
+with `fingerprint`, `valid_from`, `valid_until` in exact UTC seconds and
+`der_base64` from the CloudTrail ListPublicKeys response). Obtain keys
+from the authenticated regional AWS API with complete pagination; normalize
+only timestamps and field names. Pin the bundle's SHA-256 independently
+of the untrusted archive selection. Do not accept a caller-selected trust
+root. Preserve source versions and metadata separately. Use a protected
+Linux reviewer installation with OpenSSL 3 and pinned actual executable,
+libraries and all parent directories.
+
+```sh
+umask 077
+python3 -I -B aws-cloudtrail-digest-chain.py \
+  --archive-dir "$PRIVATE_ARCHIVE" --manifest "$CHAIN_MANIFEST" \
+  --manifest-sha256 "$CHAIN_SHA256" --trusted-keys "$PINNED_KEYS" \
+  --trusted-keys-sha256 "$KEY_BUNDLE_SHA256" --openssl /usr/bin/openssl \
+  --openssl-sha256 "$PINNED_OPENSSL_SHA256" > "$PRIVATE_DIR/chain-report.json"
+```
+
+Only successful exit and exact stdout-byte hash are accepted. The
+`verified_log_files` array binds the exact compressed names/digests that
+can be used in the STS selection. Add both `--sts-selection "$PRIVATE_SELECTION"`
+and `--sts-selection-sha256 "$REVIEWED_SELECTION_SHA256"` to the same
+verification command to produce a combined chain/STS observation. The
+bridge verifies signatures first, rejects a different account, deployment
+or any differing file selection, and rechecks the exact compressed hashes
+during STS parsing. It never accepts an externally supplied "verified"
+report as authority. Its component hashes bind the exact component JSON
+bytes including the terminating newline. The report explicitly denies admission authority and
+historical completeness. See [AWS custom validation](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-log-file-custom-validation.html)
+and [digest structure](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-log-file-validation-digest-file-structure.html).
+No AWS network calls, mutations, signing or revocation. Regression source:
+`python3 -m unittest discover -s . -p 'test_aws_cloudtrail_digest_chain.py'`.
+Tests and live provider validation were not run during implementation.
+
+### Explicit multi-stream ordinary coverage
+
+Pass `--ordinary-coverage` with the existing command to verify several
+account/region/trail streams. The independently reviewed coverage manifest
+has exactly these fields:
+
+- `schema`: `rustok-aws-cloudtrail-ordinary-coverage-v1`.
+- `deployment_id`, `delivery_start`, `delivery_end`: same format as above.
+- `expected_streams`: independently established list (1–128), each with
+  exactly `account`, `region`, `trail`, `home_region`, `bucket`, `prefix`.
+- `chains`: inline ordinary v1 chain manifests, exactly one per expected
+  stream, spanning the complete declared delivery interval.
+
+The separately pinned trusted-keys file has exactly `schema`
+(`rustok-aws-cloudtrail-regional-keys-v1`) and `bundles` (one ordinary key
+bundle per required region, no duplicates or extra regions). Optional STS
+selection must contain the exact union of authenticated compressed logs and
+the exact account set. Identical local names/hashes shared across trails are
+deduplicated; conflicting local names or original locations fail closed.
+STS analysis runs once over the union, allowing cross-account correlation.
+Empty authenticated log unions can be analyzed; standalone unverified STS
+selection still requires at least one file.
+
+Aggregate digest count, log reference count and decompressed bytes are
+bounded by the single-chain limits. The output commits each component
+report, coverage manifest and regional key collection. Missing streams,
+shortened intervals and broken predecessors fail closed. This does not
+discover actual AWS trails or establish that every historical stream was
+declared. Disconnected intervals, discovery of all backfills, historical
+changes to the stream set, event-time coverage and comparison with the
+current IAM registry remain independent review work. No admission authority or historical
+completeness is asserted. Source regressions authored, not executed.
+
+### Selected supplemental backfills
+
+The existing chain manifest may include a `backfills` array. Each entry has
+exactly `name`, `object` (original `_backfill.json.gz` S3 key), `sha256`,
+`signature` (original S3 signature metadata) and `generated_at` (original
+`x-amz-meta-backfill-generation-timestamp`, ISO timestamp with timezone).
+Acquire and preserve this metadata independently along with the archives.
+Pin regional keys for both the ordinary delivery interval and each backfill
+generation time; these may be months apart. The verifier checks each
+selected supplemental digest and its logs using the existing RSA and hash
+verification path. Add the referenced logs to the same `logs` array and
+optional STS selection. Repeated log references in supplemental digests
+must have the same signed uncompressed hash. Missing, changed or unreferenced
+logs fail closed. The ordinary chain must still cover the entire interval;
+a backfill cannot repair an ordinary chain gap. The aggregate digest bound
+includes supplemental digests. The report records each verified backfill
+separately and never asserts that all backfills were discovered or that
+their predecessor chain is complete. For discontinuous history, review
+each continuous interval independently and retain the uncovered periods.
+See the AWS digest structure and [AWS CLI signing implementation](https://github.com/aws/aws-cli/blob/develop/awscli/customizations/cloudtrail/validation.py).
+Source regressions authored, not executed.
+
+### Compare a reviewed owner history request with observed IAM roles
+
+When preparing the existing Modules `AwsStoragePrincipalHistory` import,
+add `--principal-history FILE --principal-history-sha256 SHA256` and one
+`--iam-observation FILE SHA256` per selected account to the authenticated
+STS command. Use the exact existing Rust history request JSON
+(`evidence_id`, `evidence_digest`, `attestor_id`, `entries` with
+`account`, `role_id`, `purpose`, `dispatch_allowed`) and original
+current-account IAM observation outputs. No new registry or database
+access is involved. The reviewer independently establishes the provenance
+and freshness of those snapshots. Hashes bind bytes, not their provenance.
+All accounts must match the authenticated STS selection. The comparison
+uses the same immutable account/RoleId commitment as the Rust owner and
+retains observed role identities even where access-key identity is missing.
+It reports proposed dispatch-enabled roles missing from the IAM snapshots,
+observed roles absent from the proposed history and current unclassified
+role counts. Unclassified AWS roles are not automatically storage roles.
+An old role absent from current IAM may still have outstanding sessions.
+This is a diagnostic for preparing or reviewing the historical import,
+not a readback of the live owner registry (including later admissions or
+retirements), proof of current authorization, or a signed admission.
+The Modules owner retains its own independent registry checks.
+Source regressions authored, not executed.
+
+The STS report classifies each identified session at its explicit event-time
+selection end: `observed_expiration_reached`, `potentially_unexpired`, or
+`unresolved` (unknown expiration, conflicting issuance/role or inconsistent
+observed use). The history comparison aggregates these observations and
+unmatched use for each proposed role, and retains the global archive gaps,
+including events with no resolvable role or access key. It does not use the
+review host clock, infer provider revocation or assume that zero observed
+sessions means none exist. This is a diagnostic, not an admission gate.
+Prior issuance exclusion and already accepted provider work must still be
+independently established by the operator; no automatic IAM mutation or
+waiting service is needed. Source regressions authored, not executed.

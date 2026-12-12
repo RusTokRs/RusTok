@@ -3,6 +3,8 @@ use rustok_api::{PortCallPolicy, PortContext, PortError};
 use rustok_commerce_foundation::error::CommerceError;
 use uuid::Uuid;
 
+use super::diagnostics::log_pricing_port_entry;
+
 use crate::{
     CreatePriceListOwnerInput, PriceListOwnerService, PriceListOwnerSnapshot,
     UpdatePriceListOwnerInput,
@@ -44,12 +46,7 @@ impl PriceListOwnerPort for PriceListOwnerService {
                 "channel_id must not be a nil UUID",
             ));
         }
-        tracing::debug!(
-            tenant_id = %tenant_id,
-            channel_id = ?input.channel_id,
-            list_type = %input.list_type,
-            "price_list_owner_port create_price_list entered"
-        );
+        log_pricing_port_entry(&context, "create_price_list");
         PriceListOwnerService::create_price_list(self, tenant_id, input)
             .await
             .map_err(owner_error_to_port_error)
@@ -68,11 +65,7 @@ impl PriceListOwnerPort for PriceListOwnerService {
             ));
         }
         let tenant_id = authorize_write(&context)?;
-        tracing::debug!(
-            tenant_id = %tenant_id,
-            price_list_id = %price_list_id,
-            "price_list_owner_port update_price_list entered"
-        );
+        log_pricing_port_entry(&context, "update_price_list");
         PriceListOwnerService::update_price_list(self, tenant_id, price_list_id, input)
             .await
             .map_err(owner_error_to_port_error)
@@ -90,11 +83,7 @@ impl PriceListOwnerPort for PriceListOwnerService {
             ));
         }
         let tenant_id = authorize_write(&context)?;
-        tracing::debug!(
-            tenant_id = %tenant_id,
-            price_list_id = %price_list_id,
-            "price_list_owner_port delete_price_list entered"
-        );
+        log_pricing_port_entry(&context, "delete_price_list");
         PriceListOwnerService::delete_price_list(self, tenant_id, price_list_id)
             .await
             .map_err(owner_error_to_port_error)

@@ -71,7 +71,31 @@ Backends are shared per construction identity: prefix, TTL, capacity, weighted/e
 instrumentation and the Redis circuit-breaker policy. Every option that changes the resulting
 instance is part of that identity, so two callers get the same backend exactly when they asked for
 the same backend — a caller with a stricter breaker policy is never handed a backend built for
-another one.
+another one. Live handles and in-flight constructions reserve the same bounded registry
+of identities. At capacity, new identities return a rejected backend whose operations
+fail explicitly; no unregistered Redis or fallback instance is created.
+`clear_shared_backends` releases only unreferenced entries, not live handles
+or active construction reservations. It is not a mode switch.
+
+Both entry-count and byte-weighted deployment-selected backends use one
+construction path: registry admission, local capacity policy, Redis primary
+and degraded fallback, namespace generation, recovery and instrumentation.
+The capacity policy remains part of backend identity. Explicit memory-only
+factories stay local and do not participate in deployment-mode switching.
+
+The registry publishes stable managed value-backend handles rather than exposing
+concrete targets. All handles share the runtime-owned terminal admission fence.
+`retire_value_backends` closes admission and releases registered targets without
+invalidating the local bus identity or changing distributed coordination.
+Late construction cannot publish, and already admitted I/O may settle against
+its old target but cannot acknowledge success after observing retirement.
+`wait_for_retired_value_backends` waits for admitted backend I/O and construction
+futures to settle; the host bounds this wait and records failure on timeout.
+Source loaders outside backend I/O are fenced rather than drained. Managed
+write epochs include a process-local target activation identity, in addition
+to the namespace generation and trust bit. Equal namespace generations on
+different targets cannot authorize a write or CAS. This is not a live mode
+switch or a guarantee about remote commands after local cancellation.
 
 ## Deployment mode
 
@@ -93,6 +117,19 @@ Redis status field/metric `url_present` denotes requested Redis, including
 explicit Redis mode without a target. Effective settings remain a
 memory/Redis projection of the selected runtime, not a live mode editor.
 Changing policy or target requires a new runtime/restart.
+
+For the planned operational cutover, `CacheService::prepare_value_backend_target`
+prepares a separate, unpublished target using an explicit memory/Redis mode and
+a deployment-resolved URL (no environment lookup or admin setting mutation).
+One preparation can run at a time per service. A bounded probe exercises
+health, binary write/read, atomic CAS and invalidation against the production
+Redis primary without fallback, or both local capacity policies in memory
+mode. Redis probes use disposable `rustok-cache:activation-probe:<uuid>:<uuid>`
+keys with a 30-second TTL; ACLs must permit the relevant value-cache operations
+on that prefix. Preparation does not update active metrics, generation state,
+invalidation transport or registered handles. Failed preparation leaves the
+serving target unchanged. The returned `PreparedCacheTarget` is not activation
+authorization or proof of fleet readiness; there is no activation API yet.
 
 ## Runtime settings projection
 
@@ -245,7 +282,14 @@ one millisecond; a zero TTL performs immediate invalidation instead of issuing a
 and cache key. Identical keys belonging to different namespaces/backends do not block one
 another. Gate leases are released on success, loader/storage error and future cancellation,
 so cancelled tasks cannot leak in-flight keys indefinitely. Raw keys and the number of unique
-in-flight gates are bounded.
+in-flight gates are bounded. A generation-aware fill captures the write epoch
+before the source loader runs; a namespace change rejects the fill rather than
+publishing its bytes in a newer namespace. Direct writes and CAS are bound to
+the namespace selected at admission and never replay into another generation.
+Background refresh carries the epoch of its observed bytes in addition to
+the expected bytes. An old epoch cannot authorize a CAS even when a newer
+namespace contains identical bytes. This is a local observed-generation
+fence, not proof of instantaneous fleet-wide invalidation.
 
 `CacheService::load_or_fill_with_policy` adds:
 
