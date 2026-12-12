@@ -1695,7 +1695,7 @@ mod tests {
     use super::{
         EmailProvider, EventDeliveryProfile, GuardrailRolloutMode, RateLimitBackendKind,
         RuntimeHostMode, RuntimeSettings, RustokSettings, TenantFallbackMode, TenantResolutionMode,
-        TenantRuntimeProfile, TenantSettingsError,
+        TenantRuntimeProfile, TenantSettings, TenantSettingsError,
     };
     use std::sync::{Mutex, OnceLock};
 
