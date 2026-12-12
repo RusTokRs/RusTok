@@ -706,8 +706,13 @@ connector connection, and checks it before exposing a delivery or committing
 an ACK. A known missing or changed group refuses reopen. Generation 1
 retains its existing deployment-owned first-join contract after a full
 connector/process restart; the in-memory pin is not durable authority.
-There is no new durable generation-1 group ledger or automatic restoration
-of a lost group. These observations are not a broker-issued
+For an explicitly enrolled first-generation journal, the immutable
+PostgreSQL subscription inventory now also fences group admission across
+process restarts and first-generation settlement. See
+[Fresh subscription enrollment](../../../crates/modules/rustok-iggy/docs/README.md#enroll-a-fresh-first-generation-subscription-inventory).
+Unregistered historical installations still use the previous contract until
+controlled adoption is implemented; no automatic restoration of a lost
+group is supported. These observations are not a broker-issued
 lease against later administrative mutations. Source regressions are
 authored but unrun.
 
