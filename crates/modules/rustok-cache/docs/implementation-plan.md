@@ -289,6 +289,11 @@ None of these are claimed as compiled or live verified until the P0 evidence ste
 - [x] Process-local registries are bounded and prune dead entries (`shared_backends` 4096 with
   `strong_count` pruning; backend-generation registry prunes states that only the registry still
   references). Backend construction is single-flighted per key.
+- [x] Reserve one bounded registry identity before backend construction and preserve active
+  reservations and retained handles through cleanup. Saturation rejects new identities without
+  constructing an unmanaged Redis/fallback backend; rejected handles return errors rather than
+  reporting successful cache operations. Regression sources cover saturation and retained identity;
+  compilation and execution remain pending.
 - [x] Degenerate backend configuration (zero TTL / zero capacity) is floored, logged at `error`
   level and counted in `rustok_cache_invalid_backend_configuration_total`; `load_or_fill` rejects a
   zero TTL outright.

@@ -143,10 +143,21 @@ struct SharedBackendRegistry {
     backends: HashMap<SharedBackendKey, Arc<dyn CacheBackend>>,
     construction_gates: HashMap<SharedBackendKey, Arc<AsyncMutex<()>>>,
     constructions: u64,
-    rejected_insertions: u64,
 }
 
 impl SharedBackendRegistry {
+    // Count reserved and constructed identities once each.
+    fn at_capacity(&self) -> bool {
+        if self.backends.len() + self.construction_gates.len() < DEFAULT_MAX_SHARED_CACHE_BACKENDS {
+            return false;
+        }
+        self.backends.len()
+            + self.construction_gates.keys()
+                .filter(|key| !self.backends.contains_key(*key))
+                .count()
+            >= DEFAULT_MAX_SHARED_CACHE_BACKENDS
+    }
+
     /// Drop entries that no caller references any more.
     ///
     /// The registry itself holds exactly one strong reference per entry, so `strong_count == 1`
@@ -156,6 +167,61 @@ impl SharedBackendRegistry {
             .retain(|_, backend| Arc::strong_count(backend) > 1);
         self.construction_gates
             .retain(|_, gate| Arc::strong_count(gate) > 1);
+    }
+}
+
+/// A rejected factory call cannot create an unmanaged cache or acknowledge a write.
+struct RejectedSharedBackend;
+
+impl RejectedSharedBackend {
+    fn error() -> rustok_core::Error {
+        rustok_core::Error::Cache("shared cache backend registry capacity exhausted".to_string())
+    }
+}
+
+#[async_trait::async_trait]
+impl CacheBackend for RejectedSharedBackend {
+    async fn health(&self) -> rustok_core::Result<()> {
+        Err(Self::error())
+    }
+
+    async fn get(&self, _key: &str) -> rustok_core::Result<Option<Vec<u8>>> {
+        Err(Self::error())
+    }
+
+    async fn set(&self, _key: String, _value: Vec<u8>) -> rustok_core::Result<()> {
+        Err(Self::error())
+    }
+
+    async fn set_with_ttl(
+        &self,
+        _key: String,
+        _value: Vec<u8>,
+        _ttl: Duration,
+    ) -> rustok_core::Result<()> {
+        Err(Self::error())
+    }
+
+    async fn compare_and_set(
+        &self,
+        _key: &str,
+        _expected: &[u8],
+        _value: Vec<u8>,
+        _ttl: Option<Duration>,
+    ) -> rustok_core::Result<rustok_core::CacheCompareAndSetOutcome> {
+        Err(Self::error())
+    }
+
+    async fn invalidate(&self, _key: &str) -> rustok_core::Result<()> {
+        Err(Self::error())
+    }
+
+    async fn reconcile_local_state(&self) -> rustok_core::Result<()> {
+        Err(Self::error())
+    }
+
+    fn stats(&self) -> rustok_core::CacheStats {
+        rustok_core::CacheStats::default()
     }
 }
 
@@ -296,13 +362,8 @@ impl CacheService {
         &self.shared_backends
     }
 
-    /// Register a backend, returning the instance that callers must use.
-    ///
-    /// The registry is bounded: unreferenced entries are pruned first, and a deployment that
-    /// genuinely holds the maximum number of live configurations gets an error log plus the newly
-    /// built backend without registration (correct, just unshared) instead of an unbounded map or a
-    /// silently duplicated instance.
-    pub(crate) fn insert_shared_backend(
+    /// Publish a backend while its construction lease reserves the identity.
+    fn insert_shared_backend(
         &self,
         key: SharedBackendKey,
         backend: Arc<dyn CacheBackend>,
@@ -315,20 +376,9 @@ impl CacheService {
         if let Some(existing) = registry.backends.get(&key) {
             return Arc::clone(existing);
         }
-        if registry.backends.len() >= DEFAULT_MAX_SHARED_CACHE_BACKENDS {
-            registry.prune_unreferenced();
-        }
-        if registry.backends.len() >= DEFAULT_MAX_SHARED_CACHE_BACKENDS {
-            registry.rejected_insertions = registry.rejected_insertions.saturating_add(1);
-            tracing::error!(
-                maximum = DEFAULT_MAX_SHARED_CACHE_BACKENDS,
-                prefix = %key.prefix,
-                "Shared cache backend registry is full of live backends; serving an unregistered instance"
-            );
-            return backend;
-        }
-
+        debug_assert!(registry.construction_gates.contains_key(&key));
         registry.backends.insert(key, Arc::clone(&backend));
+        registry.constructions = registry.constructions.saturating_add(1);
         backend
     }
 
@@ -351,8 +401,12 @@ impl CacheService {
         }
 
         let Some(gate) = self.construction_gate(&key) else {
-            // Saturated registry: build without registering rather than serializing forever.
-            return build().await;
+            tracing::error!(
+                maximum = DEFAULT_MAX_SHARED_CACHE_BACKENDS,
+                prefix = %key.prefix,
+                "Shared cache backend registry capacity exhausted"
+            );
+            return Arc::new(RejectedSharedBackend);
         };
         let _guard = gate.gate.lock().await;
         if let Some(existing) = self.get_shared_backend(&key) {
@@ -360,15 +414,7 @@ impl CacheService {
         }
 
         let backend = build().await;
-        let registered = self.insert_shared_backend(key, backend);
-        {
-            let mut registry = self
-                .shared_registry()
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            registry.constructions = registry.constructions.saturating_add(1);
-        }
-        registered
+        self.insert_shared_backend(key, backend)
     }
 
     fn construction_gate(&self, key: &SharedBackendKey) -> Option<ConstructionGateLease> {
@@ -379,11 +425,11 @@ impl CacheService {
         let gate = if let Some(existing) = registry.construction_gates.get(key) {
             Arc::clone(existing)
         } else {
-            if registry.construction_gates.len() >= DEFAULT_MAX_SHARED_CACHE_BACKENDS {
+            if !registry.backends.contains_key(key) && registry.at_capacity() {
                 registry.prune_unreferenced();
-            }
-            if registry.construction_gates.len() >= DEFAULT_MAX_SHARED_CACHE_BACKENDS {
-                return None;
+                if !registry.backends.contains_key(key) && registry.at_capacity() {
+                    return None;
+                }
             }
             let gate = Arc::new(AsyncMutex::new(()));
             registry
@@ -417,14 +463,14 @@ impl CacheService {
             .len()
     }
 
-    /// Clears cached backend instances so newly requested configurations or credentials rebuild backends.
+    /// Release unreferenced backends and inactive construction gates.
+    /// This is not a configuration reload or backend-generation switch.
     pub fn clear_shared_backends(&self) {
         let mut registry = self
             .shared_registry()
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        registry.backends.clear();
-        registry.construction_gates.clear();
+        registry.prune_unreferenced();
     }
 
     /// Reconcile degradation-aware local cache state with the shared primary.
@@ -1844,22 +1890,65 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn clearing_shared_backends_releases_registry_entries() {
-        let service = CacheService::from_url(None);
+    async fn clearing_shared_backends_preserves_live_identity() {
+        let service = CacheService::from_mode(CacheDeploymentMode::Memory, None);
         let backend = service
             .backend_shared_client("shared-clear", Duration::from_secs(30), 8)
             .await;
         assert_eq!(service.shared_backend_registry_len(), 1);
 
         service.clear_shared_backends();
-        assert_eq!(service.shared_backend_registry_len(), 0);
+        assert_eq!(service.shared_backend_registry_len(), 1);
+        let same = service
+            .backend_shared_client("shared-clear", Duration::from_secs(30), 8)
+            .await;
+        assert!(Arc::ptr_eq(&backend, &same));
+        drop(same);
         drop(backend);
+        service.clear_shared_backends();
+        assert_eq!(service.shared_backend_registry_len(), 0);
 
         let rebuilt = service
             .backend_shared_client("shared-clear", Duration::from_secs(30), 8)
             .await;
         assert_eq!(rebuilt.stats().entries, 0);
         assert_eq!(service.shared_backend_construction_count(), 2);
+    }
+
+    #[tokio::test]
+    async fn construction_reservations_survive_cleanup_and_reject_overflow() {
+        let service = CacheService::from_mode(CacheDeploymentMode::Memory, None);
+        let key = |index| SharedBackendKey {
+            prefix: format!("reservation-{index}"),
+            ttl: Duration::from_secs(30),
+            max_capacity: 8,
+            weighted: false,
+            metrics_enabled: true,
+            #[cfg(feature = "redis-cache")]
+            redis_circuit_breaker: CircuitBreakerConfig::default(),
+        };
+        let mut leases = Vec::new();
+        for index in 0..DEFAULT_MAX_SHARED_CACHE_BACKENDS {
+            leases.push(service.construction_gate(&key(index)).unwrap());
+        }
+        service.clear_shared_backends();
+        let same = service.construction_gate(&key(0)).unwrap();
+        assert!(Arc::ptr_eq(&same.gate, &leases[0].gate));
+
+        let rejected = service
+            .shared_backend_slot(key(DEFAULT_MAX_SHARED_CACHE_BACKENDS), || async {
+                panic!("rejected construction must not invoke its factory")
+            })
+            .await;
+        assert!(rejected.health().await.is_err());
+        assert!(rejected.get("key").await.is_err());
+        assert!(rejected.set("key".into(), vec![]).await.is_err());
+        assert!(rejected.invalidate("key").await.is_err());
+        assert!(rejected.reconcile_local_state().await.is_err());
+        assert_eq!(service.shared_backend_construction_count(), 0);
+
+        drop(leases.pop());
+        assert!(service.construction_gate(&key(DEFAULT_MAX_SHARED_CACHE_BACKENDS)).is_some());
     }
 
     #[cfg(feature = "redis-cache")]

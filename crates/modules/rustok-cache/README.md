@@ -71,7 +71,11 @@ Backends are shared per construction identity: prefix, TTL, capacity, weighted/e
 instrumentation and the Redis circuit-breaker policy. Every option that changes the resulting
 instance is part of that identity, so two callers get the same backend exactly when they asked for
 the same backend — a caller with a stricter breaker policy is never handed a backend built for
-another one.
+another one. Live handles and in-flight constructions reserve the same bounded registry
+of identities. At capacity, new identities return a rejected backend whose operations
+fail explicitly; no unregistered Redis or fallback instance is created.
+`clear_shared_backends` releases only unreferenced entries, not live handles
+or active construction reservations. It is not a mode switch.
 
 ## Deployment mode
 
