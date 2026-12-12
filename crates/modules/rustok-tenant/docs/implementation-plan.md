@@ -147,8 +147,11 @@ do not change the Tenant-owner count.
    to create two companies in one installation. Verify their Admin sessions can
    only read and update their own data, tenant credentials cannot manage
    companies, queued work only changes the target tenant, and a disabled
-   company does not block operations on the active one. The source-level
-   owner/outbox checks are not live/authenticated deployment evidence.
+   company does not block operations on the active one. The opt-in
+   [two-company runtime smoke](../../../../docs/operations/tenant-runtime-profiles.md#two-company-runtime-smoke)
+   covers HTTP provisioning, sessions, scoped directories and suspension.
+   The source-level owner/outbox checks are not worker or multi-replica
+   deployment evidence.
 
 9. **Keep ownership closed.** New runtime, admin, Translation, commerce or
    installer consumers must use the typed owner ports; direct `tenant_locales`

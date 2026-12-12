@@ -120,6 +120,31 @@ retrying. The API does not delete company data or manage Channel targets.
 Routing caches still follow the host's documented generation/invalidation
 contract across replicas.
 
+### Two-company runtime smoke
+
+Run this opt-in scenario against a **disposable** loopback Rust host with
+`profile: multi_tenant`, `resolution: header`, and
+`header_name: X-Tenant-ID`. Configure a short-lived, test-only host Manage
+credential through `RUSTOK_HOST_AUTHORITY_CREDENTIALS`. Supply the matching
+temporary token to Playwright as `RUSTOK_BROWSER_HOST_OPERATOR_TOKEN` through
+your test environment, not in the command or in version control.
+
+From `apps/next-admin`:
+
+```bash
+RUSTOK_BROWSER_MUTATIONS=1 RUSTOK_BROWSER_MULTI_TENANT=1 \
+  npx --no-install playwright test --config playwright.rust-hosts.config.ts \
+  tests/rust-hosts/tenant-company-isolation.spec.ts
+```
+
+Use `RUSTOK_BROWSER_BASE_URL` if the test host is not on the default loopback
+port. The scenario creates two companies with the same admin email and
+independent credentials. It checks each authenticated directory, host authority
+separation, session revocation, and company suspension/resumption while the
+other company stays usable. It leaves fixture rows in the disposable database.
+Discard that database and the test credential afterward. This check does not
+replace separate worker or multi-replica cache coverage.
+
 ## Observability
 
 Tenant resolution records the dedicated metric:
