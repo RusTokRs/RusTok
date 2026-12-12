@@ -1914,6 +1914,14 @@ tests for long chains and context-sensitive cycles are present but unrun.
   not a false `Ok(())`; a contending caller receives an in-progress error
   until publication. Both observers reject startup after shutdown begins,
   and optional invalid poll configuration still leaves projection active.
+- Events closes specialized cursors if shutdown arrives during the final
+  post-open route/generation verification. An invalid route remains a startup
+  failure even during stop; if closing the refused cursor also fails, the
+  close-error classification retains both diagnostics for host shutdown
+  accounting. Required Outbox relay readiness and startup are derived from
+  the admitted profile; missing relay configuration for Outbox or the
+  historical drain, or an unexpected relay in standalone Iggy, fails before
+  delivery workers start. Focused source regressions are unrun.
 - Product Index refresh, Social Graph Index and Forum Search typed broker
   consumers check shutdown again **after** broker receive completes but before
   invoking projection, semantic decode handling or poison DLQ publication.
