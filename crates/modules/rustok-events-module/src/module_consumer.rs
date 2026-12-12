@@ -269,6 +269,7 @@ mod tests {
     use rustok_iggy::migrations::{
         EventEvidenceMigration, JournalCheckpointMigration, JournalDrainMigration,
         JournalFirstSubscriptionInventoryMigration, JournalPublicationGenerationMigration, JournalRetirementMigration,
+        JournalSubscriptionAdmissionKindMigration,
     };
     use rustok_iggy::postgres_journal::publication_hash;
     use rustok_iggy::{ExternalConfig, IggyConfig, IggyMode, TopologyConfig};
@@ -309,6 +310,7 @@ mod tests {
             JournalRetirementMigration.up(&manager).await?;
             JournalPublicationGenerationMigration.up(&manager).await?;
             JournalFirstSubscriptionInventoryMigration.up(&manager).await?;
+            JournalSubscriptionAdmissionKindMigration.up(&manager).await?;
             db.execute_raw(statement(
                 "INSERT INTO iggy_journal_checkpoint
                     (slot_name, system_id, database_oid, publication_oid, broker_route, initial_lsn, admitted_lsn)
@@ -572,6 +574,7 @@ mod tests {
         JournalRetirementMigration.up(&manager).await?;
         JournalPublicationGenerationMigration.up(&manager).await?;
         JournalFirstSubscriptionInventoryMigration.up(&manager).await?;
+        JournalSubscriptionAdmissionKindMigration.up(&manager).await?;
         let route = "a".repeat(64);
         tx.execute_raw(statement(
             "INSERT INTO iggy_journal_checkpoint
