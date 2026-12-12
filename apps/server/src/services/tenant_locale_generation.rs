@@ -1,6 +1,5 @@
 use std::panic::AssertUnwindSafe;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use futures_util::FutureExt;
@@ -28,20 +27,47 @@ const TENANT_LOCALE_RECONCILE_INTERVAL: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 struct TenantLocaleGenerationHealth {
-    ready: AtomicBool,
+    state: RwLock<TenantLocaleGenerationVerification>,
+}
+
+#[derive(Default)]
+struct TenantLocaleGenerationVerification {
+    ready: bool,
+    failure_epoch: u64,
 }
 
 impl TenantLocaleGenerationHealth {
-    fn mark_ready(&self) {
-        self.ready.store(true, Ordering::Release);
+    fn failure_epoch(&self) -> u64 {
+        self.state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .failure_epoch
+    }
+
+    fn mark_ready(&self, observed_epoch: u64) {
+        let mut state = self.state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Supervisor failure notifications can arrive outside the async
+        // operation gate. A previously started observation cannot undo one.
+        if state.failure_epoch == observed_epoch && observed_epoch != u64::MAX {
+            state.ready = true;
+        }
     }
 
     fn mark_failed(&self) {
-        self.ready.store(false, Ordering::Release);
+        let mut state = self.state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.ready = false;
+        state.failure_epoch = state.failure_epoch.saturating_add(1);
     }
 
     fn is_ready(&self) -> bool {
-        self.ready.load(Ordering::Acquire)
+        self.state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .ready
     }
 }
 
@@ -118,9 +144,10 @@ impl TenantLocaleGenerationListener {
 
     async fn recover_if_advanced(&self) -> Result<u64> {
         let _operation_guard = self.operation_gate.lock().await;
+        let observed_epoch = self.health.failure_epoch();
         let result = self.recover_if_advanced_inner().await;
         match &result {
-            Ok(_) => self.health.mark_ready(),
+            Ok(_) => self.health.mark_ready(observed_epoch),
             Err(_) => self.health.mark_failed(),
         }
         result
@@ -134,7 +161,13 @@ impl TenantLocaleGenerationListener {
 
         match previous {
             None => invalidate_all_tenant_locale_cache(&self.ctx).await,
-            Some(previous) if generation == previous => {}
+            Some(previous) if generation == previous => {
+                // A failed listener invalidates trust in the old local
+                // snapshot even when durable generation has not advanced.
+                if !self.health.is_ready() {
+                    invalidate_all_tenant_locale_cache(&self.ctx).await;
+                }
+            }
             Some(previous) if generation > previous => {
                 invalidate_all_tenant_locale_cache(&self.ctx).await;
             }
@@ -161,6 +194,7 @@ impl TenantLocaleGenerationListener {
 
     async fn handle_message(&self, message: CacheInvalidationMessage) -> Result<()> {
         let _operation_guard = self.operation_gate.lock().await;
+        let observed_epoch = self.health.failure_epoch();
         let result = async {
             let event = VersionedCacheInvalidation::from_message(&message)
                 .map_err(|error| Error::Cache(error.to_string()))?;
@@ -178,11 +212,17 @@ impl TenantLocaleGenerationListener {
                     event.generation
                 )));
             }
+            // A duplicate or tenant-specific notification can be the first
+            // successful observation after failure. Do not restore trust in
+            // unrelated cached entries without rotating their local versions.
+            if !self.health.is_ready() {
+                invalidate_all_tenant_locale_cache(&self.ctx).await;
+            }
             self.handle_event(event, durable).await
         }
         .await;
         match &result {
-            Ok(()) => self.health.mark_ready(),
+            Ok(()) => self.health.mark_ready(observed_epoch),
             Err(_) => self.health.mark_failed(),
         }
         result
@@ -686,6 +726,26 @@ async fn run_periodic_reconciliation_with_interval(
                 "periodic_reconciliation",
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod health_tests {
+    use super::TenantLocaleGenerationHealth;
+
+    #[test]
+    fn older_observation_cannot_restore_readiness_after_worker_failure() {
+        let health = TenantLocaleGenerationHealth::default();
+        health.mark_ready(health.failure_epoch());
+        assert!(health.is_ready());
+
+        let before_failure = health.failure_epoch();
+        health.mark_failed();
+        health.mark_ready(before_failure);
+        assert!(!health.is_ready());
+
+        health.mark_ready(health.failure_epoch());
+        assert!(health.is_ready());
     }
 }
 
