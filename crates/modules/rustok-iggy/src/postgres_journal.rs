@@ -240,8 +240,11 @@ impl PostgresEventJournal {
             ));
         }
         let route = broker.admitted_route_fingerprint();
-        self.verify_checkpoint(&startup, &before, route).await?;
+        let already_bound = self.verify_checkpoint(&startup, &before, route).await?;
         broker.verify_admitted_route().await?;
+        if !already_bound {
+            PostgresJournalTransport::verify_prepared_inventory_on(&startup, &broker).await?;
+        }
         config.start_lsn = Lsn::ZERO;
         config.ack_lsn = Some(Lsn::ZERO);
         config.stop_at_lsn = None;
@@ -274,6 +277,7 @@ impl PostgresEventJournal {
             ));
         }
         if !self.verify_checkpoint(&startup, &after, route).await? {
+            PostgresJournalTransport::verify_prepared_inventory_on(&startup, &broker).await?;
             self.bind_broker_route(&startup, pid, route).await?;
         }
         let scope = startup.query_one_raw(Statement::from_sql_and_values(
@@ -809,6 +813,151 @@ impl PostgresJournalTransport {
             boundaries.extend(broker.verify_offline_topic_groups(topic, &groups, pristine).await?);
         }
         Ok(boundaries)
+    }
+
+    /// Prepare an unbound first-generation checkpoint before the publisher
+    /// can admit any event. The operator must provision the broker topology
+    /// and groups first and keep all participants and administration offline.
+    /// The publisher still binds the route only while it owns the real slot.
+    /// Repeating an identical preparation before binding is read-only.
+    pub async fn prepare_initial_subscription_inventory(
+        &self,
+        publication: &str,
+        broker: &IggyDrainObserver,
+        required_groups: &BTreeMap<String, Vec<String>>,
+        operator: Uuid,
+    ) -> Result<()> {
+        validate_replication_identifier(publication)?;
+        if operator.is_nil() {
+            return Err(Error::Validation("Initial subscription preparation requires an operator".into()));
+        }
+        let route = broker.route_fingerprint();
+        let txn = self.db.begin().await?;
+        let result = async {
+            txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
+            txn.execute_unprepared("SET LOCAL row_security = off").await?;
+            txn.execute_unprepared("SET LOCAL lock_timeout = '5s'").await?;
+            txn.execute_unprepared(
+                "LOCK TABLE iggy_journal_admission, iggy_journal_checkpoint, iggy_journal_retirement IN EXCLUSIVE MODE NOWAIT",
+            ).await?;
+            txn.execute_unprepared(
+                "LOCK TABLE iggy_event_publications, iggy_module_completions IN SHARE MODE NOWAIT",
+            ).await?;
+            txn.execute_unprepared(
+                "LOCK TABLE iggy_journal_first_subscription_inventory IN EXCLUSIVE MODE NOWAIT",
+            ).await?;
+            if PostgresEventJournal::is_retired(&txn).await? {
+                return Err(Error::Validation("Retired Iggy journal cannot prepare subscriptions".into()));
+            }
+            let slot = self.journal.read_slot(&txn, publication).await?;
+            if slot.active_pid.is_some() || self.journal.verify_checkpoint(&txn, &slot, route).await? {
+                return Err(Error::Validation("Initial subscription preparation requires an idle, unbound checkpoint".into()));
+            }
+            let fresh = txn.query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT 1 FROM iggy_journal_checkpoint c CROSS JOIN iggy_journal_admission a
+                 WHERE c.singleton AND a.singleton AND c.generation = 1 AND c.broker_route IS NULL
+                   AND a.drain_lsn IS NULL AND c.initial_lsn = c.admitted_lsn
+                   AND c.initial_lsn = $1::text::pg_lsn
+                   AND pg_catalog.current_setting('synchronous_commit') <> 'off'
+                   AND NOT EXISTS (SELECT 1 FROM iggy_event_publications)
+                   AND NOT EXISTS (SELECT 1 FROM iggy_module_completions)",
+                [slot.confirmed_lsn.as_str().into()],
+            )).await?;
+            if fresh.is_none() {
+                return Err(Error::Validation("Initial subscription preparation requires the untouched WAL floor and empty journal history".into()));
+            }
+            let observe = || async {
+                tokio::time::timeout(Duration::from_secs(30),
+                    Self::observe_offline_journal_groups(broker, required_groups, true))
+                    .await.map_err(|_| Error::Validation("Initial subscription observation timed out".into()))?
+            };
+            let boundaries = observe().await?;
+            validate_fresh_subscription_inventory(route, &boundaries)?;
+            require_exact_initial_subscription_groups(required_groups, &boundaries)?;
+            if observe().await? != boundaries || self.journal.read_slot(&txn, publication).await? != slot {
+                return Err(Error::Validation("Initial subscription preparation evidence changed".into()));
+            }
+            if let Some(saved) = Self::first_subscription_inventory(&txn, route).await? {
+                // A lost response can be retried only for the exact original
+                // operator, pristine inventory and unchanged physical groups.
+                let exact = txn.query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT 1 FROM iggy_journal_first_subscription_inventory
+                     WHERE singleton AND route = $1 AND operator_id = $2 AND admission_kind = 'fresh'",
+                    [route.into(), operator.into()],
+                )).await?.is_some();
+                if !exact || saved != boundaries {
+                    return Err(Error::Validation("Initial subscription preparation conflicts with saved evidence".into()));
+                }
+                return Ok(());
+            }
+            Self::insert_first_subscription_inventory_on(&txn, route, operator, &boundaries, "fresh").await
+        }.await;
+        match result {
+            Ok(()) => { txn.commit().await?; Ok(()) }
+            Err(error) => match txn.rollback().await {
+                Ok(()) => Err(error),
+                Err(cleanup) => Err(Error::External(format!("{error}; initial subscription rollback failed: {cleanup}"))),
+            },
+        }
+    }
+
+    /// Read-only gate for first startup. Never join or recreate a group as
+    /// part of verifying an already prepared inventory.
+    pub async fn verify_initial_subscription_inventory(
+        &self,
+        broker: &IggyTransport,
+        required_groups: &BTreeMap<String, Vec<String>>,
+    ) -> Result<()> {
+        let saved = Self::verify_prepared_inventory_on(&self.db, broker).await?;
+        // The prepared manifest may contain additional explicitly declared
+        // external groups, but every configured required group must exist.
+        for (topic, groups) in required_groups {
+            for group in groups {
+                if !saved.iter().any(|boundary| boundary.topic() == topic && boundary.group_name() == group) {
+                    return Err(Error::Validation("Configured Iggy group is outside the prepared inventory".into()));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn verify_prepared_inventory_on(
+        db: &impl ConnectionTrait,
+        broker: &IggyTransport,
+    ) -> Result<Vec<IggyCutoverBoundary>> {
+        let route = broker.admitted_route_fingerprint();
+        let saved = Self::first_subscription_inventory(db, route).await?
+            .ok_or_else(|| Error::Validation("Prepare the initial Iggy subscription inventory before starting the publisher".into()))?;
+        validate_fresh_subscription_inventory(route, &saved)?;
+        let fresh = db.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT 1 FROM iggy_journal_first_subscription_inventory WHERE singleton AND admission_kind = 'fresh'".to_owned(),
+        )).await?.is_some();
+        if !fresh {
+            return Err(Error::Validation("Initial Iggy publisher requires fresh subscription preparation".into()));
+        }
+        tokio::time::timeout(Duration::from_secs(30), async {
+            let topics: BTreeSet<_> = saved.iter().map(|boundary| boundary.topic()).collect();
+            for topic in topics {
+                let expected: BTreeMap<_, _> = saved.iter().filter(|boundary| boundary.topic() == topic)
+                    .map(|boundary| (boundary.group_name().to_owned(), boundary.group_id())).collect();
+                if broker.list_groups(topic).await? != expected {
+                    return Err(inventory_changed(topic));
+                }
+                for boundary in saved.iter().filter(|boundary| boundary.topic() == topic) {
+                    if &broker.verify_paused_group_drain(boundary.group_name(), topic).await? != boundary {
+                        return Err(inventory_changed(topic));
+                    }
+                }
+                if broker.list_groups(topic).await? != expected {
+                    return Err(inventory_changed(topic));
+                }
+            }
+            broker.verify_admitted_route().await
+        }).await.map_err(|_| Error::Validation("Prepared Iggy inventory observation timed out".into()))??;
+        Ok(saved)
     }
 
     /// Seal an empty first-generation journal's physical subscription
@@ -2444,6 +2593,32 @@ async fn two_generation_host_history_rejects_cross_route_and_missing_evidence() 
     Ok(())
 }
 
+fn require_exact_initial_subscription_groups(
+    required: &BTreeMap<String, Vec<String>>,
+    boundaries: &[IggyCutoverBoundary],
+) -> Result<()> {
+    let mut declared = BTreeSet::new();
+    for (topic, groups) in required {
+        if groups.is_empty() {
+            return Err(Error::Validation("Empty initial Iggy group declaration".into()));
+        }
+        for group in groups {
+            if group.is_empty() || group == JOURNAL_MODULE_GROUP
+                || !declared.insert((topic.as_str(), group.as_str()))
+            {
+                return Err(Error::Validation("Invalid or duplicate initial Iggy group declaration".into()));
+            }
+        }
+    }
+    let observed: BTreeSet<_> = boundaries.iter()
+        .filter(|boundary| boundary.group_name() != JOURNAL_MODULE_GROUP)
+        .map(|boundary| (boundary.topic(), boundary.group_name())).collect();
+    if declared != observed {
+        return Err(Error::Validation("Initial Iggy inventory must exactly match declared groups".into()));
+    }
+    Ok(())
+}
+
 fn validate_fresh_subscription_inventory(route: &str, boundaries: &[IggyCutoverBoundary]) -> Result<()> {
     let topics: BTreeSet<_> = rustok_events::event_schemas()
         .map(|schema| crate::producer::event_topic(schema.event_type)).collect();
@@ -2591,6 +2766,11 @@ fn first_subscription_inventory_requires_all_unique_pristine_host_groups() -> Re
     let route = "a".repeat(64);
     let inventory = fresh_inventory_fixture(&route)?;
     validate_fresh_subscription_inventory(&route, &inventory)?;
+    require_exact_initial_subscription_groups(&BTreeMap::new(), &inventory)?;
+    let undeclared = BTreeMap::from([("domain".to_owned(), vec!["owner".to_owned()])]);
+    assert!(require_exact_initial_subscription_groups(&undeclared, &inventory).is_err());
+    let host_claim = BTreeMap::from([("domain".to_owned(), vec![JOURNAL_MODULE_GROUP.to_owned()])]);
+    assert!(require_exact_initial_subscription_groups(&host_claim, &inventory).is_err());
     assert!(validate_fresh_subscription_inventory(&"b".repeat(64), &inventory).is_err());
     let mut duplicate = inventory.clone();
     duplicate.push(inventory[0].clone());
