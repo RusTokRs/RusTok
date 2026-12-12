@@ -1051,7 +1051,7 @@ pub(crate) async fn expire_interchange_artifact(
         if is_fenced_artifact_key(&model.object_key) {
             // Replace content, but keep the name occupied. A backend still
             // completing an earlier create-only write cannot restore bytes.
-            storage
+            if storage
                 .objects
                 .put_opts(
                     &path,
@@ -1059,29 +1059,47 @@ pub(crate) async fn expire_interchange_artifact(
                     storage.put_options("application/octet-stream"),
                 )
                 .await
-                .is_ok()
+                .is_err()
+            {
+                return false;
+            }
+            // Observe the marker before treating private content as cleared.
+            matches!(storage.objects.head(&path).await, Ok(meta) if meta.size == 0)
         } else {
-            matches!(
+            if !matches!(
                 storage.objects.delete(&path).await,
                 Ok(()) | Err(object_store::Error::NotFound { .. })
+            ) {
+                return false;
+            }
+            matches!(
+                storage.objects.head(&path).await,
+                Err(object_store::Error::NotFound { .. })
             )
         }
     })
     .await;
     match cleared {
         Ok(true) => {
-            exchange_job::Entity::update_many()
+            let confirmed_at = Utc::now().fixed_offset();
+            let completion = exchange_job::Entity::update_many()
                 .col_expr(
                     exchange_job::Column::StorageDeletedAt,
-                    Expr::value(Some(now)),
+                    Expr::value(Some(confirmed_at)),
                 )
-                .col_expr(exchange_job::Column::UpdatedAt, Expr::value(now))
+                .col_expr(exchange_job::Column::UpdatedAt, Expr::value(confirmed_at))
                 .filter(exchange_job::Column::TenantId.eq(model.tenant_id))
                 .filter(exchange_job::Column::Id.eq(model.id))
                 .filter(exchange_job::Column::ObjectKey.eq(model.object_key.as_str()))
+                .filter(exchange_job::Column::Status.eq(
+                    TranslationInterchangeArtifactStatus::Expired.as_str(),
+                ))
+                .filter(exchange_job::Column::StorageDeletedAt.is_null())
                 .exec(database)
                 .await?;
-            observability::record_interchange_expiry_cleanup(true);
+            if completion.rows_affected == 1 {
+                observability::record_interchange_expiry_cleanup(true);
+            }
         }
         Ok(false) | Err(_) => observability::record_interchange_expiry_cleanup(false),
     }

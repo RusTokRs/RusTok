@@ -239,8 +239,12 @@ owner tables remain canonical.
 New artifacts use the private `translation-exchange/objects/` namespace.
 The backend must implement atomic create-only PUT and atomic replacement.
 Expiry replaces the content with a zero-byte marker at the same key; it does
-not delete that key. `storage_deleted_at` records acknowledged content cleanup,
-not the physical absence of a marker. Retrying an interrupted create verifies
+not delete that key. `storage_deleted_at` is recorded only after HEAD observes
+a zero-byte marker, or NotFound for a legacy delete, not merely a successful
+mutation acknowledgement. A failed or inconclusive observation leaves cleanup
+eligible for retry. Concurrent cleanup cannot overwrite an existing completion
+timestamp. This is a point-in-time observation, not a provider durability
+guarantee or a physical absence claim for a marker. Retrying an interrupted create verifies
 the existing document against the registered length and checksum before
 publishing it. Fresh PUT acknowledgements also require verified document
 readback before the row becomes ready. Read, write and expiry validate the
