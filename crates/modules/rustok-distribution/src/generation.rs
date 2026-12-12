@@ -1,5 +1,7 @@
 //! Deterministic build-time output for reviewed static promotions.
 
+use std::path::Path;
+
 use rustok_modules::{ModuleStaticDistributionExecutorMode, ModuleStaticDistributionWorkItem};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -183,10 +185,16 @@ fn materialization_path(ordinal: usize) -> String {
 }
 
 fn cargo_dependencies(sources: &[GeneratedStaticDistributionSource]) -> String {
+    // Cargo resolves paths from the manifest directory; the worker's source
+    // paths are relative to the workspace root.
+    let manifest_dir = Path::new(GENERATED_DISTRIBUTION_CARGO_MANIFEST_PATH)
+        .parent()
+        .expect("generated Cargo manifest path is workspace-relative");
+    let workspace_prefix = "../".repeat(manifest_dir.components().count());
     let mut output = String::from("# Generated static-promotion dependencies.\n");
     for source in sources {
         output.push_str(&format!(
-            "{} = {{ package = \"{}\", path = \"../../{}\" }}\n",
+            "{} = {{ package = \"{}\", path = \"{workspace_prefix}{}\" }}\n",
             source.dependency_alias, source.cargo_package, source.materialization_path,
         ));
     }
