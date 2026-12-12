@@ -89,17 +89,48 @@ pub use rustok_events_module::EventRuntime;
 pub type OutboxRetentionRuntimeConfig =
     crate::services::outbox_retention_worker::OutboxRetentionRuntimeConfig;
 
-/// Serialize initialization of the complete delivery graph per host.
+pub(crate) type EventInitializationTask = tokio::task::JoinHandle<Result<EventRuntime>>;
+
+/// Serialize initialization of the complete delivery graph per host and
+/// retain the preparation task independently of its calling bootstrap future.
 #[derive(Clone, Default)]
-pub(crate) struct EventRuntimeInitializationLock(Arc<tokio::sync::Mutex<()>>);
+pub(crate) struct EventRuntimeInitializationLock(
+    Arc<tokio::sync::Mutex<Option<EventInitializationTask>>>,
+);
 
 impl EventRuntimeInitializationLock {
     pub(crate) fn ensure(ctx: &ServerRuntimeContext) -> Self {
         ctx.shared_get_or_insert_with(Self::default)
     }
 
-    pub(crate) async fn lock(&self) -> tokio::sync::MutexGuard<'_, ()> {
+    pub(crate) async fn lock(
+        &self,
+    ) -> tokio::sync::MutexGuard<'_, Option<EventInitializationTask>> {
         self.0.lock().await
+    }
+
+    /// Admission has already been closed. A timed-out waiter leaves the
+    /// task owned by the runtime rather than aborting connector setup or
+    /// a compensating close. The host records an incomplete shutdown.
+    pub(crate) async fn settle_for_shutdown(&self, deadline: tokio::time::Instant) -> bool {
+        let Ok(mut slot) = tokio::time::timeout_at(deadline, self.lock()).await else {
+            return false;
+        };
+        let Some(task) = slot.as_mut() else {
+            return true;
+        };
+        match tokio::time::timeout_at(deadline, task).await {
+            Ok(result) => {
+                slot.take();
+                if let Err(error) = result {
+                    tracing::error!(?error, "Event runtime preparation task failed to join");
+                    return false;
+                }
+                // An ordinary startup rejection is not a shutdown failure.
+                true
+            }
+            Err(_) => false,
+        }
     }
 }
 
@@ -140,19 +171,46 @@ pub(crate) async fn registry_event_transport(
 pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRuntime> {
     let stop = StopHandle::ensure(ctx);
     let initialization = EventRuntimeInitializationLock::ensure(ctx);
-    let _guard = await_worker_startup_or_stop(&stop, initialization.lock())
+    let mut slot = await_worker_startup_or_stop(&stop, initialization.lock())
         .await
         .ok_or_else(event_runtime_shutdown_error)?;
 
-    // Desired policy applies only after a controlled restart. Do not replace
-    // a live relay, its listener bus or its connector during a bootstrap retry.
-    if let Some(runtime) = ctx.shared_get::<Arc<EventRuntime>>() {
-        return Ok((*runtime).clone());
+    // A cancelled waiter leaves the admitted task here. Join that exact task
+    // before considering a new attempt, even if it has already published.
+    if slot.is_none() {
+        // Desired policy applies only after a controlled restart.
+        if let Some(runtime) = ctx.shared_get::<Arc<EventRuntime>>() {
+            return Ok((*runtime).clone());
+        }
+        let ctx = ctx.clone();
+        let stop = stop.clone();
+        *slot = Some(tokio::spawn(async move {
+            prepare_event_runtime(&ctx, &stop).await
+        }));
     }
 
+    let result = slot.as_mut().expect("event preparation task registered").await;
+    slot.take();
+    match result {
+        Ok(result) => result,
+        Err(error) => {
+            crate::services::app_lifecycle::record_runtime_shutdown_failure(
+                ctx,
+                "event runtime preparation task",
+            );
+            stop.request_stop();
+            Err(Error::Message(format!("event runtime preparation task failed: {error}")))
+        }
+    }
+}
+
+async fn prepare_event_runtime(ctx: &ServerRuntimeContext, stop: &StopHandle) -> Result<EventRuntime> {
+    if stop.is_stopping() {
+        return Err(event_runtime_shutdown_error());
+    }
     let settings = ctx.settings();
     let delivery_profile =
-        await_worker_startup_or_stop(&stop, EventDeliverySettingsService::desired_profile(ctx))
+        await_worker_startup_or_stop(stop, EventDeliverySettingsService::desired_profile(ctx))
             .await
             .ok_or_else(event_runtime_shutdown_error)?
             .map_err(|error| Error::BadRequest(error.to_string()))?;
@@ -166,12 +224,12 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
     // connector must not leave any listener or worker registered.
     let (runtime, mut registration) = match delivery_profile {
         EventDeliveryProfile::Iggy => {
-            let (runtime, registration) = iggy::prepare_journal(ctx, &stop, &cache).await?;
+            let (runtime, registration) = iggy::prepare_journal(ctx, stop, &cache).await?;
             (runtime, Some(registration))
         }
         EventDeliveryProfile::Outbox | EventDeliveryProfile::OutboxIggy => {
             let outbox_transport = await_worker_startup_or_stop(
-                &stop,
+                stop,
                 rustok_events_module::outbox_database_transport(ctx.db()),
             )
             .await
@@ -205,7 +263,7 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
             if delivery_profile == EventDeliveryProfile::OutboxIggy {
                 let (runtime, registration) = iggy::prepare_legacy(
                     ctx,
-                    &stop,
+                    stop,
                     &cache,
                     iggy::LegacyOutbox {
                         transport: outbox_transport,
@@ -220,7 +278,7 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
             } else {
                 if settings.runtime.runs_background_workers() {
                     await_worker_startup_or_stop(
-                        &stop,
+                        stop,
                         rustok_events_module::verify_local_outbox_resume(ctx.db()),
                     )
                     .await
@@ -265,7 +323,7 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
         .as_ref()
         .filter(|_| settings.runtime.runs_background_workers())
     {
-        let verification = await_worker_startup_or_stop(&stop, config.verify_startup_route())
+        let verification = await_worker_startup_or_stop(stop, config.verify_startup_route())
             .await
             .ok_or_else(event_runtime_shutdown_error)
             .and_then(|result| result.map_err(|error| Error::BadRequest(error.to_string())));
@@ -312,7 +370,7 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
     )
     .await;
 
-    if !publish_event_runtime(ctx, &stop, &runtime, &mut registration) {
+    if !publish_event_runtime(ctx, stop, &runtime, &mut registration) {
         abort_registration(registration.as_deref()).await;
         return Err(event_runtime_shutdown_error());
     }
@@ -714,6 +772,60 @@ mod tests {
             .expect("must refuse the uninstalled connector");
         assert!(error.to_string().contains(IGGY_CONNECTOR_NOT_INSTALLED));
         assert!(!ctx.shared_contains::<Arc<EventRuntime>>());
+    }
+
+    #[tokio::test]
+    async fn cancelled_event_preparation_waiter_leaves_runtime_owned_task_for_shutdown() {
+        let ctx = ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            crate::common::settings::RustokSettings::default(),
+        );
+        let initialization = EventRuntimeInitializationLock::ensure(&ctx);
+        let (release, wait) = tokio::sync::oneshot::channel::<()>();
+        let mut slot = initialization.lock().await;
+        *slot = Some(tokio::spawn(async move {
+            wait.await.unwrap();
+            Err(event_runtime_shutdown_error())
+        }));
+        drop(slot);
+
+        let mut caller = Box::pin(build_event_runtime(&ctx));
+        assert!(futures_util::poll!(&mut caller).is_pending());
+        drop(caller);
+        StopHandle::ensure(&ctx).stop().await;
+        assert!(!initialization.settle_for_shutdown(tokio::time::Instant::now()).await);
+        assert!(initialization.lock().await.is_some());
+
+        release.send(()).unwrap();
+        assert!(initialization.settle_for_shutdown(
+            tokio::time::Instant::now() + Duration::from_secs(1)
+        ).await);
+        assert!(initialization.lock().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn repeated_event_runtime_call_joins_retained_preparation() {
+        let ctx = ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            crate::common::settings::RustokSettings::default(),
+        );
+        let initialization = EventRuntimeInitializationLock::ensure(&ctx);
+        let (release, wait) = tokio::sync::oneshot::channel::<()>();
+        let mut slot = initialization.lock().await;
+        *slot = Some(tokio::spawn(async move {
+            wait.await.unwrap();
+            Err(Error::Message("original preparation failure".into()))
+        }));
+        drop(slot);
+
+        let mut first = Box::pin(build_event_runtime(&ctx));
+        assert!(futures_util::poll!(&mut first).is_pending());
+        drop(first);
+        release.send(()).unwrap();
+
+        let result = build_event_runtime(&ctx).await;
+        assert!(matches!(result, Err(error) if error.to_string().contains("original preparation failure")));
+        assert!(initialization.lock().await.is_none());
     }
 
     #[tokio::test]
