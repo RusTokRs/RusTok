@@ -101,6 +101,10 @@ fn prepare(request:&AwsStoragePrincipalHistory)->Result<Prepared,ModuleInstallat
     Ok(Prepared{manifest,allowed,entries})
 }
 
+pub(super) fn history_request_digest(request: &AwsStoragePrincipalHistory) -> Result<String, ModuleInstallationError> {
+    Ok(crate::installation::sha256_digest(prepare(request)?.manifest.as_bytes()))
+}
+
 async fn persist_on(tx:&DatabaseTransaction,backend:SupportedBackend,prepared:Prepared)
     ->Result<(),ModuleInstallationError>
 {
@@ -236,17 +240,31 @@ async fn lock_changes_on(tx: &DatabaseTransaction, backend: SupportedBackend, wr
     Ok(())
 }
 
-async fn persist_change_on(tx: &DatabaseTransaction, backend: SupportedBackend,
-    request: &AwsStoragePrincipalChange) -> Result<(), ModuleInstallationError> {
-    let identity = AwsStoragePrincipalHistoryEntry { account: request.account.clone(),
-        role_id: request.role_id.clone(), purpose: request.purpose, dispatch_allowed: false }.identity_digest()?;
+fn change_identity(request: &AwsStoragePrincipalChange) -> Result<String, ModuleInstallationError> {
     if request.evidence_id.is_nil() || request.attestor_id.is_nil()
         || !crate::installation::valid_digest(&request.evidence_digest)
         || request.purpose == AwsStoragePrincipalHistoryPurpose::Legacy {
         return Err(conflict("invalid storage principal change"));
     }
+    AwsStoragePrincipalHistoryEntry { account: request.account.clone(),
+        role_id: request.role_id.clone(), purpose: request.purpose, dispatch_allowed: false }.identity_digest()
+}
+
+fn change_manifest(request: &AwsStoragePrincipalChange) -> Result<String, ModuleInstallationError> {
+    change_identity(request)?;
     let manifest = serde_json::to_string(request).map_err(store_error)?;
     if manifest.len() > 4096 { return Err(conflict("storage principal change exceeds bound")); }
+    Ok(manifest)
+}
+
+pub(super) fn change_request_digest(request: &AwsStoragePrincipalChange) -> Result<String, ModuleInstallationError> {
+    Ok(crate::installation::sha256_digest(change_manifest(request)?.as_bytes()))
+}
+
+async fn persist_change_on(tx: &DatabaseTransaction, backend: SupportedBackend,
+    request: &AwsStoragePrincipalChange) -> Result<(), ModuleInstallationError> {
+    let identity = change_identity(request)?;
+    let manifest = change_manifest(request)?;
     lock_changes_on(tx, backend, true).await.map_err(store_error)?;
     let p = backend.placeholder_prefix();
     if let Some(row) = tx.query_one_raw(Statement::from_sql_and_values(backend.db_backend(),

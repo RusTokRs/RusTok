@@ -620,3 +620,21 @@ do not alter AWS. Already admitted provider requests and delivered sessions
 require independent AWS fencing and reconciliation. Replacement roles still
 need exact provider plans, drain-bound CAS registration where applicable,
 and a deployment-owned independent production verifier.
+
+The owner now provides `AwsStoragePrincipalEvidenceVerifier`, a concrete
+Ed25519 decision verifier for both history import and role changes. The
+deployment pins the independent attestor UUID, installation UUID and public
+key; the private key and AWS review credentials never enter the owner.
+The signed compact JSON array is domain-separated by
+`rustok.storage.aws-principal-review.v1` and binds deployment, attestor,
+evidence ID, operation kind, exact canonical request digest, exact review
+bytes digest, issue and expiration Unix seconds. Validity is at most 900
+seconds, with no future-time tolerance; verification repeats in the owner
+authorization call. History order is normalized by immutable identity,
+whereas any change in role, purpose or eligibility changes the request hash.
+The independent reviewer must retain the signed decision and exact review
+bytes in its evidence store and sign only after completing the actual
+AWS and historical checks. This adapter authenticates that decision, not
+live AWS state; a concrete independent AWS evidence collector/reviewer and
+deployment trust-root provisioning remain required. No signing key, IAM
+readback-only fallback or caller-selected trust root is supplied by the owner.

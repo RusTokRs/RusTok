@@ -6,6 +6,9 @@ mod credential_issuance;
 mod principal_registry;
 pub(crate) mod principal_purpose;
 mod principal_history;
+mod principal_evidence;
+pub use principal_evidence::{AwsStoragePrincipalEvidence, AwsStoragePrincipalEvidenceKind,
+    AwsStoragePrincipalEvidenceVerifier};
 pub use principal_history::{AwsStoragePrincipalChange, AwsStoragePrincipalChangeAction,
     AwsStoragePrincipalChangeAuthorizer, AwsStoragePrincipalHistory, AwsStoragePrincipalHistoryAuthorizer,
     AwsStoragePrincipalHistoryEntry, AwsStoragePrincipalHistoryPurpose};
