@@ -21,6 +21,7 @@ workspace = true
 [features]
 iggy-schema = ["rustok-installer-persistence/iggy-schema"]
 default = [
+    "mcp-host",
     "redis-cache",
     "embed-admin",
     "embed-storefront",
@@ -142,7 +143,8 @@ mod-newsletter = ["dep:rustok-newsletter", "rustok-newsletter/server", "rustok-d
 mod-page_builder = ["dep:rustok-page-builder", "rustok-distribution/mod-page_builder"]
 mod-taxonomy  = ["dep:rustok-taxonomy", "dep:rustok-translation-targets", "rustok-distribution/mod-taxonomy"]
 mod-alloy     = ["dep:alloy", "dep:rustok-translation-targets", "rustok-distribution/mod-alloy"]
-mod-flex      = ["dep:rustok-translation-targets", "rustok-distribution/mod-flex"]
+mcp-host      = ["dep:rustok-mcp"]
+mod-flex      = ["flex/server", "dep:rustok-translation-targets", "rustok-distribution/mod-flex"]
 mod-docs      = ["dep:rustok-docs", "mod-flex", "rustok-distribution/mod-docs"]
 mod-messenger = ["dep:rustok-messenger", "rustok-messenger/graphql", "rustok-distribution/mod-messenger"]
 mod-tasks = ["dep:rustok-tasks", "rustok-distribution/mod-tasks"]
@@ -191,7 +193,7 @@ rustok-email.workspace = true
 rustok-events.workspace = true
 rustok-events-module = { workspace = true, features = ["profile-control"] }
 rustok-web.workspace = true
-flex.workspace = true
+flex = { workspace = true, features = ["attached"] }
 rustok-admin = { path = "../admin", default-features = false, features = ["ssr"], optional = true }
 rustok-storefront = { path = "../storefront", default-features = false, features = ["ssr"], optional = true }
 rustok-tax       = { workspace = true, optional = true }
@@ -256,7 +258,7 @@ rustok-index-admin = { path = "../../crates/modules/rustok-index/admin", default
 rustok-search = { workspace = true, features = ["graphql"] }
 rustok-tenant.workspace = true
 rustok-rbac = { workspace = true, features = ["graphql"] }
-rustok-mcp = { workspace = true, features = ["graphql", "persistence"] }
+rustok-mcp = { workspace = true, optional = true, features = ["graphql", "persistence"] }
 rustok-ai = { workspace = true, features = ["graphql"], optional = true }
 rustok-runtime.workspace = true
 rustok-telemetry.workspace = true

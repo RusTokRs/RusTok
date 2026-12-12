@@ -104,8 +104,8 @@ rustok-core.workspace = true
 rustok-modules = { workspace = true, optional = true }
 rustok-tenant = { workspace = true, optional = true }
 # Module crates — each owns its own migration files
-alloy = { workspace = true, optional = true }
-flex = { workspace = true, optional = true }
+alloy = { path = "../../modules/alloy", default-features = false, optional = true, features = ["migrations"] }
+flex = { workspace = true, optional = true, features = ["migrations"] }
 rustok-auth = { workspace = true, optional = true }
 rustok-rbac = { workspace = true, optional = true }
 rustok-channel = { workspace = true, optional = true }
@@ -150,7 +150,7 @@ rustok-ai = { workspace = true, optional = true, default-features = false, featu
 rustok-outbox = { workspace = true, optional = true }
 rustok-iggy-connector = { workspace = true, optional = true, features = ["migrations"] }
 rustok-iggy = { path = "../../modules/rustok-iggy", optional = true, default-features = false, features = ["migrations"] }
-rustok-mcp = { workspace = true, optional = true, features = ["migrations"] }
+rustok-mcp = { path = "../../modules/rustok-mcp", default-features = false, optional = true, features = ["migrations"] }
 
 
 [dev-dependencies]

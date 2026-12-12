@@ -626,6 +626,7 @@ impl AttachedWriteAdmission {
 }
 
 #[derive(Clone)]
+#[cfg(feature = "mod-flex")]
 pub struct FlexAttachedValuesGraphqlAdapter {
     db: DatabaseConnection,
     write_admission: AttachedWriteAdmission,
@@ -638,6 +639,7 @@ pub struct FlexAttachedValuesGraphqlAdapter {
     )>,
 }
 
+#[cfg(feature = "mod-flex")]
 impl FlexAttachedValuesGraphqlAdapter {
     /// Explicit detached adapter for isolated persistence and port fixtures.
     /// Serving local attached mutations must bind the host's lifecycle authority.
@@ -678,6 +680,7 @@ impl FlexAttachedValuesGraphqlAdapter {
 }
 
 #[async_trait::async_trait]
+#[cfg(feature = "mod-flex")]
 impl flex::graphql::AttachedValuesGraphqlPort for FlexAttachedValuesGraphqlAdapter {
     async fn resolve_values(
         &self,
@@ -829,6 +832,7 @@ impl flex::graphql::AttachedValuesGraphqlPort for FlexAttachedValuesGraphqlAdapt
 }
 
 #[cfg(feature = "mod-accounting")]
+#[cfg(feature = "mod-flex")]
 fn accounting_actor(context: &rustok_api::PortContext) -> Result<Uuid, rustok_api::PortError> {
     use rustok_api::{PortActorKind, PortError};
     if context.actor.kind != PortActorKind::User {
@@ -852,16 +856,19 @@ fn accounting_actor(context: &rustok_api::PortContext) -> Result<Uuid, rustok_ap
 }
 
 #[cfg(feature = "mod-accounting")]
+#[cfg(feature = "mod-flex")]
 fn accounting_annotation_db_error(_: sea_orm::DbErr) -> FlexError {
     FlexError::Database("accounting document annotations are unavailable".into())
 }
 
+#[cfg(feature = "mod-flex")]
 fn attached_values_tenant(context: &rustok_api::PortContext) -> Result<Uuid, FlexError> {
     Uuid::parse_str(&context.tenant_id)
         .map_err(|_| FlexError::Database("Invalid attached values tenant context".into()))
 }
 
 #[cfg(feature = "mod-product")]
+#[cfg(feature = "mod-flex")]
 fn product_write_context(
     mut context: rustok_api::PortContext,
     profile: rustok_product::ProductCatalogCommandProfile,
@@ -920,6 +927,7 @@ fn product_write_context(
 }
 
 #[cfg(feature = "mod-product")]
+#[cfg(feature = "mod-flex")]
 fn product_values_unavailable() -> FlexError {
     FlexError::Database(
         "Product attached values are unavailable in the selected deployment".to_owned(),
@@ -927,6 +935,7 @@ fn product_values_unavailable() -> FlexError {
 }
 
 #[cfg(feature = "mod-product")]
+#[cfg(feature = "mod-flex")]
 fn map_product_attached_error(error: rustok_api::PortError, product_id: Uuid) -> FlexError {
     match error.kind {
         rustok_api::PortErrorKind::NotFound => FlexError::NotFound(product_id),
@@ -936,6 +945,7 @@ fn map_product_attached_error(error: rustok_api::PortError, product_id: Uuid) ->
 }
 
 #[cfg(test)]
+#[cfg(feature = "mod-flex")]
 mod local_write_admission_tests {
     use flex::graphql::{AttachedValuesCommandError, AttachedValuesGraphqlPort};
 
@@ -1176,6 +1186,7 @@ mod local_write_admission_tests {
 }
 
 #[cfg(all(test, feature = "mod-product"))]
+#[cfg(feature = "mod-flex")]
 mod product_attached_values_tests {
     use flex::graphql::{AttachedValuesCommandError, AttachedValuesGraphqlPort};
 

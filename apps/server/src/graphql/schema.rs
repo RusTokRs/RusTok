@@ -46,9 +46,13 @@ use super::tenant_security::GraphqlTenantPolicy;
 use crate::services::app_lifecycle::StopHandle;
 use crate::services::build_event_hub::BuildEventHub;
 use crate::services::field_definition_cache::FieldDefinitionCache;
+#[cfg(feature = "mod-flex")]
 use crate::services::field_definition_registry_bootstrap::build_governed_field_def_registry;
+#[cfg(feature = "mod-flex")]
 use crate::services::flex_attached_values::FlexAttachedValuesGraphqlAdapter;
+#[cfg(feature = "mod-flex")]
 use crate::services::flex_standalone_service::FlexStandaloneSeaOrmService;
+#[cfg(feature = "mod-flex")]
 use flex::graphql::FlexGraphqlRuntime;
 use rustok_auth::graphql::{
     AuthGraphqlRateLimitPolicy, AuthGraphqlRateLimiterHandle, AuthMutation, AuthQuery,
@@ -60,6 +64,7 @@ use rustok_blog::graphql::{BlogGraphqlRateLimitPolicy, BlogGraphqlRateLimiterHan
 use rustok_commerce::graphql_runtime::CommerceShippingOptionReadScope;
 #[cfg(feature = "mod-forum")]
 use rustok_forum::graphql::ForumGraphqlErrorExtension;
+#[cfg(feature = "mcp-host")]
 use rustok_mcp::graphql::{McpMutation, McpQuery};
 use rustok_rbac::graphql::{
     RbacGraphqlRoleWriterHandle, RbacModuleAvailabilityHandle, RbacMutation, RbacQuery,
@@ -87,7 +92,7 @@ pub struct Query(
     #[cfg(feature = "mod-forum")] ForumSearchProjectionReconciliationQuery,
     AuthQuery,
     OAuthQuery,
-    McpQuery,
+    #[cfg(feature = "mcp-host")] McpQuery,
     RbacQuery,
     SettingsQuery,
     SystemQuery,
@@ -114,7 +119,7 @@ pub struct Mutation(
     SearchMutationRoot,
     AuthMutation,
     OAuthMutation,
-    McpMutation,
+    #[cfg(feature = "mcp-host")] McpMutation,
     RbacMutation,
     SettingsMutation,
     StarterMutation,
@@ -224,42 +229,47 @@ pub fn build_schema(dependencies: GraphqlSchemaDependencies) -> AppSchema {
     let search_audience_registry = graphql_runtime_inputs
         .shared_get::<rustok_search::SearchAudienceRegistry>()
         .expect("search audience registry must be composed before GraphQL schema construction");
-    let attached_values = FlexAttachedValuesGraphqlAdapter::new_governed(
-        db.clone(),
-        graphql_runtime_inputs.shared_get::<rustok_core::ModuleRegistry>(),
-    );
-    #[cfg(feature = "mod-product")]
-    let attached_values = attached_values.with_product_ports(
-        graphql_runtime_inputs
-            .shared_get::<rustok_product::ProductCatalogReadRuntime>()
-            .and_then(|runtime| runtime.attached_values_read_port()),
-        graphql_runtime_inputs
-            .shared_get::<rustok_product::ProductCatalogCommandRuntime>()
-            .and_then(|runtime| {
-                let admission = graphql_runtime_inputs
-                    .shared_get::<rustok_core::ModuleRegistry>()
-                    .map(
-                        crate::services::effective_module_policy::ProductFlexWriteAdmission::shared,
-                    );
-                runtime
-                    .attached_values_write_port(admission)
-                    .map(|port| (runtime.profile(), port))
-            }),
-    );
-    let flex_runtime = FlexGraphqlRuntime::new(
-        Arc::new(FlexStandaloneSeaOrmService::new_governed(
+    #[cfg(not(feature = "mod-flex"))]
+    let _ = field_definition_cache;
+    #[cfg(feature = "mod-flex")]
+    let flex_runtime = {
+        let attached_values = FlexAttachedValuesGraphqlAdapter::new_governed(
             db.clone(),
-            Arc::new(transactional_event_bus.clone()),
             graphql_runtime_inputs.shared_get::<rustok_core::ModuleRegistry>(),
-        )),
-        db.clone(),
-        build_governed_field_def_registry(
-            &transactional_event_bus,
-            graphql_runtime_inputs.shared_get::<rustok_core::ModuleRegistry>(),
-        ),
-        Arc::new(field_definition_cache),
-        Arc::new(attached_values),
-    );
+        );
+        #[cfg(feature = "mod-product")]
+        let attached_values = attached_values.with_product_ports(
+            graphql_runtime_inputs
+                .shared_get::<rustok_product::ProductCatalogReadRuntime>()
+                .and_then(|runtime| runtime.attached_values_read_port()),
+            graphql_runtime_inputs
+                .shared_get::<rustok_product::ProductCatalogCommandRuntime>()
+                .and_then(|runtime| {
+                    let admission = graphql_runtime_inputs
+                        .shared_get::<rustok_core::ModuleRegistry>()
+                        .map(
+                            crate::services::effective_module_policy::ProductFlexWriteAdmission::shared,
+                        );
+                    runtime
+                        .attached_values_write_port(admission)
+                        .map(|port| (runtime.profile(), port))
+                }),
+        );
+        FlexGraphqlRuntime::new(
+            Arc::new(FlexStandaloneSeaOrmService::new_governed(
+                db.clone(),
+                Arc::new(transactional_event_bus.clone()),
+                graphql_runtime_inputs.shared_get::<rustok_core::ModuleRegistry>(),
+            )),
+            db.clone(),
+            build_governed_field_def_registry(
+                &transactional_event_bus,
+                graphql_runtime_inputs.shared_get::<rustok_core::ModuleRegistry>(),
+            ),
+            Arc::new(field_definition_cache),
+            Arc::new(attached_values),
+        )
+    };
     let builder = Schema::build(
         Query::default(),
         Mutation::default(),
@@ -335,12 +345,14 @@ pub fn build_schema(dependencies: GraphqlSchemaDependencies) -> AppSchema {
         .data(transactional_event_bus)
         .data(static_module_registry_reader)
         .data(build_event_hub)
-        .data(flex_runtime)
         .data(marketplace_catalog)
         .data(search_audience_registry)
         .data(runtime_extensions)
         .data(stop_handle)
         .data(rbac_role_writer);
+
+    #[cfg(feature = "mod-flex")]
+    let builder = builder.data(flex_runtime);
 
     let builder = if let Some(rbac_module_availability) = rbac_module_availability {
         builder.data(rbac_module_availability)

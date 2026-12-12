@@ -4,6 +4,7 @@ use rustok_auth::{
 };
 use rustok_core::events::{DispatcherConfig, EventDispatcher};
 use rustok_core::{EventBus, ModuleEventListenerContext, ModuleRegistry, ModuleRuntimeExtensions};
+#[cfg(feature = "mcp-host")]
 use rustok_mcp::McpManagementRuntime;
 use sea_orm::DatabaseConnection;
 use std::sync::Arc;
@@ -925,9 +926,12 @@ pub fn build_shared_runtime_extensions_with_host_providers(
     );
     extensions.insert(AuthLifecycleRuntime::new(auth_lifecycle_provider.clone()));
     extensions.insert(AuthUserBackfillRuntime::new(auth_lifecycle_provider));
-    let mcp = crate::services::mcp_host::compose(&runtime_ctx, registry)?;
-    extensions.insert(McpManagementRuntime::new(mcp.clone()));
-    extensions.insert(mcp);
+    #[cfg(feature = "mcp-host")]
+    {
+        let mcp = crate::services::mcp_host::compose(&runtime_ctx, registry)?;
+        extensions.insert(McpManagementRuntime::new(mcp.clone()));
+        extensions.insert(mcp);
+    }
 
     #[cfg(all(feature = "mod-notifications", feature = "mod-profiles"))]
     {
@@ -1263,6 +1267,7 @@ mod tests {
         assert!(extensions.contains::<rustok_auth::AuthUserBackfillRuntime>());
         assert!(extensions.contains::<rustok_auth::OAuthAdminRuntime>());
         assert!(extensions.contains::<rustok_auth::UserAdminMutationRuntime>());
+        #[cfg(feature = "mcp-host")]
         assert!(extensions.contains::<rustok_mcp::McpManagementRuntime>());
         #[cfg(feature = "mod-media")]
         assert!(

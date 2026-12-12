@@ -23,7 +23,7 @@ async-trait = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
 base64 = { workspace = true, optional = true }
 chrono = { workspace = true, optional = true }
-flex = { workspace = true, optional = true }
+flex = { workspace = true, optional = true, features = ["migrations"] }
 rustok-api = { workspace = true, optional = true }
 rustok-channel = { workspace = true, optional = true }
 rustok-telemetry = { workspace = true, optional = true }
@@ -68,6 +68,7 @@ default = ["server"]
 migrations = ["dep:async-trait", "dep:flex", "dep:rustok-api", "dep:serde", "dep:uuid", "dep:rustok-core", "dep:sea-orm", "dep:sea-orm-migration"]
 server = [
     "migrations",
+    "flex/attached",
     "dep:anyhow",
     "dep:async-graphql",
     "dep:async-graphql-value",

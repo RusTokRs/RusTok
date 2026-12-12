@@ -104,7 +104,7 @@ rustok-marketplace = { path = "../rustok-marketplace", optional = true }
 rustok-marketplace-allocation = { workspace = true, optional = true, features = ["server"] }
 rustok-marketplace-commission = { workspace = true, optional = true, features = ["server"] }
 rustok-marketplace-balance = { workspace = true, optional = true, features = ["server"] }
-flex = { workspace = true, optional = true }
+flex = { workspace = true, optional = true, features = ["migrations"] }
 async-trait = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
 rust_decimal = { workspace = true, optional = true }

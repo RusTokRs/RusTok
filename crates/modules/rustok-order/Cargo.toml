@@ -39,7 +39,7 @@ server = [
 [dependencies]
 async-trait = { workspace = true, optional = true }
 chrono = { workspace = true, optional = true }
-flex = { workspace = true, optional = true }
+flex = { workspace = true, optional = true, features = ["attached"] }
 futures-util = { workspace = true, optional = true }
 hex = { workspace = true, optional = true }
 rust_decimal = { workspace = true, optional = true }

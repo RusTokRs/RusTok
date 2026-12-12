@@ -6,32 +6,61 @@
 //! execution log projections, and runtime scripting capabilities.
 
 #[cfg(test)]
+#[cfg(feature = "server")]
 use rustok_sandbox::{CapabilityBrokerRouter, ExecutorRegistry, SandboxRuntime};
 
+#[cfg(feature = "server")]
 pub mod api;
+#[cfg(feature = "server")]
 mod artifact;
+#[cfg(feature = "server")]
 pub mod authoring;
+#[cfg(feature = "server")]
 pub mod bridge;
+#[cfg(feature = "server")]
 pub mod context;
+#[cfg(feature = "server")]
 pub mod controllers;
+#[cfg(feature = "server")]
 pub mod engine;
+#[cfg(feature = "server")]
 pub mod error;
+#[cfg(feature = "server")]
 pub mod execution_log;
+#[cfg(feature = "server")]
 pub mod graphql;
+#[cfg(feature = "server")]
 pub mod integration;
+#[cfg(feature = "migrations")]
 pub mod migration;
+#[cfg(feature = "migrations")]
 pub mod migrations;
+#[cfg(all(feature = "migrations", not(feature = "server")))]
+#[path = "execution_log/migration.rs"]
+mod execution_log_migration;
+#[cfg(all(feature = "migrations", not(feature = "server")))]
+pub use execution_log_migration::ScriptExecutionsMigration;
+#[cfg(feature = "server")]
 pub mod model;
+#[cfg(feature = "server")]
 pub mod module;
+#[cfg(feature = "server")]
 pub mod runner;
+#[cfg(feature = "server")]
 pub mod runtime;
+#[cfg(feature = "server")]
 pub mod sandbox_request;
+#[cfg(feature = "server")]
 pub mod scheduler;
+#[cfg(feature = "server")]
 pub mod storage;
+#[cfg(feature = "server")]
 pub mod utils;
 
+#[cfg(feature = "server")]
 pub use module::AlloyModule;
 
+#[cfg(feature = "server")]
 pub use authoring::{
     AlloyAuthoringError, AlloyAuthoringService, AlloyExecutionOutcome, AlloyScriptLifecycleAction,
     AlloyScriptValidation, AuthoringEntityInput, ChangeAlloyDeletedEvidenceRetentionCommand,
@@ -45,17 +74,27 @@ pub use authoring::{
     RunAlloyWorkspaceTestCommand, SubmitRustComponentCandidateCommand, UpdateAlloyScriptCommand,
     ValidateAlloyScriptCommand,
 };
+#[cfg(feature = "server")]
 pub use bridge::{Bridge, PhaseCapabilities};
+#[cfg(feature = "server")]
 pub use context::{ExecutionContext, ExecutionPhase};
+#[cfg(feature = "server")]
 pub use controllers::{AlloyHttpRuntimeError, EXECUTION_HISTORY_ROUTES, axum_router};
+#[cfg(feature = "server")]
 pub use engine::{RhaiConfig, RhaiLimits, ScriptEngine};
+#[cfg(feature = "server")]
 pub use error::{ScriptError, ScriptResult};
+#[cfg(feature = "server")]
 pub use execution_log::{
     ExecutionLogEntry, ExecutionLogSink, ScriptExecutionsMigration, SeaOrmExecutionLog,
 };
+#[cfg(feature = "server")]
 pub use graphql::{AlloyMutation, AlloyQuery};
+#[cfg(feature = "server")]
 pub use integration::{BeforeHookResult, HookExecutor, ScriptableEntity};
+#[cfg(feature = "migrations")]
 pub use migration::ScriptsMigration;
+#[cfg(feature = "server")]
 pub use model::{
     AlloyImportError, AlloyImportedDraftCommand, AlloyImportedDraftResult,
     AlloyPublicationSmokeEvidence, AlloyPublishedReleaseImportCommand, AlloyPublishedRhaiSource,
@@ -74,6 +113,7 @@ pub use model::{
     TestRunCompletion, TestRunError, TestRunLease, TestRunStatus, alloy_release_command_context,
     deleted_evidence_retention, register_entity_proxy, validate_candidate_parent_release,
 };
+#[cfg(feature = "server")]
 pub use runner::{
     AlloyEvolutionBuildError, AlloyEvolutionBuildService, AlloyEvolutionExecutionError,
     AlloyEvolutionExecutionService, AlloyPublishedRhaiSourceProvider,
@@ -83,21 +123,27 @@ pub use runner::{
     RustComponentGeneratedSource, RustComponentGenerationError, RustComponentGenerationRequest,
     ScriptExecutor, ScriptOrchestrator, generate_rust_component,
 };
+#[cfg(feature = "server")]
 pub use runtime::{AlloyRuntime, ScopedAlloyRuntime, SharedAlloyRuntime, build_alloy_runtime};
+#[cfg(feature = "server")]
 pub use sandbox_request::{
     AlloyDraftBindingError, AlloyDraftEntitySnapshot, AlloyDraftInput, AlloyDraftRequestBuilder,
     AlloyDraftRequestError, AlloyDraftRuntime, AlloyExecutionEvidence,
     AlloyImportedDraftPolicyError, AlloyImportedDraftPolicyProvider,
     AlloyImportedDraftPolicyProviderHandle,
 };
+#[cfg(feature = "server")]
 pub use scheduler::{ScheduledJob, Scheduler};
+#[cfg(feature = "server")]
 pub use storage::{InMemoryStorage, ScriptPage, ScriptQuery, ScriptRegistry, SeaOrmStorage};
 
+#[cfg(feature = "server")]
 pub fn create_default_engine() -> ScriptEngine {
     let config = RhaiConfig::default();
     create_engine_with_config(config)
 }
 
+#[cfg(feature = "server")]
 pub fn create_engine_with_config(config: engine::RhaiConfig) -> ScriptEngine {
     let mut engine = ScriptEngine::new(config);
 
@@ -110,6 +156,7 @@ pub fn create_engine_with_config(config: engine::RhaiConfig) -> ScriptEngine {
     engine
 }
 
+#[cfg(feature = "server")]
 pub fn create_engine_for_phase(phase: context::ExecutionPhase) -> ScriptEngine {
     let config = RhaiConfig::default();
     let mut engine = ScriptEngine::new(config);
@@ -121,6 +168,7 @@ pub fn create_engine_for_phase(phase: context::ExecutionPhase) -> ScriptEngine {
 }
 
 #[cfg(test)]
+#[cfg(feature = "server")]
 fn create_test_sandbox_rhai_executor() -> rustok_sandbox::rhai::RhaiExecutor {
     rustok_sandbox::rhai::RhaiExecutor::new()
         .with_extension(std::sync::Arc::new(rustok_sandbox::RhaiStandardLibrary))
@@ -128,6 +176,7 @@ fn create_test_sandbox_rhai_executor() -> rustok_sandbox::rhai::RhaiExecutor {
 }
 
 #[cfg(test)]
+#[cfg(feature = "server")]
 pub(crate) fn create_test_alloy_draft_runtime() -> AlloyDraftRuntime {
     let mut executors = ExecutorRegistry::new();
     executors
@@ -142,6 +191,7 @@ pub(crate) fn create_test_alloy_draft_runtime() -> AlloyDraftRuntime {
     )
 }
 
+#[cfg(feature = "server")]
 pub fn create_orchestrator_with_sandbox<R: ScriptRegistry>(
     runtime: AlloyDraftRuntime,
     registry: std::sync::Arc<R>,
@@ -150,6 +200,7 @@ pub fn create_orchestrator_with_sandbox<R: ScriptRegistry>(
 }
 
 #[cfg(test)]
+#[cfg(feature = "server")]
 mod tests {
     use super::*;
     use rhai::Dynamic;
@@ -658,4 +709,5 @@ mod tests {
 }
 
 #[cfg(test)]
+#[cfg(feature = "server")]
 mod contract_tests;

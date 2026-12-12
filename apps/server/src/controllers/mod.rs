@@ -4,12 +4,14 @@ pub mod artifact_permissions;
 pub mod artifact_security;
 pub mod auth;
 pub mod channel;
+#[cfg(feature = "mod-flex")]
 pub mod flex;
 pub mod graphql;
 pub mod health;
 pub mod installer;
 pub(crate) mod jwt_access_status;
 pub mod marketplace_registry;
+#[cfg(feature = "mcp-host")]
 pub mod mcp;
 pub mod metrics;
 pub mod oauth;

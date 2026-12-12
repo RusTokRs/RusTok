@@ -67,8 +67,9 @@ pub fn build_application_router(
 
     let router = router
         .merge(crate::controllers::graphql::router())
-        .merge(crate::controllers::installer::router())
-        .merge(crate::controllers::mcp::router());
+        .merge(crate::controllers::installer::router());
+    #[cfg(feature = "mcp-host")]
+    let router = router.merge(crate::controllers::mcp::router());
 
     let router = if oauth_surface_enabled(host_mode, settings) {
         router

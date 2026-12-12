@@ -158,7 +158,7 @@ rustok-security = { path = "../rustok-security", optional = true }
 rustok-ai = { workspace = true, optional = true }
 rustok-ai-translation = { workspace = true, optional = true, features = ["server"] }
 alloy = { workspace = true, optional = true }
-flex = { workspace = true, optional = true }
+flex = { workspace = true, optional = true, features = ["server"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -174,7 +174,7 @@ rustok-ai-blog-connector = { workspace = true, optional = true }
 
 [dev-dependencies]
 async-graphql.workspace = true
-flex.workspace = true
+flex = { workspace = true, features = ["server"] }
 rustok-core = { workspace = true, features = ["server"] }
 rustok-migrations.workspace = true
 rustok-product-ports = { workspace = true, features = ["grpc-client", "grpc-server"] }

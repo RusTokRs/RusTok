@@ -18,32 +18,51 @@ path = "src/bin/service.rs"
 required-features = ["service"]
 
 [features]
-default = []
-service = ["flex-ports/grpc-server", "dep:anyhow", "dep:tokio", "dep:tonic", "dep:url"]
+default = ["server"]
+migrations = ["dep:rustok-core", "dep:sea-orm-migration"]
+attached = [
+    "migrations",
+    "dep:async-trait",
+    "dep:chrono",
+    "dep:flex-ports",
+    "dep:hex",
+    "dep:regex",
+    "dep:rustok-api",
+    "dep:rustok-events",
+    "dep:rustok-translation-targets",
+    "dep:sea-orm",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:sha2",
+    "dep:tracing",
+    "dep:uuid",
+]
+server = ["attached", "dep:async-graphql", "dep:utoipa", "rustok-api/server"]
+service = ["server", "flex-ports/grpc-server", "dep:anyhow", "dep:tokio", "dep:tonic", "dep:url"]
 
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-flex-ports.workspace = true
-async-graphql.workspace = true
-rustok-api = { workspace = true, features = ["server"] }
-rustok-core.workspace = true
-rustok-events.workspace = true
-rustok-translation-targets.workspace = true
-sea-orm.workspace = true
-sea-orm-migration.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-utoipa = { workspace = true, features = ["uuid"] }
-uuid.workspace = true
-async-trait.workspace = true
-chrono.workspace = true
-hex.workspace = true
-regex = "1"
-sha2.workspace = true
-tracing.workspace = true
+flex-ports = { workspace = true, optional = true }
+async-graphql = { workspace = true, optional = true }
+rustok-api = { workspace = true, optional = true }
+rustok-core = { workspace = true, optional = true }
+rustok-events = { workspace = true, optional = true }
+rustok-translation-targets = { workspace = true, optional = true }
+sea-orm = { workspace = true, optional = true }
+sea-orm-migration = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+utoipa = { workspace = true, features = ["uuid"], optional = true }
+uuid = { workspace = true, optional = true }
+async-trait = { workspace = true, optional = true }
+chrono = { workspace = true, optional = true }
+hex = { workspace = true, optional = true }
+regex = { version = "1", optional = true }
+sha2 = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
 anyhow = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 tonic = { workspace = true, optional = true, features = ["tls-ring"] }

@@ -147,13 +147,20 @@ Navigation; built-in seeds omit it when unavailable and authored blueprints
 fail before writes. The Content bridge is no longer an unconditional host
 dependency.
 
-The pilot must still refuse to run while Alloy, Flex or MCP includes more
-than the intended migration or neutral host capabilities. Alloy's runtime
-is also brought in by MCP authoring, not just the global migrator. Flex
-requires a separate attached-capability versus standalone-admin boundary:
-Auth and host field-definition code use shared Flex behavior even without an
-installed Flex module. Do not drop those contracts or the migration history
-to make the dependency report green.
+Ordinary default builds retain MCP through an explicit `mcp-host`
+feature. Reduced builds keep its migration inventory only; its HTTP and
+GraphQL surfaces, authentication bypass for protocol credentials, and
+artifact capability registration are omitted together. Readiness uses the
+same advertised capability set. Alloy then also resolves to migrations
+only in the reduced profiles; regular MCP authoring still enables the Alloy
+runtime.
+
+Flex stays one owner. Historical migration consumers enable only
+`migrations`; the host selects the shared `attached` capability used for
+existing donor fields. Only `mod-flex` selects the standalone server,
+generic Flex API surface and standalone service adapters. The pilot graph
+allows exactly `attached,migrations` when Flex is not selected. None of
+these checks replaces the consolidated PostgreSQL acceptance run.
 
 ### Events transport dependency map
 

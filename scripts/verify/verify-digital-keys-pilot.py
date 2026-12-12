@@ -62,7 +62,7 @@ def run(*args, env=None, output=False, cwd=ROOT):
 # Iggy Connector is Core, so its SDK is allowed; the restart fixture checks
 # that an Outbox deployment does not need the actual broker executable.
 SCHEMA_ONLY_CRATES = {
-    "alloy", "flex", "rustok-mcp",
+    "alloy", "rustok-mcp",
     "rustok-accounting", "rustok-cart", "rustok-customer",
     "rustok-comments", "rustok-moderation", "rustok-pages", "rustok-seo",
     "rustok-content", "rustok-pricing", "rustok-product",
@@ -88,6 +88,8 @@ def optional_graph_violations(features, env):
         active_features = set(active.split(","))
         if crate in SCHEMA_ONLY_CRATES - selected and active_features != {"migrations"}:
             violations.add(f"{crate} must be schema-only; found {active or '(no feature boundary)'}")
+        if crate == "flex" and crate not in selected and active_features != {"attached", "migrations"}:
+            violations.add(f"Flex standalone code or unexpected features: {active}")
         if crate == "rustok-content-orchestration" and "rustok-content" not in selected:
             violations.add(f"{crate} linked without Content")
     return sorted(violations)

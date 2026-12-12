@@ -102,17 +102,6 @@ use crate::services::server_runtime_context::ServerRuntimeContext;
         // Users
         crate::controllers::users::list_users,
         crate::controllers::users::get_user,
-        // Flex standalone
-        crate::controllers::flex::list_schemas,
-        crate::controllers::flex::get_schema,
-        crate::controllers::flex::create_schema,
-        crate::controllers::flex::update_schema,
-        crate::controllers::flex::delete_schema,
-        crate::controllers::flex::list_entries,
-        crate::controllers::flex::get_entry,
-        crate::controllers::flex::create_entry,
-        crate::controllers::flex::update_entry,
-        crate::controllers::flex::delete_entry,
     ),
     components(
         schemas(
@@ -216,14 +205,6 @@ use crate::services::server_runtime_context::ServerRuntimeContext;
             crate::controllers::admin_events::DlqListResponse,
             crate::controllers::admin_events::DlqReplayResponse,
 
-            // Flex standalone
-            flex::rest::CreateFlexSchemaRequest,
-            flex::rest::UpdateFlexSchemaRequest,
-            flex::rest::CreateFlexEntryRequest,
-            flex::rest::UpdateFlexEntryRequest,
-            flex::rest::FlexSchemaResponse,
-            flex::rest::FlexEntryResponse,
-            flex::rest::DeleteFlexResponse,
         )
     ),
     modifiers(&SecurityAddon),
@@ -231,7 +212,6 @@ use crate::services::server_runtime_context::ServerRuntimeContext;
         (name = "auth", description = "Authentication endpoints"),
         (name = "marketplace", description = "Marketplace registry and catalog endpoints"),
         (name = "rbac", description = "Role-based access control endpoints"),
-        (name = "flex", description = "Flex standalone schemas and entries endpoints"),
         (name = "health", description = "Health check endpoints"),
         (name = "observability", description = "Observability and metrics endpoints"),
         (name = "admin", description = "Admin operations"),
@@ -253,10 +233,38 @@ const REGISTRY_ONLY_OPENAPI_PATHS: &[&str] = &[
     "/api/openapi.yaml",
 ];
 
+#[cfg(feature = "mod-flex")]
+#[derive(OpenApi)]
+#[openapi(
+    paths(
+        crate::controllers::flex::list_schemas,
+        crate::controllers::flex::get_schema,
+        crate::controllers::flex::create_schema,
+        crate::controllers::flex::update_schema,
+        crate::controllers::flex::delete_schema,
+        crate::controllers::flex::list_entries,
+        crate::controllers::flex::get_entry,
+        crate::controllers::flex::create_entry,
+        crate::controllers::flex::update_entry,
+        crate::controllers::flex::delete_entry,
+    ),
+    components(schemas(
+        flex::rest::CreateFlexSchemaRequest,
+        flex::rest::UpdateFlexSchemaRequest,
+        flex::rest::CreateFlexEntryRequest,
+        flex::rest::UpdateFlexEntryRequest,
+        flex::rest::FlexSchemaResponse,
+        flex::rest::FlexEntryResponse,
+        flex::rest::DeleteFlexResponse,
+    )),
+    tags((name = "flex", description = "Flex standalone schemas and entries endpoints"))
+)]
+struct FlexApiDoc;
+
 pub fn build_openapi_document(settings: &RustokSettings) -> OpenApiDoc {
     let mut openapi = ApiDoc::openapi();
-    #[cfg(not(feature = "mod-flex"))]
-    prune_disabled_flex_surface(&mut openapi);
+    #[cfg(feature = "mod-flex")]
+    openapi.merge(FlexApiDoc::openapi());
     if !settings.features.oauth_enabled {
         prune_disabled_oauth_surface(&mut openapi);
     }
@@ -283,15 +291,6 @@ fn prune_disabled_oauth_surface(openapi: &mut OpenApiDoc) {
         .paths
         .paths
         .retain(|path, _| !path.starts_with("/api/oauth/"));
-    prune_unused_components(openapi);
-}
-
-#[cfg(not(feature = "mod-flex"))]
-fn prune_disabled_flex_surface(openapi: &mut OpenApiDoc) {
-    openapi
-        .paths
-        .paths
-        .retain(|path, _| !path.starts_with("/api/v1/flex/"));
     prune_unused_components(openapi);
 }
 

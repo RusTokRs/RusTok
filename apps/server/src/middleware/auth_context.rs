@@ -120,11 +120,13 @@ pub async fn resolve_optional(
         return with_host_authority_scope(host_authority, next.run(req)).await;
     }
 
+    #[cfg(feature = "mcp-host")]
+    let is_remote_mcp_request =
+        super::mcp_scaffold_workspace::is_remote_mcp_auth_request(&request_method, &request_path);
+    #[cfg(not(feature = "mcp-host"))]
+    let is_remote_mcp_request = false;
     if is_oauth_client_auth_request(request_method.as_str(), request_path.as_str())
-        || super::mcp_scaffold_workspace::is_remote_mcp_auth_request(
-            &request_method,
-            request_path.as_str(),
-        )
+        || is_remote_mcp_request
     {
         // OAuth client endpoints and remote MCP runtime endpoints own their
         // protocol credentials. An MCP bearer is an opaque persisted token,

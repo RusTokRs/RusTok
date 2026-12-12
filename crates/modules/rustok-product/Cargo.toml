@@ -71,7 +71,7 @@ rustok-events-module = { workspace = true, features = ["outbox-publisher", "iggy
 rustok-outbox-storage = { workspace = true, optional = true }
 rustok-seo-targets = { workspace = true, features = ["server"], optional = true }
 rustok-translation-targets = { workspace = true, optional = true }
-flex = { workspace = true, optional = true }
+flex = { workspace = true, optional = true, features = ["migrations"] }
 flex-ports = { workspace = true, optional = true }
 rust_decimal = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }

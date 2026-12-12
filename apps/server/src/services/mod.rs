@@ -5,6 +5,7 @@ pub mod app_router;
 pub mod app_runtime;
 pub(crate) mod artifact_binding;
 pub mod artifact_delivery_tenants;
+#[cfg(feature = "mcp-host")]
 pub mod artifact_mcp;
 pub mod artifact_purge_recovery_host;
 pub mod artifact_runtime;
@@ -99,7 +100,9 @@ pub mod marketplace_catalog_adapter;
 pub mod marketplace_catalog_cache;
 #[cfg(feature = "commerce-marketplace-financial")]
 pub mod marketplace_financial_worker;
+#[cfg(feature = "mcp-host")]
 pub mod mcp_host;
+#[cfg(feature = "mcp-host")]
 pub mod mcp_scaffold_workspace;
 
 #[cfg(feature = "mod-forum")]
@@ -775,7 +778,11 @@ pub mod flex_attached_translation_owner;
 #[cfg(all(feature = "mod-flex", feature = "mod-taxonomy"))]
 pub mod flex_attached_translation_progress_owner;
 pub mod flex_attached_values;
+#[cfg(feature = "mod-flex")]
 pub mod flex_schema_translation_owner;
+#[cfg(feature = "mod-flex")]
 pub mod flex_schema_translation_progress_owner;
+#[cfg(feature = "mod-flex")]
 pub mod flex_standalone_service;
+#[cfg(feature = "mod-flex")]
 pub mod flex_standalone_translation_owner;

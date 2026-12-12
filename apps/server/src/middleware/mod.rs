@@ -6,6 +6,7 @@ pub mod csp_reports;
 pub mod http_stack;
 pub mod invite_accept;
 pub mod locale;
+#[cfg(feature = "mcp-host")]
 pub mod mcp_scaffold_workspace;
 pub mod metrics_auth;
 pub mod rate_limit;

@@ -473,10 +473,11 @@ pub async fn compose_artifact_binding_executor(
 /// Capability route names this host actually registers with its broker.
 /// Readiness probes receive the same set, so a smoke receipt can never be
 /// minted for routes the host does not serve.
-const ARTIFACT_CAPABILITY_ROUTES: [&str; 6] = [
+const ARTIFACT_CAPABILITY_ROUTES: &[&str] = &[
     "platform.data",
     "platform.data.objects",
     "platform.secrets",
+    #[cfg(feature = "mcp-host")]
     "platform.mcp",
     "platform.http",
     "platform.events",
@@ -494,22 +495,26 @@ fn build_capability_resolver(
     registry: &ModuleRegistry,
     effect_authorizer: Option<Arc<dyn rustok_modules::ArtifactSqlEffectAuthorizer>>,
 ) -> Result<ArtifactCapabilityBrokerResolverRouter> {
-    let data_capability = artifact_capability_name(ARTIFACT_CAPABILITY_ROUTES[0])?;
-    let object_data_capability = artifact_capability_name(ARTIFACT_CAPABILITY_ROUTES[1])?;
-    let secret_capability = artifact_capability_name(ARTIFACT_CAPABILITY_ROUTES[2])?;
-    let mcp_capability = artifact_capability_name(ARTIFACT_CAPABILITY_ROUTES[3])?;
-    let http_capability = artifact_capability_name(ARTIFACT_CAPABILITY_ROUTES[4])?;
-    let events_capability = artifact_capability_name(ARTIFACT_CAPABILITY_ROUTES[5])?;
-    let mcp_audit = crate::services::mcp_host::persistence(ctx)?;
-    let mcp_invoker = crate::services::artifact_mcp::ServerArtifactMcpInvoker::local_registry(
-        registry.clone(),
-        mcp_audit,
-    );
+    let data_capability = artifact_capability_name("platform.data")?;
+    let object_data_capability = artifact_capability_name("platform.data.objects")?;
+    let secret_capability = artifact_capability_name("platform.secrets")?;
+    let http_capability = artifact_capability_name("platform.http")?;
+    let events_capability = artifact_capability_name("platform.events")?;
+    #[cfg(feature = "mcp-host")]
+    let mut mcp = {
+        let audit = crate::services::mcp_host::persistence(ctx)?;
+        let invoker = crate::services::artifact_mcp::ServerArtifactMcpInvoker::local_registry(
+            registry.clone(),
+            audit,
+        );
+        control_plane.artifact_mcp_capability(invoker)
+    };
+    #[cfg(not(feature = "mcp-host"))]
+    let _ = (ctx, registry);
     let secret_policy = control_plane.artifact_secret_handle_policy();
     let mut data = control_plane.artifact_data_capability();
     let mut object_data = control_plane.artifact_data_object_capability(storage.clone());
     let mut secret = control_plane.artifact_secret_capability(secret_policy);
-    let mut mcp = control_plane.artifact_mcp_capability(mcp_invoker);
     let mut http = control_plane
         .artifact_http_capability()
         .map_err(|error| Error::Message(format!("artifact HTTP capability is invalid: {error}")))?;
@@ -518,18 +523,25 @@ fn build_capability_resolver(
         data = data.with_sql_effect_authorizer(Arc::clone(authorizer));
         object_data = object_data.with_sql_effect_authorizer(Arc::clone(authorizer));
         secret = secret.with_sql_effect_authorizer(Arc::clone(authorizer));
-        mcp = mcp.with_sql_effect_authorizer(Arc::clone(authorizer));
+        #[cfg(feature = "mcp-host")]
+        {
+            mcp = mcp.with_sql_effect_authorizer(Arc::clone(authorizer));
+        }
         http = http.with_sql_effect_authorizer(Arc::clone(authorizer));
         events = events.with_sql_effect_authorizer(Arc::clone(authorizer));
     }
-    ArtifactCapabilityBrokerResolverRouter::new()
+    let router = ArtifactCapabilityBrokerResolverRouter::new()
         .route(data_capability, Arc::new(data))
         .and_then(|router| router.route(object_data_capability, Arc::new(object_data)))
         .and_then(|router| router.route(secret_capability, Arc::new(secret)))
-        .and_then(|router| router.route(mcp_capability, Arc::new(mcp)))
         .and_then(|router| router.route(http_capability, Arc::new(http)))
         .and_then(|router| router.route(events_capability, Arc::new(events)))
-        .map_err(|error| Error::Message(format!("artifact capability route failed: {error}")))
+        .map_err(|error| Error::Message(format!("artifact capability route failed: {error}")))?;
+    #[cfg(feature = "mcp-host")]
+    let router = router
+        .route(artifact_capability_name("platform.mcp")?, Arc::new(mcp))
+        .map_err(|error| Error::Message(format!("artifact capability route failed: {error}")))?;
+    Ok(router)
 }
 
 fn sha256_digest(bytes: &[u8]) -> String {

@@ -844,10 +844,11 @@ pub fn compose_application_router(
         rustok_cart::guest_access_http::resolve,
     ));
 
+    #[cfg(feature = "mcp-host")]
+    let router = router.layer(axum_middleware::from_fn(
+        middleware::mcp_scaffold_workspace::authorize_workspace,
+    ));
     let router = router
-        .layer(axum_middleware::from_fn(
-            middleware::mcp_scaffold_workspace::authorize_workspace,
-        ))
         .layer(axum_middleware::from_fn_with_state(
             middleware_runtime_ctx.clone(),
             middleware::channel::resolve,
