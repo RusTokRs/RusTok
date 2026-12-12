@@ -27,6 +27,10 @@ use crate::ports::{
 };
 use crate::settings_schema::validate_tenant_settings;
 
+// 11 bind parameters per locale: 64 rows remain below even the older
+// SQLite limit of 999 parameters per statement.
+const LOCALE_POLICY_INSERT_BATCH_ROWS: usize = 64;
+
 pub type TenantResult<T> = Result<T, TenantError>;
 
 pub struct TenantService {
@@ -727,45 +731,49 @@ impl TenantService {
 
         let now: sea_orm::prelude::DateTimeWithTimeZone = chrono::Utc::now().into();
         let backend = txn.get_database_backend();
-        let mut insert_locales = Query::insert();
-        insert_locales.into_table(tenant_locale::Entity).columns([
-            tenant_locale::Column::Id,
-            tenant_locale::Column::TenantId,
-            tenant_locale::Column::Locale,
-            tenant_locale::Column::Name,
-            tenant_locale::Column::NativeName,
-            tenant_locale::Column::IsDefault,
-            tenant_locale::Column::IsEnabled,
-            tenant_locale::Column::FallbackLocale,
-            tenant_locale::Column::PolicyRevision,
-            tenant_locale::Column::CreatedAt,
-            tenant_locale::Column::UpdatedAt,
-        ]);
-        for locale in &request.locales {
-            insert_locales
-                .values(
-                    [
-                        generate_id().into(),
-                        key.clone(),
-                        locale.locale.as_str().into(),
-                        locale.name.as_str().into(),
-                        locale.native_name.as_str().into(),
-                        locale.is_default.into(),
-                        locale.is_enabled.into(),
-                        locale
-                            .fallback_locale
-                            .as_ref()
-                            .map(|fallback| fallback.as_str())
-                            .into(),
-                        next_revision.into(),
-                        now.into(),
-                        now.into(),
-                    ]
-                    .map(Expr::val),
-                )
-                .map_err(|error| DbErr::Custom(error.to_string()))?;
+        // Bound each statement without splitting the transaction, revision,
+        // receipt or events across batches.
+        for batch in request.locales.chunks(LOCALE_POLICY_INSERT_BATCH_ROWS) {
+            let mut insert_locales = Query::insert();
+            insert_locales.into_table(tenant_locale::Entity).columns([
+                tenant_locale::Column::Id,
+                tenant_locale::Column::TenantId,
+                tenant_locale::Column::Locale,
+                tenant_locale::Column::Name,
+                tenant_locale::Column::NativeName,
+                tenant_locale::Column::IsDefault,
+                tenant_locale::Column::IsEnabled,
+                tenant_locale::Column::FallbackLocale,
+                tenant_locale::Column::PolicyRevision,
+                tenant_locale::Column::CreatedAt,
+                tenant_locale::Column::UpdatedAt,
+            ]);
+            for locale in batch {
+                insert_locales
+                    .values(
+                        [
+                            generate_id().into(),
+                            key.clone(),
+                            locale.locale.as_str().into(),
+                            locale.name.as_str().into(),
+                            locale.native_name.as_str().into(),
+                            locale.is_default.into(),
+                            locale.is_enabled.into(),
+                            locale
+                                .fallback_locale
+                                .as_ref()
+                                .map(|fallback| fallback.as_str())
+                                .into(),
+                            next_revision.into(),
+                            now.into(),
+                            now.into(),
+                        ]
+                        .map(Expr::val),
+                    )
+                    .map_err(|error| DbErr::Custom(error.to_string()))?;
+            }
+            txn.execute_raw(backend.build(&insert_locales)).await?;
         }
-        txn.execute_raw(backend.build(&insert_locales)).await?;
 
         let mut active_tenant: tenant::ActiveModel = tenant.into();
         active_tenant.default_locale = Set(default_locale.as_str().to_string());

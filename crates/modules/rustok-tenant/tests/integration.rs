@@ -1315,6 +1315,89 @@ async fn tenant_locale_policy_replay_rejects_mismatched_receipt_evidence() {
 }
 
 #[tokio::test]
+async fn sqlite_locale_policy_batches_large_replacements_without_partial_commit() {
+    let db = setup_db().await;
+    let service = outbox_service(db.clone());
+    let tenant = service
+        .create_tenant(CreateTenantInput {
+            name: "Large locale policy".into(),
+            slug: "large-locale-policy".into(),
+            domain: None,
+        })
+        .await
+        .unwrap();
+    let read_context = locale_port_context(tenant.id, None);
+    let initial = service
+        .read_locale_policy(read_context.clone())
+        .await
+        .unwrap();
+
+    // With eleven parameters per row this would exceed the bundled SQLite
+    // limit if the replacement were inserted as one statement.
+    let mut locales = initial.locales.clone();
+    locales.extend((0..3_000).map(|i| {
+        // Variants remain part of the canonical tag; extensions do not.
+        locale_entry(&format!("en-v{i:04}"), false, false, Some("en"))
+    }));
+    let request = ReplaceTenantLocalePolicyRequest {
+        expected_revision: initial.revision,
+        locales,
+    };
+    let write_context = locale_port_context(tenant.id, Some("large-locale-policy"));
+
+    db.execute_unprepared(
+        "CREATE TRIGGER reject_later_locale_batch BEFORE INSERT ON tenant_locales
+         WHEN NEW.locale = 'en-v0099'
+         BEGIN SELECT RAISE(ABORT, 'later locale batch failed'); END",
+    )
+    .await
+    .unwrap();
+    let before_events = SysEvents::find().all(&db).await.unwrap().len();
+    assert!(
+        service
+            .replace_locale_policy(write_context.clone(), request.clone())
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        service
+            .read_locale_policy(read_context.clone())
+            .await
+            .unwrap(),
+        initial
+    );
+    assert_eq!(
+        SysEvents::find().all(&db).await.unwrap().len(),
+        before_events
+    );
+
+    db.execute_unprepared("DROP TRIGGER reject_later_locale_batch")
+        .await
+        .unwrap();
+    let applied = service
+        .replace_locale_policy(write_context.clone(), request.clone())
+        .await
+        .unwrap();
+    assert_eq!(applied.locales.len(), 3_002);
+    assert_eq!(applied.revision, initial.revision + 1);
+    assert_eq!(
+        service.read_locale_policy(read_context).await.unwrap(),
+        applied
+    );
+    assert_eq!(
+        service
+            .replace_locale_policy(write_context, request)
+            .await
+            .unwrap(),
+        applied
+    );
+    assert_eq!(
+        SysEvents::find().all(&db).await.unwrap().len(),
+        before_events + 1
+    );
+}
+
+#[tokio::test]
 async fn tenant_locale_policy_adds_french_and_switches_default_without_losing_languages() {
     let db = setup_db().await;
     let service = outbox_service(db.clone());

@@ -102,7 +102,10 @@ domain contract and must not dissolve into middleware or host-specific logic.
   winner in one transaction; new stale commands still conflict. Replay
   verifies that the stored response matches the requested tenant, next
   revision, default and locale entries. Later changes do not invalidate an
-  exact historical replay, and existing response ordering is preserved;
+  exact historical replay, and existing response ordering is preserved.
+  Locale rows are inserted in bounded statements so large replacements do not
+  hit SQLite's parameter limit; all batches still share one transaction,
+  revision, receipt and event set;
 - locale-policy reads obtain the tenant default and locale rows in one
   statement. SQLite resolves the parent through the same indexed UUID
   representations as tenant metadata, rejects ambiguous parents, and joins
