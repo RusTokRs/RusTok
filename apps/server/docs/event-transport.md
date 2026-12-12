@@ -762,6 +762,13 @@ broker administrator. Run:
 rustok-server retire-journal-successor-to-outbox manifest.json <transition-observation-uuid> <retirement-operator-uuid> --attest-offline
 ```
 
+The destination is explicitly Outbox. Events coordinates global settlement
+and atomic retirement; its internal target contract supplies the relay
+execution-policy admission and local resume checks. The command does not
+admit another backend or migrate the independent Iggy Module Build consumer.
+Any additional destination requires implemented admission, subscription
+restoration and continuation contracts, not just a selectable profile.
+
 The operator command reruns the complete global settlement; it never consumes
 a saved diagnostic report as authority. The relay execution policy is bound
 or verified first, followed by owner and neutral receipt fences, the Events
