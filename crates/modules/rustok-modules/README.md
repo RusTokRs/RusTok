@@ -524,3 +524,8 @@ Restore logical cleanup now reserves one permanent per-key DELETE effect in
 the owner database before dispatch. A missing return blocks observation and
 hold release; external reconciliation of uncertain deletes and distributed
 version-specific AWS maintenance remain incomplete.
+
+Uncertain logical DELETEs can now be settled by an independently verified
+terminal-effect attestation without recording a provider return or allowing
+resubmission. The host verifier remains default-deny and is not composed in
+production; distributed physical-version execution remains incomplete.

@@ -2815,3 +2815,15 @@ This is not a provider-side exactly-once guarantee or a version deletion
 journal; SDK retries, pre-upgrade dispatches, external operators and independent
 reconciliation of an uncertain return remain production evidence boundaries.
 No automatic reset or timeout recovery is supplied. Regression sources unrun.
+
+The owner `reconcile_restore_delete` command binds a distinct evidence ID,
+digest and attestor to the original durable per-key dispatch identity, actual
+runtime and cleanup authorization. The default-deny reconciliation port must
+authenticate terminal no-further-effect evidence, including paused processes
+and provider/SDK retries. Exact attestation replay while the drain is active
+returns the original receipt; conflicting attestations fail. Reconciliation
+never writes a provider-return timestamp, never authorizes another DELETE,
+and never substitutes for logical absence or terminal completion evidence.
+A still-present key needs separately reviewed external resolution; no
+automatic resend exists. Production verifier composition and physical-version
+execution remain open. Regression sources unrun.

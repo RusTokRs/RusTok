@@ -2759,3 +2759,8 @@ The standalone restore logical DELETE path now has an owner-database per-key
 one-attempt journal and an unresolved-effect gate at absence/finalization.
 External reconciliation, SDK dispatch semantics and distributed exact-version
 maintenance remain open. Source regression changes are unrun.
+
+The owner now supports distinct, permanent terminal-effect reconciliation
+attestations for uncertain logical DELETEs, without resubmission or synthetic
+provider returns. Production evidence authentication remains uncomposed;
+a present object needs separately reviewed external resolution.

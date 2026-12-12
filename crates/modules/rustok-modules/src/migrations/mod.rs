@@ -140,6 +140,7 @@ mod m20261212_000311_restore_cleanup_authorizations;
 mod m20261212_000312_restore_cleanup_absence;
 mod m20261212_000313_restore_cleanup_finalization;
 mod m20261212_000314_restore_delete_effects;
+mod m20261212_000315_restore_delete_reconciliation;
 
 use sea_orm_migration::prelude::MigrationTrait;
 
@@ -287,6 +288,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261212_000312_restore_cleanup_absence::Migration),
         Box::new(m20261212_000313_restore_cleanup_finalization::Migration),
         Box::new(m20261212_000314_restore_delete_effects::Migration),
+        Box::new(m20261212_000315_restore_delete_reconciliation::Migration),
     ]
 }
 

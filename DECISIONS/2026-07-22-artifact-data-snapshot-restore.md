@@ -82,6 +82,12 @@ dispatch reservation under the same owner locks. Record a definitive return
 separately; unresolved reservations prohibit new dispatch for that key and
 block absence/finalization even if HEAD returns NotFound. Independently
 reconcile uncertain effects before terminal release; no elapsed-time reset.
+A distinct immutable reconciliation attestation binds the exact original
+logical DELETE, runtime and cleanup authorization to independently verified
+terminal no-further-effect evidence. It cannot create a provider return,
+permit another dispatch or replace the final absence/completion checks.
+Exact replay is supported while the drain remains active; the host port
+is default-deny until independently composed.
 This is distinct from physical version deletion, external operator effects,
 and SDK-level request retries. This is logical object absence, not erasure of historical
 versions or power-loss-durable media reclamation; reappearance after an

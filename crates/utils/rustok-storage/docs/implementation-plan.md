@@ -136,3 +136,8 @@ Modules now reserves durable per-key logical DELETE effects under its restore
 authorization before dispatch, blocking repeat dispatch and unresolved hold
 release. This is not distributed exact-version AWS execution; independent
 uncertain-effect reconciliation and provider verification remain open.
+
+Modules supports immutable independent reconciliation of uncertain logical
+DELETE effects, with a default-deny host verifier and no automatic resend.
+Production attestation authentication and distributed physical-version
+execution remain open.
