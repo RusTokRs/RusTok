@@ -2793,3 +2793,14 @@ It does not mutate storage or authenticate the selection provenance.
 The host verifier must independently establish the original deployment,
 writer exclusion, provider retention and durable completion; no automatic
 hold release is enabled by the report. Source regressions are unrun.
+
+### AWS exact version maintenance
+
+The [offline Storage operator procedure](../../../utils/rustok-storage/scripts/README.md#aws-s3-exact-restore-version-maintenance-exclusive-offline-maintenance)
+can remove one independently reviewed non-null version of an abandoned,
+already hidden exact restore key. It refuses protection or inventory drift,
+visible payloads, outstanding listed uploads, protected bucket settings and
+marker removal while payload versions remain. The operation is not a host
+verification port and cannot release the hold; separately authenticate the
+owner authorization, provider fence and completion evidence. No provider
+execution evidence is claimed.

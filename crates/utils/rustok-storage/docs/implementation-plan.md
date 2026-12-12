@@ -112,3 +112,9 @@ Exact-key AWS restore cleanup inspection is implemented in source with
 bounded two-pass version/current-object/multipart listing and read-only
 configuration drift checks. Independent provider fencing, authenticated
 deployment binding and production verifier composition remain open.
+
+AWS exact restore version removal is implemented in source for the narrow
+unprotected, version-enabled, already-hidden case. All payload versions
+must be absent before marker removal. Protected/null-version buckets,
+authenticated writer fencing, replica/reclamation guarantees and production
+completion verifier composition remain open.

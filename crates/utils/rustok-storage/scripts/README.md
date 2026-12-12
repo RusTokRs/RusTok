@@ -289,3 +289,57 @@ the owner evidence at completion. AWS provider references:
 [ListMultipartUploads](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListMultipartUploads.html).
 Offline regression source (unrun):
 `python3 -m unittest discover -s crates/utils/rustok-storage/scripts -p test_aws_s3_restore_cleanup_inspect.py`.
+
+## AWS S3 exact restore version maintenance (exclusive offline maintenance)
+
+The single-version tool `aws-s3-restore-version-maintenance.py` reuses the
+reviewed exact restore selection above and the same two-pass inspector.
+It operates only on commercial AWS general-purpose buckets with versioning
+enabled, MFA Delete disabled, no Object Lock configuration and no Lifecycle
+or replication configuration. Access denial or uncertain configuration
+fails closed. This conservative scope intentionally excludes protected
+buckets and mutable null versions. Never disable protections to use it.
+
+Only an already hidden exact restore key (one latest delete marker, no
+current payload and no listed multipart uploads) is eligible. Remove
+noncurrent payload versions individually before any delete marker; a marker
+must never expose an older payload. Choose a single non-null Version ID
+from the reviewed listing; no wildcard, batch, unversioned delete,
+governance bypass, MFA secret, or automatic retry is supported.
+
+```sh
+umask 077
+python3 aws-s3-restore-version-maintenance.py --profile maintenance plan \
+  --selection "$PRIVATE_DIR/selection.json" --confirm-selection-sha256 "$REVIEWED_SELECTION_DIGEST" \
+  --key "$EXACT_KEY" --version-id "$EXACT_VERSION_ID" --kind version > "$PRIVATE_DIR/version-plan.json"
+# Independently verify durable owner authorization, retention/legal obligations,
+# original deployment, writer/provider/admin exclusion and exact plan digest.
+python3 aws-s3-restore-version-maintenance.py --profile maintenance apply \
+  --plan "$PRIVATE_DIR/version-plan.json" --confirm-plan-sha256 "$REVIEWED_PLAN_DIGEST" \
+  --exclusive-drain --owner-approved-abandonment --retention-reviewed
+python3 aws-s3-restore-version-maintenance.py --profile maintenance inspect \
+  --plan "$PRIVATE_DIR/version-plan.json" --confirm-plan-sha256 "$REVIEWED_PLAN_DIGEST"
+```
+
+For marker removal use a newly reviewed plan with `--kind delete_marker`
+only after no payload versions remain for that key. Apply checks the full
+reviewed inventory and bucket protection state again, submits exactly one
+version-specific DeleteObject, requires matching response identity and
+verifies the expected inventory difference with repeated listings. Other
+keys/versions must remain unchanged; the selected key may only change its
+latest marker designation when a marker is removed. An uncertain call,
+mismatched acknowledgement or partial outcome is not retry authority.
+Preserve the plan, run inspect, and independently reconcile any remaining
+provider effects before preparing a new reviewed plan. Inspect returns 2
+for unchanged listings, 0 for the exact expected absence observation, 1
+for failure or other drift. No deletion provenance is inferred from absence.
+
+Operator flags acknowledge external obligations; they do not enforce writer,
+provider, mount, credential or policy exclusion. Existing replicas, backups,
+in-flight requests, or physical allocation may survive. No finalization
+authority or production integration is supplied. Review the AWS
+[DeleteObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_DeleteObject.html),
+[Object Lock configuration](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObjectLockConfiguration.html)
+and [delete marker](https://docs.aws.amazon.com/AmazonS3/latest/userguide/ManagingDelMarkers.html)
+contracts. Offline regression source (unrun):
+`python3 -m unittest discover -s crates/utils/rustok-storage/scripts -p test_aws_s3_restore_version_maintenance.py`.

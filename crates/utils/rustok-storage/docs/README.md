@@ -169,3 +169,13 @@ and multipart uploads. It is observation only, not an atomic snapshot,
 authenticated deployment identity, writer fence or terminal release authority.
 Multipart maintenance now requires ListParts NoSuchUpload rather than an
 empty successful part listing for absence. Regression sources are unrun.
+
+The [exact AWS restore version maintenance](../scripts/README.md#aws-s3-exact-restore-version-maintenance-exclusive-offline-maintenance)
+procedure supports a single reviewed non-null version-specific deletion for
+an already hidden abandoned restore key in an unprotected version-enabled
+bucket. Payload versions precede all marker removal; live current objects,
+multipart uploads, Object Lock, MFA Delete, Lifecycle and replication
+prevent this path. The tool requires matching inventory/protection before
+mutation and checks the expected absence delta afterwards. No automatic
+retries, retention bypass, producer fencing or release authority. Source
+regressions are unrun.
