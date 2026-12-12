@@ -177,12 +177,14 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
             let projector = ModuleControlPlane::with_infrastructure(ctx.db_clone(), infrastructure)
                 .artifact_event_projector(ArtifactEventDeliveryConfig::default())
                 .map_err(iggy_start_error)?;
+            let required_groups = super::event_delivery_settings_service::required_iggy_consumer_groups(journal)?;
             let broker = open_configured_iggy(ctx, &stop).await?;
             let admission = rustok_events_module::admit_iggy_publisher_route(
                 &transport,
                 &journal.publication,
                 &broker,
                 settings.runtime.runs_background_workers(),
+                &required_groups,
             )
             .await;
             if let Err(error) = admission {
