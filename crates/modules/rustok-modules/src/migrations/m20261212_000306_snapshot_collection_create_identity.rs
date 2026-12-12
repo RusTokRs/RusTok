@@ -23,20 +23,23 @@ impl MigrationTrait for Migration {
         db.execute_unprepared(&format!(
             "ALTER TABLE module_artifact_data_snapshot_collections
              ADD COLUMN create_idempotency_key {id_type} NULL"
-        )).await?;
+        ))
+        .await?;
         db.execute_unprepared(
             "ALTER TABLE module_artifact_data_snapshot_collections
              ADD COLUMN create_request_digest TEXT NULL
              CHECK ((create_idempotency_key IS NULL AND create_request_digest IS NULL)
                  OR (create_idempotency_key IS NOT NULL AND create_request_digest IS NOT NULL
-                     AND length(create_request_digest)=71 AND completed_at IS NOT NULL))"
-        ).await?;
+                     AND length(create_request_digest)=71 AND completed_at IS NOT NULL))",
+        )
+        .await?;
         db.execute_unprepared(
             "CREATE UNIQUE INDEX idx_snapshot_collection_create_identity
              ON module_artifact_data_snapshot_collections
              (tenant_id,data_owner_id,namespace_instance_id,create_idempotency_key)
-             WHERE create_idempotency_key IS NOT NULL"
-        ).await?;
+             WHERE create_idempotency_key IS NOT NULL",
+        )
+        .await?;
         // Historical completed receipts have already lost the create key.
         // Do not guess it from the unrelated collection command identity.
         match backend {
@@ -63,20 +66,24 @@ impl MigrationTrait for Migration {
                     "CREATE TRIGGER module_artifact_snapshot_collection_create_update
                      BEFORE UPDATE ON module_artifact_data_snapshot_collections
                      WHEN OLD.create_idempotency_key IS NOT NULL
-                     BEGIN SELECT RAISE(ABORT, 'Collected snapshot identity is immutable'); END"
-                ).await?;
+                     BEGIN SELECT RAISE(ABORT, 'Collected snapshot identity is immutable'); END",
+                )
+                .await?;
                 db.execute_unprepared(
                     "CREATE TRIGGER module_artifact_snapshot_collection_create_delete
                      BEFORE DELETE ON module_artifact_data_snapshot_collections
                      WHEN OLD.create_idempotency_key IS NOT NULL
-                     BEGIN SELECT RAISE(ABORT, 'Collected snapshot identity is immutable'); END"
-                ).await?;
+                     BEGIN SELECT RAISE(ABORT, 'Collected snapshot identity is immutable'); END",
+                )
+                .await?;
             }
         }
         Ok(())
     }
 
     async fn down(&self, _manager: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Custom("Collected snapshot command identity cannot be discarded safely".into()))
+        Err(DbErr::Custom(
+            "Collected snapshot command identity cannot be discarded safely".into(),
+        ))
     }
 }

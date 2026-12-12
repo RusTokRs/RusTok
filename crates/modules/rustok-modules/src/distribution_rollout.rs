@@ -395,7 +395,8 @@ where
         command: ModuleStaticDistributionRolloutRequest,
         binding: &crate::ModuleStaticDistributionInstallBinding,
     ) -> Result<ModuleStaticDistributionRolloutReceipt, ModuleStaticDistributionRolloutError> {
-        self.request_with_install_binding(command, Some(binding)).await
+        self.request_with_install_binding(command, Some(binding))
+            .await
     }
 
     pub async fn request(
@@ -1246,7 +1247,8 @@ where
     pub async fn observe_install_bound(
         &self,
         command: &ModuleStaticDistributionRolloutRequest,
-    ) -> Result<Option<ObservedStaticDistributionRollout>, ModuleStaticDistributionRolloutError> {
+    ) -> Result<Option<ObservedStaticDistributionRollout>, ModuleStaticDistributionRolloutError>
+    {
         validate_request(command)?;
         if command.installer_preparation_digest.is_none() {
             return Err(ModuleStaticDistributionRolloutError::InvalidCommand);
@@ -1345,7 +1347,9 @@ async fn observe_static_distribution_rollout(
         ModuleStaticDistributionRolloutStatus::Converged => {}
     }
 
-    let release_state = load_release_state(&transaction, false).await.map_err(release_error)?;
+    let release_state = load_release_state(&transaction, false)
+        .await
+        .map_err(release_error)?;
     let release = load_release_record(&transaction, expected_release_id, false)
         .await
         .map_err(release_error)?;

@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::{
     entities::{delivery_attempt, mention_email_reconciliation as receipt},
-    mention_email_delivery::{UNKNOWN, REFUSED},
+    mention_email_delivery::{REFUSED, UNKNOWN},
     model::{DeliveryStatus, NotificationChannel},
 };
 
@@ -120,7 +120,10 @@ impl MentionEmailReconciliationService {
             .filter(Column::TenantId.eq(request.tenant_id))
             .filter(Column::NotificationId.eq(request.notification_id))
             .filter(Column::Channel.eq(NotificationChannel::Email))
-            .filter(Column::IdempotencyKey.eq(format!("forum-mention-email:{}", request.notification_id)))
+            .filter(
+                Column::IdempotencyKey
+                    .eq(format!("forum-mention-email:{}", request.notification_id)),
+            )
             .filter(Column::AttemptCount.eq(request.expected.attempt_count));
         if identity.one(&txn).await?.is_none() {
             txn.rollback().await?;
@@ -129,9 +132,13 @@ impl MentionEmailReconciliationService {
 
         let now = Utc::now().fixed_offset();
         let (status, error_code, sent_at) = match request.decision {
-            MentionEmailTerminalDecision::ConfirmedAccepted => (DeliveryStatus::Sent, None, Some(now)),
+            MentionEmailTerminalDecision::ConfirmedAccepted => {
+                (DeliveryStatus::Sent, None, Some(now))
+            }
             MentionEmailTerminalDecision::ConfirmedNotAccepted => (
-                DeliveryStatus::PermanentError, Some(REFUSED.to_string()), None,
+                DeliveryStatus::PermanentError,
+                Some(REFUSED.to_string()),
+                None,
             ),
         };
         let changed = delivery_attempt::Entity::update_many()
@@ -139,7 +146,10 @@ impl MentionEmailReconciliationService {
             .filter(Column::TenantId.eq(request.tenant_id))
             .filter(Column::NotificationId.eq(request.notification_id))
             .filter(Column::Channel.eq(NotificationChannel::Email))
-            .filter(Column::IdempotencyKey.eq(format!("forum-mention-email:{}", request.notification_id)))
+            .filter(
+                Column::IdempotencyKey
+                    .eq(format!("forum-mention-email:{}", request.notification_id)),
+            )
             .filter(Column::AttemptCount.eq(request.expected.attempt_count))
             .filter(Column::Status.eq(DeliveryStatus::PermanentError))
             .filter(Column::LastErrorCode.eq(UNKNOWN))
@@ -173,15 +183,17 @@ impl MentionEmailReconciliationService {
             .one(&txn)
             .await?;
         txn.rollback().await?;
-        Ok(if recorded.is_some_and(|row| {
-            row.attempt_count == request.expected.attempt_count
-                && row.actor_id == actor_id
-                && row.evidence_id == request.evidence_id
-                && row.decision == request.decision.code()
-        }) {
-            MentionEmailReconciliationResult::AlreadyResolved
-        } else {
-            MentionEmailReconciliationResult::Conflict
-        })
+        Ok(
+            if recorded.is_some_and(|row| {
+                row.attempt_count == request.expected.attempt_count
+                    && row.actor_id == actor_id
+                    && row.evidence_id == request.evidence_id
+                    && row.decision == request.decision.code()
+            }) {
+                MentionEmailReconciliationResult::AlreadyResolved
+            } else {
+                MentionEmailReconciliationResult::Conflict
+            },
+        )
     }
 }

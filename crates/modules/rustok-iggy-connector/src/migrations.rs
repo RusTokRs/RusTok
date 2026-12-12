@@ -9,9 +9,9 @@ pub use consumer_poison_inspection::{
     ConsumerPoisonReceiptInspector, ConsumerPoisonReceiptSummary,
 };
 pub use consumer_poison_receipt::{
-    ConsumerPoisonClaimGuard, ConsumerPoisonIdentity, ConsumerPoisonPublishClaim, ConsumerPoisonReceipt,
-    fence_owner_poison_claim,
-    ConsumerPoisonReceiptError, ConsumerPoisonReceiptState, ConsumerPoisonReceiptStore,
+    ConsumerPoisonClaimGuard, ConsumerPoisonIdentity, ConsumerPoisonPublishClaim,
+    ConsumerPoisonReceipt, ConsumerPoisonReceiptError, ConsumerPoisonReceiptState,
+    ConsumerPoisonReceiptStore, fence_owner_poison_claim,
 };
 
 pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
@@ -328,14 +328,18 @@ mod m20261211_000001_scope_consumer_poison_receipts {
             let transaction = manager.get_connection().begin().await?;
             match manager.get_database_backend() {
                 DatabaseBackend::Postgres => {
-                    transaction.execute_unprepared(r#"
+                    transaction
+                        .execute_unprepared(
+                            r#"
 ALTER TABLE iggy_consumer_poison_receipts ADD COLUMN publication_id UUID;
 UPDATE iggy_consumer_poison_receipts SET publication_id = delivery_id;
 ALTER TABLE iggy_consumer_poison_receipts
     ALTER COLUMN publication_id SET NOT NULL,
     DROP CONSTRAINT iggy_consumer_poison_receipts_pkey,
     ADD PRIMARY KEY (consumer_group, delivery_id);
-"#).await?;
+"#,
+                        )
+                        .await?;
                 }
                 DatabaseBackend::Sqlite => {
                     transaction.execute_unprepared(RENAME_OLD).await?;
@@ -344,7 +348,11 @@ ALTER TABLE iggy_consumer_poison_receipts
                         "INSERT INTO iggy_consumer_poison_receipts ({COLUMNS}, publication_id) SELECT {COLUMNS}, delivery_id FROM iggy_consumer_poison_receipts_previous; DROP TABLE iggy_consumer_poison_receipts_previous;"
                     )).await?;
                 }
-                backend => return Err(DbErr::Custom(format!("Unsupported poison receipt backend {backend:?}"))),
+                backend => {
+                    return Err(DbErr::Custom(format!(
+                        "Unsupported poison receipt backend {backend:?}"
+                    )));
+                }
             }
             transaction.commit().await
         }
@@ -358,26 +366,37 @@ ALTER TABLE iggy_consumer_poison_receipts
                 "SELECT 1 FROM iggy_consumer_poison_receipts WHERE publication_id <> delivery_id LIMIT 1".to_owned(),
             )).await?;
             if incompatible.is_some() {
-                return Err(DbErr::Custom("Cannot downgrade group-scoped poison publication receipts".to_owned()));
+                return Err(DbErr::Custom(
+                    "Cannot downgrade group-scoped poison publication receipts".to_owned(),
+                ));
             }
             match manager.get_database_backend() {
                 DatabaseBackend::Postgres => {
-                    transaction.execute_unprepared(r#"
+                    transaction
+                        .execute_unprepared(
+                            r#"
 ALTER TABLE iggy_consumer_poison_receipts
     DROP CONSTRAINT iggy_consumer_poison_receipts_pkey,
     ADD PRIMARY KEY (delivery_id),
     DROP COLUMN publication_id;
-"#).await?;
+"#,
+                        )
+                        .await?;
                 }
                 DatabaseBackend::Sqlite => {
                     transaction.execute_unprepared(RENAME_OLD).await?;
                     super::m20260728_000001_create_consumer_poison_receipts::Migration
-                        .up(&SchemaManager::new(&transaction)).await?;
+                        .up(&SchemaManager::new(&transaction))
+                        .await?;
                     transaction.execute_unprepared(&format!(
                         "INSERT INTO iggy_consumer_poison_receipts ({COLUMNS}) SELECT {COLUMNS} FROM iggy_consumer_poison_receipts_previous; DROP TABLE iggy_consumer_poison_receipts_previous;"
                     )).await?;
                 }
-                backend => return Err(DbErr::Custom(format!("Unsupported poison receipt backend {backend:?}"))),
+                backend => {
+                    return Err(DbErr::Custom(format!(
+                        "Unsupported poison receipt backend {backend:?}"
+                    )));
+                }
             }
             transaction.commit().await
         }

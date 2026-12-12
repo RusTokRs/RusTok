@@ -22,7 +22,10 @@ use uuid::Uuid;
 /// already supplied by an integrated host. No database or disk reads happen
 /// during provider listing; write admission verifies the current composition.
 pub fn attach_standalone_blog_admission(host: HostRuntimeContext) -> HostRuntimeContext {
-    if host.shared_get::<SharedScheduledPublishAdmission>().is_some() {
+    if host
+        .shared_get::<SharedScheduledPublishAdmission>()
+        .is_some()
+    {
         return host;
     }
     let registry = host
@@ -67,7 +70,9 @@ impl ScheduledPublishAdmission for StandaloneBlogAdmission {
                 BlogError::invariant("Blog scheduled publication policy unavailable")
             })?;
         if !selected || !policy.decision("blog").enabled {
-            return Err(BlogError::Forbidden("Blog is not enabled for this tenant".into()));
+            return Err(BlogError::Forbidden(
+                "Blog is not enabled for this tenant".into(),
+            ));
         }
         Ok(())
     }
@@ -107,55 +112,85 @@ fn resolve_inputs(
             )));
         }
     }
-    let root = package_root.canonicalize()
+    let root = package_root
+        .canonicalize()
         .map_err(|error| configuration(format!("package root unavailable: {error}")))?;
     let mut corequisites = Vec::new();
     for (slug, spec) in &manifest.modules {
         let compiled = registry.get(slug);
         if compiled.is_none() && spec.runtime != "extension" {
-            return Err(configuration(format!("serving module '{slug}' is absent from the compiled registry")));
+            return Err(configuration(format!(
+                "serving module '{slug}' is absent from the compiled registry"
+            )));
         }
         // A missing package is not proof that it declares no co-requisites.
         // External/promoted sources must be materialized as verified package
         // paths before this standalone adapter can admit writes.
-        let relative = spec.path.as_ref()
+        let relative = spec
+            .path
+            .as_ref()
             .filter(|_| spec.source == "path")
             .ok_or_else(|| configuration(format!("package evidence unavailable for '{slug}'")))?;
-        let path = root.join(relative).join("rustok-module.toml").canonicalize()
+        let path = root
+            .join(relative)
+            .join("rustok-module.toml")
+            .canonicalize()
             .map_err(|error| configuration(format!("package '{slug}' unavailable: {error}")))?;
         if !path.starts_with(&root) {
-            return Err(configuration(format!("package '{slug}' escapes the package root")));
+            return Err(configuration(format!(
+                "package '{slug}' escapes the package root"
+            )));
         }
         let raw = std::fs::read_to_string(&path)
             .map_err(|error| configuration(format!("package '{slug}' unreadable: {error}")))?;
         let package = rustok_manifest::parse_module_package_manifest(&raw)
             .map_err(|error| configuration(format!("package '{slug}' invalid: {error}")))?;
         if package.module.slug != *slug {
-            return Err(configuration(format!("package identity mismatch for '{slug}'")));
+            return Err(configuration(format!(
+                "package identity mismatch for '{slug}'"
+            )));
         }
         if let Some(module) = compiled {
             if package.module.version != module.version()
-                || spec.version.as_deref().is_some_and(|version| version != module.version())
+                || spec
+                    .version
+                    .as_deref()
+                    .is_some_and(|version| version != module.version())
             {
-                return Err(configuration(format!("package version mismatch for '{slug}'")));
+                return Err(configuration(format!(
+                    "package version mismatch for '{slug}'"
+                )));
             }
-            let declared = spec.depends_on.iter().flatten().map(String::as_str)
+            let declared = spec
+                .depends_on
+                .iter()
+                .flatten()
+                .map(String::as_str)
                 .chain(package.dependencies.keys().map(String::as_str))
                 .collect::<BTreeSet<_>>();
-            let compiled_dependencies = module.dependencies().iter().copied().collect::<BTreeSet<_>>();
+            let compiled_dependencies = module
+                .dependencies()
+                .iter()
+                .copied()
+                .collect::<BTreeSet<_>>();
             if declared != compiled_dependencies {
-                return Err(configuration(format!("package dependency mismatch for '{slug}'")));
+                return Err(configuration(format!(
+                    "package dependency mismatch for '{slug}'"
+                )));
             }
         }
-        let requirements = rustok_manifest::parse_package_corequisites(&raw)
-            .map_err(|error| configuration(format!("package co-requisites for '{slug}' invalid: {error}")))?;
-        corequisites.extend(requirements.into_iter().map(|(required_module_slug, version_requirement)| {
-            ModuleEffectivePolicyCoRequisite {
+        let requirements = rustok_manifest::parse_package_corequisites(&raw).map_err(|error| {
+            configuration(format!(
+                "package co-requisites for '{slug}' invalid: {error}"
+            ))
+        })?;
+        corequisites.extend(requirements.into_iter().map(
+            |(required_module_slug, version_requirement)| ModuleEffectivePolicyCoRequisite {
                 module_slug: slug.clone(),
                 required_module_slug,
                 version_requirement,
-            }
-        }));
+            },
+        ));
     }
     Ok((true, defaults, corequisites))
 }
@@ -166,16 +201,23 @@ mod tests {
     use serde_json::json;
 
     fn snapshot(manifest: serde_json::Value) -> ModuleCompositionSnapshot {
-        ModuleCompositionSnapshot { revision: 1, manifest_hash: "fixture".into(), manifest }
+        ModuleCompositionSnapshot {
+            revision: 1,
+            manifest_hash: "fixture".into(),
+            manifest,
+        }
     }
 
     #[test]
     fn absent_blog_never_admits_even_with_retained_defaults() {
         let (selected, _, _) = resolve_inputs(
-            snapshot(json!({"schema": 2, "modules": {}, "settings": {"default_enabled": ["blog"]}})),
+            snapshot(
+                json!({"schema": 2, "modules": {}, "settings": {"default_enabled": ["blog"]}}),
+            ),
             &ModuleRegistry::new().register(rustok_blog::BlogModule),
             Path::new("not-needed"),
-        ).unwrap();
+        )
+        .unwrap();
         assert!(!selected);
     }
 
@@ -186,11 +228,21 @@ mod tests {
             "modules": {"blog": {"crate": "rustok-blog", "source": "path", "path": "missing-blog"}},
             "settings": {"default_enabled": []}
         });
-        assert!(resolve_inputs(snapshot(manifest.clone()), &ModuleRegistry::new(), Path::new(".")).is_err());
-        assert!(resolve_inputs(
-            snapshot(manifest),
-            &ModuleRegistry::new().register(rustok_blog::BlogModule),
-            Path::new("."),
-        ).is_err());
+        assert!(
+            resolve_inputs(
+                snapshot(manifest.clone()),
+                &ModuleRegistry::new(),
+                Path::new(".")
+            )
+            .is_err()
+        );
+        assert!(
+            resolve_inputs(
+                snapshot(manifest),
+                &ModuleRegistry::new().register(rustok_blog::BlogModule),
+                Path::new("."),
+            )
+            .is_err()
+        );
     }
 }

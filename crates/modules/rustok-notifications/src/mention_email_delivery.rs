@@ -116,7 +116,9 @@ impl MentionEmailDelivery {
         let existing = self.attempt(tenant_id, &key).await?;
         if let Some(attempt) = existing.as_ref() {
             if !retryable_attempt(attempt)
-                || attempt.next_attempt_at.is_none_or(|at| at > Utc::now().fixed_offset())
+                || attempt
+                    .next_attempt_at
+                    .is_none_or(|at| at > Utc::now().fixed_offset())
             {
                 return self.existing_outcome(attempt.clone()).await;
             }
@@ -394,7 +396,11 @@ impl MentionEmailDelivery {
         let now = Utc::now().fixed_offset();
         let (status, code, sent_at, next_attempt_at, dispatch) = match outcome {
             MentionEmailOutcome::Accepted => (
-                DeliveryStatus::Sent, None, Some(now), None, MentionEmailDispatch::Accepted,
+                DeliveryStatus::Sent,
+                None,
+                Some(now),
+                None,
+                MentionEmailDispatch::Accepted,
             ),
             MentionEmailOutcome::RetryableNotAccepted if attempt_count < MAX_ATTEMPTS => (
                 DeliveryStatus::RetryableError,
@@ -404,13 +410,25 @@ impl MentionEmailDelivery {
                 MentionEmailDispatch::RetryScheduled,
             ),
             MentionEmailOutcome::RetryableNotAccepted => (
-                DeliveryStatus::PermanentError, Some(EXHAUSTED), None, None, MentionEmailDispatch::Refused,
+                DeliveryStatus::PermanentError,
+                Some(EXHAUSTED),
+                None,
+                None,
+                MentionEmailDispatch::Refused,
             ),
             MentionEmailOutcome::Refused => (
-                DeliveryStatus::PermanentError, Some(REFUSED), None, None, MentionEmailDispatch::Refused,
+                DeliveryStatus::PermanentError,
+                Some(REFUSED),
+                None,
+                None,
+                MentionEmailDispatch::Refused,
             ),
             MentionEmailOutcome::Unknown => (
-                DeliveryStatus::PermanentError, Some(UNKNOWN), None, None, MentionEmailDispatch::ReconciliationRequired,
+                DeliveryStatus::PermanentError,
+                Some(UNKNOWN),
+                None,
+                None,
+                MentionEmailDispatch::ReconciliationRequired,
             ),
         };
         let write = delivery_attempt::Entity::update_many()
@@ -440,7 +458,9 @@ fn retryable_attempt(attempt: &delivery_attempt::Model) -> bool {
     attempt.status == DeliveryStatus::RetryableError
         && attempt.last_error_code.as_deref() == Some(SAFE_RETRY)
         && (1..MAX_ATTEMPTS).contains(&attempt.attempt_count)
-        && attempt.mention_email_enrollment_revision.is_some_and(|revision| revision > 0)
+        && attempt
+            .mention_email_enrollment_revision
+            .is_some_and(|revision| revision > 0)
         && attempt.next_attempt_at.is_some()
 }
 
@@ -448,9 +468,13 @@ fn stored_outcome(attempt: &delivery_attempt::Model) -> MentionEmailDispatch {
     match (attempt.status, attempt.last_error_code.as_deref()) {
         (DeliveryStatus::Sent, _) => MentionEmailDispatch::Accepted,
         (DeliveryStatus::Leased, _) => MentionEmailDispatch::InFlight,
-        (DeliveryStatus::RetryableError, _) if retryable_attempt(attempt) => MentionEmailDispatch::RetryScheduled,
+        (DeliveryStatus::RetryableError, _) if retryable_attempt(attempt) => {
+            MentionEmailDispatch::RetryScheduled
+        }
         (DeliveryStatus::Cancelled, _) => MentionEmailDispatch::Ineligible,
-        (DeliveryStatus::PermanentError, Some(REFUSED | EXHAUSTED)) => MentionEmailDispatch::Refused,
+        (DeliveryStatus::PermanentError, Some(REFUSED | EXHAUSTED)) => {
+            MentionEmailDispatch::Refused
+        }
         _ => MentionEmailDispatch::ReconciliationRequired,
     }
 }

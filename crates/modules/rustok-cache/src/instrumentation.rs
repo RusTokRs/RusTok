@@ -95,7 +95,9 @@ impl CacheBackend for InstrumentedCacheBackend {
         value: Vec<u8>,
         ttl: Option<Duration>,
     ) -> CacheResult<CacheCompareAndSetOutcome> {
-        self.inner.compare_and_set_at_epoch(epoch, key, expected, value, ttl).await
+        self.inner
+            .compare_and_set_at_epoch(epoch, key, expected, value, ttl)
+            .await
     }
 
     async fn compare_and_set(

@@ -415,7 +415,7 @@ impl NotificationFanoutService {
                 }),
                 lease_owner: Set((!exhausted).then(|| worker_id.to_string())),
                 lease_expires_at: Set(
-                    (!exhausted).then_some(timestamp + Duration::seconds(DEFAULT_LEASE_SECONDS)),
+                    (!exhausted).then_some(timestamp + Duration::seconds(DEFAULT_LEASE_SECONDS))
                 ),
                 next_attempt_at: Set(None),
                 completed_at: Set(exhausted.then_some(timestamp)),
@@ -530,17 +530,22 @@ impl NotificationFanoutService {
                     NotificationSourceInboxStatus::Rejected
                 }),
                 next_attempt_at: Set(
-                    retryable.then(|| timestamp + retry_delay(inbox.attempt_count)),
+                    retryable.then(|| timestamp + retry_delay(inbox.attempt_count))
                 ),
                 lease_owner: Set(None),
                 lease_expires_at: Set(None),
                 last_error_code: Set(Some(if exhausted {
-                    NotificationError::RetryBudgetExhausted.stable_code().to_string()
+                    NotificationError::RetryBudgetExhausted
+                        .stable_code()
+                        .to_string()
                 } else {
                     truncate(error.stable_code(), MAX_ERROR_CODE_BYTES)
                 })),
                 last_error_message: Set(Some(if exhausted {
-                    format!("retry budget exhausted; last failure: {}", error.stable_code())
+                    format!(
+                        "retry budget exhausted; last failure: {}",
+                        error.stable_code()
+                    )
                 } else {
                     truncate(&error.to_string(), MAX_ERROR_MESSAGE_BYTES)
                 })),
@@ -655,7 +660,7 @@ impl NotificationFanoutService {
                 }),
                 lease_owner: Set((!exhausted).then(|| worker_id.to_string())),
                 lease_expires_at: Set(
-                    (!exhausted).then_some(timestamp + Duration::seconds(DEFAULT_LEASE_SECONDS)),
+                    (!exhausted).then_some(timestamp + Duration::seconds(DEFAULT_LEASE_SECONDS))
                 ),
                 next_attempt_at: Set(None),
                 completed_at: Set(None),
@@ -850,18 +855,21 @@ impl NotificationFanoutService {
                 } else {
                     NotificationJobStatus::DeadLetter
                 }),
-                next_attempt_at: Set(
-                    retryable.then(|| timestamp + retry_delay(job.attempt_count)),
-                ),
+                next_attempt_at: Set(retryable.then(|| timestamp + retry_delay(job.attempt_count))),
                 lease_owner: Set(None),
                 lease_expires_at: Set(None),
                 last_error_code: Set(Some(if exhausted {
-                    NotificationError::RetryBudgetExhausted.stable_code().to_string()
+                    NotificationError::RetryBudgetExhausted
+                        .stable_code()
+                        .to_string()
                 } else {
                     truncate(error.stable_code(), MAX_ERROR_CODE_BYTES)
                 })),
                 last_error_message: Set(Some(if exhausted {
-                    format!("retry budget exhausted; last failure: {}", error.stable_code())
+                    format!(
+                        "retry budget exhausted; last failure: {}",
+                        error.stable_code()
+                    )
                 } else {
                     truncate(&error.to_string(), MAX_ERROR_MESSAGE_BYTES)
                 })),

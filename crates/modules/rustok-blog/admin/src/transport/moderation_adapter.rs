@@ -111,12 +111,24 @@ pub async fn moderate_comment(
         }),
     );
     match rustok_graphql::execute_with_metadata::<_, ModerateCommentResponse>(
-        &graphql_url(), request, token, tenant_slug, None,
-    ).await {
+        &graphql_url(),
+        request,
+        token,
+        tenant_slug,
+        None,
+    )
+    .await
+    {
         Ok(response) if response.moderate_comment => Ok(BlogModerationOutcome::Applied),
-        Ok(_) => Err(GraphqlHttpError::Graphql("Moderation returned false".into())),
-        Err(error) if error.extensions.as_ref().and_then(|e| e.outcome.as_deref()) == Some("rejected") => {
-            if error.extensions.as_ref().and_then(|e| e.code.as_deref()) == Some("comments.moderation_stale_revision") {
+        Ok(_) => Err(GraphqlHttpError::Graphql(
+            "Moderation returned false".into(),
+        )),
+        Err(error)
+            if error.extensions.as_ref().and_then(|e| e.outcome.as_deref()) == Some("rejected") =>
+        {
+            if error.extensions.as_ref().and_then(|e| e.code.as_deref())
+                == Some("comments.moderation_stale_revision")
+            {
                 Ok(BlogModerationOutcome::StaleRevision)
             } else {
                 Ok(BlogModerationOutcome::Rejected)

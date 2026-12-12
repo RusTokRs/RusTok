@@ -12,8 +12,8 @@ use crate::core::BlogPostAdminSort;
 use crate::core::creation::CreationScope;
 use crate::model::{
     BlogCategoryDetail, BlogCategoryDraft, BlogCategoryOption, BlogCategoryUpdate,
-    BlogModerationCommentList, BlogModerationOutcome, BlogModerationStatus, BlogPostDetail, BlogPostDraft, BlogPostList,
-    BlogPostUpdate, BlogPreviewToken,
+    BlogModerationCommentList, BlogModerationOutcome, BlogModerationStatus, BlogPostDetail,
+    BlogPostDraft, BlogPostList, BlogPostUpdate, BlogPreviewToken,
 };
 use rustok_ui_transport::{UiTransportError, UiTransportPath, execute_selected_transport};
 
@@ -382,8 +382,12 @@ pub(crate) async fn moderate_comment(
             )
         },
         move || async move {
-            if graphql_adapter::fetch_creation_scope(token.clone(), tenant_slug.clone()).await? != scope {
-                return Err(rustok_graphql::GraphqlHttpError::Graphql("Blog moderation scope changed".into()));
+            if graphql_adapter::fetch_creation_scope(token.clone(), tenant_slug.clone()).await?
+                != scope
+            {
+                return Err(rustok_graphql::GraphqlHttpError::Graphql(
+                    "Blog moderation scope changed".into(),
+                ));
             }
             moderation_adapter::moderate_comment(
                 token,
@@ -393,7 +397,8 @@ pub(crate) async fn moderate_comment(
                 expected_revision,
                 status,
                 locale,
-            ).await
+            )
+            .await
         },
     )
     .await

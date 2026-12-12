@@ -90,13 +90,21 @@ impl ForumSearchContractIngress {
     ) -> rustok_core::Result<i64> {
         use rustok_core::Error;
         if txn.get_database_backend() != DbBackend::Postgres {
-            return Err(Error::Validation("Offline Forum Search settlement requires PostgreSQL".into()));
+            return Err(Error::Validation(
+                "Offline Forum Search settlement requires PostgreSQL".into(),
+            ));
         }
-        let isolation = txn.query_one_raw(Statement::from_string(
-            DbBackend::Postgres, "SELECT current_setting('transaction_isolation') AS isolation".to_owned(),
-        )).await?.ok_or_else(|| Error::Validation("Transaction isolation unavailable".into()))?;
+        let isolation = txn
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT current_setting('transaction_isolation') AS isolation".to_owned(),
+            ))
+            .await?
+            .ok_or_else(|| Error::Validation("Transaction isolation unavailable".into()))?;
         if isolation.try_get::<String>("", "isolation")? != "read committed" {
-            return Err(Error::Validation("Offline Forum Search settlement requires READ COMMITTED".into()));
+            return Err(Error::Validation(
+                "Offline Forum Search settlement requires READ COMMITTED".into(),
+            ));
         }
         txn.execute_unprepared(
             "LOCK TABLE search_projection_inbox, search_projection_watermarks, search_projection_owner_checkpoints IN SHARE MODE NOWAIT",
@@ -123,8 +131,14 @@ impl ForumSearchContractIngress {
         event: Uuid,
     ) -> rustok_core::Result<()> {
         use rustok_core::Error;
-        if txn.get_database_backend() != DbBackend::Postgres || tenant.is_nil() || event.is_nil() || revision <= 0 {
-            return Err(Error::Validation("Invalid offline Forum Search owner head".into()));
+        if txn.get_database_backend() != DbBackend::Postgres
+            || tenant.is_nil()
+            || event.is_nil()
+            || revision <= 0
+        {
+            return Err(Error::Validation(
+                "Invalid offline Forum Search owner head".into(),
+            ));
         }
         let row = txn.query_one_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
@@ -132,7 +146,9 @@ impl ForumSearchContractIngress {
             vec![tenant.into(), revision.into(), event.into()],
         )).await?;
         if row.is_none() {
-            return Err(Error::Validation("Forum Search checkpoint does not match the owner ledger head".into()));
+            return Err(Error::Validation(
+                "Forum Search checkpoint does not match the owner ledger head".into(),
+            ));
         }
         Ok(())
     }

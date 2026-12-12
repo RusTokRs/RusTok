@@ -33,7 +33,12 @@ impl PostService {
     ) -> BlogResult<blog_post::Model> {
         enforce_scope(security, Resource::BlogPosts, Action::Update)?;
         let post = self.find_post(tenant_id, post_id).await?;
-        enforce_owned_scope(security, Resource::BlogPosts, Action::Update, post.author_id)?;
+        enforce_owned_scope(
+            security,
+            Resource::BlogPosts,
+            Action::Update,
+            post.author_id,
+        )?;
         Ok(post)
     }
 
@@ -188,7 +193,11 @@ impl PostService {
         // scheduling fact or increment the revision. The existing version
         // fence still applies to both no-op and actual changes.
         let scheduled_at = match scheduled_at {
-            Patch::Set(value) if post.scheduled_at.is_some_and(|stored| stored == value.fixed_offset()) => {
+            Patch::Set(value)
+                if post
+                    .scheduled_at
+                    .is_some_and(|stored| stored == value.fixed_offset()) =>
+            {
                 Patch::Keep
             }
             Patch::Clear if post.scheduled_at.is_none() => Patch::Keep,
@@ -196,7 +205,12 @@ impl PostService {
         };
         let has_schedule_change = scheduled_at.is_changed();
         if has_schedule_change {
-            enforce_owned_scope(&security, Resource::BlogPosts, Action::Publish, post.author_id)?;
+            enforce_owned_scope(
+                &security,
+                Resource::BlogPosts,
+                Action::Publish,
+                post.author_id,
+            )?;
         }
         let has_relation_change = tags.is_some();
         if !has_owner_change
@@ -206,7 +220,10 @@ impl PostService {
         {
             // Confirm the locked snapshot with the SQLite write fence as well.
             Self::confirm_post_snapshot_in_tx(txn, tenant_id, &post).await?;
-            return Ok(EditAcknowledgement { revision: post.version, schedule_changed: false });
+            return Ok(EditAcknowledgement {
+                revision: post.version,
+                schedule_changed: false,
+            });
         }
 
         let full_reindex = has_owner_change || has_relation_change;
@@ -443,7 +460,10 @@ impl PostService {
             Patch::Keep => {}
         }
 
-        Ok(EditAcknowledgement { revision: next_version, schedule_changed: has_schedule_change })
+        Ok(EditAcknowledgement {
+            revision: next_version,
+            schedule_changed: has_schedule_change,
+        })
     }
 
     #[instrument(skip(self, security))]

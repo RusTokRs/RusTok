@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use rustok_content::{normalize_locale_code, resolve_by_locale_with_fallback};
 use sea_orm::{
-    AccessMode, ColumnTrait, DatabaseConnection, DatabaseTransaction, DbBackend, EntityTrait, IsolationLevel,
-    PaginatorTrait, QueryFilter, QueryOrder, TransactionTrait,
+    AccessMode, ColumnTrait, DatabaseConnection, DatabaseTransaction, DbBackend, EntityTrait,
+    IsolationLevel, PaginatorTrait, QueryFilter, QueryOrder, TransactionTrait,
 };
 use uuid::Uuid;
 
@@ -15,7 +15,9 @@ use crate::richtext::project_comment_body;
 const MAX_PUBLIC_COMMENTS_PER_PAGE: u64 = 100;
 
 /// All comment page readers use one owner-local snapshot for rows and bodies.
-pub(crate) async fn begin_comment_read_snapshot(db: &DatabaseConnection) -> CommentsResult<DatabaseTransaction> {
+pub(crate) async fn begin_comment_read_snapshot(
+    db: &DatabaseConnection,
+) -> CommentsResult<DatabaseTransaction> {
     let txn = match db.get_database_backend() {
         DbBackend::Postgres => {
             db.begin_with_config(

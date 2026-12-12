@@ -195,18 +195,21 @@ mod tests {
             tokio::task::yield_now().await;
             Ok::<_, &'static str>(7)
         };
-        let (first, second) = tokio::join!(
-            cache.try_get_with(1, load()),
-            cache.try_get_with(1, load())
-        );
+        let (first, second) =
+            tokio::join!(cache.try_get_with(1, load()), cache.try_get_with(1, load()));
         assert_eq!(first.unwrap(), 7);
         assert_eq!(second.unwrap(), 7);
         assert_eq!(attempts.load(Ordering::Relaxed), 1);
-        let error = cache.try_get_with(2, async { Err::<u64, _>("owner failed") }).await;
+        let error = cache
+            .try_get_with(2, async { Err::<u64, _>("owner failed") })
+            .await;
         assert_eq!(*error.unwrap_err(), "owner failed");
         assert_eq!(cache.get(&2).await, None);
         assert_eq!(
-            cache.try_get_with(2, async { Ok::<_, &'static str>(9) }).await.unwrap(),
+            cache
+                .try_get_with(2, async { Ok::<_, &'static str>(9) })
+                .await
+                .unwrap(),
             9
         );
     }

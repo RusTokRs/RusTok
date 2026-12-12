@@ -1051,14 +1051,21 @@ impl RustokSettings {
         }
 
         if parsed.cache.mode == CacheDeploymentMode::Memory
-            && parsed.cache.redis_url.as_deref().is_some_and(|url| !url.trim().is_empty())
+            && parsed
+                .cache
+                .redis_url
+                .as_deref()
+                .is_some_and(|url| !url.trim().is_empty())
         {
             return Err(settings_validation_error(
                 "rustok.cache.mode=memory contradicts an explicit rustok.cache.redis_url",
             ));
         }
 
-        let cache_redis_url = parsed.cache.mode.resolve_url(parsed.cache.redis_url.as_deref());
+        let cache_redis_url = parsed
+            .cache
+            .mode
+            .resolve_url(parsed.cache.redis_url.as_deref());
         if parsed.cache.mode == CacheDeploymentMode::Redis && cache_redis_url.is_none() {
             return Err(settings_validation_error(
                 "rustok.cache.mode=redis requires rustok.cache.redis_url, RUSTOK_REDIS_URL or REDIS_URL",
@@ -2845,24 +2852,41 @@ mod tests {
         let _event = EnvVarGuard::clear(EVENT_TRANSPORT_ENV);
         let _redis = EnvVarGuard::set(RUSTOK_REDIS_URL_ENV, "redis://localhost:6379/0");
         let _generic = EnvVarGuard::clear(REDIS_URL_ENV);
-        let raw = |cache, rate_limit| Some(serde_json::json!({
-            "rustok": {"cache": cache, "rate_limit": rate_limit}
-        }));
+        let raw = |cache, rate_limit| {
+            Some(serde_json::json!({
+                "rustok": {"cache": cache, "rate_limit": rate_limit}
+            }))
+        };
         let settings = RustokSettings::from_settings(&raw(
             serde_json::json!({"mode": "memory"}),
             serde_json::json!({"enabled": false}),
-        )).unwrap();
+        ))
+        .unwrap();
         assert_eq!(settings.cache.mode, CacheDeploymentMode::Memory);
-        assert!(settings.cache.mode.resolve_url(settings.cache.redis_url.as_deref()).is_none());
+        assert!(
+            settings
+                .cache
+                .mode
+                .resolve_url(settings.cache.redis_url.as_deref())
+                .is_none()
+        );
 
         for (cache, rate_limit) in [
-            (serde_json::json!({"mode": "memory", "redis_url": "redis://localhost:6379/0"}),
-             serde_json::json!({"enabled": false})),
-            (serde_json::json!({"mode": "memory"}),
-             serde_json::json!({"enabled": true, "backend": "redis"})),
+            (
+                serde_json::json!({"mode": "memory", "redis_url": "redis://localhost:6379/0"}),
+                serde_json::json!({"enabled": false}),
+            ),
+            (
+                serde_json::json!({"mode": "memory"}),
+                serde_json::json!({"enabled": true, "backend": "redis"}),
+            ),
         ] {
-            assert!(RustokSettings::from_settings(&raw(cache, rate_limit))
-                .unwrap_err().to_string().contains("contradicts"));
+            assert!(
+                RustokSettings::from_settings(&raw(cache, rate_limit))
+                    .unwrap_err()
+                    .to_string()
+                    .contains("contradicts")
+            );
         }
     }
 
@@ -2876,7 +2900,11 @@ mod tests {
             "rustok": {"cache": {"mode": "redis"}, "rate_limit": {"enabled": false}}
         }));
         let error = RustokSettings::from_settings(&raw).unwrap_err();
-        assert!(error.to_string().contains("rustok.cache.mode=redis requires"));
+        assert!(
+            error
+                .to_string()
+                .contains("rustok.cache.mode=redis requires")
+        );
     }
 
     #[test]

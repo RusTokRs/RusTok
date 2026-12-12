@@ -12,7 +12,11 @@ impl MigrationTrait for Migration {
                     .table(CursorHistory::Table)
                     .col(ColumnDef::new(CursorHistory::TenantId).uuid().not_null())
                     .col(ColumnDef::new(CursorHistory::FanoutJobId).uuid().not_null())
-                    .col(ColumnDef::new(CursorHistory::Cursor).string_len(512).not_null())
+                    .col(
+                        ColumnDef::new(CursorHistory::Cursor)
+                            .string_len(512)
+                            .not_null(),
+                    )
                     .primary_key(
                         Index::create()
                             .col(CursorHistory::TenantId)

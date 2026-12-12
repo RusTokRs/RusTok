@@ -339,7 +339,10 @@ mod availability_tests {
         comments.total = u64::MAX;
         let cap = super::super::comments_pagination::MAX_COMMENTS_PAGE;
         let view = comments_view(&comments, cap);
-        assert_eq!((view.page, view.total_pages, view.next_page), (cap, cap, cap));
+        assert_eq!(
+            (view.page, view.total_pages, view.next_page),
+            (cap, cap, cap)
+        );
         assert!(!view.can_next);
     }
 

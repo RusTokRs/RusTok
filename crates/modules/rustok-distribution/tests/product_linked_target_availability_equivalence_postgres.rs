@@ -1682,7 +1682,8 @@ mod m8_base_price {
             mixed_snapshot.deleted_revisions(),
             &BTreeMap::from([(EXTRA_VARIANT_ID, 4)])
         );
-        let links = rustok_distribution::pricing_index::plan_base_price_index_links(&mixed_snapshot)?;
+        let links =
+            rustok_distribution::pricing_index::plan_base_price_index_links(&mixed_snapshot)?;
         assert_eq!(links.variants().len(), 1);
         assert_eq!(links.variants()[0].variant_id, VARIANT_A_ID);
         assert!(links.variants()[0].target.is_some());
@@ -2048,13 +2049,15 @@ mod m8_base_price {
             .await?
             .ok_or("continued sweep is missing")?;
         assert_eq!(abandoned.after_variant_id, Some(VARIANT_A_ID));
-        let expired = writer.execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "UPDATE pricing_base_price_refresh_config
+        let expired = writer
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "UPDATE pricing_base_price_refresh_config
              SET sweep_lease_until = clock_timestamp() - INTERVAL '1 second'
              WHERE tenant_id = $1 AND sweep_lease_id = $2",
-            [TENANT_ID.into(), abandoned.lease_id.into()],
-        )).await?;
+                [TENANT_ID.into(), abandoned.lease_id.into()],
+            ))
+            .await?;
         assert_eq!(expired.rows_affected(), 1);
         assert!(
             !pricing

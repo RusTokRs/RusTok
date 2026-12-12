@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use rustok_iggy::{
     DlqDuplicateAlertPolicy, DlqDuplicateAlertRuntimePublisher, DlqDuplicateAlertRuntimeSnapshot,
-    DlqDuplicateAlertRuntimeSubscriber, IggyDlqDuplicateAlertMovingWindowConfig,
-    IggyConfig, IggyDlqDuplicateAlertObserver, IggyMode,
+    DlqDuplicateAlertRuntimeSubscriber, IggyConfig, IggyDlqDuplicateAlertMovingWindowConfig,
+    IggyDlqDuplicateAlertObserver, IggyMode,
 };
 use tokio::task::JoinHandle;
 

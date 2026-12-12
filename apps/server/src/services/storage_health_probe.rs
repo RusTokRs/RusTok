@@ -119,7 +119,8 @@ async fn probe_storage_io(
             Ok(_) => Ok(false),
             Err(error) => Err(error),
         }
-    }).await;
+    })
+    .await;
     if !matches!(cleanup, Ok(Ok(true))) {
         if let Err(reason) = round_trip {
             tracing::warn!(

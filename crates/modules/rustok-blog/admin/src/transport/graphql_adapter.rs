@@ -452,18 +452,33 @@ pub(super) async fn update_post(
     }
     let request = GraphqlRequest::new(
         UPDATE_POST_MUTATION,
-        Some(UpdatePostVariables { id: id.clone(), tenant_id: scope.tenant_id, input: update }),
+        Some(UpdatePostVariables {
+            id: id.clone(),
+            tenant_id: scope.tenant_id,
+            input: update,
+        }),
     );
     let result = rustok_graphql::execute_with_metadata::<_, BoolMutationResponse>(
-        &graphql_url(), request, token, tenant_slug, None,
-    ).await;
+        &graphql_url(),
+        request,
+        token,
+        tenant_slug,
+        None,
+    )
+    .await;
     match result {
-        Ok(response) if response.update_post => Ok(crate::model::BlogPostCreationOutcome::Created(id)),
-        Ok(_) => Err(GraphqlHttpError::Graphql("Update post returned false".into())),
+        Ok(response) if response.update_post => {
+            Ok(crate::model::BlogPostCreationOutcome::Created(id))
+        }
+        Ok(_) => Err(GraphqlHttpError::Graphql(
+            "Update post returned false".into(),
+        )),
         Err(error)
             if error.extensions.as_ref().and_then(|e| e.outcome.as_deref()) == Some("rejected") =>
         {
-            Ok(crate::model::BlogPostCreationOutcome::Rejected(error.error.to_string()))
+            Ok(crate::model::BlogPostCreationOutcome::Rejected(
+                error.error.to_string(),
+            ))
         }
         Err(error) => Err(error.error),
     }

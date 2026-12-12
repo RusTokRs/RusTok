@@ -50,15 +50,26 @@ async fn run(args: &[std::ffi::OsString]) -> Result<String, String> {
         .collect::<Result<_, _>>()?;
     if let ["inspect-subscription-route", config] = args.as_slice() {
         return IggyDrainObserver::inspect_route(read_subscription_document(config)?)
-            .await.map_err(|error| error.to_string());
+            .await
+            .map_err(|error| error.to_string());
     }
-    if let [command, slot, publication, manifest, operator, "--attest-offline"] = args.as_slice() {
+    if let [
+        command,
+        slot,
+        publication,
+        manifest,
+        operator,
+        "--attest-offline",
+    ] = args.as_slice()
+    {
         match *command {
             "enroll-fresh-subscriptions" => {
-                return enroll_fresh_subscriptions(slot, publication, manifest, operator, false).await;
+                return enroll_fresh_subscriptions(slot, publication, manifest, operator, false)
+                    .await;
             }
             "prepare-initial-subscriptions" => {
-                return enroll_fresh_subscriptions(slot, publication, manifest, operator, true).await;
+                return enroll_fresh_subscriptions(slot, publication, manifest, operator, true)
+                    .await;
             }
             _ => {}
         }
@@ -141,13 +152,16 @@ fn required_inventory(
 fn read_subscription_document<T: serde::de::DeserializeOwned>(path: &str) -> Result<T, String> {
     const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
     let file = File::open(path).map_err(|_| "Could not open subscription document.")?;
-    let metadata = file.metadata().map_err(|_| "Could not inspect subscription document.")?;
+    let metadata = file
+        .metadata()
+        .map_err(|_| "Could not inspect subscription document.")?;
     if !metadata.is_file() || metadata.len() > MAX_MANIFEST_BYTES {
         return Err("Subscription document must be a regular file of at most 1 MiB.".into());
     }
     let mut bytes = Vec::new();
     file.take(MAX_MANIFEST_BYTES + 1)
-        .read_to_end(&mut bytes).map_err(|_| "Could not read subscription document.")?;
+        .read_to_end(&mut bytes)
+        .map_err(|_| "Could not read subscription document.")?;
     if bytes.len() as u64 > MAX_MANIFEST_BYTES {
         return Err("Subscription document exceeds the size limit.".into());
     }
@@ -163,31 +177,39 @@ async fn enroll_fresh_subscriptions(
     prepare_initial: bool,
 ) -> Result<String, String> {
     let operator = Uuid::parse_str(operator)
-        .ok().filter(|id| !id.is_nil())
+        .ok()
+        .filter(|id| !id.is_nil())
         .ok_or("Enrollment requires a non-nil operator UUID.")?;
     let manifest: SubscriptionManifest = read_subscription_document(path)?;
     let required = required_inventory(manifest.required_groups)?;
     let transport = connect(slot).await?;
     let broker = IggyDrainObserver::connect(manifest.config, &manifest.route)
-        .await.map_err(|error| error.to_string())?;
+        .await
+        .map_err(|error| error.to_string())?;
     let recorded = if prepare_initial {
-        transport.prepare_initial_subscription_inventory(
-            publication, &broker, &required, operator,
-        ).await
+        transport
+            .prepare_initial_subscription_inventory(publication, &broker, &required, operator)
+            .await
     } else {
-        transport.record_fresh_subscription_inventory(
-            publication, &broker, &required, operator,
-        ).await
+        transport
+            .record_fresh_subscription_inventory(publication, &broker, &required, operator)
+            .await
     };
     let closed = broker.shutdown().await;
     match (recorded, closed) {
-        (Ok(()), Ok(())) if prepare_initial => Ok("Initial Iggy subscription inventory prepared. The checkpoint remains unbound.".into()),
-        (Ok(()), Ok(())) => Ok("Fresh Iggy subscription inventory recorded. Admission remains closed.".into()),
+        (Ok(()), Ok(())) if prepare_initial => Ok(
+            "Initial Iggy subscription inventory prepared. The checkpoint remains unbound.".into(),
+        ),
+        (Ok(()), Ok(())) => {
+            Ok("Fresh Iggy subscription inventory recorded. Admission remains closed.".into())
+        }
         (Ok(()), Err(error)) => Err(format!(
             "Inventory committed or confirmed, but observer shutdown failed: {error}. Inspect persisted evidence before continuing."
         )),
         (Err(error), Ok(())) => Err(error.to_string()),
-        (Err(error), Err(cleanup)) => Err(format!("{error}; observer shutdown also failed: {cleanup}")),
+        (Err(error), Err(cleanup)) => {
+            Err(format!("{error}; observer shutdown also failed: {cleanup}"))
+        }
     }
 }
 
@@ -198,8 +220,16 @@ mod tests {
     #[test]
     fn required_subscription_inventory_rejects_duplicates() {
         let parse = |input: &str| serde_json::from_str::<Vec<RequiredSubscription>>(input).unwrap();
-        assert!(required_inventory(parse(r#"[{"topic":"domain","group":"owner"},{"topic":"domain","group":"owner"}]"#)).is_err());
-        let inventory = required_inventory(parse(r#"[{"topic":"domain","group":"owner"},{"topic":"system","group":"owner"}]"#)).unwrap();
+        assert!(
+            required_inventory(parse(
+                r#"[{"topic":"domain","group":"owner"},{"topic":"domain","group":"owner"}]"#
+            ))
+            .is_err()
+        );
+        let inventory = required_inventory(parse(
+            r#"[{"topic":"domain","group":"owner"},{"topic":"system","group":"owner"}]"#,
+        ))
+        .unwrap();
         assert_eq!(inventory.len(), 2);
     }
 }

@@ -1,6 +1,6 @@
 use leptos::prelude::*;
-use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
 use rustok_api::module_composition::ModuleDeploymentView;
+use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
 use serde::{Deserialize, Serialize};
 
 use crate::entities::module::{
@@ -215,7 +215,9 @@ fn ModuleDeploymentPanel(deployment: Option<ModuleDeploymentView>) -> impl IntoV
     let i18n = use_admin_locale();
     let unknown = i18n.translate("modules.deployment.unknown").to_string();
     let embedded = i18n.translate("modules.deployment.embedded").to_string();
-    let not_embedded = i18n.translate("modules.deployment.not-embedded").to_string();
+    let not_embedded = i18n
+        .translate("modules.deployment.not-embedded")
+        .to_string();
     let mounted_label = |value: Option<bool>| match value {
         Some(true) => embedded.clone(),
         Some(false) => not_embedded.clone(),
@@ -228,7 +230,10 @@ fn ModuleDeploymentPanel(deployment: Option<ModuleDeploymentView>) -> impl IntoV
             origin.unwrap_or_else(|| unknown.clone())
         );
         if standalone {
-            format!("{label} · {}", i18n.translate("modules.deployment.standalone"))
+            format!(
+                "{label} · {}",
+                i18n.translate("modules.deployment.standalone")
+            )
         } else {
             label
         }

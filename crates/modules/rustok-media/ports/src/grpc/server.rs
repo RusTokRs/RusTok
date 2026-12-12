@@ -471,7 +471,12 @@ mod tests {
                 .allow_operation(MediaGrpcOperation::GetAsset),
         );
         let context = PortContext::new("tenant-slug", actor, "en", "corr-1");
-        assert_eq!(trusted_context(&request, context, MediaGrpcOperation::GetAsset).unwrap_err().code(), tonic::Code::Unauthenticated);
+        assert_eq!(
+            trusted_context(&request, context, MediaGrpcOperation::GetAsset)
+                .unwrap_err()
+                .code(),
+            tonic::Code::Unauthenticated
+        );
     }
 
     #[test]

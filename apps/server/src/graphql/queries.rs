@@ -952,7 +952,9 @@ impl RootQuery {
         let db = ctx.data::<DatabaseConnection>()?;
         let tenant = ctx.data::<TenantContext>()?;
         let plan = match ModuleLifecycleService::module_operation_recovery_plan(
-            db, tenant.id, operation_id,
+            db,
+            tenant.id,
+            operation_id,
         )
         .await
         {

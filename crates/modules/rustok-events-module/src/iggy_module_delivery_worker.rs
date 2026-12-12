@@ -5,10 +5,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use crate::module_consumer::IggyModuleConsumer;
 use rustok_core::events::{EventBus, EventTransport};
 use rustok_events::event_schemas;
 use rustok_iggy::IggyTransport;
-use crate::module_consumer::IggyModuleConsumer;
 use rustok_iggy::postgres_journal::{
     JOURNAL_MODULE_GROUP, PostgresJournalTransport, ReplicationConfig,
 };
@@ -132,27 +132,28 @@ pub async fn start_iggy_journal_publisher(
     }
     let ready = Arc::new(AtomicBool::new(true));
     let task_ready = ready.clone();
-    let task = tokio::spawn(async move {
-        loop {
-            let result = publisher
-                .run(batch_size, checkpoint_interval, stop.clone())
-                .await;
-            task_ready.store(false, Ordering::Release);
-            if !may_admit_next_worker_operation(&stop) {
-                return result;
-            }
-            let error = match result {
-                Err(error) => error,
-                Ok(()) => {
-                    return Err(Error::External(
-                        "Iggy journal publisher stopped before shutdown".into(),
-                    ));
+    let task =
+        tokio::spawn(async move {
+            loop {
+                let result = publisher
+                    .run(batch_size, checkpoint_interval, stop.clone())
+                    .await;
+                task_ready.store(false, Ordering::Release);
+                if !may_admit_next_worker_operation(&stop) {
+                    return result;
                 }
-            };
-            tracing::warn!(%error, "Iggy journal publisher disconnected");
-            // run() includes reader shutdown. Preserve its error until an
-            // admitted replacement actually supersedes the failed reader.
-            let Some(opened) = reopen_until_stopped(
+                let error = match result {
+                    Err(error) => error,
+                    Ok(()) => {
+                        return Err(Error::External(
+                            "Iggy journal publisher stopped before shutdown".into(),
+                        ));
+                    }
+                };
+                tracing::warn!(%error, "Iggy journal publisher disconnected");
+                // run() includes reader shutdown. Preserve its error until an
+                // admitted replacement actually supersedes the failed reader.
+                let Some(opened) = reopen_until_stopped(
                 &mut stop,
                 RECONCILE_INTERVAL,
                 Err(error),
@@ -172,10 +173,10 @@ pub async fn start_iggy_journal_publisher(
             ).await? else {
                 return Ok(());
             };
-            publisher = opened;
-            task_ready.store(true, Ordering::Release);
-        }
-    });
+                publisher = opened;
+                task_ready.store(true, Ordering::Release);
+            }
+        });
     Ok(IggyJournalPublisherHandle { task, ready })
 }
 
@@ -312,9 +313,9 @@ impl IggyModuleDeliveryConfig {
         let mut opened = Vec::new();
         for (topic, event_types) in topics {
             if !may_admit_next_worker_operation(&stop) {
-                close_opened(opened).await.map_err(|error| {
-                    start_error(format!("server shutdown requested; {error}"))
-                })?;
+                close_opened(opened)
+                    .await
+                    .map_err(|error| start_error(format!("server shutdown requested; {error}")))?;
                 return Err(start_error("server shutdown requested"));
             }
             match self.open(&group, topic, &event_types).await {
@@ -330,9 +331,9 @@ impl IggyModuleDeliveryConfig {
             }
         }
         if !may_admit_next_worker_operation(&stop) {
-            close_opened(opened).await.map_err(|error| {
-                start_error(format!("server shutdown requested; {error}"))
-            })?;
+            close_opened(opened)
+                .await
+                .map_err(|error| start_error(format!("server shutdown requested; {error}")))?;
             return Err(start_error("server shutdown requested"));
         }
         let ready: Vec<_> = opened
@@ -462,19 +463,20 @@ async fn run_topic(
         let reopen_config = &config;
         let reopen_group = group.as_ref();
         let reopen_types = event_types.as_slice();
-        let Some(opened) =
-            reopen_until_stopped(
-                &mut stop, RECONCILE_INTERVAL, close,
-                move || async move {
-                    let result = reopen_topic(reopen_config, reopen_group, topic, reopen_types).await;
-                    if let Err(error) = &result {
-                        tracing::warn!(topic, %error, "Could not reopen Iggy module cursor");
-                    }
-                    result
-                },
-                |cursor| async move { cursor.shutdown().await },
-            )
-            .await?
+        let Some(opened) = reopen_until_stopped(
+            &mut stop,
+            RECONCILE_INTERVAL,
+            close,
+            move || async move {
+                let result = reopen_topic(reopen_config, reopen_group, topic, reopen_types).await;
+                if let Err(error) = &result {
+                    tracing::warn!(topic, %error, "Could not reopen Iggy module cursor");
+                }
+                result
+            },
+            |cursor| async move { cursor.shutdown().await },
+        )
+        .await?
         else {
             return Ok(());
         };
@@ -630,13 +632,14 @@ mod tests {
     #[tokio::test]
     async fn stop_during_backoff_after_a_clean_close_is_not_a_failure() {
         let (signal, mut stop) = watch::channel(true);
-        let result: rustok_core::Result<Option<()>> =
-            reopen_until_stopped(
-                &mut stop, Duration::ZERO, Ok(()),
-                || async { panic!("shutdown must not reopen the cursor") },
-                |_: ()| async { panic!("no replacement to close") },
-            )
-            .await;
+        let result: rustok_core::Result<Option<()>> = reopen_until_stopped(
+            &mut stop,
+            Duration::ZERO,
+            Ok(()),
+            || async { panic!("shutdown must not reopen the cursor") },
+            |_: ()| async { panic!("no replacement to close") },
+        )
+        .await;
         assert_eq!(result.unwrap(), None);
         drop(signal);
     }
@@ -653,7 +656,9 @@ mod tests {
                     Ok(())
                 };
                 let result = reopen_until_stopped(
-                    &mut stop, Duration::ZERO, previous_result,
+                    &mut stop,
+                    Duration::ZERO,
+                    previous_result,
                     || {
                         signal.send(true).unwrap();
                         std::future::ready(Ok(42))
@@ -667,7 +672,8 @@ mod tests {
                             Ok(())
                         })
                     },
-                ).await;
+                )
+                .await;
                 assert!(closed.get());
                 if previous_failed || close_failed {
                     let message = result.unwrap_err().to_string();
@@ -686,7 +692,9 @@ mod tests {
         let mut signal = Some(signal);
         let closed = std::cell::Cell::new(false);
         let result = reopen_until_stopped(
-            &mut stop, Duration::ZERO, Ok(()),
+            &mut stop,
+            Duration::ZERO,
+            Ok(()),
             || {
                 drop(signal.take());
                 std::future::ready(Ok(42))
@@ -696,7 +704,9 @@ mod tests {
                 closed.set(true);
                 std::future::ready(Ok(()))
             },
-        ).await.unwrap();
+        )
+        .await
+        .unwrap();
         assert!(closed.get());
         assert_eq!(result, None);
     }

@@ -43,55 +43,163 @@ async fn main() -> ExitCode {
 }
 
 async fn run(args: &[std::ffi::OsString]) -> Result<String, String> {
-    let args: Vec<&str> = args.iter()
+    let args: Vec<&str> = args
+        .iter()
         .map(|arg| arg.to_str().ok_or("Arguments must be valid UTF-8."))
         .collect::<Result<_, _>>()?;
     enum DrainAction<'a> {
         Record(&'a str),
         Revalidate,
-        SelectSuccessor { target_route: &'a str, operator: &'a str },
-        AdmitTarget { target_config: &'a str, operator: &'a str },
+        SelectSuccessor {
+            target_route: &'a str,
+            operator: &'a str,
+        },
+        AdmitTarget {
+            target_config: &'a str,
+            operator: &'a str,
+        },
     }
     enum Command<'a> {
-        Adopt { route: &'a str, operator: &'a str, digest: String },
+        Adopt {
+            route: &'a str,
+            operator: &'a str,
+            digest: String,
+        },
         Status,
         ShowDrain,
         ShowSuccessor,
         ShowTarget,
-        ObserveDrain { route: &'a str, generation: i64, config: &'a str, action: DrainAction<'a> },
-        CheckReceipts { route: &'a str, generation: i64, include_outbox: bool },
-        Change { route: &'a str, operator: &'a str, generation: i64, open: bool },
+        ObserveDrain {
+            route: &'a str,
+            generation: i64,
+            config: &'a str,
+            action: DrainAction<'a>,
+        },
+        CheckReceipts {
+            route: &'a str,
+            generation: i64,
+            include_outbox: bool,
+        },
+        Change {
+            route: &'a str,
+            operator: &'a str,
+            generation: i64,
+            open: bool,
+        },
     }
     let command = match args.as_slice() {
-        ["adopt", route, evidence_file, operator, "--attest-offline-history"] =>
-            Command::Adopt { route, operator, digest: evidence_digest(evidence_file)? },
+        [
+            "adopt",
+            route,
+            evidence_file,
+            operator,
+            "--attest-offline-history",
+        ] => Command::Adopt {
+            route,
+            operator,
+            digest: evidence_digest(evidence_file)?,
+        },
         ["status"] => Command::Status,
         ["show-drain"] => Command::ShowDrain,
         ["show-successor"] => Command::ShowSuccessor,
         ["show-target"] => Command::ShowTarget,
-        ["admit-target", route, generation, config, target_config, operator, "--attest-offline"] =>
-            Command::ObserveDrain { route, generation: paused_generation(generation)?, config, action: DrainAction::AdmitTarget { target_config, operator } },
-        ["record-drain", route, generation, config, operator, "--attest-offline"] =>
-            Command::ObserveDrain { route, generation: paused_generation(generation)?, config, action: DrainAction::Record(operator) },
-        ["revalidate-drain", route, generation, config, "--attest-offline"] =>
-            Command::ObserveDrain { route, generation: paused_generation(generation)?, config, action: DrainAction::Revalidate },
-        ["select-successor", route, generation, config, target_route, operator, "--attest-offline"] => {
+        [
+            "admit-target",
+            route,
+            generation,
+            config,
+            target_config,
+            operator,
+            "--attest-offline",
+        ] => Command::ObserveDrain {
+            route,
+            generation: paused_generation(generation)?,
+            config,
+            action: DrainAction::AdmitTarget {
+                target_config,
+                operator,
+            },
+        },
+        [
+            "record-drain",
+            route,
+            generation,
+            config,
+            operator,
+            "--attest-offline",
+        ] => Command::ObserveDrain {
+            route,
+            generation: paused_generation(generation)?,
+            config,
+            action: DrainAction::Record(operator),
+        },
+        [
+            "revalidate-drain",
+            route,
+            generation,
+            config,
+            "--attest-offline",
+        ] => Command::ObserveDrain {
+            route,
+            generation: paused_generation(generation)?,
+            config,
+            action: DrainAction::Revalidate,
+        },
+        [
+            "select-successor",
+            route,
+            generation,
+            config,
+            target_route,
+            operator,
+            "--attest-offline",
+        ] => {
             let generation = paused_generation(generation)?;
-            if target_route == route || target_route.len() != 64
-                || !target_route.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            if target_route == route
+                || target_route.len() != 64
+                || !target_route
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
             {
-                return Err("Target route must be a different lowercase SHA-256 fingerprint.".into());
+                return Err(
+                    "Target route must be a different lowercase SHA-256 fingerprint.".into(),
+                );
             }
-            Command::ObserveDrain { route, generation, config, action: DrainAction::SelectSuccessor { target_route, operator } }
+            Command::ObserveDrain {
+                route,
+                generation,
+                config,
+                action: DrainAction::SelectSuccessor {
+                    target_route,
+                    operator,
+                },
+            }
         }
-        ["check-receipts", route, generation, profile @ ("outbox" | "iggy")] => {
+        [
+            "check-receipts",
+            route,
+            generation,
+            profile @ ("outbox" | "iggy"),
+        ] => {
             let generation = paused_generation(generation)?;
-            Command::CheckReceipts { route, generation, include_outbox: *profile == "outbox" }
+            Command::CheckReceipts {
+                route,
+                generation,
+                include_outbox: *profile == "outbox",
+            }
         }
         [action @ ("pause" | "resume"), route, generation, operator] => {
-            let generation = generation.parse::<i64>().ok().filter(|n| *n >= 0)
+            let generation = generation
+                .parse::<i64>()
+                .ok()
+                .filter(|n| *n >= 0)
                 .ok_or("Expected generation must be a nonnegative integer.")?;
-            Command::Change { route, operator, generation, open: *action == "resume" }
+            Command::Change {
+                route,
+                operator,
+                generation,
+                open: *action == "resume",
+            }
         }
         _ => return Err(USAGE.into()),
     };
@@ -101,11 +209,13 @@ async fn run(args: &[std::ffi::OsString]) -> Result<String, String> {
         return Err(format!("{DATABASE_URL_ENV} must be a PostgreSQL URL."));
     }
     let mut options = ConnectOptions::new(url);
-    options.max_connections(1)
+    options
+        .max_connections(1)
         .connect_timeout(Duration::from_secs(15))
         .acquire_timeout(Duration::from_secs(15))
         .sqlx_logging(false);
-    let db = Database::connect(options).await
+    let db = Database::connect(options)
+        .await
         .map_err(|_| format!("Could not connect to PostgreSQL using {DATABASE_URL_ENV}."))?;
     let store = SocialGraphIndexDlqReceiptStore::new(db.clone());
     let group = SOCIAL_GRAPH_INDEX_CONSUMER_GROUP;
@@ -217,17 +327,27 @@ async fn run(args: &[std::ffi::OsString]) -> Result<String, String> {
             .map(|next| format!("Admission {} at generation {next}. This does not prove drain.",
                 if open { "open" } else { "paused" })),
     };
-    result.map_err(|error| format!("Physical route operation refused [{}].", error.stable_code()))
+    result.map_err(|error| {
+        format!(
+            "Physical route operation refused [{}].",
+            error.stable_code()
+        )
+    })
 }
 
 fn paused_generation(value: &str) -> Result<i64, String> {
-    value.parse::<i64>().ok().filter(|n| *n > 0 && *n % 2 == 1)
+    value
+        .parse::<i64>()
+        .ok()
+        .filter(|n| *n > 0 && *n % 2 == 1)
         .ok_or_else(|| "Paused generation must be a positive odd integer.".into())
 }
 
 fn read_iggy_config(path: &str) -> Result<OfflineIggyConfig, String> {
     let file = File::open(path).map_err(|_| "Cannot open Iggy configuration.".to_owned())?;
-    let metadata = file.metadata().map_err(|_| "Cannot inspect Iggy configuration.".to_owned())?;
+    let metadata = file
+        .metadata()
+        .map_err(|_| "Cannot inspect Iggy configuration.".to_owned())?;
     if !metadata.is_file() || metadata.len() > 1024 * 1024 {
         return Err("Iggy configuration must be a regular file of at most 1 MiB.".into());
     }
@@ -236,8 +356,13 @@ fn read_iggy_config(path: &str) -> Result<OfflineIggyConfig, String> {
 }
 
 fn evidence_digest(path: &str) -> Result<String, String> {
-    let mut file = File::open(path).map_err(|_| "Cannot open reviewed evidence file.".to_owned())?;
-    if !file.metadata().map_err(|_| "Cannot inspect reviewed evidence file.".to_owned())?.is_file() {
+    let mut file =
+        File::open(path).map_err(|_| "Cannot open reviewed evidence file.".to_owned())?;
+    if !file
+        .metadata()
+        .map_err(|_| "Cannot inspect reviewed evidence file.".to_owned())?
+        .is_file()
+    {
         return Err("Reviewed evidence must be a regular file.".into());
     }
     digest_reader(&mut file)
@@ -248,15 +373,23 @@ fn digest_reader(reader: &mut impl Read) -> Result<String, String> {
     let mut buffer = [0_u8; 8192];
     let mut nonempty = false;
     loop {
-        let read = reader.read(&mut buffer).map_err(|_| "Cannot read reviewed evidence file.".to_owned())?;
-        if read == 0 { break; }
+        let read = reader
+            .read(&mut buffer)
+            .map_err(|_| "Cannot read reviewed evidence file.".to_owned())?;
+        if read == 0 {
+            break;
+        }
         nonempty = true;
         hasher.update(&buffer[..read]);
     }
     if !nonempty {
         return Err("Reviewed evidence file must not be empty.".into());
     }
-    Ok(hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
 }
 
 #[cfg(test)]
@@ -280,33 +413,64 @@ mod tests {
     async fn change_command_rejects_invalid_generation_before_database_access() {
         for generation in ["-1", "9223372036854775808", "invalid"] {
             let args = ["pause", "unused", generation, "unused"].map(std::ffi::OsString::from);
-            assert_eq!(run(&args).await.unwrap_err(), "Expected generation must be a nonnegative integer.");
+            assert_eq!(
+                run(&args).await.unwrap_err(),
+                "Expected generation must be a nonnegative integer."
+            );
         }
     }
 
     #[tokio::test]
     async fn receipt_drain_requires_a_paused_generation_before_database_access() {
         for generation in ["0", "2", "-1", "invalid"] {
-            let args = ["check-receipts", "unused", generation, "outbox"].map(std::ffi::OsString::from);
-            assert_eq!(run(&args).await.unwrap_err(), "Paused generation must be a positive odd integer.");
+            let args =
+                ["check-receipts", "unused", generation, "outbox"].map(std::ffi::OsString::from);
+            assert_eq!(
+                run(&args).await.unwrap_err(),
+                "Paused generation must be a positive odd integer."
+            );
         }
     }
 
     #[tokio::test]
     async fn coordinated_drain_requires_offline_attestation_and_odd_generation() {
-        let missing = ["record-drain", "unused", "1", "unused", "unused"].map(std::ffi::OsString::from);
+        let missing =
+            ["record-drain", "unused", "1", "unused", "unused"].map(std::ffi::OsString::from);
         assert_eq!(run(&missing).await.unwrap_err(), USAGE);
-        let even = ["revalidate-drain", "unused", "2", "unused", "--attest-offline"].map(std::ffi::OsString::from);
-        assert_eq!(run(&even).await.unwrap_err(), "Paused generation must be a positive odd integer.");
+        let even = [
+            "revalidate-drain",
+            "unused",
+            "2",
+            "unused",
+            "--attest-offline",
+        ]
+        .map(std::ffi::OsString::from);
+        assert_eq!(
+            run(&even).await.unwrap_err(),
+            "Paused generation must be a positive odd integer."
+        );
     }
 
     #[tokio::test]
     async fn target_admission_requires_attestation_and_paused_generation_before_io() {
-        let missing = ["admit-target", "unused", "1", "old", "new", "operator"].map(std::ffi::OsString::from);
+        let missing =
+            ["admit-target", "unused", "1", "old", "new", "operator"].map(std::ffi::OsString::from);
         assert_eq!(run(&missing).await.unwrap_err(), USAGE);
         for invalid in ["0", "2", "-1", "invalid"] {
-            let args = ["admit-target", "unused", invalid, "old", "new", "operator", "--attest-offline"].map(std::ffi::OsString::from);
-            assert_eq!(run(&args).await.unwrap_err(), "Paused generation must be a positive odd integer.");
+            let args = [
+                "admit-target",
+                "unused",
+                invalid,
+                "old",
+                "new",
+                "operator",
+                "--attest-offline",
+            ]
+            .map(std::ffi::OsString::from);
+            assert_eq!(
+                run(&args).await.unwrap_err(),
+                "Paused generation must be a positive odd integer."
+            );
         }
     }
 
@@ -314,14 +478,46 @@ mod tests {
     async fn successor_command_rejects_invalid_intent_before_network_access() {
         let route = "a".repeat(64);
         let target = "b".repeat(64);
-        let missing = ["select-successor", route.as_str(), "1", "unused", target.as_str(), "operator"].map(std::ffi::OsString::from);
+        let missing = [
+            "select-successor",
+            route.as_str(),
+            "1",
+            "unused",
+            target.as_str(),
+            "operator",
+        ]
+        .map(std::ffi::OsString::from);
         assert_eq!(run(&missing).await.unwrap_err(), USAGE);
         for invalid in [route.as_str(), "not-a-fingerprint"] {
-            let args = ["select-successor", route.as_str(), "1", "unused", invalid, "operator", "--attest-offline"].map(std::ffi::OsString::from);
-            assert_eq!(run(&args).await.unwrap_err(), "Target route must be a different lowercase SHA-256 fingerprint.");
+            let args = [
+                "select-successor",
+                route.as_str(),
+                "1",
+                "unused",
+                invalid,
+                "operator",
+                "--attest-offline",
+            ]
+            .map(std::ffi::OsString::from);
+            assert_eq!(
+                run(&args).await.unwrap_err(),
+                "Target route must be a different lowercase SHA-256 fingerprint."
+            );
         }
-        let even = ["select-successor", route.as_str(), "2", "unused", target.as_str(), "operator", "--attest-offline"].map(std::ffi::OsString::from);
-        assert_eq!(run(&even).await.unwrap_err(), "Paused generation must be a positive odd integer.");
+        let even = [
+            "select-successor",
+            route.as_str(),
+            "2",
+            "unused",
+            target.as_str(),
+            "operator",
+            "--attest-offline",
+        ]
+        .map(std::ffi::OsString::from);
+        assert_eq!(
+            run(&even).await.unwrap_err(),
+            "Paused generation must be a positive odd integer."
+        );
     }
 
     #[tokio::test]

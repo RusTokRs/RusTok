@@ -60,9 +60,9 @@ impl IggyModuleConsumer {
         db.execute_unprepared("SELECT 1 FROM iggy_module_completions LIMIT 0")
             .await?;
         let route = broker.admitted_route_fingerprint().to_owned();
-        let generation = PostgresJournalTransport::verify_consumer_group_route(
-            &db, broker, group_name, topic,
-        ).await?;
+        let generation =
+            PostgresJournalTransport::verify_consumer_group_route(&db, broker, group_name, topic)
+                .await?;
         // Refuse missing publication-scope migration before joining.
         db.execute_unprepared(
             "SELECT publication_hash, journal_generation, journal_route, journal_topic FROM iggy_event_publications LIMIT 0",
@@ -70,16 +70,23 @@ impl IggyModuleConsumer {
         let group = broker
             .open_persistent_contract_consumer_group(group_name, topic)
             .await?;
-        let checked = PostgresJournalTransport::verify_consumer_group_route(
-            &db, broker, group_name, topic,
-        ).await.and_then(|actual| {
-            if actual == generation { Ok(()) } else {
-                Err(Error::Validation("Iggy host consumer generation changed while joining".into()))
-            }
-        });
+        let checked =
+            PostgresJournalTransport::verify_consumer_group_route(&db, broker, group_name, topic)
+                .await
+                .and_then(|actual| {
+                    if actual == generation {
+                        Ok(())
+                    } else {
+                        Err(Error::Validation(
+                            "Iggy host consumer generation changed while joining".into(),
+                        ))
+                    }
+                });
         if let Err(error) = checked {
             if let Err(cleanup) = group.shutdown().await {
-                return Err(Error::External(format!("{error}; failed to close refused Iggy host cursor: {cleanup}")));
+                return Err(Error::External(format!(
+                    "{error}; failed to close refused Iggy host cursor: {cleanup}"
+                )));
             }
             return Err(error);
         }
@@ -141,10 +148,10 @@ impl IggyModuleConsumer {
         // fence in a new transaction so retirement cannot slip into the
         // gap between completion commit and the actual broker side effect.
         let txn = self.db.begin().await?;
-        txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
-        PostgresJournalTransport::fence_consumer_operation_on(
-            &txn, &self.route, self.generation,
-        ).await?;
+        txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+            .await?;
+        PostgresJournalTransport::fence_consumer_operation_on(&txn, &self.route, self.generation)
+            .await?;
         self.group.acknowledge(event).await?;
         txn.commit().await?;
         Ok(())
@@ -183,10 +190,15 @@ impl IggyModuleConsumer {
         };
 
         let txn = self.db.begin().await?;
-        txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
+        txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+            .await?;
         PostgresJournalTransport::verify_consumer_publication_on(
-            &txn, &self.route, self.generation, &event.envelope,
-        ).await?;
+            &txn,
+            &self.route,
+            self.generation,
+            &event.envelope,
+        )
+        .await?;
         // Fence concurrent attempts for this exact event. The owner effects
         // can use separate connections and must remain idempotent if they
         // commit before this transaction records their completion.
@@ -268,8 +280,8 @@ mod tests {
     use rustok_events::{ContractEventEnvelope, ContractEventPayload, EventEnvelope};
     use rustok_iggy::migrations::{
         EventEvidenceMigration, JournalCheckpointMigration, JournalDrainMigration,
-        JournalFirstSubscriptionInventoryMigration, JournalPublicationGenerationMigration, JournalRetirementMigration,
-        JournalSubscriptionAdmissionKindMigration,
+        JournalFirstSubscriptionInventoryMigration, JournalPublicationGenerationMigration,
+        JournalRetirementMigration, JournalSubscriptionAdmissionKindMigration,
     };
     use rustok_iggy::postgres_journal::publication_hash;
     use rustok_iggy::{ExternalConfig, IggyConfig, IggyMode, TopologyConfig};
@@ -355,19 +367,28 @@ mod tests {
     async fn live_host_journal_rebind_release_retire_to_outbox() -> TestResult<()> {
         use crate::{EventDeliveryProfile, OfflineContractDrainObserver};
         use rustok_core::events::{EventTransport, ReliabilityLevel};
-        use rustok_iggy::postgres_journal::{JOURNAL_MODULE_GROUP, PostgresEventJournal, ReplicationConfig};
+        use rustok_iggy::postgres_journal::{
+            JOURNAL_MODULE_GROUP, PostgresEventJournal, ReplicationConfig,
+        };
         use std::collections::{BTreeMap, BTreeSet};
 
         let url = std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL")?;
         let db = Database::connect(&url).await?;
-        let database: String = db.query_one_raw(Statement::from_string(
-            DbBackend::Postgres, "SELECT current_database() AS name",
-        )).await?.ok_or("database unavailable")?.try_get("", "name")?;
+        let database: String = db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT current_database() AS name",
+            ))
+            .await?
+            .ok_or("database unavailable")?
+            .try_get("", "name")?;
         // The workflow provisions this dedicated database. Refuse shared
         // databases instead of installing fixtures into a real deployment.
         assert_eq!(database, "journal_lifecycle");
         let manager = SchemaManager::new(&db);
-        rustok_outbox_storage::SysEventsMigration.up(&manager).await?;
+        rustok_outbox_storage::SysEventsMigration
+            .up(&manager)
+            .await?;
         for migration in rustok_iggy_connector::migrations::migrations() {
             migration.up(&manager).await?;
         }
@@ -382,22 +403,28 @@ mod tests {
                  created_at timestamptz NOT NULL DEFAULT now(),
                  updated_at timestamptz NOT NULL DEFAULT now()
              );
-             INSERT INTO event_delivery_settings (id, profile) VALUES (1, 'iggy')"
-        ).await?;
+             INSERT INTO event_delivery_settings (id, profile) VALUES (1, 'iggy')",
+        )
+        .await?;
         let slot = format!("lifecycle_{}", Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE PUBLICATION {slot}")).await?;
+        db.execute_unprepared(&format!("CREATE PUBLICATION {slot}"))
+            .await?;
         db.execute_unprepared(&format!(
             "SELECT pg_catalog.pg_create_logical_replication_slot('{slot}', 'pgoutput')"
-        )).await?;
+        ))
+        .await?;
         let mut replication = ReplicationConfig::new(
             std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_HOST")?,
             std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_USER")?,
             std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_PASSWORD")?,
-            database, &slot, slot.as_str(),
+            database,
+            &slot,
+            slot.as_str(),
         );
         replication.port = std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_PORT")?.parse()?;
         replication.status_interval = Duration::from_millis(100);
-        let transport = PostgresJournalTransport::new(db.clone(), PostgresEventJournal::new(&slot)?)?;
+        let transport =
+            PostgresJournalTransport::new(db.clone(), PostgresEventJournal::new(&slot)?)?;
         transport.initialize_checkpoint(&slot).await?;
 
         let broker_address = std::env::var("RUSTOK_IGGY_JOURNAL_TEST_BROKER")?;
@@ -423,18 +450,23 @@ mod tests {
         assert_ne!(old_route, new_route);
         let groups = BTreeMap::new();
         let topics: BTreeSet<_> = rustok_events::event_schemas()
-            .map(|schema| event_topic(schema.event_type)).collect();
+            .map(|schema| event_topic(schema.event_type))
+            .collect();
         for broker in [&old, &new] {
             for topic in &topics {
-                broker.open_persistent_contract_consumer_group(JOURNAL_MODULE_GROUP, topic)
-                    .await?.shutdown().await?;
+                broker
+                    .open_persistent_contract_consumer_group(JOURNAL_MODULE_GROUP, topic)
+                    .await?
+                    .shutdown()
+                    .await?;
             }
         }
 
-        let preparation = rustok_iggy::IggyDrainObserver::connect(old_config.clone(), &old_route).await?;
-        let prepared = transport.prepare_initial_subscription_inventory(
-            &slot, &preparation, &groups, Uuid::new_v4(),
-        ).await;
+        let preparation =
+            rustok_iggy::IggyDrainObserver::connect(old_config.clone(), &old_route).await?;
+        let prepared = transport
+            .prepare_initial_subscription_inventory(&slot, &preparation, &groups, Uuid::new_v4())
+            .await;
         let closed = preparation.shutdown().await;
         prepared?;
         closed?;
@@ -447,9 +479,15 @@ mod tests {
         let mut dispatcher = EventDispatcher::new(listeners.clone());
         dispatcher.register_boxed(effects.clone());
         let dispatcher = dispatcher.start_with_contract_delivery()?;
-        let make_event = || EventEnvelope::new(
-            Uuid::new_v4(), None, DomainEvent::ProductUpdated { product_id: Uuid::new_v4() },
-        );
+        let make_event = || {
+            EventEnvelope::new(
+                Uuid::new_v4(),
+                None,
+                DomainEvent::ProductUpdated {
+                    product_id: Uuid::new_v4(),
+                },
+            )
+        };
         let first = make_event();
         let second = make_event();
         let observation = Uuid::new_v4();
@@ -563,26 +601,36 @@ mod tests {
         new_closed?;
         db.execute_unprepared(&format!(
             "SELECT pg_catalog.pg_drop_replication_slot('{slot}'); DROP PUBLICATION {slot}"
-        )).await?;
+        ))
+        .await?;
         Ok(())
     }
 
     #[tokio::test]
     #[ignore = "requires PostgreSQL schema creation privileges"]
-    async fn journal_consumer_rejects_unknown_conflicting_and_wrong_generation_publications() -> TestResult<()> {
+    async fn journal_consumer_rejects_unknown_conflicting_and_wrong_generation_publications()
+    -> TestResult<()> {
         let db = Database::connect(std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL")?).await?;
         let tx = db.begin().await?;
         let schema = format!("journal_consumer_scope_{}", Uuid::new_v4().simple());
-        tx.execute_unprepared(&format!("CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}")).await?;
-        tx.execute_unprepared("SET LOCAL synchronous_commit = on").await?;
+        tx.execute_unprepared(&format!(
+            "CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}"
+        ))
+        .await?;
+        tx.execute_unprepared("SET LOCAL synchronous_commit = on")
+            .await?;
         let manager = SchemaManager::new(&tx);
         EventEvidenceMigration.up(&manager).await?;
         JournalCheckpointMigration.up(&manager).await?;
         JournalDrainMigration.up(&manager).await?;
         JournalRetirementMigration.up(&manager).await?;
         JournalPublicationGenerationMigration.up(&manager).await?;
-        JournalFirstSubscriptionInventoryMigration.up(&manager).await?;
-        JournalSubscriptionAdmissionKindMigration.up(&manager).await?;
+        JournalFirstSubscriptionInventoryMigration
+            .up(&manager)
+            .await?;
+        JournalSubscriptionAdmissionKindMigration
+            .up(&manager)
+            .await?;
         let route = "a".repeat(64);
         tx.execute_raw(statement(
             "INSERT INTO iggy_journal_checkpoint
@@ -590,22 +638,56 @@ mod tests {
              VALUES ('fixture', 'fixture', 1, 1, $1, '0/10', '0/10')",
             [route.clone().into()],
         )).await?;
-        let root = EventEnvelope::new(Uuid::new_v4(), None, DomainEvent::ProductUpdated { product_id: Uuid::new_v4() });
+        let root = EventEnvelope::new(
+            Uuid::new_v4(),
+            None,
+            DomainEvent::ProductUpdated {
+                product_id: Uuid::new_v4(),
+            },
+        );
         let envelope = ContractEventEnvelope::from_root_envelope(root.clone())?;
-        assert!(PostgresJournalTransport::verify_consumer_publication_on(&tx, &route, 1, &envelope).await.is_err());
+        assert!(
+            PostgresJournalTransport::verify_consumer_publication_on(&tx, &route, 1, &envelope)
+                .await
+                .is_err()
+        );
         tx.execute_raw(statement(
             "INSERT INTO iggy_event_publications
                 (event_id, publication_hash, journal_generation, journal_route, journal_topic)
              VALUES ($1, $2, 1, $3, 'domain')",
-            [envelope.id().into(), publication_hash(&envelope)?.into(), route.clone().into()],
-        )).await?;
+            [
+                envelope.id().into(),
+                publication_hash(&envelope)?.into(),
+                route.clone().into(),
+            ],
+        ))
+        .await?;
         PostgresJournalTransport::verify_consumer_publication_on(&tx, &route, 1, &envelope).await?;
-        assert!(PostgresJournalTransport::verify_consumer_publication_on(&tx, &route, 2, &envelope).await.is_err());
-        assert!(PostgresJournalTransport::verify_consumer_publication_on(&tx, &"b".repeat(64), 1, &envelope).await.is_err());
+        assert!(
+            PostgresJournalTransport::verify_consumer_publication_on(&tx, &route, 2, &envelope)
+                .await
+                .is_err()
+        );
+        assert!(
+            PostgresJournalTransport::verify_consumer_publication_on(
+                &tx,
+                &"b".repeat(64),
+                1,
+                &envelope
+            )
+            .await
+            .is_err()
+        );
         let mut conflicting = root;
-        conflicting.event = DomainEvent::ProductUpdated { product_id: Uuid::new_v4() };
+        conflicting.event = DomainEvent::ProductUpdated {
+            product_id: Uuid::new_v4(),
+        };
         let conflicting = ContractEventEnvelope::from_root_envelope(conflicting)?;
-        assert!(PostgresJournalTransport::verify_consumer_publication_on(&tx, &route, 1, &conflicting).await.is_err());
+        assert!(
+            PostgresJournalTransport::verify_consumer_publication_on(&tx, &route, 1, &conflicting)
+                .await
+                .is_err()
+        );
         tx.rollback().await?;
         Ok(())
     }
@@ -747,8 +829,10 @@ mod tests {
         const TOPIC: &str = "domain";
         let runtime = IggyConsumerRuntime::new_journal(Arc::clone(broker), db.clone());
         let (_stop, stopped) = watch::channel(false);
-        let cursor = runtime.open_contract_consumer(GROUP, TOPIC, &stopped)
-            .await.map_err(|_| "could not admit fixture contract cursor")?
+        let cursor = runtime
+            .open_contract_consumer(GROUP, TOPIC, &stopped)
+            .await
+            .map_err(|_| "could not admit fixture contract cursor")?
             .ok_or("fixture contract cursor did not open")?;
         let result: TestResult<()> = async {
             let delivery = tokio::time::timeout(Duration::from_secs(5), cursor.receive_delivery()).await??

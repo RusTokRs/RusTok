@@ -1453,10 +1453,9 @@ async fn recovery_reads_remain_bounded_and_available_without_a_composition() {
         (tenant_id, "orders"),
         (other_tenant_id, "orders"),
     ] {
-        let error =
-            toggle_with_fresh_command(&db, &registry, operation_tenant, module_slug, true)
-                .await
-                .expect_err("fixture lifecycle hook should fail");
+        let error = toggle_with_fresh_command(&db, &registry, operation_tenant, module_slug, true)
+            .await
+            .expect_err("fixture lifecycle hook should fail");
         assert!(matches!(
             error,
             ToggleModuleError::PreHookFailed(_) | ToggleModuleError::PostHookFailed(_)
@@ -1467,20 +1466,22 @@ async fn recovery_reads_remain_bounded_and_available_without_a_composition() {
     db.execute_unprepared("DELETE FROM platform_state WHERE id = 'active'")
         .await
         .unwrap();
-    let plans =
-        OwnerModuleLifecycleService::failed_module_operation_recovery_plans(&db, tenant_id, None, 10)
-            .await
-            .unwrap();
+    let plans = OwnerModuleLifecycleService::failed_module_operation_recovery_plans(
+        &db, tenant_id, None, 10,
+    )
+    .await
+    .unwrap();
     assert_eq!(plans.len(), 2);
     assert!(
         plans
             .iter()
             .all(|plan| plan.tenant_id == tenant_id && !plan.retryable)
     );
-    let bounded =
-        OwnerModuleLifecycleService::failed_module_operation_recovery_plans(&db, tenant_id, None, 1)
-            .await
-            .unwrap();
+    let bounded = OwnerModuleLifecycleService::failed_module_operation_recovery_plans(
+        &db, tenant_id, None, 1,
+    )
+    .await
+    .unwrap();
     assert_eq!(bounded.as_slice(), &plans[..1]);
     let analytics = plans
         .iter()
@@ -1489,7 +1490,9 @@ async fn recovery_reads_remain_bounded_and_available_without_a_composition() {
     assert!(analytics.override_state_recorded && analytics.hook_settings_digest_recorded);
     assert_eq!(
         &OwnerModuleLifecycleService::module_operation_recovery_plan(
-            &db, tenant_id, analytics.operation_id,
+            &db,
+            tenant_id,
+            analytics.operation_id,
         )
         .await
         .unwrap(),
@@ -1497,7 +1500,9 @@ async fn recovery_reads_remain_bounded_and_available_without_a_composition() {
     );
     assert!(matches!(
         OwnerModuleLifecycleService::module_operation_recovery_plan(
-            &db, other_tenant_id, analytics.operation_id,
+            &db,
+            other_tenant_id,
+            analytics.operation_id,
         )
         .await,
         Err(ModuleOperationRecoveryError::OperationNotFound)

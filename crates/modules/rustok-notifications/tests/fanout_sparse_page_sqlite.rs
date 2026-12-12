@@ -18,8 +18,8 @@ use rustok_notifications::{
     model::{NotificationJobStatus, NotificationSourceInboxStatus},
 };
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection, EntityTrait,
-    PaginatorTrait, QueryFilter,
+    ActiveValue::Set, ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection,
+    EntityTrait, PaginatorTrait, QueryFilter,
 };
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
@@ -110,7 +110,9 @@ impl NotificationSourceProvider for SparseSourceProvider {
                 Some(NotificationAudienceCursor::new("page-3").unwrap()),
             ),
             Some("page-3") if self.cycle => NotificationAudiencePage::try_new(
-                vec![NotificationAudienceCandidate { recipient_id: self.recipient_id }],
+                vec![NotificationAudienceCandidate {
+                    recipient_id: self.recipient_id,
+                }],
                 Some(NotificationAudienceCursor::new(PAGE_TWO).unwrap()),
             ),
             Some(PAGE_TWO) => NotificationAudiencePage::try_new(
@@ -209,18 +211,35 @@ async fn cursor_cycle_is_rejected_across_worker_restarts_without_partial_candida
     let first = service_with_cycle(db.clone(), recipient_id, false, true);
     let job_id = materialize_job(&first, tenant_id).await;
     assert_eq!(
-        first.process_fanout_page(job_id, "worker-a", 1).await.unwrap().next_cursor.as_deref(),
+        first
+            .process_fanout_page(job_id, "worker-a", 1)
+            .await
+            .unwrap()
+            .next_cursor
+            .as_deref(),
         Some(PAGE_TWO)
     );
     assert_eq!(
-        first.process_fanout_page(job_id, "worker-b", 1).await.unwrap().next_cursor.as_deref(),
+        first
+            .process_fanout_page(job_id, "worker-b", 1)
+            .await
+            .unwrap()
+            .next_cursor
+            .as_deref(),
         Some("page-3")
     );
     drop(first);
     let restarted = service_with_cycle(db.clone(), recipient_id, false, true);
-    let error = restarted.process_fanout_page(job_id, "worker-c", 1).await.unwrap_err();
+    let error = restarted
+        .process_fanout_page(job_id, "worker-c", 1)
+        .await
+        .unwrap_err();
     assert_eq!(error.stable_code(), "NOTIFICATION_FANOUT_CURSOR_STALLED");
-    let job = fanout_job::Entity::find_by_id(job_id).one(&db).await.unwrap().unwrap();
+    let job = fanout_job::Entity::find_by_id(job_id)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(job.status, NotificationJobStatus::DeadLetter);
     assert_eq!(job.audience_cursor.as_deref(), Some("page-3"));
     assert_eq!(candidate_count(&db, tenant_id, job_id).await, 0);
@@ -235,25 +254,43 @@ async fn retry_budget_counts_claims_and_expired_leases_and_resets_only_on_progre
     insert_user(&db, tenant_id, recipient_id).await;
     let healthy = service(db.clone(), recipient_id, false);
     let job_id = materialize_job(&healthy, tenant_id).await;
-    let missing = NotificationFanoutService::new(
-        db.clone(), Arc::new(NotificationSourceRegistry::default())
-    );
+    let missing =
+        NotificationFanoutService::new(db.clone(), Arc::new(NotificationSourceRegistry::default()));
     let past = chrono::Utc::now().fixed_offset() - chrono::Duration::minutes(2);
     for attempt in 1..=9 {
-        let error = missing.process_fanout_page(job_id, "retry-worker", 1).await.unwrap_err();
+        let error = missing
+            .process_fanout_page(job_id, "retry-worker", 1)
+            .await
+            .unwrap_err();
         assert!(error.is_retryable());
-        let job = fanout_job::Entity::find_by_id(job_id).one(&db).await.unwrap().unwrap();
+        let job = fanout_job::Entity::find_by_id(job_id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(job.attempt_count, attempt);
         assert_eq!(job.status, NotificationJobStatus::RetryableError);
         assert!(job.next_attempt_at.is_some());
         fanout_job::Entity::update_many()
-            .set(fanout_job::ActiveModel { next_attempt_at: Set(Some(past)), ..Default::default() })
+            .set(fanout_job::ActiveModel {
+                next_attempt_at: Set(Some(past)),
+                ..Default::default()
+            })
             .filter(fanout_job::Column::Id.eq(job_id))
-            .exec(&db).await.unwrap();
+            .exec(&db)
+            .await
+            .unwrap();
     }
-    let page = healthy.process_fanout_page(job_id, "progress-worker", 1).await.unwrap();
+    let page = healthy
+        .process_fanout_page(job_id, "progress-worker", 1)
+        .await
+        .unwrap();
     assert_eq!(page.next_cursor.as_deref(), Some(PAGE_TWO));
-    let job = fanout_job::Entity::find_by_id(job_id).one(&db).await.unwrap().unwrap();
+    let job = fanout_job::Entity::find_by_id(job_id)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(job.attempt_count, 0);
     assert_eq!(job.status, NotificationJobStatus::Pending);
 
@@ -267,11 +304,20 @@ async fn retry_budget_counts_claims_and_expired_leases_and_resets_only_on_progre
             ..Default::default()
         })
         .filter(fanout_job::Column::Id.eq(job_id))
-        .exec(&db).await.unwrap();
-    let error = healthy.process_fanout_page(job_id, "restart-worker", 1).await.unwrap_err();
+        .exec(&db)
+        .await
+        .unwrap();
+    let error = healthy
+        .process_fanout_page(job_id, "restart-worker", 1)
+        .await
+        .unwrap_err();
     assert_eq!(error.stable_code(), "NOTIFICATION_FANOUT_RETRY_EXHAUSTED");
     assert!(!error.is_retryable());
-    let job = fanout_job::Entity::find_by_id(job_id).one(&db).await.unwrap().unwrap();
+    let job = fanout_job::Entity::find_by_id(job_id)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(job.status, NotificationJobStatus::DeadLetter);
     assert_eq!(job.attempt_count, 10);
     assert!(job.lease_owner.is_none());
@@ -288,27 +334,53 @@ async fn retryable_source_and_job_failures_become_terminal_on_last_attempt() {
     insert_tenant(&db, tenant_id).await;
     insert_user(&db, tenant_id, recipient_id).await;
     let healthy = service(db.clone(), recipient_id, false);
-    let missing = NotificationFanoutService::new(
-        db.clone(), Arc::new(NotificationSourceRegistry::default())
-    );
-    let source = healthy.enqueue_source_event(source_event(tenant_id)).await.unwrap();
+    let missing =
+        NotificationFanoutService::new(db.clone(), Arc::new(NotificationSourceRegistry::default()));
+    let source = healthy
+        .enqueue_source_event(source_event(tenant_id))
+        .await
+        .unwrap();
     let job_id = materialize_job(&healthy, tenant_id).await;
     source_inbox::Entity::update_many()
-        .set(source_inbox::ActiveModel { attempt_count: Set(9), ..Default::default() })
+        .set(source_inbox::ActiveModel {
+            attempt_count: Set(9),
+            ..Default::default()
+        })
         .filter(source_inbox::Column::Id.eq(source.inbox_id))
-        .exec(&db).await.unwrap();
+        .exec(&db)
+        .await
+        .unwrap();
     fanout_job::Entity::update_many()
-        .set(fanout_job::ActiveModel { attempt_count: Set(9), ..Default::default() })
+        .set(fanout_job::ActiveModel {
+            attempt_count: Set(9),
+            ..Default::default()
+        })
         .filter(fanout_job::Column::Id.eq(job_id))
-        .exec(&db).await.unwrap();
-    let source_error = missing.materialize_source_event(source.inbox_id, "retry-source").await.unwrap_err();
-    let job_error = missing.process_fanout_page(job_id, "retry-job", 1).await.unwrap_err();
+        .exec(&db)
+        .await
+        .unwrap();
+    let source_error = missing
+        .materialize_source_event(source.inbox_id, "retry-source")
+        .await
+        .unwrap_err();
+    let job_error = missing
+        .process_fanout_page(job_id, "retry-job", 1)
+        .await
+        .unwrap_err();
     for error in [source_error, job_error] {
         assert_eq!(error.stable_code(), "NOTIFICATION_FANOUT_RETRY_EXHAUSTED");
         assert!(!error.is_retryable());
     }
-    let source = source_inbox::Entity::find_by_id(source.inbox_id).one(&db).await.unwrap().unwrap();
-    let job = fanout_job::Entity::find_by_id(job_id).one(&db).await.unwrap().unwrap();
+    let source = source_inbox::Entity::find_by_id(source.inbox_id)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    let job = fanout_job::Entity::find_by_id(job_id)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(source.status, NotificationSourceInboxStatus::Rejected);
     assert_eq!(job.status, NotificationJobStatus::DeadLetter);
     assert_eq!(source.attempt_count, 10);

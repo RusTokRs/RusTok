@@ -327,11 +327,13 @@ mod tests {
         use std::collections::BTreeSet;
 
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-        let args = |filename: &str| [
-            OsString::from("server"),
-            root.join(filename).into_os_string(),
-            root.join("apps/server/Cargo.toml").into_os_string(),
-        ];
+        let args = |filename: &str| {
+            [
+                OsString::from("server"),
+                root.join(filename).into_os_string(),
+                root.join("apps/server/Cargo.toml").into_os_string(),
+            ]
+        };
         let case_path = "modules.digital-case.toml";
         let case = load_modules_manifest(&root.join(case_path)).unwrap();
         let core_path = "modules.browser-smoke.toml";
@@ -362,11 +364,17 @@ mod tests {
         assert_eq!(
             features(&args(case_path)).unwrap(),
             [
-                "redis-cache", "mod-accounting", "mod-translation", "mod-media",
-                "mod-digital_key", "mod-digiseller_connector",
+                "redis-cache",
+                "mod-accounting",
+                "mod-translation",
+                "mod-media",
+                "mod-digital_key",
+                "mod-digiseller_connector",
             ]
         );
-        assert!(!native_build::supports_native_membership_candidate("digital_key"));
+        assert!(!native_build::supports_native_membership_candidate(
+            "digital_key"
+        ));
     }
 
     #[test]

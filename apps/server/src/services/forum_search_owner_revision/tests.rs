@@ -1,22 +1,43 @@
 //! Disposable PostgreSQL WAL and Iggy evidence using the actual host adapters.
-use std::{collections::{BTreeMap, BTreeSet}, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+    time::Duration,
+};
 
-use rustok_api::{PortError, SharedStaticModuleSettingsReader, StaticModuleSettingsReader, StaticModuleSettingsSnapshot};
+use rustok_api::{
+    PortError, SharedStaticModuleSettingsReader, StaticModuleSettingsReader,
+    StaticModuleSettingsSnapshot,
+};
 use rustok_core::{
     MigrationSource, ModuleRuntimeExtensions, SecurityContext, UserRole,
-    events::{DomainEvent, EventBus, EventDispatcher, EventHandler, HandlerResult, TransactionalEventBus},
+    events::{
+        DomainEvent, EventBus, EventDispatcher, EventHandler, HandlerResult, TransactionalEventBus,
+    },
     search_projection::SearchProjectionSourceFactory,
 };
 use rustok_events::{ContractEventEnvelope, ContractEventPayload, EventEnvelope};
-use rustok_events_module::{ContractDelivery, IggyConsumerRuntime, OfflineContractDrainObserver, OfflineOwnerRouteSettlement, journal_module_delivery};
-use rustok_forum::{CategoryService, CreateCategoryInput, ForumModule, ForumSearchProjectionSourceFactory};
+use rustok_events_module::{
+    ContractDelivery, IggyConsumerRuntime, OfflineContractDrainObserver,
+    OfflineOwnerRouteSettlement, journal_module_delivery,
+};
+use rustok_forum::{
+    CategoryService, CreateCategoryInput, ForumModule, ForumSearchProjectionSourceFactory,
+};
 use rustok_iggy::{
     ExternalConfig, IggyConfig, IggyMode, IggyTransport, TopologyConfig,
-    postgres_journal::{JOURNAL_MODULE_GROUP, PostgresEventJournal, PostgresJournalTransport, ReplicationConfig},
+    postgres_journal::{
+        JOURNAL_MODULE_GROUP, PostgresEventJournal, PostgresJournalTransport, ReplicationConfig,
+    },
     producer::event_topic,
 };
-use rustok_search::{FORUM_SEARCH_CONTRACT_CONSUMER_GROUP, FORUM_SEARCH_CONTRACT_TOPIC, ForumProjectionReconciler, ForumSearchContractIngress, ForumSearchContractIngressOutcome, SearchModule};
-use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement, TransactionTrait};
+use rustok_search::{
+    FORUM_SEARCH_CONTRACT_CONSUMER_GROUP, FORUM_SEARCH_CONTRACT_TOPIC, ForumProjectionReconciler,
+    ForumSearchContractIngress, ForumSearchContractIngressOutcome, SearchModule,
+};
+use sea_orm::{
+    ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement, TransactionTrait,
+};
 use sea_orm_migration::SchemaManager;
 use tokio::{sync::watch, time::timeout};
 use uuid::Uuid;
@@ -30,7 +51,11 @@ struct PublicForumSettings;
 
 #[async_trait::async_trait]
 impl StaticModuleSettingsReader for PublicForumSettings {
-    async fn settings(&self, _: Uuid, slug: &str) -> Result<Option<StaticModuleSettingsSnapshot>, PortError> {
+    async fn settings(
+        &self,
+        _: Uuid,
+        slug: &str,
+    ) -> Result<Option<StaticModuleSettingsSnapshot>, PortError> {
         assert_eq!(slug, "forum");
         Ok(Some(StaticModuleSettingsSnapshot {
             enabled: Some(true),
@@ -43,11 +68,21 @@ struct HostListener;
 
 #[async_trait::async_trait]
 impl EventHandler for HostListener {
-    fn name(&self) -> &'static str { "forum-journal-fixture" }
-    fn handles(&self, _: &DomainEvent) -> bool { true }
-    async fn handle(&self, _: &EventEnvelope) -> HandlerResult { Ok(()) }
-    fn handles_contract(&self, _: &ContractEventPayload) -> bool { true }
-    async fn handle_contract(&self, _: &ContractEventEnvelope) -> HandlerResult { Ok(()) }
+    fn name(&self) -> &'static str {
+        "forum-journal-fixture"
+    }
+    fn handles(&self, _: &DomainEvent) -> bool {
+        true
+    }
+    async fn handle(&self, _: &EventEnvelope) -> HandlerResult {
+        Ok(())
+    }
+    fn handles_contract(&self, _: &ContractEventPayload) -> bool {
+        true
+    }
+    async fn handle_contract(&self, _: &ContractEventEnvelope) -> HandlerResult {
+        Ok(())
+    }
 }
 
 async fn install_fixture(db: &DatabaseConnection) -> TestResult<()> {
@@ -71,7 +106,11 @@ async fn install_fixture(db: &DatabaseConnection) -> TestResult<()> {
         migration.up(&manager).await?;
     }
     flex::cache_generation::create_field_definition_cache_generation_table(&manager).await?;
-    for migration in ForumModule.migrations().into_iter().chain(SearchModule.migrations()) {
+    for migration in ForumModule
+        .migrations()
+        .into_iter()
+        .chain(SearchModule.migrations())
+    {
         migration.up(&manager).await?;
     }
     Ok(())
@@ -80,19 +119,39 @@ async fn install_fixture(db: &DatabaseConnection) -> TestResult<()> {
 fn config(address: &str, stream: String) -> IggyConfig {
     IggyConfig {
         mode: IggyMode::External,
-        external: ExternalConfig { addresses: vec![address.to_owned()], ..Default::default() },
-        topology: TopologyConfig { stream_name: stream, domain_partitions: 1, ..Default::default() },
+        external: ExternalConfig {
+            addresses: vec![address.to_owned()],
+            ..Default::default()
+        },
+        topology: TopologyConfig {
+            stream_name: stream,
+            domain_partitions: 1,
+            ..Default::default()
+        },
         ..Default::default()
     }
 }
 
-async fn verify_checkpoint(db: &DatabaseConnection, tenant: Uuid, revision: i64, root: Uuid) -> TestResult<()> {
+async fn verify_checkpoint(
+    db: &DatabaseConnection,
+    tenant: Uuid,
+    revision: i64,
+    root: Uuid,
+) -> TestResult<()> {
     let txn = db.begin().await?;
-    assert_eq!(ForumSearchContractIngress::lock_offline_owner_settlement_on(&txn).await?, 1);
+    assert_eq!(
+        ForumSearchContractIngress::lock_offline_owner_settlement_on(&txn).await?,
+        1
+    );
     ForumSearchContractIngress::verify_offline_owner_head_on(&txn, tenant, revision, root).await?;
     let wrong = ForumSearchContractIngress::verify_offline_owner_head_on(
-        &txn, tenant, revision, Uuid::new_v4(),
-    ).await.expect_err("wrong root identity must not settle");
+        &txn,
+        tenant,
+        revision,
+        Uuid::new_v4(),
+    )
+    .await
+    .expect_err("wrong root identity must not settle");
     assert!(wrong.to_string().contains("checkpoint does not match"));
     txn.rollback().await?;
     Ok(())
@@ -104,9 +163,14 @@ async fn verify_checkpoint(db: &DatabaseConnection, tenant: Uuid, revision: i64,
 #[ignore = "requires a fresh disposable journal_forum_owner database with logical WAL and Iggy"]
 async fn forum_search_owner_rebind_requires_exact_settled_checkpoint() -> TestResult<()> {
     let db = Database::connect(std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL")?).await?;
-    let database: String = db.query_one_raw(Statement::from_string(
-        DbBackend::Postgres, "SELECT current_database() AS name"
-    )).await?.ok_or("missing database name")?.try_get("", "name")?;
+    let database: String = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT current_database() AS name",
+        ))
+        .await?
+        .ok_or("missing database name")?
+        .try_get("", "name")?;
     assert_eq!(database, "journal_forum_owner");
     install_fixture(&db).await?;
 
@@ -115,22 +179,30 @@ async fn forum_search_owner_rebind_requires_exact_settled_checkpoint() -> TestRe
     db.execute_unprepared(&format!(
         "INSERT INTO tenants(id) VALUES ('{tenant}');
          INSERT INTO users(id, tenant_id) VALUES ('{actor}', '{tenant}')"
-    )).await?;
+    ))
+    .await?;
 
     let slot = format!("forum_journal_{}", Uuid::new_v4().simple());
-    db.execute_unprepared(&format!("CREATE PUBLICATION {slot}")).await?;
+    db.execute_unprepared(&format!("CREATE PUBLICATION {slot}"))
+        .await?;
     db.execute_unprepared(&format!(
         "SELECT pg_catalog.pg_create_logical_replication_slot('{slot}', 'pgoutput')"
-    )).await?;
+    ))
+    .await?;
     let mut replication = ReplicationConfig::new(
         std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_HOST")?,
         std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_USER")?,
         std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_PASSWORD")?,
-        database, &slot, slot.as_str(),
+        database,
+        &slot,
+        slot.as_str(),
     );
     replication.port = std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_PORT")?.parse()?;
     replication.status_interval = Duration::from_millis(100);
-    let transport = Arc::new(PostgresJournalTransport::new(db.clone(), PostgresEventJournal::new(&slot)?)?);
+    let transport = Arc::new(PostgresJournalTransport::new(
+        db.clone(),
+        PostgresEventJournal::new(&slot)?,
+    )?);
     transport.initialize_checkpoint(&slot).await?;
 
     let address = std::env::var("RUSTOK_IGGY_JOURNAL_TEST_BROKER")?;
@@ -142,15 +214,24 @@ async fn forum_search_owner_rebind_requires_exact_settled_checkpoint() -> TestRe
     let new_route = new.admitted_route_fingerprint().to_owned();
     assert_ne!(old_route, new_route);
     let topics: BTreeSet<_> = rustok_events::event_schemas()
-        .map(|schema| event_topic(schema.event_type)).collect();
+        .map(|schema| event_topic(schema.event_type))
+        .collect();
     for broker in [&old, &new] {
         for topic in &topics {
-            broker.open_persistent_contract_consumer_group(JOURNAL_MODULE_GROUP, topic)
-                .await?.shutdown().await?;
+            broker
+                .open_persistent_contract_consumer_group(JOURNAL_MODULE_GROUP, topic)
+                .await?
+                .shutdown()
+                .await?;
         }
-        broker.open_persistent_contract_consumer_group(
-            FORUM_SEARCH_CONTRACT_CONSUMER_GROUP, FORUM_SEARCH_CONTRACT_TOPIC,
-        ).await?.shutdown().await?;
+        broker
+            .open_persistent_contract_consumer_group(
+                FORUM_SEARCH_CONTRACT_CONSUMER_GROUP,
+                FORUM_SEARCH_CONTRACT_TOPIC,
+            )
+            .await?
+            .shutdown()
+            .await?;
     }
     let old_observer = OfflineContractDrainObserver::connect(&db, old_config, &old_route).await?;
     let new_observer = OfflineContractDrainObserver::connect(&db, new_config, &new_route).await?;
@@ -162,10 +243,15 @@ async fn forum_search_owner_rebind_requires_exact_settled_checkpoint() -> TestRe
     let taxonomy = ServerForumTaxonomyPort::shared(db.clone());
     let mut extensions = ModuleRuntimeExtensions::default();
     extensions.insert(taxonomy.clone());
-    extensions.insert(SharedStaticModuleSettingsReader(Arc::new(PublicForumSettings)));
-    let projection = ForumSearchProjectionSourceFactory.build_with_extensions(db.clone(), &extensions);
+    extensions.insert(SharedStaticModuleSettingsReader(Arc::new(
+        PublicForumSettings,
+    )));
+    let projection =
+        ForumSearchProjectionSourceFactory.build_with_extensions(db.clone(), &extensions);
     let reconciler = ForumProjectionReconciler::with_owner_revision_source(
-        db.clone(), projection, ServerForumProjectionOwnerRevisionSourcePort::shared(db.clone()),
+        db.clone(),
+        projection,
+        ServerForumProjectionOwnerRevisionSourcePort::shared(db.clone()),
     );
     let owner = CategoryService::new(db.clone())
         .with_taxonomy_port(taxonomy)
@@ -179,14 +265,23 @@ async fn forum_search_owner_rebind_requires_exact_settled_checkpoint() -> TestRe
         let owner = &owner;
         let transport = transport.clone();
         async move {
-            let publisher = transport.open_publisher(replication, broker.clone()).await?;
+            let publisher = transport
+                .open_publisher(replication, broker.clone())
+                .await?;
             let (stop, stopped) = watch::channel(false);
             let host = journal_module_delivery(&db, broker.clone(), listeners, |target| target)
-                .start(stopped.clone()).await?;
+                .start(stopped.clone())
+                .await?;
             let runtime = IggyConsumerRuntime::new_journal(broker.clone(), db.clone());
-            let cursor = runtime.open_contract_consumer(
-                FORUM_SEARCH_CONTRACT_CONSUMER_GROUP, FORUM_SEARCH_CONTRACT_TOPIC, &stopped,
-            ).await.map_err(|error| error.to_string())?.ok_or("Forum cursor refused")?;
+            let cursor = runtime
+                .open_contract_consumer(
+                    FORUM_SEARCH_CONTRACT_CONSUMER_GROUP,
+                    FORUM_SEARCH_CONTRACT_TOPIC,
+                    &stopped,
+                )
+                .await
+                .map_err(|error| error.to_string())?
+                .ok_or("Forum cursor refused")?;
             let delivered: TestResult<_> = async {
                 let category = owner.create(
                     tenant, SecurityContext::new(UserRole::Admin, Some(actor)),
@@ -257,7 +352,10 @@ async fn forum_search_owner_rebind_requires_exact_settled_checkpoint() -> TestRe
         }
     };
 
-    let groups = BTreeMap::from([(FORUM_SEARCH_CONTRACT_TOPIC.to_owned(), vec![FORUM_SEARCH_CONTRACT_CONSUMER_GROUP.to_owned()])]);
+    let groups = BTreeMap::from([(
+        FORUM_SEARCH_CONTRACT_TOPIC.to_owned(),
+        vec![FORUM_SEARCH_CONTRACT_CONSUMER_GROUP.to_owned()],
+    )]);
     let adapter = ForumSearchOfflineRouteSettlement;
     let owners: [&dyn OfflineOwnerRouteSettlement; 1] = [&adapter];
     let observation = Uuid::new_v4();
@@ -335,6 +433,7 @@ async fn forum_search_owner_rebind_requires_exact_settled_checkpoint() -> TestRe
     new_closed?;
     db.execute_unprepared(&format!(
         "SELECT pg_catalog.pg_drop_replication_slot('{slot}'); DROP PUBLICATION {slot}"
-    )).await?;
+    ))
+    .await?;
     Ok(())
 }

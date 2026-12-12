@@ -628,7 +628,9 @@ impl RegistryValidationWorker {
             &work_item.artifact_checksum_sha256,
         )
         .await
-        .map_err(|_| "registry validation artifact failed bounded read or integrity validation".to_string())
+        .map_err(|_| {
+            "registry validation artifact failed bounded read or integrity validation".to_string()
+        })
     }
 }
 

@@ -42,15 +42,24 @@ pub(crate) async fn load_scan_checkpoint_on<C: ConnectionTrait>(
     let mark = |n| backend.placeholder(n);
     // No insertion is necessary for the initial page. A missing row has
     // revision zero; first writers compete through the unique key below.
-    let row = db.query_one_raw(Statement::from_sql_and_values(
-        backend.db_backend(),
-        format!("SELECT revision, after_rank, after_id
+    let row = db
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT revision, after_rank, after_id
                  FROM module_artifact_data_snapshot_scan_cursors
-                 WHERE tenant_id = {} AND scan_kind = {}", mark(1), mark(2)),
-        vec![backend.uuid_value(tenant_id), kind.as_str().into()],
-    )).await?;
+                 WHERE tenant_id = {} AND scan_kind = {}",
+                mark(1),
+                mark(2)
+            ),
+            vec![backend.uuid_value(tenant_id), kind.as_str().into()],
+        ))
+        .await?;
     let Some(row) = row else {
-        return Ok(ScanCheckpoint { position: None, revision: 0 });
+        return Ok(ScanCheckpoint {
+            position: None,
+            revision: 0,
+        });
     };
     let revision: i64 = row.try_get("", "revision")?;
     let rank: Option<i32> = row.try_get("", "after_rank")?;
@@ -60,10 +69,13 @@ pub(crate) async fn load_scan_checkpoint_on<C: ConnectionTrait>(
         (Some(rank @ 0..=2), Some(id)) if !id.is_nil() => Some(ScanPosition { rank, id }),
         _ => return Err(DbErr::Custom("invalid snapshot scan cursor".into())),
     };
-    if revision <= 0 || matches!(kind, SnapshotScanKind::CopyIntent)
-        && position.is_some_and(|position| position.rank != 0)
+    if revision <= 0
+        || matches!(kind, SnapshotScanKind::CopyIntent)
+            && position.is_some_and(|position| position.rank != 0)
     {
-        return Err(DbErr::Custom("invalid snapshot scan revision or rank".into()));
+        return Err(DbErr::Custom(
+            "invalid snapshot scan revision or rank".into(),
+        ));
     }
     Ok(ScanCheckpoint { position, revision })
 }
@@ -82,7 +94,9 @@ pub(crate) async fn advance_scan_checkpoint(
     set_tenant_scope(&transaction, tenant_id).await?;
     let backend = SupportedBackend::new(transaction.get_database_backend())?;
     let mark = |n| backend.placeholder(n);
-    let revision = checkpoint.revision.checked_add(1)
+    let revision = checkpoint
+        .revision
+        .checked_add(1)
         .ok_or_else(|| DbErr::Custom("snapshot scan revision exhausted".into()))?;
     let mut values = vec![
         backend.uuid_value(tenant_id),
@@ -92,21 +106,38 @@ pub(crate) async fn advance_scan_checkpoint(
         backend.optional_uuid_value(next.map(|position| position.id)),
     ];
     let sql = if checkpoint.revision == 0 {
-        format!("INSERT INTO module_artifact_data_snapshot_scan_cursors
+        format!(
+            "INSERT INTO module_artifact_data_snapshot_scan_cursors
             (tenant_id, scan_kind, revision, after_rank, after_id)
             VALUES ({}, {}, {}, {}, {})
             ON CONFLICT (tenant_id, scan_kind) DO NOTHING",
-            mark(1), mark(2), mark(3), mark(4), mark(5))
+            mark(1),
+            mark(2),
+            mark(3),
+            mark(4),
+            mark(5)
+        )
     } else {
         values.push(checkpoint.revision.into());
-        format!("UPDATE module_artifact_data_snapshot_scan_cursors
+        format!(
+            "UPDATE module_artifact_data_snapshot_scan_cursors
             SET revision = {}, after_rank = {}, after_id = {}
             WHERE tenant_id = {} AND scan_kind = {} AND revision = {}",
-            mark(3), mark(4), mark(5), mark(1), mark(2), mark(6))
+            mark(3),
+            mark(4),
+            mark(5),
+            mark(1),
+            mark(2),
+            mark(6)
+        )
     };
-    transaction.execute_raw(Statement::from_sql_and_values(
-        backend.db_backend(), sql, values,
-    )).await?;
+    transaction
+        .execute_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            sql,
+            values,
+        ))
+        .await?;
     transaction.commit().await?;
     Ok(())
 }

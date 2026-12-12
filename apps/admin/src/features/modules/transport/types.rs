@@ -11,8 +11,7 @@ pub const MODULE_REGISTRY_QUERY: &str = "query ModuleRegistry { moduleRegistry {
 
 pub const INSTALLED_MODULES_QUERY: &str = "query InstalledModules { installedModules { slug source crateName version required dependencies } }";
 
-pub const MODULE_DEPLOYMENT_QUERY: &str =
-    "query ModuleDeployment { moduleDeployment { compositionRevision hostMode hostProfile configuredProfile embeddedAdmin embeddedStorefront admin { id stack publicOrigin configuredStandalone } storefronts { id stack publicOrigin configuredStandalone } } }";
+pub const MODULE_DEPLOYMENT_QUERY: &str = "query ModuleDeployment { moduleDeployment { compositionRevision hostMode hostProfile configuredProfile embeddedAdmin embeddedStorefront admin { id stack publicOrigin configuredStandalone } storefronts { id stack publicOrigin configuredStandalone } } }";
 
 #[derive(serde::Deserialize)]
 pub struct ModuleDeploymentResponse {

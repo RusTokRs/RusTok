@@ -359,7 +359,9 @@ fn category_route_clear_fails_for_existing_copy_but_missing_target_may_generate_
 
 #[test]
 fn retained_edit_binds_exact_patch_to_tenant_actor_and_post() {
-    use crate::core::creation::{CreationScope, JournalError, PendingEdit, decode_edit, encode_edit};
+    use crate::core::creation::{
+        CreationScope, JournalError, PendingEdit, decode_edit, encode_edit,
+    };
     let post = editor_post();
     let mut draft = editor_draft(&post);
     draft.excerpt.clear();
@@ -368,11 +370,27 @@ fn retained_edit_binds_exact_patch_to_tenant_actor_and_post() {
         requested_locale: draft.locale.clone(),
         update: build_post_update(&draft, &post),
     };
-    let scope = CreationScope { actor_id: uuid::Uuid::new_v4(), tenant_id: uuid::Uuid::new_v4() };
+    let scope = CreationScope {
+        actor_id: uuid::Uuid::new_v4(),
+        tenant_id: uuid::Uuid::new_v4(),
+    };
     let raw = encode_edit(scope, &edit).unwrap();
     assert_eq!(decode_edit(scope, edit.post_id, &raw).unwrap(), edit);
-    assert_eq!(decode_edit(scope, uuid::Uuid::new_v4(), &raw), Err(JournalError::Changed));
-    assert_eq!(decode_edit(CreationScope { actor_id: uuid::Uuid::new_v4(), ..scope }, edit.post_id, &raw), Err(JournalError::Changed));
+    assert_eq!(
+        decode_edit(scope, uuid::Uuid::new_v4(), &raw),
+        Err(JournalError::Changed)
+    );
+    assert_eq!(
+        decode_edit(
+            CreationScope {
+                actor_id: uuid::Uuid::new_v4(),
+                ..scope
+            },
+            edit.post_id,
+            &raw
+        ),
+        Err(JournalError::Changed)
+    );
     let mut invalid = edit;
     invalid.update.version = 0;
     assert_eq!(encode_edit(scope, &invalid), Err(JournalError::Invalid));

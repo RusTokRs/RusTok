@@ -1,7 +1,7 @@
 //! Distributed owner admission for exact physical AWS S3 version effects.
+use crate::backend::SupportedBackend;
 use sea_orm::ConnectionTrait;
 use sea_orm_migration::prelude::*;
-use crate::backend::SupportedBackend;
 
 #[derive(DeriveMigrationName)]
 pub struct Migration;
@@ -37,20 +37,35 @@ const PENDING: &str = "EXISTS (SELECT 1 FROM module_artifact_data_restore_versio
 const DUP: &str = "EXISTS (SELECT 1 FROM module_artifact_data_restore_version_attempts e
     WHERE e.attempt_id=NEW.attempt_id OR (e.bucket_owner=NEW.bucket_owner AND e.bucket=NEW.bucket
       AND e.storage_key=NEW.storage_key AND e.version_id=NEW.version_id))";
-const DISTINCT_EVIDENCE: &str = "NOT EXISTS (SELECT 1 FROM module_artifact_data_restore_cleanup_authorizations a
+const DISTINCT_EVIDENCE: &str =
+    "NOT EXISTS (SELECT 1 FROM module_artifact_data_restore_cleanup_authorizations a
     WHERE a.tenant_id=NEW.tenant_id AND (a.evidence_id=NEW.settlement_evidence_id
       OR a.evidence_digest=NEW.settlement_evidence_digest))";
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
-    fn use_transaction(&self) -> Option<bool> { Some(true) }
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let db = manager.get_connection();
         let backend = SupportedBackend::new(manager.get_database_backend())?;
-        let (id,time,collation,bytes,suffix) = match backend {
-            SupportedBackend::Postgres => ("UUID","TIMESTAMPTZ"," COLLATE \"C\"","octet_length(version_id)",""),
-            SupportedBackend::Sqlite => ("TEXT","TEXT"," COLLATE BINARY","length(CAST(version_id AS BLOB))"," WITHOUT ROWID"),
+        let (id, time, collation, bytes, suffix) = match backend {
+            SupportedBackend::Postgres => (
+                "UUID",
+                "TIMESTAMPTZ",
+                " COLLATE \"C\"",
+                "octet_length(version_id)",
+                "",
+            ),
+            SupportedBackend::Sqlite => (
+                "TEXT",
+                "TEXT",
+                " COLLATE BINARY",
+                "length(CAST(version_id AS BLOB))",
+                " WITHOUT ROWID",
+            ),
         };
         if backend == SupportedBackend::Postgres {
             db.execute_unprepared("LOCK TABLE module_artifact_data_restore_cancellations IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
@@ -172,6 +187,8 @@ impl MigrationTrait for Migration {
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("Restore version effect history cannot be discarded safely".into()))
+        Err(DbErr::Migration(
+            "Restore version effect history cannot be discarded safely".into(),
+        ))
     }
 }

@@ -27,13 +27,21 @@ impl MigrationTrait for Migration {
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let transaction = manager.get_connection().begin().await?;
-        if transaction.query_one_raw(sea_orm_migration::sea_orm::Statement::from_string(
-            manager.get_database_backend(),
-            "SELECT 1 FROM media_object_write_intents LIMIT 1".to_string(),
-        )).await?.is_some() {
-            return Err(DbErr::Custom("Cannot drop unresolved Media object write intents".to_string()));
+        if transaction
+            .query_one_raw(sea_orm_migration::sea_orm::Statement::from_string(
+                manager.get_database_backend(),
+                "SELECT 1 FROM media_object_write_intents LIMIT 1".to_string(),
+            ))
+            .await?
+            .is_some()
+        {
+            return Err(DbErr::Custom(
+                "Cannot drop unresolved Media object write intents".to_string(),
+            ));
         }
-        transaction.execute_unprepared("DROP TABLE media_object_write_intents").await?;
+        transaction
+            .execute_unprepared("DROP TABLE media_object_write_intents")
+            .await?;
         transaction.commit().await
     }
 }

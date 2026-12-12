@@ -990,8 +990,9 @@ impl SettingsService {
             category::EMAIL => serde_json::to_value(&rs.email).unwrap_or(Value::Null),
             category::RATE_LIMIT => serde_json::to_value(&rs.rate_limit).unwrap_or(Value::Null),
             category::FEATURES => serde_json::to_value(&rs.features).unwrap_or(Value::Null),
-            category::CACHE => serde_json::to_value(deployment_cache_settings(ctx))
-                .unwrap_or(Value::Null),
+            category::CACHE => {
+                serde_json::to_value(deployment_cache_settings(ctx)).unwrap_or(Value::Null)
+            }
             _ => Value::Null,
         }
     }
@@ -1841,7 +1842,8 @@ mod tests {
     async fn malformed_runtime_cache_target_is_redacted_without_claiming_memory_mode() {
         let ctx = cache_context(Some(
             "redis://app:malformed-secret@cache.internal:invalid-port/0",
-        )).await;
+        ))
+        .await;
         let projected = project_settings_document(&ctx, category::CACHE, Value::Null);
         assert_eq!(projected["mode"], "redis");
         assert_eq!(projected["redis_url"], "");
@@ -2019,7 +2021,10 @@ mod tests {
         assert_eq!(expected["redis_host"], "active-cache.internal");
         assert_eq!(expected["redis_port"], 6380);
         assert_eq!(expected["redis_db"], 2);
-        assert_eq!(expected["redis_url"], "redis://app@active-cache.internal:6380/2");
+        assert_eq!(
+            expected["redis_url"],
+            "redis://app@active-cache.internal:6380/2"
+        );
         assert!(!expected.to_string().contains("runtime-secret"));
 
         let mut incoming = expected.clone();
@@ -2029,11 +2034,17 @@ mod tests {
         assert_eq!(stored["redis_host"], "active-cache.internal");
         assert_eq!(stored["redis_port"], 6380);
         assert_eq!(stored["redis_url"], "redis://active-cache.internal:6380/2");
-        assert_eq!(project_settings_document(&ctx, category::CACHE, stored), expected);
-        assert!(prepare_cache_settings_for_write(
-            &ctx,
-            json!({"mode": "redis", "redis_url": "redis://stale-config.internal:6379/0"}),
-        ).is_err());
+        assert_eq!(
+            project_settings_document(&ctx, category::CACHE, stored),
+            expected
+        );
+        assert!(
+            prepare_cache_settings_for_write(
+                &ctx,
+                json!({"mode": "redis", "redis_url": "redis://stale-config.internal:6379/0"}),
+            )
+            .is_err()
+        );
     }
 
     #[tokio::test]

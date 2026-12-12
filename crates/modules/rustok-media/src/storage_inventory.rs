@@ -6,7 +6,10 @@ use std::{collections::BTreeMap, time::Duration};
 use chrono::{DateTime, Utc};
 use object_store::{ObjectMeta, ObjectStoreExt, path::Path};
 use rustok_storage::{ObjectZone, StorageRuntime};
-use sea_orm::{ColumnTrait, Condition, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect};
+use sea_orm::{
+    ColumnTrait, Condition, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
+    QueryOrder, QuerySelect,
+};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tokio_stream::StreamExt;
@@ -29,13 +32,15 @@ async fn inventory_io_before<T>(
     timeout: Duration,
     operation: impl std::future::Future<Output = object_store::Result<T>>,
 ) -> object_store::Result<T> {
-    tokio::time::timeout(timeout, operation).await.map_err(|_| object_store::Error::Generic {
-        store: "Media",
-        source: Box::new(std::io::Error::new(
-            std::io::ErrorKind::TimedOut,
-            "Media inventory storage operation timed out",
-        )),
-    })?
+    tokio::time::timeout(timeout, operation)
+        .await
+        .map_err(|_| object_store::Error::Generic {
+            store: "Media",
+            source: Box::new(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "Media inventory storage operation timed out",
+            )),
+        })?
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -107,7 +112,13 @@ impl MediaStorageInventory {
             *bytes = bytes.saturating_add(meta.size);
         }
         // Never expose a key returned outside the requested tenant prefix.
-        if matches!(finding, InventoryFinding::BlobTracked | InventoryFinding::BlobChecksumVerified | InventoryFinding::StagingTracked | InventoryFinding::OutOfScope) {
+        if matches!(
+            finding,
+            InventoryFinding::BlobTracked
+                | InventoryFinding::BlobChecksumVerified
+                | InventoryFinding::StagingTracked
+                | InventoryFinding::OutOfScope
+        ) {
             return;
         }
         let samples = self.samples.entry(finding).or_default();
@@ -132,9 +143,13 @@ async fn verify_blob_checksum(
     meta: &ObjectMeta,
     row: &blob::Model,
 ) -> InventoryFinding {
-    if meta.size == 0 || meta.size > DEFAULT_MAX_SIZE
+    if meta.size == 0
+        || meta.size > DEFAULT_MAX_SIZE
         || row.checksum_sha256.len() != 64
-        || !row.checksum_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+        || !row
+            .checksum_sha256
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
     {
         return InventoryFinding::BlobChecksumInvalidMetadata;
     }
@@ -144,7 +159,8 @@ async fn verify_blob_checksum(
             Ok(result) => result,
             Err(_) => return InventoryFinding::BlobChecksumProbeError,
         };
-        if result.meta.location != meta.location || result.meta.size != meta.size
+        if result.meta.location != meta.location
+            || result.meta.size != meta.size
             || result.range != (0..meta.size)
         {
             return InventoryFinding::BlobChecksumBodyMismatch;
@@ -173,7 +189,8 @@ async fn verify_blob_checksum(
         } else {
             InventoryFinding::BlobChecksumMismatch
         }
-    }).await;
+    })
+    .await;
     observation.unwrap_or(InventoryFinding::BlobChecksumProbeError)
 }
 
@@ -185,7 +202,8 @@ async fn inspect_batch(
     batch: Vec<ObjectMeta>,
     report: &mut MediaStorageInventory,
 ) -> Result<()> {
-    let keys: Vec<String> = batch.iter()
+    let keys: Vec<String> = batch
+        .iter()
         .filter(|meta| meta.location.as_ref().starts_with(prefix))
         .map(|meta| meta.location.to_string())
         .collect();
@@ -196,7 +214,8 @@ async fn inspect_batch(
         return Ok(());
     }
 
-    let ids: Vec<Uuid> = keys.iter()
+    let ids: Vec<Uuid> = keys
+        .iter()
         .filter_map(|key| canonical_id(report.tenant_id, zone, key))
         .collect();
 
@@ -204,27 +223,37 @@ async fn inspect_batch(
     // former and creates the latter in a single SQL transaction.
     // No cross-store atomic snapshot is claimed even with this ordering.
     let intents = intent::Entity::find()
-        .filter(Condition::any()
-            .add(intent::Column::ObjectKey.is_in(keys.iter().cloned()))
-            .add(intent::Column::Id.is_in(ids.iter().copied())))
-        .all(db).await?;
+        .filter(
+            Condition::any()
+                .add(intent::Column::ObjectKey.is_in(keys.iter().cloned()))
+                .add(intent::Column::Id.is_in(ids.iter().copied())),
+        )
+        .all(db)
+        .await?;
     let blobs = blob::Entity::find()
-        .filter(Condition::any()
-            .add(blob::Column::ObjectKey.is_in(keys.iter().cloned()))
-            .add(blob::Column::Id.is_in(ids.iter().copied())))
-        .all(db).await?;
+        .filter(
+            Condition::any()
+                .add(blob::Column::ObjectKey.is_in(keys.iter().cloned()))
+                .add(blob::Column::Id.is_in(ids.iter().copied())),
+        )
+        .all(db)
+        .await?;
     let owners = if blobs.is_empty() {
         Vec::new()
     } else {
         asset::Entity::find()
             .filter(asset::Column::Id.is_in(blobs.iter().map(|row| row.asset_id)))
-            .all(db).await?
+            .all(db)
+            .await?
     };
     let sessions = session::Entity::find()
-        .filter(Condition::any()
-            .add(session::Column::StagingKey.is_in(keys.iter().cloned()))
-            .add(session::Column::Id.is_in(ids.iter().copied())))
-        .all(db).await?;
+        .filter(
+            Condition::any()
+                .add(session::Column::StagingKey.is_in(keys.iter().cloned()))
+                .add(session::Column::Id.is_in(ids.iter().copied())),
+        )
+        .all(db)
+        .await?;
 
     for meta in batch {
         let raw = meta.location.as_ref();
@@ -235,18 +264,30 @@ async fn inspect_batch(
             let write = intents.iter().find(|row| row.object_key == raw);
             let published = blobs.iter().find(|row| row.object_key == raw);
             let staging = sessions.iter().find(|row| row.staging_key == raw);
-            let foreign_or_wrong_id =
-                write.is_some_and(|row| row.tenant_id != report.tenant_id || id != Some(row.id))
-                || published.is_some_and(|row| row.tenant_id != report.tenant_id
-                    || id != Some(row.id)
-                    || !owners.iter().any(|owner| owner.id == row.asset_id
-                        && owned_blob_path(row, owner).is_ok()))
-                || staging.is_some_and(|row| row.tenant_id != report.tenant_id
-                    || id != Some(row.id) || owned_staging_path(row).is_err());
+            let foreign_or_wrong_id = write
+                .is_some_and(|row| row.tenant_id != report.tenant_id || id != Some(row.id))
+                || published.is_some_and(|row| {
+                    row.tenant_id != report.tenant_id
+                        || id != Some(row.id)
+                        || !owners.iter().any(|owner| {
+                            owner.id == row.asset_id && owned_blob_path(row, owner).is_ok()
+                        })
+                })
+                || staging.is_some_and(|row| {
+                    row.tenant_id != report.tenant_id
+                        || id != Some(row.id)
+                        || owned_staging_path(row).is_err()
+                });
             let identity_at_another_key = id.is_some_and(|id| {
-                intents.iter().any(|row| row.id == id && row.object_key != raw)
-                    || blobs.iter().any(|row| row.id == id && row.object_key != raw)
-                    || sessions.iter().any(|row| row.id == id && row.staging_key != raw)
+                intents
+                    .iter()
+                    .any(|row| row.id == id && row.object_key != raw)
+                    || blobs
+                        .iter()
+                        .any(|row| row.id == id && row.object_key != raw)
+                    || sessions
+                        .iter()
+                        .any(|row| row.id == id && row.staging_key != raw)
             });
             if foreign_or_wrong_id
                 || identity_at_another_key
@@ -269,7 +310,10 @@ async fn inspect_batch(
             } else if write.is_some() {
                 InventoryFinding::WriteIntentTracked
             } else if let Some(row) = staging {
-                if row.staging_deleted_at.is_some_and(|at| at >= row.expires_at) {
+                if row
+                    .staging_deleted_at
+                    .is_some_and(|at| at >= row.expires_at)
+                {
                     InventoryFinding::CleanedStagingVisible
                 } else {
                     InventoryFinding::StagingTracked
@@ -320,13 +364,22 @@ pub(crate) async fn inventory(
         let prefix = format!("{root}/");
         let mut stream = storage.objects.list(Some(&root));
         let mut batch = Vec::with_capacity(BATCH_SIZE);
-        while let Some(meta) = inventory_io_before(
-            INVENTORY_IO_TIMEOUT,
-            async { stream.next().await.transpose() },
-        ).await? {
+        while let Some(meta) = inventory_io_before(INVENTORY_IO_TIMEOUT, async {
+            stream.next().await.transpose()
+        })
+        .await?
+        {
             batch.push(meta);
             if batch.len() == BATCH_SIZE {
-                inspect_batch(db, storage, zone, &prefix, std::mem::take(&mut batch), &mut report).await?;
+                inspect_batch(
+                    db,
+                    storage,
+                    zone,
+                    &prefix,
+                    std::mem::take(&mut batch),
+                    &mut report,
+                )
+                .await?;
             }
         }
         if !batch.is_empty() {
@@ -336,24 +389,30 @@ pub(crate) async fn inventory(
 
     // Include unresolved PUTs whose object is absent from LIST as well.
     // HEAD NotFound does not prove an in-flight write cannot appear later.
-    let unknown = || intent::Entity::find()
-        .filter(intent::Column::TenantId.eq(tenant_id))
-        .filter(intent::Column::State.eq("writing"));
+    let unknown = || {
+        intent::Entity::find()
+            .filter(intent::Column::TenantId.eq(tenant_id))
+            .filter(intent::Column::State.eq("writing"))
+    };
     report.unconfirmed_put_count = unknown().count(db).await?;
     let rows = unknown()
         .order_by_asc(intent::Column::UpdatedAt)
         .order_by_asc(intent::Column::Id)
         .limit(sample_limit)
-        .all(db).await?;
+        .all(db)
+        .await?;
     for row in rows {
-        let canonical = canonical_id(tenant_id, ObjectZone::Objects, &row.object_key) == Some(row.id);
+        let canonical =
+            canonical_id(tenant_id, ObjectZone::Objects, &row.object_key) == Some(row.id);
         let observation = if !canonical {
             UnconfirmedPutObservation::NoncanonicalKey
         } else {
             match inventory_io_before(
                 INVENTORY_IO_TIMEOUT,
                 storage.objects.head(&Path::from(row.object_key.as_str())),
-            ).await {
+            )
+            .await
+            {
                 Ok(_) => UnconfirmedPutObservation::Visible,
                 Err(object_store::Error::NotFound { .. }) => UnconfirmedPutObservation::NotFound,
                 Err(_) => UnconfirmedPutObservation::ProbeError,
@@ -380,7 +439,8 @@ mod tests {
         let result = inventory_io_before(
             Duration::from_millis(10),
             std::future::pending::<object_store::Result<Option<ObjectMeta>>>(),
-        ).await;
+        )
+        .await;
         assert!(matches!(result, Err(object_store::Error::Generic { .. })));
 
         let store = InMemory::new();
@@ -389,10 +449,11 @@ mod tests {
         assert!(matches!(result, Err(object_store::Error::NotFound { .. })));
 
         let mut stream = ObjectStore::list(&store, None);
-        let end = inventory_io_before(
-            INVENTORY_IO_TIMEOUT,
-            async { stream.next().await.transpose() },
-        ).await.unwrap();
+        let end = inventory_io_before(INVENTORY_IO_TIMEOUT, async {
+            stream.next().await.transpose()
+        })
+        .await
+        .unwrap();
         assert!(end.is_none());
     }
 }

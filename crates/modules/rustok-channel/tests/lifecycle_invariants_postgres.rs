@@ -829,7 +829,11 @@ async fn verify_catalog_reads_one_committed_snapshot(
     admin_catalog: bool,
 ) -> TestResult {
     let tenant = Uuid::new_v4();
-    let slug = if admin_catalog { "admin-snapshot" } else { "page-snapshot" };
+    let slug = if admin_catalog {
+        "admin-snapshot"
+    } else {
+        "page-snapshot"
+    };
     seed_tenant(db, tenant, slug).await?;
     let service = ChannelService::new(db.clone());
     service.ensure_initial_default_channel(tenant).await?;
@@ -906,7 +910,9 @@ async fn verify_catalog_reads_one_committed_snapshot(
         assert!(!fresh.channels[0].channel.is_active);
         assert!(!fresh.channels[0].module_bindings[0].is_enabled);
     } else {
-        let (fresh, total) = service.list_channel_details_page(tenant, 1, 20, false).await?;
+        let (fresh, total) = service
+            .list_channel_details_page(tenant, 1, 20, false)
+            .await?;
         assert_eq!(total, 0);
         assert!(fresh.is_empty());
     }

@@ -13,10 +13,10 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use rustok_cache::LocalCache;
 use rustok_api::{
     PLATFORM_FALLBACK_LOCALE, PortActor, PortContext, request::resolve_request_locale,
 };
+use rustok_cache::LocalCache;
 use rustok_core::i18n::Locale;
 use rustok_tenant::{TenantLocalePolicyPort, TenantService};
 use rustok_web::HttpError;
@@ -671,26 +671,34 @@ mod tests {
         let tenant_id = Uuid::new_v4();
         let calls = std::sync::atomic::AtomicUsize::new(0);
         let policy = cache
-            .get_or_load_with(tenant_id, || true, || async {
-                let call = calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let default_locale = if call == 0 {
-                    cache.invalidate_all().await;
-                    "en"
-                } else {
-                    "fr"
-                };
-                Ok(TenantLocaleSnapshot {
-                    default_locale: default_locale.into(),
-                    locales: vec![],
-                })
-            })
+            .get_or_load_with(
+                tenant_id,
+                || true,
+                || async {
+                    let call = calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let default_locale = if call == 0 {
+                        cache.invalidate_all().await;
+                        "en"
+                    } else {
+                        "fr"
+                    };
+                    Ok(TenantLocaleSnapshot {
+                        default_locale: default_locale.into(),
+                        locales: vec![],
+                    })
+                },
+            )
             .await
             .expect("retry loads the current locale policy");
 
         assert_eq!(policy.default_locale, "fr");
         assert_eq!(cache.stats().db_queries, 2);
         assert_eq!(
-            cache.get(tenant_id).await.expect("current cache hit").default_locale,
+            cache
+                .get(tenant_id)
+                .await
+                .expect("current cache hit")
+                .default_locale,
             "fr"
         );
     }
@@ -700,13 +708,17 @@ mod tests {
         let cache = TenantLocaleCache::new();
         let tenant_id = Uuid::new_v4();
         let result = cache
-            .get_or_load_with(tenant_id, || true, || async {
-                cache.invalidate_all().await;
-                Ok(TenantLocaleSnapshot {
-                    default_locale: "en".into(),
-                    locales: vec![],
-                })
-            })
+            .get_or_load_with(
+                tenant_id,
+                || true,
+                || async {
+                    cache.invalidate_all().await;
+                    Ok(TenantLocaleSnapshot {
+                        default_locale: "en".into(),
+                        locales: vec![],
+                    })
+                },
+            )
             .await;
 
         assert!(result.is_err());
@@ -721,24 +733,32 @@ mod tests {
         let cache = TenantLocaleCache::new();
         let tenant_id = Uuid::new_v4();
         let cached = cache
-            .get_or_load_with(tenant_id, || true, || async {
-                Ok(TenantLocaleSnapshot {
-                    default_locale: "en".into(),
-                    locales: vec![],
-                })
-            })
+            .get_or_load_with(
+                tenant_id,
+                || true,
+                || async {
+                    Ok(TenantLocaleSnapshot {
+                        default_locale: "en".into(),
+                        locales: vec![],
+                    })
+                },
+            )
             .await
             .unwrap();
         assert_eq!(cached.default_locale, "en");
 
         for expected in ["fr", "de"] {
             let policy = cache
-                .get_or_load_with(tenant_id, || false, || async {
-                    Ok(TenantLocaleSnapshot {
-                        default_locale: expected.into(),
-                        locales: vec![],
-                    })
-                })
+                .get_or_load_with(
+                    tenant_id,
+                    || false,
+                    || async {
+                        Ok(TenantLocaleSnapshot {
+                            default_locale: expected.into(),
+                            locales: vec![],
+                        })
+                    },
+                )
                 .await
                 .unwrap();
             assert_eq!(policy.default_locale, expected);

@@ -54,10 +54,10 @@ pub use backend_lifecycle::ValueBackendQuiescence;
 pub use backend_target::{CandidateRedisValidation, PreparedCacheTarget};
 pub use module::CacheModule;
 pub use settings::{
-    CacheDeploymentMode, CacheSettings, DEFAULT_CACHE_MODE, DEFAULT_REDIS_DB, DEFAULT_REDIS_HOST, DEFAULT_REDIS_MODE,
-    DEFAULT_REDIS_PORT, REDACTED_SECRET, REDIS_URL_ENV_NAMES, RedisUrlError, preserve_url_password,
-    redis_url_has_password, redis_url_without_credentials, redis_url_without_password,
-    resolve_redis_url, same_redis_target,
+    CacheDeploymentMode, CacheSettings, DEFAULT_CACHE_MODE, DEFAULT_REDIS_DB, DEFAULT_REDIS_HOST,
+    DEFAULT_REDIS_MODE, DEFAULT_REDIS_PORT, REDACTED_SECRET, REDIS_URL_ENV_NAMES, RedisUrlError,
+    preserve_url_password, redis_url_has_password, redis_url_without_credentials,
+    redis_url_without_password, resolve_redis_url, same_redis_target,
 };
 pub use settings_admin::{
     CacheSettingsAdminError, CacheSettingsAdminPort, CacheSettingsSnapshot,
@@ -118,6 +118,7 @@ pub use key::{
     MAX_CACHE_KEY_INPUT_BYTES,
 };
 pub use lease::{CacheLeaseError, CacheLeaseOptions, CacheLeaseOutcome, DistributedCacheLease};
+pub use local::LocalCache;
 pub use negative::{
     DEFAULT_MAX_NEGATIVE_CACHE_BYTES, NegativeCacheEntry, NegativeCacheHit, NegativeCachePolicy,
     NegativeCachePolicyError,
@@ -145,7 +146,6 @@ pub use tenant_generation_observability::{
     TenantGenerationListenerMetrics, format_tenant_generation_listener_prometheus_metrics,
     record_tenant_generation_listener_metrics,
 };
-pub use local::LocalCache;
 pub use typed::{TypedCacheLoadOptions, TypedCacheLoadResult};
 
 /// The host's cache service and deployment namespace, shared by module adapters.

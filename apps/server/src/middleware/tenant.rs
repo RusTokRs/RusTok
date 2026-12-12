@@ -508,11 +508,15 @@ impl TenantCacheInfrastructure {
             .map_err(|error| TenantContextLoadError::CacheUnavailable(error.to_string()))?;
 
         if let Some(hit) = cached {
-            self.metrics.local_negative_hits.fetch_add(1, Ordering::Relaxed);
+            self.metrics
+                .local_negative_hits
+                .fetch_add(1, Ordering::Relaxed);
             return Ok(Some(hit.reason));
         }
 
-        self.metrics.local_negative_misses.fetch_add(1, Ordering::Relaxed);
+        self.metrics
+            .local_negative_misses
+            .fetch_add(1, Ordering::Relaxed);
         Ok(None)
     }
 
@@ -533,7 +537,9 @@ impl TenantCacheInfrastructure {
             )
             .await
             .map_err(|error| TenantContextLoadError::CacheUnavailable(error.to_string()))?;
-        self.metrics.local_negative_inserts.fetch_add(1, Ordering::Relaxed);
+        self.metrics
+            .local_negative_inserts
+            .fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
 
@@ -588,7 +594,9 @@ impl TenantCacheInfrastructure {
             }
         }
         if result.source == CacheLoadSource::Coalesced {
-            self.metrics.coalesced_requests.fetch_add(1, Ordering::Relaxed);
+            self.metrics
+                .coalesced_requests
+                .fetch_add(1, Ordering::Relaxed);
         }
 
         let context = TenantContext::from(result.value);

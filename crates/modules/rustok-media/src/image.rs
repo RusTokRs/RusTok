@@ -1,4 +1,8 @@
-use std::{io::Cursor, sync::{Arc, OnceLock}, time::Duration};
+use std::{
+    io::Cursor,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 
 use fast_image_resize::{IntoImageView, Resizer, images::Image};
 use image::{
@@ -190,8 +194,10 @@ fn bounded_reader(
 // Do not rotate the original raster just to obtain its metadata dimensions.
 fn oriented_dimensions(width: u32, height: u32, orientation: Orientation) -> (u32, u32) {
     match orientation {
-        Orientation::Rotate90 | Orientation::Rotate270
-        | Orientation::Rotate90FlipH | Orientation::Rotate270FlipH => (height, width),
+        Orientation::Rotate90
+        | Orientation::Rotate270
+        | Orientation::Rotate90FlipH
+        | Orientation::Rotate270FlipH => (height, width),
         _ => (width, height),
     }
 }
@@ -392,10 +398,9 @@ fn ensure_single_frame(
             // image's TIFF adapter exposes only the first raster. Consult
             // the same underlying codec's IFD chain without decoding later
             // pages, so a single-frame recipe cannot silently discard them.
-            let decoder = tiff::decoder::Decoder::new(Cursor::new(input))
-                .map_err(|_| ImageProcessingError::InvalidRecipe(
-                    "invalid TIFF rendition input".to_string(),
-                ))?;
+            let decoder = tiff::decoder::Decoder::new(Cursor::new(input)).map_err(|_| {
+                ImageProcessingError::InvalidRecipe("invalid TIFF rendition input".to_string())
+            })?;
             let (width, height) = decoder.dimensions();
             validate_dimensions(width, height, limits)?;
             usize::from(decoder.more_images()) + 1
@@ -513,19 +518,21 @@ impl ImageWorker {
         // does not bound process-wide decoding/encoding concurrency.
         // Clone the shared worker; explicit custom workers remain isolated.
         static PRODUCTION: OnceLock<ImageWorker> = OnceLock::new();
-        PRODUCTION.get_or_init(|| {
-            let parallelism = std::thread::available_parallelism()
-                .map(usize::from)
-                .unwrap_or(2);
-            // INVARIANT: concurrency is in [1, 2], timeout is positive,
-            // and the default image limits are valid.
-            Self::new(
-                parallelism.div_ceil(2).clamp(1, 2),
-                Duration::from_secs(60),
-                ImageProcessingLimits::default(),
-            )
-            .expect("production image worker limits are valid")
-        }).clone()
+        PRODUCTION
+            .get_or_init(|| {
+                let parallelism = std::thread::available_parallelism()
+                    .map(usize::from)
+                    .unwrap_or(2);
+                // INVARIANT: concurrency is in [1, 2], timeout is positive,
+                // and the default image limits are valid.
+                Self::new(
+                    parallelism.div_ceil(2).clamp(1, 2),
+                    Duration::from_secs(60),
+                    ImageProcessingLimits::default(),
+                )
+                .expect("production image worker limits are valid")
+            })
+            .clone()
     }
 
     pub fn new(
@@ -567,7 +574,8 @@ impl ImageWorker {
         input: Vec<u8>,
         recipe: ImageRecipe,
     ) -> Result<ImageOutput, ImageProcessingError> {
-        self.process_loaded(async { Ok(bytes::Bytes::from(input)) }, recipe).await
+        self.process_loaded(async { Ok(bytes::Bytes::from(input)) }, recipe)
+            .await
     }
 
     /// Validate the primary raster on the same bounded blocking pool as
@@ -577,7 +585,10 @@ impl ImageWorker {
         input: bytes::Bytes,
         limits: ImageProcessingLimits,
     ) -> Result<(u32, u32), ImageProcessingError> {
-        self.run_loaded(async { Ok(input) }, move |input| validate_upload_image(&input, limits)).await
+        self.run_loaded(async { Ok(input) }, move |input| {
+            validate_upload_image(&input, limits)
+        })
+        .await
     }
 
     /// Admit a rendition before polling its source loader. The same permit
@@ -592,7 +603,8 @@ impl ImageWorker {
     {
         let limits = self.limits;
         recipe.validate(limits).map_err(E::from)?;
-        self.run_loaded(load, move |input| process_image(&input, &recipe, limits)).await
+        self.run_loaded(load, move |input| process_image(&input, &recipe, limits))
+            .await
     }
 
     async fn run_loaded<T, E>(
@@ -606,9 +618,11 @@ impl ImageWorker {
     {
         let deadline = tokio::time::Instant::now()
             .checked_add(self.timeout)
-            .ok_or_else(|| E::from(ImageProcessingError::InvalidLimits(
-                "image worker deadline is not representable".to_string(),
-            )))?;
+            .ok_or_else(|| {
+                E::from(ImageProcessingError::InvalidLimits(
+                    "image worker deadline is not representable".to_string(),
+                ))
+            })?;
         let permit = tokio::time::timeout_at(deadline, self.permits.clone().acquire_owned())
             .await
             .map_err(|_| E::from(ImageProcessingError::Timeout))?
@@ -934,7 +948,11 @@ mod tests {
         let mut output_recipe = recipe();
         output_recipe.output = ImageOutputFormat::Webp;
         for (width, height) in [(16_384, 1), (1, 16_384)] {
-            output_recipe.resize = Some(ImageResize { width, height, cover: true });
+            output_recipe.resize = Some(ImageResize {
+                width,
+                height,
+                cover: true,
+            });
             let error = process_image(&png(2, 2), &output_recipe, limits).unwrap_err();
             assert!(matches!(&error, ImageProcessingError::InvalidRecipe(_)));
             assert!(!error.is_operational());
@@ -943,7 +961,11 @@ mod tests {
         assert!(validate_encoder_dimensions(16_384, 1, ImageOutputFormat::Png).is_ok());
 
         // The requested bounding box is not the actual contained output.
-        output_recipe.resize = Some(ImageResize { width: 16_384, height: 2, cover: false });
+        output_recipe.resize = Some(ImageResize {
+            width: 16_384,
+            height: 2,
+            cover: false,
+        });
         let output = process_image(&png(2, 2), &output_recipe, limits).unwrap();
         assert_eq!((output.width, output.height), (2, 2));
 
@@ -955,7 +977,12 @@ mod tests {
             process_image(&input, &output_recipe, limits),
             Err(ImageProcessingError::InvalidRecipe(_))
         ));
-        output_recipe.crop = Some(CropRect { x: 16_382, y: 0, width: 2, height: 1 });
+        output_recipe.crop = Some(CropRect {
+            x: 16_382,
+            y: 0,
+            width: 2,
+            height: 1,
+        });
         let output = process_image(&input, &output_recipe, limits).unwrap();
         assert_eq!((output.width, output.height), (2, 1));
     }
@@ -982,8 +1009,12 @@ mod tests {
         }
         output_recipe.output = ImageOutputFormat::Png;
         let pixels = ImageBuffer::from_fn(4, 2, |x, _| Rgba([30, 60, 90, 64 + x as u8 * 32]));
-        let encoded = encode_image(DynamicImage::ImageRgba8(pixels.clone()), &output_recipe).unwrap();
-        assert_eq!(image::load_from_memory(&encoded).unwrap().into_rgba8(), pixels);
+        let encoded =
+            encode_image(DynamicImage::ImageRgba8(pixels.clone()), &output_recipe).unwrap();
+        assert_eq!(
+            image::load_from_memory(&encoded).unwrap().into_rgba8(),
+            pixels
+        );
     }
 
     #[test]
@@ -1032,25 +1063,31 @@ mod tests {
         output_recipe.resize = None;
         {
             let mut encoder = tiff::encoder::TiffEncoder::new(&mut input).unwrap();
-            encoder.write_image::<tiff::encoder::colortype::RGB8>(
-                2, 1, &[255, 0, 0, 0, 255, 0],
-            ).unwrap();
-            encoder.write_image::<tiff::encoder::colortype::RGB8>(
-                1, 1, &[0, 0, 255],
-            ).unwrap();
+            encoder
+                .write_image::<tiff::encoder::colortype::RGB8>(2, 1, &[255, 0, 0, 0, 255, 0])
+                .unwrap();
+            encoder
+                .write_image::<tiff::encoder::colortype::RGB8>(1, 1, &[0, 0, 255])
+                .unwrap();
         }
         // Upload admission still accepts the intact multipage original.
-        assert_eq!(validate_upload_image(input.get_ref(), limits).unwrap(), (2, 1));
+        assert_eq!(
+            validate_upload_image(input.get_ref(), limits).unwrap(),
+            (2, 1)
+        );
         assert!(matches!(
             process_image(input.get_ref(), &output_recipe, limits),
-            Err(ImageProcessingError::FrameLimit { actual_at_least: 2, max: 1 })
+            Err(ImageProcessingError::FrameLimit {
+                actual_at_least: 2,
+                max: 1
+            })
         ));
 
         let mut single = Cursor::new(Vec::new());
-        tiff::encoder::TiffEncoder::new(&mut single).unwrap()
-            .write_image::<tiff::encoder::colortype::RGB8>(
-                2, 1, &[255, 0, 0, 0, 255, 0],
-            ).unwrap();
+        tiff::encoder::TiffEncoder::new(&mut single)
+            .unwrap()
+            .write_image::<tiff::encoder::colortype::RGB8>(2, 1, &[255, 0, 0, 0, 255, 0])
+            .unwrap();
         let output = process_image(single.get_ref(), &output_recipe, limits).unwrap();
         assert_eq!((output.width, output.height), (2, 1));
     }
@@ -1059,21 +1096,20 @@ mod tests {
     fn animated_png_is_rejected_without_flattening() {
         // Valid two-frame, 1x1 APNG; no new encoder dependency is needed.
         let input = [
-            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82,
-            0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196,
-            137, 0, 0, 0, 8, 97, 99, 84, 76, 0, 0, 0, 2, 0, 0, 0,
-            0, 243, 141, 147, 112, 0, 0, 0, 26, 102, 99, 84, 76, 0, 0, 0,
-            0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
-            0, 0, 1, 0, 10, 0, 0, 90, 127, 48, 208, 0, 0, 0, 13, 73,
-            68, 65, 84, 120, 156, 99, 248, 207, 192, 240, 31, 0, 5, 0, 1, 255,
-            137, 153, 61, 29, 0, 0, 0, 26, 102, 99, 84, 76, 0, 0, 0, 1,
-            0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0,
-            0, 1, 0, 10, 0, 0, 193, 12, 218, 4, 0, 0, 0, 17, 102, 100,
-            65, 84, 0, 0, 0, 2, 120, 156, 99, 96, 96, 248, 255, 31, 0, 3,
-            2, 1, 255, 245, 123, 165, 215, 0, 0, 0, 0, 73, 69, 78, 68, 174,
-            66, 96, 130,
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,
+            8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 8, 97, 99, 84, 76, 0, 0, 0, 2, 0, 0, 0, 0,
+            243, 141, 147, 112, 0, 0, 0, 26, 102, 99, 84, 76, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 10, 0, 0, 90, 127, 48, 208, 0, 0, 0, 13, 73, 68, 65,
+            84, 120, 156, 99, 248, 207, 192, 240, 31, 0, 5, 0, 1, 255, 137, 153, 61, 29, 0, 0, 0,
+            26, 102, 99, 84, 76, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
+            0, 10, 0, 0, 193, 12, 218, 4, 0, 0, 0, 17, 102, 100, 65, 84, 0, 0, 0, 2, 120, 156, 99,
+            96, 96, 248, 255, 31, 0, 3, 2, 1, 255, 245, 123, 165, 215, 0, 0, 0, 0, 73, 69, 78, 68,
+            174, 66, 96, 130,
         ];
-        assert_eq!(inspect_image(&input, ImageProcessingLimits::default()).unwrap(), (1, 1));
+        assert_eq!(
+            inspect_image(&input, ImageProcessingLimits::default()).unwrap(),
+            (1, 1)
+        );
         assert!(matches!(
             process_image(&input, &recipe(), ImageProcessingLimits::default()),
             Err(ImageProcessingError::InvalidRecipe(message)) if message.contains("animated PNG")
@@ -1094,8 +1130,10 @@ mod tests {
         output_recipe.resize = None;
         assert!(matches!(
             process_image(grayscale.get_ref(), &output_recipe, limits),
-            Err(ImageProcessingError::DecodedBytesLimit { actual: 16, max: 8 }
-                | ImageProcessingError::Codec(image::ImageError::Limits(_)))
+            Err(
+                ImageProcessingError::DecodedBytesLimit { actual: 16, max: 8 }
+                    | ImageProcessingError::Codec(image::ImageError::Limits(_))
+            )
         ));
         assert!(matches!(
             validate_rgba_bytes(2, 2, limits),
@@ -1105,16 +1143,25 @@ mod tests {
             max_decoded_bytes: 64,
             ..ImageProcessingLimits::default()
         };
-        output_recipe.resize = Some(ImageResize { width: 8, height: 8, cover: true });
+        output_recipe.resize = Some(ImageResize {
+            width: 8,
+            height: 8,
+            cover: true,
+        });
         assert!(matches!(
             process_image(&png(2, 2), &output_recipe, limits),
-            Err(ImageProcessingError::DecodedBytesLimit { actual: 256, max: 64 }
-                | ImageProcessingError::Codec(image::ImageError::Limits(_)))
+            Err(ImageProcessingError::DecodedBytesLimit {
+                actual: 256,
+                max: 64
+            } | ImageProcessingError::Codec(image::ImageError::Limits(_)))
         ));
         let raster = DynamicImage::ImageRgba8(ImageBuffer::from_pixel(2, 2, Rgba([1, 2, 3, 4])));
         assert!(matches!(
             resize_rgba(raster, output_recipe.resize.unwrap(), limits),
-            Err(ImageProcessingError::DecodedBytesLimit { actual: 256, max: 64 })
+            Err(ImageProcessingError::DecodedBytesLimit {
+                actual: 256,
+                max: 64
+            })
         ));
     }
 
@@ -1148,13 +1195,20 @@ mod tests {
         }
 
         oriented[2 + 28] = 6;
-        let asymmetric = ImageProcessingLimits { max_width: 2, max_height: 1, ..limits };
+        let asymmetric = ImageProcessingLimits {
+            max_width: 2,
+            max_height: 1,
+            ..limits
+        };
         for result in [
             inspect_image(&oriented, asymmetric).map(|_| ()),
             validate_upload_image(&oriented, asymmetric).map(|_| ()),
             process_image(&oriented, &output_recipe, asymmetric).map(|_| ()),
         ] {
-            assert!(matches!(result, Err(ImageProcessingError::DimensionLimit { .. })));
+            assert!(matches!(
+                result,
+                Err(ImageProcessingError::DimensionLimit { .. })
+            ));
         }
     }
 
@@ -1189,9 +1243,8 @@ mod tests {
     fn production_workers_share_process_concurrency_budget() {
         let first = ImageWorker::production();
         let second = ImageWorker::production();
-        let custom = ImageWorker::new(
-            1, Duration::from_secs(10), ImageProcessingLimits::default(),
-        ).unwrap();
+        let custom =
+            ImageWorker::new(1, Duration::from_secs(10), ImageProcessingLimits::default()).unwrap();
         assert!(Arc::ptr_eq(&first.permits, &second.permits));
         assert!(!Arc::ptr_eq(&first.permits, &custom.permits));
     }
@@ -1203,7 +1256,11 @@ mod tests {
             Err(ImageProcessingError::InvalidLimits(_))
         ));
         assert!(matches!(
-            ImageWorker::new(Semaphore::MAX_PERMITS + 1, Duration::from_secs(1), ImageProcessingLimits::default()),
+            ImageWorker::new(
+                Semaphore::MAX_PERMITS + 1,
+                Duration::from_secs(1),
+                ImageProcessingLimits::default()
+            ),
             Err(ImageProcessingError::InvalidLimits(_))
         ));
     }
@@ -1227,8 +1284,11 @@ mod tests {
             validate_upload_image(&input, limits).map(|_| ()),
             process_image(&input, &output_recipe, limits).map(|_| ()),
         ] {
-            assert!(matches!(result, Err(ImageProcessingError::DimensionLimit { .. }
-                | ImageProcessingError::Codec(image::ImageError::Limits(_)))));
+            assert!(matches!(
+                result,
+                Err(ImageProcessingError::DimensionLimit { .. }
+                    | ImageProcessingError::Codec(image::ImageError::Limits(_)))
+            ));
         }
     }
 
@@ -1237,14 +1297,38 @@ mod tests {
         let defaults = ImageProcessingLimits::default();
         assert!(ImageWorker::new(1, Duration::MAX, defaults).is_err());
         for limits in [
-            ImageProcessingLimits { max_frames: 0, ..defaults },
-            ImageProcessingLimits { max_frames: 2, ..defaults },
-            ImageProcessingLimits { max_input_bytes: 0, ..defaults },
-            ImageProcessingLimits { max_output_bytes: 0, ..defaults },
-            ImageProcessingLimits { max_width: 0, ..defaults },
-            ImageProcessingLimits { max_height: 0, ..defaults },
-            ImageProcessingLimits { max_pixels: 0, ..defaults },
-            ImageProcessingLimits { max_decoded_bytes: 0, ..defaults },
+            ImageProcessingLimits {
+                max_frames: 0,
+                ..defaults
+            },
+            ImageProcessingLimits {
+                max_frames: 2,
+                ..defaults
+            },
+            ImageProcessingLimits {
+                max_input_bytes: 0,
+                ..defaults
+            },
+            ImageProcessingLimits {
+                max_output_bytes: 0,
+                ..defaults
+            },
+            ImageProcessingLimits {
+                max_width: 0,
+                ..defaults
+            },
+            ImageProcessingLimits {
+                max_height: 0,
+                ..defaults
+            },
+            ImageProcessingLimits {
+                max_pixels: 0,
+                ..defaults
+            },
+            ImageProcessingLimits {
+                max_decoded_bytes: 0,
+                ..defaults
+            },
         ] {
             assert!(matches!(
                 ImageWorker::new(1, Duration::from_secs(1), limits),
@@ -1255,17 +1339,24 @@ mod tests {
 
     #[tokio::test]
     async fn invalid_recipe_does_not_poll_source_loader() {
-        let worker = ImageWorker::new(
-            1, Duration::from_secs(1), ImageProcessingLimits::default(),
-        ).unwrap();
+        let worker =
+            ImageWorker::new(1, Duration::from_secs(1), ImageProcessingLimits::default()).unwrap();
         let mut invalid = recipe();
         invalid.quality = 0;
         let polled = std::cell::Cell::new(false);
-        let result = worker.process_loaded(async {
-            polled.set(true);
-            Ok::<_, ImageProcessingError>(bytes::Bytes::new())
-        }, invalid).await;
-        assert!(matches!(result, Err(ImageProcessingError::InvalidRecipe(_))));
+        let result = worker
+            .process_loaded(
+                async {
+                    polled.set(true);
+                    Ok::<_, ImageProcessingError>(bytes::Bytes::new())
+                },
+                invalid,
+            )
+            .await;
+        assert!(matches!(
+            result,
+            Err(ImageProcessingError::InvalidRecipe(_))
+        ));
         assert!(!polled.get());
     }
 
@@ -1293,14 +1384,22 @@ mod tests {
     #[tokio::test]
     async fn source_loader_is_not_polled_before_admission() {
         let worker = ImageWorker::new(
-            1, Duration::from_millis(20), ImageProcessingLimits::default(),
-        ).unwrap();
+            1,
+            Duration::from_millis(20),
+            ImageProcessingLimits::default(),
+        )
+        .unwrap();
         let held = worker.permits.clone().acquire_owned().await.unwrap();
         let polled = std::cell::Cell::new(false);
-        let result = worker.process_loaded(async {
-            polled.set(true);
-            Ok::<_, ImageProcessingError>(bytes::Bytes::from(png(12, 6)))
-        }, recipe()).await;
+        let result = worker
+            .process_loaded(
+                async {
+                    polled.set(true);
+                    Ok::<_, ImageProcessingError>(bytes::Bytes::from(png(12, 6)))
+                },
+                recipe(),
+            )
+            .await;
         assert!(matches!(result, Err(ImageProcessingError::Timeout)));
         assert!(!polled.get());
         drop(held);
@@ -1310,12 +1409,17 @@ mod tests {
     #[tokio::test]
     async fn source_loader_timeout_releases_admission() {
         let worker = ImageWorker::new(
-            1, Duration::from_millis(20), ImageProcessingLimits::default(),
-        ).unwrap();
-        let result = worker.process_loaded(
-            std::future::pending::<Result<bytes::Bytes, ImageProcessingError>>(),
-            recipe(),
-        ).await;
+            1,
+            Duration::from_millis(20),
+            ImageProcessingLimits::default(),
+        )
+        .unwrap();
+        let result = worker
+            .process_loaded(
+                std::future::pending::<Result<bytes::Bytes, ImageProcessingError>>(),
+                recipe(),
+            )
+            .await;
         assert!(matches!(result, Err(ImageProcessingError::Timeout)));
         assert_eq!(worker.permits.available_permits(), 1);
     }
@@ -1332,9 +1436,9 @@ mod tests {
             .build()
             .unwrap();
         runtime.block_on(async {
-            let worker = ImageWorker::new(
-                1, Duration::from_secs(10), ImageProcessingLimits::default(),
-            ).unwrap();
+            let worker =
+                ImageWorker::new(1, Duration::from_secs(10), ImageProcessingLimits::default())
+                    .unwrap();
             let (started_tx, started_rx) = tokio::sync::oneshot::channel();
             let (release_tx, release_rx) = std::sync::mpsc::channel();
             let blocker = tokio::task::spawn_blocking(move || {
@@ -1366,8 +1470,12 @@ mod tests {
             release_tx.send(()).unwrap();
             blocker.await.unwrap();
             let permit = tokio::time::timeout(
-                Duration::from_secs(5), worker.permits.clone().acquire_owned(),
-            ).await.expect("cancelled job must release admission").unwrap();
+                Duration::from_secs(5),
+                worker.permits.clone().acquire_owned(),
+            )
+            .await
+            .expect("cancelled job must release admission")
+            .unwrap();
             assert!(!processed.load(Ordering::SeqCst));
             drop(permit);
         });

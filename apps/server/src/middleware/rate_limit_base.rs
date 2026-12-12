@@ -372,9 +372,10 @@ impl RateLimiter {
     pub async fn check_backend_health(&self) -> Result<(), String> {
         match &self.backend {
             RateLimiterBackend::Memory { .. } => Ok(()),
-            RateLimiterBackend::Redis { counter } => {
-                counter.check_health().await.map_err(|error| error.to_string())
-            }
+            RateLimiterBackend::Redis { counter } => counter
+                .check_health()
+                .await
+                .map_err(|error| error.to_string()),
         }
     }
 

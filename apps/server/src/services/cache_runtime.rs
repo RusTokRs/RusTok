@@ -1,4 +1,7 @@
-use std::{collections::HashMap, sync::{Arc, Mutex}};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
 
 use rustok_cache::CacheService;
 use uuid::Uuid;
@@ -84,25 +87,33 @@ impl TenantCacheVersions {
     }
 
     pub(crate) fn invalidate(&self, tenant_id: Uuid) -> TenantCacheInvalidation {
-        let mut state = self.state
+        let mut state = self
+            .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let old_version = state.token(tenant_id);
         let Some(next) = state.advance() else {
-            return TenantCacheInvalidation { old_version, clear_all: true };
+            return TenantCacheInvalidation {
+                old_version,
+                clear_all: true,
+            };
         };
-        let clear_all = !state.tenants.contains_key(&tenant_id)
-            && state.tenants.len() >= self.max_tenants;
+        let clear_all =
+            !state.tenants.contains_key(&tenant_id) && state.tenants.len() >= self.max_tenants;
         if clear_all {
             state.default = next;
             state.tenants.clear();
         }
         state.tenants.insert(tenant_id, next);
-        TenantCacheInvalidation { old_version, clear_all }
+        TenantCacheInvalidation {
+            old_version,
+            clear_all,
+        }
     }
 
     pub(crate) fn invalidate_all(&self) {
-        let mut state = self.state
+        let mut state = self
+            .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(next) = state.advance() {
@@ -116,7 +127,8 @@ impl TenantCacheVersions {
         self.state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .tenants.len()
+            .tenants
+            .len()
     }
 
     #[cfg(test)]
@@ -133,7 +145,12 @@ impl TenantCacheVersionState {
         if self.exhausted {
             return None;
         }
-        Some(self.tenants.get(&tenant_id).copied().unwrap_or(self.default))
+        Some(
+            self.tenants
+                .get(&tenant_id)
+                .copied()
+                .unwrap_or(self.default),
+        )
     }
 
     fn advance(&mut self) -> Option<u64> {
@@ -199,7 +216,9 @@ mod tests {
             sea_orm::DatabaseConnection::default(),
             RustokSettings::default(),
         );
-        crate::services::stop_handle::StopHandle::ensure(&ctx).stop().await;
+        crate::services::stop_handle::StopHandle::ensure(&ctx)
+            .stop()
+            .await;
         let cache = ensure_cache_service(&ctx);
         assert!(cache.value_backends_retired());
         let backend = cache

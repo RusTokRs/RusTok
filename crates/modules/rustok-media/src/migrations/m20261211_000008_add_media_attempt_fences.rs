@@ -8,19 +8,23 @@ pub struct Migration;
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let transaction = manager.get_connection().begin().await?;
-        transaction.execute_unprepared(
-            "ALTER TABLE media_upload_sessions ADD COLUMN attempt_id UUID;
-             ALTER TABLE media_renditions ADD COLUMN attempt_id UUID;"
-        ).await?;
+        transaction
+            .execute_unprepared(
+                "ALTER TABLE media_upload_sessions ADD COLUMN attempt_id UUID;
+             ALTER TABLE media_renditions ADD COLUMN attempt_id UUID;",
+            )
+            .await?;
         transaction.commit().await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let transaction = manager.get_connection().begin().await?;
-        transaction.execute_unprepared(
-            "ALTER TABLE media_renditions DROP COLUMN attempt_id;
-             ALTER TABLE media_upload_sessions DROP COLUMN attempt_id;"
-        ).await?;
+        transaction
+            .execute_unprepared(
+                "ALTER TABLE media_renditions DROP COLUMN attempt_id;
+             ALTER TABLE media_upload_sessions DROP COLUMN attempt_id;",
+            )
+            .await?;
         transaction.commit().await
     }
 }

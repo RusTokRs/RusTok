@@ -1,20 +1,35 @@
 #![cfg(feature = "index-consumer")]
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 use std::time::Duration;
 
-use rustok_core::{MigrationSource, events::{DomainEvent, EventBus, EventDispatcher, EventHandler, EventTransport, HandlerResult}};
-use rustok_events::{ContractEventEnvelope, ContractEventPayload, EventEnvelope, SocialGraphRelationEvent};
-use rustok_events_module::{ContractDelivery, IggyConsumerRuntime, OfflineContractDrainObserver, journal_module_delivery};
+use rustok_core::{
+    MigrationSource,
+    events::{DomainEvent, EventBus, EventDispatcher, EventHandler, EventTransport, HandlerResult},
+};
+use rustok_events::{
+    ContractEventEnvelope, ContractEventPayload, EventEnvelope, SocialGraphRelationEvent,
+};
+use rustok_events_module::{
+    ContractDelivery, IggyConsumerRuntime, OfflineContractDrainObserver, journal_module_delivery,
+};
 use rustok_iggy::{
     ExternalConfig, IggyConfig, IggyMode, IggyTransport, TopologyConfig,
-    postgres_journal::{JOURNAL_MODULE_GROUP, PostgresEventJournal, PostgresJournalTransport, ReplicationConfig},
+    postgres_journal::{
+        JOURNAL_MODULE_GROUP, PostgresEventJournal, PostgresJournalTransport, ReplicationConfig,
+    },
     producer::event_topic,
 };
 use rustok_social_graph::{
     SocialGraphModule,
-    index_consumer::{SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, SOCIAL_GRAPH_INDEX_TOPIC, SocialGraphIndexConsumer, SocialGraphIndexProcessOutcome},
+    index_consumer::{
+        SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, SOCIAL_GRAPH_INDEX_TOPIC, SocialGraphIndexConsumer,
+        SocialGraphIndexProcessOutcome,
+    },
     index_dlq_receipt::SocialGraphIndexDlqReceiptStore,
 };
 use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement};
@@ -30,10 +45,18 @@ struct HostReceiptHandler(Arc<AtomicUsize>);
 
 #[async_trait::async_trait]
 impl EventHandler for HostReceiptHandler {
-    fn name(&self) -> &'static str { "social-graph-journal-fixture" }
-    fn handles(&self, _: &DomainEvent) -> bool { false }
-    async fn handle(&self, _: &EventEnvelope) -> HandlerResult { Ok(()) }
-    fn handles_contract(&self, _: &ContractEventPayload) -> bool { true }
+    fn name(&self) -> &'static str {
+        "social-graph-journal-fixture"
+    }
+    fn handles(&self, _: &DomainEvent) -> bool {
+        false
+    }
+    async fn handle(&self, _: &EventEnvelope) -> HandlerResult {
+        Ok(())
+    }
+    fn handles_contract(&self, _: &ContractEventPayload) -> bool {
+        true
+    }
     async fn handle_contract(&self, _: &ContractEventEnvelope) -> HandlerResult {
         self.0.fetch_add(1, Ordering::SeqCst);
         Ok(())
@@ -68,15 +91,25 @@ async fn install_fixture(db: &DatabaseConnection) -> TestResult<()> {
 fn config(address: &str, stream: String) -> IggyConfig {
     IggyConfig {
         mode: IggyMode::External,
-        external: ExternalConfig { addresses: vec![address.to_owned()], ..Default::default() },
-        topology: TopologyConfig { stream_name: stream, domain_partitions: 1, ..Default::default() },
+        external: ExternalConfig {
+            addresses: vec![address.to_owned()],
+            ..Default::default()
+        },
+        topology: TopologyConfig {
+            stream_name: stream,
+            domain_partitions: 1,
+            ..Default::default()
+        },
         ..Default::default()
     }
 }
 
 async fn create_group(broker: &IggyTransport, group: &str, topic: &str) -> TestResult<()> {
-    broker.open_persistent_contract_consumer_group(group, topic)
-        .await?.shutdown().await?;
+    broker
+        .open_persistent_contract_consumer_group(group, topic)
+        .await?
+        .shutdown()
+        .await?;
     Ok(())
 }
 
@@ -86,22 +119,31 @@ async fn create_group(broker: &IggyTransport, group: &str, topic: &str) -> TestR
 #[ignore = "requires a fresh isolated PostgreSQL database with logical WAL and Iggy"]
 async fn social_graph_owner_rebind_preserves_projection_and_physical_admission() -> TestResult<()> {
     let db = Database::connect(std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL")?).await?;
-    let database: String = db.query_one_raw(Statement::from_string(
-        DbBackend::Postgres, "SELECT current_database() AS name"
-    )).await?.ok_or("missing database name")?.try_get("", "name")?;
+    let database: String = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT current_database() AS name",
+        ))
+        .await?
+        .ok_or("missing database name")?
+        .try_get("", "name")?;
     assert_eq!(database, "journal_social_owner");
     install_fixture(&db).await?;
 
     let slot = format!("sg_journal_{}", Uuid::new_v4().simple());
-    db.execute_unprepared(&format!("CREATE PUBLICATION {slot}")).await?;
+    db.execute_unprepared(&format!("CREATE PUBLICATION {slot}"))
+        .await?;
     db.execute_unprepared(&format!(
         "SELECT pg_catalog.pg_create_logical_replication_slot('{slot}', 'pgoutput')"
-    )).await?;
+    ))
+    .await?;
     let mut replication = ReplicationConfig::new(
         std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_HOST")?,
         std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_USER")?,
         std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_PASSWORD")?,
-        database, &slot, slot.as_str(),
+        database,
+        &slot,
+        slot.as_str(),
     );
     replication.port = std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_PORT")?.parse()?;
     replication.status_interval = Duration::from_millis(100);
@@ -117,23 +159,31 @@ async fn social_graph_owner_rebind_preserves_projection_and_physical_admission()
     let new_route = new.admitted_route_fingerprint().to_owned();
     assert_ne!(old_route, new_route);
     let topics: BTreeSet<_> = rustok_events::event_schemas()
-        .map(|schema| event_topic(schema.event_type)).collect();
+        .map(|schema| event_topic(schema.event_type))
+        .collect();
     for broker in [&old, &new] {
         for topic in &topics {
             create_group(broker, JOURNAL_MODULE_GROUP, topic).await?;
         }
     }
-    create_group(&old, SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, SOCIAL_GRAPH_INDEX_TOPIC).await?;
+    create_group(
+        &old,
+        SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+        SOCIAL_GRAPH_INDEX_TOPIC,
+    )
+    .await?;
 
     let store = SocialGraphIndexDlqReceiptStore::new(db.clone());
     let actor = Uuid::new_v4();
-    let preparation = rustok_iggy::IggyDrainObserver::connect(old_config.clone(), &old_route).await?;
+    let preparation =
+        rustok_iggy::IggyDrainObserver::connect(old_config.clone(), &old_route).await?;
     let initial_groups = BTreeMap::from([(
-        SOCIAL_GRAPH_INDEX_TOPIC.to_owned(), vec![SOCIAL_GRAPH_INDEX_CONSUMER_GROUP.to_owned()],
+        SOCIAL_GRAPH_INDEX_TOPIC.to_owned(),
+        vec![SOCIAL_GRAPH_INDEX_CONSUMER_GROUP.to_owned()],
     )]);
-    let prepared = transport.prepare_initial_subscription_inventory(
-        &slot, &preparation, &initial_groups, actor,
-    ).await;
+    let prepared = transport
+        .prepare_initial_subscription_inventory(&slot, &preparation, &initial_groups, actor)
+        .await;
     let closed = preparation.shutdown().await;
     prepared?;
     closed?;
@@ -146,13 +196,22 @@ async fn social_graph_owner_rebind_preserves_projection_and_physical_admission()
     db.execute_unprepared(&format!(
         "INSERT INTO tenants(id) VALUES ('{tenant}');
          INSERT INTO users(id, tenant_id) VALUES ('{source}', '{tenant}'), ('{target}', '{tenant}')"
-    )).await?;
-    let event = |revision: i64, active| ContractEventEnvelope::new(
-        tenant, None, SocialGraphRelationEvent::RelationStateChanged {
-            relation_id: relation, source_user_id: source, target_user_id: target,
-            relation_kind: "follow".to_owned(), active, revision,
-        },
-    );
+    ))
+    .await?;
+    let event = |revision: i64, active| {
+        ContractEventEnvelope::new(
+            tenant,
+            None,
+            SocialGraphRelationEvent::RelationStateChanged {
+                relation_id: relation,
+                source_user_id: source,
+                target_user_id: target,
+                relation_kind: "follow".to_owned(),
+                active,
+                revision,
+            },
+        )
+    };
     let old_observer = OfflineContractDrainObserver::connect(&db, old_config, &old_route).await?;
     let new_observer = OfflineContractDrainObserver::connect(&db, new_config, &new_route).await?;
     let listeners = EventBus::new();
@@ -161,27 +220,38 @@ async fn social_graph_owner_rebind_preserves_projection_and_physical_admission()
     dispatcher.register(HostReceiptHandler(host_effects.clone()));
     let dispatcher = dispatcher.start_with_contract_delivery()?;
 
-    let deliver_and_drain = |broker: Arc<IggyTransport>, envelope: ContractEventEnvelope,
-                             expected_group: String, expected_generation: i64, revision: i64| {
+    let deliver_and_drain = |broker: Arc<IggyTransport>,
+                             envelope: ContractEventEnvelope,
+                             expected_group: String,
+                             expected_generation: i64,
+                             revision: i64| {
         let db = db.clone();
         let listeners = listeners.clone();
         let replication = replication.clone();
         let slot = slot.clone();
         let transport = &transport;
         async move {
-            let publisher = transport.open_publisher(replication, broker.clone()).await?;
+            let publisher = transport
+                .open_publisher(replication, broker.clone())
+                .await?;
             let (prepared, generation) = SocialGraphIndexConsumer::prepare_admitted_standalone(
-                db.clone(), broker.admitted_route_fingerprint(),
-            ).await?;
+                db.clone(),
+                broker.admitted_route_fingerprint(),
+            )
+            .await?;
             let owner = prepared.into_consumer();
             assert_eq!(owner.physical_group(), expected_group);
             assert_eq!(generation, expected_generation);
             let (stop, stopped) = watch::channel(false);
             let host = journal_module_delivery(&db, broker.clone(), listeners, |target| target)
-                .start(stopped.clone()).await?;
+                .start(stopped.clone())
+                .await?;
             let runtime = IggyConsumerRuntime::new_journal(broker.clone(), db.clone());
-            let cursor = runtime.open_contract_consumer(owner.physical_group(), SOCIAL_GRAPH_INDEX_TOPIC, &stopped)
-                .await.map_err(|error| error.to_string())?.ok_or("owner cursor refused")?;
+            let cursor = runtime
+                .open_contract_consumer(owner.physical_group(), SOCIAL_GRAPH_INDEX_TOPIC, &stopped)
+                .await
+                .map_err(|error| error.to_string())?
+                .ok_or("owner cursor refused")?;
             let delivered: TestResult<_> = async {
                 transport.publish_contract(envelope.clone()).await?;
                 let publisher = timeout(Duration::from_secs(15), publisher.forward_transaction()).await??;
@@ -315,6 +385,7 @@ async fn social_graph_owner_rebind_preserves_projection_and_physical_admission()
     new_closed?;
     db.execute_unprepared(&format!(
         "SELECT pg_catalog.pg_drop_replication_slot('{slot}'); DROP PUBLICATION {slot}"
-    )).await?;
+    ))
+    .await?;
     Ok(())
 }

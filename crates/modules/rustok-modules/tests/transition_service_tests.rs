@@ -10,7 +10,9 @@ use rustok_modules::{
     ModulesModule, RetentionHoldKind, RetentionHoldRecord, RetentionHoldStore, RetentionTarget,
     TransitionCheckpointStore, TransitionCoordinatorError, TransitionStoreError,
 };
-use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement};
+use sea_orm::{
+    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
+};
 use sea_orm_migration::SchemaManager;
 use std::sync::Arc;
 use uuid::Uuid;

@@ -66,10 +66,8 @@ impl rustok_installer::InstallDeploymentPort<DatabaseConnection> for ServerInsta
         &self,
         request: &rustok_installer::InstallDistributionPreparationRequest,
         database_url: &str,
-    ) -> std::result::Result<
-        rustok_installer::InstallDistributionPreparation,
-        InstallExecutionError,
-    > {
+    ) -> std::result::Result<rustok_installer::InstallDistributionPreparation, InstallExecutionError>
+    {
         rustok_installer::InstallDeploymentPort::verify_distribution_preparation(
             &self.deployment,
             request,

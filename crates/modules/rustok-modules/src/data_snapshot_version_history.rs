@@ -69,8 +69,11 @@ fn storage(error: impl std::fmt::Display) -> ArtifactDataError {
     ArtifactDataError::Storage(error.to_string())
 }
 
-pub(crate) fn prepare(request: &ArtifactDataRestoreVersionHistoryImport) -> Result<Prepared, ArtifactDataError> {
-    if request.evidence_id.is_nil() || request.attestor_id.is_nil()
+pub(crate) fn prepare(
+    request: &ArtifactDataRestoreVersionHistoryImport,
+) -> Result<Prepared, ArtifactDataError> {
+    if request.evidence_id.is_nil()
+        || request.attestor_id.is_nil()
         || !crate::installation::valid_digest(&request.evidence_digest)
         || request.journals.len() > MAX_JOURNALS
     {
@@ -81,12 +84,16 @@ pub(crate) fn prepare(request: &ArtifactDataRestoreVersionHistoryImport) -> Resu
     let mut total_bytes = 0usize;
     let mut total_records = 0usize;
     for journal in &request.journals {
-        if journal.source_id.is_nil() || !sources.insert(journal.source_id)
-            || journal.raw_export.is_empty() || journal.raw_export.len() > MAX_EXPORT
+        if journal.source_id.is_nil()
+            || !sources.insert(journal.source_id)
+            || journal.raw_export.is_empty()
+            || journal.raw_export.len() > MAX_EXPORT
         {
             return Err(invalid());
         }
-        total_bytes = total_bytes.checked_add(journal.raw_export.len()).ok_or_else(invalid)?;
+        total_bytes = total_bytes
+            .checked_add(journal.raw_export.len())
+            .ok_or_else(invalid)?;
         if total_bytes > MAX_TOTAL {
             return Err(invalid());
         }
@@ -94,11 +101,14 @@ pub(crate) fn prepare(request: &ArtifactDataRestoreVersionHistoryImport) -> Resu
         let export: Export = serde_json::from_str(&journal.raw_export).map_err(|_| invalid())?;
         if export.schema != "rustok-aws-s3-version-journal-export-v1"
             || !crate::installation::valid_digest(&export.seal_digest)
-            || export.seal_size > MAX_RECORD_BYTES || export.records.len() > MAX_RECORDS
+            || export.seal_size > MAX_RECORD_BYTES
+            || export.records.len() > MAX_RECORDS
         {
             return Err(invalid());
         }
-        total_records = total_records.checked_add(export.records.len()).ok_or_else(invalid)?;
+        total_records = total_records
+            .checked_add(export.records.len())
+            .ok_or_else(invalid)?;
         if total_records > MAX_TOTAL_RECORDS {
             return Err(invalid());
         }
@@ -125,7 +135,9 @@ pub(crate) fn prepare(request: &ArtifactDataRestoreVersionHistoryImport) -> Resu
 
 /// Python canonical JSON is compact, sorted, ASCII. Admitted identity strings
 /// are printable ASCII; explicit field order avoids map-feature dependence.
-fn physical_identity_digest(attempt: &ArtifactDataRestoreVersionAttempt) -> Result<String, ArtifactDataError> {
+fn physical_identity_digest(
+    attempt: &ArtifactDataRestoreVersionAttempt,
+) -> Result<String, ArtifactDataError> {
     #[derive(Serialize)]
     struct Identity<'a> {
         bucket: &'a str,
@@ -134,18 +146,31 @@ fn physical_identity_digest(attempt: &ArtifactDataRestoreVersionAttempt) -> Resu
         version_id: &'a str,
     }
     let identity = Identity {
-        bucket: &attempt.bucket, key: &attempt.storage_key,
-        owner: &attempt.bucket_owner, version_id: &attempt.version_id,
+        bucket: &attempt.bucket,
+        key: &attempt.storage_key,
+        owner: &attempt.bucket_owner,
+        version_id: &attempt.version_id,
     };
-    if [identity.bucket, identity.key, identity.owner, identity.version_id]
-        .iter().any(|value| value.is_empty() || !value.bytes().all(|byte| (33..=126).contains(&byte)))
+    if [
+        identity.bucket,
+        identity.key,
+        identity.owner,
+        identity.version_id,
+    ]
+    .iter()
+    .any(|value| value.is_empty() || !value.bytes().all(|byte| (33..=126).contains(&byte)))
     {
         return Err(invalid());
     }
-    Ok(crate::installation::sha256_digest(&serde_json::to_vec(&identity).map_err(storage)?))
+    Ok(crate::installation::sha256_digest(
+        &serde_json::to_vec(&identity).map_err(storage)?,
+    ))
 }
 
-pub(crate) async fn persist_on(transaction: &DatabaseTransaction, prepared: Prepared) -> Result<(), ArtifactDataError> {
+pub(crate) async fn persist_on(
+    transaction: &DatabaseTransaction,
+    prepared: Prepared,
+) -> Result<(), ArtifactDataError> {
     let backend = SupportedBackend::new(transaction.get_database_backend()).map_err(storage)?;
     // A single immutable row makes the cutover atomic. Competing first
     // imports lose the uniqueness race, never replace the existing record.
@@ -154,46 +179,71 @@ pub(crate) async fn persist_on(transaction: &DatabaseTransaction, prepared: Prep
         "SELECT manifest_json,identity_digests_json FROM module_artifact_data_restore_version_history WHERE singleton=1",
     )).await.map_err(storage)?;
     if let Some(row) = existing {
-        if row.try_get::<String>("", "manifest_json").map_err(storage)? == prepared.manifest
-            && row.try_get::<String>("", "identity_digests_json").map_err(storage)? == prepared.identities
+        if row
+            .try_get::<String>("", "manifest_json")
+            .map_err(storage)?
+            == prepared.manifest
+            && row
+                .try_get::<String>("", "identity_digests_json")
+                .map_err(storage)?
+                == prepared.identities
         {
             return Ok(());
         }
         return Err(ArtifactDataError::IdempotencyConflict);
     }
-    let inserted = transaction.execute_raw(Statement::from_sql_and_values(
-        backend.db_backend(),
-        format!("INSERT INTO module_artifact_data_restore_version_history
+    let inserted = transaction
+        .execute_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "INSERT INTO module_artifact_data_restore_version_history
             (singleton,manifest_json,identity_digests_json,recorded_at) VALUES (1,{},{},{})",
-            backend.placeholder(1), backend.placeholder(2), backend.lease_now_sql()),
-        vec![prepared.manifest.into(), prepared.identities.into()],
-    )).await.map_err(storage)?;
+                backend.placeholder(1),
+                backend.placeholder(2),
+                backend.lease_now_sql()
+            ),
+            vec![prepared.manifest.into(), prepared.identities.into()],
+        ))
+        .await
+        .map_err(storage)?;
     if inserted.rows_affected() != 1 {
         return Err(ArtifactDataError::SnapshotIntegrity);
     }
     Ok(())
 }
 
-pub(crate) async fn ensure_cutover_on(transaction: &DatabaseTransaction) -> Result<(), ArtifactDataError> {
+pub(crate) async fn ensure_cutover_on(
+    transaction: &DatabaseTransaction,
+) -> Result<(), ArtifactDataError> {
     let backend = SupportedBackend::new(transaction.get_database_backend()).map_err(storage)?;
-    if transaction.query_one_raw(Statement::from_string(
-        backend.db_backend(),
-        "SELECT 1 FROM module_artifact_data_restore_version_history WHERE singleton=1",
-    )).await.map_err(storage)?.is_none() {
+    if transaction
+        .query_one_raw(Statement::from_string(
+            backend.db_backend(),
+            "SELECT 1 FROM module_artifact_data_restore_version_history WHERE singleton=1",
+        ))
+        .await
+        .map_err(storage)?
+        .is_none()
+    {
         return Err(invalid());
     }
     Ok(())
 }
 
 pub(crate) async fn ensure_new_identity_on(
-    transaction: &DatabaseTransaction, attempt: &ArtifactDataRestoreVersionAttempt,
+    transaction: &DatabaseTransaction,
+    attempt: &ArtifactDataRestoreVersionAttempt,
 ) -> Result<(), ArtifactDataError> {
     let digest = physical_identity_digest(attempt)?;
     let backend = SupportedBackend::new(transaction.get_database_backend()).map_err(storage)?;
     let mark = backend.placeholder(1);
     let absent = match backend {
-        SupportedBackend::Postgres => format!("NOT jsonb_exists(identity_digests_json::jsonb,{mark})"),
-        SupportedBackend::Sqlite => format!("NOT EXISTS (SELECT 1 FROM json_each(identity_digests_json) WHERE type='text' AND value={mark})"),
+        SupportedBackend::Postgres => {
+            format!("NOT jsonb_exists(identity_digests_json::jsonb,{mark})")
+        }
+        SupportedBackend::Sqlite => format!(
+            "NOT EXISTS (SELECT 1 FROM json_each(identity_digests_json) WHERE type='text' AND value={mark})"
+        ),
     };
     if transaction.query_one_raw(Statement::from_sql_and_values(
         backend.db_backend(),
@@ -214,10 +264,14 @@ mod tests {
 
     fn attempt() -> ArtifactDataRestoreVersionAttempt {
         ArtifactDataRestoreVersionAttempt {
-            attempt_id: Uuid::new_v4(), executor_id: Uuid::new_v4(),
-            bucket_owner: "123456789012".into(), bucket: "fixture-bucket".into(),
-            region: "eu-west-1".into(), storage_key: "fixture/key".into(),
-            version_id: "v\"\\/~".into(), delete_marker: false,
+            attempt_id: Uuid::new_v4(),
+            executor_id: Uuid::new_v4(),
+            bucket_owner: "123456789012".into(),
+            bucket: "fixture-bucket".into(),
+            region: "eu-west-1".into(),
+            storage_key: "fixture/key".into(),
+            version_id: "v\"\\/~".into(),
+            delete_marker: false,
             plan_digest: format!("sha256:{}", "a".repeat(64)),
             fence_digest: format!("sha256:{}", "b".repeat(64)),
             deployment_digest: format!("sha256:{}", "c".repeat(64)),
@@ -226,7 +280,8 @@ mod tests {
 
     fn request(hash: &str) -> ArtifactDataRestoreVersionHistoryImport {
         ArtifactDataRestoreVersionHistoryImport {
-            evidence_id: Uuid::new_v4(), evidence_digest: format!("sha256:{}", "d".repeat(64)),
+            evidence_id: Uuid::new_v4(),
+            evidence_digest: format!("sha256:{}", "d".repeat(64)),
             attestor_id: Uuid::new_v4(),
             journals: vec![ArtifactDataRestoreVersionJournalExport {
                 source_id: Uuid::new_v4(),
@@ -235,7 +290,8 @@ mod tests {
                     "seal_digest":format!("sha256:{}", "e".repeat(64)), "seal_size":0,
                     "records":[{"identity_sha256":hash,"record":"receipt",
                         "record_digest":format!("sha256:{}", "f".repeat(64)), "size":0}]
-                }).to_string(),
+                })
+                .to_string(),
             }],
         }
     }
@@ -258,20 +314,27 @@ mod tests {
     fn partial_receipt_and_duplicate_sources_are_not_lost() {
         let hash = physical_identity_digest(&attempt()).unwrap();
         let mut request = request(&hash);
-        assert_eq!(prepare(&request).unwrap().identities, json!([hash]).to_string());
+        assert_eq!(
+            prepare(&request).unwrap().identities,
+            json!([hash]).to_string()
+        );
         request.journals.push(request.journals[0].clone());
         assert!(prepare(&request).is_err());
         request.journals.pop();
         request.journals[0].raw_export = request.journals[0].raw_export.replace(
-            "\"record\":\"receipt\"", "\"record\":\"intent\",\"record\":\"receipt\"");
+            "\"record\":\"receipt\"",
+            "\"record\":\"intent\",\"record\":\"receipt\"",
+        );
         assert!(prepare(&request).is_err());
     }
 
     #[tokio::test]
     async fn cutover_is_atomic_permanent_and_blocks_consumed_hash() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
-        let migration = crate::migrations::migrations().into_iter()
-            .find(|migration| migration.name() == "m20261212_000317_restore_version_history").unwrap();
+        let migration = crate::migrations::migrations()
+            .into_iter()
+            .find(|migration| migration.name() == "m20261212_000317_restore_version_history")
+            .unwrap();
         migration.up(&SchemaManager::new(&db)).await.unwrap();
         let mut attempt = attempt();
         let request = request(&physical_identity_digest(&attempt).unwrap());
@@ -293,8 +356,10 @@ mod tests {
         persist_on(&tx, prepare(&request).unwrap()).await.unwrap();
         let mut conflicting = request;
         conflicting.evidence_id = Uuid::new_v4();
-        assert_eq!(persist_on(&tx, prepare(&conflicting).unwrap()).await,
-            Err(ArtifactDataError::IdempotencyConflict));
+        assert_eq!(
+            persist_on(&tx, prepare(&conflicting).unwrap()).await,
+            Err(ArtifactDataError::IdempotencyConflict)
+        );
         tx.commit().await.unwrap();
         for sql in [
             "DELETE FROM module_artifact_data_restore_version_history",

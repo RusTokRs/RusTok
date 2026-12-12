@@ -139,15 +139,16 @@ pub async fn run_dispatcher(config: ModuleBuildDispatcherConfig) -> Result<(), S
         Arc::new(IggyTransport::new(config.iggy).await.map_err(|error| {
             format!("module-build dispatcher broker connection failed: {error}")
         })?);
-    let source = match IggyModuleBuildDeliverySource::open_for_database(db, Arc::clone(&transport)).await {
-        Ok(source) => source,
-        Err(error) => {
-            if let Err(cleanup) = transport.shutdown().await {
-                return Err(format!("{error}; broker cleanup failed: {cleanup}"));
+    let source =
+        match IggyModuleBuildDeliverySource::open_for_database(db, Arc::clone(&transport)).await {
+            Ok(source) => source,
+            Err(error) => {
+                if let Err(cleanup) = transport.shutdown().await {
+                    return Err(format!("{error}; broker cleanup failed: {cleanup}"));
+                }
+                return Err(error);
             }
-            return Err(error);
-        }
-    };
+        };
 
     info!(
         worker_endpoint = %config.worker_endpoint,

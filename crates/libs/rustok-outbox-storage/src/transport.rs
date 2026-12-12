@@ -316,13 +316,16 @@ async fn reserve_publication_relations(txn: &DatabaseTransaction, event_id: Uuid
 // already hold owner locks. Preserve the maintenance order: journal -> queue.
 // External writers still must stop during initial schema/slot provisioning.
 async fn inspect_journal_publication_on(txn: &DatabaseTransaction, event_id: Uuid) -> Result<bool> {
-    let tables = txn.query_one_raw(Statement::from_string(
-        DbBackend::Postgres,
-        "SELECT pg_catalog.to_regclass('iggy_journal_checkpoint') IS NOT NULL AS checkpoint,
+    let tables = txn
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT pg_catalog.to_regclass('iggy_journal_checkpoint') IS NOT NULL AS checkpoint,
                 pg_catalog.to_regclass('iggy_journal_admission') IS NOT NULL AS admission,
                 pg_catalog.to_regclass('iggy_journal_retirement') IS NOT NULL AS retirement,
                 pg_catalog.to_regclass('iggy_event_publications') IS NOT NULL AS publications",
-    )).await?.ok_or_else(|| Error::External("Events journal schema visibility unavailable".into()))?;
+        ))
+        .await?
+        .ok_or_else(|| Error::External("Events journal schema visibility unavailable".into()))?;
     let present = [
         tables.try_get::<bool>("", "checkpoint")?,
         tables.try_get::<bool>("", "admission")?,
@@ -333,13 +336,16 @@ async fn inspect_journal_publication_on(txn: &DatabaseTransaction, event_id: Uui
         return Ok(false);
     }
     if !present.iter().all(|exists| *exists) {
-        return Err(Error::Validation("Incomplete Iggy journal schema fences Outbox publication".into()));
+        return Err(Error::Validation(
+            "Incomplete Iggy journal schema fences Outbox publication".into(),
+        ));
     }
 
     txn.execute_unprepared(
         "LOCK TABLE iggy_journal_admission, iggy_journal_checkpoint, iggy_journal_retirement IN SHARE MODE NOWAIT",
     ).await?;
-    txn.execute_unprepared("LOCK TABLE iggy_event_publications IN ACCESS SHARE MODE NOWAIT").await?;
+    txn.execute_unprepared("LOCK TABLE iggy_event_publications IN ACCESS SHARE MODE NOWAIT")
+        .await?;
     let state = txn.query_one_raw(Statement::from_sql_and_values(
         DbBackend::Postgres,
         "SELECT NOT (pg_catalog.row_security_active('iggy_journal_admission'::regclass)
@@ -364,13 +370,17 @@ async fn inspect_journal_publication_on(txn: &DatabaseTransaction, event_id: Uui
         || (initialized && !state.try_get::<bool>("", "exact_retirement")?)
         || (!initialized && (retired || state.try_get::<bool>("", "has_history")?))
     {
-        return Err(Error::Validation("Outbox publication requires an absent or permanently retired Iggy journal".into()));
+        return Err(Error::Validation(
+            "Outbox publication requires an absent or permanently retired Iggy journal".into(),
+        ));
     }
     // With a retired checkpoint, use the current authority rather than a
     // historical transaction snapshot. Empty journal schemas preserve the
     // ordinary Outbox isolation contract; initialization requires quiescence.
     if initialized && !state.try_get::<bool>("", "current_snapshot")? {
-        return Err(Error::Validation("Outbox after journal retirement requires READ COMMITTED".into()));
+        return Err(Error::Validation(
+            "Outbox after journal retirement requires READ COMMITTED".into(),
+        ));
     }
     Ok(state.try_get("", "reserved")?)
 }
@@ -728,17 +738,24 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires PostgreSQL schema creation privileges"]
     async fn outbox_writer_respects_journal_retirement_and_permanent_identity()
-        -> Result<(), Box<dyn std::error::Error + Send + Sync>>
-    {
-        use sea_orm::{ConnectionTrait, Database, DbBackend, EntityTrait, Statement, TransactionTrait};
+    -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        use sea_orm::{
+            ConnectionTrait, Database, DbBackend, EntityTrait, Statement, TransactionTrait,
+        };
         use sea_orm_migration::{MigrationTrait, SchemaManager};
 
         let db = Database::connect(std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL")?).await?;
         let tx = db.begin().await?;
         let schema = format!("outbox_retired_journal_{}", Uuid::new_v4().simple());
-        tx.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
-        tx.execute_unprepared(&format!("CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}")).await?;
-        crate::SysEventsMigration.up(&SchemaManager::new(&tx)).await?;
+        tx.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+            .await?;
+        tx.execute_unprepared(&format!(
+            "CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}"
+        ))
+        .await?;
+        crate::SysEventsMigration
+            .up(&SchemaManager::new(&tx))
+            .await?;
         // The Outbox storage contract depends only on these optional historical
         // SQL witnesses, not the Iggy crate or a live broker.
         tx.execute_unprepared(
@@ -750,32 +767,67 @@ mod tests {
         ).await?;
         let before = envelope();
         OutboxTransport::write_envelope_in_tx(&tx, before).await?;
-        tx.execute_unprepared("INSERT INTO iggy_journal_checkpoint VALUES (true, repeat('a',64), '0/30')").await?;
+        tx.execute_unprepared(
+            "INSERT INTO iggy_journal_checkpoint VALUES (true, repeat('a',64), '0/30')",
+        )
+        .await?;
         let rejected = envelope();
-        assert!(OutboxTransport::write_envelope_in_tx(&tx, rejected.clone()).await.is_err());
-        assert!(super::entity::Entity::find_by_id(rejected.id).one(&tx).await?.is_none());
+        assert!(
+            OutboxTransport::write_envelope_in_tx(&tx, rejected.clone())
+                .await
+                .is_err()
+        );
+        assert!(
+            super::entity::Entity::find_by_id(rejected.id)
+                .one(&tx)
+                .await?
+                .is_none()
+        );
         tx.execute_unprepared(
             "UPDATE iggy_journal_admission SET drain_lsn = '0/20' WHERE singleton;
-             INSERT INTO iggy_journal_retirement VALUES (true, repeat('a',64), '0/20')"
-        ).await?;
+             INSERT INTO iggy_journal_retirement VALUES (true, repeat('a',64), '0/20')",
+        )
+        .await?;
         let old = envelope();
         tx.execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres, "INSERT INTO iggy_event_publications VALUES ($1)", [old.id.into()],
-        )).await?;
-        assert!(OutboxTransport::write_envelope_in_tx(&tx, old.clone()).await.is_err());
+            DbBackend::Postgres,
+            "INSERT INTO iggy_event_publications VALUES ($1)",
+            [old.id.into()],
+        ))
+        .await?;
+        assert!(
+            OutboxTransport::write_envelope_in_tx(&tx, old.clone())
+                .await
+                .is_err()
+        );
         let old_contract = ContractEventEnvelope::from_root_envelope(old.clone())?;
         assert!(matches!(
             OutboxTransport::write_contract_envelope_once_in_tx(&tx, old_contract).await,
             Err(rustok_core::events::ContractEventWriteOnceError::Conflict)
         ));
-        assert!(super::entity::Entity::find_by_id(old.id).one(&tx).await?.is_none());
-        assert!(tx.query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres, "SELECT event_id FROM outbox_event_identities WHERE event_id = $1",
-            [old.id.into()],
-        )).await?.is_none());
+        assert!(
+            super::entity::Entity::find_by_id(old.id)
+                .one(&tx)
+                .await?
+                .is_none()
+        );
+        assert!(
+            tx.query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT event_id FROM outbox_event_identities WHERE event_id = $1",
+                [old.id.into()],
+            ))
+            .await?
+            .is_none()
+        );
         let fresh = envelope();
         OutboxTransport::write_envelope_in_tx(&tx, fresh.clone()).await?;
-        assert!(super::entity::Entity::find_by_id(fresh.id).one(&tx).await?.is_some());
+        assert!(
+            super::entity::Entity::find_by_id(fresh.id)
+                .one(&tx)
+                .await?
+                .is_some()
+        );
         tx.rollback().await?;
         Ok(())
     }

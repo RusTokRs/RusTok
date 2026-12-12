@@ -1119,9 +1119,10 @@ pub(crate) async fn expire_interchange_artifact(
                 .filter(exchange_job::Column::TenantId.eq(model.tenant_id))
                 .filter(exchange_job::Column::Id.eq(model.id))
                 .filter(exchange_job::Column::ObjectKey.eq(model.object_key.as_str()))
-                .filter(exchange_job::Column::Status.eq(
-                    TranslationInterchangeArtifactStatus::Expired.as_str(),
-                ))
+                .filter(
+                    exchange_job::Column::Status
+                        .eq(TranslationInterchangeArtifactStatus::Expired.as_str()),
+                )
                 .filter(exchange_job::Column::StorageDeletedAt.is_null())
                 .exec(database)
                 .await?;
@@ -1153,7 +1154,8 @@ fn artifact_path(model: &exchange_job::Model) -> TranslationResult<Path> {
         model.created_at.with_timezone(&Utc),
         model.id,
         "json",
-    ).map_err(|_| artifact_integrity_error())?;
+    )
+    .map_err(|_| artifact_integrity_error())?;
     if model.object_key != expected.to_string() {
         return Err(artifact_integrity_error());
     }

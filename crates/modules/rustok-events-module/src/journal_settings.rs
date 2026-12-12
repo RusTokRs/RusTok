@@ -28,8 +28,7 @@ use rustok_core::{Error, Result};
 use rustok_iggy::{
     IggyTransport,
     postgres_journal::{
-        PostgresEventJournal, PostgresJournalTransport, ReplicationConfig,
-        TlsConfig,
+        PostgresEventJournal, PostgresJournalTransport, ReplicationConfig, TlsConfig,
     },
 };
 
@@ -140,7 +139,9 @@ pub async fn admit_iggy_publisher_route(
                 "Start the Iggy journal worker before serving traffic".into(),
             ));
         }
-        transport.verify_initial_subscription_inventory(broker, required_groups).await?;
+        transport
+            .verify_initial_subscription_inventory(broker, required_groups)
+            .await?;
     }
     Ok(())
 }

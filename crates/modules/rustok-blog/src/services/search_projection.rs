@@ -658,10 +658,11 @@ impl SearchProjectionSource for BlogSearchProjectionSource {
 mod tests {
     use super::*;
 
-
     #[tokio::test]
     async fn search_projection_rejects_stale_comment_count_without_editorial_revision_change() {
-        use crate::tests::hardening::{admin, create_draft_post, post_service, setup_hardening_schema};
+        use crate::tests::hardening::{
+            admin, create_draft_post, post_service, setup_hardening_schema,
+        };
         use sea_orm::{ActiveModelTrait, Set};
 
         let (db, events) = setup_hardening_schema().await;
@@ -671,11 +672,8 @@ mod tests {
             .publish_post(tenant_id, post_id, admin())
             .await
             .unwrap();
-        let source = BlogSearchProjectionSource::new(
-            db.clone(),
-            None,
-            Arc::new(NoopBlogTaxonomyPort),
-        );
+        let source =
+            BlogSearchProjectionSource::new(db.clone(), None, Arc::new(NoopBlogTaxonomyPort));
         let snapshot = blog_post::Entity::find_by_id(post_id)
             .one(&db)
             .await

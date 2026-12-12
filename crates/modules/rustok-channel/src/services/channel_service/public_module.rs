@@ -71,18 +71,16 @@ impl ChannelPublicModuleReadPort for ChannelService {
         let query = channel::Entity::find()
             .filter(channel::Column::TenantId.eq(tenant_id))
             .filter(selector);
-        let state = tokio::time::timeout(
-            deadline,
-            self.read_module_availability(query, &module_slug),
-        )
-        .await
-        .map_err(|_| {
-            PortError::timeout(
-                "channel.public_module_timeout",
-                "Channel availability read timed out",
-            )
-        })?
-        .map_err(map_channel_error)?;
+        let state =
+            tokio::time::timeout(deadline, self.read_module_availability(query, &module_slug))
+                .await
+                .map_err(|_| {
+                    PortError::timeout(
+                        "channel.public_module_timeout",
+                        "Channel availability read timed out",
+                    )
+                })?
+                .map_err(map_channel_error)?;
         match state {
             Some(enabled) => Ok(enabled),
             None if required_identity => Err(PortError::not_found(

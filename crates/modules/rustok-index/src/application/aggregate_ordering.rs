@@ -16,7 +16,9 @@ pub enum AggregateOrderValidationError {
     AggregateRequiresManyLink(FieldPath),
     #[error("many-link aggregate ordering requires a supported ordered scalar field: {0:?}")]
     AggregateRequiresOrderedScalar(FieldPath),
-    #[error("scoped aggregate ordering requires one mandatory positive scope through the final many-link: {0:?}")]
+    #[error(
+        "scoped aggregate ordering requires one mandatory positive scope through the final many-link: {0:?}"
+    )]
     AmbiguousScopedAggregateOrdering(FieldPath),
 }
 
@@ -68,11 +70,7 @@ impl SchemaRegistry {
                     order.field.clone(),
                 ));
             }
-            matching_child_predicates(
-                query.filter.as_ref(),
-                &order.field,
-                resolved.last_many_hop,
-            )?;
+            matching_child_predicates(query.filter.as_ref(), &order.field, resolved.last_many_hop)?;
             if !resolved.field.sortable {
                 return Err(QueryValidationError::FieldNotSortable {
                     schema: resolved.schema.clone(),

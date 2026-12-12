@@ -76,9 +76,9 @@ pub const fn bundled_runtime_supported() -> bool {
 use futures_util::StreamExt;
 #[cfg(feature = "iggy")]
 use iggy::prelude::{
-    Checkpoint, Client, CommitPolicy, Consumer, ConsumerGroupClient, ConsumerKind, Durability, Identifier, IggyClient,
-    IggyConsumer, IggyError, IggyExpiry, MaxTopicSize, PollOptions, StreamClient,
-    StreamCreateOptions, TopicClient, TopicCreateOptions, TopicUpdateOptions,
+    Checkpoint, Client, CommitPolicy, Consumer, ConsumerGroupClient, ConsumerKind, Durability,
+    Identifier, IggyClient, IggyConsumer, IggyError, IggyExpiry, MaxTopicSize, PollOptions,
+    StreamClient, StreamCreateOptions, TopicClient, TopicCreateOptions, TopicUpdateOptions,
 };
 
 /// Connection mode for Iggy connector
@@ -1306,7 +1306,9 @@ impl ExternalConnector {
         #[cfg(feature = "iggy")]
         {
             if topics.is_empty() {
-                return Err(ConnectorError::Config("existing topology requires topics".into()));
+                return Err(ConnectorError::Config(
+                    "existing topology requires topics".into(),
+                ));
             }
             let client = self.client.read().await;
             let client = client.as_ref().ok_or(ConnectorError::NotConnected)?;
@@ -1317,22 +1319,37 @@ impl ExternalConnector {
             let mut observed = BTreeMap::new();
             for topic in topics {
                 let policy = policies.get(*topic).cloned().unwrap_or_default();
-                let (identity, details) = Self::observe_topic_details(client, stream, topic, partitions).await?;
+                let (identity, details) =
+                    Self::observe_topic_details(client, stream, topic, partitions).await?;
                 let parsed = TopicCreateOptions::from_resource_options(&details.options);
                 let resolved = details.resolved_options();
                 if parsed.replication_factor != Some(u32::from(replication))
-                    || resolved.message_expiry != policy.message_expiry_micros.map(IggyExpiry::from).unwrap_or(IggyExpiry::NeverExpire)
-                    || resolved.max_topic_size != policy.max_topic_size_bytes.map(MaxTopicSize::from).unwrap_or(MaxTopicSize::Unlimited)
+                    || resolved.message_expiry
+                        != policy
+                            .message_expiry_micros
+                            .map(IggyExpiry::from)
+                            .unwrap_or(IggyExpiry::NeverExpire)
+                    || resolved.max_topic_size
+                        != policy
+                            .max_topic_size_bytes
+                            .map(MaxTopicSize::from)
+                            .unwrap_or(MaxTopicSize::Unlimited)
                     || resolved.runtime.durability != Durability::from(policy.durability)
-                    || resolved.runtime.consumer_offset_durability != Durability::from(policy.consumer_offset_durability)
+                    || resolved.runtime.consumer_offset_durability
+                        != Durability::from(policy.consumer_offset_durability)
                 {
-                    return Err(ConnectorError::Topology(
-                        format!("Existing Iggy topic {stream}/{topic} differs from configured policy"),
-                    ));
+                    return Err(ConnectorError::Topology(format!(
+                        "Existing Iggy topic {stream}/{topic} differs from configured policy"
+                    )));
                 }
                 let key = (stream.to_owned(), (*topic).to_owned());
-                if admitted.get(&key).is_some_and(|previous| previous != &identity) {
-                    return Err(ConnectorError::Topology("Existing Iggy topic incarnation changed".into()));
+                if admitted
+                    .get(&key)
+                    .is_some_and(|previous| previous != &identity)
+                {
+                    return Err(ConnectorError::Topology(
+                        "Existing Iggy topic incarnation changed".into(),
+                    ));
                 }
                 observed.insert(key, identity);
             }
@@ -1342,7 +1359,9 @@ impl ExternalConnector {
         #[cfg(not(feature = "iggy"))]
         {
             let _ = (stream, topics);
-            Err(ConnectorError::Config("existing topology observation requires the iggy feature".into()))
+            Err(ConnectorError::Config(
+                "existing topology observation requires the iggy feature".into(),
+            ))
         }
     }
 
@@ -1635,18 +1654,21 @@ impl IggyConnector for ExternalConnector {
         {
             let client_guard = self.client.read().await;
             let client: &IggyClient = client_guard.as_ref().ok_or(ConnectorError::NotConnected)?;
-            let expected = self.admitted_topics.read().await
+            let expected = self
+                .admitted_topics
+                .read()
+                .await
                 .get(&(stream.to_owned(), topic.to_owned()))
                 .cloned()
-                .ok_or_else(|| ConnectorError::Topology(
-                    "Iggy consumer topic has not been admitted".into(),
-                ))?;
+                .ok_or_else(|| {
+                    ConnectorError::Topology("Iggy consumer topic has not been admitted".into())
+                })?;
             let partitions = *self.partitions.read().await;
             verify_consumer_topic(client, stream, topic, partitions, &expected).await?;
             let group_key = (stream.to_owned(), topic.to_owned(), group_name.to_owned());
-            let previous_group = observe_consumer_group_id(
-                client, stream, group_name, partitions, &expected,
-            ).await?;
+            let previous_group =
+                observe_consumer_group_id(client, stream, group_name, partitions, &expected)
+                    .await?;
             if let Some(pinned) = self.admitted_groups.read().await.get(&group_key).copied() {
                 require_joined_group(Some(pinned), previous_group)?;
             }
@@ -1665,20 +1687,23 @@ impl IggyConnector for ExternalConnector {
 
             let checked = async {
                 verify_consumer_topic(client, stream, topic, partitions, &expected).await?;
-                let joined_group = observe_consumer_group_id(
-                    client, stream, group_name, partitions, &expected,
-                ).await?;
+                let joined_group =
+                    observe_consumer_group_id(client, stream, group_name, partitions, &expected)
+                        .await?;
                 require_joined_group(previous_group, joined_group)?;
-                let joined_group = joined_group.ok_or_else(|| ConnectorError::Topology(
-                    "Iggy consumer group missing after cursor initialization".into(),
-                ))?;
+                let joined_group = joined_group.ok_or_else(|| {
+                    ConnectorError::Topology(
+                        "Iggy consumer group missing after cursor initialization".into(),
+                    )
+                })?;
                 verify_consumer_topic(client, stream, topic, partitions, &expected).await?;
                 // Serialize only admission publication, not remote I/O.
                 // A concurrent join must agree with the first admitted ID.
                 let mut groups = self.admitted_groups.write().await;
                 pin_consumer_group(&mut groups, group_key, joined_group)?;
                 Ok::<u32, ConnectorError>(joined_group)
-            }.await;
+            }
+            .await;
             let group_id = match checked {
                 Ok(group_id) => group_id,
                 Err(error) => {
@@ -1699,8 +1724,14 @@ impl IggyConnector for ExternalConnector {
             );
 
             return Ok(Box::new(ExternalConsumerGroupCursor::new(
-                consumer, stream, topic, group_name, group_id,
-                Arc::clone(&self.client), partitions, expected,
+                consumer,
+                stream,
+                topic,
+                group_name,
+                group_id,
+                Arc::clone(&self.client),
+                partitions,
+                expected,
             )));
         }
 
@@ -1900,7 +1931,8 @@ impl IggyConnector for ExternalConnector {
         topic: &str,
         group: &str,
     ) -> Result<ConsumerGroupBoundary, ConnectorError> {
-        self.verify_paused_drain_boundary(stream, topic, group).await
+        self.verify_paused_drain_boundary(stream, topic, group)
+            .await
     }
 
     #[cfg(feature = "iggy")]
@@ -1986,21 +2018,35 @@ impl ExternalConsumerGroupCursor {
     async fn verify_subscription(&mut self) -> Result<(), ConnectorError> {
         if self.invalidated {
             return Err(ConnectorError::Topology(
-                "Iggy consumer cursor lost subscription admission; reopen after reconciliation".into(),
+                "Iggy consumer cursor lost subscription admission; reopen after reconciliation"
+                    .into(),
             ));
         }
         let result = {
             let client = self.client.read().await;
             match client.as_ref() {
-                Some(client) => async {
-                    verify_consumer_topic(
-                        client, &self.stream, &self.topic, self.partitions, &self.expected,
-                    ).await?;
-                    let group = observe_consumer_group_id(
-                        client, &self.stream, &self.group_name, self.partitions, &self.expected,
-                    ).await?;
-                    require_joined_group(Some(self.group_id), group)
-                }.await,
+                Some(client) => {
+                    async {
+                        verify_consumer_topic(
+                            client,
+                            &self.stream,
+                            &self.topic,
+                            self.partitions,
+                            &self.expected,
+                        )
+                        .await?;
+                        let group = observe_consumer_group_id(
+                            client,
+                            &self.stream,
+                            &self.group_name,
+                            self.partitions,
+                            &self.expected,
+                        )
+                        .await?;
+                        require_joined_group(Some(self.group_id), group)
+                    }
+                    .await
+                }
                 None => Err(ConnectorError::NotConnected),
             }
         };
@@ -2030,7 +2076,8 @@ async fn observe_consumer_group_id(
         .map_err(|error| ConnectorError::Config(error.to_string()))?;
     let group_name = Identifier::try_from(group.to_owned())
         .map_err(|error| ConnectorError::Config(error.to_string()))?;
-    let observed = client.get_consumer_group(&stream, &topic, &group_name)
+    let observed = client
+        .get_consumer_group(&stream, &topic, &group_name)
         .await
         .map_err(|error| ConnectorError::Subscribe(error.to_string()))?;
     match observed {
@@ -2064,10 +2111,7 @@ fn pin_consumer_group(
 }
 
 #[cfg(any(feature = "iggy", test))]
-fn require_joined_group(
-    previous: Option<u32>,
-    joined: Option<u32>,
-) -> Result<(), ConnectorError> {
+fn require_joined_group(previous: Option<u32>, joined: Option<u32>) -> Result<(), ConnectorError> {
     match (previous, joined) {
         (None, Some(_)) => Ok(()),
         (Some(expected), Some(actual)) if expected == actual => Ok(()),
@@ -2145,7 +2189,8 @@ impl ConsumerCursor for ExternalConsumerGroupCursor {
 
         if self.invalidated {
             return Err(ConnectorError::Topology(
-                "Iggy consumer cursor lost subscription admission; reopen after reconciliation".into(),
+                "Iggy consumer cursor lost subscription admission; reopen after reconciliation"
+                    .into(),
             ));
         }
         let received = match self.consumer.next().await {
@@ -2614,7 +2659,9 @@ impl IggyConnector for BundledConnector {
         topic: &str,
         group: &str,
     ) -> Result<ConsumerGroupBoundary, ConnectorError> {
-        self.external.verify_paused_group_drain(stream, topic, group).await
+        self.external
+            .verify_paused_group_drain(stream, topic, group)
+            .await
     }
 
     async fn list_groups(
@@ -2813,19 +2860,18 @@ mod tests {
         assert_eq!(groups.get(&key), Some(&7));
         assert!(require_joined_group(groups.get(&key).copied(), None).is_err());
         pin_consumer_group(
-            &mut groups, ("stream".into(), "other".into(), "group".into()), 8,
-        ).unwrap();
+            &mut groups,
+            ("stream".into(), "other".into(), "group".into()),
+            8,
+        )
+        .unwrap();
     }
 
     #[test]
     fn cursor_join_requires_existing_group_identity_and_confirmed_membership_target() {
         assert!(require_joined_group(None, Some(7)).is_ok());
         assert!(require_joined_group(Some(7), Some(7)).is_ok());
-        for (previous, joined) in [
-            (None, None),
-            (Some(7), None),
-            (Some(7), Some(8)),
-        ] {
+        for (previous, joined) in [(None, None), (Some(7), None), (Some(7), Some(8))] {
             assert!(matches!(
                 require_joined_group(previous, joined),
                 Err(ConnectorError::Topology(_))
@@ -2841,7 +2887,10 @@ mod tests {
             TopicIncarnation::new(2, 100, vec![(0, 101)], 1).unwrap(),
             TopicIncarnation::new(1, 200, vec![(0, 101)], 1).unwrap(),
             TopicIncarnation::new(1, 100, vec![(0, 201)], 1).unwrap(),
-            TopicIncarnation { policy_fingerprint: "changed".into(), ..expected.clone() },
+            TopicIncarnation {
+                policy_fingerprint: "changed".into(),
+                ..expected.clone()
+            },
         ] {
             assert!(matches!(
                 require_consumer_topic(&expected, &observed),

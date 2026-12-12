@@ -11,8 +11,8 @@
 use async_trait::async_trait;
 use rustok_api::Permission;
 use rustok_core::{
-    HealthStatus, MigrationDependencyDescriptor,
-    MigrationSafetyMetadata, MigrationSource, ModuleKind, ModuleRuntimeExtensions, RusToKModule,
+    HealthStatus, MigrationDependencyDescriptor, MigrationSafetyMetadata, MigrationSource,
+    ModuleKind, ModuleRuntimeExtensions, RusToKModule,
 };
 use rustok_seo_targets::register_seo_target_provider;
 use sea_orm_migration::MigrationTrait;

@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use rustok_cache::{
-    CacheBackendOptions, CacheDeploymentMode, CacheGenerationSource, CacheLeaseOptions, CacheLeaseOutcome, CacheService,
-    DurableCacheInvalidationRecord, VersionedCacheInvalidation,
+    CacheBackendOptions, CacheDeploymentMode, CacheGenerationSource, CacheLeaseOptions,
+    CacheLeaseOutcome, CacheService, DurableCacheInvalidationRecord, VersionedCacheInvalidation,
 };
 use rustok_core::CircuitBreakerConfig;
 use tokio::process::{Child, Command};
@@ -25,7 +25,10 @@ async fn candidate_probes_registered_prefixes_without_repairing_generations() {
     let _alias = service.backend(&alias, ttl, 8).await;
     first.set("live".into(), vec![1]).await.unwrap();
     let before = first.write_epoch();
-    let candidate = service.prepare_value_backend_target(CacheDeploymentMode::Redis, Some(&url)).await.unwrap();
+    let candidate = service
+        .prepare_value_backend_target(CacheDeploymentMode::Redis, Some(&url))
+        .await
+        .unwrap();
     let report = candidate.redis_validation().unwrap();
     assert_eq!(report.registered_value_prefixes, 2);
     assert_eq!(report.generation_reads, 1);
@@ -39,9 +42,22 @@ async fn candidate_probes_registered_prefixes_without_repairing_generations() {
     // A missing counter below a trusted local floor must not be repaired
     // by an unpublished candidate, even when Redis is reachable.
     rustok_cache::observe_cache_backend_generation(&unique, 5).unwrap();
-    assert!(service.prepare_value_backend_target(CacheDeploymentMode::Redis, Some(&url)).await.is_err());
+    assert!(
+        service
+            .prepare_value_backend_target(CacheDeploymentMode::Redis, Some(&url))
+            .await
+            .is_err()
+    );
     let remote = CacheService::from_mode(CacheDeploymentMode::Redis, Some(&url));
-    assert_eq!(remote.namespace_generations().read(&unique).await.unwrap().value(), 0);
+    assert_eq!(
+        remote
+            .namespace_generations()
+            .read(&unique)
+            .await
+            .unwrap()
+            .value(),
+        0
+    );
     assert_eq!(first.write_epoch().unwrap().generation, 5);
 }
 
@@ -53,21 +69,40 @@ async fn candidate_cannot_pass_with_only_generic_probe_acl() {
     let mut conn = client.get_multiplexed_async_connection().await.unwrap();
     let username = format!("candidate-{}", uuid::Uuid::new_v4().simple());
     let password = uuid::Uuid::new_v4().simple().to_string();
-    redis::cmd("ACL").arg("SETUSER").arg(&username).arg("on")
-        .arg(format!(">{password}")).arg("~rustok-cache:activation-probe:*")
-        .arg("resetchannels").arg("&rustok-cache:activation-probe:*")
-        .arg("+@all").query_async::<()>(&mut conn).await.unwrap();
+    redis::cmd("ACL")
+        .arg("SETUSER")
+        .arg(&username)
+        .arg("on")
+        .arg(format!(">{password}"))
+        .arg("~rustok-cache:activation-probe:*")
+        .arg("resetchannels")
+        .arg("&rustok-cache:activation-probe:*")
+        .arg("+@all")
+        .query_async::<()>(&mut conn)
+        .await
+        .unwrap();
     let mut restricted = url::Url::parse(&url).unwrap();
     restricted.set_username(&username).unwrap();
     restricted.set_password(Some(&password)).unwrap();
     let service = CacheService::from_mode(CacheDeploymentMode::Memory, None);
-    let generic = service.prepare_value_backend_target(CacheDeploymentMode::Redis, Some(restricted.as_str())).await;
+    let generic = service
+        .prepare_value_backend_target(CacheDeploymentMode::Redis, Some(restricted.as_str()))
+        .await;
     let prefix = format!("candidate-denied-{}", uuid::Uuid::new_v4());
     let _handle = service.backend(&prefix, Duration::from_secs(30), 8).await;
-    let scoped = service.prepare_value_backend_target(CacheDeploymentMode::Redis, Some(restricted.as_str())).await;
-    redis::cmd("ACL").arg("DELUSER").arg(&username).query_async::<i64>(&mut conn).await.unwrap();
+    let scoped = service
+        .prepare_value_backend_target(CacheDeploymentMode::Redis, Some(restricted.as_str()))
+        .await;
+    redis::cmd("ACL")
+        .arg("DELUSER")
+        .arg(&username)
+        .query_async::<i64>(&mut conn)
+        .await
+        .unwrap();
     assert!(generic.is_ok());
-    let Err(error) = scoped else { panic!("generic ACL incorrectly validated application namespace") };
+    let Err(error) = scoped else {
+        panic!("generic ACL incorrectly validated application namespace")
+    };
     assert!(!error.to_string().contains(&password));
 }
 
@@ -82,37 +117,71 @@ async fn candidate_transport_checks_declared_channels_without_live_publication()
     let mut conn = client.get_multiplexed_async_connection().await.unwrap();
     let username = format!("candidate-transport-{}", uuid::Uuid::new_v4().simple());
     let password = uuid::Uuid::new_v4().simple().to_string();
-    redis::cmd("ACL").arg("SETUSER").arg(&username).arg("on")
-        .arg(format!(">{password}")).arg("~rustok-cache:activation-probe:*")
-        .arg("resetchannels").arg("&rustok-cache:activation-probe:*")
-        .arg("+@all").query_async::<()>(&mut conn).await.unwrap();
+    redis::cmd("ACL")
+        .arg("SETUSER")
+        .arg(&username)
+        .arg("on")
+        .arg(format!(">{password}"))
+        .arg("~rustok-cache:activation-probe:*")
+        .arg("resetchannels")
+        .arg("&rustok-cache:activation-probe:*")
+        .arg("+@all")
+        .query_async::<()>(&mut conn)
+        .await
+        .unwrap();
     let mut restricted = url::Url::parse(&url).unwrap();
     restricted.set_username(&username).unwrap();
     restricted.set_password(Some(&password)).unwrap();
 
     let service = CacheService::from_mode_with_candidate_channels(
-        CacheDeploymentMode::Memory, None, &[CHANNEL, CHANNEL],
+        CacheDeploymentMode::Memory,
+        None,
+        &[CHANNEL, CHANNEL],
     );
     let bus = service.invalidations();
     let mut local = bus.subscribe_local();
     let stats = bus.stats();
     let mut observer = client.get_async_pubsub().await.unwrap();
     observer.subscribe(CHANNEL).await.unwrap();
-    let denied = service.prepare_value_backend_target(CacheDeploymentMode::Redis, Some(restricted.as_str())).await;
-    redis::cmd("ACL").arg("SETUSER").arg(&username)
-        .arg(format!("&{CHANNEL}")).query_async::<()>(&mut conn).await.unwrap();
-    let accepted = service.clone().prepare_value_backend_target(CacheDeploymentMode::Redis, Some(restricted.as_str())).await;
-    redis::cmd("ACL").arg("DELUSER").arg(&username).query_async::<i64>(&mut conn).await.unwrap();
+    let denied = service
+        .prepare_value_backend_target(CacheDeploymentMode::Redis, Some(restricted.as_str()))
+        .await;
+    redis::cmd("ACL")
+        .arg("SETUSER")
+        .arg(&username)
+        .arg(format!("&{CHANNEL}"))
+        .query_async::<()>(&mut conn)
+        .await
+        .unwrap();
+    let accepted = service
+        .clone()
+        .prepare_value_backend_target(CacheDeploymentMode::Redis, Some(restricted.as_str()))
+        .await;
+    redis::cmd("ACL")
+        .arg("DELUSER")
+        .arg(&username)
+        .query_async::<i64>(&mut conn)
+        .await
+        .unwrap();
 
-    let Err(error) = denied else { panic!("candidate accepted without application subscription ACL") };
+    let Err(error) = denied else {
+        panic!("candidate accepted without application subscription ACL")
+    };
     assert!(!error.to_string().contains(&password));
     let report = accepted.unwrap().redis_validation().unwrap();
     assert!(report.pubsub_roundtrip_verified);
     assert_eq!(report.subscribed_application_channels, 1);
     assert_eq!(bus.stats(), stats);
-    assert!(matches!(local.try_recv(), Err(tokio::sync::broadcast::error::TryRecvError::Empty)));
+    assert!(matches!(
+        local.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
     let mut messages = observer.on_message();
-    assert!(tokio::time::timeout(Duration::from_millis(100), messages.next()).await.is_err());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), messages.next())
+            .await
+            .is_err()
+    );
     assert_eq!(service.deployment_mode(), CacheDeploymentMode::Memory);
 }
 
@@ -130,25 +199,36 @@ async fn failed_post_subscribe_recovery_never_delivers_buffered_messages() {
     let invalidations = service.invalidations();
     let subscribed_channel = channel.clone();
     let task = tokio::spawn(async move {
-        invalidations.consume_subscription_with_recovery(
-            &subscribed_channel,
-            move || async move {
-                started_tx.send(()).unwrap();
-                release_rx.await.unwrap();
-                Err("owner recovery rejected".into())
-            },
-            move |_| {
-                handler_calls.fetch_add(1, Ordering::SeqCst);
-                async {}
-            },
-        ).await
+        invalidations
+            .consume_subscription_with_recovery(
+                &subscribed_channel,
+                move || async move {
+                    started_tx.send(()).unwrap();
+                    release_rx.await.unwrap();
+                    Err("owner recovery rejected".into())
+                },
+                move |_| {
+                    handler_calls.fetch_add(1, Ordering::SeqCst);
+                    async {}
+                },
+            )
+            .await
     });
-    tokio::time::timeout(Duration::from_secs(5), started_rx).await.unwrap().unwrap();
-    service.publish_invalidation(rustok_cache::CacheInvalidationMessage::new(
-        &channel, "buffered",
-    )).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), started_rx)
+        .await
+        .unwrap()
+        .unwrap();
+    service
+        .publish_invalidation(rustok_cache::CacheInvalidationMessage::new(
+            &channel, "buffered",
+        ))
+        .await
+        .unwrap();
     release_tx.send(()).unwrap();
-    let result = tokio::time::timeout(Duration::from_secs(5), task).await.unwrap().unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .unwrap()
+        .unwrap();
     assert!(result.is_err());
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 }
@@ -161,9 +241,16 @@ async fn verified_shared_read_rejects_fallback_after_redis_acl_loss() {
     let mut conn = client.get_multiplexed_async_connection().await.unwrap();
     let username = format!("verified-generation-{}", uuid::Uuid::new_v4().simple());
     let password = uuid::Uuid::new_v4().simple().to_string();
-    redis::cmd("ACL").arg("SETUSER").arg(&username).arg("on")
-        .arg(format!(">{password}")).arg("~*").arg("+@all")
-        .query_async::<()>(&mut conn).await.unwrap();
+    redis::cmd("ACL")
+        .arg("SETUSER")
+        .arg(&username)
+        .arg("on")
+        .arg(format!(">{password}"))
+        .arg("~*")
+        .arg("+@all")
+        .query_async::<()>(&mut conn)
+        .await
+        .unwrap();
     let mut restricted = url::Url::parse(&url).unwrap();
     restricted.set_username(&username).unwrap();
     restricted.set_password(Some(&password)).unwrap();
@@ -171,13 +258,26 @@ async fn verified_shared_read_rejects_fallback_after_redis_acl_loss() {
     let store = service.namespace_generations();
     let namespace = format!("verified-generation-{}", uuid::Uuid::new_v4());
     let initial = store.read_verified_shared(&namespace).await.unwrap();
-    redis::cmd("ACL").arg("SETUSER").arg(&username).arg("-get")
-        .query_async::<()>(&mut conn).await.unwrap();
+    redis::cmd("ACL")
+        .arg("SETUSER")
+        .arg(&username)
+        .arg("-get")
+        .query_async::<()>(&mut conn)
+        .await
+        .unwrap();
     let fallback = store.read(&namespace).await;
     let rejected = store.read_verified_shared(&namespace).await;
-    redis::cmd("ACL").arg("DELUSER").arg(&username).query_async::<i64>(&mut conn).await.unwrap();
+    redis::cmd("ACL")
+        .arg("DELUSER")
+        .arg(&username)
+        .query_async::<i64>(&mut conn)
+        .await
+        .unwrap();
     assert!(initial.is_shared());
-    assert_eq!(fallback.unwrap().source(), CacheGenerationSource::LocalFallback);
+    assert_eq!(
+        fallback.unwrap().source(),
+        CacheGenerationSource::LocalFallback
+    );
     assert!(rejected.is_err());
 }
 

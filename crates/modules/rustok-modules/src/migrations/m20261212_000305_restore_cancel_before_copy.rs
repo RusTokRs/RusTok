@@ -35,7 +35,8 @@ impl MigrationTrait for Migration {
                 PRIMARY KEY (tenant_id, data_owner_id, namespace_instance_id, restore_id),
                 UNIQUE (tenant_id, data_owner_id, namespace_instance_id, cancel_id)
             )"
-        )).await?;
+        ))
+        .await?;
         match backend {
             SupportedBackend::Postgres => {
                 db.execute_unprepared(
@@ -124,6 +125,8 @@ impl MigrationTrait for Migration {
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("restore cancellation fences cannot be downgraded safely".into()))
+        Err(DbErr::Migration(
+            "restore cancellation fences cannot be downgraded safely".into(),
+        ))
     }
 }

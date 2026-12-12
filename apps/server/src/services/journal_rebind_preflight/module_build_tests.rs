@@ -2,30 +2,43 @@
 //! replaced with a deterministic terminal-result port.
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{Arc, atomic::{AtomicUsize, Ordering}},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 
 use rustok_core::events::{DomainEvent, EventBus, EventDispatcher, EventHandler, HandlerResult};
 use rustok_events::{ContractEventEnvelope, ContractEventPayload, EventEnvelope};
-use rustok_events_module::{OfflineContractDrainObserver, OfflineOwnerRouteSettlement, database_publisher, journal_module_delivery};
+use rustok_events_module::{
+    OfflineContractDrainObserver, OfflineOwnerRouteSettlement, database_publisher,
+    journal_module_delivery,
+};
 use rustok_iggy::{
     ExternalConfig, IggyConfig, IggyMode, IggyTransport, MODULE_BUILD_TOPIC, TopologyConfig,
-    postgres_journal::{JOURNAL_MODULE_GROUP, PostgresEventJournal, PostgresJournalTransport, ReplicationConfig},
+    postgres_journal::{
+        JOURNAL_MODULE_GROUP, PostgresEventJournal, PostgresJournalTransport, ReplicationConfig,
+    },
     producer::event_topic,
 };
-use rustok_module_build_dispatcher::{IggyModuleBuildDeliverySource, ModuleBuildDeliveryConsumer, ModuleBuildDeliveryResult};
+use rustok_module_build_dispatcher::{
+    IggyModuleBuildDeliverySource, ModuleBuildDeliveryConsumer, ModuleBuildDeliveryResult,
+};
 use rustok_modules::{
     ControlPlaneInfrastructure, MODULE_BUILD_COMPONENT_TARGET, MODULE_BUILD_CONSUMER_GROUP,
     MODULE_BUILD_PROTOCOL_VERSION, MODULE_BUILD_RUNTIME_ABI, MODULE_BUILD_SANDBOX_SCENARIO_PATH,
-    MODULE_BUILD_WIT_VERSION, MODULE_BUILD_WIT_WORLD, ModuleBuildAuthoring, ModuleBuildDependencyPolicy,
-    ModuleBuildEvidence, ModuleBuildLimits, ModuleBuildMetrics, ModuleBuildNetworkPolicy,
-    ModuleBuildNextAction, ModuleBuildObligationState, ModuleBuildOutcome, ModuleBuildProtocolError,
-    ModuleBuildRequest, ModuleBuildResult, ModuleBuildScenario, ModuleBuildSettlementError,
-    ModuleBuildSource, ModuleBuildToolchain, ModuleBuildValidationProfile, ModuleBuildWitContract,
-    ModuleBuildWorker, ModuleCommandContext, SeaOrmModuleBuildService,
+    MODULE_BUILD_WIT_VERSION, MODULE_BUILD_WIT_WORLD, ModuleBuildAuthoring,
+    ModuleBuildDependencyPolicy, ModuleBuildEvidence, ModuleBuildLimits, ModuleBuildMetrics,
+    ModuleBuildNetworkPolicy, ModuleBuildNextAction, ModuleBuildObligationState,
+    ModuleBuildOutcome, ModuleBuildProtocolError, ModuleBuildRequest, ModuleBuildResult,
+    ModuleBuildScenario, ModuleBuildSettlementError, ModuleBuildSource, ModuleBuildToolchain,
+    ModuleBuildValidationProfile, ModuleBuildWitContract, ModuleBuildWorker, ModuleCommandContext,
+    SeaOrmModuleBuildService,
 };
-use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement, TransactionTrait};
+use sea_orm::{
+    ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement, TransactionTrait,
+};
 use sea_orm_migration::SchemaManager;
 use tokio::{sync::watch, time::timeout};
 use uuid::Uuid;
@@ -38,14 +51,22 @@ struct HostListener(Arc<AtomicUsize>);
 
 #[async_trait::async_trait]
 impl EventHandler for HostListener {
-    fn name(&self) -> &'static str { "module-build-journal-fixture" }
-    fn handles(&self, _: &DomainEvent) -> bool { true }
+    fn name(&self) -> &'static str {
+        "module-build-journal-fixture"
+    }
+    fn handles(&self, _: &DomainEvent) -> bool {
+        true
+    }
     async fn handle(&self, _: &EventEnvelope) -> HandlerResult {
         self.0.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
-    fn handles_contract(&self, _: &ContractEventPayload) -> bool { false }
-    async fn handle_contract(&self, _: &ContractEventEnvelope) -> HandlerResult { Ok(()) }
+    fn handles_contract(&self, _: &ContractEventPayload) -> bool {
+        false
+    }
+    async fn handle_contract(&self, _: &ContractEventEnvelope) -> HandlerResult {
+        Ok(())
+    }
 }
 
 fn digest(marker: char) -> String {
@@ -64,32 +85,50 @@ fn request(tenant: Uuid, actor: Uuid) -> ModuleBuildRequest {
             idempotency_key: Uuid::new_v4(),
         },
         project_id: "project:sample".to_owned(),
-        source: ModuleBuildSource { digest: digest('a'), reference: format!("cas://{}", digest('a')) },
+        source: ModuleBuildSource {
+            digest: digest('a'),
+            reference: format!("cas://{}", digest('a')),
+        },
         scenario: ModuleBuildScenario {
-            source_path: MODULE_BUILD_SANDBOX_SCENARIO_PATH.to_owned(), digest: digest('c'),
+            source_path: MODULE_BUILD_SANDBOX_SCENARIO_PATH.to_owned(),
+            digest: digest('c'),
         },
         expected_module_slug: "sample_module".to_owned(),
         expected_version: "1.0.0".to_owned(),
         parent_release: None,
         runtime_abi: MODULE_BUILD_RUNTIME_ABI.to_owned(),
         wit: ModuleBuildWitContract {
-            world: MODULE_BUILD_WIT_WORLD.to_owned(), version: MODULE_BUILD_WIT_VERSION.to_owned(),
+            world: MODULE_BUILD_WIT_WORLD.to_owned(),
+            version: MODULE_BUILD_WIT_VERSION.to_owned(),
         },
         toolchain: ModuleBuildToolchain {
-            rust_toolchain: "1.100.1".to_owned(), component_target: MODULE_BUILD_COMPONENT_TARGET.to_owned(),
+            rust_toolchain: "1.100.1".to_owned(),
+            component_target: MODULE_BUILD_COMPONENT_TARGET.to_owned(),
         },
-        authoring: ModuleBuildAuthoring { sdk_version: "1.0.0".to_owned(), template_version: "1.0.0".to_owned() },
+        authoring: ModuleBuildAuthoring {
+            sdk_version: "1.0.0".to_owned(),
+            template_version: "1.0.0".to_owned(),
+        },
         dependency_policy: ModuleBuildDependencyPolicy {
             lock_digest: digest('b'),
             allowed_registries: vec!["https://crates.io".to_owned()],
-            allow_git_dependencies: false, allow_build_scripts: false, allow_native_links: false,
+            allow_git_dependencies: false,
+            allow_build_scripts: false,
+            allow_native_links: false,
         },
         limits: ModuleBuildLimits {
-            cpu_cores: 2, memory_bytes: 512 * 1024 * 1024, disk_bytes: 2 * 1024 * 1024 * 1024,
-            process_limit: 32, output_bytes: 1024 * 1024, wall_clock_ms: 300_000,
+            cpu_cores: 2,
+            memory_bytes: 512 * 1024 * 1024,
+            disk_bytes: 2 * 1024 * 1024 * 1024,
+            process_limit: 32,
+            output_bytes: 1024 * 1024,
+            wall_clock_ms: 300_000,
         },
         network_policy: ModuleBuildNetworkPolicy::Denied,
-        validation_profiles: vec![ModuleBuildValidationProfile::Check, ModuleBuildValidationProfile::Test],
+        validation_profiles: vec![
+            ModuleBuildValidationProfile::Check,
+            ModuleBuildValidationProfile::Test,
+        ],
         attempt: 1,
     }
 }
@@ -105,19 +144,33 @@ fn cancelled_result(request: &ModuleBuildRequest) -> ModuleBuildResult {
         dependency_lock_digest: request.dependency_policy.lock_digest.clone(),
         toolchain_digest: request.toolchain.protocol_digest(),
         wit_digest: request.wit.protocol_digest(),
-        component_digest: None, sbom_digest: None, provenance_digest: None, component_interface: None,
+        component_digest: None,
+        sbom_digest: None,
+        provenance_digest: None,
+        component_interface: None,
         evidence: ModuleBuildEvidence {
             log_reference: request.source.reference.clone(),
             policy_report_reference: request.source.reference.clone(),
-            validation_results: Vec::new(), scenario_comparison: None, diagnostics: Vec::new(),
+            validation_results: Vec::new(),
+            scenario_comparison: None,
+            diagnostics: Vec::new(),
         },
         publication: None,
-        metrics: ModuleBuildMetrics { duration_ms: 1, peak_memory_bytes: 1, output_bytes: 1 },
-        retryable: false, next_action: ModuleBuildNextAction::None,
+        metrics: ModuleBuildMetrics {
+            duration_ms: 1,
+            peak_memory_bytes: 1,
+            output_bytes: 1,
+        },
+        retryable: false,
+        next_action: ModuleBuildNextAction::None,
     }
 }
 
-async fn assert_unsettled(db: &DatabaseConnection, request: &ModuleBuildRequest, state: ModuleBuildObligationState) -> TestResult<()> {
+async fn assert_unsettled(
+    db: &DatabaseConnection,
+    request: &ModuleBuildRequest,
+    state: ModuleBuildObligationState,
+) -> TestResult<()> {
     let txn = db.begin().await?;
     let result = SeaOrmModuleBuildService::verify_global_settlement_in_tx(&txn, 8).await;
     txn.rollback().await?;
@@ -135,15 +188,25 @@ struct TerminalWorker {
 
 #[async_trait::async_trait]
 impl ModuleBuildWorker for TerminalWorker {
-    async fn execute_build(&self, request: ModuleBuildRequest) -> Result<ModuleBuildResult, ModuleBuildProtocolError> {
+    async fn execute_build(
+        &self,
+        request: ModuleBuildRequest,
+    ) -> Result<ModuleBuildResult, ModuleBuildProtocolError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         // The dispatcher has committed the execution claim but must not
         // acknowledge the outstanding queue notification yet.
         assert_unsettled(&self.db, &request, ModuleBuildObligationState::LiveClaim)
-            .await.map_err(|error| ModuleBuildProtocolError::Persistence(error.to_string()))?;
-        let offsets = self.broker.committed_group_offsets(MODULE_BUILD_CONSUMER_GROUP, MODULE_BUILD_TOPIC)
-            .await.map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
-        assert!(offsets.is_empty(), "live worker must not have a committed queue offset");
+            .await
+            .map_err(|error| ModuleBuildProtocolError::Persistence(error.to_string()))?;
+        let offsets = self
+            .broker
+            .committed_group_offsets(MODULE_BUILD_CONSUMER_GROUP, MODULE_BUILD_TOPIC)
+            .await
+            .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
+        assert!(
+            offsets.is_empty(),
+            "live worker must not have a committed queue offset"
+        );
         Ok(cancelled_result(&request))
     }
 }
@@ -158,7 +221,8 @@ async fn install_fixture(db: &DatabaseConnection) -> TestResult<()> {
     ).await?;
     let manager = SchemaManager::new(db);
     for migration in rustok_iggy_connector::migrations::migrations()
-        .into_iter().chain(rustok_iggy::migrations::journal_migrations())
+        .into_iter()
+        .chain(rustok_iggy::migrations::journal_migrations())
     {
         migration.up(&manager).await?;
     }
@@ -167,20 +231,37 @@ async fn install_fixture(db: &DatabaseConnection) -> TestResult<()> {
     let mut applied = Vec::new();
     for migration in rustok_modules::migrations::migrations() {
         let name = migration.name();
-        if matches!(name, "m20260716_000012_module_build_requests" | "m20260822_000044_module_build_execution_claims") {
+        if matches!(
+            name,
+            "m20260716_000012_module_build_requests"
+                | "m20260822_000044_module_build_execution_claims"
+        ) {
             migration.up(&manager).await?;
             applied.push(name.to_owned());
         }
     }
-    assert_eq!(applied, ["m20260716_000012_module_build_requests", "m20260822_000044_module_build_execution_claims"]);
+    assert_eq!(
+        applied,
+        [
+            "m20260716_000012_module_build_requests",
+            "m20260822_000044_module_build_execution_claims"
+        ]
+    );
     Ok(())
 }
 
 fn config(address: &str, stream: String) -> IggyConfig {
     IggyConfig {
         mode: IggyMode::External,
-        external: ExternalConfig { addresses: vec![address.to_owned()], ..Default::default() },
-        topology: TopologyConfig { stream_name: stream, domain_partitions: 1, ..Default::default() },
+        external: ExternalConfig {
+            addresses: vec![address.to_owned()],
+            ..Default::default()
+        },
+        topology: TopologyConfig {
+            stream_name: stream,
+            domain_partitions: 1,
+            ..Default::default()
+        },
         ..Default::default()
     }
 }
@@ -189,22 +270,31 @@ fn config(address: &str, stream: String) -> IggyConfig {
 #[ignore = "requires a fresh disposable journal_build_owner PostgreSQL database with logical WAL and Iggy"]
 async fn module_build_owner_rebind_preserves_terminal_results() -> TestResult<()> {
     let db = Database::connect(std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL")?).await?;
-    let database: String = db.query_one_raw(Statement::from_string(
-        DbBackend::Postgres, "SELECT current_database() AS name"
-    )).await?.ok_or("missing database name")?.try_get("", "name")?;
+    let database: String = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT current_database() AS name",
+        ))
+        .await?
+        .ok_or("missing database name")?
+        .try_get("", "name")?;
     assert_eq!(database, "journal_build_owner");
     install_fixture(&db).await?;
 
     let slot = format!("build_journal_{}", Uuid::new_v4().simple());
-    db.execute_unprepared(&format!("CREATE PUBLICATION {slot}")).await?;
+    db.execute_unprepared(&format!("CREATE PUBLICATION {slot}"))
+        .await?;
     db.execute_unprepared(&format!(
         "SELECT pg_catalog.pg_create_logical_replication_slot('{slot}', 'pgoutput')"
-    )).await?;
+    ))
+    .await?;
     let mut replication = ReplicationConfig::new(
         std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_HOST")?,
         std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_USER")?,
         std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_PASSWORD")?,
-        database, &slot, slot.as_str(),
+        database,
+        &slot,
+        slot.as_str(),
     );
     replication.port = std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_PORT")?.parse()?;
     replication.status_interval = Duration::from_millis(100);
@@ -219,12 +309,22 @@ async fn module_build_owner_rebind_preserves_terminal_results() -> TestResult<()
     let old_route = old.admitted_route_fingerprint().to_owned();
     let new_route = new.admitted_route_fingerprint().to_owned();
     assert_ne!(old_route, new_route);
-    let topics: BTreeSet<_> = rustok_events::event_schemas().map(|schema| event_topic(schema.event_type)).collect();
+    let topics: BTreeSet<_> = rustok_events::event_schemas()
+        .map(|schema| event_topic(schema.event_type))
+        .collect();
     for broker in [&old, &new] {
         for topic in &topics {
-            broker.open_persistent_contract_consumer_group(JOURNAL_MODULE_GROUP, topic).await?.shutdown().await?;
+            broker
+                .open_persistent_contract_consumer_group(JOURNAL_MODULE_GROUP, topic)
+                .await?
+                .shutdown()
+                .await?;
         }
-        broker.open_persistent_consumer_group(MODULE_BUILD_CONSUMER_GROUP, MODULE_BUILD_TOPIC).await?.shutdown().await?;
+        broker
+            .open_persistent_consumer_group(MODULE_BUILD_CONSUMER_GROUP, MODULE_BUILD_TOPIC)
+            .await?
+            .shutdown()
+            .await?;
     }
 
     let old_observer = OfflineContractDrainObserver::connect(&db, old_config, &old_route).await?;
@@ -237,7 +337,10 @@ async fn module_build_owner_rebind_preserves_terminal_results() -> TestResult<()
     let dispatcher = dispatcher.start_with_contract_delivery()?;
     let actor = Uuid::new_v4();
     let observation = Uuid::new_v4();
-    let groups = BTreeMap::from([(MODULE_BUILD_TOPIC.to_owned(), vec![MODULE_BUILD_CONSUMER_GROUP.to_owned()])]);
+    let groups = BTreeMap::from([(
+        MODULE_BUILD_TOPIC.to_owned(),
+        vec![MODULE_BUILD_CONSUMER_GROUP.to_owned()],
+    )]);
     let adapter = ModuleBuildOfflineRouteSettlement { max_rows: 8 };
     let owners: [&dyn OfflineOwnerRouteSettlement; 1] = [&adapter];
 
@@ -249,19 +352,34 @@ async fn module_build_owner_rebind_preserves_terminal_results() -> TestResult<()
         let calls = worker_calls.clone();
         let transport = &transport;
         async move {
-            let publisher = transport.open_publisher(replication, broker.clone()).await?;
+            let publisher = transport
+                .open_publisher(replication, broker.clone())
+                .await?;
             // Resolve the writer only after the journal route has been bound.
             // This is the same publisher composition as the standalone dispatcher.
             let (reliability, events) = database_publisher(&db).await?;
-            assert_eq!(reliability, rustok_core::events::ReliabilityLevel::Streaming);
+            assert_eq!(
+                reliability,
+                rustok_core::events::ReliabilityLevel::Streaming
+            );
             let service = SeaOrmModuleBuildService::with_infrastructure(
-                db.clone(), ControlPlaneInfrastructure::default().with_transactional_event_writer(Arc::new(events)),
+                db.clone(),
+                ControlPlaneInfrastructure::default()
+                    .with_transactional_event_writer(Arc::new(events)),
             );
             let tenant = request.context.tenant_id.expect("tenant");
-            let source = IggyModuleBuildDeliverySource::open_for_database(db.clone(), broker.clone()).await?;
+            let source =
+                IggyModuleBuildDeliverySource::open_for_database(db.clone(), broker.clone())
+                    .await?;
             let (stop, stopped) = watch::channel(false);
-            let host = journal_module_delivery(&db, broker.clone(), listeners, |target| target).start(stopped).await?;
-            let worker = TerminalWorker { db: db.clone(), broker: broker.clone(), calls };
+            let host = journal_module_delivery(&db, broker.clone(), listeners, |target| target)
+                .start(stopped)
+                .await?;
+            let worker = TerminalWorker {
+                db: db.clone(),
+                broker: broker.clone(),
+                calls,
+            };
             let consumer = ModuleBuildDeliveryConsumer::new(&service, &worker);
             let delivered: TestResult<_> = async {
                 assert!(service.submit(request.clone()).await?.created);
@@ -396,7 +514,8 @@ async fn module_build_owner_rebind_preserves_terminal_results() -> TestResult<()
     new_closed?;
     db.execute_unprepared(&format!(
         "SELECT pg_catalog.pg_drop_replication_slot('{slot}'); DROP PUBLICATION {slot}"
-    )).await?;
+    ))
+    .await?;
     Ok(())
 }
 

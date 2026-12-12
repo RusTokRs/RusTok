@@ -105,7 +105,9 @@ async fn canonical_storage_migrations_round_trip_on_sqlite() {
         .position(|migration| migration.name() == "m20260808_000009_add_index_job_locale_scope")
         .expect("locale scope migration");
     let (foundation, locale_and_later) = migrations.split_at(locale_position);
-    let (locale_migration, later) = locale_and_later.split_first().expect("locale scope migration");
+    let (locale_migration, later) = locale_and_later
+        .split_first()
+        .expect("locale scope migration");
     for migration in foundation {
         migration
             .up(&manager)

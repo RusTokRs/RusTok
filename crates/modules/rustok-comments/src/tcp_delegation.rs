@@ -431,8 +431,7 @@ impl CommentsTcpDelegatingAuthorityResolver {
         request: &CommentsThreadRequest,
         now_ms: u64,
     ) -> Result<TrustedCommentsTcpAuthority, PortError> {
-        if !peer_addr.ip().is_loopback()
-            || CommentsTcpOperation::for_request(request) != operation
+        if !peer_addr.ip().is_loopback() || CommentsTcpOperation::for_request(request) != operation
         {
             return Err(delegation_invalid());
         }
@@ -789,33 +788,57 @@ mod tests {
         let credential = signer.credential_for(&request).unwrap();
 
         // The service bearer must not authorize a user-claimed moderation.
-        assert!(resolver.authorize(peer, operation, Some(&bearer.credential()), &request).await.is_err());
+        assert!(
+            resolver
+                .authorize(peer, operation, Some(&bearer.credential()), &request)
+                .await
+                .is_err()
+        );
 
         let mut changed = request.clone();
         if let CommentsThreadRequest::SetCommentStatus { request, .. } = &mut changed {
             request.status = crate::CommentStatus::Spam;
         }
-        let error = resolver.authorize(peer, operation, Some(&credential), &changed).await.unwrap_err();
+        let error = resolver
+            .authorize(peer, operation, Some(&credential), &changed)
+            .await
+            .unwrap_err();
         assert_eq!(error.code, "comments.tcp_delegation_invalid");
 
-        let trusted = resolver.authorize(peer, operation, Some(&credential), &request).await.unwrap();
+        let trusted = resolver
+            .authorize(peer, operation, Some(&credential), &request)
+            .await
+            .unwrap();
         assert_eq!(trusted.actor, PortActor::user(actor));
         assert_eq!(trusted.tenant_id, request.context().tenant_id);
         assert_eq!(trusted.claims, vec!["comments:moderate".to_string()]);
         assert_eq!(trusted.roles, vec!["manager".to_string()]);
-        let error = resolver.authorize(peer, operation, Some(&credential), &request).await.unwrap_err();
+        let error = resolver
+            .authorize(peer, operation, Some(&credential), &request)
+            .await
+            .unwrap_err();
         assert_eq!(error.code, "comments.tcp_delegation_replayed");
 
         // A fresh delegation authorizes retry of the same logical command;
         // the durable Comments receipt, not the nonce, owns idempotency.
         let retry = signer.credential_for(&request).unwrap();
-        assert!(resolver.authorize(peer, operation, Some(&retry), &request).await.is_ok());
+        assert!(
+            resolver
+                .authorize(peer, operation, Some(&retry), &request)
+                .await
+                .is_ok()
+        );
     }
 
     #[tokio::test]
     async fn recovery_delegation_binds_original_operation_and_target() {
         use crate::ports::CommentRecoveryCommand;
-        let CommentsThreadRequest::DeleteComment { context, comment_id, expected_revision } = write_request() else {
+        let CommentsThreadRequest::DeleteComment {
+            context,
+            comment_id,
+            expected_revision,
+        } = write_request()
+        else {
             panic!("expected delete request");
         };
         let request = CommentsThreadRequest::RecoverCommentCommand {
@@ -828,7 +851,9 @@ mod tests {
         let bearer = CommentsTcpBearerToken::new("comments-read-secret").unwrap();
         let signer = CommentsTcpDelegationSigner::new(secret.clone());
         let resolver = CommentsTcpDelegatingAuthorityResolver::new(
-            bearer.clone(), PortActor::system(), secret,
+            bearer.clone(),
+            PortActor::system(),
+            secret,
         );
         let peer = "127.0.0.1:9000".parse().unwrap();
         let operation = CommentsTcpOperation::for_request(&request);
@@ -839,9 +864,22 @@ mod tests {
         if let CommentsThreadRequest::RecoverCommentCommand { target_type, .. } = &mut changed {
             *target_type = "page".into();
         }
-        assert!(resolver.authorize(peer, operation, Some(&bearer.credential()), &request).await.is_err());
-        assert!(resolver.authorize(peer, operation, Some(&credential), &changed).await.is_err());
-        let trusted = resolver.authorize(peer, operation, Some(&credential), &request).await.unwrap();
+        assert!(
+            resolver
+                .authorize(peer, operation, Some(&bearer.credential()), &request)
+                .await
+                .is_err()
+        );
+        assert!(
+            resolver
+                .authorize(peer, operation, Some(&credential), &changed)
+                .await
+                .is_err()
+        );
+        let trusted = resolver
+            .authorize(peer, operation, Some(&credential), &request)
+            .await
+            .unwrap();
         assert_eq!(trusted.actor, request.context().actor);
     }
 

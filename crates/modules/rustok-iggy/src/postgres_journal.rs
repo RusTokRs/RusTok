@@ -153,7 +153,9 @@ impl PostgresEventJournal {
                 ))
             })?;
         if stored.try_get::<Vec<u8>>("", "publication_hash")? == hash
-            && stored.try_get::<Option<String>>("", "journal_topic")?.is_none_or(|saved| saved == topic)
+            && stored
+                .try_get::<Option<String>>("", "journal_topic")?
+                .is_none_or(|saved| saved == topic)
         {
             // Identity remains global across generations. A historical exact
             // replay must not reserve a new publication on the current route.
@@ -173,11 +175,14 @@ impl PostgresEventJournal {
         )).await?.ok_or_else(|| Error::External("Outbox history visibility unavailable".into()))?;
         if !present.try_get::<bool>("", "identities")? {
             if present.try_get::<bool>("", "queue")? {
-                return Err(Error::Validation("Historical Outbox identity authority is missing".into()));
+                return Err(Error::Validation(
+                    "Historical Outbox identity authority is missing".into(),
+                ));
             }
             return Ok(false);
         }
-        txn.execute_unprepared("LOCK TABLE outbox_event_identities IN ACCESS SHARE MODE NOWAIT").await?;
+        txn.execute_unprepared("LOCK TABLE outbox_event_identities IN ACCESS SHARE MODE NOWAIT")
+            .await?;
         let row = txn.query_one_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             "SELECT NOT pg_catalog.row_security_active('outbox_event_identities'::regclass) AS visible,
@@ -185,7 +190,9 @@ impl PostgresEventJournal {
             [id.into()],
         )).await?.ok_or_else(|| Error::External("Outbox identity visibility unavailable".into()))?;
         if !row.try_get::<bool>("", "visible")? {
-            return Err(Error::Validation("Iggy publication requires complete historical Outbox identity visibility".into()));
+            return Err(Error::Validation(
+                "Iggy publication requires complete historical Outbox identity visibility".into(),
+            ));
         }
         Ok(row.try_get("", "reserved")?)
     }
@@ -226,13 +233,19 @@ impl PostgresEventJournal {
         // Startup is part of the maintenance fence. Use this connection
         // for all SQL reads and the initial bind until the slot is active.
         let startup = db.begin().await?;
-        startup.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
-        startup.execute_unprepared("SET LOCAL row_security = off").await?;
-        startup.execute_unprepared(
-            "LOCK TABLE iggy_journal_checkpoint IN ROW EXCLUSIVE MODE NOWAIT",
-        ).await?;
+        startup
+            .execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+            .await?;
+        startup
+            .execute_unprepared("SET LOCAL row_security = off")
+            .await?;
+        startup
+            .execute_unprepared("LOCK TABLE iggy_journal_checkpoint IN ROW EXCLUSIVE MODE NOWAIT")
+            .await?;
         if Self::is_retired(&startup).await? {
-            return Err(Error::Validation("The Iggy journal has been retired".into()));
+            return Err(Error::Validation(
+                "The Iggy journal has been retired".into(),
+            ));
         }
         let before = self.read_slot(&startup, &publication).await?;
         if before.active_pid.is_some() {
@@ -281,30 +294,44 @@ impl PostgresEventJournal {
             PostgresJournalTransport::verify_prepared_inventory_on(&startup, &broker).await?;
             self.bind_broker_route(&startup, pid, route).await?;
         }
-        let scope = startup.query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT generation, initial_lsn::text AS initial
+        let scope = startup
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT generation, initial_lsn::text AS initial
              FROM iggy_journal_checkpoint WHERE singleton AND broker_route = $1",
-            [route.into()],
-        )).await?.ok_or_else(|| Error::Validation("Iggy publisher scope unavailable".into()))?;
+                [route.into()],
+            ))
+            .await?
+            .ok_or_else(|| Error::Validation("Iggy publisher scope unavailable".into()))?;
         let generation = scope.try_get::<i64>("", "generation")?;
         let replay_floor = match generation {
             1 => parse_journal_position(&scope.try_get::<String>("", "initial")?)?,
             2 => {
                 // Released successors retain the independent transition
                 // floor rather than inheriting the predecessor's replay window.
-                let row = startup.query_one_raw(Statement::from_sql_and_values(
-                    DbBackend::Postgres,
-                    "SELECT replay_floor::text AS floor FROM iggy_journal_closed_rebind
+                let row = startup
+                    .query_one_raw(Statement::from_sql_and_values(
+                        DbBackend::Postgres,
+                        "SELECT replay_floor::text AS floor FROM iggy_journal_closed_rebind
                      WHERE singleton AND target_route = $1",
-                    [route.into()],
-                )).await?.ok_or_else(|| Error::Validation("Iggy successor replay floor missing".into()))?;
+                        [route.into()],
+                    ))
+                    .await?
+                    .ok_or_else(|| {
+                        Error::Validation("Iggy successor replay floor missing".into())
+                    })?;
                 parse_journal_position(&row.try_get::<String>("", "floor")?)?
             }
-            _ => return Err(Error::Validation("Unsupported Iggy publisher generation".into())),
+            _ => {
+                return Err(Error::Validation(
+                    "Unsupported Iggy publisher generation".into(),
+                ));
+            }
         };
         if parse_journal_position(&after.confirmed_lsn)? < replay_floor {
-            return Err(Error::Validation("Iggy publisher slot is behind its generation replay floor".into()));
+            return Err(Error::Validation(
+                "Iggy publisher slot is behind its generation replay floor".into(),
+            ));
         }
         startup.commit().await?;
         Ok(PostgresJournalPublisher {
@@ -341,7 +368,9 @@ impl PostgresEventJournal {
             "SELECT NOT pg_catalog.row_security_active('iggy_journal_checkpoint'::regclass) AS complete",
         )).await?.ok_or_else(|| Error::External("Iggy checkpoint visibility unavailable".into()))?;
         if !visibility.try_get::<bool>("", "complete")? {
-            return Err(Error::Validation("Iggy checkpoint requires complete visibility".into()));
+            return Err(Error::Validation(
+                "Iggy checkpoint requires complete visibility".into(),
+            ));
         }
         let Some(checkpoint) = db
             .query_one_raw(Statement::from_string(
@@ -391,7 +420,9 @@ impl PostgresEventJournal {
                     EXISTS (SELECT 1 FROM iggy_journal_retirement WHERE singleton) AS retired",
         )).await?.ok_or_else(|| Error::External("Iggy retirement visibility unavailable".into()))?;
         if !row.try_get::<bool>("", "complete")? {
-            return Err(Error::Validation("Iggy retirement requires complete visibility".into()));
+            return Err(Error::Validation(
+                "Iggy retirement requires complete visibility".into(),
+            ));
         }
         Ok(row.try_get("", "retired")?)
     }
@@ -419,15 +450,20 @@ impl PostgresEventJournal {
         slot: &JournalSlot,
         route: &str,
     ) -> Result<bool> {
-        let active = db.query_one_raw(Statement::from_string(
-            DbBackend::Postgres,
-            "SELECT generation FROM iggy_journal_checkpoint WHERE singleton",
-        )).await?.ok_or_else(|| Error::Validation("Iggy publisher checkpoint missing".into()))?;
+        let active = db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT generation FROM iggy_journal_checkpoint WHERE singleton",
+            ))
+            .await?
+            .ok_or_else(|| Error::Validation("Iggy publisher checkpoint missing".into()))?;
         let generation = active.try_get::<i64>("", "generation")?;
         if generation != 1 {
             let floor = PostgresJournalTransport::released_successor_floor(db, route).await?;
             if generation != 2 || parse_journal_position(&slot.confirmed_lsn)? < floor {
-                return Err(Error::Validation("Iggy successor publisher is outside its released replay floor".into()));
+                return Err(Error::Validation(
+                    "Iggy successor publisher is outside its released replay floor".into(),
+                ));
             }
         }
         match self.checkpoint_broker_route(db, slot).await?.as_deref() {
@@ -758,31 +794,47 @@ impl PostgresJournalTransport {
         route: &str,
     ) -> Result<serde_json::Value> {
         if txn.get_database_backend() != DbBackend::Postgres {
-            return Err(Error::Validation("Iggy offline WAL drain requires PostgreSQL".into()));
+            return Err(Error::Validation(
+                "Iggy offline WAL drain requires PostgreSQL".into(),
+            ));
         }
         // Exclude journal admission/checkpoint/retirement changes until the
         // caller commits. NOWAIT avoids inversion with active journal writers.
         txn.execute_unprepared(
             "LOCK TABLE iggy_journal_admission, iggy_journal_checkpoint, iggy_journal_retirement IN SHARE MODE NOWAIT",
         ).await?;
-        let journal = PostgresEventJournal::from_bound_checkpoint(txn).await?
-            .ok_or_else(|| Error::Validation("Iggy offline WAL drain requires an active bound journal".into()))?;
-        let row = txn.query_one_raw(Statement::from_string(
-            DbBackend::Postgres,
-            "SELECT a.drain_lsn::text AS through, p.pubname::text AS publication
+        let journal = PostgresEventJournal::from_bound_checkpoint(txn)
+            .await?
+            .ok_or_else(|| {
+                Error::Validation("Iggy offline WAL drain requires an active bound journal".into())
+            })?;
+        let row = txn
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT a.drain_lsn::text AS through, p.pubname::text AS publication
              FROM iggy_journal_admission a CROSS JOIN iggy_journal_checkpoint c
              JOIN pg_catalog.pg_publication p ON p.oid = c.publication_oid
              WHERE a.singleton AND c.singleton AND a.drain_lsn IS NOT NULL
-               AND pg_catalog.current_setting('synchronous_commit') <> 'off'".to_owned(),
-        )).await?.ok_or_else(|| Error::Validation(
-            "Iggy offline WAL drain requires closed admission and synchronous commit".into(),
-        ))?;
+               AND pg_catalog.current_setting('synchronous_commit') <> 'off'"
+                    .to_owned(),
+            ))
+            .await?
+            .ok_or_else(|| {
+                Error::Validation(
+                    "Iggy offline WAL drain requires closed admission and synchronous commit"
+                        .into(),
+                )
+            })?;
         let through: String = row.try_get("", "through")?;
         let publication: String = row.try_get("", "publication")?;
         let slot = journal.read_slot(txn, &publication).await?;
         if slot.active_pid.is_some()
             || parse_journal_position(&slot.confirmed_lsn)? < parse_journal_position(&through)?
-            || journal.checkpoint_broker_route(txn, &slot).await?.as_deref() != Some(route)
+            || journal
+                .checkpoint_broker_route(txn, &slot)
+                .await?
+                .as_deref()
+                != Some(route)
         {
             return Err(Error::Validation(
                 "Iggy offline WAL drain requires the stopped slot, confirmed boundary and exact broker route".into(),
@@ -811,15 +863,30 @@ impl PostgresJournalTransport {
         let topics: BTreeSet<_> = rustok_events::event_schemas()
             .map(|schema| crate::producer::event_topic(schema.event_type))
             .collect();
-        if required_groups.keys().any(|topic| !topics.contains(topic.as_str())) {
-            return Err(Error::Validation("Iggy offline journal inventory names an unknown topic".into()));
+        if required_groups
+            .keys()
+            .any(|topic| !topics.contains(topic.as_str()))
+        {
+            return Err(Error::Validation(
+                "Iggy offline journal inventory names an unknown topic".into(),
+            ));
         }
         let mut boundaries = Vec::new();
         for topic in topics {
             let groups: Vec<_> = std::iter::once(JOURNAL_MODULE_GROUP)
-                .chain(required_groups.get(topic).into_iter().flatten().map(String::as_str))
+                .chain(
+                    required_groups
+                        .get(topic)
+                        .into_iter()
+                        .flatten()
+                        .map(String::as_str),
+                )
                 .collect();
-            boundaries.extend(broker.verify_offline_topic_groups(topic, &groups, pristine).await?);
+            boundaries.extend(
+                broker
+                    .verify_offline_topic_groups(topic, &groups, pristine)
+                    .await?,
+            );
         }
         Ok(boundaries)
     }
@@ -836,7 +903,8 @@ impl PostgresJournalTransport {
         required_groups: &BTreeMap<String, Vec<String>>,
         operator: Uuid,
     ) -> Result<()> {
-        self.prepare_initial_inventory(publication, broker, required_groups, operator, false).await
+        self.prepare_initial_inventory(publication, broker, required_groups, operator, false)
+            .await
     }
 
     /// Explicit offline installation operation. Provision only missing
@@ -849,7 +917,8 @@ impl PostgresJournalTransport {
         required_groups: &BTreeMap<String, Vec<String>>,
         operator: Uuid,
     ) -> Result<()> {
-        self.prepare_initial_inventory(publication, broker, required_groups, operator, true).await
+        self.prepare_initial_inventory(publication, broker, required_groups, operator, true)
+            .await
     }
 
     async fn prepare_initial_inventory(
@@ -862,7 +931,9 @@ impl PostgresJournalTransport {
     ) -> Result<()> {
         validate_replication_identifier(publication)?;
         if operator.is_nil() {
-            return Err(Error::Validation("Initial subscription preparation requires an operator".into()));
+            return Err(Error::Validation(
+                "Initial subscription preparation requires an operator".into(),
+            ));
         }
         let complete_groups = initial_subscription_groups(required_groups)?;
         let route = broker.route_fingerprint();
@@ -937,10 +1008,15 @@ impl PostgresJournalTransport {
             Self::insert_first_subscription_inventory_on(&txn, route, operator, &boundaries, "fresh").await
         }.await;
         match result {
-            Ok(()) => { txn.commit().await?; Ok(()) }
+            Ok(()) => {
+                txn.commit().await?;
+                Ok(())
+            }
             Err(error) => match txn.rollback().await {
                 Ok(()) => Err(error),
-                Err(cleanup) => Err(Error::External(format!("{error}; initial subscription rollback failed: {cleanup}"))),
+                Err(cleanup) => Err(Error::External(format!(
+                    "{error}; initial subscription rollback failed: {cleanup}"
+                ))),
             },
         }
     }
@@ -957,8 +1033,13 @@ impl PostgresJournalTransport {
         // external groups, but every configured required group must exist.
         for (topic, groups) in required_groups {
             for group in groups {
-                if !saved.iter().any(|boundary| boundary.topic() == topic && boundary.group_name() == group) {
-                    return Err(Error::Validation("Configured Iggy group is outside the prepared inventory".into()));
+                if !saved
+                    .iter()
+                    .any(|boundary| boundary.topic() == topic && boundary.group_name() == group)
+                {
+                    return Err(Error::Validation(
+                        "Configured Iggy group is outside the prepared inventory".into(),
+                    ));
                 }
             }
         }
@@ -970,26 +1051,41 @@ impl PostgresJournalTransport {
         broker: &IggyTransport,
     ) -> Result<Vec<IggyCutoverBoundary>> {
         let route = broker.admitted_route_fingerprint();
-        let saved = Self::first_subscription_inventory(db, route).await?
-            .ok_or_else(|| Error::Validation("Prepare the initial Iggy subscription inventory before starting the publisher".into()))?;
+        let saved = Self::first_subscription_inventory(db, route)
+            .await?
+            .ok_or_else(|| {
+                Error::Validation(
+                    "Prepare the initial Iggy subscription inventory before starting the publisher"
+                        .into(),
+                )
+            })?;
         validate_fresh_subscription_inventory(route, &saved)?;
         let fresh = db.query_one_raw(Statement::from_string(
             DbBackend::Postgres,
             "SELECT 1 FROM iggy_journal_first_subscription_inventory WHERE singleton AND admission_kind = 'fresh'".to_owned(),
         )).await?.is_some();
         if !fresh {
-            return Err(Error::Validation("Initial Iggy publisher requires fresh subscription preparation".into()));
+            return Err(Error::Validation(
+                "Initial Iggy publisher requires fresh subscription preparation".into(),
+            ));
         }
         tokio::time::timeout(Duration::from_secs(30), async {
             let topics: BTreeSet<_> = saved.iter().map(|boundary| boundary.topic()).collect();
             for topic in topics {
-                let expected: BTreeMap<_, _> = saved.iter().filter(|boundary| boundary.topic() == topic)
-                    .map(|boundary| (boundary.group_name().to_owned(), boundary.group_id())).collect();
+                let expected: BTreeMap<_, _> = saved
+                    .iter()
+                    .filter(|boundary| boundary.topic() == topic)
+                    .map(|boundary| (boundary.group_name().to_owned(), boundary.group_id()))
+                    .collect();
                 if broker.list_groups(topic).await? != expected {
                     return Err(inventory_changed(topic));
                 }
                 for boundary in saved.iter().filter(|boundary| boundary.topic() == topic) {
-                    if &broker.verify_paused_group_drain(boundary.group_name(), topic).await? != boundary {
+                    if &broker
+                        .verify_paused_group_drain(boundary.group_name(), topic)
+                        .await?
+                        != boundary
+                    {
                         return Err(inventory_changed(topic));
                     }
                 }
@@ -998,7 +1094,9 @@ impl PostgresJournalTransport {
                 }
             }
             broker.verify_admitted_route().await
-        }).await.map_err(|_| Error::Validation("Prepared Iggy inventory observation timed out".into()))??;
+        })
+        .await
+        .map_err(|_| Error::Validation("Prepared Iggy inventory observation timed out".into()))??;
         Ok(saved)
     }
 
@@ -1014,62 +1112,97 @@ impl PostgresJournalTransport {
         operator: Uuid,
     ) -> Result<()> {
         if operator.is_nil() {
-            return Err(Error::Validation("Iggy subscription enrollment requires an operator".into()));
+            return Err(Error::Validation(
+                "Iggy subscription enrollment requires an operator".into(),
+            ));
         }
         for groups in required_groups.values() {
             let unique: BTreeSet<_> = groups.iter().collect();
-            if groups.is_empty() || unique.len() != groups.len()
-                || groups.iter().any(|group| group.is_empty() || group == JOURNAL_MODULE_GROUP)
+            if groups.is_empty()
+                || unique.len() != groups.len()
+                || groups
+                    .iter()
+                    .any(|group| group.is_empty() || group == JOURNAL_MODULE_GROUP)
             {
-                return Err(Error::Validation("Invalid required subscription inventory".into()));
+                return Err(Error::Validation(
+                    "Invalid required subscription inventory".into(),
+                ));
             }
         }
         let route = broker.route_fingerprint();
         let txn = self.db.begin().await?;
-        txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
-        txn.execute_unprepared("SET LOCAL row_security = off").await?;
+        txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+            .await?;
+        txn.execute_unprepared("SET LOCAL row_security = off")
+            .await?;
         let wal = Self::verify_offline_wal_drain_on(&txn, route).await?;
         if wal.get("slot").and_then(serde_json::Value::as_str) != Some(self.journal.slot.as_str())
             || wal.get("publication").and_then(serde_json::Value::as_str) != Some(publication)
         {
-            return Err(Error::Validation("Iggy subscription enrollment journal mismatch".into()));
+            return Err(Error::Validation(
+                "Iggy subscription enrollment journal mismatch".into(),
+            ));
         }
         if Self::consumer_generation(&txn, route).await? != 1 {
-            return Err(Error::Validation("Fresh subscription enrollment requires generation 1".into()));
+            return Err(Error::Validation(
+                "Fresh subscription enrollment requires generation 1".into(),
+            ));
         }
         txn.execute_unprepared(
             "LOCK TABLE iggy_event_publications, iggy_module_completions IN SHARE MODE NOWAIT",
-        ).await?;
+        )
+        .await?;
         txn.execute_unprepared(
             "LOCK TABLE iggy_journal_first_subscription_inventory IN EXCLUSIVE MODE NOWAIT",
-        ).await?;
-        let row = txn.query_one_raw(Statement::from_string(
-            DbBackend::Postgres,
-            "SELECT c.initial_lsn::text AS initial, c.admitted_lsn::text AS admitted,
+        )
+        .await?;
+        let row = txn
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT c.initial_lsn::text AS initial, c.admitted_lsn::text AS admitted,
                     NOT EXISTS (SELECT 1 FROM iggy_event_publications)
                     AND NOT EXISTS (SELECT 1 FROM iggy_module_completions) AS fresh
-             FROM iggy_journal_checkpoint c WHERE singleton AND generation = 1".to_owned(),
-        )).await?.ok_or_else(|| Error::Validation("Iggy first journal checkpoint unavailable".into()))?;
+             FROM iggy_journal_checkpoint c WHERE singleton AND generation = 1"
+                    .to_owned(),
+            ))
+            .await?
+            .ok_or_else(|| Error::Validation("Iggy first journal checkpoint unavailable".into()))?;
         if !row.try_get::<bool>("", "fresh")? {
             return Err(Error::Validation(
                 "Iggy historical subscription adoption requires separate evidence".into(),
             ));
         }
-        let drain = wal.get("drain_lsn").and_then(serde_json::Value::as_str)
+        let drain = wal
+            .get("drain_lsn")
+            .and_then(serde_json::Value::as_str)
             .ok_or_else(|| Error::Validation("Iggy subscription drain boundary missing".into()))?;
-        let confirmed = wal.get("confirmed_lsn").and_then(serde_json::Value::as_str)
+        let confirmed = wal
+            .get("confirmed_lsn")
+            .and_then(serde_json::Value::as_str)
             .ok_or_else(|| Error::Validation("Iggy subscription confirmed WAL missing".into()))?;
         require_exact_rebind_floor(
-            &row.try_get::<String>("", "initial")?, drain, confirmed,
+            &row.try_get::<String>("", "initial")?,
+            drain,
+            confirmed,
             &row.try_get::<String>("", "admitted")?,
         )?;
-        if Self::first_subscription_inventory(&txn, route).await?.is_some() {
-            return Err(Error::Validation("Iggy first subscription inventory already recorded".into()));
+        if Self::first_subscription_inventory(&txn, route)
+            .await?
+            .is_some()
+        {
+            return Err(Error::Validation(
+                "Iggy first subscription inventory already recorded".into(),
+            ));
         }
         let observe = || async {
-            tokio::time::timeout(Duration::from_secs(30),
-                Self::observe_offline_journal_groups(broker, required_groups, true))
-                .await.map_err(|_| Error::Validation("Iggy subscription enrollment observation timed out".into()))?
+            tokio::time::timeout(
+                Duration::from_secs(30),
+                Self::observe_offline_journal_groups(broker, required_groups, true),
+            )
+            .await
+            .map_err(|_| {
+                Error::Validation("Iggy subscription enrollment observation timed out".into())
+            })?
         };
         let boundaries = observe().await?;
         validate_fresh_subscription_inventory(route, &boundaries)?;
@@ -1077,9 +1210,12 @@ impl PostgresJournalTransport {
         if confirmed_boundaries != boundaries
             || Self::verify_offline_wal_drain_on(&txn, route).await? != wal
         {
-            return Err(Error::Validation("Iggy subscription enrollment evidence changed".into()));
+            return Err(Error::Validation(
+                "Iggy subscription enrollment evidence changed".into(),
+            ));
         }
-        Self::insert_first_subscription_inventory_on(&txn, route, operator, &boundaries, "fresh").await?;
+        Self::insert_first_subscription_inventory_on(&txn, route, operator, &boundaries, "fresh")
+            .await?;
         txn.commit().await?;
         Ok(())
     }
@@ -1096,19 +1232,29 @@ impl PostgresJournalTransport {
         required_groups: &BTreeMap<String, Vec<String>>,
     ) -> Result<()> {
         if operator.is_nil() || Self::consumer_generation(txn, route).await? != 1 {
-            return Err(Error::Validation("Historical subscription adoption requires generation 1 and an operator".into()));
+            return Err(Error::Validation(
+                "Historical subscription adoption requires generation 1 and an operator".into(),
+            ));
         }
         // Reuse the same exact WAL/publication/completion proof as the source
         // of a rebind; no target route or successor is needed for adoption.
-        Self::verify_offline_route_rebind_readiness_on(txn, route, boundaries, required_groups).await?;
+        Self::verify_offline_route_rebind_readiness_on(txn, route, boundaries, required_groups)
+            .await?;
         txn.execute_unprepared(
             "LOCK TABLE iggy_journal_first_subscription_inventory IN EXCLUSIVE MODE NOWAIT",
-        ).await?;
-        if Self::first_subscription_inventory(txn, route).await?.is_some() {
-            return Err(Error::Validation("Iggy first subscription inventory already recorded".into()));
+        )
+        .await?;
+        if Self::first_subscription_inventory(txn, route)
+            .await?
+            .is_some()
+        {
+            return Err(Error::Validation(
+                "Iggy first subscription inventory already recorded".into(),
+            ));
         }
         verify_settlement_inventory(boundaries, route)?;
-        Self::insert_first_subscription_inventory_on(txn, route, operator, boundaries, "historical").await
+        Self::insert_first_subscription_inventory_on(txn, route, operator, boundaries, "historical")
+            .await
     }
 
     async fn insert_first_subscription_inventory_on(
@@ -1129,7 +1275,9 @@ impl PostgresJournalTransport {
             [route.into(), operator.into(), evidence.into(), kind.into()],
         )).await?.ok_or_else(|| Error::Validation("Iggy subscription inventory insert missing".into()))?;
         if !inserted.try_get::<bool>("", "exact")? {
-            return Err(Error::Validation("Iggy subscription inventory readback mismatch".into()));
+            return Err(Error::Validation(
+                "Iggy subscription inventory readback mismatch".into(),
+            ));
         }
         Ok(())
     }
@@ -1140,14 +1288,22 @@ impl PostgresJournalTransport {
         db: &impl ConnectionTrait,
         route: &str,
     ) -> Result<Option<Vec<IggyCutoverBoundary>>> {
-        let visibility = db.query_one_raw(Statement::from_string(
-            DbBackend::Postgres,
-            "SELECT NOT pg_catalog.row_security_active(
+        let visibility = db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT NOT pg_catalog.row_security_active(
                 'iggy_journal_first_subscription_inventory'::regclass
-             ) AS complete".to_owned(),
-        )).await?.ok_or_else(|| Error::Validation("Iggy subscription inventory visibility unavailable".into()))?;
+             ) AS complete"
+                    .to_owned(),
+            ))
+            .await?
+            .ok_or_else(|| {
+                Error::Validation("Iggy subscription inventory visibility unavailable".into())
+            })?;
         if !visibility.try_get::<bool>("", "complete")? {
-            return Err(Error::Validation("Iggy subscription inventory requires complete visibility".into()));
+            return Err(Error::Validation(
+                "Iggy subscription inventory requires complete visibility".into(),
+            ));
         }
         let Some(row) = db.query_one_raw(Statement::from_string(
             DbBackend::Postgres,
@@ -1156,14 +1312,20 @@ impl PostgresJournalTransport {
             return Ok(None);
         };
         if row.try_get::<String>("", "route")? != route {
-            return Err(Error::Validation("Iggy first subscription inventory route mismatch".into()));
+            return Err(Error::Validation(
+                "Iggy first subscription inventory route mismatch".into(),
+            ));
         }
         let boundaries: Vec<IggyCutoverBoundary> =
             serde_json::from_value(row.try_get::<serde_json::Value>("", "boundaries")?)?;
         match row.try_get::<String>("", "admission_kind")?.as_str() {
             "fresh" => validate_fresh_subscription_inventory(route, &boundaries)?,
             "historical" => verify_settlement_inventory(&boundaries, route)?,
-            _ => return Err(Error::Validation("Unknown Iggy subscription admission kind".into())),
+            _ => {
+                return Err(Error::Validation(
+                    "Unknown Iggy subscription admission kind".into(),
+                ));
+            }
         }
         Ok(Some(boundaries))
     }
@@ -1189,19 +1351,27 @@ impl PostgresJournalTransport {
         required_groups: &BTreeMap<String, Vec<String>>,
     ) -> Result<serde_json::Value> {
         if txn.get_database_backend() != DbBackend::Postgres {
-            return Err(Error::Validation("Iggy route rebind preflight requires PostgreSQL".into()));
+            return Err(Error::Validation(
+                "Iggy route rebind preflight requires PostgreSQL".into(),
+            ));
         }
-        let isolation = txn.query_one_raw(Statement::from_string(
-            DbBackend::Postgres,
-            "SELECT current_setting('transaction_isolation') AS isolation".to_owned(),
-        )).await?.ok_or_else(|| Error::Validation("Iggy transaction isolation unavailable".into()))?;
+        let isolation = txn
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT current_setting('transaction_isolation') AS isolation".to_owned(),
+            ))
+            .await?
+            .ok_or_else(|| Error::Validation("Iggy transaction isolation unavailable".into()))?;
         if isolation.try_get::<String>("", "isolation")? != "read committed" {
-            return Err(Error::Validation("Iggy route rebind preflight requires READ COMMITTED".into()));
+            return Err(Error::Validation(
+                "Iggy route rebind preflight requires READ COMMITTED".into(),
+            ));
         }
         let wal = Self::verify_offline_wal_drain_on(txn, route).await?;
         txn.execute_unprepared(
             "LOCK TABLE iggy_event_publications, iggy_module_completions IN SHARE MODE NOWAIT",
-        ).await?;
+        )
+        .await?;
         // A filtered publication/completion set could falsely establish an
         // empty owner history. Do not accept partial global visibility.
         let visibility = txn.query_one_raw(Statement::from_string(
@@ -1213,20 +1383,29 @@ impl PostgresJournalTransport {
                        OR pg_catalog.row_security_active('iggy_module_completions'::regclass)) AS complete",
         )).await?.ok_or_else(|| Error::Validation("Iggy journal visibility unavailable".into()))?;
         if !visibility.try_get::<bool>("", "complete")? {
-            return Err(Error::Validation("Iggy route rebind requires complete journal visibility".into()));
+            return Err(Error::Validation(
+                "Iggy route rebind requires complete journal visibility".into(),
+            ));
         }
         // Normal publisher recovery accepts feedback behind the admitted
         // checkpoint and replays on the SAME route. A different route must
         // never inherit that replay interval. The existing checkpoint is
         // already locked by verify_offline_wal_drain_on.
-        let checkpoint = txn.query_one_raw(Statement::from_string(
-            DbBackend::Postgres,
-            "SELECT initial_lsn::text AS initial, admitted_lsn::text AS admitted
+        let checkpoint = txn
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT initial_lsn::text AS initial, admitted_lsn::text AS admitted
              FROM iggy_journal_checkpoint WHERE singleton AND generation = 1",
-        )).await?.ok_or_else(|| Error::Validation("Iggy journal checkpoint unavailable".into()))?;
-        let confirmed = wal.get("confirmed_lsn").and_then(serde_json::Value::as_str)
+            ))
+            .await?
+            .ok_or_else(|| Error::Validation("Iggy journal checkpoint unavailable".into()))?;
+        let confirmed = wal
+            .get("confirmed_lsn")
+            .and_then(serde_json::Value::as_str)
             .ok_or_else(|| Error::Validation("Iggy confirmed WAL position unavailable".into()))?;
-        let drain = wal.get("drain_lsn").and_then(serde_json::Value::as_str)
+        let drain = wal
+            .get("drain_lsn")
+            .and_then(serde_json::Value::as_str)
             .ok_or_else(|| Error::Validation("Iggy drain WAL position unavailable".into()))?;
         require_exact_rebind_floor(
             &checkpoint.try_get::<String>("", "initial")?,
@@ -1237,17 +1416,34 @@ impl PostgresJournalTransport {
         let topics: BTreeSet<_> = rustok_events::event_schemas()
             .map(|schema| crate::producer::event_topic(schema.event_type))
             .collect();
-        if required_groups.keys().any(|topic| !topics.contains(topic.as_str()))
-            || boundaries.iter().any(|b| b.route_fingerprint() != route || !topics.contains(b.topic()))
+        if required_groups
+            .keys()
+            .any(|topic| !topics.contains(topic.as_str()))
+            || boundaries
+                .iter()
+                .any(|b| b.route_fingerprint() != route || !topics.contains(b.topic()))
         {
-            return Err(Error::Validation("Iggy offline journal boundary scope mismatch".into()));
+            return Err(Error::Validation(
+                "Iggy offline journal boundary scope mismatch".into(),
+            ));
         }
         for topic in topics {
-            for group in std::iter::once(JOURNAL_MODULE_GROUP)
-                .chain(required_groups.get(topic).into_iter().flatten().map(String::as_str))
-            {
-                if boundaries.iter().filter(|b| b.topic() == topic && b.group_name() == group).count() != 1 {
-                    return Err(Error::Validation(format!("Iggy offline journal boundary missing or duplicated for {topic}")));
+            for group in std::iter::once(JOURNAL_MODULE_GROUP).chain(
+                required_groups
+                    .get(topic)
+                    .into_iter()
+                    .flatten()
+                    .map(String::as_str),
+            ) {
+                if boundaries
+                    .iter()
+                    .filter(|b| b.topic() == topic && b.group_name() == group)
+                    .count()
+                    != 1
+                {
+                    return Err(Error::Validation(format!(
+                        "Iggy offline journal boundary missing or duplicated for {topic}"
+                    )));
                 }
             }
         }
@@ -1257,10 +1453,14 @@ impl PostgresJournalTransport {
         Self::verify_first_rebind_host_history_on(txn, route).await?;
         Self::verify_first_rebind_publication_scope_on(txn, route).await?;
         Self::verify_completion_boundaries(
-            txn, route, boundaries,
-            required_groups.get(crate::MODULE_BUILD_TOPIC)
+            txn,
+            route,
+            boundaries,
+            required_groups
+                .get(crate::MODULE_BUILD_TOPIC)
                 .is_some_and(|groups| groups.iter().any(|group| group != JOURNAL_MODULE_GROUP)),
-        ).await?;
+        )
+        .await?;
         Ok(wal)
     }
 
@@ -1408,20 +1608,30 @@ impl PostgresJournalTransport {
     /// quiescence against profile transitions while running installer effects.
     /// This is durable writer admission, not a live broker readiness probe.
     pub async fn verify_installation_admission(db: &DatabaseConnection) -> Result<()> {
-        let row = db.query_one_raw(Statement::from_string(
-            DbBackend::Postgres,
-            "SELECT c.broker_route AS route
+        let row = db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT c.broker_route AS route
              FROM iggy_journal_checkpoint c CROSS JOIN iggy_journal_admission a
              WHERE c.singleton AND a.singleton AND c.broker_route IS NOT NULL
                AND a.drain_lsn IS NULL
                AND NOT pg_catalog.row_security_active('iggy_journal_checkpoint'::regclass)
-               AND NOT pg_catalog.row_security_active('iggy_journal_admission'::regclass)".to_owned(),
-        )).await?.ok_or_else(|| Error::Validation(
-            "Iggy installer requires a bound journal with open writer admission".into(),
-        ))?;
+               AND NOT pg_catalog.row_security_active('iggy_journal_admission'::regclass)"
+                    .to_owned(),
+            ))
+            .await?
+            .ok_or_else(|| {
+                Error::Validation(
+                    "Iggy installer requires a bound journal with open writer admission".into(),
+                )
+            })?;
         let route: String = row.try_get("", "route")?;
         let generation = Self::consumer_generation(db, &route).await?;
-        if generation == 1 && Self::first_subscription_inventory(db, &route).await?.is_none() {
+        if generation == 1
+            && Self::first_subscription_inventory(db, &route)
+                .await?
+                .is_none()
+        {
             return Err(Error::Validation(
                 "Iggy installer requires a durable subscription inventory".into(),
             ));
@@ -1431,24 +1641,26 @@ impl PostgresJournalTransport {
 
     /// Read the active journal generation for a host consumer. No slot
     /// mutation, route binding or admission reopening is performed here.
-    pub async fn consumer_generation(
-        db: &impl ConnectionTrait,
-        route: &str,
-    ) -> Result<i64> {
+    pub async fn consumer_generation(db: &impl ConnectionTrait, route: &str) -> Result<i64> {
         if db.get_database_backend() != DbBackend::Postgres {
-            return Err(Error::Validation("Iggy journal consumer requires PostgreSQL".into()));
+            return Err(Error::Validation(
+                "Iggy journal consumer requires PostgreSQL".into(),
+            ));
         }
-        let row = db.query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT generation FROM iggy_journal_checkpoint
+        let row = db
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT generation FROM iggy_journal_checkpoint
              WHERE singleton AND broker_route = $1
                AND NOT EXISTS (SELECT 1 FROM iggy_journal_retirement)
                AND NOT pg_catalog.row_security_active('iggy_journal_checkpoint'::regclass)
                AND NOT pg_catalog.row_security_active('iggy_journal_retirement'::regclass)",
-            [route.into()],
-        )).await?.ok_or_else(|| Error::Validation(
-            "Iggy consumer route is not the active journal route".into(),
-        ))?;
+                [route.into()],
+            ))
+            .await?
+            .ok_or_else(|| {
+                Error::Validation("Iggy consumer route is not the active journal route".into())
+            })?;
         let generation = row.try_get::<i64>("", "generation")?;
         match generation {
             1 => Ok(generation),
@@ -1479,7 +1691,10 @@ impl PostgresJournalTransport {
     /// uses the released evidence. Generation 1 uses a sealed enrollment when
     /// present; historical adoption is not yet mandatory or implemented.
     pub async fn consumer_group_generation(
-        db: &impl ConnectionTrait, route: &str, group: &str, topic: &str,
+        db: &impl ConnectionTrait,
+        route: &str,
+        group: &str,
+        topic: &str,
     ) -> Result<i64> {
         let generation = Self::consumer_generation(db, route).await?;
         if generation == 2 {
@@ -1491,7 +1706,10 @@ impl PostgresJournalTransport {
     }
 
     async fn released_consumer_boundary(
-        db: &impl ConnectionTrait, route: &str, group: &str, topic: &str,
+        db: &impl ConnectionTrait,
+        route: &str,
+        group: &str,
+        topic: &str,
     ) -> Result<IggyCutoverBoundary> {
         let row = db.query_one_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
@@ -1512,7 +1730,10 @@ impl PostgresJournalTransport {
     /// existing broker verification accepts running replicas and does not
     /// seed/reset offsets. It is an observation, not an administrative lease.
     pub async fn verify_consumer_group_route(
-        db: &impl ConnectionTrait, broker: &IggyTransport, group: &str, topic: &str,
+        db: &impl ConnectionTrait,
+        broker: &IggyTransport,
+        group: &str,
+        topic: &str,
     ) -> Result<i64> {
         broker.verify_admitted_route().await?;
         let route = broker.admitted_route_fingerprint();
@@ -1520,15 +1741,20 @@ impl PostgresJournalTransport {
         let boundary = if generation == 2 {
             Some(Self::released_consumer_boundary(db, route, group, topic).await?)
         } else {
-            Self::first_subscription_inventory(db, route).await?
-                .map(|boundaries| select_admitted_consumer_boundary(boundaries, route, group, topic))
+            Self::first_subscription_inventory(db, route)
+                .await?
+                .map(|boundaries| {
+                    select_admitted_consumer_boundary(boundaries, route, group, topic)
+                })
                 .transpose()?
         };
         if let Some(boundary) = boundary {
             broker.verify_initialized_cutover(&boundary).await?;
         }
         if Self::consumer_generation(db, route).await? != generation {
-            return Err(Error::Validation("Iggy consumer generation changed during broker observation".into()));
+            return Err(Error::Validation(
+                "Iggy consumer generation changed during broker observation".into(),
+            ));
         }
         Ok(generation)
     }
@@ -1544,24 +1770,29 @@ impl PostgresJournalTransport {
         generation: i64,
     ) -> Result<()> {
         if txn.get_database_backend() != DbBackend::Postgres || !matches!(generation, 1 | 2) {
-            return Err(Error::Validation("Invalid Iggy consumer operation scope".into()));
+            return Err(Error::Validation(
+                "Invalid Iggy consumer operation scope".into(),
+            ));
         }
         // ROW EXCLUSIVE conflicts with the offline SHARE fence but remains
         // compatible with ordinary concurrent consumers and journal writers.
-        txn.execute_unprepared(
-            "LOCK TABLE iggy_journal_admission IN ROW EXCLUSIVE MODE NOWAIT",
-        ).await?;
+        txn.execute_unprepared("LOCK TABLE iggy_journal_admission IN ROW EXCLUSIVE MODE NOWAIT")
+            .await?;
         txn.execute_unprepared(
             "LOCK TABLE iggy_journal_checkpoint, iggy_journal_retirement IN ACCESS SHARE MODE NOWAIT",
         ).await?;
-        let admitted = txn.query_one_raw(Statement::from_string(
-            DbBackend::Postgres,
-            "SELECT singleton FROM iggy_journal_admission WHERE singleton
+        let admitted = txn
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT singleton FROM iggy_journal_admission WHERE singleton
                AND pg_catalog.current_setting('transaction_isolation') = 'read committed'
                AND NOT pg_catalog.row_security_active('iggy_journal_admission'::regclass)",
-        )).await?;
+            ))
+            .await?;
         if admitted.is_none() || Self::consumer_generation(txn, route).await? != generation {
-            return Err(Error::Validation("Iggy consumer operation has no active generation authority".into()));
+            return Err(Error::Validation(
+                "Iggy consumer operation has no active generation authority".into(),
+            ));
         }
         Ok(())
     }
@@ -1579,33 +1810,44 @@ impl PostgresJournalTransport {
         envelope: &ContractEventEnvelope,
     ) -> Result<()> {
         Self::fence_consumer_operation_on(txn, route, generation).await?;
-        txn.execute_unprepared(
-            "LOCK TABLE iggy_module_completions IN ROW EXCLUSIVE MODE NOWAIT",
-        ).await?;
-        let admission = txn.query_one_raw(Statement::from_string(
-            DbBackend::Postgres,
-            "SELECT singleton FROM iggy_journal_admission WHERE singleton
+        txn.execute_unprepared("LOCK TABLE iggy_module_completions IN ROW EXCLUSIVE MODE NOWAIT")
+            .await?;
+        let admission = txn
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT singleton FROM iggy_journal_admission WHERE singleton
              AND pg_catalog.current_setting('transaction_isolation') = 'read committed'
              AND pg_catalog.current_setting('synchronous_commit') <> 'off'
              AND NOT pg_catalog.row_security_active('iggy_journal_admission'::regclass)
              AND NOT pg_catalog.row_security_active('iggy_event_publications'::regclass)
              AND NOT pg_catalog.row_security_active('iggy_module_completions'::regclass)
              FOR SHARE NOWAIT",
-        )).await?;
+            ))
+            .await?;
         if admission.is_none() {
-            return Err(Error::Validation("Iggy consumer completion admission fence unavailable".into()));
+            return Err(Error::Validation(
+                "Iggy consumer completion admission fence unavailable".into(),
+            ));
         }
         let topic = crate::producer::event_topic(envelope.event_type());
         let digest = publication_hash(envelope)?;
-        let row = txn.query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT 1 FROM iggy_event_publications
+        let row = txn
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT 1 FROM iggy_event_publications
              WHERE event_id = $1 AND publication_hash = $2
                AND ((journal_generation = $3 AND journal_route = $4 AND journal_topic = $5)
                  OR ($3 = 1 AND journal_generation IS NULL
                      AND journal_route IS NULL AND journal_topic IS NULL))",
-            [envelope.id().into(), digest.into(), generation.into(), route.into(), topic.into()],
-        )).await?;
+                [
+                    envelope.id().into(),
+                    digest.into(),
+                    generation.into(),
+                    route.into(),
+                    topic.into(),
+                ],
+            ))
+            .await?;
         if row.is_none() {
             return Err(Error::Validation(
                 "Iggy consumer event has no matching journal publication in its generation".into(),
@@ -1623,9 +1865,10 @@ impl PostgresJournalTransport {
         txn: &DatabaseTransaction,
         route: &str,
     ) -> Result<()> {
-        let row = txn.query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT
+        let row = txn
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT
                 NOT EXISTS (
                     SELECT 1 FROM iggy_module_completions c
                     WHERE c.route <> $1 OR c.consumer_group <> $2
@@ -1653,16 +1896,30 @@ impl PostgresJournalTransport {
                     WHERE route = $1 AND consumer_group = $2
                     GROUP BY topic, partition, first_offset HAVING COUNT(*) > 1
                 ) AS unique_position",
-            [route.into(), JOURNAL_MODULE_GROUP.into()],
-        )).await?.ok_or_else(|| Error::Validation(
-            "Iggy first-generation host history unavailable".into(),
-        ))?;
+                [route.into(), JOURNAL_MODULE_GROUP.into()],
+            ))
+            .await?
+            .ok_or_else(|| {
+                Error::Validation("Iggy first-generation host history unavailable".into())
+            })?;
         for (column, message) in [
-            ("scoped", "Iggy host history contains another route or consumer group"),
-            ("covered", "Iggy host group has incomplete publication receipts"),
+            (
+                "scoped",
+                "Iggy host history contains another route or consumer group",
+            ),
+            (
+                "covered",
+                "Iggy host group has incomplete publication receipts",
+            ),
             ("owned", "Iggy host completion has no journal publication"),
-            ("unique_event", "Iggy host publication has ambiguous completion topics"),
-            ("unique_position", "Iggy host completion coordinate identifies multiple publications"),
+            (
+                "unique_event",
+                "Iggy host publication has ambiguous completion topics",
+            ),
+            (
+                "unique_position",
+                "Iggy host completion coordinate identifies multiple publications",
+            ),
         ] {
             if !row.try_get::<bool>("", column)? {
                 return Err(Error::Validation(message.into()));
@@ -1678,9 +1935,10 @@ impl PostgresJournalTransport {
         txn: &DatabaseTransaction,
         route: &str,
     ) -> Result<()> {
-        let row = txn.query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT checkpoint.generation = 1 AND checkpoint.broker_route = $1
+        let row = txn
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT checkpoint.generation = 1 AND checkpoint.broker_route = $1
                 AND NOT EXISTS (
                     SELECT 1 FROM iggy_event_publications p
                     WHERE p.journal_generation IS NOT NULL
@@ -1692,8 +1950,10 @@ impl PostgresJournalTransport {
                         ))
                 ) AS exact
              FROM iggy_journal_checkpoint checkpoint WHERE singleton",
-            [route.into(), JOURNAL_MODULE_GROUP.into()],
-        )).await?.ok_or_else(|| Error::Validation("Iggy journal generation unavailable".into()))?;
+                [route.into(), JOURNAL_MODULE_GROUP.into()],
+            ))
+            .await?
+            .ok_or_else(|| Error::Validation("Iggy journal generation unavailable".into()))?;
         if !row.try_get::<bool>("", "exact")? {
             return Err(Error::Validation("Iggy publication scope or completion topic does not match the first journal generation".into()));
         }
@@ -1729,7 +1989,8 @@ impl PostgresJournalTransport {
         boundaries: &[IggyCutoverBoundary],
         build_group_declared: bool,
     ) -> Result<()> {
-        Self::verify_completion_boundaries_in(db, route, boundaries, build_group_declared, false).await
+        Self::verify_completion_boundaries_in(db, route, boundaries, build_group_declared, false)
+            .await
     }
 
     async fn verify_completion_boundaries_in(
@@ -1739,13 +2000,21 @@ impl PostgresJournalTransport {
         build_group_declared: bool,
         include_compacted: bool,
     ) -> Result<()> {
-        let relation = if include_compacted { "iggy_host_completion_evidence" } else { "iggy_module_completions" };
-        let occupied = db.query_all_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            format!("SELECT topic, partition, max(first_offset) AS last_seen FROM {relation}
-             WHERE route = $1 AND consumer_group = $2 GROUP BY topic, partition"),
-            [route.into(), JOURNAL_MODULE_GROUP.into()],
-        )).await?;
+        let relation = if include_compacted {
+            "iggy_host_completion_evidence"
+        } else {
+            "iggy_module_completions"
+        };
+        let occupied = db
+            .query_all_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                format!(
+                    "SELECT topic, partition, max(first_offset) AS last_seen FROM {relation}
+             WHERE route = $1 AND consumer_group = $2 GROUP BY topic, partition"
+                ),
+                [route.into(), JOURNAL_MODULE_GROUP.into()],
+            ))
+            .await?;
         for row in occupied {
             let topic: String = row.try_get("", "topic")?;
             if topic == crate::MODULE_BUILD_TOPIC && !build_group_declared {
@@ -1784,39 +2053,62 @@ impl PostgresJournalTransport {
         evidence: &serde_json::Value,
     ) -> Result<()> {
         if txn.get_database_backend() != DbBackend::Postgres
-            || observation_id.is_nil() || operator_id.is_nil()
+            || observation_id.is_nil()
+            || operator_id.is_nil()
         {
-            return Err(Error::Validation("Invalid Iggy rebind observation identity or backend".into()));
+            return Err(Error::Validation(
+                "Invalid Iggy rebind observation identity or backend".into(),
+            ));
         }
         txn.execute_unprepared(
             "LOCK TABLE iggy_journal_rebind_observations IN EXCLUSIVE MODE NOWAIT",
-        ).await?;
-        let visibility = txn.query_one_raw(Statement::from_string(
-            DbBackend::Postgres,
-            "SELECT pg_catalog.current_setting('transaction_isolation') = 'read committed'
+        )
+        .await?;
+        let visibility = txn
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT pg_catalog.current_setting('transaction_isolation') = 'read committed'
                 AND pg_catalog.current_setting('synchronous_commit') <> 'off'
                 AND NOT pg_catalog.row_security_active('iggy_journal_rebind_observations'::regclass)
                 AS complete",
-        )).await?.ok_or_else(|| Error::Validation("Iggy observation visibility unavailable".into()))?;
+            ))
+            .await?
+            .ok_or_else(|| Error::Validation("Iggy observation visibility unavailable".into()))?;
         if !visibility.try_get::<bool>("", "complete")? {
-            return Err(Error::Validation("Iggy observation requires current, durable and complete visibility".into()));
+            return Err(Error::Validation(
+                "Iggy observation requires current, durable and complete visibility".into(),
+            ));
         }
         txn.execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             "INSERT INTO iggy_journal_rebind_observations (observation_id, operator_id, evidence)
              VALUES ($1, $2, $3::jsonb) ON CONFLICT (observation_id) DO NOTHING",
-            [observation_id.into(), operator_id.into(), evidence.clone().into()],
-        )).await?;
+            [
+                observation_id.into(),
+                operator_id.into(),
+                evidence.clone().into(),
+            ],
+        ))
+        .await?;
         // Exact persisted readback, not merely affected-row count. A retry
         // may only reuse its ID for the same operator and same observation.
-        let row = txn.query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT operator_id = $2 AND evidence = $3::jsonb AS exact
+        let row = txn
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT operator_id = $2 AND evidence = $3::jsonb AS exact
              FROM iggy_journal_rebind_observations WHERE observation_id = $1",
-            [observation_id.into(), operator_id.into(), evidence.clone().into()],
-        )).await?.ok_or_else(|| Error::Validation("Iggy rebind observation was not recorded".into()))?;
+                [
+                    observation_id.into(),
+                    operator_id.into(),
+                    evidence.clone().into(),
+                ],
+            ))
+            .await?
+            .ok_or_else(|| Error::Validation("Iggy rebind observation was not recorded".into()))?;
         if !row.try_get::<bool>("", "exact")? {
-            return Err(Error::Validation("Iggy rebind observation identity conflict".into()));
+            return Err(Error::Validation(
+                "Iggy rebind observation identity conflict".into(),
+            ));
         }
         Ok(())
     }
@@ -1832,9 +2124,10 @@ impl PostgresJournalTransport {
         txn.execute_unprepared(
             "LOCK TABLE iggy_event_publications, iggy_module_completions, iggy_journal_closed_rebind, iggy_journal_rebind_observations IN SHARE MODE NOWAIT",
         ).await?;
-        let row = txn.query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT o.evidence, o.operator_id, o.observation_id
+        let row = txn
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT o.evidence, o.operator_id, o.observation_id
              FROM iggy_journal_closed_rebind r
              JOIN iggy_journal_rebind_observations o ON o.observation_id = r.observation_id
              JOIN iggy_journal_checkpoint c ON c.singleton = r.singleton
@@ -1845,21 +2138,45 @@ impl PostgresJournalTransport {
                AND r.replay_floor = $3::text::pg_lsn
                AND pg_catalog.current_setting('transaction_isolation') = 'read committed'
                AND pg_catalog.current_setting('row_security') = 'off'",
-            [old_route.into(), target_route.into(), wal.get("confirmed_lsn").and_then(serde_json::Value::as_str)
-                .ok_or_else(|| Error::Validation("Iggy closed successor floor unavailable".into()))?.into()],
-        )).await?.ok_or_else(|| Error::Validation("Iggy closed successor does not match committed transition".into()))?;
+                [
+                    old_route.into(),
+                    target_route.into(),
+                    wal.get("confirmed_lsn")
+                        .and_then(serde_json::Value::as_str)
+                        .ok_or_else(|| {
+                            Error::Validation("Iggy closed successor floor unavailable".into())
+                        })?
+                        .into(),
+                ],
+            ))
+            .await?
+            .ok_or_else(|| {
+                Error::Validation(
+                    "Iggy closed successor does not match committed transition".into(),
+                )
+            })?;
         let evidence: serde_json::Value = row.try_get("", "evidence")?;
-        if evidence.get("kind").and_then(serde_json::Value::as_str) != Some("offline_journal_rebind_observation_v1")
-            || evidence.get("old_route").and_then(serde_json::Value::as_str) != Some(old_route)
-            || evidence.get("target_route").and_then(serde_json::Value::as_str) != Some(target_route)
+        if evidence.get("kind").and_then(serde_json::Value::as_str)
+            != Some("offline_journal_rebind_observation_v1")
+            || evidence
+                .get("old_route")
+                .and_then(serde_json::Value::as_str)
+                != Some(old_route)
+            || evidence
+                .get("target_route")
+                .and_then(serde_json::Value::as_str)
+                != Some(target_route)
             || evidence.get("source").and_then(|source| source.get("wal")) != Some(&wal)
         {
-            return Err(Error::Validation("Iggy closed successor evidence conflicts with live WAL".into()));
+            return Err(Error::Validation(
+                "Iggy closed successor evidence conflicts with live WAL".into(),
+            ));
         }
         Self::verify_first_rebind_host_history_on(txn, old_route).await?;
-        let scope = txn.query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT NOT EXISTS (
+        let scope = txn
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT NOT EXISTS (
                 SELECT 1 FROM iggy_event_publications p
                 WHERE p.journal_generation IS NOT NULL AND
                   (p.journal_generation <> 1 OR p.journal_route <> $1 OR NOT EXISTS (
@@ -1867,10 +2184,16 @@ impl PostgresJournalTransport {
                      WHERE c.event_id = p.event_id AND c.route = p.journal_route
                        AND c.consumer_group = $2 AND c.topic = p.journal_topic))
              ) AS exact",
-            [old_route.into(), JOURNAL_MODULE_GROUP.into()],
-        )).await?.ok_or_else(|| Error::Validation("Iggy historical publication scope unavailable".into()))?;
+                [old_route.into(), JOURNAL_MODULE_GROUP.into()],
+            ))
+            .await?
+            .ok_or_else(|| {
+                Error::Validation("Iggy historical publication scope unavailable".into())
+            })?;
         if !scope.try_get::<bool>("", "exact")? {
-            return Err(Error::Validation("Iggy closed successor has inconsistent publication history".into()));
+            return Err(Error::Validation(
+                "Iggy closed successor has inconsistent publication history".into(),
+            ));
         }
         Ok(serde_json::json!({
             "observation_id": row.try_get::<Uuid>("", "observation_id")?,
@@ -1891,32 +2214,43 @@ impl PostgresJournalTransport {
         operator_id: Uuid,
     ) -> Result<()> {
         if observation_id.is_nil() || operator_id.is_nil() {
-            return Err(Error::Validation("Invalid successor release identity".into()));
+            return Err(Error::Validation(
+                "Invalid successor release identity".into(),
+            ));
         }
         txn.execute_unprepared(
             "LOCK TABLE iggy_journal_admission, iggy_journal_checkpoint, iggy_journal_retirement IN EXCLUSIVE MODE NOWAIT",
         ).await?;
-        txn.execute_unprepared("LOCK TABLE iggy_journal_successor_releases IN EXCLUSIVE MODE NOWAIT").await?;
+        txn.execute_unprepared(
+            "LOCK TABLE iggy_journal_successor_releases IN EXCLUSIVE MODE NOWAIT",
+        )
+        .await?;
         let exact = Self::verify_closed_successor_on(txn, old_route, target_route).await?;
         if exact.get("observation_id") != Some(&serde_json::json!(observation_id)) {
-            return Err(Error::Validation("Iggy successor release observation changed".into()));
+            return Err(Error::Validation(
+                "Iggy successor release observation changed".into(),
+            ));
         }
         txn.execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             "INSERT INTO iggy_journal_successor_releases (observation_id, operator_id) VALUES ($1, $2)",
             [observation_id.into(), operator_id.into()],
         )).await?;
-        let opened = txn.execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "UPDATE iggy_journal_admission a SET drain_lsn = NULL
+        let opened = txn
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "UPDATE iggy_journal_admission a SET drain_lsn = NULL
              FROM iggy_journal_closed_rebind r
              WHERE a.singleton AND r.singleton AND r.observation_id = $1
                AND a.drain_lsn = r.drain_lsn
                AND pg_catalog.current_setting('synchronous_commit') <> 'off'",
-            [observation_id.into()],
-        )).await?;
+                [observation_id.into()],
+            ))
+            .await?;
         if opened.rows_affected() != 1 {
-            return Err(Error::Validation("Iggy successor write admission did not open".into()));
+            return Err(Error::Validation(
+                "Iggy successor write admission did not open".into(),
+            ));
         }
         Ok(())
     }
@@ -1934,9 +2268,10 @@ impl PostgresJournalTransport {
         txn.execute_unprepared(
             "LOCK TABLE iggy_event_publications, iggy_module_completions, iggy_journal_closed_rebind, iggy_journal_rebind_observations, iggy_journal_successor_releases IN SHARE MODE NOWAIT",
         ).await?;
-        let row = txn.query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT r.old_route, r.replay_floor::text AS floor, c.initial_lsn::text AS initial,
+        let row = txn
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT r.old_route, r.replay_floor::text AS floor, c.initial_lsn::text AS initial,
                     c.admitted_lsn::text AS admitted, o.evidence, r.observation_id
              FROM iggy_journal_closed_rebind r
              JOIN iggy_journal_successor_releases u USING (observation_id)
@@ -1946,43 +2281,94 @@ impl PostgresJournalTransport {
                AND c.generation = 2 AND c.admitted_lsn >= r.replay_floor
                AND pg_catalog.current_setting('transaction_isolation') = 'read committed'
                AND pg_catalog.current_setting('row_security') = 'off'",
-            [route.into()],
-        )).await?.ok_or_else(|| Error::Validation("Iggy released successor settlement authority unavailable".into()))?;
+                [route.into()],
+            ))
+            .await?
+            .ok_or_else(|| {
+                Error::Validation("Iggy released successor settlement authority unavailable".into())
+            })?;
         let old_route: String = row.try_get("", "old_route")?;
         let floor: String = row.try_get("", "floor")?;
-        let drain = wal.get("drain_lsn").and_then(serde_json::Value::as_str)
+        let drain = wal
+            .get("drain_lsn")
+            .and_then(serde_json::Value::as_str)
             .ok_or_else(|| Error::Validation("Iggy successor drain missing".into()))?;
-        let confirmed = wal.get("confirmed_lsn").and_then(serde_json::Value::as_str)
+        let confirmed = wal
+            .get("confirmed_lsn")
+            .and_then(serde_json::Value::as_str)
             .ok_or_else(|| Error::Validation("Iggy successor confirmed WAL missing".into()))?;
-        require_exact_rebind_floor(&row.try_get::<String>("", "initial")?, drain, confirmed, &row.try_get::<String>("", "admitted")?)?;
-        require_lifecycle_drain_after_floor(parse_journal_position(drain)?, Some(parse_journal_position(&floor)?))?;
+        require_exact_rebind_floor(
+            &row.try_get::<String>("", "initial")?,
+            drain,
+            confirmed,
+            &row.try_get::<String>("", "admitted")?,
+        )?;
+        require_lifecycle_drain_after_floor(
+            parse_journal_position(drain)?,
+            Some(parse_journal_position(&floor)?),
+        )?;
         let evidence: serde_json::Value = row.try_get("", "evidence")?;
-        if evidence.get("kind").and_then(serde_json::Value::as_str) != Some("offline_journal_rebind_observation_v1")
-            || evidence.get("old_route").and_then(serde_json::Value::as_str) != Some(old_route.as_str())
-            || evidence.get("target_route").and_then(serde_json::Value::as_str) != Some(route)
-            || evidence.pointer("/source/wal/confirmed_lsn").and_then(serde_json::Value::as_str) != Some(floor.as_str())
+        if evidence.get("kind").and_then(serde_json::Value::as_str)
+            != Some("offline_journal_rebind_observation_v1")
+            || evidence
+                .get("old_route")
+                .and_then(serde_json::Value::as_str)
+                != Some(old_route.as_str())
+            || evidence
+                .get("target_route")
+                .and_then(serde_json::Value::as_str)
+                != Some(route)
+            || evidence
+                .pointer("/source/wal/confirmed_lsn")
+                .and_then(serde_json::Value::as_str)
+                != Some(floor.as_str())
         {
-            return Err(Error::Validation("Iggy historical transition evidence conflicts with replay floor".into()));
+            return Err(Error::Validation(
+                "Iggy historical transition evidence conflicts with replay floor".into(),
+            ));
         }
         let historical: Vec<IggyCutoverBoundary> = serde_json::from_value(
-            evidence.get("old_groups").cloned().ok_or_else(|| Error::Validation("Iggy historical groups missing".into()))?,
+            evidence
+                .get("old_groups")
+                .cloned()
+                .ok_or_else(|| Error::Validation("Iggy historical groups missing".into()))?,
         )?;
         let released: Vec<IggyCutoverBoundary> = serde_json::from_value(
-            evidence.get("target_groups").cloned().ok_or_else(|| Error::Validation("Iggy released groups missing".into()))?,
+            evidence
+                .get("target_groups")
+                .cloned()
+                .ok_or_else(|| Error::Validation("Iggy released groups missing".into()))?,
         )?;
         verify_settlement_inventory(&historical, &old_route)?;
         verify_settlement_inventory(&released, route)?;
         verify_settlement_inventory(current, route)?;
         if released.len() != current.len()
-            || released.iter().any(|saved| saved.offsets().values().any(Option::is_some)
-                || current.iter().filter(|observed| saved.same_incarnation(observed)).count() != 1)
+            || released.iter().any(|saved| {
+                saved.offsets().values().any(Option::is_some)
+                    || current
+                        .iter()
+                        .filter(|observed| saved.same_incarnation(observed))
+                        .count()
+                        != 1
+            })
         {
-            return Err(Error::Validation("Iggy successor drained inventory differs from released incarnations".into()));
+            return Err(Error::Validation(
+                "Iggy successor drained inventory differs from released incarnations".into(),
+            ));
         }
         Self::verify_two_generation_host_history_on(txn, &old_route, route).await?;
-        let build_declared = |boundaries: &[IggyCutoverBoundary]| boundaries.iter().any(|b|
-            b.topic() == crate::MODULE_BUILD_TOPIC && b.group_name() != JOURNAL_MODULE_GROUP);
-        Self::verify_completion_boundaries(txn, &old_route, &historical, build_declared(&historical)).await?;
+        let build_declared = |boundaries: &[IggyCutoverBoundary]| {
+            boundaries.iter().any(|b| {
+                b.topic() == crate::MODULE_BUILD_TOPIC && b.group_name() != JOURNAL_MODULE_GROUP
+            })
+        };
+        Self::verify_completion_boundaries(
+            txn,
+            &old_route,
+            &historical,
+            build_declared(&historical),
+        )
+        .await?;
         Self::verify_completion_boundaries(txn, route, current, build_declared(current)).await?;
         Ok(serde_json::json!({
             "observation_id": row.try_get::<Uuid>("", "observation_id")?,
@@ -2000,17 +2386,28 @@ impl PostgresJournalTransport {
     /// the predecessor. Reject orphan, wrong-route/topic and duplicate
     /// evidence rather than filtering away a damaged generation.
     async fn verify_two_generation_host_history_on(
-        txn: &DatabaseTransaction, old_route: &str, route: &str,
+        txn: &DatabaseTransaction,
+        old_route: &str,
+        route: &str,
     ) -> Result<()> {
         Self::verify_two_generation_host_history_in(txn, old_route, route, false).await
     }
 
     async fn verify_two_generation_host_history_in(
-        txn: &DatabaseTransaction, old_route: &str, route: &str, include_compacted: bool,
+        txn: &DatabaseTransaction,
+        old_route: &str,
+        route: &str,
+        include_compacted: bool,
     ) -> Result<()> {
-        let relation = if include_compacted { "iggy_host_completion_evidence" } else { "iggy_module_completions" };
+        let relation = if include_compacted {
+            "iggy_host_completion_evidence"
+        } else {
+            "iggy_module_completions"
+        };
         if old_route == route {
-            return Err(Error::Validation("Iggy settlement requires distinct generation routes".into()));
+            return Err(Error::Validation(
+                "Iggy settlement requires distinct generation routes".into(),
+            ));
         }
         let row = txn.query_one_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
@@ -2050,10 +2447,22 @@ impl PostgresJournalTransport {
         )).await?.ok_or_else(|| Error::Validation("Iggy two-generation host history unavailable".into()))?;
         for (column, message) in [
             ("scoped", "Iggy publication has invalid generation scope"),
-            ("covered", "Iggy generation has incomplete host publication receipts"),
-            ("owned", "Iggy host completion has no matching scoped publication"),
-            ("unique_event", "Iggy publication has multiple host completions"),
-            ("unique_position", "Iggy host completion coordinate identifies multiple publications"),
+            (
+                "covered",
+                "Iggy generation has incomplete host publication receipts",
+            ),
+            (
+                "owned",
+                "Iggy host completion has no matching scoped publication",
+            ),
+            (
+                "unique_event",
+                "Iggy publication has multiple host completions",
+            ),
+            (
+                "unique_position",
+                "Iggy host completion coordinate identifies multiple publications",
+            ),
         ] {
             if !row.try_get::<bool>("", column)? {
                 return Err(Error::Validation(message.into()));
@@ -2075,32 +2484,46 @@ impl PostgresJournalTransport {
         evidence: &serde_json::Value,
     ) -> Result<()> {
         if txn.get_database_backend() != DbBackend::Postgres || old_route == target_route {
-            return Err(Error::Validation("Invalid closed journal transition".into()));
+            return Err(Error::Validation(
+                "Invalid closed journal transition".into(),
+            ));
         }
         txn.execute_unprepared(
             "LOCK TABLE iggy_journal_admission, iggy_journal_checkpoint, iggy_journal_retirement IN EXCLUSIVE MODE NOWAIT",
         ).await?;
         txn.execute_unprepared(
             "LOCK TABLE iggy_event_publications, iggy_module_completions IN SHARE MODE NOWAIT",
-        ).await?;
+        )
+        .await?;
         let wal = Self::verify_offline_wal_drain_on(txn, old_route).await?;
         if evidence.get("source").and_then(|source| source.get("wal")) != Some(&wal)
-            || evidence.get("old_route").and_then(serde_json::Value::as_str) != Some(old_route)
-            || evidence.get("target_route").and_then(serde_json::Value::as_str) != Some(target_route)
+            || evidence
+                .get("old_route")
+                .and_then(serde_json::Value::as_str)
+                != Some(old_route)
+            || evidence
+                .get("target_route")
+                .and_then(serde_json::Value::as_str)
+                != Some(target_route)
         {
-            return Err(Error::Validation("Iggy closed transition evidence changed".into()));
+            return Err(Error::Validation(
+                "Iggy closed transition evidence changed".into(),
+            ));
         }
         Self::verify_first_rebind_host_history_on(txn, old_route).await?;
         Self::verify_first_rebind_publication_scope_on(txn, old_route).await?;
-        let confirmed = wal.get("confirmed_lsn").and_then(serde_json::Value::as_str)
+        let confirmed = wal
+            .get("confirmed_lsn")
+            .and_then(serde_json::Value::as_str)
             .ok_or_else(|| Error::Validation("Iggy replay floor unavailable".into()))?;
-        Self::record_offline_rebind_observation_on(txn, observation_id, operator_id, evidence).await?;
-        txn.execute_unprepared(
-            "LOCK TABLE iggy_journal_closed_rebind IN EXCLUSIVE MODE NOWAIT",
-        ).await?;
-        let inserted = txn.execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "INSERT INTO iggy_journal_closed_rebind
+        Self::record_offline_rebind_observation_on(txn, observation_id, operator_id, evidence)
+            .await?;
+        txn.execute_unprepared("LOCK TABLE iggy_journal_closed_rebind IN EXCLUSIVE MODE NOWAIT")
+            .await?;
+        let inserted = txn
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "INSERT INTO iggy_journal_closed_rebind
                 (observation_id, old_route, target_route, drain_lsn, replay_floor)
              SELECT $1, $2, $3, a.drain_lsn, c.admitted_lsn
              FROM iggy_journal_admission a CROSS JOIN iggy_journal_checkpoint c
@@ -2110,20 +2533,32 @@ impl PostgresJournalTransport {
                AND NOT EXISTS (SELECT 1 FROM iggy_journal_retirement)
                AND NOT pg_catalog.row_security_active('iggy_journal_closed_rebind'::regclass)
                AND pg_catalog.current_setting('synchronous_commit') <> 'off'",
-            [observation_id.into(), old_route.into(), target_route.into(), confirmed.into()],
-        )).await?;
+                [
+                    observation_id.into(),
+                    old_route.into(),
+                    target_route.into(),
+                    confirmed.into(),
+                ],
+            ))
+            .await?;
         if inserted.rows_affected() != 1 {
-            return Err(Error::Validation("Iggy closed transition could not reserve exact replay floor".into()));
+            return Err(Error::Validation(
+                "Iggy closed transition could not reserve exact replay floor".into(),
+            ));
         }
-        let updated = txn.execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "UPDATE iggy_journal_checkpoint SET broker_route = $2, generation = 2
+        let updated = txn
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "UPDATE iggy_journal_checkpoint SET broker_route = $2, generation = 2
              WHERE singleton AND generation = 1 AND broker_route = $1
                AND admitted_lsn = $3::text::pg_lsn",
-            [old_route.into(), target_route.into(), confirmed.into()],
-        )).await?;
+                [old_route.into(), target_route.into(), confirmed.into()],
+            ))
+            .await?;
         if updated.rows_affected() != 1 {
-            return Err(Error::Validation("Iggy closed transition lost checkpoint authority".into()));
+            return Err(Error::Validation(
+                "Iggy closed transition lost checkpoint authority".into(),
+            ));
         }
         Ok(())
     }
@@ -2148,9 +2583,7 @@ impl PostgresJournalTransport {
                 [proof.through.to_string().into()],
             ))
             .await?;
-        require_first_generation_retirement(
-            Self::consumer_generation(txn, &proof.route).await?,
-        )?;
+        require_first_generation_retirement(Self::consumer_generation(txn, &proof.route).await?)?;
         let slot = self.bound_drain_slot(txn, &proof.publication).await?;
         let route = self.journal.checkpoint_broker_route(txn, &slot).await?;
         if fence.is_none()
@@ -2165,7 +2598,14 @@ impl PostgresJournalTransport {
             ));
         }
         Self::verify_first_subscription_inventory(txn, &proof.route, &proof.boundaries).await?;
-        Self::record_retirement_on(txn, &proof.through.to_string(), &proof.route, actor, &proof.boundaries).await
+        Self::record_retirement_on(
+            txn,
+            &proof.through.to_string(),
+            &proof.route,
+            actor,
+            &proof.boundaries,
+        )
+        .await
     }
 
     /// Trusted Events composition only: all generation-aware owner and neutral
@@ -2188,9 +2628,13 @@ impl PostgresJournalTransport {
         ).await?;
         let exact = Self::verify_released_successor_host_settlement_on(txn, route, current).await?;
         if &exact != expected_settlement {
-            return Err(Error::Validation("Iggy successor settlement changed before retirement".into()));
+            return Err(Error::Validation(
+                "Iggy successor settlement changed before retirement".into(),
+            ));
         }
-        let through = exact.pointer("/wal/drain_lsn").and_then(serde_json::Value::as_str)
+        let through = exact
+            .pointer("/wal/drain_lsn")
+            .and_then(serde_json::Value::as_str)
             .ok_or_else(|| Error::Validation("Iggy successor drain missing".into()))?;
         Self::record_retirement_on(txn, through, route, actor, current).await
     }
@@ -2204,9 +2648,12 @@ impl PostgresJournalTransport {
         max_rows: u32,
     ) -> Result<u64> {
         if txn.get_database_backend() != DbBackend::Postgres
-            || observation_id.is_nil() || !(1..=4096).contains(&max_rows)
+            || observation_id.is_nil()
+            || !(1..=4096).contains(&max_rows)
         {
-            return Err(Error::Validation("Invalid retired Iggy completion compaction scope".into()));
+            return Err(Error::Validation(
+                "Invalid retired Iggy completion compaction scope".into(),
+            ));
         }
         txn.execute_unprepared(
             "LOCK TABLE iggy_journal_admission, iggy_journal_checkpoint, iggy_journal_retirement,
@@ -2215,10 +2662,12 @@ impl PostgresJournalTransport {
         ).await?;
         txn.execute_unprepared(
             "LOCK TABLE iggy_event_publications, iggy_module_completions IN EXCLUSIVE MODE NOWAIT",
-        ).await?;
-        let row = txn.query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT r.old_route, r.target_route, r.replay_floor::text AS floor,
+        )
+        .await?;
+        let row = txn
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT r.old_route, r.target_route, r.replay_floor::text AS floor,
                     o.evidence, t.consumer_boundaries
              FROM iggy_journal_closed_rebind r
              JOIN iggy_journal_successor_releases u USING (observation_id)
@@ -2233,22 +2682,40 @@ impl PostgresJournalTransport {
                AND pg_catalog.current_setting('transaction_isolation') = 'read committed'
                AND pg_catalog.current_setting('row_security') = 'off'
                AND pg_catalog.current_setting('synchronous_commit') <> 'off'",
-            [observation_id.into()],
-        )).await?.ok_or_else(|| Error::Validation("Iggy retired successor compaction authority unavailable".into()))?;
+                [observation_id.into()],
+            ))
+            .await?
+            .ok_or_else(|| {
+                Error::Validation("Iggy retired successor compaction authority unavailable".into())
+            })?;
         let old_route: String = row.try_get("", "old_route")?;
         let route: String = row.try_get("", "target_route")?;
         let evidence: serde_json::Value = row.try_get("", "evidence")?;
-        if evidence.get("kind").and_then(serde_json::Value::as_str) != Some("offline_journal_rebind_observation_v1")
-            || evidence.get("old_route").and_then(serde_json::Value::as_str) != Some(old_route.as_str())
-            || evidence.get("target_route").and_then(serde_json::Value::as_str) != Some(route.as_str())
-            || evidence.pointer("/source/wal/confirmed_lsn").and_then(serde_json::Value::as_str)
+        if evidence.get("kind").and_then(serde_json::Value::as_str)
+            != Some("offline_journal_rebind_observation_v1")
+            || evidence
+                .get("old_route")
+                .and_then(serde_json::Value::as_str)
+                != Some(old_route.as_str())
+            || evidence
+                .get("target_route")
+                .and_then(serde_json::Value::as_str)
+                != Some(route.as_str())
+            || evidence
+                .pointer("/source/wal/confirmed_lsn")
+                .and_then(serde_json::Value::as_str)
                 != Some(row.try_get::<String>("", "floor")?.as_str())
         {
-            return Err(Error::Validation("Iggy retired transition identity mismatch".into()));
+            return Err(Error::Validation(
+                "Iggy retired transition identity mismatch".into(),
+            ));
         }
         let decode = |key: &str| -> Result<Vec<IggyCutoverBoundary>> {
-            Ok(serde_json::from_value(evidence.get(key).cloned()
-                .ok_or_else(|| Error::Validation("Iggy retired transition inventory missing".into()))?)?)
+            Ok(serde_json::from_value(
+                evidence.get(key).cloned().ok_or_else(|| {
+                    Error::Validation("Iggy retired transition inventory missing".into())
+                })?,
+            )?)
         };
         let old = decode("old_groups")?;
         let released = decode("target_groups")?;
@@ -2257,28 +2724,40 @@ impl PostgresJournalTransport {
         verify_settlement_inventory(&old, &old_route)?;
         verify_settlement_inventory(&released, &route)?;
         verify_settlement_inventory(&current, &route)?;
-        if released.len() != current.len() || released.iter().any(|saved|
-            saved.offsets().values().any(Option::is_some)
-                || current.iter().filter(|observed| saved.same_incarnation(observed)).count() != 1)
+        if released.len() != current.len()
+            || released.iter().any(|saved| {
+                saved.offsets().values().any(Option::is_some)
+                    || current
+                        .iter()
+                        .filter(|observed| saved.same_incarnation(observed))
+                        .count()
+                        != 1
+            })
         {
-            return Err(Error::Validation("Iggy retired successor inventory mismatch".into()));
+            return Err(Error::Validation(
+                "Iggy retired successor inventory mismatch".into(),
+            ));
         }
         let verify = || async {
             Self::verify_two_generation_host_history_in(txn, &old_route, &route, true).await?;
             for (route, boundaries) in [(&old_route, &old), (&route, &current)] {
-                let build_declared = boundaries.iter().any(|b|
-                    b.topic() == crate::MODULE_BUILD_TOPIC && b.group_name() != JOURNAL_MODULE_GROUP);
-                Self::verify_completion_boundaries_in(txn, route, boundaries, build_declared, true).await?;
+                let build_declared = boundaries.iter().any(|b| {
+                    b.topic() == crate::MODULE_BUILD_TOPIC && b.group_name() != JOURNAL_MODULE_GROUP
+                });
+                Self::verify_completion_boundaries_in(txn, route, boundaries, build_declared, true)
+                    .await?;
             }
             Ok::<(), Error>(())
         };
         verify().await?;
-        let rows = txn.query_all_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT event_id, route, topic, partition, first_offset, payload_hash
+        let rows = txn
+            .query_all_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT event_id, route, topic, partition, first_offset, payload_hash
              FROM iggy_module_completions ORDER BY event_id LIMIT $1",
-            [i64::from(max_rows).into()],
-        )).await?;
+                [i64::from(max_rows).into()],
+            ))
+            .await?;
         // Full evidence is retained by the database trigger. Require exact
         // per-event transfer and absence of the original row before commit.
         for row in &rows {
@@ -2294,7 +2773,9 @@ impl PostgresJournalTransport {
                 [id.into()],
             )).await?;
             if updated.rows_affected() != 1 {
-                return Err(Error::Validation("Iggy completion transfer did not update exactly one publication".into()));
+                return Err(Error::Validation(
+                    "Iggy completion transfer did not update exactly one publication".into(),
+                ));
             }
             let exact = txn.query_one_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
@@ -2312,7 +2793,9 @@ impl PostgresJournalTransport {
                 ],
             )).await?;
             if exact.is_none() {
-                return Err(Error::Validation("Iggy completion transfer readback mismatch".into()));
+                return Err(Error::Validation(
+                    "Iggy completion transfer readback mismatch".into(),
+                ));
             }
         }
         verify().await?;
@@ -2366,9 +2849,14 @@ impl PostgresJournalTransport {
         let txn = self.db.begin().await?;
         let (admission, successor_floor) = self.lock_drain_lifecycle(&txn, publication).await?;
         require_lifecycle_drain_after_floor(through, successor_floor)?;
-        let current = admission.as_deref().map(parse_journal_position).transpose()?;
+        let current = admission
+            .as_deref()
+            .map(parse_journal_position)
+            .transpose()?;
         if current != Some(through) {
-            return Err(Error::Validation("Iggy journal drain changed before cancellation".into()));
+            return Err(Error::Validation(
+                "Iggy journal drain changed before cancellation".into(),
+            ));
         }
         let updated = txn
             .execute_raw(Statement::from_sql_and_values(
@@ -2396,35 +2884,50 @@ impl PostgresJournalTransport {
         txn: &DatabaseTransaction,
         publication: &str,
     ) -> Result<(Option<String>, Option<Lsn>)> {
-        txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
-        txn.execute_unprepared(
-            "LOCK TABLE iggy_journal_admission IN ROW EXCLUSIVE MODE NOWAIT",
-        ).await?;
+        txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+            .await?;
+        txn.execute_unprepared("LOCK TABLE iggy_journal_admission IN ROW EXCLUSIVE MODE NOWAIT")
+            .await?;
         txn.execute_unprepared(
             "LOCK TABLE iggy_journal_checkpoint, iggy_journal_retirement IN ROW SHARE MODE NOWAIT",
-        ).await?;
-        let admission = txn.query_one_raw(Statement::from_string(
-            DbBackend::Postgres,
-            "SELECT drain_lsn::text AS position FROM iggy_journal_admission
+        )
+        .await?;
+        let admission = txn
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT drain_lsn::text AS position FROM iggy_journal_admission
              WHERE singleton
                AND pg_catalog.current_setting('synchronous_commit') <> 'off'
                AND NOT pg_catalog.row_security_active('iggy_journal_admission'::regclass)
              FOR UPDATE NOWAIT",
-        )).await?.ok_or_else(missing_journal_admission)?;
+            ))
+            .await?
+            .ok_or_else(missing_journal_admission)?;
         let slot = self.bound_drain_slot(txn, publication).await?;
-        let route = self.journal.checkpoint_broker_route(txn, &slot).await?
-            .ok_or_else(|| Error::Validation("Iggy journal lifecycle requires a bound route".into()))?;
+        let route = self
+            .journal
+            .checkpoint_broker_route(txn, &slot)
+            .await?
+            .ok_or_else(|| {
+                Error::Validation("Iggy journal lifecycle requires a bound route".into())
+            })?;
         let generation = Self::consumer_generation(txn, &route).await?;
         let floor = match generation {
             1 => None,
             2 => {
                 let floor = Self::released_successor_floor(txn, &route).await?;
                 if parse_journal_position(&slot.confirmed_lsn)? < floor {
-                    return Err(Error::Validation("Iggy successor slot is behind its released floor".into()));
+                    return Err(Error::Validation(
+                        "Iggy successor slot is behind its released floor".into(),
+                    ));
                 }
                 Some(floor)
             }
-            _ => return Err(Error::Validation("Unsupported Iggy journal lifecycle generation".into())),
+            _ => {
+                return Err(Error::Validation(
+                    "Unsupported Iggy journal lifecycle generation".into(),
+                ));
+            }
         };
         let position: Option<String> = admission.try_get("", "position")?;
         if let Some(position) = &position {
@@ -2456,32 +2959,45 @@ impl PostgresJournalTransport {
 
 fn verify_settlement_inventory(boundaries: &[IggyCutoverBoundary], route: &str) -> Result<()> {
     let topics: BTreeSet<_> = rustok_events::event_schemas()
-        .map(|schema| crate::producer::event_topic(schema.event_type)).collect();
+        .map(|schema| crate::producer::event_topic(schema.event_type))
+        .collect();
     let mut keys = BTreeSet::new();
     for boundary in boundaries {
-        if boundary.route_fingerprint() != route || !topics.contains(boundary.topic())
+        if boundary.route_fingerprint() != route
+            || !topics.contains(boundary.topic())
             || boundary.offsets().is_empty()
             || !keys.insert((boundary.topic(), boundary.group_name()))
         {
-            return Err(Error::Validation("Iggy settlement inventory is invalid or ambiguous".into()));
+            return Err(Error::Validation(
+                "Iggy settlement inventory is invalid or ambiguous".into(),
+            ));
         }
     }
-    if topics.iter().any(|topic| !keys.contains(&(*topic, JOURNAL_MODULE_GROUP))) {
-        return Err(Error::Validation("Iggy settlement inventory lacks a required host topic".into()));
+    if topics
+        .iter()
+        .any(|topic| !keys.contains(&(*topic, JOURNAL_MODULE_GROUP)))
+    {
+        return Err(Error::Validation(
+            "Iggy settlement inventory lacks a required host topic".into(),
+        ));
     }
     Ok(())
 }
 
 fn require_lifecycle_drain_after_floor(through: Lsn, floor: Option<Lsn>) -> Result<()> {
     if floor.is_some_and(|floor| through <= floor) {
-        return Err(Error::Validation("Iggy successor drain must be newer than its immutable replay floor".into()));
+        return Err(Error::Validation(
+            "Iggy successor drain must be newer than its immutable replay floor".into(),
+        ));
     }
     Ok(())
 }
 
 fn require_first_generation_retirement(generation: i64) -> Result<()> {
     if generation != 1 {
-        return Err(Error::Validation("Iggy successor retirement requires generation-aware owner settlement".into()));
+        return Err(Error::Validation(
+            "Iggy successor retirement requires generation-aware owner settlement".into(),
+        ));
     }
     Ok(())
 }
@@ -2490,9 +3006,13 @@ fn require_first_generation_retirement(generation: i64) -> Result<()> {
 #[test]
 fn successor_lifecycle_refuses_historical_drain_and_single_generation_retirement() -> Result<()> {
     let floor = parse_journal_position("0/30")?;
-    assert!(require_lifecycle_drain_after_floor(parse_journal_position("0/20")?, Some(floor)).is_err());
+    assert!(
+        require_lifecycle_drain_after_floor(parse_journal_position("0/20")?, Some(floor)).is_err()
+    );
     assert!(require_lifecycle_drain_after_floor(floor, Some(floor)).is_err());
-    assert!(require_lifecycle_drain_after_floor(parse_journal_position("0/31")?, Some(floor)).is_ok());
+    assert!(
+        require_lifecycle_drain_after_floor(parse_journal_position("0/31")?, Some(floor)).is_ok()
+    );
     assert!(require_lifecycle_drain_after_floor(floor, None).is_ok());
     assert!(require_first_generation_retirement(1).is_ok());
     assert!(require_first_generation_retirement(2).is_err());
@@ -2516,7 +3036,12 @@ fn parse_journal_position(position: &str) -> Result<Lsn> {
 /// Rebind cannot use the same-route replay window. Require the stopped slot
 /// to have acknowledged the exact durable admitted position and covered the
 /// closed admission marker. This is necessary but not a rebind capability.
-fn require_exact_rebind_floor(initial: &str, drain: &str, confirmed: &str, admitted: &str) -> Result<()> {
+fn require_exact_rebind_floor(
+    initial: &str,
+    drain: &str,
+    confirmed: &str,
+    admitted: &str,
+) -> Result<()> {
     let initial = parse_journal_position(initial)?;
     let drain = parse_journal_position(drain)?;
     let confirmed = parse_journal_position(confirmed)?;
@@ -2542,39 +3067,82 @@ async fn first_rebind_requires_exact_single_generation_host_history() -> Result<
     let db = Database::connect(url).await?;
     let txn = db.begin().await?;
     let schema = format!("iggy_rebind_host_{}", Uuid::new_v4().simple());
-    txn.execute_unprepared(&format!("CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}")).await?;
+    txn.execute_unprepared(&format!(
+        "CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}"
+    ))
+    .await?;
     EventEvidenceMigration.up(&SchemaManager::new(&txn)).await?;
 
     let route = "a".repeat(64);
     let other_route = "b".repeat(64);
     let event = Uuid::new_v4();
     let other = Uuid::new_v4();
-    let add_publication = |id: Uuid| format!(
-        "INSERT INTO iggy_event_publications VALUES ('{id}', decode(repeat('01', 32), 'hex'))"
-    );
-    let add_completion = |route: &str, group: &str, topic: &str, id: Uuid, offset: i64| format!(
-        "INSERT INTO iggy_module_completions VALUES ('{route}', '{group}', '{topic}', '{id}', 1, {offset}, decode(repeat('02', 32), 'hex'))"
-    );
+    let add_publication = |id: Uuid| {
+        format!(
+            "INSERT INTO iggy_event_publications VALUES ('{id}', decode(repeat('01', 32), 'hex'))"
+        )
+    };
+    let add_completion = |route: &str, group: &str, topic: &str, id: Uuid, offset: i64| {
+        format!(
+            "INSERT INTO iggy_module_completions VALUES ('{route}', '{group}', '{topic}', '{id}', 1, {offset}, decode(repeat('02', 32), 'hex'))"
+        )
+    };
 
     PostgresJournalTransport::verify_first_rebind_host_history_on(&txn, &route).await?;
     txn.execute_unprepared(&add_publication(event)).await?;
-    assert!(PostgresJournalTransport::verify_first_rebind_host_history_on(&txn, &route).await.is_err());
-    txn.execute_unprepared(&add_completion(&route, JOURNAL_MODULE_GROUP, "domain", event, 1)).await?;
+    assert!(
+        PostgresJournalTransport::verify_first_rebind_host_history_on(&txn, &route)
+            .await
+            .is_err()
+    );
+    txn.execute_unprepared(&add_completion(
+        &route,
+        JOURNAL_MODULE_GROUP,
+        "domain",
+        event,
+        1,
+    ))
+    .await?;
     PostgresJournalTransport::verify_first_rebind_host_history_on(&txn, &route).await?;
 
     // Each case keeps the original valid history and injects one ambiguity.
     for statements in [
-        vec![add_completion(&other_route, JOURNAL_MODULE_GROUP, "domain", event, 1)],
+        vec![add_completion(
+            &other_route,
+            JOURNAL_MODULE_GROUP,
+            "domain",
+            event,
+            1,
+        )],
         vec![add_completion(&route, "unknown-group", "domain", event, 1)],
-        vec![add_completion(&route, JOURNAL_MODULE_GROUP, "domain", other, 2)],
-        vec![add_completion(&route, JOURNAL_MODULE_GROUP, "system", event, 2)],
-        vec![add_publication(other), add_completion(&route, JOURNAL_MODULE_GROUP, "domain", other, 1)],
+        vec![add_completion(
+            &route,
+            JOURNAL_MODULE_GROUP,
+            "domain",
+            other,
+            2,
+        )],
+        vec![add_completion(
+            &route,
+            JOURNAL_MODULE_GROUP,
+            "system",
+            event,
+            2,
+        )],
+        vec![
+            add_publication(other),
+            add_completion(&route, JOURNAL_MODULE_GROUP, "domain", other, 1),
+        ],
     ] {
         let probe = txn.begin().await?;
         for sql in statements {
             probe.execute_unprepared(&sql).await?;
         }
-        assert!(PostgresJournalTransport::verify_first_rebind_host_history_on(&probe, &route).await.is_err());
+        assert!(
+            PostgresJournalTransport::verify_first_rebind_host_history_on(&probe, &route)
+                .await
+                .is_err()
+        );
         probe.rollback().await?;
         PostgresJournalTransport::verify_first_rebind_host_history_on(&txn, &route).await?;
     }
@@ -2597,34 +3165,57 @@ async fn two_generation_host_history_rejects_cross_route_and_missing_evidence() 
     let db = Database::connect(url).await?;
     let txn = db.begin().await?;
     let schema = format!("iggy_two_generation_{}", Uuid::new_v4().simple());
-    txn.execute_unprepared(&format!("CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}")).await?;
+    txn.execute_unprepared(&format!(
+        "CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}"
+    ))
+    .await?;
     let manager = SchemaManager::new(&txn);
     EventEvidenceMigration.up(&manager).await?;
     JournalCheckpointMigration.up(&manager).await?;
     let legacy = Uuid::new_v4();
     txn.execute_unprepared(&format!(
         "INSERT INTO iggy_event_publications VALUES ('{legacy}', decode(repeat('01', 32), 'hex'))"
-    )).await?;
+    ))
+    .await?;
     JournalPublicationGenerationMigration.up(&manager).await?;
     let old_route = "a".repeat(64);
     let route = "b".repeat(64);
     let first = Uuid::new_v4();
     let second = Uuid::new_v4();
     let extra = Uuid::new_v4();
-    let publication = |id: Uuid, generation: i64, route: &str, topic: &str| format!(
+    let publication = |id: Uuid, generation: i64, route: &str, topic: &str| {
+        format!(
         "INSERT INTO iggy_event_publications (event_id, publication_hash, journal_generation, journal_route, journal_topic)
          VALUES ('{id}', decode(repeat('01', 32), 'hex'), {generation}, '{route}', '{topic}')"
-    );
-    let completion = |id: Uuid, route: &str, group: &str, topic: &str, offset: i64| format!(
-        "INSERT INTO iggy_module_completions VALUES ('{route}', '{group}', '{topic}', '{id}', 1, {offset}, decode(repeat('02', 32), 'hex'))"
-    );
+    )
+    };
+    let completion = |id: Uuid, route: &str, group: &str, topic: &str, offset: i64| {
+        format!(
+            "INSERT INTO iggy_module_completions VALUES ('{route}', '{group}', '{topic}', '{id}', 1, {offset}, decode(repeat('02', 32), 'hex'))"
+        )
+    };
     txn.execute_unprepared(&format!(
         "INSERT INTO iggy_journal_checkpoint (slot_name, system_id, database_oid, publication_oid, broker_route, initial_lsn, admitted_lsn)
          VALUES ('fixture', 'system', 1, 1, '{old_route}', '0/10', '0/30')"
     )).await?;
-    txn.execute_unprepared(&publication(first, 1, &old_route, "domain")).await?;
-    txn.execute_unprepared(&completion(legacy, &old_route, JOURNAL_MODULE_GROUP, "domain", 0)).await?;
-    txn.execute_unprepared(&completion(first, &old_route, JOURNAL_MODULE_GROUP, "domain", 1)).await?;
+    txn.execute_unprepared(&publication(first, 1, &old_route, "domain"))
+        .await?;
+    txn.execute_unprepared(&completion(
+        legacy,
+        &old_route,
+        JOURNAL_MODULE_GROUP,
+        "domain",
+        0,
+    ))
+    .await?;
+    txn.execute_unprepared(&completion(
+        first,
+        &old_route,
+        JOURNAL_MODULE_GROUP,
+        "domain",
+        1,
+    ))
+    .await?;
 
     // Ledger fixture: the actual route change is tested by the closed
     // handover/release suite. Here only the generation scope trigger is
@@ -2632,30 +3223,71 @@ async fn two_generation_host_history_rejects_cross_route_and_missing_evidence() 
     txn.execute_unprepared(&format!(
         "UPDATE iggy_journal_checkpoint SET generation = 2, broker_route = '{route}' WHERE singleton"
     )).await?;
-    txn.execute_unprepared(&publication(second, 2, &route, "domain")).await?;
-    assert!(PostgresJournalTransport::verify_two_generation_host_history_on(&txn, &old_route, &route).await.is_err());
+    txn.execute_unprepared(&publication(second, 2, &route, "domain"))
+        .await?;
+    assert!(
+        PostgresJournalTransport::verify_two_generation_host_history_on(&txn, &old_route, &route)
+            .await
+            .is_err()
+    );
     // Same coordinate on a different physical route is legal.
-    txn.execute_unprepared(&completion(second, &route, JOURNAL_MODULE_GROUP, "domain", 1)).await?;
-    PostgresJournalTransport::verify_two_generation_host_history_on(&txn, &old_route, &route).await?;
+    txn.execute_unprepared(&completion(
+        second,
+        &route,
+        JOURNAL_MODULE_GROUP,
+        "domain",
+        1,
+    ))
+    .await?;
+    PostgresJournalTransport::verify_two_generation_host_history_on(&txn, &old_route, &route)
+        .await?;
 
     for statements in [
-        vec![completion(legacy, &route, JOURNAL_MODULE_GROUP, "domain", 0)],
+        vec![completion(
+            legacy,
+            &route,
+            JOURNAL_MODULE_GROUP,
+            "domain",
+            0,
+        )],
         vec![completion(first, &route, JOURNAL_MODULE_GROUP, "domain", 2)],
-        vec![completion(second, &route, JOURNAL_MODULE_GROUP, "system", 1)],
+        vec![completion(
+            second,
+            &route,
+            JOURNAL_MODULE_GROUP,
+            "system",
+            1,
+        )],
         vec![completion(second, &route, "other-group", "domain", 1)],
         vec![completion(extra, &route, JOURNAL_MODULE_GROUP, "domain", 2)],
         vec![publication(extra, 2, &route, "domain")],
-        vec![publication(extra, 2, &route, "domain"), completion(extra, &old_route, JOURNAL_MODULE_GROUP, "domain", 2)],
-        vec![publication(extra, 2, &route, "domain"), completion(extra, &route, JOURNAL_MODULE_GROUP, "system", 2)],
-        vec![publication(extra, 2, &route, "domain"), completion(extra, &route, JOURNAL_MODULE_GROUP, "domain", 1)],
+        vec![
+            publication(extra, 2, &route, "domain"),
+            completion(extra, &old_route, JOURNAL_MODULE_GROUP, "domain", 2),
+        ],
+        vec![
+            publication(extra, 2, &route, "domain"),
+            completion(extra, &route, JOURNAL_MODULE_GROUP, "system", 2),
+        ],
+        vec![
+            publication(extra, 2, &route, "domain"),
+            completion(extra, &route, JOURNAL_MODULE_GROUP, "domain", 1),
+        ],
     ] {
         let probe = txn.begin().await?;
         for sql in statements {
             probe.execute_unprepared(&sql).await?;
         }
-        assert!(PostgresJournalTransport::verify_two_generation_host_history_on(&probe, &old_route, &route).await.is_err());
+        assert!(
+            PostgresJournalTransport::verify_two_generation_host_history_on(
+                &probe, &old_route, &route
+            )
+            .await
+            .is_err()
+        );
         probe.rollback().await?;
-        PostgresJournalTransport::verify_two_generation_host_history_on(&txn, &old_route, &route).await?;
+        PostgresJournalTransport::verify_two_generation_host_history_on(&txn, &old_route, &route)
+            .await?;
     }
     txn.rollback().await?;
     Ok(())
@@ -2665,16 +3297,27 @@ fn initial_subscription_groups(
     required: &BTreeMap<String, Vec<String>>,
 ) -> Result<BTreeMap<String, Vec<String>>> {
     let mut complete: BTreeMap<_, _> = rustok_events::event_schemas()
-        .map(|schema| (crate::producer::event_topic(schema.event_type).to_owned(), vec![JOURNAL_MODULE_GROUP.to_owned()]))
+        .map(|schema| {
+            (
+                crate::producer::event_topic(schema.event_type).to_owned(),
+                vec![JOURNAL_MODULE_GROUP.to_owned()],
+            )
+        })
         .collect();
     for (topic, groups) in required {
-        let names = complete.get_mut(topic).ok_or_else(|| Error::Validation("Unknown initial Iggy group topic".into()))?;
+        let names = complete
+            .get_mut(topic)
+            .ok_or_else(|| Error::Validation("Unknown initial Iggy group topic".into()))?;
         if groups.is_empty() {
-            return Err(Error::Validation("Empty initial Iggy group declaration".into()));
+            return Err(Error::Validation(
+                "Empty initial Iggy group declaration".into(),
+            ));
         }
         for group in groups {
             if group.trim().is_empty() || group.trim() != group || names.contains(group) {
-                return Err(Error::Validation("Invalid or duplicate initial Iggy group declaration".into()));
+                return Err(Error::Validation(
+                    "Invalid or duplicate initial Iggy group declaration".into(),
+                ));
             }
             names.push(group.clone());
         }
@@ -2690,40 +3333,62 @@ fn require_exact_initial_subscription_groups(
     let mut declared = BTreeSet::new();
     for (topic, groups) in required {
         if groups.is_empty() {
-            return Err(Error::Validation("Empty initial Iggy group declaration".into()));
+            return Err(Error::Validation(
+                "Empty initial Iggy group declaration".into(),
+            ));
         }
         for group in groups {
-            if group.is_empty() || group == JOURNAL_MODULE_GROUP
+            if group.is_empty()
+                || group == JOURNAL_MODULE_GROUP
                 || !declared.insert((topic.as_str(), group.as_str()))
             {
-                return Err(Error::Validation("Invalid or duplicate initial Iggy group declaration".into()));
+                return Err(Error::Validation(
+                    "Invalid or duplicate initial Iggy group declaration".into(),
+                ));
             }
         }
     }
-    let observed: BTreeSet<_> = boundaries.iter()
+    let observed: BTreeSet<_> = boundaries
+        .iter()
         .filter(|boundary| boundary.group_name() != JOURNAL_MODULE_GROUP)
-        .map(|boundary| (boundary.topic(), boundary.group_name())).collect();
+        .map(|boundary| (boundary.topic(), boundary.group_name()))
+        .collect();
     if declared != observed {
-        return Err(Error::Validation("Initial Iggy inventory must exactly match declared groups".into()));
+        return Err(Error::Validation(
+            "Initial Iggy inventory must exactly match declared groups".into(),
+        ));
     }
     Ok(())
 }
 
-fn validate_fresh_subscription_inventory(route: &str, boundaries: &[IggyCutoverBoundary]) -> Result<()> {
+fn validate_fresh_subscription_inventory(
+    route: &str,
+    boundaries: &[IggyCutoverBoundary],
+) -> Result<()> {
     let topics: BTreeSet<_> = rustok_events::event_schemas()
-        .map(|schema| crate::producer::event_topic(schema.event_type)).collect();
+        .map(|schema| crate::producer::event_topic(schema.event_type))
+        .collect();
     let mut groups = BTreeSet::new();
     for boundary in boundaries {
-        if boundary.route_fingerprint() != route || !topics.contains(boundary.topic())
-            || boundary.group_name().is_empty() || boundary.offsets().is_empty()
+        if boundary.route_fingerprint() != route
+            || !topics.contains(boundary.topic())
+            || boundary.group_name().is_empty()
+            || boundary.offsets().is_empty()
             || boundary.offsets().values().any(Option::is_some)
             || !groups.insert((boundary.topic(), boundary.group_name()))
         {
-            return Err(Error::Validation("Invalid fresh Iggy subscription boundary".into()));
+            return Err(Error::Validation(
+                "Invalid fresh Iggy subscription boundary".into(),
+            ));
         }
     }
-    if topics.iter().any(|topic| !groups.contains(&(*topic, JOURNAL_MODULE_GROUP))) {
-        return Err(Error::Validation("Fresh Iggy inventory lacks a mandatory host group".into()));
+    if topics
+        .iter()
+        .any(|topic| !groups.contains(&(*topic, JOURNAL_MODULE_GROUP)))
+    {
+        return Err(Error::Validation(
+            "Fresh Iggy inventory lacks a mandatory host group".into(),
+        ));
     }
     Ok(())
 }
@@ -2733,14 +3398,29 @@ fn require_matching_subscription_inventory(
     current: &[IggyCutoverBoundary],
 ) -> Result<()> {
     if saved.len() != current.len()
-        || saved.iter().any(|expected| current.iter()
-            .filter(|actual| expected.same_incarnation(actual)
-                && expected.offsets().iter().all(|(partition, floor)| {
-                    floor.is_none_or(|floor| actual.offsets().get(partition)
-                        .copied().flatten().is_some_and(|tail| tail >= floor))
-                })).count() != 1)
+        || saved.iter().any(|expected| {
+            current
+                .iter()
+                .filter(|actual| {
+                    expected.same_incarnation(actual)
+                        && expected.offsets().iter().all(|(partition, floor)| {
+                            floor.is_none_or(|floor| {
+                                actual
+                                    .offsets()
+                                    .get(partition)
+                                    .copied()
+                                    .flatten()
+                                    .is_some_and(|tail| tail >= floor)
+                            })
+                        })
+                })
+                .count()
+                != 1
+        })
     {
-        return Err(Error::Validation("Iggy first subscription inventory changed".into()));
+        return Err(Error::Validation(
+            "Iggy first subscription inventory changed".into(),
+        ));
     }
     Ok(())
 }
@@ -2753,7 +3433,9 @@ fn select_pristine_consumer_boundary(
 ) -> Result<IggyCutoverBoundary> {
     let boundary = select_admitted_consumer_boundary(boundaries, route, group, topic)?;
     if boundary.offsets().values().any(Option::is_some) {
-        return Err(Error::Validation("Iggy released consumer boundary is not pristine".into()));
+        return Err(Error::Validation(
+            "Iggy released consumer boundary is not pristine".into(),
+        ));
     }
     Ok(boundary)
 }
@@ -2764,13 +3446,16 @@ fn select_admitted_consumer_boundary(
     group: &str,
     topic: &str,
 ) -> Result<IggyCutoverBoundary> {
-    let mut matching = boundaries.into_iter().filter(|b|
-        b.route_fingerprint() == route && b.topic() == topic && b.group_name() == group);
-    let boundary = matching.next().ok_or_else(|| Error::Validation(
-        "Iggy consumer is outside the admitted group inventory".into(),
-    ))?;
+    let mut matching = boundaries.into_iter().filter(|b| {
+        b.route_fingerprint() == route && b.topic() == topic && b.group_name() == group
+    });
+    let boundary = matching.next().ok_or_else(|| {
+        Error::Validation("Iggy consumer is outside the admitted group inventory".into())
+    })?;
     if matching.next().is_some() || boundary.offsets().is_empty() {
-        return Err(Error::Validation("Iggy admitted consumer boundary is ambiguous or empty".into()));
+        return Err(Error::Validation(
+            "Iggy admitted consumer boundary is ambiguous or empty".into(),
+        ));
     }
     Ok(boundary)
 }
@@ -2791,42 +3476,102 @@ fn released_consumer_inventory_requires_exact_pristine_boundary() -> Result<()> 
         }))?)
     };
     let valid = fixture(7, serde_json::json!({"1": null}))?;
-    let selected = select_pristine_consumer_boundary(vec![valid.clone()], &route, JOURNAL_MODULE_GROUP, "domain")?;
+    let selected = select_pristine_consumer_boundary(
+        vec![valid.clone()],
+        &route,
+        JOURNAL_MODULE_GROUP,
+        "domain",
+    )?;
     assert_eq!(selected.group_id(), 7);
     let progressed = fixture(7, serde_json::json!({"1": 42}))?;
-    assert_eq!(select_admitted_consumer_boundary(
-        vec![progressed.clone()], &route, JOURNAL_MODULE_GROUP, "domain",
-    )?.offsets().get(&1), Some(&Some(42)));
-    assert!(require_matching_subscription_inventory(
-        &[progressed.clone()], &[valid.clone()],
-    ).is_err());
-    assert!(require_matching_subscription_inventory(
-        &[progressed.clone()], &[fixture(7, serde_json::json!({"1": 41}))?],
-    ).is_err());
-    assert!(require_matching_subscription_inventory(
-        &[progressed.clone()], &[fixture(7, serde_json::json!({"1": 43}))?],
-    ).is_ok());
-    assert!(require_matching_subscription_inventory(
-        &[valid.clone()], &[progressed.clone()],
-    ).is_ok());
-    assert!(require_matching_subscription_inventory(
-        &[valid.clone()], &[fixture(8, serde_json::json!({"1": 42}))?],
-    ).is_err());
-    assert!(require_matching_subscription_inventory(
-        &[valid.clone()], &[progressed.clone(), progressed],
-    ).is_err());
+    assert_eq!(
+        select_admitted_consumer_boundary(
+            vec![progressed.clone()],
+            &route,
+            JOURNAL_MODULE_GROUP,
+            "domain",
+        )?
+        .offsets()
+        .get(&1),
+        Some(&Some(42))
+    );
+    assert!(
+        require_matching_subscription_inventory(&[progressed.clone()], &[valid.clone()],).is_err()
+    );
+    assert!(
+        require_matching_subscription_inventory(
+            &[progressed.clone()],
+            &[fixture(7, serde_json::json!({"1": 41}))?],
+        )
+        .is_err()
+    );
+    assert!(
+        require_matching_subscription_inventory(
+            &[progressed.clone()],
+            &[fixture(7, serde_json::json!({"1": 43}))?],
+        )
+        .is_ok()
+    );
+    assert!(
+        require_matching_subscription_inventory(&[valid.clone()], &[progressed.clone()],).is_ok()
+    );
+    assert!(
+        require_matching_subscription_inventory(
+            &[valid.clone()],
+            &[fixture(8, serde_json::json!({"1": 42}))?],
+        )
+        .is_err()
+    );
+    assert!(
+        require_matching_subscription_inventory(
+            &[valid.clone()],
+            &[progressed.clone(), progressed],
+        )
+        .is_err()
+    );
     assert!(validate_fresh_subscription_inventory(&route, &[valid.clone()]).is_err());
 
-    assert!(select_pristine_consumer_boundary(vec![valid.clone()], &route, "other-group", "domain").is_err());
-    assert!(select_pristine_consumer_boundary(vec![valid.clone()], &route, JOURNAL_MODULE_GROUP, "system").is_err());
-    assert!(select_pristine_consumer_boundary(vec![valid.clone()], &"b".repeat(64), JOURNAL_MODULE_GROUP, "domain").is_err());
-    assert!(select_pristine_consumer_boundary(
-        vec![valid, fixture(8, serde_json::json!({"1": null}))?], &route, JOURNAL_MODULE_GROUP, "domain",
-    ).is_err());
+    assert!(
+        select_pristine_consumer_boundary(vec![valid.clone()], &route, "other-group", "domain")
+            .is_err()
+    );
+    assert!(
+        select_pristine_consumer_boundary(
+            vec![valid.clone()],
+            &route,
+            JOURNAL_MODULE_GROUP,
+            "system"
+        )
+        .is_err()
+    );
+    assert!(
+        select_pristine_consumer_boundary(
+            vec![valid.clone()],
+            &"b".repeat(64),
+            JOURNAL_MODULE_GROUP,
+            "domain"
+        )
+        .is_err()
+    );
+    assert!(
+        select_pristine_consumer_boundary(
+            vec![valid, fixture(8, serde_json::json!({"1": null}))?],
+            &route,
+            JOURNAL_MODULE_GROUP,
+            "domain",
+        )
+        .is_err()
+    );
     for offsets in [serde_json::json!({}), serde_json::json!({"1": 0})] {
-        assert!(select_pristine_consumer_boundary(
-            vec![fixture(7, offsets)?], &route, JOURNAL_MODULE_GROUP, "domain",
-        ).is_err());
+        assert!(
+            select_pristine_consumer_boundary(
+                vec![fixture(7, offsets)?],
+                &route,
+                JOURNAL_MODULE_GROUP,
+                "domain",
+            )
+            .is_err()
+        );
     }
     Ok(())
 }
@@ -2834,20 +3579,25 @@ fn released_consumer_inventory_requires_exact_pristine_boundary() -> Result<()> 
 #[cfg(test)]
 fn fresh_inventory_fixture(route: &str) -> Result<Vec<IggyCutoverBoundary>> {
     let topics: BTreeSet<_> = rustok_events::event_schemas()
-        .map(|schema| crate::producer::event_topic(schema.event_type)).collect();
-    topics.into_iter().enumerate().map(|(index, topic)| {
-        Ok(serde_json::from_value(serde_json::json!({
-            "route": route,
-            "group": {
-                "stream": "rustok", "topic": topic, "group": JOURNAL_MODULE_GROUP,
-                "group_id": 7, "incarnation": {
-                    "id": index + 1, "created_at": 1, "partitions": [[0, 1]],
-                    "policy_fingerprint": "fixture"
-                },
-                "offsets": {"1": null}, "partition_incarnations": {"0": 1}
-            }
-        }))?)
-    }).collect()
+        .map(|schema| crate::producer::event_topic(schema.event_type))
+        .collect();
+    topics
+        .into_iter()
+        .enumerate()
+        .map(|(index, topic)| {
+            Ok(serde_json::from_value(serde_json::json!({
+                "route": route,
+                "group": {
+                    "stream": "rustok", "topic": topic, "group": JOURNAL_MODULE_GROUP,
+                    "group_id": 7, "incarnation": {
+                        "id": index + 1, "created_at": 1, "partitions": [[0, 1]],
+                        "policy_fingerprint": "fixture"
+                    },
+                    "offsets": {"1": null}, "partition_incarnations": {"0": 1}
+                }
+            }))?)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -2875,8 +3625,10 @@ fn first_subscription_inventory_requires_all_unique_pristine_host_groups() -> Re
 #[tokio::test]
 #[ignore = "requires RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
 async fn first_subscription_inventory_is_immutable_and_route_scoped() -> Result<()> {
-    use crate::migrations::{EventEvidenceMigration, JournalFirstSubscriptionInventoryMigration,
-        JournalSubscriptionAdmissionKindMigration};
+    use crate::migrations::{
+        EventEvidenceMigration, JournalFirstSubscriptionInventoryMigration,
+        JournalSubscriptionAdmissionKindMigration,
+    };
     use sea_orm::Database;
     use sea_orm_migration::MigrationTrait;
 
@@ -2885,13 +3637,24 @@ async fn first_subscription_inventory_is_immutable_and_route_scoped() -> Result<
     let db = Database::connect(url).await?;
     let txn = db.begin().await?;
     let schema = format!("iggy_first_subscription_{}", Uuid::new_v4().simple());
-    txn.execute_unprepared(&format!("CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}")).await?;
+    txn.execute_unprepared(&format!(
+        "CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}"
+    ))
+    .await?;
     let manager = SchemaManager::new(&txn);
     EventEvidenceMigration.up(&manager).await?;
-    JournalFirstSubscriptionInventoryMigration.up(&manager).await?;
-    JournalSubscriptionAdmissionKindMigration.up(&manager).await?;
+    JournalFirstSubscriptionInventoryMigration
+        .up(&manager)
+        .await?;
+    JournalSubscriptionAdmissionKindMigration
+        .up(&manager)
+        .await?;
     let route = "a".repeat(64);
-    assert!(PostgresJournalTransport::first_subscription_inventory(&txn, &route).await?.is_none());
+    assert!(
+        PostgresJournalTransport::first_subscription_inventory(&txn, &route)
+            .await?
+            .is_none()
+    );
     let boundaries = fresh_inventory_fixture(&route)?;
     // Historical enrollment must retain a nonzero floor; pristine
     // enrollment must refuse the very same non-pristine record.
@@ -2919,8 +3682,15 @@ async fn first_subscription_inventory_is_immutable_and_route_scoped() -> Result<
         "INSERT INTO iggy_journal_first_subscription_inventory (route, operator_id, boundaries) VALUES ($1, $2, $3::jsonb)",
         [route.as_str().into(), Uuid::new_v4().into(), serde_json::to_value(&boundaries)?.into()],
     )).await?;
-    assert_eq!(PostgresJournalTransport::first_subscription_inventory(&txn, &route).await?, Some(boundaries));
-    assert!(PostgresJournalTransport::first_subscription_inventory(&txn, &"b".repeat(64)).await.is_err());
+    assert_eq!(
+        PostgresJournalTransport::first_subscription_inventory(&txn, &route).await?,
+        Some(boundaries)
+    );
+    assert!(
+        PostgresJournalTransport::first_subscription_inventory(&txn, &"b".repeat(64))
+            .await
+            .is_err()
+    );
     for statement in [
         "UPDATE iggy_journal_first_subscription_inventory SET route = repeat('b', 64)",
         "DELETE FROM iggy_journal_first_subscription_inventory",
@@ -2940,7 +3710,9 @@ async fn first_subscription_inventory_is_immutable_and_route_scoped() -> Result<
 /// must never be emitted on that generation's broker route.
 fn require_publisher_transaction_after_floor(position: Lsn, floor: Lsn) -> Result<()> {
     if position <= floor {
-        return Err(Error::Validation("Iggy publisher transaction is at or below its generation replay floor".into()));
+        return Err(Error::Validation(
+            "Iggy publisher transaction is at or below its generation replay floor".into(),
+        ));
     }
     Ok(())
 }
@@ -2949,9 +3721,13 @@ fn require_publisher_transaction_after_floor(position: Lsn, floor: Lsn) -> Resul
 #[test]
 fn publisher_rejects_transactions_at_or_below_generation_floor() -> Result<()> {
     let floor = parse_journal_position("0/30")?;
-    assert!(require_publisher_transaction_after_floor(parse_journal_position("0/20")?, floor).is_err());
+    assert!(
+        require_publisher_transaction_after_floor(parse_journal_position("0/20")?, floor).is_err()
+    );
     assert!(require_publisher_transaction_after_floor(floor, floor).is_err());
-    assert!(require_publisher_transaction_after_floor(parse_journal_position("0/31")?, floor).is_ok());
+    assert!(
+        require_publisher_transaction_after_floor(parse_journal_position("0/31")?, floor).is_ok()
+    );
     Ok(())
 }
 
@@ -3199,10 +3975,12 @@ impl PostgresJournalPublisher {
                     let final_lsn = self.transaction.ok_or_else(invalid_transaction)?;
                     require_publisher_transaction_after_floor(final_lsn, self.replay_floor)?;
                     let txn = self.db.begin().await?;
-                    txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
+                    txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+                        .await?;
                     txn.execute_unprepared(
                         "LOCK TABLE iggy_journal_checkpoint IN ROW EXCLUSIVE MODE NOWAIT",
-                    ).await?;
+                    )
+                    .await?;
                     self.verify_publication_on(&txn, &envelope).await?;
                     // The broker transport independently verifies the admitted
                     // topic and its durability immediately before each send.
@@ -3305,7 +4083,10 @@ impl PostgresJournalPublisher {
             ],
         )).await?;
         if row.is_none() {
-            return Err(Error::Validation("Iggy publisher event has no matching publication in its active slot generation".into()));
+            return Err(Error::Validation(
+                "Iggy publisher event has no matching publication in its active slot generation"
+                    .into(),
+            ));
         }
         Ok(())
     }

@@ -7,7 +7,8 @@ pub struct Migration;
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        let (fingerprint_check, group_check, timestamp_type) = match manager.get_database_backend() {
+        let (fingerprint_check, group_check, timestamp_type) = match manager.get_database_backend()
+        {
             DatabaseBackend::Postgres => (
                 "target_route ~ '^[0-9a-f]{64}$'",
                 "successor_group ~ '^rustok-social-graph-index-g-[0-9a-f]{32}$'",
@@ -18,7 +19,11 @@ impl MigrationTrait for Migration {
                 "length(successor_group) = 60 AND substr(successor_group, 1, 28) = 'rustok-social-graph-index-g-' AND substr(successor_group, 29) NOT GLOB '*[^0-9a-f]*'",
                 "TEXT",
             ),
-            backend => return Err(DbErr::Custom(format!("unsupported successor selection backend {backend:?}"))),
+            backend => {
+                return Err(DbErr::Custom(format!(
+                    "unsupported successor selection backend {backend:?}"
+                )));
+            }
         };
         manager.get_connection().execute_unprepared(&format!(
             "CREATE TABLE social_graph_index_source_successors (
@@ -48,13 +53,21 @@ impl MigrationTrait for Migration {
             ).await?,
             other => return Err(DbErr::Custom(format!("unsupported successor selection backend {other:?}"))),
         };
-        if txn.query_one_raw(Statement::from_string(
-            backend, "SELECT 1 FROM social_graph_index_source_successors LIMIT 1".to_owned(),
-        )).await?.is_some() {
+        if txn
+            .query_one_raw(Statement::from_string(
+                backend,
+                "SELECT 1 FROM social_graph_index_source_successors LIMIT 1".to_owned(),
+            ))
+            .await?
+            .is_some()
+        {
             txn.rollback().await?;
-            return Err(DbErr::Custom("cannot drop retained route successor selections".into()));
+            return Err(DbErr::Custom(
+                "cannot drop retained route successor selections".into(),
+            ));
         }
-        txn.execute_unprepared("DROP TABLE social_graph_index_source_successors").await?;
+        txn.execute_unprepared("DROP TABLE social_graph_index_source_successors")
+            .await?;
         txn.commit().await
     }
 }

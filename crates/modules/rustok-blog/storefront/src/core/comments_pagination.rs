@@ -20,7 +20,9 @@ pub fn comments_page_from_query(value: Option<String>) -> u64 {
 }
 
 pub fn comments_total_pages(total: u64) -> u64 {
-    total.div_ceil(COMMENTS_PAGE_SIZE).clamp(1, MAX_COMMENTS_PAGE)
+    total
+        .div_ceil(COMMENTS_PAGE_SIZE)
+        .clamp(1, MAX_COMMENTS_PAGE)
 }
 
 pub fn bounded_comments_page(page: u64, total: u64) -> u64 {

@@ -388,9 +388,9 @@ pub(crate) fn validate_context(context: &PortContext) -> Result<(), PortError> {
             "tenant_id cannot be empty",
         ));
     }
-    let tenant_uuid = Uuid::parse_str(tenant_id).map_err(|_| PortError::validation(
-        "media.invalid_tenant_id", "tenant_id must be a UUID",
-    ))?;
+    let tenant_uuid = Uuid::parse_str(tenant_id).map_err(|_| {
+        PortError::validation("media.invalid_tenant_id", "tenant_id must be a UUID")
+    })?;
     if tenant_uuid.is_nil() {
         return Err(PortError::forbidden(
             "media.unauthenticated",

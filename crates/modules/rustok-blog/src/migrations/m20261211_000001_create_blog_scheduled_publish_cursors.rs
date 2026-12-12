@@ -16,7 +16,12 @@ impl MigrationTrait for Migration {
             .create_table(
                 Table::create()
                     .table(Cursor::Table)
-                    .col(ColumnDef::new(Cursor::ScopeId).uuid().not_null().primary_key())
+                    .col(
+                        ColumnDef::new(Cursor::ScopeId)
+                            .uuid()
+                            .not_null()
+                            .primary_key(),
+                    )
                     .col(ColumnDef::new(Cursor::PositionAt).timestamp_with_time_zone())
                     .col(ColumnDef::new(Cursor::PositionId).uuid())
                     .col(ColumnDef::new(Cursor::Token).uuid().not_null())

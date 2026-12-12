@@ -691,12 +691,10 @@ fn validate_database_deployment(database_uri: &str, production: bool) -> Result<
             || host == "localhost"
             || host == "localhost.localdomain"
             || host.ends_with(".localhost")
-            || host
-                .parse::<std::net::IpAddr>()
-                .is_ok_and(|address| {
-                    let address = address.to_canonical();
-                    address.is_loopback() || address.is_unspecified()
-                })
+            || host.parse::<std::net::IpAddr>().is_ok_and(|address| {
+                let address = address.to_canonical();
+                address.is_loopback() || address.is_unspecified()
+            })
     });
     let host_is_placeholder = hosts.iter().any(|host| {
         matches!(host.as_str(), "example.com" | "example.net" | "example.org")
@@ -710,9 +708,7 @@ fn validate_database_deployment(database_uri: &str, production: bool) -> Result<
     // Retain validation of the database path even though its name cannot
     // make a prohibited production endpoint acceptable.
     decode_percent_encoded_component(parsed.path().trim_matches('/')).ok_or_else(|| {
-        Error::BadRequest(
-            "Production database URI contains invalid percent-encoding".to_string(),
-        )
+        Error::BadRequest("Production database URI contains invalid percent-encoding".to_string())
     })?;
 
     if uses_development_credentials

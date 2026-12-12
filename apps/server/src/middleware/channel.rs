@@ -7,10 +7,7 @@ use axum::{
 };
 use rustok_cache::LocalCache;
 use sha2::{Digest, Sha256};
-use std::{
-    sync::Arc,
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 use uuid::Uuid;
 
 use crate::common::{RustokSettings, extract_effective_host, peer_ip_from_extensions};

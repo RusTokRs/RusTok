@@ -10,8 +10,8 @@ use rustok_ui_leptos::{Button, ButtonVariant, Size};
 use crate::core::{
     MediaAdminBusyKey, MediaDetailLabels, MediaListCardLabels, MediaTranslationFormState,
     MediaUsageLabels, media_admin_context_error, media_detail_lines, media_has_next_page,
-    media_list_card_view_model, media_page_needs_reset, media_upload_success_state, media_usage_stat_cards,
-    page_count_label, selected_translation_form_state,
+    media_list_card_view_model, media_page_needs_reset, media_upload_success_state,
+    media_usage_stat_cards, page_count_label, selected_translation_form_state,
 };
 use crate::i18n::t;
 use crate::model::{MediaListItem, MediaUsageSnapshot};
@@ -136,7 +136,8 @@ pub fn MediaAdmin() -> impl IntoView {
         move || (token.get(), scope.get(), page.get(), refresh_nonce.get()),
         move |(token_value, loaded_scope, page_value, nonce)| async move {
             let result = if loaded_scope.1 {
-                transport::fetch_media_library(page_value, 12, token_value, loaded_scope.2.clone()).await
+                transport::fetch_media_library(page_value, 12, token_value, loaded_scope.2.clone())
+                    .await
             } else {
                 Err(ApiError::Validation("Media session is not ready".into()))
             };
@@ -188,7 +189,8 @@ pub fn MediaAdmin() -> impl IntoView {
         move |(token_value, loaded_scope, media_id, nonce)| async move {
             let result = match media_id.clone() {
                 Some(id) if loaded_scope.1 => {
-                    transport::fetch_media_translations(id, token_value, loaded_scope.2.clone()).await
+                    transport::fetch_media_translations(id, token_value, loaded_scope.2.clone())
+                        .await
                 }
                 _ => Ok(Vec::new()),
             };
@@ -209,23 +211,39 @@ pub fn MediaAdmin() -> impl IntoView {
     let translation_ready = Signal::derive(move || {
         let current = scope.get();
         let selected = selected_media_id.get();
-        current.1 && selected.is_some() && translations.get().is_some_and(|(loaded, id, nonce, result)| {
-            loaded == current && id == selected && nonce == refresh_nonce.get() && result.is_ok()
-        })
+        current.1
+            && selected.is_some()
+            && translations
+                .get()
+                .is_some_and(|(loaded, id, nonce, result)| {
+                    loaded == current
+                        && id == selected
+                        && nonce == refresh_nonce.get()
+                        && result.is_ok()
+                })
     });
     let has_next = Signal::derive(move || {
-        library.get().is_some_and(|(loaded, loaded_page, nonce, result)| {
-            loaded == scope.get() && loaded_page == page.get() && nonce == refresh_nonce.get()
-                && result.is_ok_and(|payload| media_has_next_page(loaded_page, 12, payload.total))
-        })
+        library
+            .get()
+            .is_some_and(|(loaded, loaded_page, nonce, result)| {
+                loaded == scope.get()
+                    && loaded_page == page.get()
+                    && nonce == refresh_nonce.get()
+                    && result
+                        .is_ok_and(|payload| media_has_next_page(loaded_page, 12, payload.total))
+            })
     });
     // Recover only from a successful read of the current request. Resetting
     // to page one triggers a new owner read; errors and stale totals cannot
     // redirect the current tenant or create a retry loop.
     Effect::new(move |_| {
-        if busy_key.get().is_some() { return; }
+        if busy_key.get().is_some() {
+            return;
+        }
         if let Some((loaded, loaded_page, nonce, Ok(payload))) = library.get() {
-            if loaded.1 && loaded == scope.get() && loaded_page == page.get()
+            if loaded.1
+                && loaded == scope.get()
+                && loaded_page == page.get()
                 && nonce == refresh_nonce.get()
                 && media_page_needs_reset(loaded_page, 12, payload.total)
             {
@@ -238,9 +256,14 @@ pub fn MediaAdmin() -> impl IntoView {
         let selected = selected_media_id.get();
         let locale = selected_locale.get();
         let form_state = match translations.get() {
-            Some((loaded, id, nonce, Ok(items))) if current.1 && loaded == current
-                && id == selected && nonce == refresh_nonce.get() =>
-                selected_translation_form_state(&items, &locale),
+            Some((loaded, id, nonce, Ok(items)))
+                if current.1
+                    && loaded == current
+                    && id == selected
+                    && nonce == refresh_nonce.get() =>
+            {
+                selected_translation_form_state(&items, &locale)
+            }
             _ => MediaTranslationFormState::empty(),
         };
         set_title.set(form_state.title);
@@ -251,7 +274,9 @@ pub fn MediaAdmin() -> impl IntoView {
     let upload_ui_locale = ui_locale.clone();
     let upload_selected = move |_| {
         let started_scope = scope.get_untracked();
-        if !started_scope.1 || busy_key.get_untracked().is_some() { return; }
+        if !started_scope.1 || busy_key.get_untracked().is_some() {
+            return;
+        }
         set_upload_error.set(None);
         let upload_ui_locale = upload_ui_locale.clone();
         let upload_query_writer = upload_query_writer.clone();
@@ -280,7 +305,8 @@ pub fn MediaAdmin() -> impl IntoView {
                         file.bytes,
                         token_value,
                         tenant_value,
-                    ).await;
+                    )
+                    .await;
                     if scope.try_get_untracked().as_ref() != Some(&started_scope) {
                         let _ = set_busy_key.try_set(None);
                         return;
@@ -330,8 +356,12 @@ pub fn MediaAdmin() -> impl IntoView {
     let save_translation = move |ev: SubmitEvent| {
         ev.prevent_default();
         let started_scope = scope.get_untracked();
-        if !started_scope.1 || busy_key.get_untracked().is_some()
-            || !translation_ready.get_untracked() { return; }
+        if !started_scope.1
+            || busy_key.get_untracked().is_some()
+            || !translation_ready.get_untracked()
+        {
+            return;
+        }
         set_mutation_error.set(None);
         let translation_ui_locale = translation_ui_locale.clone();
         let Some(media_id) = selected_media_id.get_untracked() else {
@@ -352,7 +382,8 @@ pub fn MediaAdmin() -> impl IntoView {
         .to_upsert_payload(selected_locale.get_untracked());
         set_busy_key.set(Some(MediaAdminBusyKey::Translation.as_storage_key()));
         spawn_local(async move {
-            let result = transport::upsert_translation(media_id, payload, token_value, tenant_value).await;
+            let result =
+                transport::upsert_translation(media_id, payload, token_value, tenant_value).await;
             if scope.try_get_untracked().as_ref() != Some(&started_scope) {
                 let _ = set_busy_key.try_set(None);
                 return;
@@ -375,7 +406,9 @@ pub fn MediaAdmin() -> impl IntoView {
     let delete_ui_locale = ui_locale.clone();
     let delete_selected = move |_| {
         let started_scope = scope.get_untracked();
-        if !started_scope.1 || busy_key.get_untracked().is_some() { return; }
+        if !started_scope.1 || busy_key.get_untracked().is_some() {
+            return;
+        }
         set_mutation_error.set(None);
         let delete_ui_locale = delete_ui_locale.clone();
         let delete_query_writer = delete_query_writer.clone();

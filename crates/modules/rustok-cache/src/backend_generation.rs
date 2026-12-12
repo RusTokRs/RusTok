@@ -334,7 +334,11 @@ pub(crate) struct CandidateGenerationScope {
 
 #[cfg(feature = "redis-cache")]
 impl CandidateGenerationScope {
-    pub(crate) fn probe_key(&self, snapshot: CacheBackendGenerationSnapshot, nonce: &str) -> String {
+    pub(crate) fn probe_key(
+        &self,
+        snapshot: CacheBackendGenerationSnapshot,
+        nonce: &str,
+    ) -> String {
         self.state.physical_key(snapshot, nonce)
     }
 }
@@ -350,20 +354,23 @@ pub(crate) fn candidate_generation_scopes(
     for state in registry.values() {
         *references.entry(Arc::as_ptr(state)).or_insert(0usize) += 1;
     }
-    prefixes.iter().map(|prefix| {
-        validate_prefix(prefix)?;
-        let state = registry.get(prefix).ok_or_else(|| {
-            CacheBackendGenerationError::SharedGeneration(
-                "registered cache prefix has no generation state".into(),
-            )
-        })?;
-        Ok(CandidateGenerationScope {
-            prefix: prefix.clone(),
-            snapshot: state.snapshot(),
-            unique_namespace: references.get(&Arc::as_ptr(state)) == Some(&1),
-            state: Arc::clone(state),
+    prefixes
+        .iter()
+        .map(|prefix| {
+            validate_prefix(prefix)?;
+            let state = registry.get(prefix).ok_or_else(|| {
+                CacheBackendGenerationError::SharedGeneration(
+                    "registered cache prefix has no generation state".into(),
+                )
+            })?;
+            Ok(CandidateGenerationScope {
+                prefix: prefix.clone(),
+                snapshot: state.snapshot(),
+                unique_namespace: references.get(&Arc::as_ptr(state)) == Some(&1),
+                state: Arc::clone(state),
+            })
         })
-    }).collect()
+        .collect()
 }
 
 pub fn cache_backend_generation_registry_size() -> usize {
@@ -514,7 +521,8 @@ impl CacheBackend for GenerationAwareCacheBackend {
     }
 
     async fn set(&self, key: String, value: Vec<u8>) -> CacheResult<()> {
-        self.set_at_epoch(self.write_epoch(), key, value, None).await
+        self.set_at_epoch(self.write_epoch(), key, value, None)
+            .await
     }
 
     async fn set_with_ttl(&self, key: String, value: Vec<u8>, ttl: Duration) -> CacheResult<()> {
@@ -907,7 +915,10 @@ mod tests {
         assert!(!scopes[0].snapshot.trusted);
         assert!(!scopes[1].unique_namespace);
         assert_eq!(scopes[1].snapshot.generation, 4);
-        assert_eq!(scopes[1].probe_key(scopes[1].snapshot, "probe"), "g-4:probe");
+        assert_eq!(
+            scopes[1].probe_key(scopes[1].snapshot, "probe"),
+            "g-4:probe"
+        );
     }
 
     #[test]

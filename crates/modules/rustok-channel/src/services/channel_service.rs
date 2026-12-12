@@ -1270,8 +1270,8 @@ impl ChannelService {
             return Err(ChannelError::NotFound(channel_id));
         }
         let module_slug = normalize_module_slug(module_slug)?;
-        let query = channel::Entity::find_by_id(channel_id)
-            .filter(channel::Column::TenantId.eq(tenant_id));
+        let query =
+            channel::Entity::find_by_id(channel_id).filter(channel::Column::TenantId.eq(tenant_id));
         self.read_module_availability(query, &module_slug)
             .await?
             .ok_or(ChannelError::NotFound(channel_id))
@@ -2021,11 +2021,7 @@ impl ChannelService {
                     });
 
             if let Some(edit) = input.action_channel_id {
-                require_rule_field(
-                    "action_channel_id",
-                    &rule.action_channel_id,
-                    &edit.expected,
-                )?;
+                require_rule_field("action_channel_id", &rule.action_channel_id, &edit.expected)?;
                 let channel_id = edit.value;
                 if channel_id.is_nil() {
                     return Err(ChannelError::InvalidPolicyDefinition(
@@ -3776,9 +3772,24 @@ mod tests {
             )
             .await
             .unwrap();
-        assert!(!service.is_module_enabled(channel_id, " PAGES ").await.unwrap());
-        assert!(!service.is_module_enabled_for_tenant(tenant_id, channel_id, "PAGES").await.unwrap());
-        assert!(service.is_module_enabled_for_tenant(tenant_id, channel_id, "blog").await.unwrap());
+        assert!(
+            !service
+                .is_module_enabled(channel_id, " PAGES ")
+                .await
+                .unwrap()
+        );
+        assert!(
+            !service
+                .is_module_enabled_for_tenant(tenant_id, channel_id, "PAGES")
+                .await
+                .unwrap()
+        );
+        assert!(
+            service
+                .is_module_enabled_for_tenant(tenant_id, channel_id, "blog")
+                .await
+                .unwrap()
+        );
         assert!(matches!(
             service.is_module_enabled_for_tenant(other_tenant, channel_id, "pages").await,
             Err(ChannelError::NotFound(id)) if id == channel_id
@@ -3787,8 +3798,16 @@ mod tests {
             service.is_module_enabled(channel_id, " ").await,
             Err(ChannelError::Validation(_))
         ));
-        service.set_channel_active(tenant_id, channel_id, false).await.unwrap();
-        assert!(!service.is_module_enabled_for_tenant(tenant_id, channel_id, "blog").await.unwrap());
+        service
+            .set_channel_active(tenant_id, channel_id, false)
+            .await
+            .unwrap();
+        assert!(
+            !service
+                .is_module_enabled_for_tenant(tenant_id, channel_id, "blog")
+                .await
+                .unwrap()
+        );
     }
 
     #[tokio::test]

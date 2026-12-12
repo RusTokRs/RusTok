@@ -1,7 +1,7 @@
-use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 use super::creation::{CreationScope, JournalError};
 use crate::model::BlogModerationStatus;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 /// Identifies one in-flight comment moderation command.
 ///
@@ -20,7 +20,13 @@ pub struct ModerationRequest {
 }
 
 impl ModerationRequest {
-    pub(crate) fn new(post_id: Option<String>, comment_id: String, expected_revision: String, status: BlogModerationStatus, locale: Option<String>) -> Self {
+    pub(crate) fn new(
+        post_id: Option<String>,
+        comment_id: String,
+        expected_revision: String,
+        status: BlogModerationStatus,
+        locale: Option<String>,
+    ) -> Self {
         Self {
             id: Uuid::new_v4(),
             post_id,
@@ -39,13 +45,21 @@ impl ModerationRequest {
         &self.comment_id
     }
 
-    pub(crate) fn post_id(&self) -> Option<&str> { self.post_id.as_deref() }
+    pub(crate) fn post_id(&self) -> Option<&str> {
+        self.post_id.as_deref()
+    }
 
-    pub(crate) fn expected_revision(&self) -> &str { &self.expected_revision }
+    pub(crate) fn expected_revision(&self) -> &str {
+        &self.expected_revision
+    }
 
-    pub(crate) fn status(&self) -> BlogModerationStatus { self.status }
+    pub(crate) fn status(&self) -> BlogModerationStatus {
+        self.status
+    }
 
-    pub(crate) fn locale(&self) -> Option<String> { self.locale.clone() }
+    pub(crate) fn locale(&self) -> Option<String> {
+        self.locale.clone()
+    }
 
     pub fn can_start(current: Option<&Self>) -> bool {
         current.is_none()
@@ -60,7 +74,12 @@ impl ModerationRequest {
     }
 
     /// A reopened screen can retain the exact same command, but owns a new attempt epoch.
-    pub(crate) fn is_current_attempt(&self, submitted_epoch: Uuid, current_epoch: Option<Uuid>, current: Option<&Self>) -> bool {
+    pub(crate) fn is_current_attempt(
+        &self,
+        submitted_epoch: Uuid,
+        current_epoch: Option<Uuid>,
+        current: Option<&Self>,
+    ) -> bool {
         current_epoch == Some(submitted_epoch) && self.is_current(current)
     }
 
@@ -77,25 +96,42 @@ struct ModerationRecord {
 }
 
 pub(crate) fn moderation_post_id(value: Option<String>) -> Option<String> {
-    value.and_then(|value| Uuid::parse_str(value.trim()).ok())
+    value
+        .and_then(|value| Uuid::parse_str(value.trim()).ok())
         .filter(|id| !id.is_nil())
         .map(|id| id.to_string())
 }
 
-pub(crate) fn encode_moderation(scope: CreationScope, request: &ModerationRequest) -> Result<String, JournalError> {
-    if scope.actor_id.is_nil() || scope.tenant_id.is_nil() || request.id.is_nil()
+pub(crate) fn encode_moderation(
+    scope: CreationScope,
+    request: &ModerationRequest,
+) -> Result<String, JournalError> {
+    if scope.actor_id.is_nil()
+        || scope.tenant_id.is_nil()
+        || request.id.is_nil()
         || request.post_id.is_none()
-        || !request.expected_revision.parse::<i64>().is_ok_and(|value| value > 0 && value.to_string() == request.expected_revision)
+        || !request
+            .expected_revision
+            .parse::<i64>()
+            .is_ok_and(|value| value > 0 && value.to_string() == request.expected_revision)
         || moderation_post_id(request.post_id.clone()) != request.post_id
-        || moderation_post_id(Some(request.comment_id.clone())).as_deref() != Some(request.comment_id())
+        || moderation_post_id(Some(request.comment_id.clone())).as_deref()
+            != Some(request.comment_id())
     {
         return Err(JournalError::Invalid);
     }
-    serde_json::to_string(&ModerationRecord { scope, request: request.clone() })
-        .map_err(|_| JournalError::Invalid)
+    serde_json::to_string(&ModerationRecord {
+        scope,
+        request: request.clone(),
+    })
+    .map_err(|_| JournalError::Invalid)
 }
 
-pub(crate) fn decode_moderation(scope: CreationScope, post_id: &str, raw: &str) -> Result<ModerationRequest, JournalError> {
+pub(crate) fn decode_moderation(
+    scope: CreationScope,
+    post_id: &str,
+    raw: &str,
+) -> Result<ModerationRequest, JournalError> {
     let record: ModerationRecord = serde_json::from_str(raw).map_err(|_| JournalError::Invalid)?;
     if record.scope != scope || !record.request.targets_post(Some(post_id)) {
         return Err(JournalError::Changed);
@@ -115,8 +151,19 @@ pub(crate) struct ModerationQueueKey {
 }
 
 impl ModerationQueueKey {
-    pub(crate) fn new(post_id: Option<String>, principal: super::EditorPrincipal, page: u64, generation: u64) -> Self {
-        Self { post_id: moderation_post_id(post_id), actor_id: principal.actor_id, tenant: principal.tenant, page: page.max(1), generation }
+    pub(crate) fn new(
+        post_id: Option<String>,
+        principal: super::EditorPrincipal,
+        page: u64,
+        generation: u64,
+    ) -> Self {
+        Self {
+            post_id: moderation_post_id(post_id),
+            actor_id: principal.actor_id,
+            tenant: principal.tenant,
+            page: page.max(1),
+            generation,
+        }
     }
 
     pub(crate) fn corrected_page(&self, per_page: u64, total: u64) -> u64 {

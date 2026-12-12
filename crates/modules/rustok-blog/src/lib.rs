@@ -108,8 +108,8 @@ pub use services::BlogWidgetService;
 pub use services::{
     BLOG_ROUTE_PREFIX, BlogPostRedirect, BlogPostRouteOwner, CANONICAL_POST_ROUTE_LOCALE,
     CategoryService, CommentService, PostService, PreviewToken, PreviewTokenService,
-    ScheduledPublishCursor, ScheduledPublishReport, TagService,
-    canonical_post_route, remove_post_tag_links_in_tx, replace_post_tag_links_in_tx,
+    ScheduledPublishCursor, ScheduledPublishReport, TagService, canonical_post_route,
+    remove_post_tag_links_in_tx, replace_post_tag_links_in_tx,
 };
 #[cfg(feature = "server")]
 pub use state_machine::BlogPostStatus;

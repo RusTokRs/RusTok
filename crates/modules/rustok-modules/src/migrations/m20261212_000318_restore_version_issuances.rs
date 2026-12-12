@@ -1,21 +1,23 @@
 //! Immutable request commitment for the one-shot exact-version STS issuance.
+use crate::backend::SupportedBackend;
 use sea_orm::ConnectionTrait;
 use sea_orm_migration::prelude::*;
-use crate::backend::SupportedBackend;
 
 #[derive(DeriveMigrationName)]
 pub struct Migration;
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
-    fn use_transaction(&self) -> Option<bool> { Some(true) }
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let db = manager.get_connection();
         let backend = SupportedBackend::new(manager.get_database_backend())?;
-        let (id,time) = match backend {
-            SupportedBackend::Postgres => ("UUID","TIMESTAMPTZ"),
-            SupportedBackend::Sqlite => ("TEXT","TEXT"),
+        let (id, time) = match backend {
+            SupportedBackend::Postgres => ("UUID", "TIMESTAMPTZ"),
+            SupportedBackend::Sqlite => ("TEXT", "TEXT"),
         };
         db.execute_unprepared(&format!(
             "CREATE TABLE module_artifact_data_restore_version_issuances (
@@ -66,6 +68,8 @@ impl MigrationTrait for Migration {
         Ok(())
     }
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("Restore version issuance history cannot be discarded safely".into()))
+        Err(DbErr::Migration(
+            "Restore version issuance history cannot be discarded safely".into(),
+        ))
     }
 }

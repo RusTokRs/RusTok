@@ -8,11 +8,13 @@ pub struct Migration;
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
-    fn use_transaction(&self)->Option<bool>{Some(true)}
-    async fn up(&self,manager:&SchemaManager)->Result<(),DbErr>{
-        let db=manager.get_connection();
-        match SupportedBackend::new(manager.get_database_backend())?{
-            SupportedBackend::Postgres=>{
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        let db = manager.get_connection();
+        match SupportedBackend::new(manager.get_database_backend())? {
+            SupportedBackend::Postgres => {
                 db.execute_unprepared("CREATE TABLE module_artifact_storage_principal_history(
                     singleton INTEGER PRIMARY KEY CHECK(singleton=1),
                     manifest_json TEXT NOT NULL CHECK(octet_length(manifest_json)<=2097152 AND jsonb_typeof(manifest_json::jsonb)='object'),
@@ -23,7 +25,7 @@ impl MigrationTrait for Migration {
                     CREATE TRIGGER module_storage_principal_history_no_truncate BEFORE TRUNCATE
                     ON module_artifact_storage_principal_history FOR EACH STATEMENT EXECUTE FUNCTION module_storage_principal_purpose_immutable()").await?;
             }
-            SupportedBackend::Sqlite=>{
+            SupportedBackend::Sqlite => {
                 db.execute_unprepared("CREATE TABLE module_artifact_storage_principal_history(
                     singleton INTEGER PRIMARY KEY CHECK(singleton=1),
                     manifest_json TEXT NOT NULL CHECK(length(CAST(manifest_json AS BLOB))<=2097152 AND json_valid(manifest_json) AND json_type(manifest_json)='object'),
@@ -40,7 +42,9 @@ impl MigrationTrait for Migration {
         }
         Ok(())
     }
-    async fn down(&self,_:&SchemaManager)->Result<(),DbErr>{
-        Err(DbErr::Migration("authenticated storage principal history cannot be discarded".into()))
+    async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
+        Err(DbErr::Migration(
+            "authenticated storage principal history cannot be discarded".into(),
+        ))
     }
 }

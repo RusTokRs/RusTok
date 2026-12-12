@@ -205,7 +205,9 @@ async fn run_raw_poison_proof(evidence: &PostgresIggyEvidence) -> TestResult<Sce
     let first_delivery_id = first_failure.delivery_id();
     let identity = poison_identity(&first_failure)?;
     let publication_id = identity.publication_id();
-    let first_dlq_entry = first_failure.to_dlq_entry(1).with_broker_message_id(publication_id);
+    let first_dlq_entry = first_failure
+        .to_dlq_entry(1)
+        .with_broker_message_id(publication_id);
     if first_dlq_entry.event_id != first_delivery_id
         || first_dlq_entry.broker_message_id() != Some(publication_id)
         || first_dlq_entry.payload != first_payload

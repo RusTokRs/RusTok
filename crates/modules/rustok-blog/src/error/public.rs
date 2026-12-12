@@ -74,7 +74,12 @@ pub(crate) fn to_http_error(error: BlogError) -> HttpError {
 }
 
 pub(crate) fn to_graphql_error(error: BlogError) -> GraphqlError {
-    let rejected = matches!(&error, BlogError::CreationRejected(_) | BlogError::EditRejected(_) | BlogError::ModerationRejected(_));
+    let rejected = matches!(
+        &error,
+        BlogError::CreationRejected(_)
+            | BlogError::EditRejected(_)
+            | BlogError::ModerationRejected(_)
+    );
     let public = BlogPublicError::from(error);
     GraphqlError::new(public.message).extend_with(|_, extensions| {
         extensions.set("code", public.code);

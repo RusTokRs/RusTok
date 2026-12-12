@@ -51,7 +51,8 @@ impl PostService {
         }
 
         let actor_id = enforce_create_author(&security, Resource::BlogPosts, Action::Update)?;
-        self.authorize_post_update(tenant_id, post_id, &security).await?;
+        self.authorize_post_update(tenant_id, post_id, &security)
+            .await?;
         let (operation, rejection) = if editorial_draft_only {
             (EDITORIAL_OPERATION, EDITORIAL_REJECTION)
         } else {
@@ -97,18 +98,28 @@ impl PostService {
                 // A completed receipt acknowledges the original command, not a
                 // current schedule comparison. A publisher whose permission was
                 // revoked cannot replay a committed scheduling mutation.
-                let post = self.authorize_post_update(tenant_id, post_id, &security).await?;
+                let post = self
+                    .authorize_post_update(tenant_id, post_id, &security)
+                    .await?;
                 if ack.schedule_changed {
-                    enforce_owned_scope(&security, Resource::BlogPosts, Action::Publish, post.author_id)?;
+                    enforce_owned_scope(
+                        &security,
+                        Resource::BlogPosts,
+                        Action::Publish,
+                        post.author_id,
+                    )?;
                 }
                 return Ok(ack);
             }
             Admission::ReplayError(error) => {
                 if error.code != rejection {
-                    return Err(BlogError::invariant("Invalid Blog editorial rejection receipt"));
+                    return Err(BlogError::invariant(
+                        "Invalid Blog editorial rejection receipt",
+                    ));
                 }
-                let public = serde_json::from_str(&error.message)
-                    .map_err(|_| BlogError::invariant("Invalid Blog editorial rejection payload"))?;
+                let public = serde_json::from_str(&error.message).map_err(|_| {
+                    BlogError::invariant("Invalid Blog editorial rejection payload")
+                })?;
                 return Err(rejected(public, editorial_draft_only)?);
             }
         };
@@ -119,9 +130,18 @@ impl PostService {
         };
         let result: BlogResult<EditAcknowledgement> = async {
             // Fence stale receipt holders before locking or mutating owner rows.
-            idempotency::lock_current(&txn, lease).await.map_err(receipt_error)?;
+            idempotency::lock_current(&txn, lease)
+                .await
+                .map_err(receipt_error)?;
             let ack = self
-                .update_post_in_tx(&txn, tenant_id, post_id, security, input, editorial_draft_only)
+                .update_post_in_tx(
+                    &txn,
+                    tenant_id,
+                    post_id,
+                    security,
+                    input,
+                    editorial_draft_only,
+                )
                 .await?;
             if editorial_draft_only {
                 idempotency::complete(&txn, lease, &ack.revision).await
@@ -183,10 +203,16 @@ fn rejected(public: crate::BlogPublicError, editorial_draft_only: bool) -> BlogR
         403 => ErrorKind::Forbidden,
         404 => ErrorKind::NotFound,
         409 => ErrorKind::Conflict,
-        _ => return Err(BlogError::invariant("Invalid Blog editorial rejection status")),
+        _ => {
+            return Err(BlogError::invariant(
+                "Invalid Blog editorial rejection status",
+            ));
+        }
     };
     if public.code.trim().is_empty() || public.message.trim().is_empty() {
-        return Err(BlogError::invariant("Invalid Blog editorial rejection outcome"));
+        return Err(BlogError::invariant(
+            "Invalid Blog editorial rejection outcome",
+        ));
     }
     if !editorial_draft_only {
         return Ok(BlogError::EditRejected(Box::new(public)));
@@ -206,7 +232,10 @@ fn receipt_error(error: PortError) -> BlogError {
             ErrorKind::ExternalService,
             "Blog edit is unconfirmed; retry the same command",
         ),
-        _ => (ErrorKind::Internal, "The Blog operation could not be completed"),
+        _ => (
+            ErrorKind::Internal,
+            "The Blog operation could not be completed",
+        ),
     };
     BlogError::Rich(Box::new(
         RichError::new(kind, "Blog edit receipt failed").with_user_message(message),

@@ -21,9 +21,9 @@ use serde::Deserialize;
 use utoipa::ToSchema;
 
 use crate::dto::BulkOperationResult;
+use crate::dto::UpdatePostCommand;
 use crate::state_machine::BlogPostStatus;
 use crate::{ArchivePostInput, CreatePostInput, PostListQuery, PostResponse};
-use crate::dto::UpdatePostCommand;
 
 /// List blog posts
 #[utoipa::path(
@@ -238,7 +238,13 @@ pub async fn update_post(
 
     let service = runtime.post_service();
     service
-        .update_post(tenant.id, id, security_context(&auth), command.command_id, command.input)
+        .update_post(
+            tenant.id,
+            id,
+            security_context(&auth),
+            command.command_id,
+            command.input,
+        )
         .await
         .map_err(crate::error::public::to_http_error)?;
     Ok(())

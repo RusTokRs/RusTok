@@ -50,10 +50,14 @@ impl MediaCommandProvider {
 
     async fn inventory(&self, request: CommandRequest) -> CliCoreResult<CommandOutcome> {
         let (tenant_id, limit, verify_checksums) = parse_inventory_options(&request)?;
-        let host = self.runtime.require_host().map_err(|error| CliCoreError::CommandFailed {
-            message: format!("media inventory requires a database runtime: {error}"),
-        })?;
-        let storage = StorageRuntime::from_config(&self.storage_config()?).await
+        let host = self
+            .runtime
+            .require_host()
+            .map_err(|error| CliCoreError::CommandFailed {
+                message: format!("media inventory requires a database runtime: {error}"),
+            })?;
+        let storage = StorageRuntime::from_config(&self.storage_config()?)
+            .await
             .map_err(|error| CliCoreError::CommandFailed {
                 message: format!("failed to initialize media storage: {error}"),
             })?;
@@ -62,15 +66,17 @@ impl MediaCommandProvider {
             service.verify_storage_checksums(tenant_id, limit).await
         } else {
             service.inventory_storage(tenant_id, limit).await
-        }.map_err(|error| CliCoreError::CommandFailed {
-                message: format!("media inventory failed: {error}"),
-            })?;
+        }
+        .map_err(|error| CliCoreError::CommandFailed {
+            message: format!("media inventory failed: {error}"),
+        })?;
         let data = serde_json::to_value(report).map_err(|error| CliCoreError::CommandFailed {
             message: format!("failed to encode media inventory: {error}"),
         })?;
         Ok(CommandOutcome::success(format!(
             "Read-only Media inventory for tenant {tenant_id}; findings are not deletion authority"
-        )).with_data(data))
+        ))
+        .with_data(data))
     }
 
     async fn reconcile(&self, request: CommandRequest) -> CliCoreResult<CommandOutcome> {
@@ -121,11 +127,16 @@ impl CommandProvider for MediaCommandProvider {
     fn commands(&self) -> Vec<CommandDescriptor> {
         vec![
             CommandDescriptor::new(
-                "media", "reconcile", "Reconcile Media-owned blob lifecycle with object storage",
+                "media",
+                "reconcile",
+                "Reconcile Media-owned blob lifecycle with object storage",
             ),
             CommandDescriptor::new(
-                "media", "inventory", "Read-only inventory of tenant Media objects and unconfirmed PUTs",
-            ).with_dry_run(),
+                "media",
+                "inventory",
+                "Read-only inventory of tenant Media objects and unconfirmed PUTs",
+            )
+            .with_dry_run(),
         ]
     }
 
@@ -172,7 +183,9 @@ pub fn parse_reconcile_options(request: &CommandRequest) -> CliCoreResult<Reconc
 }
 
 fn parse_inventory_options(request: &CommandRequest) -> CliCoreResult<(Uuid, u64, bool)> {
-    let options = request.args.get("options")
+    let options = request
+        .args
+        .get("options")
         .and_then(serde_json::Value::as_object)
         .ok_or_else(|| CliCoreError::InvalidInput {
             message: "media inventory expects normalized command options".to_string(),
@@ -180,14 +193,19 @@ fn parse_inventory_options(request: &CommandRequest) -> CliCoreResult<(Uuid, u64
     let tenant = parse_optional_tenant_id(options)?.ok_or_else(|| CliCoreError::InvalidInput {
         message: "media inventory requires --tenant-id".to_string(),
     })?;
-    let verify_checksums = match options.get("verify_checksums").or_else(|| options.get("verify-checksums")) {
+    let verify_checksums = match options
+        .get("verify_checksums")
+        .or_else(|| options.get("verify-checksums"))
+    {
         None => false,
         Some(serde_json::Value::Bool(value)) => *value,
         Some(serde_json::Value::String(value)) if value == "true" => true,
         Some(serde_json::Value::String(value)) if value == "false" => false,
-        Some(_) => return Err(CliCoreError::InvalidInput {
-            message: "--verify-checksums must be a boolean".to_string(),
-        }),
+        Some(_) => {
+            return Err(CliCoreError::InvalidInput {
+                message: "--verify-checksums must be a boolean".to_string(),
+            });
+        }
     };
     Ok((tenant, parse_reconcile_limit(options)?, verify_checksums))
 }
@@ -291,20 +309,36 @@ mod tests {
 
     #[test]
     fn inventory_requires_explicit_tenant_and_accepts_read_only_dry_run() {
-        let request = |options| CommandRequest::new(
-            "media", "inventory", serde_json::json!({"options": options}), true,
-        );
+        let request = |options| {
+            CommandRequest::new(
+                "media",
+                "inventory",
+                serde_json::json!({"options": options}),
+                true,
+            )
+        };
         assert!(parse_inventory_options(&request(serde_json::json!({}))).is_err());
         let tenant = Uuid::new_v4();
-        assert_eq!(parse_inventory_options(&request(serde_json::json!({
-            "tenant-id": tenant.to_string(), "limit": 3
-        }))).unwrap(), (tenant, 3, false));
-        assert_eq!(parse_inventory_options(&request(serde_json::json!({
-            "tenant_id": tenant.to_string(), "verify_checksums": true
-        }))).unwrap(), (tenant, RECONCILIATION_DEFAULT_LIMIT, true));
-        assert!(parse_inventory_options(&request(serde_json::json!({
-            "tenant_id": tenant.to_string(), "verify_checksums": "typo"
-        }))).is_err());
+        assert_eq!(
+            parse_inventory_options(&request(serde_json::json!({
+                "tenant-id": tenant.to_string(), "limit": 3
+            })))
+            .unwrap(),
+            (tenant, 3, false)
+        );
+        assert_eq!(
+            parse_inventory_options(&request(serde_json::json!({
+                "tenant_id": tenant.to_string(), "verify_checksums": true
+            })))
+            .unwrap(),
+            (tenant, RECONCILIATION_DEFAULT_LIMIT, true)
+        );
+        assert!(
+            parse_inventory_options(&request(serde_json::json!({
+                "tenant_id": tenant.to_string(), "verify_checksums": "typo"
+            })))
+            .is_err()
+        );
     }
 
     #[test]

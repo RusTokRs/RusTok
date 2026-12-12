@@ -907,7 +907,11 @@ mod tests {
         }));
 
         let service = crate::ChannelService::new(db);
-        let rule = service.list_active_resolution_rules(tenant_id).await.unwrap().remove(0);
+        let rule = service
+            .list_active_resolution_rules(tenant_id)
+            .await
+            .unwrap()
+            .remove(0);
         assert_eq!(rule.action_channel_id, policy_channel_id);
         let mut patch = crate::UpdateChannelResolutionRuleInput {
             priority: None,
@@ -920,7 +924,9 @@ mod tests {
             locale: Some(crate::ChannelRuleFieldEdit::new("en".into(), "fr".into())),
         };
         assert!(matches!(
-            service.update_resolution_rule(rule.policy_set_id, rule.id, patch.clone()).await,
+            service
+                .update_resolution_rule(rule.policy_set_id, rule.id, patch.clone())
+                .await,
             Err(crate::ChannelError::InvalidPolicyOperation(_))
         ));
         patch.locale = None;
@@ -1014,7 +1020,10 @@ mod tests {
             )
             .await
             .expect("the operator can repair the invalid predicate");
-        let decision = resolver.resolve(&facts).await.expect("repaired rule resolves");
+        let decision = resolver
+            .resolve(&facts)
+            .await
+            .expect("repaired rule resolves");
         assert_eq!(decision.source, Some(ChannelResolutionOrigin::Policy));
         assert_eq!(decision.detail.unwrap().channel.id, policy_channel_id);
     }

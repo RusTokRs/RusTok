@@ -58,8 +58,8 @@ fn module_slug_accepts_canonical_underscore_format() {
 #[serial]
 fn iggy_connector_is_required_and_registered_as_core() {
     let mut manifest = manifest_with_modules(&["iggy_connector"]);
-    let registry = rustok_core::ModuleRegistry::new()
-        .register(rustok_iggy_connector::IggyConnectorModule);
+    let registry =
+        rustok_core::ModuleRegistry::new().register(rustok_iggy_connector::IggyConnectorModule);
     ManifestManager::validate_with_registry(&manifest, &registry).unwrap();
     assert!(build_registry().is_core("iggy_connector"));
 
@@ -91,7 +91,10 @@ fn builtin_catalog_covers_shipped_inventory_and_all_preset_roots() {
             "{slug}"
         );
     }
-    assert!(!catalog.contains_key("security"), "Security is not admitted");
+    assert!(
+        !catalog.contains_key("security"),
+        "Security is not admitted"
+    );
     let required = catalog.values().filter(|spec| spec.required).count();
     assert_eq!(required, 13);
     rustok_modules::module_preset_catalog()
@@ -905,8 +908,7 @@ fn uninstall_removes_default_enabled_entry() {
 fn install_builtin_module_restores_catalog_defaults() {
     let mut manifest = manifest_with_modules(&["index", "outbox", "content", "tenant", "rbac"]);
 
-    ManifestManager::install_builtin_module(&mut manifest, "pages", None)
-        .unwrap();
+    ManifestManager::install_builtin_module(&mut manifest, "pages", None).unwrap();
 
     assert!(manifest.modules.contains_key("pages"));
     assert!(

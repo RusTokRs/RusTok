@@ -166,9 +166,12 @@ pub(crate) async fn lock_offline_profile_on(
         "SELECT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended('rustok.events.profile', 0)) AS locked",
     )).await?.ok_or_else(|| rustok_core::Error::Validation("Events profile fence unavailable".into()))?;
     if !row.try_get::<bool>("", "locked")? {
-        return Err(rustok_core::Error::Validation("Concurrent Events profile change".into()));
+        return Err(rustok_core::Error::Validation(
+            "Concurrent Events profile change".into(),
+        ));
     }
-    txn.execute_unprepared("LOCK TABLE event_delivery_settings IN SHARE ROW EXCLUSIVE MODE NOWAIT").await?;
+    txn.execute_unprepared("LOCK TABLE event_delivery_settings IN SHARE ROW EXCLUSIVE MODE NOWAIT")
+        .await?;
     Ok(())
 }
 
@@ -225,25 +228,38 @@ pub async fn compact_retired_journal_completions(
 ) -> rustok_core::Result<u64> {
     use rustok_core::Error;
     if db.get_database_backend() != DbBackend::Postgres
-        || observation_id.is_nil() || !(1..=4096).contains(&max_rows)
+        || observation_id.is_nil()
+        || !(1..=4096).contains(&max_rows)
     {
         return Err(Error::Validation("Invalid journal compaction scope".into()));
     }
     let txn = db.begin().await?;
     let result = async {
-        txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
-        txn.execute_unprepared("SET LOCAL row_security = off").await?;
+        txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+            .await?;
+        txn.execute_unprepared("SET LOCAL row_security = off")
+            .await?;
         lock_offline_profile_on(&txn).await?;
         // Require an explicit persisted profile; absence must not default to Outbox.
         let profile = Entity::find_by_id(SINGLETON_ID).one(&txn).await?;
         if !profile.is_some_and(|row| row.profile == EventDeliveryProfile::Outbox.as_str()) {
-            return Err(Error::Validation("Journal compaction requires persisted Outbox profile".into()));
+            return Err(Error::Validation(
+                "Journal compaction requires persisted Outbox profile".into(),
+            ));
         }
-        PostgresJournalTransport::compact_retired_completions_on(&txn, observation_id, max_rows).await
-    }.await;
+        PostgresJournalTransport::compact_retired_completions_on(&txn, observation_id, max_rows)
+            .await
+    }
+    .await;
     match result {
-        Ok(count) => { txn.commit().await?; Ok(count) }
-        Err(error) => { txn.rollback().await?; Err(error) }
+        Ok(count) => {
+            txn.commit().await?;
+            Ok(count)
+        }
+        Err(error) => {
+            txn.rollback().await?;
+            Err(error)
+        }
     }
 }
 
@@ -287,8 +303,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires PostgreSQL schema creation privileges"]
     async fn retirement_and_profile_write_rollback_together()
-        -> Result<(), Box<dyn std::error::Error + Send + Sync>>
-    {
+    -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         use rustok_iggy::migrations::{
             EventEvidenceMigration, JournalDrainMigration, JournalRetirementMigration,
         };
@@ -298,15 +313,18 @@ mod tests {
         let db = Database::connect(std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL")?).await?;
         let fixture = db.begin().await?;
         let schema = format!("events_retirement_{}", Uuid::new_v4().simple());
-        fixture.execute_unprepared(&format!(
-            "CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}"
-        )).await?;
+        fixture
+            .execute_unprepared(&format!(
+                "CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}"
+            ))
+            .await?;
         let manager = SchemaManager::new(&fixture);
         EventEvidenceMigration.up(&manager).await?;
         JournalDrainMigration.up(&manager).await?;
         JournalRetirementMigration.up(&manager).await?;
-        fixture.execute_unprepared(
-            "CREATE TABLE event_delivery_settings (
+        fixture
+            .execute_unprepared(
+                "CREATE TABLE event_delivery_settings (
                 id integer PRIMARY KEY, profile text NOT NULL, updated_by uuid,
                 created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL
              );
@@ -316,34 +334,49 @@ mod tests {
              LANGUAGE plpgsql AS $body$ BEGIN RETURN NULL; END; $body$;
              CREATE TRIGGER suppress_profile_write BEFORE UPDATE ON event_delivery_settings
              FOR EACH ROW EXECUTE FUNCTION suppress_profile_write();",
-        ).await?;
+            )
+            .await?;
 
         let actor = Uuid::new_v4();
         // Fixture-only insertion; production must first prove global settlement.
-        let retirement = || Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "INSERT INTO iggy_journal_retirement (drain_lsn, route, actor, consumer_boundaries)
+        let retirement = || {
+            Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "INSERT INTO iggy_journal_retirement (drain_lsn, route, actor, consumer_boundaries)
              VALUES ('0/20', repeat('a', 64), $1, '[]'::jsonb)",
-            [actor.into()],
-        );
+                [actor.into()],
+            )
+        };
         let attempt = fixture.begin().await?;
         attempt.execute_raw(retirement()).await?;
-        assert!(persist_profile_on(&attempt, EventDeliveryProfile::Outbox, actor).await.is_err());
+        assert!(
+            persist_profile_on(&attempt, EventDeliveryProfile::Outbox, actor)
+                .await
+                .is_err()
+        );
         attempt.rollback().await?;
         assert!(!PostgresEventJournal::is_retired(&fixture).await?);
         assert_eq!(
-            desired_profile(&fixture, EventDeliveryProfile::Outbox).await.map_err(|error| error.to_string())?,
+            desired_profile(&fixture, EventDeliveryProfile::Outbox)
+                .await
+                .map_err(|error| error.to_string())?,
             EventDeliveryProfile::Iggy,
         );
 
-        fixture.execute_unprepared("DROP TRIGGER suppress_profile_write ON event_delivery_settings").await?;
+        fixture
+            .execute_unprepared("DROP TRIGGER suppress_profile_write ON event_delivery_settings")
+            .await?;
         let attempt = fixture.begin().await?;
         attempt.execute_raw(retirement()).await?;
         persist_profile_on(&attempt, EventDeliveryProfile::Outbox, actor)
-            .await.map_err(|error| error.to_string())?;
+            .await
+            .map_err(|error| error.to_string())?;
         attempt.commit().await?;
         assert!(PostgresEventJournal::is_retired(&fixture).await?);
-        let saved = Entity::find_by_id(SINGLETON_ID).one(&fixture).await?.ok_or("profile missing")?;
+        let saved = Entity::find_by_id(SINGLETON_ID)
+            .one(&fixture)
+            .await?
+            .ok_or("profile missing")?;
         assert_eq!(saved.profile, "outbox");
         assert_eq!(saved.updated_by, Some(actor));
         fixture.rollback().await?;

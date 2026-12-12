@@ -498,7 +498,8 @@ async fn finish_readiness_checks(
                 "worker:event_forwarder",
                 forwarder.required,
                 forwarder.finished,
-                ctx.shared_map::<StopHandle, _>(StopHandle::is_stopping).unwrap_or(false),
+                ctx.shared_map::<StopHandle, _>(StopHandle::is_stopping)
+                    .unwrap_or(false),
             ));
         }
     }
@@ -1625,14 +1626,21 @@ mod tests {
             settings.runtime.host_mode = host_mode;
             let ctx = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
             let profile = ReadinessProfile::from_settings(ctx.settings());
-            ctx.shared_insert(crate::services::event_bus::SharedEventBus(
-                Arc::new(rustok_core::EventBus::new()),
-            ));
+            ctx.shared_insert(crate::services::event_bus::SharedEventBus(Arc::new(
+                rustok_core::EventBus::new(),
+            )));
             let readiness = finish_readiness_checks(
-                &ctx, profile, vec![], vec![], vec![],
+                &ctx,
+                profile,
+                vec![],
+                vec![],
+                vec![],
                 tokio::time::Instant::now() + Duration::from_secs(1),
-            ).await;
-            let checks: Vec<_> = readiness.checks.iter()
+            )
+            .await;
+            let checks: Vec<_> = readiness
+                .checks
+                .iter()
                 .filter(|check| check.name == "worker:event_forwarder")
                 .collect();
             assert_eq!(checks.len(), 1, "{host_mode:?}");
@@ -1861,7 +1869,10 @@ mod tests {
                 assert_eq!(storage.status, ReadinessStatus::Ok);
                 assert_eq!(storage.criticality, DependencyCriticality::NonCritical);
             } else {
-                assert!(storage.is_none(), "registry-only host does not initialize storage");
+                assert!(
+                    storage.is_none(),
+                    "registry-only host does not initialize storage"
+                );
             }
         }
     }

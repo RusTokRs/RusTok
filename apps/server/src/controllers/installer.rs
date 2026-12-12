@@ -757,7 +757,9 @@ async fn apply(
     // rollout cannot run. The executor also enforces this as defense in depth.
     require_installer_deployment(distribution_deployment_available())?;
     if !SeaOrmInstallerPorts::event_delivery_available(request.plan.topology.event_delivery) {
-        return Err(bad_request_error(rustok_installer::EVENT_DELIVERY_UNAVAILABLE_MESSAGE));
+        return Err(bad_request_error(
+            rustok_installer::EVENT_DELIVERY_UNAVAILABLE_MESSAGE,
+        ));
     }
 
     let persistence = InstallerPersistenceService::new(ctx.db_clone());

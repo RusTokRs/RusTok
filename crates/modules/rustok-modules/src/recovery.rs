@@ -200,7 +200,10 @@ pub(crate) async fn module_operation_recovery_plan(
         .await
         .map_err(recovery_persistence_error)?;
     let plan = ModuleOperationRecoveryPlan::from_snapshot(operation, states.remove(&operation_id));
-    snapshot.commit().await.map_err(recovery_persistence_error)?;
+    snapshot
+        .commit()
+        .await
+        .map_err(recovery_persistence_error)?;
     Ok(plan)
 }
 
@@ -216,14 +219,21 @@ pub(crate) async fn failed_module_operation_recovery_plans(
     crate::backend::set_tenant_scope(&snapshot, tenant_id)
         .await
         .map_err(recovery_persistence_error)?;
-    let operations =
-        ModuleOperationJournal::failed_for_tenant_with_limit(&snapshot, tenant_id, module_slug, limit)
-            .await
-            .map_err(recovery_persistence_error)?;
+    let operations = ModuleOperationJournal::failed_for_tenant_with_limit(
+        &snapshot,
+        tenant_id,
+        module_slug,
+        limit,
+    )
+    .await
+    .map_err(recovery_persistence_error)?;
     let mut states = operation_override_states(&snapshot, &operations)
         .await
         .map_err(recovery_persistence_error)?;
-    snapshot.commit().await.map_err(recovery_persistence_error)?;
+    snapshot
+        .commit()
+        .await
+        .map_err(recovery_persistence_error)?;
     Ok(operations
         .into_iter()
         .map(|operation| {

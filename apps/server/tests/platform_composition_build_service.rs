@@ -329,17 +329,25 @@ async fn unavailable_native_versions_leave_the_serving_snapshot_and_build_queue_
         let module_slug = "forum".to_owned();
         let version = "9.9.9".to_owned();
         let change = if upgrade {
-            PlatformCompositionModuleChange::Upgrade { module_slug, version }
+            PlatformCompositionModuleChange::Upgrade {
+                module_slug,
+                version,
+            }
         } else {
             manifest.modules.remove(&module_slug).unwrap();
             manifest
                 .settings
                 .default_enabled
                 .retain(|slug| slug != &module_slug);
-            PlatformCompositionModuleChange::Install { module_slug, version }
+            PlatformCompositionModuleChange::Install {
+                module_slug,
+                version,
+            }
         };
         let db = setup_db_with_manifest(true, &manifest).await;
-        let base = PlatformCompositionService::active_snapshot(&db).await.unwrap();
+        let base = PlatformCompositionService::active_snapshot(&db)
+            .await
+            .unwrap();
         let result = PlatformCompositionBuildService::apply_module_mutation_and_request_build(
             &db,
             Arc::new(NoopBuildEventPublisher),

@@ -227,7 +227,9 @@ async fn lock_static_module_policy_snapshot_in_transaction(
             let defaults = snapshot.manifest.settings.default_enabled.clone();
             let corequisites =
                 crate::modules::ManifestManager::module_policy_corequisites(&snapshot.manifest)
-                    .map_err(|error| ModuleLifecycleDbWriterError::Configuration(error.to_string()))?
+                    .map_err(|error| {
+                        ModuleLifecycleDbWriterError::Configuration(error.to_string())
+                    })?
                     .into_iter()
                     .flat_map(|(module_slug, required_modules)| {
                         required_modules.into_iter().map(
@@ -382,7 +384,9 @@ impl rustok_blog::services::ScheduledPublishAdmission for BlogScheduledPublishAd
             BlogError::invariant("Blog scheduled publication policy unavailable")
         })?;
         if !snapshot.manifest.modules.contains_key("blog") || !policy.decision("blog").enabled {
-            return Err(BlogError::Forbidden("Blog is not enabled for this tenant".into()));
+            return Err(BlogError::Forbidden(
+                "Blog is not enabled for this tenant".into(),
+            ));
         }
         Ok(())
     }

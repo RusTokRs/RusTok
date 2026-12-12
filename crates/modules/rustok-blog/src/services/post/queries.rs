@@ -541,7 +541,10 @@ impl PostService {
 
         let mut items = Vec::with_capacity(posts.len());
         for post in posts {
-            if versions.get(&post.id).is_none_or(|stamp| stamp.version != post.version) {
+            if versions
+                .get(&post.id)
+                .is_none_or(|stamp| stamp.version != post.version)
+            {
                 continue;
             }
             // `published_at` is stamped by every path that enters the published

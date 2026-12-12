@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 
-use crate::plan::{DatabaseEngine, InstallEnvironment, InstallEventDelivery, InstallPlan, SeedProfile};
+use crate::plan::{
+    DatabaseEngine, InstallEnvironment, InstallEventDelivery, InstallPlan, SeedProfile,
+};
 use crate::secrets::SecretMode;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,7 +53,10 @@ pub fn evaluate_preflight_with_host_capabilities(
 ) -> PreflightReport {
     let mut report = evaluate_preflight_with_deployment(plan, distribution_deployment_available);
     if !event_delivery_available {
-        report.issues.push(error(EVENT_DELIVERY_UNAVAILABLE_CODE, EVENT_DELIVERY_UNAVAILABLE_MESSAGE));
+        report.issues.push(error(
+            EVENT_DELIVERY_UNAVAILABLE_CODE,
+            EVENT_DELIVERY_UNAVAILABLE_MESSAGE,
+        ));
     }
     report
 }
@@ -89,7 +94,10 @@ pub fn evaluate_preflight_with_deployment(
 
     if plan.topology.event_delivery == InstallEventDelivery::Iggy {
         if plan.database.engine != DatabaseEngine::Postgres {
-            issues.push(error("iggy_requires_postgres", "Standalone Iggy installation requires PostgreSQL."));
+            issues.push(error(
+                "iggy_requires_postgres",
+                "Standalone Iggy installation requires PostgreSQL.",
+            ));
         }
         if plan.database.create_if_missing {
             issues.push(error(
@@ -262,24 +270,55 @@ mod tests {
         let mut plan = production_plan(
             DatabaseEngine::Sqlite,
             SecretValue::Reference {
-                reference: SecretRef { backend: "vault".into(), key: "admin".into() },
+                reference: SecretRef {
+                    backend: "vault".into(),
+                    key: "admin".into(),
+                },
             },
         );
-        plan.topology = plan.topology.with_event_delivery(InstallEventDelivery::Iggy);
+        plan.topology = plan
+            .topology
+            .with_event_delivery(InstallEventDelivery::Iggy);
         plan.database.create_if_missing = true;
         let report = evaluate_preflight(&plan);
-        assert!(report.issues.iter().any(|i| i.code == "iggy_requires_postgres"));
-        assert!(report.issues.iter().any(|i| i.code == "iggy_requires_prepared_database"));
+        assert!(
+            report
+                .issues
+                .iter()
+                .any(|i| i.code == "iggy_requires_postgres")
+        );
+        assert!(
+            report
+                .issues
+                .iter()
+                .any(|i| i.code == "iggy_requires_prepared_database")
+        );
         plan.database.engine = DatabaseEngine::Postgres;
         plan.database.create_if_missing = false;
         let report = evaluate_preflight(&plan);
-        assert!(!report.issues.iter().any(|i| i.code == "iggy_requires_postgres" || i.code == "iggy_requires_prepared_database"));
-        assert!(report.issues.iter().any(|i| i.code == "iggy_prepared_delivery_required"));
+        assert!(
+            !report
+                .issues
+                .iter()
+                .any(|i| i.code == "iggy_requires_postgres"
+                    || i.code == "iggy_requires_prepared_database")
+        );
+        assert!(
+            report
+                .issues
+                .iter()
+                .any(|i| i.code == "iggy_prepared_delivery_required")
+        );
         assert_eq!(crate::redact_install_plan(&plan)["event_delivery"], "iggy");
         assert!(InstallEventDelivery::parse_cli_value("outbox_iggy").is_err());
         let unavailable = evaluate_preflight_with_host_capabilities(&plan, true, false);
         assert!(!unavailable.passed());
-        assert!(unavailable.issues.iter().any(|i| i.code == EVENT_DELIVERY_UNAVAILABLE_CODE));
+        assert!(
+            unavailable
+                .issues
+                .iter()
+                .any(|i| i.code == EVENT_DELIVERY_UNAVAILABLE_CODE)
+        );
     }
 
     #[test]

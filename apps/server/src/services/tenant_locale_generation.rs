@@ -58,7 +58,8 @@ impl TenantLocaleGenerationHealth {
     }
 
     fn mark_ready(&self, observed_at: Instant, observed_epoch: u64) {
-        let mut state = self.state
+        let mut state = self
+            .state
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         // Supervisor failure notifications can arrive outside the async
@@ -69,7 +70,8 @@ impl TenantLocaleGenerationHealth {
     }
 
     fn mark_failed(&self) {
-        let mut state = self.state
+        let mut state = self
+            .state
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.verified_at = None;
@@ -86,9 +88,8 @@ impl TenantLocaleGenerationHealth {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .verified_at
             .is_some_and(|verified_at| {
-                self.verification_max_age.is_none_or(|max_age| {
-                    now.saturating_duration_since(verified_at) < max_age
-                })
+                self.verification_max_age
+                    .is_none_or(|max_age| now.saturating_duration_since(verified_at) < max_age)
             })
     }
 }
@@ -486,7 +487,8 @@ pub async fn start_tenant_locale_generation_listener(
         .shared_get::<TenantLocaleGenerationStartLock>()
         .unwrap_or(candidate);
     let stop = StopHandle::ensure(ctx);
-    let Some(mut start_guard) = await_worker_startup_or_stop(&stop, start_lock.0.lock()).await else {
+    let Some(mut start_guard) = await_worker_startup_or_stop(&stop, start_lock.0.lock()).await
+    else {
         return;
     };
 
@@ -562,20 +564,20 @@ pub(crate) async fn take_listener_tasks_for_shutdown(
     ctx: &ServerRuntimeContext,
 ) -> Vec<JoinHandle<()>> {
     let start_lock = ctx.shared_get_or_insert_with(TenantLocaleGenerationStartLock::default);
-    let mut start_guard = match tokio::time::timeout(Duration::from_secs(5), start_lock.0.lock()).await
-    {
-        Ok(guard) => guard,
-        Err(_) => {
-            tracing::warn!(
-                "Timed out waiting for tenant locale generation startup during shutdown"
-            );
-            crate::services::app_lifecycle::record_runtime_shutdown_failure(
-                ctx,
-                "tenant locale startup barrier",
-            );
-            return Vec::new();
-        }
-    };
+    let mut start_guard =
+        match tokio::time::timeout(Duration::from_secs(5), start_lock.0.lock()).await {
+            Ok(guard) => guard,
+            Err(_) => {
+                tracing::warn!(
+                    "Timed out waiting for tenant locale generation startup during shutdown"
+                );
+                crate::services::app_lifecycle::record_runtime_shutdown_failure(
+                    ctx,
+                    "tenant locale startup barrier",
+                );
+                return Vec::new();
+            }
+        };
     let mut tasks = std::mem::take(&mut *start_guard);
     if let Some(listener) = ctx.shared_take::<TenantLocaleGenerationListenerHandle>() {
         tasks.extend(listener.take_tasks());
@@ -753,7 +755,7 @@ async fn run_periodic_reconciliation_with_interval(
 
 #[cfg(test)]
 mod health_tests {
-    use super::{TenantLocaleGenerationHealth, TENANT_LOCALE_VERIFICATION_MAX_AGE};
+    use super::{TENANT_LOCALE_VERIFICATION_MAX_AGE, TenantLocaleGenerationHealth};
     use std::time::{Duration, Instant};
 
     #[test]

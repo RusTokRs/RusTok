@@ -3,21 +3,19 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use rustok_events_module::{
+    ConsumerLoopExit, ConsumerRetryPolicy, ContractConsumer, ContractDecodeFailure,
+    ContractDelivery, ContractEventDelivery, ContractPoison, DEFAULT_CONSUMER_IDLE_POLL_MS,
+    NeutralPoisonError, NeutralPoisonPolicy, consumer_idle_poll, establish_neutral_poison_result,
+    finish_iggy_consumer, lookup_neutral_poison_receipt,
+};
 use rustok_iggy_connector::migrations::{
-    ConsumerPoisonIdentity, ConsumerPoisonReceipt,
-    ConsumerPoisonReceiptState, ConsumerPoisonReceiptStore,
+    ConsumerPoisonIdentity, ConsumerPoisonReceipt, ConsumerPoisonReceiptState,
+    ConsumerPoisonReceiptStore,
 };
 use rustok_search::{
     FORUM_SEARCH_CONTRACT_CONSUMER_GROUP, FORUM_SEARCH_CONTRACT_TOPIC, ForumSearchContractIngress,
     ForumSearchContractIngressOutcome,
-};
-use rustok_events_module::{
-    ConsumerLoopExit, ConsumerRetryPolicy, ContractConsumer, ContractDecodeFailure,
-    NeutralPoisonError, NeutralPoisonPolicy, establish_neutral_poison_result,
-    lookup_neutral_poison_receipt,
-    ContractDelivery, ContractEventDelivery, ContractPoison, DEFAULT_CONSUMER_IDLE_POLL_MS,
-    consumer_idle_poll,
-    finish_iggy_consumer,
 };
 use tokio::task::JoinHandle;
 use uuid::Uuid;
@@ -170,26 +168,29 @@ pub async fn start_forum_search_contract_consumer_if_enabled(
     }
     let config = ForumSearchContractWorkerConfig::from_context(ctx)?;
 
-    let group = event_runtime.open_contract_consumer(
-        FORUM_SEARCH_CONTRACT_CONSUMER_GROUP,
-        FORUM_SEARCH_CONTRACT_TOPIC,
-        &stop.subscribe(),
-    )
-    .await
-    .map_err(|error| {
-        if matches!(&error, rustok_events_module::ConsumerOpenError::Close(_)) {
-            crate::services::app_lifecycle::record_runtime_shutdown_failure(
-                ctx,
-                "Forum Search contract consumer",
-            );
-        }
-        Error::Message(format!(
-            "Forum Search typed invalidation consumer startup failed: {error}"
-        ))
-    })?
-    .ok_or_else(|| {
-        Error::Message("Forum Search contract consumer startup interrupted by server shutdown".into())
-    })?;
+    let group = event_runtime
+        .open_contract_consumer(
+            FORUM_SEARCH_CONTRACT_CONSUMER_GROUP,
+            FORUM_SEARCH_CONTRACT_TOPIC,
+            &stop.subscribe(),
+        )
+        .await
+        .map_err(|error| {
+            if matches!(&error, rustok_events_module::ConsumerOpenError::Close(_)) {
+                crate::services::app_lifecycle::record_runtime_shutdown_failure(
+                    ctx,
+                    "Forum Search contract consumer",
+                );
+            }
+            Error::Message(format!(
+                "Forum Search typed invalidation consumer startup failed: {error}"
+            ))
+        })?
+        .ok_or_else(|| {
+            Error::Message(
+                "Forum Search contract consumer startup interrupted by server shutdown".into(),
+            )
+        })?;
 
     // The startup reservation excludes competing initializers; this short
     // registration gate excludes shutdown taking the handle between the final
@@ -268,7 +269,9 @@ async fn forum_search_contract_consumer_loop(
         )
         .await
         else {
-            tracing::info!("Forum Search typed invalidation consumer stopped before delivery admission");
+            tracing::info!(
+                "Forum Search typed invalidation consumer stopped before delivery admission"
+            );
             break ConsumerLoopExit::Stopped;
         };
 
@@ -308,7 +311,9 @@ async fn forum_search_contract_consumer_loop(
                     error_code = "forum_search_contract_receive_failed",
                     "Forum Search typed invalidation receive failed; broker offset remains uncommitted"
                 );
-                Err(ConsumerLoopExit::Failed("forum_search_contract_receive_failed"))
+                Err(ConsumerLoopExit::Failed(
+                    "forum_search_contract_receive_failed",
+                ))
             }
         };
         if let Err(exit) = result {
@@ -330,13 +335,16 @@ async fn process_contract_event(
 ) -> std::result::Result<(), ConsumerLoopExit> {
     // A durable poison decision takes precedence over a new owner effect,
     // even when a previously rejected envelope would now pass admission.
-    let identity = group.neutral_event_identity(&consumed).map_err(|_| {
-        ConsumerLoopExit::Failed("forum_search_semantic_poison_identity_failed")
-    })?;
-    if let Some(receipt) = lookup_poison_receipt(poison_receipts, &identity, config, stop_rx).await? {
+    let identity = group
+        .neutral_event_identity(&consumed)
+        .map_err(|_| ConsumerLoopExit::Failed("forum_search_semantic_poison_identity_failed"))?;
+    if let Some(receipt) =
+        lookup_poison_receipt(poison_receipts, &identity, config, stop_rx).await?
+    {
         return match receipt.state {
             ConsumerPoisonReceiptState::Published | ConsumerPoisonReceiptState::Acknowledged => {
-                acknowledge_event_with_receipt(group, poison_receipts, config, stop_rx, &consumed).await
+                acknowledge_event_with_receipt(group, poison_receipts, config, stop_rx, &consumed)
+                    .await
             }
             ConsumerPoisonReceiptState::Reserved | ConsumerPoisonReceiptState::Publishing => {
                 terminalize_semantic_poison(
@@ -349,7 +357,8 @@ async fn process_contract_event(
                     &identity,
                     &receipt.stable_error_code,
                     receipt.first_delivery_attempt_count,
-                ).await
+                )
+                .await
             }
         };
     }
@@ -399,7 +408,9 @@ async fn process_contract_event(
                     attempts = attempt,
                     "Forum Search durable inbox admission exhausted retries; broker offset remains uncommitted"
                 );
-                return Err(ConsumerLoopExit::Failed("forum_search_inbox_retry_exhausted"));
+                return Err(ConsumerLoopExit::Failed(
+                    "forum_search_inbox_retry_exhausted",
+                ));
             }
             Err(error) => {
                 tracing::warn!(
@@ -436,15 +447,16 @@ async fn terminalize_semantic_poison(
     stable_error_code: &str,
     observed_attempts: u32,
 ) -> std::result::Result<(), ConsumerLoopExit> {
-    let poison = consumed.semantic_poison(stable_error_code, observed_attempts)
-    .map_err(|_error| {
-        tracing::error!(
-            typed_envelope_id = %consumed.envelope().id(),
-            error_code = "forum_search_semantic_poison_identity_failed",
-            "Forum Search semantic poison identity failed; broker offset remains uncommitted"
-        );
-        ConsumerLoopExit::Failed("forum_search_semantic_poison_identity_failed")
-    })?;
+    let poison = consumed
+        .semantic_poison(stable_error_code, observed_attempts)
+        .map_err(|_error| {
+            tracing::error!(
+                typed_envelope_id = %consumed.envelope().id(),
+                error_code = "forum_search_semantic_poison_identity_failed",
+                "Forum Search semantic poison identity failed; broker offset remains uncommitted"
+            );
+            ConsumerLoopExit::Failed("forum_search_semantic_poison_identity_failed")
+        })?;
 
     establish_poison_result(
         group,
@@ -456,8 +468,7 @@ async fn terminalize_semantic_poison(
         &poison,
     )
     .await?;
-    acknowledge_event_with_receipt(group, poison_receipts, config, stop_rx, consumed)
-        .await
+    acknowledge_event_with_receipt(group, poison_receipts, config, stop_rx, consumed).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -477,7 +488,9 @@ async fn process_decode_failure(
                 ?error,
                 "Forum Search raw poison identity failed; broker offset remains uncommitted"
             );
-            return Err(ConsumerLoopExit::Failed("forum_search_raw_poison_identity_failed"));
+            return Err(ConsumerLoopExit::Failed(
+                "forum_search_raw_poison_identity_failed",
+            ));
         }
     };
     establish_poison_result(
@@ -490,14 +503,7 @@ async fn process_decode_failure(
         &poison,
     )
     .await?;
-    acknowledge_decode_failure_with_receipt(
-        group,
-        poison_receipts,
-        config,
-        stop_rx,
-        &failure,
-    )
-    .await
+    acknowledge_decode_failure_with_receipt(group, poison_receipts, config, stop_rx, &failure).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -511,23 +517,42 @@ async fn establish_poison_result(
     poison: &ContractPoison,
 ) -> std::result::Result<(), ConsumerLoopExit> {
     establish_neutral_poison_result(
-        group, poison_receipts, poison_publisher_id, neutral_policy(config),
-        stop_rx, identity, poison,
-    ).await.map(|_| ()).map_err(forum_poison_exit)
+        group,
+        poison_receipts,
+        poison_publisher_id,
+        neutral_policy(config),
+        stop_rx,
+        identity,
+        poison,
+    )
+    .await
+    .map(|_| ())
+    .map_err(forum_poison_exit)
 }
 
 fn neutral_policy(config: &ForumSearchContractWorkerConfig) -> NeutralPoisonPolicy {
-    NeutralPoisonPolicy { retry: config.retry, dlq_enabled: config.dlq_enabled, metrics_consumer: None }
+    NeutralPoisonPolicy {
+        retry: config.retry,
+        dlq_enabled: config.dlq_enabled,
+        metrics_consumer: None,
+    }
 }
 
 fn forum_poison_exit(error: NeutralPoisonError) -> ConsumerLoopExit {
     if error != NeutralPoisonError::Stopped {
-        tracing::warn!(?error, "Forum Search neutral poison operation did not complete");
+        tracing::warn!(
+            ?error,
+            "Forum Search neutral poison operation did not complete"
+        );
     }
     match error {
         NeutralPoisonError::Stopped => ConsumerLoopExit::Stopped,
-        NeutralPoisonError::Lookup => ConsumerLoopExit::Failed("forum_search_poison_receipt_lookup_failed"),
-        NeutralPoisonError::Settlement => ConsumerLoopExit::Failed("forum_search_poison_receipt_mark_failed"),
+        NeutralPoisonError::Lookup => {
+            ConsumerLoopExit::Failed("forum_search_poison_receipt_lookup_failed")
+        }
+        NeutralPoisonError::Settlement => {
+            ConsumerLoopExit::Failed("forum_search_poison_receipt_mark_failed")
+        }
         _ => ConsumerLoopExit::Failed("forum_search_poison_terminalization_failed"),
     }
 }
@@ -539,7 +564,8 @@ async fn lookup_poison_receipt(
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
 ) -> std::result::Result<Option<ConsumerPoisonReceipt>, ConsumerLoopExit> {
     lookup_neutral_poison_receipt(poison_receipts, identity, neutral_policy(config), stop_rx)
-        .await.map_err(forum_poison_exit)
+        .await
+        .map_err(forum_poison_exit)
 }
 
 async fn acknowledge_event(
@@ -586,9 +612,13 @@ async fn acknowledge_event_with_receipt(
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
     consumed: &ContractEventDelivery,
 ) -> std::result::Result<(), ConsumerLoopExit> {
-    group.acknowledge_neutral_event(poison_receipts, neutral_policy(config), stop_rx, consumed)
-        .await.map_err(|error| match error {
-            NeutralPoisonError::Acknowledgement { .. } => ConsumerLoopExit::Failed("forum_search_broker_ack_failed"),
+    group
+        .acknowledge_neutral_event(poison_receipts, neutral_policy(config), stop_rx, consumed)
+        .await
+        .map_err(|error| match error {
+            NeutralPoisonError::Acknowledgement { .. } => {
+                ConsumerLoopExit::Failed("forum_search_broker_ack_failed")
+            }
             _ => forum_poison_exit(error),
         })
 }
@@ -600,13 +630,22 @@ async fn acknowledge_decode_failure_with_receipt(
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
     failure: &ContractDecodeFailure,
 ) -> std::result::Result<(), ConsumerLoopExit> {
-    group.acknowledge_neutral_decode_failure(
-        poison_receipts, neutral_policy(config), stop_rx, failure,
-        "forum_search_decode_ack_failed", || std::future::ready(Ok(())),
-    ).await.map_err(|error| match error {
-        NeutralPoisonError::Acknowledgement { .. } => ConsumerLoopExit::Failed("forum_search_decode_ack_failed"),
-        _ => forum_poison_exit(error),
-    })
+    group
+        .acknowledge_neutral_decode_failure(
+            poison_receipts,
+            neutral_policy(config),
+            stop_rx,
+            failure,
+            "forum_search_decode_ack_failed",
+            || std::future::ready(Ok(())),
+        )
+        .await
+        .map_err(|error| match error {
+            NeutralPoisonError::Acknowledgement { .. } => {
+                ConsumerLoopExit::Failed("forum_search_decode_ack_failed")
+            }
+            _ => forum_poison_exit(error),
+        })
 }
 
 fn parse_bool(name: &str, value: &str) -> std::result::Result<bool, String> {

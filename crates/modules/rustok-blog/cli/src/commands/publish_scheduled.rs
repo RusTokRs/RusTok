@@ -44,11 +44,11 @@ pub fn parse_publish_scheduled_options(
     let cursor = scoped_cursor.map(|(_, cursor)| cursor);
     if request.dry_run && cursor.is_some() {
         return Err(CliCoreError::InvalidInput {
-            message: "--cursor is not supported with --dry-run; dry-run counts all due posts".into(),
+            message: "--cursor is not supported with --dry-run; dry-run counts all due posts"
+                .into(),
         });
     }
-    if scoped_cursor.is_some_and(|(scope, _)| scope != tenant_id)
-    {
+    if scoped_cursor.is_some_and(|(scope, _)| scope != tenant_id) {
         return Err(CliCoreError::InvalidInput {
             message: "--cursor requires the same tenant scope as the original invocation".into(),
         });
@@ -66,7 +66,8 @@ type ScopedContinuation = (Option<Uuid>, PublishScheduledContinuation);
 
 fn parse_cursor(value: &serde_json::Value) -> CliCoreResult<ScopedContinuation> {
     let invalid = || CliCoreError::InvalidInput {
-        message: "--cursor must be a valid next_cursor token returned by blog publish-scheduled".into(),
+        message: "--cursor must be a valid next_cursor token returned by blog publish-scheduled"
+            .into(),
     };
     let token = value
         .as_str()
@@ -177,15 +178,20 @@ pub(crate) async fn execute(
         if options.cursor.is_some_and(|(resume, _)| tenant_id < resume) {
             continue;
         }
-        let after = options.cursor.and_then(|(resume, after)| {
-            if resume == tenant_id { after } else { None }
-        });
+        let after = options.cursor.and_then(
+            |(resume, after)| {
+                if resume == tenant_id { after } else { None }
+            },
+        );
         if remaining == 0 {
             next_cursor = Some((tenant_id, after));
             break;
         }
         processed_tenants += 1;
-        match service.publish_scheduled_posts_after(tenant_id, remaining, after).await {
+        match service
+            .publish_scheduled_posts_after(tenant_id, remaining, after)
+            .await
+        {
             Ok((report, continuation)) => {
                 let attempted = report.published_ids.len() as u64 + report.unconfirmed_attempts;
                 remaining = remaining.saturating_sub(attempted as u32);
@@ -238,7 +244,9 @@ fn publication_outcome(
         ),
     };
     if unconfirmed_attempts > 0 {
-        message.push_str(&format!("; {unconfirmed_attempts} unconfirmed publication attempts"));
+        message.push_str(&format!(
+            "; {unconfirmed_attempts} unconfirmed publication attempts"
+        ));
     }
     if let Some(error) = &interruption {
         message.push_str(&format!("; publication pass interrupted: {error}"));
@@ -271,15 +279,24 @@ mod tests {
     #[test]
     fn partial_publication_preserves_committed_ids_and_reports_failure() {
         let id = Uuid::new_v4();
-        let outcome =
-            publication_outcome(None, vec![id], 1, 2, Some("database unavailable".into()), Some((id, None)));
+        let outcome = publication_outcome(
+            None,
+            vec![id],
+            1,
+            2,
+            Some("database unavailable".into()),
+            Some((id, None)),
+        );
         assert!(!outcome.is_success());
         assert_eq!(outcome.data["published_count"], 1);
         assert_eq!(outcome.data["published_post_ids"], serde_json::json!([id]));
         assert_eq!(outcome.data["processed_tenants"], 2);
         assert_eq!(outcome.data["unconfirmed_attempts"], 1);
         assert_eq!(outcome.data["interruption"], "database unavailable");
-        assert_eq!(parse_cursor(&outcome.data["next_cursor"]).unwrap(), (None, (id, None)));
+        assert_eq!(
+            parse_cursor(&outcome.data["next_cursor"]).unwrap(),
+            (None, (id, None))
+        );
         assert!(outcome.message.contains("interrupted"));
     }
 
@@ -303,14 +320,18 @@ mod continuation_tests {
     fn continuation_round_trips_and_rejects_other_tenant_or_dry_run() {
         let tenant = Uuid::new_v4();
         let post = Uuid::new_v4();
-        let token = serde_json::json!([tenant, [tenant, ["2026-12-01T12:00:00+00:00", post]]]).to_string();
+        let token =
+            serde_json::json!([tenant, [tenant, ["2026-12-01T12:00:00+00:00", post]]]).to_string();
         let mut request = CommandRequest {
             namespace: "blog".into(),
             name: "publish-scheduled".into(),
             args: serde_json::json!({"options": {"tenant_id": tenant, "cursor": token}}),
             dry_run: false,
         };
-        let cursor = parse_publish_scheduled_options(&request).unwrap().cursor.unwrap();
+        let cursor = parse_publish_scheduled_options(&request)
+            .unwrap()
+            .cursor
+            .unwrap();
         assert_eq!(cursor.0, tenant);
         assert_eq!(cursor.1.unwrap().1, post);
         let encoded = serde_json::json!(continuation_token(Some(tenant), cursor));
@@ -320,7 +341,10 @@ mod continuation_tests {
         request.dry_run = false;
         request.args["options"]["tenant_id"] = serde_json::json!(Uuid::new_v4());
         assert!(parse_publish_scheduled_options(&request).is_err());
-        request.args["options"].as_object_mut().unwrap().remove("tenant_id");
+        request.args["options"]
+            .as_object_mut()
+            .unwrap()
+            .remove("tenant_id");
         assert!(parse_publish_scheduled_options(&request).is_err());
         request.args["options"]["cursor"] = serde_json::json!(continuation_token(None, cursor));
         assert!(parse_publish_scheduled_options(&request).is_ok());
@@ -331,7 +355,10 @@ mod continuation_tests {
             serde_json::json!("invalid"),
             serde_json::json!("x".repeat(513)),
             serde_json::json!(serde_json::json!([null, [Uuid::nil(), null]]).to_string()),
-            serde_json::json!(serde_json::json!([tenant, [tenant, ["2026-12-01T12:00:00+00:00", Uuid::nil()]]]).to_string()),
+            serde_json::json!(
+                serde_json::json!([tenant, [tenant, ["2026-12-01T12:00:00+00:00", Uuid::nil()]]])
+                    .to_string()
+            ),
         ];
         for invalid in invalid_tokens {
             assert!(parse_cursor(&invalid).is_err());

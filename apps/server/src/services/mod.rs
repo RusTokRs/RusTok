@@ -44,13 +44,13 @@ mod email_admin_settings;
 pub mod event_bus;
 pub mod event_delivery_control_adapter;
 pub mod event_delivery_settings_service;
-#[cfg(all(feature = "mod-forum", feature = "mod-social_graph"))]
-pub mod journal_rebind_preflight;
 pub mod event_dlq_duplicate_alert_observability;
 pub mod event_dlq_duplicate_alert_observer;
 #[cfg(feature = "mod-forum")]
 #[path = "forum_audience_facts.rs"]
 mod forum_audience_facts_membership;
+#[cfg(all(feature = "mod-forum", feature = "mod-social_graph"))]
+pub mod journal_rebind_preflight;
 
 #[cfg(feature = "mod-forum")]
 pub mod forum_audience_facts {

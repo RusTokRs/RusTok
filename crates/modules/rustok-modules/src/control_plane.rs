@@ -954,7 +954,10 @@ impl ModuleControlPlane {
         limit: usize,
     ) -> Result<Vec<crate::ModuleOperationRecoveryPlan>, crate::ModuleOperationRecoveryError> {
         crate::recovery::failed_module_operation_recovery_plans(
-            &self.db, tenant_id, module_slug, limit,
+            &self.db,
+            tenant_id,
+            module_slug,
+            limit,
         )
         .await
     }

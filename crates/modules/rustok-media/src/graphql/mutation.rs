@@ -1,13 +1,16 @@
 use async_graphql::{Context, FieldError, Object, Result};
-use rustok_api::graphql::{GraphQLError, require_module_enabled};
 use rustok_api::Action;
+use rustok_api::graphql::{GraphQLError, require_module_enabled};
 use rustok_storage::StorageRuntime;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
 use crate::{MediaService, dto::UpsertTranslationInput};
 
-use super::{GqlMediaTranslation, MODULE_SLUG, UpsertMediaTranslationInput, authorize_media_tenant, media_graphql_error};
+use super::{
+    GqlMediaTranslation, MODULE_SLUG, UpsertMediaTranslationInput, authorize_media_tenant,
+    media_graphql_error,
+};
 
 #[derive(Default)]
 pub struct MediaMutation;
@@ -15,7 +18,12 @@ pub struct MediaMutation;
 #[Object]
 impl MediaMutation {
     /// Delete a media asset and remove it from storage.
-    async fn delete_media(&self, ctx: &Context<'_>, tenant_id: Option<Uuid>, id: Uuid) -> Result<bool> {
+    async fn delete_media(
+        &self,
+        ctx: &Context<'_>,
+        tenant_id: Option<Uuid>,
+        id: Uuid,
+    ) -> Result<bool> {
         if id.is_nil() {
             return Err(<FieldError as GraphQLError>::bad_user_input(
                 "media ID cannot be nil",

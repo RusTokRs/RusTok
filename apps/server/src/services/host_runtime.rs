@@ -171,10 +171,12 @@ pub fn initialize_host_runtime_context(ctx: &ServerRuntimeContext) -> Result<()>
     let host = host.with_shared_value(policy_reader);
     #[cfg(feature = "mod-blog")]
     let host = host.with_shared_value(rustok_blog::services::SharedScheduledPublishAdmission(
-        Arc::new(super::effective_module_policy::BlogScheduledPublishAdmission {
-            db: ctx.db_clone(),
-            registry,
-        }),
+        Arc::new(
+            super::effective_module_policy::BlogScheduledPublishAdmission {
+                db: ctx.db_clone(),
+                registry,
+            },
+        ),
     ));
     ctx.shared_insert(SharedHostRuntimeContext(host));
     Ok(())

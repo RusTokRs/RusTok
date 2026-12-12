@@ -194,7 +194,10 @@ mod tests {
             ready(Ok(u64::from(limit)))
         })
         .await;
-        assert_eq!(calls, vec![(tenant, MAX_PREVIEW_TOKEN_CLEANUP_BATCH), (tenant, 1)]);
+        assert_eq!(
+            calls,
+            vec![(tenant, MAX_PREVIEW_TOKEN_CLEANUP_BATCH), (tenant, 1)]
+        );
         assert!(outcome.is_success());
         assert_eq!(outcome.data["deleted_count"], options.limit);
         assert!(outcome.data["interruption"].is_null());
@@ -222,7 +225,12 @@ mod tests {
         assert_eq!(calls, vec![(first, 10), (second, 7)]);
         assert!(!outcome.is_success());
         assert_eq!(outcome.data["deleted_count"], 3);
-        assert!(outcome.data["interruption"].as_str().unwrap().contains(&second.to_string()));
+        assert!(
+            outcome.data["interruption"]
+                .as_str()
+                .unwrap()
+                .contains(&second.to_string())
+        );
     }
 
     #[tokio::test]
@@ -237,7 +245,13 @@ mod tests {
         let mut calls = Vec::new();
         let outcome = cleanup_tenants(options, vec![first, second, third], |id, limit| {
             calls.push((id, limit));
-            ready(Ok(if id == first { 0 } else if id == second { 4 } else { u64::from(limit) }))
+            ready(Ok(if id == first {
+                0
+            } else if id == second {
+                4
+            } else {
+                u64::from(limit)
+            }))
         })
         .await;
         assert_eq!(calls, vec![(first, 10), (second, 10), (third, 6)]);

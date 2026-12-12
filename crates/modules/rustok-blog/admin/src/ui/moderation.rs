@@ -7,7 +7,9 @@ use rustok_ui_leptos::{Button, ButtonVariant, Size};
 
 use crate::core;
 use crate::i18n::t;
-use crate::model::{BlogModerationComment, BlogModerationCommentList, BlogModerationOutcome, BlogModerationStatus};
+use crate::model::{
+    BlogModerationComment, BlogModerationCommentList, BlogModerationOutcome, BlogModerationStatus,
+};
 use crate::transport;
 
 const MODERATION_PAGE_SIZE: u64 = 20;
@@ -31,7 +33,8 @@ pub(crate) fn BlogModerationPanel() -> impl IntoView {
     let (page, set_page) = signal(1_u64);
     let busy_request = RwSignal::new(None::<core::ModerationRequest>);
     let pending_request = RwSignal::new(None::<core::ModerationRequest>);
-    let journal_scope = RwSignal::new(None::<(core::EditorPrincipal, String, core::creation::CreationScope)>);
+    let journal_scope =
+        RwSignal::new(None::<(core::EditorPrincipal, String, core::creation::CreationScope)>);
     let journal_epoch = RwSignal::new(uuid::Uuid::new_v4());
     let journal_failed = RwSignal::new(false);
     let moderation_rejected = RwSignal::new(None::<BlogModerationOutcome>);
@@ -47,23 +50,36 @@ pub(crate) fn BlogModerationPanel() -> impl IntoView {
         journal_failed.set(false);
         moderation_rejected.set(None);
         set_page.set(1);
-        let Some(post_id) = selected else { return; };
+        let Some(post_id) = selected else {
+            return;
+        };
         let credential = token.get();
         spawn_local(async move {
-            let result = transport::fetch_creation_scope(credential.clone(), owner.tenant.clone()).await;
+            let result =
+                transport::fetch_creation_scope(credential.clone(), owner.tenant.clone()).await;
             if journal_epoch.try_get_untracked() != Some(epoch)
                 || principal.try_get_untracked().as_ref() != Some(&owner)
                 || token.try_get_untracked() != Some(credential.clone())
-                || core::moderation_post_id(selected_post_query.try_get_untracked().flatten()).as_deref() != Some(post_id.as_str())
-            { return; }
+                || core::moderation_post_id(selected_post_query.try_get_untracked().flatten())
+                    .as_deref()
+                    != Some(post_id.as_str())
+            {
+                return;
+            }
             match result {
                 Ok(scope) if scope.matches_actor(owner.actor_id.as_deref()) => {
                     let saved = transport::creation_journal::load_moderation(scope, &post_id).await;
                     if journal_epoch.try_get_untracked() != Some(epoch)
                         || principal.try_get_untracked().as_ref() != Some(&owner)
                         || token.try_get_untracked() != Some(credential)
-                        || core::moderation_post_id(selected_post_query.try_get_untracked().flatten()).as_deref() != Some(post_id.as_str())
-                    { return; }
+                        || core::moderation_post_id(
+                            selected_post_query.try_get_untracked().flatten(),
+                        )
+                        .as_deref()
+                            != Some(post_id.as_str())
+                    {
+                        return;
+                    }
                     match saved {
                         Ok(saved) => {
                             pending_request.set(saved);
@@ -79,14 +95,22 @@ pub(crate) fn BlogModerationPanel() -> impl IntoView {
 
     // Resolved by the request: the page mounts inside the `Async` admin layout, so a
     // `LocalResource` here leaves the reader with the `Suspense` fallback.
-    let queue_key = Memo::new(move |_| core::ModerationQueueKey::new(
-        selected_post_query.get(), principal.get(), page.get(), refresh_nonce.get(),
-    ));
+    let queue_key = Memo::new(move |_| {
+        core::ModerationQueueKey::new(
+            selected_post_query.get(),
+            principal.get(),
+            page.get(),
+            refresh_nonce.get(),
+        )
+    });
     let comments_resource = Resource::new(
         move || (queue_key.get(), token.get(), resource_locale.clone()),
         move |(key, token, locale)| async move {
             let Some(post_id) = key.post_id.clone() else {
-                return Ok::<Option<(core::ModerationQueueKey, BlogModerationCommentList)>, transport::ApiError>(None);
+                return Ok::<
+                    Option<(core::ModerationQueueKey, BlogModerationCommentList)>,
+                    transport::ApiError,
+                >(None);
             };
             transport::fetch_moderation_comments(
                 token,
@@ -111,65 +135,123 @@ pub(crate) fn BlogModerationPanel() -> impl IntoView {
         }
     });
 
-    let submit = Callback::new(move |decision: Option<(String, String, BlogModerationStatus)>| {
-        if journal_failed.get_untracked() || !core::ModerationRequest::can_start(busy_request.get_untracked().as_ref()) { return; }
-        let Some((owner, post_id, scope)) = journal_scope.get_untracked() else { return; };
-        if principal.get_untracked() != owner
-            || core::moderation_post_id(selected_post_query.get_untracked()).as_deref() != Some(post_id.as_str())
-        { return; }
-        let pending = pending_request.get_untracked();
-        let retry = pending.is_some();
-        let request = match (pending, decision) {
-            (Some(request), None) => request,
-            (None, Some((comment_id, expected_revision, status))) => {
-                // Never start a new command from a queue belonging to an old
-                // post/principal/page or to the pre-acknowledgement generation.
-                let Some(Ok(Some((key, comments)))) = untrack(|| comments_resource.get()) else { return; };
-                if key != queue_key.get_untracked()
-                    || key.corrected_page(MODERATION_PAGE_SIZE, comments.total) != key.page
-                    || !comments.items.iter().any(|comment| comment.id == comment_id && comment.revision == expected_revision)
-                { return; }
-                core::ModerationRequest::new(Some(post_id), comment_id, expected_revision, status, action_locale.clone())
-            },
-            _ => return,
-        };
-        let credential = token.get_untracked();
-        let tenant = tenant.get_untracked();
-        let epoch = journal_epoch.get_untracked();
-        moderation_rejected.set(None);
-        // Fence synchronous clicks before the asynchronous IndexedDB admission.
-        busy_request.set(Some(request.clone()));
-        spawn_local(async move {
-            let is_current = || {
-                request.is_current_attempt(epoch, journal_epoch.try_get_untracked(), busy_request.try_get_untracked().flatten().as_ref())
-                    && principal.try_get_untracked().as_ref() == Some(&owner)
-                    && token.try_get_untracked() == Some(credential.clone())
-                    && request.targets_post(core::moderation_post_id(selected_post_query.try_get_untracked().flatten()).as_deref())
-            };
-            let admission = transport::creation_journal::retain_moderation(scope, &request, retry).await;
-            if !is_current() { return; }
-            if admission.is_err() {
-                journal_failed.set(true);
-                busy_request.set(None);
+    let submit = Callback::new(
+        move |decision: Option<(String, String, BlogModerationStatus)>| {
+            if journal_failed.get_untracked()
+                || !core::ModerationRequest::can_start(busy_request.get_untracked().as_ref())
+            {
                 return;
             }
-            pending_request.set(Some(request.clone()));
-            let result = transport::moderate_comment(credential.clone(), tenant, scope, request.comment_id().to_string(), request.command_id(), request.expected_revision().to_string(), request.status(), request.locale()).await;
-            let acknowledged = result.is_ok();
-            let rejected = result.ok().filter(|outcome| *outcome != BlogModerationOutcome::Applied);
-            if !is_current() { return; }
-            let cleanup_failed = acknowledged && transport::creation_journal::clear_moderation(scope, &request).await.is_err();
-            if !is_current() { return; }
-            if cleanup_failed { journal_failed.set(true); }
-            else if acknowledged {
-                pending_request.set(None);
-                moderation_rejected.set(rejected);
-                set_refresh_nonce.update(|value| *value += 1);
+            let Some((owner, post_id, scope)) = journal_scope.get_untracked() else {
+                return;
+            };
+            if principal.get_untracked() != owner
+                || core::moderation_post_id(selected_post_query.get_untracked()).as_deref()
+                    != Some(post_id.as_str())
+            {
+                return;
             }
-            busy_request.set(None);
+            let pending = pending_request.get_untracked();
+            let retry = pending.is_some();
+            let request = match (pending, decision) {
+                (Some(request), None) => request,
+                (None, Some((comment_id, expected_revision, status))) => {
+                    // Never start a new command from a queue belonging to an old
+                    // post/principal/page or to the pre-acknowledgement generation.
+                    let Some(Ok(Some((key, comments)))) = untrack(|| comments_resource.get())
+                    else {
+                        return;
+                    };
+                    if key != queue_key.get_untracked()
+                        || key.corrected_page(MODERATION_PAGE_SIZE, comments.total) != key.page
+                        || !comments.items.iter().any(|comment| {
+                            comment.id == comment_id && comment.revision == expected_revision
+                        })
+                    {
+                        return;
+                    }
+                    core::ModerationRequest::new(
+                        Some(post_id),
+                        comment_id,
+                        expected_revision,
+                        status,
+                        action_locale.clone(),
+                    )
+                }
+                _ => return,
+            };
+            let credential = token.get_untracked();
+            let tenant = tenant.get_untracked();
+            let epoch = journal_epoch.get_untracked();
+            moderation_rejected.set(None);
+            // Fence synchronous clicks before the asynchronous IndexedDB admission.
+            busy_request.set(Some(request.clone()));
+            spawn_local(async move {
+                let is_current = || {
+                    request.is_current_attempt(
+                        epoch,
+                        journal_epoch.try_get_untracked(),
+                        busy_request.try_get_untracked().flatten().as_ref(),
+                    ) && principal.try_get_untracked().as_ref() == Some(&owner)
+                        && token.try_get_untracked() == Some(credential.clone())
+                        && request.targets_post(
+                            core::moderation_post_id(
+                                selected_post_query.try_get_untracked().flatten(),
+                            )
+                            .as_deref(),
+                        )
+                };
+                let admission =
+                    transport::creation_journal::retain_moderation(scope, &request, retry).await;
+                if !is_current() {
+                    return;
+                }
+                if admission.is_err() {
+                    journal_failed.set(true);
+                    busy_request.set(None);
+                    return;
+                }
+                pending_request.set(Some(request.clone()));
+                let result = transport::moderate_comment(
+                    credential.clone(),
+                    tenant,
+                    scope,
+                    request.comment_id().to_string(),
+                    request.command_id(),
+                    request.expected_revision().to_string(),
+                    request.status(),
+                    request.locale(),
+                )
+                .await;
+                let acknowledged = result.is_ok();
+                let rejected = result
+                    .ok()
+                    .filter(|outcome| *outcome != BlogModerationOutcome::Applied);
+                if !is_current() {
+                    return;
+                }
+                let cleanup_failed = acknowledged
+                    && transport::creation_journal::clear_moderation(scope, &request)
+                        .await
+                        .is_err();
+                if !is_current() {
+                    return;
+                }
+                if cleanup_failed {
+                    journal_failed.set(true);
+                } else if acknowledged {
+                    pending_request.set(None);
+                    moderation_rejected.set(rejected);
+                    set_refresh_nonce.update(|value| *value += 1);
+                }
+                busy_request.set(None);
+            });
+        },
+    );
+    let moderate_comment =
+        Callback::new(move |decision: (String, String, BlogModerationStatus)| {
+            submit.run(Some(decision))
         });
-    });
-    let moderate_comment = Callback::new(move |decision: (String, String, BlogModerationStatus)| submit.run(Some(decision)));
     let previous_page = Callback::new(move |_| {
         set_page.update(|value| *value = value.saturating_sub(1).max(1));
     });

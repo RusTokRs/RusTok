@@ -1,8 +1,8 @@
 use crate::error::Error;
 use crate::error::Result;
 use async_trait::async_trait;
-use rustok_cache::LocalCache;
 use once_cell::sync::Lazy;
+use rustok_cache::LocalCache;
 use sea_orm::DatabaseConnection;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};

@@ -517,7 +517,13 @@ async fn artifact_download_snapshot_exposes_only_attached_delivery_facts() {
     assert_eq!(attached.checksum_sha256, checksum);
     assert_eq!(attached.size_bytes, 7);
     for id in ["foreign", "oversized"] {
-        assert!(service.publish_artifact_download_snapshot(id).await.unwrap().is_none());
+        assert!(
+            service
+                .publish_artifact_download_snapshot(id)
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
     assert!(
         service

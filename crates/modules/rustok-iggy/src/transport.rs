@@ -98,22 +98,37 @@ impl IggyDrainObserver {
         let connector = ExternalConnector::new();
         // Preserve the original config for the route fingerprint; bundled
         // settings map to its existing loopback endpoint, not a new process.
-        connector.connect(&ConnectorConfig::from(&config)).await
+        connector
+            .connect(&ConnectorConfig::from(&config))
+            .await
             .map_err(|error| rustok_core::Error::External(error.to_string()))?;
         let result = async {
-            connector.admit_existing_topology(
-                &config.topology.stream_name, &["domain", "system", crate::MODULE_BUILD_TOPIC, "dlq"],
-            ).await.map_err(|error| rustok_core::Error::External(error.to_string()))?;
-            let observed = connector.verify_topology_identity().await
+            connector
+                .admit_existing_topology(
+                    &config.topology.stream_name,
+                    &["domain", "system", crate::MODULE_BUILD_TOPIC, "dlq"],
+                )
+                .await
+                .map_err(|error| rustok_core::Error::External(error.to_string()))?;
+            let observed = connector
+                .verify_topology_identity()
+                .await
                 .map_err(|error| rustok_core::Error::External(error.to_string()))?;
             let route = IggyTransport::route_from_identity(&config, &observed);
             if expected_route.is_some_and(|expected| route != expected) {
-                return Err(rustok_core::Error::Validation("Iggy offline observer route mismatch".into()));
+                return Err(rustok_core::Error::Validation(
+                    "Iggy offline observer route mismatch".into(),
+                ));
             }
             Ok(route)
-        }.await;
+        }
+        .await;
         match result {
-            Ok(route) => Ok(Self { config, connector, route }),
+            Ok(route) => Ok(Self {
+                config,
+                connector,
+                route,
+            }),
             Err(error) => {
                 if let Err(close_error) = connector.shutdown().await {
                     tracing::error!(%close_error, "Failed to close rejected Iggy drain observer");
@@ -127,13 +142,21 @@ impl IggyDrainObserver {
         &self.route
     }
 
-    pub async fn verify_paused_group_drain(&self, group: &str, topic: &str) -> Result<IggyCutoverBoundary> {
+    pub async fn verify_paused_group_drain(
+        &self,
+        group: &str,
+        topic: &str,
+    ) -> Result<IggyCutoverBoundary> {
         verify_paused_drain(&self.config, &self.connector, &self.route, group, topic).await
     }
 
     /// First-cutover target policy: an existing empty topic and idle group
     /// with no committed positions. Never seed offsets to skip target data.
-    pub async fn verify_pristine_group(&self, group: &str, topic: &str) -> Result<IggyCutoverBoundary> {
+    pub async fn verify_pristine_group(
+        &self,
+        group: &str,
+        topic: &str,
+    ) -> Result<IggyCutoverBoundary> {
         let boundary = self.verify_paused_group_drain(group, topic).await?;
         require_pristine_offsets(boundary.offsets())?;
         Ok(boundary)
@@ -149,8 +172,11 @@ impl IggyDrainObserver {
         pristine: bool,
     ) -> Result<Vec<IggyCutoverBoundary>> {
         verify_route_identity(&self.config, &self.connector, &self.route).await?;
-        let inventory = self.connector.list_groups(&self.config.topology.stream_name, topic)
-            .await.map_err(|error| rustok_core::Error::External(error.to_string()))?;
+        let inventory = self
+            .connector
+            .list_groups(&self.config.topology.stream_name, topic)
+            .await
+            .map_err(|error| rustok_core::Error::External(error.to_string()))?;
         require_group_inventory(&inventory, required_groups)?;
         let mut boundaries = Vec::with_capacity(inventory.len());
         for (group, &id) in &inventory {
@@ -160,14 +186,21 @@ impl IggyDrainObserver {
                 self.verify_paused_group_drain(group, topic).await?
             };
             if boundary.group_id() != id {
-                return Err(rustok_core::Error::Validation("Iggy offline group identity changed".into()));
+                return Err(rustok_core::Error::Validation(
+                    "Iggy offline group identity changed".into(),
+                ));
             }
             boundaries.push(boundary);
         }
-        let after = self.connector.list_groups(&self.config.topology.stream_name, topic)
-            .await.map_err(|error| rustok_core::Error::External(error.to_string()))?;
+        let after = self
+            .connector
+            .list_groups(&self.config.topology.stream_name, topic)
+            .await
+            .map_err(|error| rustok_core::Error::External(error.to_string()))?;
         if inventory != after {
-            return Err(rustok_core::Error::Validation("Iggy offline group inventory changed".into()));
+            return Err(rustok_core::Error::Validation(
+                "Iggy offline group inventory changed".into(),
+            ));
         }
         verify_route_identity(&self.config, &self.connector, &self.route).await?;
         Ok(boundaries)
@@ -183,8 +216,11 @@ impl IggyDrainObserver {
         // Validate all topics before the first broker mutation.
         for (topic, groups) in required {
             verify_route_identity(&self.config, &self.connector, &self.route).await?;
-            let observed = self.connector.inspect_pristine_group_inventory(stream, topic)
-                .await.map_err(|error| rustok_core::Error::External(error.to_string()))?;
+            let observed = self
+                .connector
+                .inspect_pristine_group_inventory(stream, topic)
+                .await
+                .map_err(|error| rustok_core::Error::External(error.to_string()))?;
             require_pristine_provisioning_subset(&observed, groups)?;
             inventories.insert(topic, observed);
         }
@@ -194,33 +230,50 @@ impl IggyDrainObserver {
                     continue;
                 }
                 verify_route_identity(&self.config, &self.connector, &self.route).await?;
-                let id = self.connector.create_pristine_consumer_group(stream, topic, group, &observed)
-                    .await.map_err(|error| rustok_core::Error::External(error.to_string()))?;
+                let id = self
+                    .connector
+                    .create_pristine_consumer_group(stream, topic, group, &observed)
+                    .await
+                    .map_err(|error| rustok_core::Error::External(error.to_string()))?;
                 observed.insert(group.clone(), id);
             }
-            if self.connector.inspect_pristine_group_inventory(stream, topic).await
-                .map_err(|error| rustok_core::Error::External(error.to_string()))? != observed
+            if self
+                .connector
+                .inspect_pristine_group_inventory(stream, topic)
+                .await
+                .map_err(|error| rustok_core::Error::External(error.to_string()))?
+                != observed
             {
-                return Err(rustok_core::Error::Validation("Iggy installation group inventory changed".into()));
+                return Err(rustok_core::Error::Validation(
+                    "Iggy installation group inventory changed".into(),
+                ));
             }
         }
         verify_route_identity(&self.config, &self.connector, &self.route).await
     }
 
     pub async fn shutdown(&self) -> Result<()> {
-        self.connector.shutdown().await
+        self.connector
+            .shutdown()
+            .await
             .map_err(|error| rustok_core::Error::External(error.to_string()))
     }
 }
 
 #[cfg(feature = "iggy")]
-fn require_pristine_provisioning_subset(inventory: &BTreeMap<String, u32>, required: &[String]) -> Result<()> {
+fn require_pristine_provisioning_subset(
+    inventory: &BTreeMap<String, u32>,
+    required: &[String],
+) -> Result<()> {
     let names: std::collections::BTreeSet<_> = required.iter().collect();
-    if names.is_empty() || names.len() != required.len()
+    if names.is_empty()
+        || names.len() != required.len()
         || names.iter().any(|name| name.trim().is_empty())
         || inventory.keys().any(|group| !names.contains(group))
     {
-        return Err(rustok_core::Error::Validation("Iggy installation has undeclared or invalid consumer groups".into()));
+        return Err(rustok_core::Error::Validation(
+            "Iggy installation has undeclared or invalid consumer groups".into(),
+        ));
     }
     Ok(())
 }
@@ -230,15 +283,26 @@ fn require_pristine_provisioning_subset(inventory: &BTreeMap<String, u32>, requi
 fn pristine_group_provisioning_allows_only_declared_subsets() {
     let required = vec!["host".to_owned(), "owner".to_owned()];
     assert!(require_pristine_provisioning_subset(&BTreeMap::new(), &required).is_ok());
-    assert!(require_pristine_provisioning_subset(&BTreeMap::from([("host".into(), 1)]), &required).is_ok());
-    assert!(require_pristine_provisioning_subset(&BTreeMap::from([("other".into(), 2)]), &required).is_err());
-    assert!(require_pristine_provisioning_subset(&BTreeMap::new(), &["host".into(), "host".into()]).is_err());
+    assert!(
+        require_pristine_provisioning_subset(&BTreeMap::from([("host".into(), 1)]), &required)
+            .is_ok()
+    );
+    assert!(
+        require_pristine_provisioning_subset(&BTreeMap::from([("other".into(), 2)]), &required)
+            .is_err()
+    );
+    assert!(
+        require_pristine_provisioning_subset(&BTreeMap::new(), &["host".into(), "host".into()])
+            .is_err()
+    );
     assert!(require_pristine_provisioning_subset(&BTreeMap::new(), &[]).is_err());
 }
 
 fn require_group_inventory(inventory: &BTreeMap<String, u32>, required: &[&str]) -> Result<()> {
     if required.is_empty() || required.iter().any(|group| !inventory.contains_key(*group)) {
-        return Err(rustok_core::Error::Validation("Iggy offline drain lacks required consumer groups".into()));
+        return Err(rustok_core::Error::Validation(
+            "Iggy offline drain lacks required consumer groups".into(),
+        ));
     }
     Ok(())
 }
@@ -286,17 +350,30 @@ async fn verify_paused_drain(
         ));
     }
     verify_route_identity(config, connector, route).await?;
-    let group = connector.verify_paused_group_drain(&config.topology.stream_name, topic, group)
-        .await.map_err(|error| rustok_core::Error::External(error.to_string()))?;
+    let group = connector
+        .verify_paused_group_drain(&config.topology.stream_name, topic, group)
+        .await
+        .map_err(|error| rustok_core::Error::External(error.to_string()))?;
     verify_route_identity(config, connector, route).await?;
-    Ok(IggyCutoverBoundary { route: route.to_owned(), group })
+    Ok(IggyCutoverBoundary {
+        route: route.to_owned(),
+        group,
+    })
 }
 
-async fn verify_route_identity(config: &IggyConfig, connector: &dyn IggyConnector, route: &str) -> Result<()> {
-    let observed = connector.verify_topology_identity().await
+async fn verify_route_identity(
+    config: &IggyConfig,
+    connector: &dyn IggyConnector,
+    route: &str,
+) -> Result<()> {
+    let observed = connector
+        .verify_topology_identity()
+        .await
         .map_err(|error| rustok_core::Error::External(error.to_string()))?;
     if IggyTransport::route_from_identity(config, &observed) != route {
-        return Err(rustok_core::Error::External("Iggy admitted route changed".into()));
+        return Err(rustok_core::Error::External(
+            "Iggy admitted route changed".into(),
+        ));
     }
     Ok(())
 }
@@ -491,7 +568,14 @@ impl IggyTransport {
         group: &str,
         topic: &str,
     ) -> Result<IggyCutoverBoundary> {
-        verify_paused_drain(&self.config, self.connector.as_ref(), &self.admitted_route, group, topic).await
+        verify_paused_drain(
+            &self.config,
+            self.connector.as_ref(),
+            &self.admitted_route,
+            group,
+            topic,
+        )
+        .await
     }
 
     /// Initializes a paused group after the caller proves the old delivery

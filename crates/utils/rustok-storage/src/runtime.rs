@@ -73,7 +73,9 @@ impl StorageRuntime {
         #[cfg(unix)]
         let local_placement = {
             if read_local_placement(&base_dir)? != identity {
-                return Err(config_error("native local storage root changed during construction"));
+                return Err(config_error(
+                    "native local storage root changed during construction",
+                ));
             }
             Some(LocalPlacement { identity })
         };
@@ -141,7 +143,9 @@ impl StorageRuntime {
     #[cfg(unix)]
     pub fn local_storage_placement(&self) -> object_store::Result<LocalStoragePlacement> {
         self.verify_original_backend()?;
-        let placement = self.local_placement.as_ref()
+        let placement = self
+            .local_placement
+            .as_ref()
             .filter(|_| self.kind == StorageKind::Local)
             .ok_or_else(|| config_error("native local storage placement is unavailable"))?;
         if read_local_placement(&placement.identity.canonical_root)? != placement.identity {
@@ -182,16 +186,20 @@ impl StorageRuntime {
             tokio::task::spawn_blocking(move || {
                 let placement = runtime.local_storage_placement()?;
                 for path in &paths {
-                    let directories = inspect_local_cleanup_path(&placement, path, require_absence)?;
+                    let directories =
+                        inspect_local_cleanup_path(&placement, path, require_absence)?;
                     if require_absence {
                         // Sync bottom-up even if automatic cleanup removed
                         // the immediate parent (or multiple parents).
                         for (directory, device, inode) in directories.iter().rev() {
                             use std::os::unix::fs::MetadataExt;
-                            let handle = std::fs::File::open(directory).map_err(local_cleanup_error)?;
+                            let handle =
+                                std::fs::File::open(directory).map_err(local_cleanup_error)?;
                             let meta = handle.metadata().map_err(local_cleanup_error)?;
                             if !meta.is_dir() || meta.dev() != *device || meta.ino() != *inode {
-                                return Err(config_error("local cleanup directory identity changed"));
+                                return Err(config_error(
+                                    "local cleanup directory identity changed",
+                                ));
                             }
                             handle.sync_all().map_err(local_cleanup_error)?;
                         }
@@ -202,7 +210,9 @@ impl StorageRuntime {
                 }
                 runtime.local_storage_placement()?;
                 Ok(())
-            }).await.map_err(|source| object_store::Error::Generic {
+            })
+            .await
+            .map_err(|source| object_store::Error::Generic {
                 store: "LocalFileSystem",
                 source: Box::new(source),
             })?
@@ -210,7 +220,9 @@ impl StorageRuntime {
         #[cfg(not(unix))]
         {
             let _ = (paths, require_absence);
-            Err(config_error("native local cleanup durability requires Unix"))
+            Err(config_error(
+                "native local cleanup durability requires Unix",
+            ))
         }
     }
 
@@ -285,7 +297,10 @@ impl StorageRuntime {
 
 #[cfg(unix)]
 fn local_cleanup_error(source: std::io::Error) -> object_store::Error {
-    object_store::Error::Generic { store: "LocalFileSystem", source: Box::new(source) }
+    object_store::Error::Generic {
+        store: "LocalFileSystem",
+        source: Box::new(source),
+    }
 }
 
 #[cfg(unix)]
@@ -294,7 +309,9 @@ fn read_local_placement(root: &std::path::Path) -> object_store::Result<LocalSto
     let meta = std::fs::symlink_metadata(root).map_err(local_cleanup_error)?;
     validate_local_root_metadata(&meta)?;
     if std::fs::canonicalize(root).map_err(local_cleanup_error)? != root {
-        return Err(config_error("native local storage root is no longer canonical"));
+        return Err(config_error(
+            "native local storage root is no longer canonical",
+        ));
     }
     Ok(LocalStoragePlacement {
         canonical_root: root.to_path_buf(),
@@ -309,11 +326,16 @@ fn inspect_local_cleanup_path(
     path: &object_store::path::Path,
     require_absence: bool,
 ) -> object_store::Result<Vec<(PathBuf, u64, u64)>> {
-    use std::{fs, os::unix::fs::{MetadataExt, PermissionsExt}};
+    use std::{
+        fs,
+        os::unix::fs::{MetadataExt, PermissionsExt},
+    };
     let segments: Vec<_> = path.as_ref().split('/').collect();
     // Native path mapping is only asserted for this canonical ASCII subset.
     if segments.is_empty() || !segments.iter().all(|segment| safe_url_segment(segment)) {
-        return Err(config_error("local cleanup requires canonical ASCII path segments"));
+        return Err(config_error(
+            "local cleanup requires canonical ASCII path segments",
+        ));
     }
     if read_local_placement(&placement.canonical_root)? != *placement {
         return Err(config_error("native local storage root identity changed"));
@@ -332,14 +354,18 @@ fn inspect_local_cleanup_path(
         }
         if index + 1 == segments.len() {
             if require_absence || !metadata.is_file() || metadata.nlink() != 1 {
-                return Err(config_error("local cleanup path is not an absent or single-link regular object"));
+                return Err(config_error(
+                    "local cleanup path is not an absent or single-link regular object",
+                ));
             }
         } else {
             if !metadata.is_dir() {
                 return Err(config_error("local cleanup ancestor is not a directory"));
             }
             if metadata.permissions().mode() & 0o022 != 0 {
-                return Err(config_error("local cleanup ancestor must not be group- or world-writable"));
+                return Err(config_error(
+                    "local cleanup ancestor must not be group- or world-writable",
+                ));
             }
             directories.push((current.clone(), metadata.dev(), metadata.ino()));
         }
@@ -358,7 +384,9 @@ fn validate_signing_request(
     if expires_in < std::time::Duration::from_secs(1)
         || expires_in > std::time::Duration::from_secs(7 * 24 * 60 * 60)
     {
-        return Err(config_error("signed URL validity must be between one second and seven days"));
+        return Err(config_error(
+            "signed URL validity must be between one second and seven days",
+        ));
     }
     Ok(())
 }
@@ -370,7 +398,10 @@ fn non_empty(value: Option<&str>) -> Option<&str> {
 fn config_error(message: &'static str) -> object_store::Error {
     object_store::Error::Generic {
         store: "StorageRuntime",
-        source: Box::new(std::io::Error::new(std::io::ErrorKind::InvalidInput, message)),
+        source: Box::new(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            message,
+        )),
     }
 }
 
@@ -378,17 +409,23 @@ fn safe_url_segment(value: &str) -> bool {
     !value.is_empty()
         && value != "."
         && value != ".."
-        && value.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~')
-        })
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~'))
 }
 
 fn normalize_public_base_url(value: Option<&str>) -> object_store::Result<Option<String>> {
     let Some(value) = non_empty(value) else {
         return Ok(None);
     };
-    let invalid = || config_error("public storage base must be an HTTP(S) URL or a root-relative path without credentials, query or fragment");
-    if value.chars().any(|ch| ch.is_whitespace() || ch.is_control())
+    let invalid = || {
+        config_error(
+            "public storage base must be an HTTP(S) URL or a root-relative path without credentials, query or fragment",
+        )
+    };
+    if value
+        .chars()
+        .any(|ch| ch.is_whitespace() || ch.is_control())
         || value.contains(['\\', '?', '#'])
     {
         return Err(invalid());
@@ -488,7 +525,9 @@ fn sync_local_root_chain(
         let directory = fs::File::open(path)?;
         let metadata = directory.metadata()?;
         if !metadata.is_dir() || metadata.dev() != device {
-            return Err(std::io::Error::other("local storage ancestor changed during initialization"));
+            return Err(std::io::Error::other(
+                "local storage ancestor changed during initialization",
+            ));
         }
         sync(path, &directory)?;
     }
@@ -497,21 +536,27 @@ fn sync_local_root_chain(
 
 fn validate_local_root_metadata(metadata: &std::fs::Metadata) -> object_store::Result<()> {
     if !metadata.is_dir() || metadata.file_type().is_symlink() {
-        return Err(config_error("local storage root must be a real directory, not a symlink"));
+        return Err(config_error(
+            "local storage root must be a real directory, not a symlink",
+        ));
     }
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
         if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return Err(config_error("local storage root must not be a reparse point"));
+            return Err(config_error(
+                "local storage root must not be a reparse point",
+            ));
         }
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         if metadata.permissions().mode() & 0o022 != 0 {
-            return Err(config_error("local storage root must not be group- or world-writable"));
+            return Err(config_error(
+                "local storage root must not be group- or world-writable",
+            ));
         }
     }
     Ok(())
@@ -521,7 +566,9 @@ fn validate_local_config(
     config: &LocalStorageConfig,
 ) -> object_store::Result<(PathBuf, Option<String>)> {
     if config.base_dir.trim().is_empty() {
-        return Err(config_error("local storage base directory must not be empty"));
+        return Err(config_error(
+            "local storage base directory must not be empty",
+        ));
     }
     Ok((
         PathBuf::from(&config.base_dir),
@@ -546,9 +593,15 @@ fn validate_s3_config(config: &S3StorageConfig) -> object_store::Result<()> {
     if config.access_key_id.is_some() != config.secret_access_key.is_some()
         || (config.session_token.is_some() && config.access_key_id.is_none())
     {
-        return Err(config_error("explicit S3 credentials require an access key and secret key together"));
+        return Err(config_error(
+            "explicit S3 credentials require an access key and secret key together",
+        ));
     }
-    if config.endpoint_url.as_ref().is_some_and(|value| value.trim().is_empty()) {
+    if config
+        .endpoint_url
+        .as_ref()
+        .is_some_and(|value| value.trim().is_empty())
+    {
         return Err(config_error("explicit S3 endpoint must not be empty"));
     }
     Ok(())
@@ -577,7 +630,8 @@ fn configure_s3_builder(
         // effective higher-priority value, not just the generic endpoint.
         builder = builder.with_config(AmazonS3ConfigKey::S3Endpoint, endpoint);
     }
-    if let Some(endpoint) = builder.get_config_value(&AmazonS3ConfigKey::S3Endpoint)
+    if let Some(endpoint) = builder
+        .get_config_value(&AmazonS3ConfigKey::S3Endpoint)
         .or_else(|| builder.get_config_value(&AmazonS3ConfigKey::Endpoint))
     {
         validate_s3_endpoint(&endpoint, config.allow_http)?;
@@ -588,22 +642,23 @@ fn configure_s3_builder(
     ) {
         // An explicit credential tuple is indivisible. In particular, never
         // inherit an unrelated AWS_SESSION_TOKEN for explicit long-lived keys.
-        builder = builder.with_credentials(Arc::new(StaticCredentialProvider::new(
-            AwsCredential {
+        builder =
+            builder.with_credentials(Arc::new(StaticCredentialProvider::new(AwsCredential {
                 key_id: key_id.to_owned(),
                 secret_key: secret_key.to_owned(),
                 token: non_empty(config.session_token.as_deref()).map(str::to_owned),
-            },
-        )));
+            })));
     }
     Ok(builder)
 }
 
 #[cfg(feature = "s3")]
 fn validate_s3_endpoint(endpoint: &str, allow_http: bool) -> object_store::Result<()> {
-    let parsed = reqwest::Url::parse(endpoint)
-        .map_err(|_| config_error("invalid S3 endpoint URL"))?;
-    if endpoint.chars().any(|ch| ch.is_whitespace() || ch.is_control())
+    let parsed =
+        reqwest::Url::parse(endpoint).map_err(|_| config_error("invalid S3 endpoint URL"))?;
+    if endpoint
+        .chars()
+        .any(|ch| ch.is_whitespace() || ch.is_control())
         || endpoint.contains('\\')
         || parsed.host_str().is_none()
         || !parsed.username().is_empty()
@@ -612,7 +667,9 @@ fn validate_s3_endpoint(endpoint: &str, allow_http: bool) -> object_store::Resul
         || parsed.fragment().is_some()
         || !(parsed.scheme() == "https" || (allow_http && parsed.scheme() == "http"))
     {
-        return Err(config_error("S3 endpoint requires HTTP(S) without credentials, query or fragment; HTTP requires allow_http"));
+        return Err(config_error(
+            "S3 endpoint requires HTTP(S) without credentials, query or fragment; HTTP requires allow_http",
+        ));
     }
     Ok(())
 }
@@ -773,14 +830,16 @@ mod tests {
                 return Err(std::io::Error::other("injected ancestor sync failure"));
             }
             Ok(())
-        }).unwrap_err();
+        })
+        .unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::Other);
         assert_eq!(first, vec![root.clone(), parent.clone()]);
         let mut retry = Vec::new();
         super::sync_local_root_chain(&root, |path, _| {
             retry.push(path.to_path_buf());
             Ok(())
-        }).unwrap();
+        })
+        .unwrap();
         assert!(retry.starts_with(&first));
         assert!(retry.contains(&temporary.path().canonicalize().unwrap()));
     }
@@ -794,16 +853,25 @@ mod tests {
         let mut runtime = super::StorageRuntime::local(&super::LocalStorageConfig {
             base_dir: root.display().to_string(),
             ..Default::default()
-        }).unwrap();
+        })
+        .unwrap();
         let key = Path::from("module/objects/tenant/key.restore");
         let paths = [key.clone()];
-        runtime.objects.put(&key, bytes::Bytes::from_static(b"bytes").into()).await.unwrap();
+        runtime
+            .objects
+            .put(&key, bytes::Bytes::from_static(b"bytes").into())
+            .await
+            .unwrap();
         runtime.inspect_local_cleanup_paths(&paths).await.unwrap();
         assert!(runtime.sync_local_cleanup_absence(&paths).await.is_err());
         runtime.objects.delete(&key).await.unwrap();
         runtime.sync_local_cleanup_absence(&paths).await.unwrap();
         // The clone is valid; replacing the public object handle is not.
-        runtime.clone().sync_local_cleanup_absence(&paths).await.unwrap();
+        runtime
+            .clone()
+            .sync_local_cleanup_absence(&paths)
+            .await
+            .unwrap();
         let original = runtime.objects.clone();
         runtime.objects = super::StorageRuntime::in_memory().objects;
         assert!(runtime.sync_local_cleanup_absence(&paths).await.is_err());
@@ -824,15 +892,27 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("storage");
         let runtime = super::StorageRuntime::local(&super::LocalStorageConfig {
-            base_dir: root.display().to_string(), ..Default::default()
-        }).unwrap();
+            base_dir: root.display().to_string(),
+            ..Default::default()
+        })
+        .unwrap();
         let outside = temp.path().join("outside");
         std::fs::create_dir(&outside).unwrap();
         std::fs::write(outside.join("key"), b"do not touch").unwrap();
         symlink(&outside, root.join("alias")).unwrap();
-        assert!(runtime.inspect_local_cleanup_paths(&[Path::from("alias/key")]).await.is_err());
+        assert!(
+            runtime
+                .inspect_local_cleanup_paths(&[Path::from("alias/key")])
+                .await
+                .is_err()
+        );
         std::fs::hard_link(outside.join("key"), root.join("hardlink")).unwrap();
-        assert!(runtime.inspect_local_cleanup_paths(&[Path::from("hardlink")]).await.is_err());
+        assert!(
+            runtime
+                .inspect_local_cleanup_paths(&[Path::from("hardlink")])
+                .await
+                .is_err()
+        );
         assert_eq!(std::fs::read(outside.join("key")).unwrap(), b"do not touch");
     }
 
@@ -844,20 +924,43 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("storage");
         let runtime = super::StorageRuntime::local(&super::LocalStorageConfig {
-            base_dir: root.display().to_string(), ..Default::default()
-        }).unwrap();
+            base_dir: root.display().to_string(),
+            ..Default::default()
+        })
+        .unwrap();
         let directory = root.join("shared");
         std::fs::create_dir(&directory).unwrap();
         std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o777)).unwrap();
         std::fs::write(directory.join("present.bin"), b"unchanged").unwrap();
         let present = Path::from("shared/present.bin");
         let absent = Path::from("shared/absent.bin");
-        assert!(runtime.inspect_local_cleanup_paths(&[present.clone()]).await.is_err());
-        assert!(runtime.inspect_local_cleanup_paths(&[absent.clone()]).await.is_err());
-        assert!(runtime.sync_local_cleanup_absence(&[absent.clone()]).await.is_err());
-        assert_eq!(std::fs::read(directory.join("present.bin")).unwrap(), b"unchanged");
+        assert!(
+            runtime
+                .inspect_local_cleanup_paths(&[present.clone()])
+                .await
+                .is_err()
+        );
+        assert!(
+            runtime
+                .inspect_local_cleanup_paths(&[absent.clone()])
+                .await
+                .is_err()
+        );
+        assert!(
+            runtime
+                .sync_local_cleanup_absence(&[absent.clone()])
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            std::fs::read(directory.join("present.bin")).unwrap(),
+            b"unchanged"
+        );
         std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
-        runtime.inspect_local_cleanup_paths(&[present]).await.unwrap();
+        runtime
+            .inspect_local_cleanup_paths(&[present])
+            .await
+            .unwrap();
         runtime.sync_local_cleanup_absence(&[absent]).await.unwrap();
     }
 
@@ -865,12 +968,14 @@ mod tests {
     #[tokio::test]
     async fn explicit_s3_credentials_and_endpoint_override_ambient_values() {
         use object_store::aws::{AmazonS3Builder, AmazonS3ConfigKey};
-        let ambient = || AmazonS3Builder::new()
-            .with_config(AmazonS3ConfigKey::S3Endpoint, "https://ambient.example")
-            .with_endpoint("https://generic.example")
-            .with_access_key_id("ambient-id")
-            .with_secret_access_key("ambient-secret")
-            .with_token("ambient-token");
+        let ambient = || {
+            AmazonS3Builder::new()
+                .with_config(AmazonS3ConfigKey::S3Endpoint, "https://ambient.example")
+                .with_endpoint("https://generic.example")
+                .with_access_key_id("ambient-id")
+                .with_secret_access_key("ambient-secret")
+                .with_token("ambient-token")
+        };
         for token in [None, Some("explicit-token".to_string())] {
             let config = S3StorageConfig {
                 bucket: "assets".into(),
@@ -882,7 +987,9 @@ mod tests {
             };
             let builder = super::configure_s3_builder(ambient(), &config).unwrap();
             assert_eq!(
-                builder.get_config_value(&AmazonS3ConfigKey::S3Endpoint).as_deref(),
+                builder
+                    .get_config_value(&AmazonS3ConfigKey::S3Endpoint)
+                    .as_deref(),
                 Some("https://explicit.example")
             );
             let store = builder.build().unwrap();
@@ -891,8 +998,14 @@ mod tests {
             assert_eq!(credential.secret_key, "explicit-secret");
             assert_eq!(credential.token, token);
         }
-        let config = S3StorageConfig { bucket: "assets".into(), ..Default::default() };
-        let store = super::configure_s3_builder(ambient(), &config).unwrap().build().unwrap();
+        let config = S3StorageConfig {
+            bucket: "assets".into(),
+            ..Default::default()
+        };
+        let store = super::configure_s3_builder(ambient(), &config)
+            .unwrap()
+            .build()
+            .unwrap();
         let credential = store.credentials().get_credential().await.unwrap();
         assert_eq!(credential.key_id, "ambient-id");
         assert_eq!(credential.token.as_deref(), Some("ambient-token"));
@@ -902,15 +1015,24 @@ mod tests {
     #[test]
     fn inherited_s3_endpoint_is_validated_before_build() {
         use object_store::aws::{AmazonS3Builder, AmazonS3ConfigKey};
-        let config = S3StorageConfig { bucket: "assets".into(), ..Default::default() };
-        for endpoint in ["", "http://localhost:9000", "https://user:secret@host", "https://host?token=secret"] {
+        let config = S3StorageConfig {
+            bucket: "assets".into(),
+            ..Default::default()
+        };
+        for endpoint in [
+            "",
+            "http://localhost:9000",
+            "https://user:secret@host",
+            "https://host?token=secret",
+        ] {
             for key in [AmazonS3ConfigKey::Endpoint, AmazonS3ConfigKey::S3Endpoint] {
                 let builder = AmazonS3Builder::new().with_config(key, endpoint);
                 assert!(super::configure_s3_builder(builder, &config).is_err());
             }
         }
         // The effective endpoint is validated, not an overridden lower-priority one.
-        let builder = AmazonS3Builder::new().with_endpoint("http://unused.example")
+        let builder = AmazonS3Builder::new()
+            .with_endpoint("http://unused.example")
             .with_config(AmazonS3ConfigKey::S3Endpoint, "https://effective.example");
         assert!(super::configure_s3_builder(builder, &config).is_ok());
     }

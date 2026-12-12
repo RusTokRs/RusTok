@@ -267,26 +267,24 @@ impl SmtpEmailSender {
         if let Some(message_id) = message_id {
             builder = builder.message_id(Some(message_id));
         }
-        builder.multipart(body)
+        builder
+            .multipart(body)
             .map_err(|e| EmailError::Build(e.to_string()))
     }
 
     pub(crate) async fn send_message(&self, message: Message) -> Result<()> {
-        self.transport
-            .send(message)
-            .await
-            .map_err(|error| {
-                // lettre 0.11 returns explicit 4xx/5xx errors from connection
-                // establishment or the SMTP transaction, not from post-acceptance
-                // cleanup. A transport/parse error is not evidence of refusal.
-                if error.is_transient() {
-                    EmailError::SmtpTemporaryRefusal
-                } else if error.is_permanent() {
-                    EmailError::SmtpPermanentRefusal
-                } else {
-                    EmailError::Send("SMTP acceptance could not be determined".into())
-                }
-            })?;
+        self.transport.send(message).await.map_err(|error| {
+            // lettre 0.11 returns explicit 4xx/5xx errors from connection
+            // establishment or the SMTP transaction, not from post-acceptance
+            // cleanup. A transport/parse error is not evidence of refusal.
+            if error.is_transient() {
+                EmailError::SmtpTemporaryRefusal
+            } else if error.is_permanent() {
+                EmailError::SmtpPermanentRefusal
+            } else {
+                EmailError::Send("SMTP acceptance could not be determined".into())
+            }
+        })?;
 
         Ok(())
     }
@@ -401,7 +399,9 @@ mod tests {
         }
     }
 
-    async fn smtp_exchange(final_reply: Option<&str>) -> (
+    async fn smtp_exchange(
+        final_reply: Option<&str>,
+    ) -> (
         std::result::Result<crate::EmailDeliveryReceipt, rustok_api::PortError>,
         String,
     ) {
@@ -473,7 +473,11 @@ mod tests {
                     command.clear();
                     if stream.read_line(&mut command).await.unwrap() != 0 {
                         assert_eq!(command, "QUIT\r\n");
-                        stream.get_mut().write_all(b"221 goodbye\r\n").await.unwrap();
+                        stream
+                            .get_mut()
+                            .write_all(b"221 goodbye\r\n")
+                            .await
+                            .unwrap();
                     }
                 } else {
                     command.clear();
@@ -513,7 +517,11 @@ mod tests {
         assert!(!error.retryable);
 
         let message_id = |message: &str| {
-            message.lines().find(|line| line.starts_with("Message-ID:")).unwrap().to_string()
+            message
+                .lines()
+                .find(|line| line.starts_with("Message-ID:"))
+                .unwrap()
+                .to_string()
         };
         assert_eq!(message_id(&first), message_id(&second));
     }

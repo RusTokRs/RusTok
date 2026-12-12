@@ -965,10 +965,7 @@ async fn download_publish_artifact(
         }
     }
     if let Some(download_url) = storage
-        .signed_download_url(
-            &path,
-            std::time::Duration::from_secs(300),
-        )
+        .signed_download_url(&path, std::time::Duration::from_secs(300))
         .await
         .map_err(|_| {
             tracing::error!("Failed to create private registry artifact download URL");
@@ -990,7 +987,9 @@ async fn download_publish_artifact(
         &artifact.storage_key,
         artifact.size_bytes,
         &artifact.checksum_sha256,
-    ).await.map_err(|_| {
+    )
+    .await
+    .map_err(|_| {
         tracing::error!("Registry artifact failed bounded read or integrity validation");
         Error::InternalServerError
     })?;

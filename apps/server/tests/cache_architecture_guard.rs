@@ -135,7 +135,8 @@ fn redis_rate_limit_operations_are_bounded_and_redacted() {
 fn weighted_backend_uses_cache_service_owned_redis_client() {
     let weighted = source("crates/modules/rustok-cache/src/weighted.rs");
     assert!(
-        weighted.contains("self.shared_value_backend(prefix, ttl, max_weight_bytes, true, options)")
+        weighted
+            .contains("self.shared_value_backend(prefix, ttl, max_weight_bytes, true, options)")
             && source("crates/modules/rustok-cache/src/shared_backend.rs")
                 .contains("SharedClientRedisCacheBackend::new"),
         "weighted backend must reuse the CacheService-owned Redis client"
@@ -298,7 +299,9 @@ fn stale_refresh_is_bounded_deduplicated_and_atomic() {
         "distributed fallback CAS must retain fail-closed outage coverage"
     );
     assert!(
-        refresh.contains(".compare_and_set_at_epoch(observed_epoch, &key, &observed_bytes, bytes, ttl)"),
+        refresh.contains(
+            ".compare_and_set_at_epoch(observed_epoch, &key, &observed_bytes, bytes, ttl)"
+        ),
         "background refresh must publish through backend-level atomic CAS"
     );
     assert!(
@@ -719,7 +722,10 @@ fn cache_generation_fences_are_forwarded_by_outer_wrappers() {
     ] {
         let text = source(file);
         for method in ["write_epoch", "set_at_epoch", "compare_and_set_at_epoch"] {
-            assert!(text.contains(&format!("fn {method}(")), "{file} must forward {method}");
+            assert!(
+                text.contains(&format!("fn {method}(")),
+                "{file} must forward {method}"
+            );
         }
     }
 }
@@ -735,9 +741,17 @@ fn shared_value_backend_retirement_is_runtime_owned() {
     assert!(runtime.contains("cache.retire_value_backends()"));
     let drain = lifecycle.find("event_forwarder_drain.await;").unwrap();
     let retire = lifecycle.find("cache.retire_value_backends();").unwrap();
-    assert!(drain < retire, "value backend retirement must follow event drain");
-    let wait = lifecycle.find("cache.wait_for_retired_value_backends()").unwrap();
-    assert!(retire < wait, "value backend drain must follow terminal admission closure");
+    assert!(
+        drain < retire,
+        "value backend retirement must follow event drain"
+    );
+    let wait = lifecycle
+        .find("cache.wait_for_retired_value_backends()")
+        .unwrap();
+    assert!(
+        retire < wait,
+        "value backend drain must follow terminal admission closure"
+    );
     assert!(lifecycle.contains("failures.record(\"Cache value backend drain\")"));
     assert!(service.contains("recreated_handle_rejects_epoch_from_previous_activation"));
 }
@@ -748,7 +762,9 @@ fn memory_activation_uses_the_single_factory_and_keeps_cross_target_switch_close
     let shared = source("crates/modules/rustok-cache/src/shared_backend.rs");
     let lifecycle = source("crates/modules/rustok-cache/src/backend_lifecycle.rs");
     assert!(service.contains("only explicit memory-to-memory cache activation is supported"));
-    assert!(service.contains("candidate.matches(&registry.admission, registry.activation_revision)"));
+    assert!(
+        service.contains("candidate.matches(&registry.admission, registry.activation_revision)")
+    );
     assert!(service.contains("self.build_shared_value_backend(&key).await"));
     assert!(shared.contains("self.build_shared_value_backend(&key).await"));
     assert!(lifecycle.contains("replace_quiesced_target("));
@@ -760,16 +776,26 @@ fn generation_and_invalidation_share_the_resolved_target() {
     let service = source("crates/modules/rustok-cache/src/service.rs");
     let generation = source("crates/modules/rustok-cache/src/generation.rs");
     assert!(service.contains("CacheInvalidationService::new(Arc::clone(&target))"));
-    assert!(generation.contains("CacheNamespaceGenerationStore::new(Arc::clone(self.resolved_target()))"));
+    assert!(
+        generation
+            .contains("CacheNamespaceGenerationStore::new(Arc::clone(self.resolved_target()))")
+    );
     assert!(!generation.contains("store.redis_required ="));
 }
 
 #[test]
 fn durable_subscribers_require_successful_recovery_before_delivery() {
     let service = source("crates/modules/rustok-cache/src/service.rs");
-    let strict = service.split("pub async fn consume_subscription_with_recovery<")
-        .nth(1).unwrap().split("/// Publish one validated invalidation").next().unwrap();
-    let subscribe = strict.find("open_redis_invalidation_subscription(client, channel)").unwrap();
+    let strict = service
+        .split("pub async fn consume_subscription_with_recovery<")
+        .nth(1)
+        .unwrap()
+        .split("/// Publish one validated invalidation")
+        .next()
+        .unwrap();
+    let subscribe = strict
+        .find("open_redis_invalidation_subscription(client, channel)")
+        .unwrap();
     let recovery = strict.find("recover().await?").unwrap();
     let delivery = strict.find("handler(message).await").unwrap();
     assert!(subscribe < recovery && recovery < delivery);
@@ -803,8 +829,13 @@ fn candidate_transport_reuses_wire_contract_without_serving_publication() {
     assert!(target.contains("verify_candidate_invalidation_transport("));
     assert!(service.contains("open_redis_invalidation_subscription(client, channel).await?"));
     assert!(service.contains("publish_redis_invalidation_message(&mut manager, message).await"));
-    let probe = service.split("pub(crate) async fn verify_candidate_invalidation_transport(")
-        .nth(1).unwrap().split("/// Failure of the cache invalidation fan-out.").next().unwrap();
+    let probe = service
+        .split("pub(crate) async fn verify_candidate_invalidation_transport(")
+        .nth(1)
+        .unwrap()
+        .split("/// Failure of the cache invalidation fan-out.")
+        .next()
+        .unwrap();
     assert!(probe.contains("rustok-cache:activation-probe:"));
     assert!(probe.contains("drop(subscription)"));
     assert!(!probe.contains("self.local"));
@@ -822,8 +853,13 @@ fn candidate_preparation_is_isolated_from_serving_generation() {
     assert!(target.contains("owner_recovery_required_prefixes"));
     assert!(service.contains("prefixes.dedup()"));
     let generation = source("crates/modules/rustok-cache/src/generation.rs");
-    let candidate_read = generation.split("pub(crate) async fn read_candidate_generation(")
-        .nth(1).unwrap().split("fn parse_candidate_generation(").next().unwrap();
+    let candidate_read = generation
+        .split("pub(crate) async fn read_candidate_generation(")
+        .nth(1)
+        .unwrap()
+        .split("fn parse_candidate_generation(")
+        .next()
+        .unwrap();
     assert!(candidate_read.contains("generation_key(namespace)"));
     assert!(!candidate_read.contains("catch_up_shared("));
     assert!(!candidate_read.contains("observe_shared("));

@@ -54,10 +54,7 @@ mod seller_translation {
     impl ActiveModelBehavior for ActiveModel {}
 }
 
-fn resource_revision(
-    seller: &seller::Model,
-    translations: &[seller_translation::Model],
-) -> String {
+fn resource_revision(seller: &seller::Model, translations: &[seller_translation::Model]) -> String {
     let mut digest = Sha256::new();
     append_text(
         &mut digest,
@@ -202,7 +199,11 @@ async fn backfill_existing_resources(manager: &SchemaManager<'_>) -> Result<(), 
         let lifecycle = match seller.status.as_str() {
             "draft" | "active" | "suspended" => "active",
             "closed" => "archived",
-            status => return Err(DbErr::Custom(format!("unknown marketplace seller status `{status}`"))),
+            status => {
+                return Err(DbErr::Custom(format!(
+                    "unknown marketplace seller status `{status}`"
+                )));
+            }
         };
         let revision = resource_revision(&seller, &translations);
         let sql = match backend {

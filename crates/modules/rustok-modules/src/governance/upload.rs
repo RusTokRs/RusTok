@@ -423,7 +423,11 @@ pub async fn read_verified_publish_artifact(
     if expected_size > crate::MODULE_PUBLISH_ARTIFACT_MAX_BYTES as u64 {
         return Err(integrity());
     }
-    let result = storage.objects.get(&Path::from(storage_key)).await.map_err(store_error)?;
+    let result = storage
+        .objects
+        .get(&Path::from(storage_key))
+        .await
+        .map_err(store_error)?;
     if result.meta.size != expected_size {
         return Err(integrity());
     }
@@ -431,7 +435,11 @@ pub async fn read_verified_publish_artifact(
     let mut stream = result.into_stream();
     let mut bytes = Vec::new();
     while let Some(chunk) = stream.try_next().await.map_err(store_error)? {
-        if bytes.len().checked_add(chunk.len()).is_none_or(|end| end > size) {
+        if bytes
+            .len()
+            .checked_add(chunk.len())
+            .is_none_or(|end| end > size)
+        {
             return Err(integrity());
         }
         bytes.extend_from_slice(&chunk);
@@ -499,21 +507,37 @@ mod storage_tests {
         let key = registry_publish_artifact_storage_key(&checksum).unwrap();
         let path = Path::from(key.as_str());
         for corrupt in [b"longer".as_slice(), b"bad".as_slice(), b"evil".as_slice()] {
-            storage.objects.put(&path, bytes::Bytes::copy_from_slice(corrupt).into())
-                .await.unwrap();
+            storage
+                .objects
+                .put(&path, bytes::Bytes::copy_from_slice(corrupt).into())
+                .await
+                .unwrap();
             assert!(matches!(
                 read_verified_publish_artifact(&storage, &key, 4, &checksum).await,
                 Err(ModuleGovernanceError::PublishRequestArtifactReplayConflict)
             ));
         }
-        storage.objects.put(&path, bytes::Bytes::from_static(b"good").into()).await.unwrap();
+        storage
+            .objects
+            .put(&path, bytes::Bytes::from_static(b"good").into())
+            .await
+            .unwrap();
         assert!(matches!(
             read_verified_publish_artifact(
-                &storage, &key, crate::MODULE_PUBLISH_ARTIFACT_MAX_BYTES as u64 + 1, &checksum,
-            ).await,
+                &storage,
+                &key,
+                crate::MODULE_PUBLISH_ARTIFACT_MAX_BYTES as u64 + 1,
+                &checksum,
+            )
+            .await,
             Err(ModuleGovernanceError::PublishRequestArtifactReplayConflict)
         ));
-        assert_eq!(read_verified_publish_artifact(&storage, &key, 4, &checksum).await.unwrap(), b"good");
+        assert_eq!(
+            read_verified_publish_artifact(&storage, &key, 4, &checksum)
+                .await
+                .unwrap(),
+            b"good"
+        );
     }
 
     #[tokio::test]
@@ -521,9 +545,9 @@ mod storage_tests {
         let storage = StorageRuntime::in_memory();
         let mut slot = ModuleGovernancePublishArtifactUploadSlot {
             request_id: "test-request".into(),
-            artifact_storage_key: registry_publish_artifact_storage_key(
-                &hex::encode(Sha256::digest(b"good")),
-            )
+            artifact_storage_key: registry_publish_artifact_storage_key(&hex::encode(
+                Sha256::digest(b"good"),
+            ))
             .expect("canonical key"),
             artifact_already_attached: false,
         };
@@ -547,19 +571,38 @@ mod storage_tests {
         for attached in [false, true] {
             slot.artifact_already_attached = attached;
             assert!(matches!(
-                persist_verified_artifact(&storage, &slot, "application/octet-stream", bytes.clone()).await,
+                persist_verified_artifact(
+                    &storage,
+                    &slot,
+                    "application/octet-stream",
+                    bytes.clone()
+                )
+                .await,
                 Err(ModuleGovernanceError::PublishRequestArtifactReplayConflict)
             ));
             assert_eq!(
-                storage.objects.get(&path).await.expect("existing object")
-                    .bytes().await.expect("existing body").as_ref(),
+                storage
+                    .objects
+                    .get(&path)
+                    .await
+                    .expect("existing object")
+                    .bytes()
+                    .await
+                    .expect("existing body")
+                    .as_ref(),
                 b"evil"
             );
         }
 
         storage.objects.delete(&path).await.expect("remove fixture");
-        assert!(persist_verified_artifact(&storage, &slot, "application/octet-stream", bytes)
-            .await.is_err());
-        assert!(matches!(storage.objects.head(&path).await, Err(object_store::Error::NotFound { .. })));
+        assert!(
+            persist_verified_artifact(&storage, &slot, "application/octet-stream", bytes)
+                .await
+                .is_err()
+        );
+        assert!(matches!(
+            storage.objects.head(&path).await,
+            Err(object_store::Error::NotFound { .. })
+        ));
     }
 }

@@ -375,7 +375,9 @@ impl CacheBackend for GenerationRecoveryHealthBackend {
         ttl: Option<Duration>,
     ) -> CacheResult<CacheCompareAndSetOutcome> {
         self.ensure_owner()?;
-        self.inner.compare_and_set_at_epoch(epoch, key, expected, value, ttl).await
+        self.inner
+            .compare_and_set_at_epoch(epoch, key, expected, value, ttl)
+            .await
     }
 
     async fn compare_and_set(

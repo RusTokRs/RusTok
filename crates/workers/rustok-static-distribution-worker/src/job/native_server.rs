@@ -432,7 +432,11 @@ required = true
                 .unwrap()
                 .is_none()
         );
-        assert!(native_iggy_broker_input(with_iggy, &fixture.config).unwrap().is_none());
+        assert!(
+            native_iggy_broker_input(with_iggy, &fixture.config)
+                .unwrap()
+                .is_none()
+        );
         let source = fixture.root.join("verified-iggy");
         let mut bytes = vec![0; 64];
         bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");

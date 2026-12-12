@@ -625,7 +625,15 @@ pub(crate) async fn published_post_source_stamps(
         .map_err(BlogError::from)?;
     Ok(versions
         .into_iter()
-        .map(|(id, version, comment_count)| (id, PublishedPostSourceStamp { version, comment_count }))
+        .map(|(id, version, comment_count)| {
+            (
+                id,
+                PublishedPostSourceStamp {
+                    version,
+                    comment_count,
+                },
+            )
+        })
         .collect())
 }
 

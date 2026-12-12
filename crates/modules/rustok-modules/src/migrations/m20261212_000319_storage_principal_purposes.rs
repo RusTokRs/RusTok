@@ -6,7 +6,7 @@ use sea_orm_migration::prelude::*;
 #[derive(DeriveMigrationName)]
 pub struct Migration;
 
-const PG:&str=r#"
+const PG: &str = r#"
 CREATE TABLE module_artifact_storage_principal_purposes (
  identity_digest TEXT PRIMARY KEY NOT NULL CHECK(identity_digest ~ '^sha256:[0-9a-f]{64}$'),
  purpose TEXT NOT NULL CHECK(purpose IN ('legacy','generation','generation_issuer','restore_cleanup','restore_issuer'))
@@ -28,7 +28,7 @@ CREATE TRIGGER module_storage_principal_purpose_mirror AFTER INSERT ON module_ar
  FOR EACH ROW EXECUTE FUNCTION module_storage_principal_purpose_mirror();
 "#;
 
-const SQLITE:&str=r#"
+const SQLITE: &str = r#"
 CREATE TABLE module_artifact_storage_principal_purposes (
  identity_digest TEXT PRIMARY KEY NOT NULL CHECK(typeof(identity_digest)='text' AND length(identity_digest)=71
  AND substr(identity_digest,1,7)='sha256:' AND substr(identity_digest,8) NOT GLOB '*[^0-9a-f]*'),
@@ -49,26 +49,35 @@ CREATE TRIGGER module_storage_principal_purpose_mirror AFTER INSERT ON module_ar
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
-    fn use_transaction(&self)->Option<bool>{Some(true)}
-    async fn up(&self,manager:&SchemaManager)->Result<(),DbErr>{
-        let db=manager.get_connection();
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        let db = manager.get_connection();
         match SupportedBackend::new(manager.get_database_backend())? {
-            SupportedBackend::Postgres=>{
+            SupportedBackend::Postgres => {
                 // Prevent registration races during backfill/trigger install.
-                db.execute_unprepared("LOCK TABLE module_artifact_storage_principals IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
+                db.execute_unprepared(
+                    "LOCK TABLE module_artifact_storage_principals IN ACCESS EXCLUSIVE MODE NOWAIT",
+                )
+                .await?;
                 let row=db.query_one_raw(sea_orm::Statement::from_string(manager.get_database_backend(),
                     "SELECT row_security_active('module_artifact_storage_principals'::regclass) AS incomplete"))
                     .await?.ok_or_else(||DbErr::Migration("principal visibility unavailable".into()))?;
-                if row.try_get::<bool>("","incomplete")? {
+                if row.try_get::<bool>("", "incomplete")? {
                     return Err(DbErr::Migration("principal visibility incomplete".into()));
                 }
                 db.execute_unprepared(PG).await?;
             }
-            SupportedBackend::Sqlite=>{db.execute_unprepared(SQLITE).await?;}
+            SupportedBackend::Sqlite => {
+                db.execute_unprepared(SQLITE).await?;
+            }
         }
         Ok(())
     }
-    async fn down(&self,_:&SchemaManager)->Result<(),DbErr>{
-        Err(DbErr::Migration("storage IAM purpose history cannot be discarded".into()))
+    async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
+        Err(DbErr::Migration(
+            "storage IAM purpose history cannot be discarded".into(),
+        ))
     }
 }

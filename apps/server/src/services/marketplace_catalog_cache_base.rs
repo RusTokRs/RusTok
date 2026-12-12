@@ -6,8 +6,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::{DateTime, SecondsFormat, Utc};
 use futures_util::StreamExt;
-use rustok_cache::LocalCache;
 use reqwest::{Client, Response};
+use rustok_cache::LocalCache;
 use rustok_core::ModuleRegistry;
 use rustok_modules::normalize_module_registry_id;
 use semver::Version;
@@ -166,11 +166,10 @@ impl HardenedRegistryMarketplaceProvider {
         max_response_bytes: usize,
         max_concurrent_fetches: usize,
     ) -> Self {
-        let catalog_cache = LocalCache::weighted(
-            cache_ttl,
-            cache_max_weight_bytes,
-            |key: &String, value| cached_registry_catalog_weight(key, value),
-        );
+        let catalog_cache =
+            LocalCache::weighted(cache_ttl, cache_max_weight_bytes, |key: &String, value| {
+                cached_registry_catalog_weight(key, value)
+            });
         Self {
             registry_id,
             health: Arc::new(AtomicU64::new(if registry_url.is_some() {

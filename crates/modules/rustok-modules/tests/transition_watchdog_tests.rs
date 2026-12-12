@@ -4,9 +4,9 @@ use rustok_events::EventEnvelope;
 use rustok_events_module::DatabaseEventWriter;
 use rustok_modules::{
     ConflictFenceSet, ControlPlaneInfrastructure, MODULE_TRANSITION_WATCHDOG_PAGE_SIZE,
-    ModuleControlPlane, ModuleTransitionCheckpoint,
-    ModuleTransitionServiceError, ModuleTransitionState, RetentionHoldKind, RetentionHoldRecord,
-    RetentionHoldStore, RetentionTarget, SeaOrmSecurityEpochStore, TransitionCheckpointStore,
+    ModuleControlPlane, ModuleTransitionCheckpoint, ModuleTransitionServiceError,
+    ModuleTransitionState, RetentionHoldKind, RetentionHoldRecord, RetentionHoldStore,
+    RetentionTarget, SeaOrmSecurityEpochStore, TransitionCheckpointStore,
     evaluate_transition_watchdog, reap_expired_retention_holds,
 };
 use sea_orm::{
@@ -332,7 +332,9 @@ async fn watchdog_reports_one_failed_append_and_still_commits_the_other_checkpoi
             envelope: EventEnvelope,
         ) -> rustok_core::Result<()> {
             if self.attempts.fetch_add(1, Ordering::SeqCst) == 0 {
-                return Err(rustok_core::Error::External("injected outbox failure".into()));
+                return Err(rustok_core::Error::External(
+                    "injected outbox failure".into(),
+                ));
             }
             self.writer.write_event(transaction, envelope).await
         }
@@ -423,7 +425,10 @@ async fn watchdog_skips_history_and_isolates_invalid_live_checkpoint_data() {
     let now = Utc::now();
     let mut ids = Vec::new();
     for (slug, state) in [
-        ("catalog", ModuleTransitionState::Converged { finalized_at: now }),
+        (
+            "catalog",
+            ModuleTransitionState::Converged { finalized_at: now },
+        ),
         (
             "checkout",
             ModuleTransitionState::Observing {
@@ -481,7 +486,9 @@ async fn watchdog_skips_history_and_isolates_invalid_live_checkpoint_data() {
         assert_eq!(changed.rows_affected(), 1);
     }
 
-    let page = evaluate_transition_watchdog(&db, None, || true).await.unwrap();
+    let page = evaluate_transition_watchdog(&db, None, || true)
+        .await
+        .unwrap();
     assert!(page.first_failure.is_some());
     assert_eq!(page.updated.len(), 1);
     let healthy = TransitionCheckpointStore::load_checkpoint(&db, ids[2])
@@ -493,7 +500,11 @@ async fn watchdog_skips_history_and_isolates_invalid_live_checkpoint_data() {
         healthy.state,
         ModuleTransitionState::InterventionRequired { .. }
     ));
-    assert!(TransitionCheckpointStore::load_checkpoint(&db, ids[1]).await.is_err());
+    assert!(
+        TransitionCheckpointStore::load_checkpoint(&db, ids[1])
+            .await
+            .is_err()
+    );
 
     // Removing the bad live fixture leaves only records that the watchdog
     // must ignore. The operator/store reader has not hidden malformed history.
@@ -504,10 +515,16 @@ async fn watchdog_skips_history_and_isolates_invalid_live_checkpoint_data() {
     ))
     .await
     .unwrap();
-    let page = evaluate_transition_watchdog(&db, None, || true).await.unwrap();
+    let page = evaluate_transition_watchdog(&db, None, || true)
+        .await
+        .unwrap();
     assert!(page.first_failure.is_none());
     assert_eq!(page.scanned, 0);
-    assert!(TransitionCheckpointStore::load_checkpoint(&db, ids[0]).await.is_err());
+    assert!(
+        TransitionCheckpointStore::load_checkpoint(&db, ids[0])
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]
@@ -560,13 +577,17 @@ async fn watchdog_pages_past_unchanged_and_invalid_checkpoints() {
         .unwrap();
     assert_eq!(changed.rows_affected(), 1);
 
-    let first = evaluate_transition_watchdog(&db, None, || true).await.unwrap();
+    let first = evaluate_transition_watchdog(&db, None, || true)
+        .await
+        .unwrap();
     assert_eq!(first.scanned, MODULE_TRANSITION_WATCHDOG_PAGE_SIZE);
     assert!(first.first_failure.is_some());
     assert!(first.updated.is_empty());
     assert!(first.next_cursor.is_some());
 
-    let second = evaluate_transition_watchdog(&db, first.next_cursor, || true).await.unwrap();
+    let second = evaluate_transition_watchdog(&db, first.next_cursor, || true)
+        .await
+        .unwrap();
     assert_eq!(second.scanned, 1);
     assert!(second.first_failure.is_none());
     assert!(second.next_cursor.is_none());
@@ -636,11 +657,12 @@ async fn watchdog_stops_admission_after_the_in_flight_checkpoint_commits() {
     }
 
     let stopping = Arc::new(AtomicBool::new(false));
-    let infrastructure = ControlPlaneInfrastructure::default()
-        .with_transactional_event_writer(Arc::new(StopOnAppend {
+    let infrastructure = ControlPlaneInfrastructure::default().with_transactional_event_writer(
+        Arc::new(StopOnAppend {
             stopping: stopping.clone(),
             writer: DatabaseEventWriter::new(db.clone()),
-        }));
+        }),
+    );
     let page = ModuleControlPlane::with_infrastructure(db.clone(), infrastructure)
         .transitions()
         .evaluate_watchdog(None, || !stopping.load(Ordering::SeqCst))
@@ -669,5 +691,8 @@ async fn watchdog_stops_admission_after_the_in_flight_checkpoint_commits() {
         .unwrap();
     assert!(resumed.first_failure.is_none());
     assert_eq!(resumed.updated.len(), 1);
-    assert_ne!(resumed.updated[0].operation_id, page.updated[0].operation_id);
+    assert_ne!(
+        resumed.updated[0].operation_id,
+        page.updated[0].operation_id
+    );
 }

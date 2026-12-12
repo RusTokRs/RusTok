@@ -7,7 +7,9 @@
 use async_trait::async_trait;
 use rustok_api::is_valid_module_slug;
 use rustok_sandbox::LocalSandboxScenarioComparison;
-use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, Statement, TransactionTrait};
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, Statement, TransactionTrait,
+};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -584,13 +586,18 @@ impl SeaOrmModuleBuildService {
                     .await
                     .map_err(persistence_error)?
                     .ok_or(ModuleBuildSettlementError::IncompleteVisibility)?;
-                if !visibility.try_get::<bool>("", "complete").map_err(persistence_error)? {
+                if !visibility
+                    .try_get::<bool>("", "complete")
+                    .map_err(persistence_error)?
+                {
                     return Err(ModuleBuildSettlementError::IncompleteVisibility);
                 }
             }
             SupportedBackend::Sqlite => {
                 transaction
-                    .execute_unprepared("UPDATE module_build_requests SET revision = revision WHERE 0")
+                    .execute_unprepared(
+                        "UPDATE module_build_requests SET revision = revision WHERE 0",
+                    )
                     .await
                     .map_err(persistence_error)?;
             }
@@ -1457,8 +1464,7 @@ async fn existing_submission<C: ConnectionTrait>(
         .await
         .map_err(persistence_error)?;
     row.map(|row| {
-        let request_id = uuid_from_row(&row, "request_id", backend)
-            .map_err(persistence_error)?;
+        let request_id = uuid_from_row(&row, "request_id", backend).map_err(persistence_error)?;
         read_build_request(&row, tenant_id, request_id)?;
         Ok(ExistingSubmission {
             request_id,
@@ -1513,8 +1519,12 @@ async fn read_global_build_obligations(
     let mut entries = Vec::with_capacity(rows.len());
     let mut request_ids = std::collections::HashSet::with_capacity(rows.len());
     for row in rows {
-        let request_id = backend.uuid_from_row(&row, "request_id").map_err(persistence_error)?;
-        let tenant_id = backend.uuid_from_row(&row, "tenant_id").map_err(persistence_error)?;
+        let request_id = backend
+            .uuid_from_row(&row, "request_id")
+            .map_err(persistence_error)?;
+        let tenant_id = backend
+            .uuid_from_row(&row, "tenant_id")
+            .map_err(persistence_error)?;
         if request_id.is_nil() || tenant_id.is_nil() || !request_ids.insert(request_id) {
             return Err(ModuleBuildProtocolError::Persistence(
                 "module build inventory has invalid or duplicate request identity".to_string(),
@@ -1546,21 +1556,39 @@ fn classify_build_obligation(
 ) -> Result<ModuleBuildObligationState, ModuleBuildProtocolError> {
     let request = read_build_request(row, tenant_id, request_id)?;
     let status: String = row.try_get("", "status").map_err(persistence_error)?;
-    let claim_id = backend.optional_uuid_from_row(row, "execution_claim_id").map_err(persistence_error)?;
-    let lease = backend.optional_datetime_from_row(row, "lease_expires_at").map_err(persistence_error)?;
-    let claimed = backend.optional_datetime_from_row(row, "claimed_at").map_err(persistence_error)?;
-    let completed = backend.optional_datetime_from_row(row, "completed_at").map_err(persistence_error)?;
-    let observed = backend.datetime_from_row(row, "observed_at").map_err(persistence_error)?;
+    let claim_id = backend
+        .optional_uuid_from_row(row, "execution_claim_id")
+        .map_err(persistence_error)?;
+    let lease = backend
+        .optional_datetime_from_row(row, "lease_expires_at")
+        .map_err(persistence_error)?;
+    let claimed = backend
+        .optional_datetime_from_row(row, "claimed_at")
+        .map_err(persistence_error)?;
+    let completed = backend
+        .optional_datetime_from_row(row, "completed_at")
+        .map_err(persistence_error)?;
+    let observed = backend
+        .datetime_from_row(row, "observed_at")
+        .map_err(persistence_error)?;
     let result: Option<serde_json::Value> = row.try_get("", "result").map_err(persistence_error)?;
     let hash: Option<String> = row.try_get("", "result_hash").map_err(persistence_error)?;
     match status.as_str() {
-        "queued" if claim_id.is_none() && lease.is_none() && claimed.is_none()
-            && completed.is_none() && result.is_none() && hash.is_none() =>
+        "queued"
+            if claim_id.is_none()
+                && lease.is_none()
+                && claimed.is_none()
+                && completed.is_none()
+                && result.is_none()
+                && hash.is_none() =>
         {
             Ok(ModuleBuildObligationState::Queued)
         }
-        "running" if claim_id.is_some_and(|id| !id.is_nil()) && completed.is_none()
-            && result.is_none() && hash.is_none() =>
+        "running"
+            if claim_id.is_some_and(|id| !id.is_nil())
+                && completed.is_none()
+                && result.is_none()
+                && hash.is_none() =>
         {
             match (claimed, lease) {
                 (Some(claimed), Some(lease)) if lease > claimed => {
@@ -1573,8 +1601,11 @@ fn classify_build_obligation(
                 _ => Ok(ModuleBuildObligationState::InvalidEvidence),
             }
         }
-        "completed" if claim_id.is_none() && lease.is_none()
-            && claimed.is_some() && completed.is_some() =>
+        "completed"
+            if claim_id.is_none()
+                && lease.is_none()
+                && claimed.is_some()
+                && completed.is_some() =>
         {
             read_build_result(row, &request)?;
             Ok(ModuleBuildObligationState::Completed)
@@ -1589,14 +1620,15 @@ fn read_build_request(
     tenant_id: Uuid,
     request_id: Uuid,
 ) -> Result<ModuleBuildRequest, ModuleBuildProtocolError> {
-    let request_json: serde_json::Value =
-        row.try_get("", "request").map_err(persistence_error)?;
+    let request_json: serde_json::Value = row.try_get("", "request").map_err(persistence_error)?;
     let request: ModuleBuildRequest =
         serde_json::from_value(request_json).map_err(persistence_error)?;
     request.validate()?;
     let stored_hash: String = row.try_get("", "request_hash").map_err(persistence_error)?;
     let project_id: String = row.try_get("", "project_id").map_err(persistence_error)?;
-    let idempotency_key: String = row.try_get("", "idempotency_key").map_err(persistence_error)?;
+    let idempotency_key: String = row
+        .try_get("", "idempotency_key")
+        .map_err(persistence_error)?;
     let attempt: i32 = row.try_get("", "attempt").map_err(persistence_error)?;
     if request.request_id != request_id
         || request.context.tenant_id != Some(tenant_id)
@@ -1620,8 +1652,7 @@ fn read_build_result(
         serde_json::from_value(result_json.ok_or(ModuleBuildProtocolError::InvalidResult)?)
             .map_err(persistence_error)?;
     result.validate_against(request)?;
-    let stored_hash: Option<String> =
-        row.try_get("", "result_hash").map_err(persistence_error)?;
+    let stored_hash: Option<String> = row.try_get("", "result_hash").map_err(persistence_error)?;
     if stored_hash.as_deref() != Some(build_result_hash(&result)?.as_str())
         || (matches!(&result.outcome, ModuleBuildOutcome::Succeeded)
             && result.publication.is_none())
@@ -1982,16 +2013,23 @@ mod tests {
         ));
         tx.rollback().await.expect("rollback");
 
-        let claim = service.claim_queued(tenant_id, request.request_id).await.expect("claim");
+        let claim = service
+            .claim_queued(tenant_id, request.request_id)
+            .await
+            .expect("claim");
         let tx = service.db.begin().await.expect("transaction");
         assert!(matches!(
             SeaOrmModuleBuildService::verify_global_settlement_in_tx(&tx, 1).await,
             Err(ModuleBuildSettlementError::Unsettled {
-                state: ModuleBuildObligationState::LiveClaim, ..
+                state: ModuleBuildObligationState::LiveClaim,
+                ..
             })
         ));
         tx.rollback().await.expect("rollback");
-        service.record_result(&claim.claim, cancelled_result(&request)).await.expect("complete");
+        service
+            .record_result(&claim.claim, cancelled_result(&request))
+            .await
+            .expect("complete");
 
         let tx = service.db.begin().await.expect("transaction");
         SeaOrmModuleBuildService::verify_global_settlement_in_tx(&tx, 1)
@@ -1999,19 +2037,24 @@ mod tests {
             .expect("terminal record");
         tx.rollback().await.expect("rollback");
 
-        service.db.execute_raw(Statement::from_sql_and_values(
-            DbBackend::Sqlite,
-            "UPDATE module_build_requests SET result = ?1 WHERE request_id = ?2",
-            [
-                sea_orm::Value::Json(Some(Box::new(serde_json::json!({})))),
-                SupportedBackend::Sqlite.uuid_value(request.request_id),
-            ],
-        )).await.expect("corrupt terminal evidence");
+        service
+            .db
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "UPDATE module_build_requests SET result = ?1 WHERE request_id = ?2",
+                [
+                    sea_orm::Value::Json(Some(Box::new(serde_json::json!({})))),
+                    SupportedBackend::Sqlite.uuid_value(request.request_id),
+                ],
+            ))
+            .await
+            .expect("corrupt terminal evidence");
         let tx = service.db.begin().await.expect("transaction");
         assert!(matches!(
             SeaOrmModuleBuildService::verify_global_settlement_in_tx(&tx, 1).await,
             Err(ModuleBuildSettlementError::Unsettled {
-                state: ModuleBuildObligationState::InvalidEvidence, ..
+                state: ModuleBuildObligationState::InvalidEvidence,
+                ..
             })
         ));
         tx.rollback().await.expect("rollback");
@@ -2024,7 +2067,9 @@ mod tests {
         use std::time::Duration;
 
         async fn transaction(db: &DatabaseConnection, schema: &str) -> DatabaseTransaction {
-            let tx = crate::backend::begin_fenced_transaction(db).await.expect("transaction");
+            let tx = crate::backend::begin_fenced_transaction(db)
+                .await
+                .expect("transaction");
             tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
                 .await
                 .expect("search path");
@@ -2036,33 +2081,50 @@ mod tests {
             .expect("database");
         assert_eq!(db.get_database_backend(), DbBackend::Postgres);
         let schema = format!("module_build_fence_test_{}", Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.expect("schema");
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .expect("schema");
         let setup = transaction(&db, &schema).await;
         crate::migrations::m20260716_000012_module_build_requests::Migration
-            .up(&SchemaManager::new(&setup)).await.expect("queue");
+            .up(&SchemaManager::new(&setup))
+            .await
+            .expect("queue");
         crate::migrations::m20260822_000044_module_build_execution_claims::Migration
-            .up(&SchemaManager::new(&setup)).await.expect("claims");
+            .up(&SchemaManager::new(&setup))
+            .await
+            .expect("claims");
         setup.commit().await.expect("setup commit");
 
         // A row-locking reader must conflict too, before it can upgrade
         // its relation lock and attempt to claim or complete a request.
         for mode in ["ROW SHARE", "ROW EXCLUSIVE"] {
             let writer = transaction(&db, &schema).await;
-            writer.execute_unprepared(&format!("LOCK TABLE module_build_requests IN {mode} MODE"))
-                .await.expect("writer admission");
+            writer
+                .execute_unprepared(&format!("LOCK TABLE module_build_requests IN {mode} MODE"))
+                .await
+                .expect("writer admission");
             let settlement = transaction(&db, &schema).await;
-            assert!(tokio::time::timeout(
-                Duration::from_secs(2),
-                SeaOrmModuleBuildService::verify_global_settlement_in_tx(&settlement, 1),
-            ).await.expect("settlement must not wait").is_err());
+            assert!(
+                tokio::time::timeout(
+                    Duration::from_secs(2),
+                    SeaOrmModuleBuildService::verify_global_settlement_in_tx(&settlement, 1),
+                )
+                .await
+                .expect("settlement must not wait")
+                .is_err()
+            );
             settlement.rollback().await.expect("rollback");
             writer.rollback().await.expect("rollback");
         }
 
-        let stale = db.begin_with_config(Some(IsolationLevel::RepeatableRead), None)
-            .await.expect("stale transaction");
-        stale.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
-            .await.expect("search path");
+        let stale = db
+            .begin_with_config(Some(IsolationLevel::RepeatableRead), None)
+            .await
+            .expect("stale transaction");
+        stale
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .expect("search path");
         assert!(matches!(
             SeaOrmModuleBuildService::verify_global_settlement_in_tx(&stale, 1).await,
             Err(ModuleBuildSettlementError::IncompleteVisibility)
@@ -2071,21 +2133,31 @@ mod tests {
 
         let settlement = transaction(&db, &schema).await;
         SeaOrmModuleBuildService::verify_global_settlement_in_tx(&settlement, 1)
-            .await.expect("empty queue fenced");
+            .await
+            .expect("empty queue fenced");
         for mode in ["ROW SHARE", "ROW EXCLUSIVE"] {
             let writer = transaction(&db, &schema).await;
-            assert!(writer.execute_unprepared(&format!(
-                "LOCK TABLE module_build_requests IN {mode} MODE NOWAIT"
-            )).await.is_err());
+            assert!(
+                writer
+                    .execute_unprepared(&format!(
+                        "LOCK TABLE module_build_requests IN {mode} MODE NOWAIT"
+                    ))
+                    .await
+                    .is_err()
+            );
             writer.rollback().await.expect("rollback");
         }
         settlement.commit().await.expect("release fence");
 
         let writer = transaction(&db, &schema).await;
-        writer.execute_unprepared("LOCK TABLE module_build_requests IN ROW EXCLUSIVE MODE NOWAIT")
-            .await.expect("released fence");
+        writer
+            .execute_unprepared("LOCK TABLE module_build_requests IN ROW EXCLUSIVE MODE NOWAIT")
+            .await
+            .expect("released fence");
         writer.rollback().await.expect("rollback");
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.expect("cleanup");
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .expect("cleanup");
     }
 
     #[tokio::test]
@@ -2101,11 +2173,19 @@ mod tests {
         }
         for request in [&live, &expired, &completed, &corrupt] {
             let claim = service
-                .claim_queued(request.context.tenant_id.expect("tenant"), request.request_id)
+                .claim_queued(
+                    request.context.tenant_id.expect("tenant"),
+                    request.request_id,
+                )
                 .await
                 .expect("claim");
-            if request.request_id == completed.request_id || request.request_id == corrupt.request_id {
-                service.record_result(&claim.claim, cancelled_result(request)).await.expect("complete");
+            if request.request_id == completed.request_id
+                || request.request_id == corrupt.request_id
+            {
+                service
+                    .record_result(&claim.claim, cancelled_result(request))
+                    .await
+                    .expect("complete");
             }
         }
         service.db.execute_raw(Statement::from_sql_and_values(
@@ -2113,15 +2193,22 @@ mod tests {
             "UPDATE module_build_requests SET claimed_at = datetime('now', '-2 seconds'), lease_expires_at = datetime('now', '-1 second') WHERE request_id = ?1",
             [SupportedBackend::Sqlite.uuid_value(expired.request_id)],
         )).await.expect("expire claim");
-        service.db.execute_raw(Statement::from_sql_and_values(
-            DbBackend::Sqlite,
-            "UPDATE module_build_requests SET result = ?1 WHERE request_id = ?2",
-            [
-                sea_orm::Value::Json(Some(Box::new(serde_json::json!({})))),
-                SupportedBackend::Sqlite.uuid_value(corrupt.request_id),
-            ],
-        )).await.expect("corrupt terminal evidence");
-        let inventory = service.inspect_global_obligations(5).await.expect("complete inventory");
+        service
+            .db
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "UPDATE module_build_requests SET result = ?1 WHERE request_id = ?2",
+                [
+                    sea_orm::Value::Json(Some(Box::new(serde_json::json!({})))),
+                    SupportedBackend::Sqlite.uuid_value(corrupt.request_id),
+                ],
+            ))
+            .await
+            .expect("corrupt terminal evidence");
+        let inventory = service
+            .inspect_global_obligations(5)
+            .await
+            .expect("complete inventory");
         assert_eq!(inventory.len(), 5);
         for (request, state) in [
             (&queued, ModuleBuildObligationState::Queued),
@@ -2130,13 +2217,22 @@ mod tests {
             (&completed, ModuleBuildObligationState::Completed),
             (&corrupt, ModuleBuildObligationState::InvalidEvidence),
         ] {
-            assert!(inventory.iter().any(|entry| entry.request_id == request.request_id
-                && Some(entry.tenant_id) == request.context.tenant_id
-                && entry.state == state));
+            assert!(
+                inventory
+                    .iter()
+                    .any(|entry| entry.request_id == request.request_id
+                        && Some(entry.tenant_id) == request.context.tenant_id
+                        && entry.state == state)
+            );
         }
         assert!(service.inspect_global_obligations(4).await.is_err());
         assert!(service.inspect_global_obligations(0).await.is_err());
-        assert!(service.inspect_global_obligations(MAX_BUILD_INVENTORY_ROWS + 1).await.is_err());
+        assert!(
+            service
+                .inspect_global_obligations(MAX_BUILD_INVENTORY_ROWS + 1)
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
@@ -2153,7 +2249,9 @@ mod tests {
                 DbBackend::Sqlite,
                 "UPDATE module_build_requests SET request = ?1 WHERE request_id = ?2",
                 [
-                    sea_orm::Value::Json(Some(Box::new(serde_json::to_value(changed).expect("json")))),
+                    sea_orm::Value::Json(Some(Box::new(
+                        serde_json::to_value(changed).expect("json"),
+                    ))),
                     SupportedBackend::Sqlite.uuid_value(request.request_id),
                 ],
             ))
@@ -2175,9 +2273,15 @@ mod tests {
         let request = request();
         let tenant_id = request.context.tenant_id.expect("tenant");
         service.submit(request.clone()).await.expect("submit");
-        let claimed = service.claim_queued(tenant_id, request.request_id).await.expect("claim");
+        let claimed = service
+            .claim_queued(tenant_id, request.request_id)
+            .await
+            .expect("claim");
         let result = cancelled_result(&request);
-        service.record_result(&claimed.claim, result.clone()).await.expect("complete");
+        service
+            .record_result(&claimed.claim, result.clone())
+            .await
+            .expect("complete");
         service
             .db
             .execute_raw(Statement::from_sql_and_values(
@@ -2191,9 +2295,16 @@ mod tests {
             .await
             .expect("corrupt result");
         assert!(service.record_result(&claimed.claim, result).await.is_err());
-        assert!(service.load_completed(tenant_id, request.request_id).await.is_err());
+        assert!(
+            service
+                .load_completed(tenant_id, request.request_id)
+                .await
+                .is_err()
+        );
         assert!(matches!(
-            service.claim_queued(Uuid::new_v4(), request.request_id).await,
+            service
+                .claim_queued(Uuid::new_v4(), request.request_id)
+                .await,
             Err(ModuleBuildProtocolError::UnknownRequest)
         ));
     }

@@ -204,8 +204,10 @@ async fn lock_poison_choice(
     }
     // The post-lock reads must observe the previous writer's committed choice.
     // This is the first statement on a fresh reservation transaction.
-    transaction.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-        .await.map_err(storage_error)?;
+    transaction
+        .execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        .await
+        .map_err(storage_error)?;
     transaction.query_one_raw(Statement::from_sql_and_values(
         backend,
         "SELECT pg_advisory_xact_lock(hashtextextended(jsonb_build_array('rustok.iggy.poison-choice.v1', $1::text, $2::text, $3::text, $4::bigint, $5::bigint)::text, 0))",
@@ -230,12 +232,22 @@ pub async fn fence_owner_poison_claim(
 ) -> Result<(), ConsumerPoisonReceiptError> {
     lock_poison_choice(transaction, group, stream, topic, partition, offset).await?;
     let backend = transaction.get_database_backend();
-    if transaction.query_one_raw(Statement::from_sql_and_values(
-        backend,
-        select_receipt_by_source_sql(backend, false),
-        vec![group.to_owned().into(), stream.to_owned().into(), topic.to_owned().into(),
-            i64::from(partition).into(), source_offset_value(offset)?],
-    )).await.map_err(storage_error)?.is_some() {
+    if transaction
+        .query_one_raw(Statement::from_sql_and_values(
+            backend,
+            select_receipt_by_source_sql(backend, false),
+            vec![
+                group.to_owned().into(),
+                stream.to_owned().into(),
+                topic.to_owned().into(),
+                i64::from(partition).into(),
+                source_offset_value(offset)?,
+            ],
+        ))
+        .await
+        .map_err(storage_error)?
+        .is_some()
+    {
         return Err(ConsumerPoisonReceiptError::IdentityConflict);
     }
     Ok(())
@@ -253,7 +265,10 @@ pub struct ConsumerPoisonReceiptStore {
 
 impl ConsumerPoisonReceiptStore {
     pub fn new(db: DatabaseConnection) -> Self {
-        Self { db, claim_guard: None }
+        Self {
+            db,
+            claim_guard: None,
+        }
     }
 
     /// Offline reconciliation only: reject concurrent SQL receipt writers
@@ -266,9 +281,12 @@ impl ConsumerPoisonReceiptStore {
                 "offline poison receipt reconciliation requires PostgreSQL".into(),
             ));
         }
-        transaction.execute_unprepared(
-            "LOCK TABLE iggy_consumer_poison_receipts IN SHARE ROW EXCLUSIVE MODE NOWAIT",
-        ).await.map_err(storage_error)?;
+        transaction
+            .execute_unprepared(
+                "LOCK TABLE iggy_consumer_poison_receipts IN SHARE ROW EXCLUSIVE MODE NOWAIT",
+            )
+            .await
+            .map_err(storage_error)?;
         Ok(())
     }
 
@@ -330,8 +348,11 @@ impl ConsumerPoisonReceiptStore {
             let stored_topic: String = row.try_get("", "source_topic").map_err(storage_error)?;
             let partition: i64 = row.try_get("", "partition_number").map_err(storage_error)?;
             let offset: i64 = row.try_get("", "last_offset").map_err(storage_error)?;
-            let covered = u32::try_from(partition).ok().and_then(|p| tails.get(&p).copied().flatten())
-                .zip(u64::try_from(offset).ok()).is_some_and(|(tail, offset)| offset <= tail);
+            let covered = u32::try_from(partition)
+                .ok()
+                .and_then(|p| tails.get(&p).copied().flatten())
+                .zip(u64::try_from(offset).ok())
+                .is_some_and(|(tail, offset)| offset <= tail);
             if stored_stream != stream || stored_topic != topic || !covered {
                 return Err(ConsumerPoisonReceiptError::IdentityConflict);
             }
@@ -351,12 +372,18 @@ impl ConsumerPoisonReceiptStore {
     ) -> Result<(), ConsumerPoisonReceiptError> {
         let backend = transaction.get_database_backend();
         if backend != DbBackend::Postgres {
-            return Err(ConsumerPoisonReceiptError::Storage("global receipt drain requires PostgreSQL".into()));
+            return Err(ConsumerPoisonReceiptError::Storage(
+                "global receipt drain requires PostgreSQL".into(),
+            ));
         }
-        let pending = transaction.query_one_raw(Statement::from_string(
-            backend,
-            "SELECT 1 FROM iggy_consumer_poison_receipts WHERE state <> 'acknowledged' LIMIT 1".to_owned(),
-        )).await.map_err(storage_error)?;
+        let pending = transaction
+            .query_one_raw(Statement::from_string(
+                backend,
+                "SELECT 1 FROM iggy_consumer_poison_receipts WHERE state <> 'acknowledged' LIMIT 1"
+                    .to_owned(),
+            ))
+            .await
+            .map_err(storage_error)?;
         if pending.is_some() {
             return Err(ConsumerPoisonReceiptError::IdentityConflict);
         }
@@ -371,9 +398,13 @@ impl ConsumerPoisonReceiptStore {
             let partition: i64 = row.try_get("", "partition_number").map_err(storage_error)?;
             let offset: i64 = row.try_get("", "last_offset").map_err(storage_error)?;
             if target_groups.contains(&group)
-                || !u32::try_from(partition).ok().zip(u64::try_from(offset).ok())
+                || !u32::try_from(partition)
+                    .ok()
+                    .zip(u64::try_from(offset).ok())
                     .is_some_and(|(partition, offset)| {
-                        old_tails.get(&(group, stream, topic, partition)).is_some_and(|tail| offset <= *tail)
+                        old_tails
+                            .get(&(group, stream, topic, partition))
+                            .is_some_and(|tail| offset <= *tail)
                     })
             {
                 return Err(ConsumerPoisonReceiptError::IdentityConflict);
@@ -399,14 +430,19 @@ impl ConsumerPoisonReceiptStore {
     ) -> Result<(), ConsumerPoisonReceiptError> {
         Self::lock_receipts_for_offline_reconciliation_on(transaction).await?;
         let backend = transaction.get_database_backend();
-        let visibility = transaction.query_one_raw(Statement::from_string(
-            backend,
-            "SELECT pg_catalog.current_setting('transaction_isolation') = 'read committed'
+        let visibility = transaction
+            .query_one_raw(Statement::from_string(
+                backend,
+                "SELECT pg_catalog.current_setting('transaction_isolation') = 'read committed'
                 AND NOT pg_catalog.row_security_active('iggy_consumer_poison_receipts'::regclass)
-                AS complete".to_owned(),
-        )).await.map_err(storage_error)?.ok_or_else(|| {
-            ConsumerPoisonReceiptError::Storage("neutral receipt visibility unavailable".into())
-        })?;
+                AS complete"
+                    .to_owned(),
+            ))
+            .await
+            .map_err(storage_error)?
+            .ok_or_else(|| {
+                ConsumerPoisonReceiptError::Storage("neutral receipt visibility unavailable".into())
+            })?;
         let complete: bool = visibility.try_get("", "complete").map_err(storage_error)?;
         if !complete {
             return Err(ConsumerPoisonReceiptError::Storage(
@@ -414,33 +450,43 @@ impl ConsumerPoisonReceiptStore {
             ));
         }
         if current_groups.is_empty()
-            || current_tails.keys().any(|(group, _, _, _)| !current_groups.contains(group))
+            || current_tails
+                .keys()
+                .any(|(group, _, _, _)| !current_groups.contains(group))
         {
             return Err(ConsumerPoisonReceiptError::IdentityConflict);
         }
-        let pending = transaction.query_one_raw(Statement::from_string(
-            backend,
-            "SELECT 1 FROM iggy_consumer_poison_receipts
+        let pending = transaction
+            .query_one_raw(Statement::from_string(
+                backend,
+                "SELECT 1 FROM iggy_consumer_poison_receipts
              WHERE state IS DISTINCT FROM 'acknowledged'
                 OR published_at IS NULL OR acknowledged_at IS NULL
                 OR publisher_id IS NOT NULL OR lease_expires_at IS NOT NULL
                 OR source_partition <= 0 OR source_offset < 0
-             LIMIT 1".to_owned(),
-        )).await.map_err(storage_error)?;
+             LIMIT 1"
+                    .to_owned(),
+            ))
+            .await
+            .map_err(storage_error)?;
         if pending.is_some() {
             return Err(ConsumerPoisonReceiptError::IdentityConflict);
         }
         // All rows in each coordinate prefix have nonnegative offsets;
         // its maximum covers the complete prefix without materializing
         // payloads or an unbounded list of individual deliveries.
-        let rows = transaction.query_all_raw(Statement::from_string(
-            backend,
-            "SELECT consumer_group, source_stream, source_topic,
+        let rows = transaction
+            .query_all_raw(Statement::from_string(
+                backend,
+                "SELECT consumer_group, source_stream, source_topic,
                     CAST(source_partition AS BIGINT) AS partition_number,
                     MAX(source_offset) AS last_offset
              FROM iggy_consumer_poison_receipts
-             GROUP BY consumer_group, source_stream, source_topic, source_partition".to_owned(),
-        )).await.map_err(storage_error)?;
+             GROUP BY consumer_group, source_stream, source_topic, source_partition"
+                    .to_owned(),
+            ))
+            .await
+            .map_err(storage_error)?;
         for row in rows {
             let group: String = row.try_get("", "consumer_group").map_err(storage_error)?;
             let stream: String = row.try_get("", "source_stream").map_err(storage_error)?;
@@ -452,9 +498,13 @@ impl ConsumerPoisonReceiptStore {
             } else {
                 historical_tails
             };
-            let covered = u32::try_from(partition).ok().zip(u64::try_from(offset).ok())
+            let covered = u32::try_from(partition)
+                .ok()
+                .zip(u64::try_from(offset).ok())
                 .is_some_and(|(partition, offset)| {
-                    tails.get(&(group, stream, topic, partition)).is_some_and(|tail| offset <= *tail)
+                    tails
+                        .get(&(group, stream, topic, partition))
+                        .is_some_and(|tail| offset <= *tail)
                 });
             if !covered {
                 return Err(ConsumerPoisonReceiptError::IdentityConflict);
@@ -547,9 +597,14 @@ impl ConsumerPoisonReceiptStore {
         ensure_supported_backend(backend)?;
 
         lock_poison_choice(
-            transaction, identity.consumer_group(), identity.source_stream(),
-            identity.source_topic(), identity.source_partition(), identity.source_offset(),
-        ).await?;
+            transaction,
+            identity.consumer_group(),
+            identity.source_stream(),
+            identity.source_topic(),
+            identity.source_partition(),
+            identity.source_offset(),
+        )
+        .await?;
         if let Some(guard) = &self.claim_guard {
             guard.check(transaction, identity).await?;
         }
@@ -561,7 +616,10 @@ impl ConsumerPoisonReceiptStore {
             .query_one_raw(Statement::from_sql_and_values(
                 backend,
                 select_receipt_by_delivery_id_sql(backend, true),
-                vec![uuid_value(identity.delivery_id, backend), identity.consumer_group.clone().into()],
+                vec![
+                    uuid_value(identity.delivery_id, backend),
+                    identity.consumer_group.clone().into(),
+                ],
             ))
             .await
             .map_err(storage_error)?
@@ -604,7 +662,10 @@ impl ConsumerPoisonReceiptStore {
                     .query_one_raw(Statement::from_sql_and_values(
                         backend,
                         select_receipt_by_delivery_id_sql(backend, true),
-                        vec![uuid_value(identity.delivery_id, backend), identity.consumer_group.clone().into()],
+                        vec![
+                            uuid_value(identity.delivery_id, backend),
+                            identity.consumer_group.clone().into(),
+                        ],
                     ))
                     .await
                     .map_err(storage_error)?
@@ -708,7 +769,8 @@ impl ConsumerPoisonReceiptStore {
         let mut values = vec![uuid_value(publisher_id, backend)];
         values.extend(source_key_values(identity));
         values.extend(exact_identity_values(identity, backend));
-        let updated = self.db
+        let updated = self
+            .db
             .execute_raw(Statement::from_sql_and_values(
                 backend,
                 release_claim_sql(backend),
@@ -1313,22 +1375,47 @@ mod tests {
         let store = sqlite_store().await;
         let first = identity(Uuid::new_v4(), 1, 42, vec![1, 2, 3]);
         let second = ConsumerPoisonIdentity::new(
-            first.delivery_id(), "forum", "rustok", "domain", 1, 42, vec![1, 2, 3],
-        ).unwrap();
+            first.delivery_id(),
+            "forum",
+            "rustok",
+            "domain",
+            1,
+            42,
+            vec![1, 2, 3],
+        )
+        .unwrap();
         let first_publisher = Uuid::new_v4();
         let second_publisher = Uuid::new_v4();
         assert_ne!(first.publication_id(), second.publication_id());
         for (delivery, publisher) in [(&first, first_publisher), (&second, second_publisher)] {
             assert_eq!(
-                store.reserve_and_claim(delivery, "iggy.contract.decode_invalid", 1, publisher, Duration::from_secs(30)).await.unwrap(),
+                store
+                    .reserve_and_claim(
+                        delivery,
+                        "iggy.contract.decode_invalid",
+                        1,
+                        publisher,
+                        Duration::from_secs(30)
+                    )
+                    .await
+                    .unwrap(),
                 ConsumerPoisonPublishClaim::Claimed
             );
-            assert_eq!(store.find(delivery).await.unwrap().unwrap().publication_id, delivery.publication_id());
+            assert_eq!(
+                store.find(delivery).await.unwrap().unwrap().publication_id,
+                delivery.publication_id()
+            );
         }
         store.mark_published(&first, first_publisher).await.unwrap();
         store.mark_acknowledged(&first).await.unwrap();
-        assert_eq!(store.find(&second).await.unwrap().unwrap().state, ConsumerPoisonReceiptState::Publishing);
-        store.mark_published(&second, second_publisher).await.unwrap();
+        assert_eq!(
+            store.find(&second).await.unwrap().unwrap().state,
+            ConsumerPoisonReceiptState::Publishing
+        );
+        store
+            .mark_published(&second, second_publisher)
+            .await
+            .unwrap();
         store.mark_acknowledged(&second).await.unwrap();
     }
 

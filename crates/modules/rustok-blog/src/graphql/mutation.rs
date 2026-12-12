@@ -362,7 +362,11 @@ impl BlogMutation {
                 ),
                 ModerateCommentInput {
                     command_id,
-                    expected_revision: expected_revision.parse::<i64>().map_err(|_| crate::error::public::to_graphql_error(crate::BlogError::validation("Invalid expected comment revision")))?,
+                    expected_revision: expected_revision.parse::<i64>().map_err(|_| {
+                        crate::error::public::to_graphql_error(crate::BlogError::validation(
+                            "Invalid expected comment revision",
+                        ))
+                    })?,
                     status: status.into(),
                     locale: Some(locale),
                 },

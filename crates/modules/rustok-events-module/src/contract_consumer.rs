@@ -20,11 +20,11 @@ use crate::ConsumerRetryPolicy;
 use rustok_core::{Error, Result};
 use rustok_events::ContractEventEnvelope;
 use rustok_iggy::postgres_journal::PostgresJournalTransport;
-use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, TransactionTrait};
 use rustok_iggy::{
     ConsumedContractDecodeFailure, ConsumedContractEvent, ContractDecodeFailureKind, IggyTransport,
     PersistentContractConsumerGroup, PersistentContractDelivery,
 };
+use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, TransactionTrait};
 
 /// A received event with its original cursor authority. No public constructor
 /// or mutable access to the broker metadata is provided.
@@ -247,25 +247,36 @@ impl ContractConsumer {
             route: transport.admitted_route_fingerprint().to_owned(),
             generation,
         });
-        Self { group, transport, consumer_group, journal }
+        Self {
+            group,
+            transport,
+            consumer_group,
+            journal,
+        }
     }
 
     async fn verify_journal_cursor(&self) -> Result<()> {
         if let Some(scope) = &self.journal {
-            if PostgresJournalTransport::consumer_generation(&scope.db, &scope.route).await? != scope.generation {
-                return Err(Error::Validation("Iggy contract cursor generation changed".into()));
+            if PostgresJournalTransport::consumer_generation(&scope.db, &scope.route).await?
+                != scope.generation
+            {
+                return Err(Error::Validation(
+                    "Iggy contract cursor generation changed".into(),
+                ));
             }
         }
         Ok(())
     }
 
     async fn fence_journal_operation(&self) -> Result<Option<DatabaseTransaction>> {
-        let Some(scope) = &self.journal else { return Ok(None); };
+        let Some(scope) = &self.journal else {
+            return Ok(None);
+        };
         let txn = scope.db.begin().await?;
-        txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
-        PostgresJournalTransport::fence_consumer_operation_on(
-            &txn, &scope.route, scope.generation,
-        ).await?;
+        txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+            .await?;
+        PostgresJournalTransport::fence_consumer_operation_on(&txn, &scope.route, scope.generation)
+            .await?;
         Ok(Some(txn))
     }
 
@@ -294,14 +305,24 @@ impl ContractConsumer {
         delivery: &ContractEventDelivery,
     ) -> Result<Option<DatabaseTransaction>> {
         delivery.validate_connector_metadata()?;
-        let Some(scope) = &self.journal else { return Ok(None); };
+        let Some(scope) = &self.journal else {
+            return Ok(None);
+        };
         let txn = scope.db.begin().await?;
-        txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
+        txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+            .await?;
         if let Err(error) = PostgresJournalTransport::verify_consumer_publication_on(
-            &txn, &scope.route, scope.generation, delivery.envelope(),
-        ).await {
+            &txn,
+            &scope.route,
+            scope.generation,
+            delivery.envelope(),
+        )
+        .await
+        {
             if let Err(rollback) = txn.rollback().await {
-                return Err(Error::External(format!("{error}; journal publication fence rollback failed: {rollback}")));
+                return Err(Error::External(format!(
+                    "{error}; journal publication fence rollback failed: {rollback}"
+                )));
             }
             return Err(error);
         }
@@ -320,20 +341,27 @@ impl ContractConsumer {
     /// The owner must already have committed its terminal result. Retain the
     /// exact publication fence through the broker ACK; stop the cursor on
     /// any error, including a confirmed ACK followed by SQL cleanup failure.
-    pub async fn acknowledge_published_delivery(&self, delivery: &ContractEventDelivery) -> Result<()> {
+    pub async fn acknowledge_published_delivery(
+        &self,
+        delivery: &ContractEventDelivery,
+    ) -> Result<()> {
         let fence = self.fence_published_delivery(delivery).await?;
         if let Err(error) = self.group.acknowledge(&delivery.0).await {
             if let Some(txn) = fence {
                 if let Err(rollback) = txn.rollback().await {
-                    return Err(Error::External(format!("{error}; journal publication fence rollback failed: {rollback}")));
+                    return Err(Error::External(format!(
+                        "{error}; journal publication fence rollback failed: {rollback}"
+                    )));
                 }
             }
             return Err(error);
         }
         if let Some(txn) = fence {
-            txn.commit().await.map_err(|error| Error::External(format!(
-                "Events broker ACK succeeded; journal publication fence commit failed: {error}"
-            )))?;
+            txn.commit().await.map_err(|error| {
+                Error::External(format!(
+                    "Events broker ACK succeeded; journal publication fence commit failed: {error}"
+                ))
+            })?;
         }
         Ok(())
     }
@@ -341,14 +369,18 @@ impl ContractConsumer {
     pub async fn acknowledge(&self, delivery: &ContractEventDelivery) -> Result<()> {
         let fence = self.fence_journal_operation().await?;
         self.group.acknowledge(&delivery.0).await?;
-        if let Some(txn) = fence { txn.commit().await?; }
+        if let Some(txn) = fence {
+            txn.commit().await?;
+        }
         Ok(())
     }
 
     pub async fn acknowledge_decode_failure(&self, failure: &ContractDecodeFailure) -> Result<()> {
         let fence = self.fence_journal_operation().await?;
         self.group.acknowledge_decode_failure(&failure.0).await?;
-        if let Some(txn) = fence { txn.commit().await?; }
+        if let Some(txn) = fence {
+            txn.commit().await?;
+        }
         Ok(())
     }
 
@@ -357,7 +389,9 @@ impl ContractConsumer {
         &self,
         delivery: &ContractEventDelivery,
     ) -> std::result::Result<ConsumerPoisonIdentity, NeutralPoisonError> {
-        let source = delivery.poison_source().map_err(|_| NeutralPoisonError::Identity)?;
+        let source = delivery
+            .poison_source()
+            .map_err(|_| NeutralPoisonError::Identity)?;
         neutral_identity_from_source(&self.consumer_group, &source)
     }
 
@@ -377,9 +411,14 @@ impl ContractConsumer {
         delivery: &ContractEventDelivery,
     ) -> std::result::Result<(), NeutralPoisonError> {
         self.acknowledge_neutral_event_with_preparation(
-            store, policy, stop, delivery, "iggy.connector.poison_ack_failed",
+            store,
+            policy,
+            stop,
+            delivery,
+            "iggy.connector.poison_ack_failed",
             || std::future::ready(Ok(())),
-        ).await
+        )
+        .await
     }
 
     /// Recover a formerly undecodable delivery using its current validated
@@ -403,10 +442,12 @@ impl ContractConsumer {
             let preparation = prepare();
             async move {
                 preparation.await?;
-                self.acknowledge(delivery).await
+                self.acknowledge(delivery)
+                    .await
                     .map_err(|_| (transport_error_code, true))
             }
-        }).await
+        })
+        .await
     }
 
     /// The owner preparation must succeed before the physical ACK. A retry
@@ -429,18 +470,24 @@ impl ContractConsumer {
             let preparation = prepare();
             async move {
                 preparation.await?;
-                self.acknowledge_decode_failure(failure).await
+                self.acknowledge_decode_failure(failure)
+                    .await
                     .map_err(|_| (transport_error_code, true))
             }
-        }).await
+        })
+        .await
     }
 
     /// One physical send. The caller must establish its durable publishing
     /// claim first and treat an uncertain result as requiring reconciliation.
     pub async fn publish_poison(&self, poison: &ContractPoison) -> Result<()> {
         let fence = self.fence_journal_operation().await?;
-        self.transport.move_to_dlq(poison.entry(&self.consumer_group)).await?;
-        if let Some(txn) = fence { txn.commit().await?; }
+        self.transport
+            .move_to_dlq(poison.entry(&self.consumer_group))
+            .await?;
+        if let Some(txn) = fence {
+            txn.commit().await?;
+        }
         Ok(())
     }
 
@@ -448,7 +495,6 @@ impl ContractConsumer {
         self.group.shutdown().await
     }
 }
-
 
 /// Policy for neutral poison only. Domain owners still decide whether a
 /// delivery is poison and satisfy their owner-specific obligations before ACK.
@@ -496,8 +542,12 @@ impl NeutralPoisonPolicy {
         if let Some(consumer) = self.metrics_consumer {
             runtime_consumer_metrics::record_retry(consumer, "poison_receipt");
         }
-        tracing::warn!(error_code = code, attempt, retry_delay_ms = delay_ms,
-            "Neutral poison receipt operation failed; source offset remains uncommitted");
+        tracing::warn!(
+            error_code = code,
+            attempt,
+            retry_delay_ms = delay_ms,
+            "Neutral poison receipt operation failed; source offset remains uncommitted"
+        );
         if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop).await {
             return Err(NeutralPoisonError::Stopped);
         }
@@ -519,11 +569,16 @@ pub async fn lookup_neutral_poison_receipt(
             Err(error) => {
                 policy.failure("poison_receipt", error.stable_code());
                 if !error.is_retryable() || !policy.retry.can_retry(attempt) {
-                    tracing::error!(error_code = error.stable_code(), attempt,
-                        "Neutral poison receipt lookup failed");
+                    tracing::error!(
+                        error_code = error.stable_code(),
+                        attempt,
+                        "Neutral poison receipt lookup failed"
+                    );
                     return Err(NeutralPoisonError::Lookup);
                 }
-                policy.retry_receipt(error.stable_code(), attempt, stop).await?;
+                policy
+                    .retry_receipt(error.stable_code(), attempt, stop)
+                    .await?;
                 attempt += 1;
             }
         }
@@ -535,9 +590,15 @@ fn neutral_identity_from_source(
     source: &ConsumedContractDecodeFailure,
 ) -> std::result::Result<ConsumerPoisonIdentity, NeutralPoisonError> {
     ConsumerPoisonIdentity::new(
-        source.delivery_id(), consumer_group, source.stream(), source.topic(),
-        source.partition(), source.offset(), source.raw_payload().to_vec(),
-    ).map_err(|_| NeutralPoisonError::Identity)
+        source.delivery_id(),
+        consumer_group,
+        source.stream(),
+        source.topic(),
+        source.partition(),
+        source.offset(),
+        source.raw_payload().to_vec(),
+    )
+    .map_err(|_| NeutralPoisonError::Identity)
 }
 
 async fn acknowledge_neutral_result<Ack, Fut>(
@@ -556,15 +617,20 @@ where
         existing.map(|receipt| receipt.state),
         Some(ConsumerPoisonReceiptState::Published | ConsumerPoisonReceiptState::Acknowledged)
     ) {
-        policy.failure("poison_receipt", "iggy.connector.poison_terminal_receipt_missing");
+        policy.failure(
+            "poison_receipt",
+            "iggy.connector.poison_terminal_receipt_missing",
+        );
         return Err(NeutralPoisonError::MissingTerminalReceipt);
     }
     retry_neutral_acknowledgement(policy, stop, acknowledge).await?;
     // A committed broker offset cannot be undone by a bookkeeping failure.
     if let Err(error) = store.mark_acknowledged(identity).await {
         policy.failure("poison_receipt", error.stable_code());
-        tracing::warn!(error_code = error.stable_code(),
-            "Neutral poison offset committed but receipt acknowledgement bookkeeping failed");
+        tracing::warn!(
+            error_code = error.stable_code(),
+            "Neutral poison offset committed but receipt acknowledgement bookkeeping failed"
+        );
     }
     Ok(())
 }
@@ -585,16 +651,26 @@ where
             Err((code, retryable)) => {
                 policy.failure("acknowledgement", code);
                 if !retryable || !policy.retry.can_retry(attempt) {
-                    tracing::error!(error_code = code, attempt,
-                        "Neutral poison acknowledgement failed; durable receipt retained");
-                    return Err(NeutralPoisonError::Acknowledgement { code, attempts: attempt });
+                    tracing::error!(
+                        error_code = code,
+                        attempt,
+                        "Neutral poison acknowledgement failed; durable receipt retained"
+                    );
+                    return Err(NeutralPoisonError::Acknowledgement {
+                        code,
+                        attempts: attempt,
+                    });
                 }
                 let delay_ms = policy.retry.retry_delay_ms(attempt);
                 if let Some(consumer) = policy.metrics_consumer {
                     runtime_consumer_metrics::record_retry(consumer, "acknowledgement");
                 }
-                tracing::warn!(error_code = code, attempt, retry_delay_ms = delay_ms,
-                    "Neutral poison result is durable; retrying acknowledgement only");
+                tracing::warn!(
+                    error_code = code,
+                    attempt,
+                    retry_delay_ms = delay_ms,
+                    "Neutral poison result is durable; retrying acknowledgement only"
+                );
                 if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop).await {
                     return Err(NeutralPoisonError::Stopped);
                 }
@@ -654,14 +730,20 @@ pub async fn establish_neutral_poison_result(
     }
     let mut attempt = 1;
     loop {
-        let code = match store.reserve_and_claim(
-            identity,
-            &poison.stable_error_code,
-            poison.attempts.max(1),
-            publisher,
-            Duration::from_secs(30),
-        ).await {
-            Ok(ConsumerPoisonPublishClaim::AlreadyPublished | ConsumerPoisonPublishClaim::AlreadyAcknowledged) => {
+        let code = match store
+            .reserve_and_claim(
+                identity,
+                &poison.stable_error_code,
+                poison.attempts.max(1),
+                publisher,
+                Duration::from_secs(30),
+            )
+            .await
+        {
+            Ok(
+                ConsumerPoisonPublishClaim::AlreadyPublished
+                | ConsumerPoisonPublishClaim::AlreadyAcknowledged,
+            ) => {
                 policy.dlq("already_published");
                 return Ok(true);
             }
@@ -670,7 +752,9 @@ pub async fn establish_neutral_poison_result(
                     // The broker may have accepted the send. Never release or
                     // replay this claim based on an ambiguous response.
                     policy.dlq("uncertain");
-                    tracing::error!("Neutral poison publication outcome uncertain; reconciliation required");
+                    tracing::error!(
+                        "Neutral poison publication outcome uncertain; reconciliation required"
+                    );
                     return Err(NeutralPoisonError::PublicationAmbiguous);
                 }
                 policy.dlq("published");
@@ -684,7 +768,10 @@ pub async fn establish_neutral_poison_result(
             Err(error) => {
                 if !error.is_retryable() {
                     policy.failure("poison_receipt", error.stable_code());
-                    tracing::error!(error_code = error.stable_code(), "Neutral poison claim rejected");
+                    tracing::error!(
+                        error_code = error.stable_code(),
+                        "Neutral poison claim rejected"
+                    );
                     return Err(NeutralPoisonError::Claim);
                 }
                 error.stable_code()
@@ -715,11 +802,16 @@ async fn settle_neutral_poison_publication(
             Err(error) => {
                 policy.failure("poison_receipt", error.stable_code());
                 if !error.is_retryable() || !policy.retry.can_retry(attempt) {
-                    tracing::error!(error_code = error.stable_code(), attempt,
-                        "Confirmed poison publication could not settle its durable receipt");
+                    tracing::error!(
+                        error_code = error.stable_code(),
+                        attempt,
+                        "Confirmed poison publication could not settle its durable receipt"
+                    );
                     return Err(NeutralPoisonError::Settlement);
                 }
-                policy.retry_receipt(error.stable_code(), attempt, stop).await?;
+                policy
+                    .retry_receipt(error.stable_code(), attempt, stop)
+                    .await?;
                 attempt += 1;
             }
         }
@@ -738,18 +830,38 @@ mod tests {
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         let store = ConsumerPoisonReceiptStore::new(db);
         let identity = ConsumerPoisonIdentity::new(
-            Uuid::from_u128(1), "fixture-group", "rustok", "domain", 1, 42, vec![0xff],
-        ).unwrap();
+            Uuid::from_u128(1),
+            "fixture-group",
+            "rustok",
+            "domain",
+            1,
+            42,
+            vec![0xff],
+        )
+        .unwrap();
         let policy = NeutralPoisonPolicy {
-            retry: ConsumerRetryPolicy::new(&crate::RelayRetryPolicy {
-                max_attempts: 2, base_backoff_ms: 100, max_backoff_ms: 100,
-            }, None).unwrap(),
+            retry: ConsumerRetryPolicy::new(
+                &crate::RelayRetryPolicy {
+                    max_attempts: 2,
+                    base_backoff_ms: 100,
+                    max_backoff_ms: 100,
+                },
+                None,
+            )
+            .unwrap(),
             dlq_enabled: true,
             metrics_consumer: None,
         };
         let (_stop_tx, mut stop_rx) = watch::channel(true);
         assert_eq!(
-            settle_neutral_poison_publication(&store, &identity, Uuid::from_u128(2), policy, &mut stop_rx).await,
+            settle_neutral_poison_publication(
+                &store,
+                &identity,
+                Uuid::from_u128(2),
+                policy,
+                &mut stop_rx
+            )
+            .await,
             Err(NeutralPoisonError::Stopped),
         );
     }
@@ -790,9 +902,15 @@ mod tests {
     #[tokio::test]
     async fn neutral_ack_retry_respects_permanent_failure_and_cooperative_stop() {
         let policy = NeutralPoisonPolicy {
-            retry: ConsumerRetryPolicy::new(&crate::RelayRetryPolicy {
-                max_attempts: 3, base_backoff_ms: 1, max_backoff_ms: 1,
-            }, None).unwrap(),
+            retry: ConsumerRetryPolicy::new(
+                &crate::RelayRetryPolicy {
+                    max_attempts: 3,
+                    base_backoff_ms: 1,
+                    max_backoff_ms: 1,
+                },
+                None,
+            )
+            .unwrap(),
             dlq_enabled: true,
             metrics_consumer: None,
         };
@@ -801,10 +919,15 @@ mod tests {
         let result = retry_neutral_acknowledgement(policy, &mut stop, || {
             calls.set(calls.get() + 1);
             std::future::ready(Err(("fixture.permanent", false)))
-        }).await;
-        assert_eq!(result, Err(NeutralPoisonError::Acknowledgement {
-            code: "fixture.permanent", attempts: 1,
-        }));
+        })
+        .await;
+        assert_eq!(
+            result,
+            Err(NeutralPoisonError::Acknowledgement {
+                code: "fixture.permanent",
+                attempts: 1,
+            })
+        );
         assert_eq!(calls.get(), 1);
 
         let (_tx, mut stop) = watch::channel(true);
@@ -812,7 +935,8 @@ mod tests {
         let result = retry_neutral_acknowledgement(policy, &mut stop, || {
             calls.set(calls.get() + 1);
             std::future::ready(Err(("fixture.retryable", true)))
-        }).await;
+        })
+        .await;
         assert_eq!(result, Err(NeutralPoisonError::Stopped));
         assert_eq!(calls.get(), 1);
     }
@@ -822,18 +946,40 @@ mod tests {
         let event = ContractEventDelivery(Arc::new(fixture()));
         let poison = event.semantic_poison("fixture.semantic", 1).unwrap();
         let identity = ConsumerPoisonIdentity::new(
-            poison.delivery_id(), "fixture-group", poison.stream(), poison.topic(),
-            poison.partition(), poison.offset(), poison.raw_payload().to_vec(),
-        ).unwrap();
-        assert!(neutral_identity_matches("fixture-group", &identity, &poison));
+            poison.delivery_id(),
+            "fixture-group",
+            poison.stream(),
+            poison.topic(),
+            poison.partition(),
+            poison.offset(),
+            poison.raw_payload().to_vec(),
+        )
+        .unwrap();
+        assert!(neutral_identity_matches(
+            "fixture-group",
+            &identity,
+            &poison
+        ));
         assert!(!neutral_identity_matches("other-group", &identity, &poison));
         let conflicting = ConsumerPoisonIdentity::new(
-            poison.delivery_id(), "fixture-group", poison.stream(), poison.topic(),
-            poison.partition(), poison.offset(), vec![0xff],
-        ).unwrap();
-        assert!(!neutral_identity_matches("fixture-group", &conflicting, &poison));
+            poison.delivery_id(),
+            "fixture-group",
+            poison.stream(),
+            poison.topic(),
+            poison.partition(),
+            poison.offset(),
+            vec![0xff],
+        )
+        .unwrap();
         assert!(!neutral_identity_matches(
-            "fixture-group", &identity, &poison.with_broker_message_id(Uuid::from_u128(9)),
+            "fixture-group",
+            &conflicting,
+            &poison
+        ));
+        assert!(!neutral_identity_matches(
+            "fixture-group",
+            &identity,
+            &poison.with_broker_message_id(Uuid::from_u128(9)),
         ));
     }
 
@@ -858,14 +1004,20 @@ mod tests {
             .unwrap()
             .with_event_id(custom_event_id)
             .with_broker_message_id(custom_broker_message_id);
-        assert_eq!(custom_semantic.entry("fixture-group").event_id, custom_event_id);
+        assert_eq!(
+            custom_semantic.entry("fixture-group").event_id,
+            custom_event_id
+        );
         assert_eq!(
             custom_semantic.entry("fixture-group").broker_message_id(),
             Some(custom_broker_message_id)
         );
         assert_eq!(event.envelope().id(), Uuid::from_u128(1));
         assert_eq!(semantic.delivery_id(), raw_poison.delivery_id());
-        assert_eq!(event.physical_delivery_id().unwrap(), raw_poison.delivery_id());
+        assert_eq!(
+            event.physical_delivery_id().unwrap(),
+            raw_poison.delivery_id()
+        );
         assert_ne!(semantic.delivery_id(), event.envelope().id());
         assert_eq!(semantic.stream(), "rustok");
         assert_eq!(semantic.topic(), "domain");
@@ -876,16 +1028,25 @@ mod tests {
             assert_eq!(entry.payload.as_slice(), &[0xff, 0x00, 0x7f]);
             assert_eq!(
                 entry.broker_message_id(),
-                Some(rustok_iggy::consumer_poison_publication_id(poison.delivery_id(), "fixture-group"))
+                Some(rustok_iggy::consumer_poison_publication_id(
+                    poison.delivery_id(),
+                    "fixture-group"
+                ))
             );
-            assert_ne!(entry.broker_message_id(), poison.entry("other-group").broker_message_id());
+            assert_ne!(
+                entry.broker_message_id(),
+                poison.entry("other-group").broker_message_id()
+            );
             assert_eq!(entry.event_id, poison.delivery_id());
             assert_eq!(entry.source_offset(), Some(42));
             assert_eq!(entry.ack_token(), Some("opaque-fixture-token"));
         }
         assert_eq!(semantic.entry("fixture-group").error, "fixture.semantic");
         assert_eq!(semantic.entry("fixture-group").retry_count, 3);
-        assert_eq!(raw_poison.entry("fixture-group").error, "iggy.contract.decode_invalid");
+        assert_eq!(
+            raw_poison.entry("fixture-group").error,
+            "iggy.contract.decode_invalid"
+        );
         assert_eq!(raw_poison.entry("fixture-group").retry_count, 1);
         assert!(Arc::ptr_eq(&event.0, &event.clone().0));
         assert!(!format!("{event:?}").contains("opaque-fixture-token"));

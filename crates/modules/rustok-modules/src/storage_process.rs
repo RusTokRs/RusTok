@@ -35,10 +35,16 @@ mod linux {
                 .stderr(Stdio::null())
                 .kill_on_drop(true)
                 .spawn()?;
-            let pid = child.id().and_then(|id| libc::pid_t::try_from(id).ok())
+            let pid = child
+                .id()
+                .and_then(|id| libc::pid_t::try_from(id).ok())
                 .filter(|id| *id > 1)
                 .ok_or_else(|| io::Error::other("invalid child process identity"))?;
-            Ok(Self { child, pid, armed: true })
+            Ok(Self {
+                child,
+                pid,
+                armed: true,
+            })
         }
 
         // WNOWAIT is essential: waiting through Tokio first would free the
@@ -48,8 +54,14 @@ mod linux {
                 let mut info = MaybeUninit::<libc::siginfo_t>::zeroed();
                 // SAFETY: valid child PID, initialized writable siginfo_t
                 // storage, and WNOWAIT leaves the child waitable.
-                let result = unsafe { libc::waitid(libc::P_PID, self.pid as libc::id_t,
-                    info.as_mut_ptr(), libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) };
+                let result = unsafe {
+                    libc::waitid(
+                        libc::P_PID,
+                        self.pid as libc::id_t,
+                        info.as_mut_ptr(),
+                        libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+                    )
+                };
                 if result == 0 {
                     // SAFETY: waitid succeeded; zero initialization covers
                     // implementations returning no event without writing it.
@@ -65,7 +77,9 @@ mod linux {
         }
 
         fn stop_group(&mut self) -> io::Result<()> {
-            if !self.armed { return Ok(()); }
+            if !self.armed {
+                return Ok(());
+            }
             // Confirm the child is still ours before any numeric-PGID signal.
             // On unexpected waitid failure, do not risk signaling a reused ID.
             self.exited_without_reaping()?;
@@ -92,7 +106,8 @@ mod linux {
             self.stop_group()?;
             // No group signal is attempted after entering child.wait().
             tokio::time::timeout(REAP_TIMEOUT, self.child.wait())
-                .await.map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "child reap timed out"))?
+                .await
+                .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "child reap timed out"))?
         }
     }
 
@@ -108,15 +123,22 @@ mod linux {
     }
 
     pub(super) async fn run(
-        command: Command, input: Option<&[u8]>, max_output: usize, expected_exit: i32,
+        command: Command,
+        input: Option<&[u8]>,
+        max_output: usize,
+        expected_exit: i32,
     ) -> io::Result<Vec<u8>> {
-        let limit = max_output.checked_add(1)
+        let limit = max_output
+            .checked_add(1)
             .and_then(|n| u64::try_from(n).ok())
             .ok_or_else(|| io::Error::other("invalid output bound"))?;
         let mut group = Group::spawn(command, input.is_some())?;
         let result = async {
             let stdin = group.child.stdin.take();
-            let stdout = group.child.stdout.take()
+            let stdout = group
+                .child
+                .stdout
+                .take()
                 .ok_or_else(|| io::Error::other("missing child stdout"))?;
             let mut output = Vec::new();
             // Check the read limit inside the joined future so an oversized
@@ -124,7 +146,8 @@ mod linux {
             tokio::try_join!(
                 async {
                     if let Some(bytes) = input {
-                        let mut stdin = stdin.ok_or_else(|| io::Error::other("missing child stdin"))?;
+                        let mut stdin =
+                            stdin.ok_or_else(|| io::Error::other("missing child stdin"))?;
                         stdin.write_all(bytes).await?;
                         stdin.shutdown().await?;
                     }
@@ -142,7 +165,8 @@ mod linux {
                 tokio::time::sleep(POLL).await;
             }
             Ok::<Vec<u8>, io::Error>(output)
-        }.await;
+        }
+        .await;
         // Also stop residual group members on an otherwise successful exit.
         // Reap errors take precedence: a partial cleanup is never success.
         let status = group.reap().await?;
@@ -155,7 +179,10 @@ mod linux {
 }
 
 pub(crate) async fn run(
-    command: Command, input: Option<&[u8]>, max_output: usize, expected_exit: i32,
+    command: Command,
+    input: Option<&[u8]>,
+    max_output: usize,
+    expected_exit: i32,
 ) -> io::Result<Vec<u8>> {
     #[cfg(target_os = "linux")]
     {
@@ -164,7 +191,10 @@ pub(crate) async fn run(
     #[cfg(not(target_os = "linux"))]
     {
         drop((command, input, max_output, expected_exit));
-        Err(io::Error::new(io::ErrorKind::Unsupported, "Linux maintenance process containment required"))
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Linux maintenance process containment required",
+        ))
     }
 }
 
@@ -175,8 +205,13 @@ mod tests {
 
     fn shell(script: &str, file: &Path) -> Command {
         let mut command = Command::new("/bin/sh");
-        command.env_clear().env("PATH", "/usr/bin:/bin")
-            .arg("-c").arg(script).arg("fixture").arg(file);
+        command
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .arg("-c")
+            .arg(script)
+            .arg("fixture")
+            .arg(file);
         command
     }
 
@@ -190,7 +225,9 @@ mod tests {
                 }
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
-        }).await.expect("fixture descendant started")
+        })
+        .await
+        .expect("fixture descendant started")
     }
 
     async fn assert_not_running(pid: u32) {
@@ -200,20 +237,36 @@ mod tests {
             loop {
                 match tokio::fs::read_to_string(format!("/proc/{pid}/stat")).await {
                     Err(error) if error.kind() == io::ErrorKind::NotFound => return,
-                    Ok(stat) if stat.rsplit_once(") ").is_some_and(|(_, rest)|
-                        rest.starts_with("Z ") || rest.starts_with("X ")) => return,
+                    Ok(stat)
+                        if stat.rsplit_once(") ").is_some_and(|(_, rest)| {
+                            rest.starts_with("Z ") || rest.starts_with("X ")
+                        }) =>
+                    {
+                        return;
+                    }
                     _ => tokio::time::sleep(Duration::from_millis(10)).await,
                 }
             }
-        }).await.expect("fixture descendant stopped");
+        })
+        .await
+        .expect("fixture descendant stopped");
     }
 
     #[tokio::test]
     async fn normal_exit_stops_background_group_member() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("pid");
-        let output = run(shell("sleep 60 >/dev/null 2>&1 & echo $! > \"$1\"; printf ok", &file),
-            None, 16, 0).await.unwrap();
+        let output = run(
+            shell(
+                "sleep 60 >/dev/null 2>&1 & echo $! > \"$1\"; printf ok",
+                &file,
+            ),
+            None,
+            16,
+            0,
+        )
+        .await
+        .unwrap();
         assert_eq!(output, b"ok");
         assert_not_running(pid_from(&file).await).await;
     }
@@ -236,8 +289,9 @@ mod tests {
         let file = dir.path().join("pid");
         let command = shell("sleep 60 & echo $! > \"$1\"; printf 123456789; wait", &file);
         let bytes = vec![b'x'; 1024 * 1024];
-        let result = tokio::time::timeout(Duration::from_secs(5),
-            run(command, Some(&bytes), 8, 0)).await.expect("bounded response");
+        let result = tokio::time::timeout(Duration::from_secs(5), run(command, Some(&bytes), 8, 0))
+            .await
+            .expect("bounded response");
         assert!(result.is_err());
         assert_not_running(pid_from(&file).await).await;
     }
@@ -246,7 +300,12 @@ mod tests {
     async fn exact_exit_status_and_bounded_input_output() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("unused");
-        assert_eq!(run(shell("cat; exit 2", &file), Some(b"abc"), 3, 2).await.unwrap(), b"abc");
+        assert_eq!(
+            run(shell("cat; exit 2", &file), Some(b"abc"), 3, 2)
+                .await
+                .unwrap(),
+            b"abc"
+        );
         assert!(run(shell("exit 2", &file), None, 3, 0).await.is_err());
     }
 }

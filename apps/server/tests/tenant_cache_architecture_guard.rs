@@ -86,7 +86,10 @@ fn tenant_invalidation_payload_uses_versioned_cache_invalidation() {
 #[test]
 fn weighted_factories_apply_generation_before_instrumentation() {
     let weighted = source("crates/modules/rustok-cache/src/weighted.rs");
-    assert!(weighted.contains("self.shared_value_backend(prefix, ttl, max_weight_bytes, true, options)"));
+    assert!(
+        weighted
+            .contains("self.shared_value_backend(prefix, ttl, max_weight_bytes, true, options)")
+    );
     let shared = source("crates/modules/rustok-cache/src/shared_backend.rs");
     let wrap = shared
         .find("self.wrap_generation_aware_backend(prefix, backend).await")

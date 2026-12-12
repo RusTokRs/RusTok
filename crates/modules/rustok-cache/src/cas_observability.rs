@@ -147,7 +147,8 @@ impl CacheBackend for ObservedCacheBackend {
         value: Vec<u8>,
         ttl: Option<Duration>,
     ) -> CacheResult<CacheCompareAndSetOutcome> {
-        self.compare_and_set_at_epoch(self.write_epoch(), key, expected, value, ttl).await
+        self.compare_and_set_at_epoch(self.write_epoch(), key, expected, value, ttl)
+            .await
     }
 
     async fn compare_and_set_at_epoch(

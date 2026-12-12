@@ -487,7 +487,12 @@ async fn apply_base_price_index_rows(
         return Err(error.into());
     }
     match apply_price_deliveries_in_transaction(
-        db, &tx, snapshot.tenant_id(), &schema, &registry, &deliveries,
+        db,
+        &tx,
+        snapshot.tenant_id(),
+        &schema,
+        &registry,
+        &deliveries,
     )
     .await
     {
@@ -517,7 +522,11 @@ async fn apply_price_deliveries_in_transaction(
     let store = PostgresMutationStore::new(db.clone());
     let mut outcomes = Vec::with_capacity(deliveries.len());
     for delivery in deliveries {
-        outcomes.push(store.apply_in_transaction(transaction, registry, delivery).await?);
+        outcomes.push(
+            store
+                .apply_in_transaction(transaction, registry, delivery)
+                .await?,
+        );
     }
     Ok(outcomes)
 }

@@ -43,13 +43,23 @@ fn main() -> eyre::Result<()> {
             let evidence = runtime.block_on(async {
                 use rustok_server::services::journal_rebind_preflight;
                 if command == OsStr::new("verify-successor-global-settlement") {
-                    journal_rebind_preflight::verify_successor_global_manifest(std::path::Path::new(manifest)).await
+                    journal_rebind_preflight::verify_successor_global_manifest(
+                        std::path::Path::new(manifest),
+                    )
+                    .await
                 } else if command == OsStr::new("verify-successor-owner-settlement") {
-                    journal_rebind_preflight::verify_successor_owner_manifest(std::path::Path::new(manifest)).await
+                    journal_rebind_preflight::verify_successor_owner_manifest(std::path::Path::new(
+                        manifest,
+                    ))
+                    .await
                 } else if command == OsStr::new("verify-successor-host-settlement") {
-                    journal_rebind_preflight::verify_successor_host_manifest(std::path::Path::new(manifest)).await
+                    journal_rebind_preflight::verify_successor_host_manifest(std::path::Path::new(
+                        manifest,
+                    ))
+                    .await
                 } else if command == OsStr::new("verify-closed-journal-successor") {
-                    journal_rebind_preflight::verify_closed_manifest(std::path::Path::new(manifest)).await
+                    journal_rebind_preflight::verify_closed_manifest(std::path::Path::new(manifest))
+                        .await
                 } else {
                     journal_rebind_preflight::verify_manifest(std::path::Path::new(manifest)).await
                 }
@@ -70,9 +80,13 @@ fn main() -> eyre::Result<()> {
             && attestation == OsStr::new("--attest-offline")
         {
             let parse_id = |value: &OsStr| -> eyre::Result<uuid::Uuid> {
-                value.to_str().and_then(|value| uuid::Uuid::parse_str(value).ok())
+                value
+                    .to_str()
+                    .and_then(|value| uuid::Uuid::parse_str(value).ok())
                     .filter(|id| !id.is_nil())
-                    .ok_or_else(|| eyre::eyre!("Observation and operator IDs must be non-nil UUIDs"))
+                    .ok_or_else(|| {
+                        eyre::eyre!("Observation and operator IDs must be non-nil UUIDs")
+                    })
             };
             let observation_id = parse_id(observation)?;
             let operator_id = parse_id(operator)?;
@@ -83,20 +97,32 @@ fn main() -> eyre::Result<()> {
                 use rustok_server::services::journal_rebind_preflight;
                 if command == OsStr::new("retire-journal-successor-to-outbox") {
                     journal_rebind_preflight::retire_successor_manifest(
-                        std::path::Path::new(manifest), observation_id, operator_id,
-                    ).await
+                        std::path::Path::new(manifest),
+                        observation_id,
+                        operator_id,
+                    )
+                    .await
                 } else if command == OsStr::new("release-closed-journal-successor") {
                     journal_rebind_preflight::release_closed_manifest(
-                        std::path::Path::new(manifest), observation_id, operator_id,
-                    ).await
+                        std::path::Path::new(manifest),
+                        observation_id,
+                        operator_id,
+                    )
+                    .await
                 } else if command == OsStr::new("commit-closed-journal-rebind") {
                     journal_rebind_preflight::commit_closed_manifest(
-                        std::path::Path::new(manifest), observation_id, operator_id,
-                    ).await
+                        std::path::Path::new(manifest),
+                        observation_id,
+                        operator_id,
+                    )
+                    .await
                 } else {
                     journal_rebind_preflight::record_manifest(
-                        std::path::Path::new(manifest), observation_id, operator_id,
-                    ).await
+                        std::path::Path::new(manifest),
+                        observation_id,
+                        operator_id,
+                    )
+                    .await
                 }
             })?;
             #[allow(clippy::print_stdout)]
@@ -111,9 +137,13 @@ fn main() -> eyre::Result<()> {
         if command == OsStr::new("adopt-historical-subscriptions")
             && attestation == OsStr::new("--attest-offline")
         {
-            let operator = operator.to_str().and_then(|value| uuid::Uuid::parse_str(value).ok())
+            let operator = operator
+                .to_str()
+                .and_then(|value| uuid::Uuid::parse_str(value).ok())
                 .filter(|id| !id.is_nil())
-                .ok_or_else(|| eyre::eyre!("Historical subscription adoption requires a non-nil operator UUID"))?;
+                .ok_or_else(|| {
+                    eyre::eyre!("Historical subscription adoption requires a non-nil operator UUID")
+                })?;
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()?;
@@ -134,15 +164,24 @@ fn main() -> eyre::Result<()> {
         if command == OsStr::new("compact-retired-journal-completions")
             && attestation == OsStr::new("--attest-offline")
         {
-            let observation_id = observation.to_str().and_then(|value| uuid::Uuid::parse_str(value).ok())
+            let observation_id = observation
+                .to_str()
+                .and_then(|value| uuid::Uuid::parse_str(value).ok())
                 .filter(|id| !id.is_nil())
                 .ok_or_else(|| eyre::eyre!("Compaction requires a non-nil transition UUID"))?;
-            let max_rows = max_rows.to_str().and_then(|value| value.parse::<u32>().ok())
+            let max_rows = max_rows
+                .to_str()
+                .and_then(|value| value.parse::<u32>().ok())
                 .filter(|count| (1..=4096).contains(count))
                 .ok_or_else(|| eyre::eyre!("Compaction batch size must be in 1..=4096"))?;
-            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?;
             let evidence = runtime.block_on(
-                rustok_server::services::journal_rebind_preflight::compact_retired_journal(observation_id, max_rows),
+                rustok_server::services::journal_rebind_preflight::compact_retired_journal(
+                    observation_id,
+                    max_rows,
+                ),
             )?;
             #[allow(clippy::print_stdout)]
             {

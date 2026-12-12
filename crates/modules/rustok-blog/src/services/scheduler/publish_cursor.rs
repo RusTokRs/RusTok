@@ -4,8 +4,8 @@
 use chrono::{DateTime, FixedOffset};
 use rustok_api::ModuleWorkError;
 use sea_orm::{
-    ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, QueryTrait, Select, Set,
+    ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    QueryTrait, Select, Set,
     sea_query::{Expr, ExprTrait, OnConflict},
 };
 use uuid::Uuid;
@@ -50,7 +50,11 @@ impl PublishCursorStore {
                     position_id: Set(None),
                     token: Set(Uuid::new_v4()),
                 })
-                .on_conflict(OnConflict::column(cursor::Column::ScopeId).do_nothing().to_owned())
+                .on_conflict(
+                    OnConflict::column(cursor::Column::ScopeId)
+                        .do_nothing()
+                        .to_owned(),
+                )
                 .exec_without_returning(&self.db)
                 .await;
                 match inserted {
@@ -127,14 +131,16 @@ impl PublishCursorStore {
 
     /// Reclaim abandoned hints even if other tenants keep the queue busy.
     /// Recheck the due predicate in the delete; never remove global rotation.
-    pub(super) async fn prune_idle(&self, now: DateTime<FixedOffset>) -> Result<(), ModuleWorkError> {
+    pub(super) async fn prune_idle(
+        &self,
+        now: DateTime<FixedOffset>,
+    ) -> Result<(), ModuleWorkError> {
         let no_due_work = || {
             let due_tenants = due_posts(now)
                 .select_only()
                 .column(blog_post::Column::TenantId)
                 .into_query();
-            Expr::col((cursor::Entity, cursor::Column::ScopeId))
-                .not_in_subquery(due_tenants)
+            Expr::col((cursor::Entity, cursor::Column::ScopeId)).not_in_subquery(due_tenants)
         };
         let stale = cursor::Entity::find()
             .filter(cursor::Column::ScopeId.ne(Uuid::nil()))
@@ -165,11 +171,7 @@ impl PublishCursorStore {
     }
 }
 
-fn valid_position(
-    scope_id: Uuid,
-    at: Option<DateTime<FixedOffset>>,
-    id: Option<Uuid>,
-) -> bool {
+fn valid_position(scope_id: Uuid, at: Option<DateTime<FixedOffset>>, id: Option<Uuid>) -> bool {
     if id.is_some_and(|id| id.is_nil()) {
         return false;
     }

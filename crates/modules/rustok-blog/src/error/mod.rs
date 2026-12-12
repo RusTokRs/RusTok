@@ -114,7 +114,9 @@ pub type BlogResult<T> = Result<T, BlogError>;
 impl From<BlogError> for RichError {
     fn from(err: BlogError) -> Self {
         match err {
-            BlogError::CreationRejected(public) | BlogError::EditRejected(public) | BlogError::ModerationRejected(public) => {
+            BlogError::CreationRejected(public)
+            | BlogError::EditRejected(public)
+            | BlogError::ModerationRejected(public) => {
                 let mut rich = RichError::new(ErrorKind::BusinessLogic, public.message.clone())
                     .with_user_message(public.message)
                     .with_error_code(public.code);

@@ -27,6 +27,9 @@ pub mod engine;
 pub mod error;
 #[cfg(feature = "server")]
 pub mod execution_log;
+#[cfg(all(feature = "migrations", not(feature = "server")))]
+#[path = "execution_log/migration.rs"]
+mod execution_log_migration;
 #[cfg(feature = "server")]
 pub mod graphql;
 #[cfg(feature = "server")]
@@ -35,9 +38,6 @@ pub mod integration;
 pub mod migration;
 #[cfg(feature = "migrations")]
 pub mod migrations;
-#[cfg(all(feature = "migrations", not(feature = "server")))]
-#[path = "execution_log/migration.rs"]
-mod execution_log_migration;
 #[cfg(all(feature = "migrations", not(feature = "server")))]
 pub use execution_log_migration::ScriptExecutionsMigration;
 #[cfg(feature = "server")]

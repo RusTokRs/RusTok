@@ -3,8 +3,8 @@ use rustok_api::{PortContext, PortError};
 use uuid::Uuid;
 
 use crate::dto::{
-    CommentListItem, CommentRecord, CreateCommentInput, ListCommentsFilter,
-    CommentThreadSummary, SetCommentStatusRequest, SetThreadStatusRequest, UpdateCommentInput,
+    CommentListItem, CommentRecord, CommentThreadSummary, CreateCommentInput, ListCommentsFilter,
+    SetCommentStatusRequest, SetThreadStatusRequest, UpdateCommentInput,
 };
 
 /// A status command has a confirmed failed receipt for its exact actor and input.
@@ -103,8 +103,12 @@ pub trait CommentsThreadPort: Send + Sync {
         ))
     }
 
-    async fn delete_comment(&self, context: PortContext, comment_id: Uuid, expected_revision: Option<i64>)
-    -> Result<(), PortError>;
+    async fn delete_comment(
+        &self,
+        context: PortContext,
+        comment_id: Uuid,
+        expected_revision: Option<i64>,
+    ) -> Result<(), PortError>;
 
     /// Observe an already recorded command after a consumer's target preflight
     /// fails. The provider must authenticate the original actor and compare the
@@ -130,15 +134,17 @@ mod in_process {
     use super::*;
     use async_trait::async_trait;
     use rustok_api::{Action, PortActor, PortCallPolicy, PortErrorKind, Resource};
-    use rustok_core::{PermissionScope, SecurityActorKind, SecurityContext};
     use rustok_core::events::TransactionalEventBus;
+    use rustok_core::{PermissionScope, SecurityActorKind, SecurityContext};
     // Command receipts are distinct from the selected Events delivery profile.
-    use rustok_outbox_storage::idempotency::{self, Admission, OwnerOperationScope, ReceiptObservation};
+    use rustok_outbox_storage::idempotency::{
+        self, Admission, OwnerOperationScope, ReceiptObservation,
+    };
     use sea_orm::{DatabaseConnection, TransactionTrait};
     use std::sync::Arc;
 
-    use crate::{CommentsError, CommentsService};
     use crate::services::DeletedCommentReceipt;
+    use crate::{CommentsError, CommentsService};
 
     struct InProcessCommentsThreadProvider {
         db: DatabaseConnection,
@@ -426,7 +432,8 @@ mod in_process {
                             error.to_string(),
                         )
                     })?;
-                    self.service.enforce_owned_scope(&security, Action::Update, record.author_id)
+                    self.service
+                        .enforce_owned_scope(&security, Action::Update, record.author_id)
                         .map_err(comments_error_to_port_error)?;
                     return Ok(record);
                 }
@@ -523,9 +530,15 @@ mod in_process {
             {
                 Admission::Run(lease) => lease,
                 Admission::Replay(value) => {
-                    if !value.is_null() || security.get_scope(Resource::Comments, Action::Delete) != PermissionScope::All {
-                        let identity = self.deletion_receipt_identity(tenant_id, comment_id, value).await?;
-                        self.service.enforce_owned_scope(&security, Action::Delete, identity.author_id)
+                    if !value.is_null()
+                        || security.get_scope(Resource::Comments, Action::Delete)
+                            != PermissionScope::All
+                    {
+                        let identity = self
+                            .deletion_receipt_identity(tenant_id, comment_id, value)
+                            .await?;
+                        self.service
+                            .enforce_owned_scope(&security, Action::Delete, identity.author_id)
                             .map_err(comments_error_to_port_error)?;
                     }
                     return Ok(());
@@ -551,7 +564,13 @@ mod in_process {
             }
             let result = self
                 .service
-                .delete_comment_record_in_tx(&txn, tenant_id, security, comment_id, expected_revision)
+                .delete_comment_record_in_tx(
+                    &txn,
+                    tenant_id,
+                    security,
+                    comment_id,
+                    expected_revision,
+                )
                 .await
                 .map_err(comments_error_to_port_error);
 
@@ -606,7 +625,8 @@ mod in_process {
             }
             let tenant_id = parse_tenant_id(&context)?;
             let security = SecurityContext::try_from_port_context(&context)?;
-            self.service.enforce_moderation_scope(&security)
+            self.service
+                .enforce_moderation_scope(&security)
                 .map_err(comments_error_to_port_error)?;
             let idempotency_key = required_idempotency_key(&context)?;
             let target_request = (comment_id, &request, &context.locale);
@@ -716,7 +736,8 @@ mod in_process {
             }
             let tenant_id = parse_tenant_id(&context)?;
             let security = SecurityContext::try_from_port_context(&context)?;
-            self.service.enforce_moderation_scope(&security)
+            self.service
+                .enforce_moderation_scope(&security)
                 .map_err(comments_error_to_port_error)?;
             let idempotency_key = required_idempotency_key(&context)?;
             let target_request = (thread_id, &request);
@@ -734,12 +755,13 @@ mod in_process {
             {
                 Admission::Run(lease) => lease,
                 Admission::Replay(value) => {
-                    let record: CommentThreadSummary = serde_json::from_value(value).map_err(|error| {
-                        PortError::invariant_violation(
-                            "comments.operation_receipt_corrupt",
-                            error.to_string(),
-                        )
-                    })?;
+                    let record: CommentThreadSummary =
+                        serde_json::from_value(value).map_err(|error| {
+                            PortError::invariant_violation(
+                                "comments.operation_receipt_corrupt",
+                                error.to_string(),
+                            )
+                        })?;
                     return Ok(record);
                 }
                 Admission::ReplayError(error) => return Err(confirmed_moderation_rejection(error)),
@@ -818,7 +840,10 @@ mod in_process {
         ) -> Result<CommentRecoveryOutcome, PortError> {
             context.require_policy(PortCallPolicy::write())?;
             if comment_id.is_nil() || target_type.trim().is_empty() {
-                return Err(PortError::validation("comments.recovery_target_invalid", "Invalid comment recovery target"));
+                return Err(PortError::validation(
+                    "comments.recovery_target_invalid",
+                    "Invalid comment recovery target",
+                ));
             }
             let tenant_id = parse_tenant_id(&context)?;
             let security = SecurityContext::try_from_port_context(&context)?;
@@ -830,42 +855,78 @@ mod in_process {
                 CommentRecoveryCommand::Update(request) => {
                     require_action_scope(&security, Action::Update)?;
                     let request = (comment_id, request);
-                    idempotency::observe_receipt(&self.db, scope, "comments", key, "update_comment", &bind_idempotency_actor(&context, &request)).await?
+                    idempotency::observe_receipt(
+                        &self.db,
+                        scope,
+                        "comments",
+                        key,
+                        "update_comment",
+                        &bind_idempotency_actor(&context, &request),
+                    )
+                    .await?
                 }
                 CommentRecoveryCommand::Moderate(request) => {
-                    self.service.enforce_moderation_scope(&security).map_err(comments_error_to_port_error)?;
+                    self.service
+                        .enforce_moderation_scope(&security)
+                        .map_err(comments_error_to_port_error)?;
                     let request = (comment_id, request, &context.locale);
-                    idempotency::observe_receipt(&self.db, scope, "comments", key, "set_comment_status", &bind_idempotency_actor(&context, &request)).await?
+                    idempotency::observe_receipt(
+                        &self.db,
+                        scope,
+                        "comments",
+                        key,
+                        "set_comment_status",
+                        &bind_idempotency_actor(&context, &request),
+                    )
+                    .await?
                 }
                 CommentRecoveryCommand::Delete(expected_revision) => {
                     require_action_scope(&security, Action::Delete)?;
-                    let request = delete_receipt_request(&security, comment_id, *expected_revision)?;
-                    idempotency::observe_receipt(&self.db, scope, "comments", key, "delete_comment", &bind_idempotency_actor(&context, &request)).await?
+                    let request =
+                        delete_receipt_request(&security, comment_id, *expected_revision)?;
+                    idempotency::observe_receipt(
+                        &self.db,
+                        scope,
+                        "comments",
+                        key,
+                        "delete_comment",
+                        &bind_idempotency_actor(&context, &request),
+                    )
+                    .await?
                 }
             };
             match observed {
-                ReceiptObservation::Missing | ReceiptObservation::Processing | ReceiptObservation::Released =>
-                    Ok(CommentRecoveryOutcome::NotTerminal),
+                ReceiptObservation::Missing
+                | ReceiptObservation::Processing
+                | ReceiptObservation::Released => Ok(CommentRecoveryOutcome::NotTerminal),
                 ReceiptObservation::Failed(error) => Err(match command {
                     CommentRecoveryCommand::Moderate(_) => confirmed_moderation_rejection(error),
                     _ => error,
                 }),
                 ReceiptObservation::Completed(value) => match command {
                     CommentRecoveryCommand::Delete(_) => {
-                        let identity = self.deletion_receipt_identity(tenant_id, comment_id, value).await?;
+                        let identity = self
+                            .deletion_receipt_identity(tenant_id, comment_id, value)
+                            .await?;
                         require_recovery_target(&identity.target_type, &target_type)?;
-                        self.service.enforce_owned_scope(&security, Action::Delete, identity.author_id)
+                        self.service
+                            .enforce_owned_scope(&security, Action::Delete, identity.author_id)
                             .map_err(comments_error_to_port_error)?;
                         Ok(CommentRecoveryOutcome::Deleted)
                     }
                     command => {
-                        let record: CommentRecord = serde_json::from_value(value).map_err(receipt_decode_error)?;
+                        let record: CommentRecord =
+                            serde_json::from_value(value).map_err(receipt_decode_error)?;
                         if record.id != comment_id {
-                            return Err(PortError::invariant_violation("comments.operation_receipt_corrupt", "Comment receipt identity mismatch"));
+                            return Err(PortError::invariant_violation(
+                                "comments.operation_receipt_corrupt",
+                                "Comment receipt identity mismatch",
+                            ));
                         }
                         require_recovery_target(&record.target_type, &target_type)?;
                         if matches!(command, CommentRecoveryCommand::Update(_)) {
-                            self.service.enforce_owned_scope(&security, Action::Update, record.author_id)
+                            self.service
+                                .enforce_owned_scope(&security, Action::Update, record.author_id)
                                 .map_err(comments_error_to_port_error)?;
                         }
                         Ok(CommentRecoveryOutcome::Comment(Box::new(record)))
@@ -885,17 +946,27 @@ mod in_process {
             // Legacy successful deletion receipts stored null. A surviving
             // tenant-scoped tombstone can still prove their target and author.
             let identity = if value.is_null() {
-                self.service.deleted_comment_identity(tenant_id, comment_id).await
+                self.service
+                    .deleted_comment_identity(tenant_id, comment_id)
+                    .await
                     .map_err(comments_error_to_port_error)?
-                    .ok_or_else(|| PortError::unavailable(
-                        "comments.legacy_deletion_identity_unavailable",
-                        "The original deletion target can no longer be established",
-                    ))?
+                    .ok_or_else(|| {
+                        PortError::unavailable(
+                            "comments.legacy_deletion_identity_unavailable",
+                            "The original deletion target can no longer be established",
+                        )
+                    })?
             } else {
                 serde_json::from_value(value).map_err(receipt_decode_error)?
             };
-            if identity.comment_id != comment_id || identity.target_id.is_nil() || identity.author_id.is_nil() {
-                return Err(PortError::invariant_violation("comments.operation_receipt_corrupt", "Deletion receipt identity mismatch"));
+            if identity.comment_id != comment_id
+                || identity.target_id.is_nil()
+                || identity.author_id.is_nil()
+            {
+                return Err(PortError::invariant_violation(
+                    "comments.operation_receipt_corrupt",
+                    "Deletion receipt identity mismatch",
+                ));
             }
             Ok(identity)
         }
@@ -907,14 +978,20 @@ mod in_process {
 
     fn require_action_scope(security: &SecurityContext, action: Action) -> Result<(), PortError> {
         if security.get_scope(Resource::Comments, action) == PermissionScope::None {
-            return Err(PortError::forbidden("comments.forbidden", "Permission denied"));
+            return Err(PortError::forbidden(
+                "comments.forbidden",
+                "Permission denied",
+            ));
         }
         Ok(())
     }
 
     fn require_recovery_target(actual: &str, expected: &str) -> Result<(), PortError> {
         if actual != expected {
-            return Err(PortError::not_found("comments.comment_not_found", "Comment target does not match"));
+            return Err(PortError::not_found(
+                "comments.comment_not_found",
+                "Comment target does not match",
+            ));
         }
         Ok(())
     }
@@ -923,12 +1000,18 @@ mod in_process {
     // Keep the original domain failure in storage and expose the proof at
     // this operation's port boundary; admission failures never use this code.
     fn confirmed_moderation_rejection(error: PortError) -> PortError {
-        if !error.retryable && matches!(
-            error.kind,
-            PortErrorKind::Validation | PortErrorKind::NotFound
-                | PortErrorKind::Conflict | PortErrorKind::Forbidden
-        ) {
-            let code = if error.kind == PortErrorKind::Conflict && error.code == "comments.stale_revision" {
+        if !error.retryable
+            && matches!(
+                error.kind,
+                PortErrorKind::Validation
+                    | PortErrorKind::NotFound
+                    | PortErrorKind::Conflict
+                    | PortErrorKind::Forbidden
+            )
+        {
+            let code = if error.kind == PortErrorKind::Conflict
+                && error.code == "comments.stale_revision"
+            {
                 MODERATION_STALE_REVISION
             } else {
                 MODERATION_REJECTED
@@ -978,7 +1061,9 @@ mod in_process {
     ) -> Result<serde_json::Value, PortError> {
         match expected_revision {
             Some(revision) if revision > 0 => Ok(serde_json::json!([comment_id, revision])),
-            None if security.actor_kind == SecurityActorKind::System => Ok(serde_json::json!([comment_id])),
+            None if security.actor_kind == SecurityActorKind::System => {
+                Ok(serde_json::json!([comment_id]))
+            }
             _ => Err(PortError::validation(
                 "comments.invalid_expected_revision",
                 "A positive expected comment revision is required",
@@ -1193,23 +1278,49 @@ mod in_process {
             use sea_orm_migration::{MigrationTrait, SchemaManager};
 
             let db = Database::connect("sqlite::memory:").await.unwrap();
-            SysEventsMigration.up(&SchemaManager::new(&db)).await.unwrap();
+            SysEventsMigration
+                .up(&SchemaManager::new(&db))
+                .await
+                .unwrap();
             let tenant = Uuid::new_v4();
             let request = serde_json::json!({"comment": Uuid::new_v4()});
             let scope = OwnerOperationScope::Tenant(tenant);
-            let lease = match idempotency::admit(&db, scope, "comments", "moderation-test", "set_comment_status", &request).await.unwrap() {
+            let lease = match idempotency::admit(
+                &db,
+                scope,
+                "comments",
+                "moderation-test",
+                "set_comment_status",
+                &request,
+            )
+            .await
+            .unwrap()
+            {
                 Admission::Run(lease) => lease,
                 _ => panic!("expected first admission"),
             };
             let failure = PortError::conflict("comments.stale_revision", "stale revision");
-            let stale = idempotency::Lease { token: Uuid::new_v4(), ..lease };
+            let stale = idempotency::Lease {
+                token: Uuid::new_v4(),
+                ..lease
+            };
             let unconfirmed = finalize_moderation_failure(&db, stale, failure.clone()).await;
             assert!(unconfirmed.retryable);
             assert_ne!(unconfirmed.code, MODERATION_REJECTED);
             let confirmed = finalize_moderation_failure(&db, lease, failure.clone()).await;
             assert_eq!(confirmed.code, MODERATION_STALE_REVISION);
             assert!(!confirmed.retryable);
-            match idempotency::admit(&db, scope, "comments", "moderation-test", "set_comment_status", &request).await.unwrap() {
+            match idempotency::admit(
+                &db,
+                scope,
+                "comments",
+                "moderation-test",
+                "set_comment_status",
+                &request,
+            )
+            .await
+            .unwrap()
+            {
                 Admission::ReplayError(stored) => {
                     assert_eq!(stored, failure);
                     assert_eq!(confirmed_moderation_rejection(stored), confirmed);
@@ -1220,10 +1331,10 @@ mod in_process {
 
         #[tokio::test]
         async fn thread_status_receipt_replays_original_result_after_opposite_decision() {
+            use crate::{CommentThreadStatus, entities::comment_thread};
             use rustok_outbox::SysEventsMigration;
             use sea_orm::{ActiveModelTrait, Database, Set};
             use sea_orm_migration::{MigrationTrait, SchemaManager};
-            use crate::{CommentThreadStatus, entities::comment_thread};
 
             let db = Database::connect("sqlite::memory:").await.unwrap();
             let manager = SchemaManager::new(&db);
@@ -1246,50 +1357,95 @@ mod in_process {
                 last_commented_at: Set(None),
                 created_at: Set(now.into()),
                 updated_at: Set(now.into()),
-            }.insert(&db).await.unwrap();
+            }
+            .insert(&db)
+            .await
+            .unwrap();
             let provider = InProcessCommentsThreadProvider {
                 service: CommentsService::new(db.clone()),
                 db: db.clone(),
             };
             let context = |actor: Uuid, key: &str| {
-                PortContext::new(tenant_id.to_string(), PortActor::user(actor.to_string()), "en", "thread-test")
-                    .with_claim("comments:moderate")
-                    .with_role("admin")
-                    .with_idempotency_key(key)
-                    .with_deadline(std::time::Duration::from_secs(10))
+                PortContext::new(
+                    tenant_id.to_string(),
+                    PortActor::user(actor.to_string()),
+                    "en",
+                    "thread-test",
+                )
+                .with_claim("comments:moderate")
+                .with_role("admin")
+                .with_idempotency_key(key)
+                .with_deadline(std::time::Duration::from_secs(10))
             };
             let close = SetThreadStatusRequest {
-                expected_revision: 1, status: CommentThreadStatus::Closed,
+                expected_revision: 1,
+                status: CommentThreadStatus::Closed,
             };
-            let closed = provider.set_thread_status(context(actor, "close"), thread_id, close.clone()).await.unwrap();
+            let closed = provider
+                .set_thread_status(context(actor, "close"), thread_id, close.clone())
+                .await
+                .unwrap();
             assert_eq!(closed.status_revision, 2);
             assert_eq!(closed.status, CommentThreadStatus::Closed);
-            let opened = provider.set_thread_status(context(actor, "open"), thread_id, SetThreadStatusRequest {
-                expected_revision: 2, status: CommentThreadStatus::Open,
-            }).await.unwrap();
+            let opened = provider
+                .set_thread_status(
+                    context(actor, "open"),
+                    thread_id,
+                    SetThreadStatusRequest {
+                        expected_revision: 2,
+                        status: CommentThreadStatus::Open,
+                    },
+                )
+                .await
+                .unwrap();
             assert_eq!(opened.status_revision, 3);
-            let replay = provider.set_thread_status(context(actor, "close"), thread_id, close.clone()).await.unwrap();
+            let replay = provider
+                .set_thread_status(context(actor, "close"), thread_id, close.clone())
+                .await
+                .unwrap();
             assert_eq!(replay.status, closed.status);
             assert_eq!(replay.status_revision, closed.status_revision);
             assert_eq!(replay.updated_at, closed.updated_at);
 
-            let other_actor = provider.set_thread_status(context(Uuid::new_v4(), "close"), thread_id, close.clone()).await.unwrap_err();
+            let other_actor = provider
+                .set_thread_status(context(Uuid::new_v4(), "close"), thread_id, close.clone())
+                .await
+                .unwrap_err();
             assert_ne!(other_actor.code, MODERATION_STALE_REVISION);
             assert_ne!(other_actor.code, MODERATION_REJECTED);
-            let changed_input = provider.set_thread_status(context(actor, "close"), thread_id, SetThreadStatusRequest {
-                expected_revision: 3, status: CommentThreadStatus::Closed,
-            }).await.unwrap_err();
+            let changed_input = provider
+                .set_thread_status(
+                    context(actor, "close"),
+                    thread_id,
+                    SetThreadStatusRequest {
+                        expected_revision: 3,
+                        status: CommentThreadStatus::Closed,
+                    },
+                )
+                .await
+                .unwrap_err();
             assert_ne!(changed_input.code, MODERATION_STALE_REVISION);
             assert_ne!(changed_input.code, MODERATION_REJECTED);
 
             for _ in 0..2 {
-                let stale = provider.set_thread_status(context(actor, "stale-close"), thread_id, close.clone()).await.unwrap_err();
+                let stale = provider
+                    .set_thread_status(context(actor, "stale-close"), thread_id, close.clone())
+                    .await
+                    .unwrap_err();
                 assert_eq!(stale.code, MODERATION_STALE_REVISION);
                 assert!(!stale.retryable);
             }
-            let current = provider.set_thread_status(context(actor, "observe-open"), thread_id, SetThreadStatusRequest {
-                expected_revision: 3, status: CommentThreadStatus::Open,
-            }).await.unwrap();
+            let current = provider
+                .set_thread_status(
+                    context(actor, "observe-open"),
+                    thread_id,
+                    SetThreadStatusRequest {
+                        expected_revision: 3,
+                        status: CommentThreadStatus::Open,
+                    },
+                )
+                .await
+                .unwrap();
             assert_eq!(current.status_revision, 3);
             assert_eq!(current.status, CommentThreadStatus::Open);
             assert_eq!(current.updated_at, opened.updated_at);
@@ -1299,8 +1455,14 @@ mod in_process {
         fn confirmed_rejection_distinguishes_revision_from_other_conflicts() {
             let stale = PortError::conflict("comments.stale_revision", "stale revision");
             let other = PortError::conflict("comments.thread_closed", "closed thread");
-            assert_eq!(confirmed_moderation_rejection(stale.clone()).code, MODERATION_STALE_REVISION);
-            assert_eq!(confirmed_moderation_rejection(other).code, MODERATION_REJECTED);
+            assert_eq!(
+                confirmed_moderation_rejection(stale.clone()).code,
+                MODERATION_STALE_REVISION
+            );
+            assert_eq!(
+                confirmed_moderation_rejection(other).code,
+                MODERATION_REJECTED
+            );
             let retryable = stale.with_retryable(true);
             assert_eq!(confirmed_moderation_rejection(retryable.clone()), retryable);
         }

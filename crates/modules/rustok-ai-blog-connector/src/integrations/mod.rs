@@ -133,7 +133,8 @@ impl AiBlogDraftPort for EmbeddedBlogDrafts {
         let content = article_document_from_plain_text(&copy.body);
         let locale = context.locale;
         let (post_id, expected_revision) = if let Some(target) = copy.target {
-            let revision = self.owner
+            let revision = self
+                .owner
                 .update_editorial_draft(
                     tenant_id,
                     target.id,
@@ -160,7 +161,8 @@ impl AiBlogDraftPort for EmbeddedBlogDrafts {
                 .map_err(blog_error)?;
             (target.id, Some(revision))
         } else {
-            let id = self.owner
+            let id = self
+                .owner
                 .create_post(
                     tenant_id,
                     security.clone(),

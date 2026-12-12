@@ -9,8 +9,15 @@ impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let (digest_check, timestamp_type) = match manager.get_database_backend() {
             DatabaseBackend::Postgres => ("evidence_sha256 ~ '^[0-9a-f]{64}$'", "TIMESTAMPTZ"),
-            DatabaseBackend::Sqlite => ("length(evidence_sha256) = 64 AND evidence_sha256 NOT GLOB '*[^0-9a-f]*'", "TEXT"),
-            backend => return Err(DbErr::Custom(format!("unsupported route adoption backend {backend:?}"))),
+            DatabaseBackend::Sqlite => (
+                "length(evidence_sha256) = 64 AND evidence_sha256 NOT GLOB '*[^0-9a-f]*'",
+                "TEXT",
+            ),
+            backend => {
+                return Err(DbErr::Custom(format!(
+                    "unsupported route adoption backend {backend:?}"
+                )));
+            }
         };
         manager.get_connection().execute_unprepared(&format!(
             "CREATE TABLE social_graph_index_source_route_adoptions (
@@ -34,13 +41,22 @@ impl MigrationTrait for Migration {
             ).await?,
             other => return Err(DbErr::Custom(format!("unsupported route adoption backend {other:?}"))),
         };
-        if transaction.query_one_raw(Statement::from_string(
-            backend, "SELECT 1 FROM social_graph_index_source_route_adoptions LIMIT 1".to_owned(),
-        )).await?.is_some() {
+        if transaction
+            .query_one_raw(Statement::from_string(
+                backend,
+                "SELECT 1 FROM social_graph_index_source_route_adoptions LIMIT 1".to_owned(),
+            ))
+            .await?
+            .is_some()
+        {
             transaction.rollback().await?;
-            return Err(DbErr::Custom("cannot drop retained Social Graph route adoption evidence".into()));
+            return Err(DbErr::Custom(
+                "cannot drop retained Social Graph route adoption evidence".into(),
+            ));
         }
-        transaction.execute_unprepared("DROP TABLE social_graph_index_source_route_adoptions").await?;
+        transaction
+            .execute_unprepared("DROP TABLE social_graph_index_source_route_adoptions")
+            .await?;
         transaction.commit().await
     }
 }

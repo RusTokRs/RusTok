@@ -179,45 +179,77 @@ async fn non_image_without_public_base_has_no_public_url() {
 async fn invalid_checksum_does_not_mint_a_capability_and_non_image_has_no_descriptor() {
     let (database, storage, directory, tenant_id) = setup().await;
     let service = MediaService::new(database.clone(), storage.clone());
-    let item = service.upload(UploadInput {
-        tenant_id,
-        uploaded_by: None,
-        original_name: "image.png".into(),
-        content_type: "image/png".into(),
-        data: png_bytes(),
-        owner_module: None,
-    }).await.unwrap();
+    let item = service
+        .upload(UploadInput {
+            tenant_id,
+            uploaded_by: None,
+            original_name: "image.png".into(),
+            content_type: "image/png".into(),
+            data: png_bytes(),
+            owner_module: None,
+        })
+        .await
+        .unwrap();
     let checksum = item.public_url.rsplit('/').next().unwrap().to_owned();
     let reader = MediaPublicImageService::new(database.clone(), storage);
     for invalid in ["../invalid".to_owned(), format!(" {checksum} ")] {
-        database.execute_raw(Statement::from_sql_and_values(
-            DbBackend::Sqlite,
-            "UPDATE media_blobs SET checksum_sha256 = ? WHERE asset_id = ?",
-            [invalid.into(), item.id.into()],
-        )).await.unwrap();
-        let public = reader.get_public_image_asset(context(tenant_id), item.id, None)
-            .await.unwrap();
+        database
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "UPDATE media_blobs SET checksum_sha256 = ? WHERE asset_id = ?",
+                [invalid.into(), item.id.into()],
+            ))
+            .await
+            .unwrap();
+        let public = reader
+            .get_public_image_asset(context(tenant_id), item.id, None)
+            .await
+            .unwrap();
         assert!(public.asset.public_url.is_empty());
         assert!(public.descriptor.is_none());
-        assert!(service.get(tenant_id, item.id).await.unwrap().public_url.is_empty());
-        assert_eq!(reader.read_public_image(tenant_id, item.id, &checksum)
-            .await.unwrap_err().kind, PortErrorKind::NotFound);
+        assert!(
+            service
+                .get(tenant_id, item.id)
+                .await
+                .unwrap()
+                .public_url
+                .is_empty()
+        );
+        assert_eq!(
+            reader
+                .read_public_image(tenant_id, item.id, &checksum)
+                .await
+                .unwrap_err()
+                .kind,
+            PortErrorKind::NotFound
+        );
     }
-    database.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Sqlite,
-        "UPDATE media_blobs SET checksum_sha256 = ? WHERE asset_id = ?",
-        [checksum.to_ascii_uppercase().into(), item.id.into()],
-    )).await.unwrap();
-    let restored = reader.get_public_image_asset(context(tenant_id), item.id, None)
-        .await.unwrap();
+    database
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE media_blobs SET checksum_sha256 = ? WHERE asset_id = ?",
+            [checksum.to_ascii_uppercase().into(), item.id.into()],
+        ))
+        .await
+        .unwrap();
+    let restored = reader
+        .get_public_image_asset(context(tenant_id), item.id, None)
+        .await
+        .unwrap();
     assert_eq!(restored.descriptor.unwrap().url, item.public_url);
-    assert!(reader.read_public_image(tenant_id, item.id, &checksum).await.is_ok());
+    assert!(
+        reader
+            .read_public_image(tenant_id, item.id, &checksum)
+            .await
+            .is_ok()
+    );
 
     let direct_storage = StorageRuntime::local(&LocalStorageConfig {
         base_dir: directory.path().display().to_string(),
         base_url: "/media".to_string(),
         fsync: false,
-    }).unwrap();
+    })
+    .unwrap();
     let pdf = MediaService::new(database.clone(), direct_storage.clone())
         .upload(UploadInput {
             tenant_id,
@@ -226,9 +258,13 @@ async fn invalid_checksum_does_not_mint_a_capability_and_non_image_has_no_descri
             content_type: "application/pdf".into(),
             data: Bytes::from_static(b"%PDF-1.7\n"),
             owner_module: None,
-        }).await.unwrap();
+        })
+        .await
+        .unwrap();
     let public = MediaPublicImageService::new(database, direct_storage)
-        .get_public_image_asset(context(tenant_id), pdf.id, None).await.unwrap();
+        .get_public_image_asset(context(tenant_id), pdf.id, None)
+        .await
+        .unwrap();
     assert_eq!(public.asset.public_url, pdf.public_url);
     assert!(!public.asset.public_url.is_empty());
     assert!(public.descriptor.is_none());
@@ -618,12 +654,18 @@ async fn general_and_module_pages_exclude_missing_or_misowned_active_blobs() {
     }
 
     let admin: &dyn MediaAdminPort = &service;
-    let (items, total) = admin.list(tenant_id, 1, 0, false, Some("fixture")).await.unwrap();
+    let (items, total) = admin
+        .list(tenant_id, 1, 0, false, Some("fixture"))
+        .await
+        .unwrap();
     assert_eq!(total, 1);
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].id, ids[0]);
 
-    let (items, total) = service.list_by_module(tenant_id, "general", 1, 0).await.unwrap();
+    let (items, total) = service
+        .list_by_module(tenant_id, "general", 1, 0)
+        .await
+        .unwrap();
     assert_eq!(total, 1);
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].id, ids[0]);
@@ -632,7 +674,10 @@ async fn general_and_module_pages_exclude_missing_or_misowned_active_blobs() {
         let (items, total) = service.list(tenant_id, 1, offset).await.unwrap();
         assert!(items.is_empty());
         assert_eq!(total, 1);
-        let (items, total) = service.list_by_module(tenant_id, "general", 1, offset).await.unwrap();
+        let (items, total) = service
+            .list_by_module(tenant_id, "general", 1, offset)
+            .await
+            .unwrap();
         assert!(items.is_empty());
         assert_eq!(total, 1);
     }

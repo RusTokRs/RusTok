@@ -869,14 +869,23 @@ mod tests {
             let mut settings = RustokSettings::default();
             settings.runtime.host_mode = host_mode;
             let ctx = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
-            assert!(super::render_runtime_worker_metrics(&ctx)
-                .contains("rustok_runtime_worker_state{worker=\"event_forwarder\"} 0\n"));
+            assert!(
+                super::render_runtime_worker_metrics(&ctx)
+                    .contains("rustok_runtime_worker_state{worker=\"event_forwarder\"} 0\n")
+            );
             ctx.shared_insert(crate::services::event_bus::SharedEventBus(
                 std::sync::Arc::new(rustok_core::EventBus::new()),
             ));
             let payload = super::render_runtime_worker_metrics(&ctx);
-            assert!(payload.contains("rustok_runtime_worker_state{worker=\"event_forwarder\"} -1\n"));
-            assert_eq!(payload.matches("rustok_runtime_worker_state{worker=\"event_forwarder\"}").count(), 1);
+            assert!(
+                payload.contains("rustok_runtime_worker_state{worker=\"event_forwarder\"} -1\n")
+            );
+            assert_eq!(
+                payload
+                    .matches("rustok_runtime_worker_state{worker=\"event_forwarder\"}")
+                    .count(),
+                1
+            );
         }
     }
 

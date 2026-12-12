@@ -115,7 +115,10 @@ impl EmailDeliveryPort for crate::EmailService {
 /// Stable, tenant-scoped correlation identity, not a relay deduplication guarantee.
 fn delivery_message_id(context: &PortContext) -> Result<String, PortError> {
     let key = context.idempotency_key.as_deref().ok_or_else(|| {
-        PortError::validation("email.idempotency_required", "email delivery requires an idempotency key")
+        PortError::validation(
+            "email.idempotency_required",
+            "email delivery requires an idempotency key",
+        )
     })?;
     let namespace = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, b"rustok.email.delivery.v1");
     let tenant = uuid::Uuid::new_v5(&namespace, context.tenant_id.as_bytes());
