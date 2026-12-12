@@ -55,6 +55,12 @@ impl AwsStsRestoreVersionIssuer {
     pub fn executable_digest(&self) -> &str { &self.cli.executable_digest }
     pub fn fence_plan(&self) -> &Value { self.fence.plan() }
 
+    pub(crate) fn principal_identity_digests(&self) -> Result<(String, String), ArtifactDataError> {
+        let account = role_parts(&self.role_arn).ok_or_else(denied)?.0;
+        Ok((role_identity_digest(account, &self.role_id),
+            role_identity_digest(account, &self.issuer_id)))
+    }
+
     pub(crate) fn verify_fence_plan(&self, attempt: &ArtifactDataRestoreVersionAttempt,
         version_plan: &[u8]) -> Result<(), ArtifactDataError>
     {

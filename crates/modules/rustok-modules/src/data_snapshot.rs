@@ -255,7 +255,8 @@ pub trait ArtifactDataRestoreCleanupAuthorizer: Send + Sync {
 
     /// Independently authorize the pinned concrete issuer, its exact role
     /// trust, deployment and session policy commitment. Verify external IAM
-    /// administrator/legacy session exclusion; readback alone is insufficient.
+    /// administrator/legacy session exclusion, including historical issuer
+    /// identities not present in older database journals; readback alone is insufficient.
     /// This callback cannot supply credentials or dispatch STS.
     async fn authorize_version_issuer_on(
         &self,
@@ -1266,6 +1267,12 @@ where
         authorizer.authorize_version_issuer_on(
             &transaction, &request.restore.target, &attempt, issuer, issuance_digest,
         ).await?;
+        // Global purpose claims commit together with the physical admission.
+        // Neither another tenant nor a later restore may repurpose a role.
+        let (cleanup_id, issuer_id) = issuer.principal_identity_digests()?;
+        crate::storage_cutover::principal_purpose::bind_restore_pair_on(
+            &transaction, backend, &cleanup_id, &issuer_id,
+        ).await.map_err(snapshot_storage_error)?;
         let mut values = scope_values(&request.restore.target, backend)?;
         values.extend([
             backend.uuid_value(request.restore.context.idempotency_key),

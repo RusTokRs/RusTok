@@ -65,6 +65,13 @@ fn valid_role_id(id: &str) -> bool {
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
 }
 
+// One canonical immutable role identity across every storage purpose.
+fn role_identity_digest(account: &str, role_id: &str) -> String {
+    digest(canonical_json(&json!([
+        "rustok.storage.principal.aws-role.v1", "aws", account, role_id
+    ])).as_bytes())
+}
+
 fn valid_role_segment(segment: &str) -> bool {
     !segment.is_empty()
         && segment.len() <= 64
@@ -167,15 +174,7 @@ impl AwsStsGenerationPlan {
     /// No role name, target, purpose, trust policy or mutable ARN path.
     pub fn principal_identity_digest(&self) -> Result<String, StorageCredentialProviderError> {
         let (account, _) = role_parts(&self.role_arn).ok_or(StorageCredentialProviderError)?;
-        Ok(digest(
-            canonical_json(&json!([
-                "rustok.storage.principal.aws-role.v1",
-                "aws",
-                account,
-                self.role_id
-            ]))
-            .as_bytes(),
-        ))
+        Ok(role_identity_digest(account, &self.role_id))
     }
 
     fn session_policy(&self) -> Result<String, StorageCredentialProviderError> {
@@ -584,6 +583,16 @@ impl ArtifactStorageCutoverService {
                 "AWS generation credential request commitment mismatch",
             ));
         }
+        // Classify the concrete generation issuer before any STS dispatch.
+        // A permanent purpose claim is not a credential or provider proof.
+        let (tx, backend) = self.transaction().await?;
+        super::lock_credential_fence_drain(&tx, backend, request.drain_id).await?;
+        let target = plan.principal_identity_digest().map_err(super::store_error)?;
+        let account = role_parts(&plan.role_arn).ok_or_else(|| super::conflict("invalid AWS role"))?.0;
+        let issuer = role_identity_digest(account, &plan.issuer_role_id);
+        super::principal_purpose::bind_generation_issuer_on(&tx, backend, &request, &target, &issuer)
+            .await.map_err(super::store_error)?;
+        tx.commit().await.map_err(super::store_error)?;
         let provider = AwsProvider {
             plan,
             cli,

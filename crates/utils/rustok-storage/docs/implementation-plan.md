@@ -181,3 +181,16 @@ dispatch. Canonical fence JSON is restricted to printable ASCII and integers;
 unsupported representations fail closed. Readback is not independent proof
 of propagation, administrator exclusion or retirement of old credentials.
 The independent authorizer remains mandatory.
+
+Storage IAM identity purposes are now globally permanent in the owner DB.
+Migration imports existing legacy/generation identity commitments, including
+retired registrations, and mirrors subsequent registrations atomically.
+Concrete AWS generation issuance claims a distinct generation issuer;
+restore admission binds distinct restore cleanup/issuer roles in its
+transaction. All use the same canonical account/immutable-role-ID digest.
+The registry is a non-serving classification, not provider authorization,
+retirement, or revocation. Pre-migration unrecorded issuer identities and
+noncanonical historical commitments require independently authenticated
+inventory; older binaries and external STS clients must remain fenced.
+A recreated role is a new immutable identity, not authorization to replace
+an existing reviewed ARN/RoleId fence or to inherit prior permissions.
