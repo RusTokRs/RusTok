@@ -370,6 +370,19 @@ where
             )));
         }
     }
+    let snapshot = crate::redact_install_plan(&plan);
+    let preparation_request = crate::InstallDistributionPreparationRequest {
+        session_id,
+        placement: layout.placement().clone(),
+        topology: plan.topology.clone(),
+        plan_checksum: crate::checksum_json(&snapshot)
+            .map_err(|error| InstallExecutionError::new(error.to_string()))?,
+    };
+    let preparation = ports
+        .verify_distribution_preparation(&preparation_request, &database_url)
+        .await?;
+    preparation.validate_for(&preparation_request)?;
+
     let layout_preparation = crate::prepare_instance_layout(&layout)
         .map_err(|error| InstallExecutionError::requiring_recovery(error.to_string()))?;
     let database = ports
@@ -380,7 +393,6 @@ where
         .apply_owner_schema_for_plan(&database.runtime, &plan)
         .await
         .map_err(InstallExecutionError::mark_recovery_required)?;
-    let snapshot = crate::redact_install_plan(&plan);
     let mut session = ports
         .create_session(&database.runtime, session_id, &plan)
         .await
@@ -439,7 +451,8 @@ where
                 "report": report,
                 "mode": "apply",
                 "note": "preflight receipt recorded after owner-schema bootstrap and base-distribution import",
-                "base_distribution_import": bootstrap_import
+                "base_distribution_import": bootstrap_import,
+                "distribution_preparation": preparation
             }),
         ),
     )

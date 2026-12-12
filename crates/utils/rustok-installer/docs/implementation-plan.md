@@ -208,6 +208,14 @@ performed afterwards.
    transactionally idempotent signed-receipt import are implemented. The
    remaining work in this item is pre-staging/recovery evidence, the durable
    desired/observed deployment hand-off, and crash-injection verification.
+   The executor now requires evidence for the exact session, topology,
+   normalized placement and redacted plan before writing the instance
+   layout or touching the target database. The local host verifier must
+   authenticate independently provisioned tools and confirm staged roles
+   and the actual target's recovery point. Missing or mismatched evidence
+   refuses apply; accepted evidence is recorded with the preflight receipt.
+   This does not enable HTTP or CLI apply until a real controller is wired.
+
    The missing rollout capability is checked before HTTP job admission and
    before CLI apply binds the target. CLI/HTTP module verification parity
    remains a rollout integration gate; do not treat the standalone seed

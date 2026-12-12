@@ -11,7 +11,7 @@ use uuid::Uuid;
 use crate::{
     InstallComposition, InstallDistributionBinding, InstallEnvironment, InstallExecutionError,
     InstallPersistencePort, InstallPlan, InstallReceipt, InstallRole, InstallRoleAssignment,
-    InstallSessionRecord, InstallState, InstallStep, InstallSurface,
+    InstallSessionRecord, InstallState, InstallStep, InstallSurface, InstallTopology, InstancePlacement,
 };
 
 /// One immutable hand-off for the complete admitted distribution role bundle.
@@ -62,6 +62,60 @@ pub struct DistributionDeploymentOutput {
     pub receipt: InstallDistributionDeploymentReceipt,
 }
 
+/// Exact input to the independently provisioned controller's pre-mutation
+/// verification. The normalized placement and redacted plan are bound along
+/// with the admitted distribution, without carrying database credentials.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InstallDistributionPreparationRequest {
+    pub session_id: Uuid,
+    pub placement: InstancePlacement,
+    pub topology: InstallTopology,
+    pub plan_checksum: String,
+}
+
+impl InstallDistributionPreparationRequest {
+    pub fn checksum(&self) -> Result<String, InstallExecutionError> {
+        crate::checksum_json(self).map_err(|error| InstallExecutionError::new(error.to_string()))
+    }
+}
+
+/// References to verified, durable preparation evidence. These references
+/// must identify already staged roles and a recovery point for the actual
+/// target, not merely a request accepted by a controller.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InstallDistributionPreparation {
+    pub request_checksum: String,
+    pub staging_reference: String,
+    pub recovery_point_reference: String,
+}
+
+impl InstallDistributionPreparation {
+    pub(crate) fn validate_for(
+        &self,
+        request: &InstallDistributionPreparationRequest,
+    ) -> Result<(), InstallExecutionError> {
+        if self.request_checksum != request.checksum()? {
+            return Err(InstallExecutionError::new(
+                "distribution preparation belongs to a different install request",
+            ));
+        }
+        for reference in [&self.staging_reference, &self.recovery_point_reference] {
+            if reference.is_empty()
+                || reference.len() > 512
+                || reference.trim() != reference
+                || reference.chars().any(char::is_control)
+            {
+                return Err(InstallExecutionError::new(
+                    "distribution preparation requires valid staging and recovery evidence references",
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Host boundary for one owner-controlled distribution rollout.
 ///
 /// The adapter consumes an already admitted immutable bundle. It may reconcile
@@ -70,6 +124,22 @@ pub struct DistributionDeploymentOutput {
 #[async_trait::async_trait]
 pub trait InstallDeploymentPort<R>: Send + Sync {
     fn supports_distribution_deployment(&self) -> bool;
+
+    /// Read and verify evidence from the independently installed controller
+    /// before installer layout, database creation, or schema mutation.
+    /// Check signed tool identity/protocol, stage coverage and a recovery
+    /// point for the exact target. The database URL is available only to
+    /// this trusted local adapter for target verification; never persist or
+    /// forward its credentials. This hook cannot build or activate a release.
+    async fn verify_distribution_preparation(
+        &self,
+        _request: &InstallDistributionPreparationRequest,
+        _database_url: &str,
+    ) -> Result<InstallDistributionPreparation, InstallExecutionError> {
+        Err(InstallExecutionError::new(
+            "installer apply requires verified staging and recovery evidence",
+        ))
+    }
 
     async fn deploy_distribution(
         &self,

@@ -6,7 +6,8 @@ use rustok_installer::{
     AdminBootstrap, InstallAdminOutcome, InstallAdminPort, InstallApplyOptions,
     InstallBootstrapPort, InstallComposition, InstallDatabasePort, InstallDatabaseReady,
     InstallDeploymentPort, InstallDistributionBinding, InstallDistributionDeployment,
-    InstallDistributionDeploymentRequest, InstallExecutionError, InstallPersistencePort,
+    InstallDistributionDeploymentRequest, InstallDistributionPreparation,
+    InstallDistributionPreparationRequest, InstallExecutionError, InstallPersistencePort,
     InstallPlan, InstallReceipt, InstallReceiptRecord, InstallRoleDeploymentObservation,
     InstallSchemaPort, InstallSeedOutcome, InstallSeedPort, InstallSessionRecord, InstallState,
     InstallStep, InstallTopology, InstallTopologyMode, InstallVerificationOutcome,
@@ -18,6 +19,8 @@ use uuid::Uuid;
 #[derive(Default)]
 struct TestPorts {
     database_prepared: AtomicBool,
+    preparation_verified: AtomicBool,
+    mismatched_preparation: bool,
     pub states: Mutex<Vec<InstallState>>,
     pub receipts: Mutex<Vec<InstallReceipt>>,
     pub fail_at_bootstrap: Mutex<bool>,
@@ -39,6 +42,7 @@ impl InstallDatabasePort for TestPorts {
         _database_url: &str,
         _options: &InstallApplyOptions,
     ) -> Result<InstallDatabaseReady<Self::Runtime>, InstallExecutionError> {
+        assert!(self.preparation_verified.load(Ordering::Relaxed));
         self.database_prepared.store(true, Ordering::Relaxed);
         Ok(InstallDatabaseReady {
             runtime: (),
@@ -233,6 +237,24 @@ impl InstallVerificationPort<()> for TestPorts {
 impl InstallDeploymentPort<()> for TestPorts {
     fn supports_distribution_deployment(&self) -> bool {
         true
+    }
+
+    async fn verify_distribution_preparation(
+        &self,
+        request: &InstallDistributionPreparationRequest,
+        _database_url: &str,
+    ) -> Result<InstallDistributionPreparation, InstallExecutionError> {
+        assert!(!self.database_prepared.load(Ordering::Relaxed));
+        self.preparation_verified.store(true, Ordering::Relaxed);
+        Ok(InstallDistributionPreparation {
+            request_checksum: if self.mismatched_preparation {
+                "different-plan".into()
+            } else {
+                request.checksum()?
+            },
+            staging_reference: "controller:all-roles-staged".into(),
+            recovery_point_reference: "controller:recovery-point".into(),
+        })
     }
 
     async fn deploy_distribution(
@@ -462,6 +484,42 @@ async fn production_rejects_invalid_resolved_secret_values_before_any_target_wri
 }
 
 #[tokio::test]
+async fn another_install_preparation_cannot_create_layout_or_database() {
+    let temp = std::env::temp_dir().join(format!("rustok-install-test-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp).unwrap();
+    let ports = TestPorts {
+        mismatched_preparation: true,
+        ..Default::default()
+    };
+    let root = temp.join("instance");
+    let mut plan = sample_plan(&root);
+    let composition = plan.topology.composition.take().unwrap();
+    let mut distribution = plan.topology.distribution.take().unwrap();
+    distribution.roles = vec![rustok_modules::ModuleStaticDistributionRoleArtifact {
+        role: rustok_modules::ModuleStaticDistributionRole::Monolith,
+        artifact_digest: format!("sha256:{}", "1".repeat(64)),
+    }];
+    distribution.role_set_digest =
+        rustok_modules::ModuleStaticDistributionBuildEvidence::role_set_digest(&distribution.roles)
+            .unwrap();
+    plan.topology = InstallTopology::for_mode(InstallTopologyMode::Monolith)
+        .bind_composition(composition.revision, composition.hash)
+        .bind_distribution(distribution);
+
+    let error = execute_install_apply(&ports, plan, InstallApplyOptions::default())
+        .await
+        .unwrap_err();
+
+    assert!(error.to_string().contains("different install request"));
+    assert!(!error.requires_recovery());
+    assert!(ports.preparation_verified.load(Ordering::Relaxed));
+    assert!(!ports.database_prepared.load(Ordering::Relaxed));
+    assert!(!root.exists());
+    assert!(ports.receipts.lock().unwrap().is_empty());
+    cleanup_temp_dir(&temp);
+}
+
+#[tokio::test]
 async fn test_base_bundle_install_happy_path_and_candidate_role_prestaging() {
     let temp = std::env::temp_dir().join(format!("rustok-install-test-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&temp).unwrap();
@@ -511,6 +569,11 @@ async fn test_base_bundle_install_happy_path_and_candidate_role_prestaging() {
     // Verify receipts were durably recorded
     let receipts = ports.receipts.lock().unwrap().clone();
     assert_eq!(receipts.len(), 9); // Preflight, Config, Database, Migrate, Seed, Admin, Deploy, Verify, Finalize
+    assert_eq!(receipts[0].step, InstallStep::Preflight);
+    assert_eq!(
+        receipts[0].diagnostics["distribution_preparation"]["recovery_point_reference"],
+        "controller:recovery-point"
+    );
 
     cleanup_temp_dir(&temp);
 }

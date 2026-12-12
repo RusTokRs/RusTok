@@ -22,6 +22,7 @@ mod state;
 pub use deployment::{
     DistributionDeploymentOutput, InstallDeploymentPort, InstallDistributionDeployment,
     InstallDistributionDeploymentReceipt, InstallDistributionDeploymentRequest,
+    InstallDistributionPreparation, InstallDistributionPreparationRequest,
     InstallRoleDeploymentObservation, distribution_deployment_request,
     execute_distribution_deployment,
 };
