@@ -173,7 +173,9 @@ impl<S: ArtifactDataSnapshotAuthorizer, A: ArtifactDataRecoveryAuthorizer>
         let tenant_id = validate_prepare(&request)?;
         let request_digest =
             crate::idempotency::semantic_request_digest(&request).map_err(storage_error)?;
-        let transaction = self.db.begin().await.map_err(storage_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(storage_error)?;
         configure_tenant_scope(&transaction, tenant_id)
             .await
             .map_err(storage_error)?;
@@ -235,7 +237,9 @@ impl<S: ArtifactDataSnapshotAuthorizer, A: ArtifactDataRecoveryAuthorizer>
             .await
             .map_err(recovery_data_error)?;
 
-        let transaction = self.db.begin().await.map_err(storage_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(storage_error)?;
         configure_tenant_scope(&transaction, tenant_id)
             .await
             .map_err(storage_error)?;
@@ -406,7 +410,9 @@ impl<S: ArtifactDataSnapshotAuthorizer, A: ArtifactDataRecoveryAuthorizer>
         let tenant_id = validate_cutover(&request)?;
         let request_digest =
             crate::idempotency::semantic_request_digest(&request).map_err(storage_error)?;
-        let transaction = self.db.begin().await.map_err(storage_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(storage_error)?;
         configure_tenant_scope(&transaction, tenant_id)
             .await
             .map_err(storage_error)?;
@@ -543,13 +549,16 @@ impl<S: ArtifactDataSnapshotAuthorizer, A: ArtifactDataRecoveryAuthorizer>
                 backend,
                 "UPDATE module_artifact_data_snapshot_holds SET released_at={1}
              WHERE tenant_id={2} AND snapshot_id={3} AND holder_kind='recovery' AND holder_id={4}
-              AND request_digest={5} AND released_at IS NULL",
+              AND request_digest={5} AND data_owner_id={6} AND namespace_instance_id={7}
+              AND released_at IS NULL",
                 vec![
                     backend.datetime_value(self.infrastructure.now()),
                     backend.uuid_value(tenant_id),
                     backend.uuid_value(operation.source_snapshot_id),
                     backend.uuid_value(operation.recovery_id),
                     operation.request_digest.into(),
+                    backend.uuid_value(target.data_owner_id),
+                    backend.uuid_value(target.namespace_instance_id),
                 ],
             ))
             .await

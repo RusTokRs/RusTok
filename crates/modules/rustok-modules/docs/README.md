@@ -2577,8 +2577,13 @@ transaction rather than a detached preflight. If an exact concurrent attempt
 finishes while another copies, the latter may return only the matching
 durable receipt, not infer success from a changed state. Different requests
 still conflict; unrelated operations cannot reuse a verified target.
-The deterministic admission regression is authored, not executed; PostgreSQL
-concurrent restore execution remains a maintainer gate.
+A post-purge recovery reservation owns its staging target before the first
+restore hold. Admission binds the inner restore to the persisted outer prepare
+command, exact actor, snapshot, operation key and owner scope; unrelated restores
+cannot occupy that target. Preparation and cutover also use explicit read-committed
+fences; cutover releases only the exact tenant/owner/target recovery hold.
+The deterministic admission regressions are authored, not executed; PostgreSQL
+concurrent restore and recovery execution remain maintainer gates.
 
 ### Standalone restore cancellation before copy reservation
 
