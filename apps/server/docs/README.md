@@ -1393,6 +1393,20 @@ When Redis rate limiting is enabled, startup accepts the same explicit
 continues to defer to the environment resolver; rate limiting and cache
 construction therefore cannot disagree about whether a Redis target is configured.
 
+The deployment field `rustok.cache.mode` accepts `auto` (default),
+`memory` (aliases `in-memory`, `moka`) and `redis`. Auto preserves the
+historical target resolution. Memory never consults Redis environment
+variables; an explicit Redis URL or enabled Redis rate limiter is a
+configuration error in memory mode. Redis mode requires a target even if
+rate limiting is disabled. A programmatically constructed invalid Redis
+runtime remains degraded, and shared invalidation/generation operations
+cannot acknowledge local-only success. The legacy Redis URL-present
+metric means Redis is requested, not necessarily that a URL was supplied.
+Ordinary adaptive values retain their existing fallback contract. Changes
+to deployment policy and target require restart; this is not hot rebind.
+Focused resolution, configuration and missing-client tests are authored,
+not executed.
+
 The Cache settings API (single read, aggregate read and update response)
 projects the registered CacheService's resolved target, not a new
 environment lookup or the tenant's stored mirror. A write may mirror that
