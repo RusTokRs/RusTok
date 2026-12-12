@@ -519,3 +519,8 @@ or WAL checkpoint authority. Source regressions authored, unrun.
 Modules collection completion now requires HEAD NotFound after an accepted
 DELETE for CAS, object GC and snapshot collection. Exact claim authority and
 legacy no-retry behavior remain unchanged; see the owner documentation.
+
+Restore logical cleanup now reserves one permanent per-key DELETE effect in
+the owner database before dispatch. A missing return blocks observation and
+hold release; external reconciliation of uncertain deletes and distributed
+version-specific AWS maintenance remain incomplete.

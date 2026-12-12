@@ -1588,6 +1588,15 @@ async fn drained_restore_cleanup_authorization_abandons_exact_keys_atomically() 
     assert!(wrong_storage.objects.head(&Path::from(key.as_str())).await.is_ok());
     assert!(storage.objects.head(&Path::from(key.as_str())).await.is_ok());
 
+    // No provider effect is admitted if the durable reservation fails.
+    db.execute_unprepared("CREATE TRIGGER fixture_delete_admission_failure BEFORE INSERT ON
+        module_artifact_data_restore_delete_effects BEGIN SELECT RAISE(ABORT,'fixture failure'); END")
+        .await.expect("install admission failure");
+    assert!(service.execute_restore_cleanup(request.clone(), evidence.clone(), &allowed).await.is_err());
+    assert!(storage.objects.head(&Path::from(key.as_str())).await.is_ok());
+    assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_restore_delete_effects").await, 0);
+    db.execute_unprepared("DROP TRIGGER fixture_delete_admission_failure").await.expect("remove admission failure");
+
     // Simulate a crash after provider deletion, before durable observation.
     db.execute_unprepared("CREATE TRIGGER fixture_cleanup_absence_failure BEFORE INSERT ON
         module_artifact_data_restore_cleanup_absences BEGIN SELECT RAISE(ABORT,'fixture failure'); END")
@@ -1598,6 +1607,21 @@ async fn drained_restore_cleanup_authorization_abandons_exact_keys_atomically() 
     assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_restore_cleanup_absences").await, 0);
     assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_snapshot_holds
         WHERE holder_kind='restore' AND released_at IS NULL").await, 1);
+    assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_restore_delete_effects
+        WHERE returned_at IS NOT NULL").await, 1);
+    // A returned delete is not permission to delete reappeared bytes,
+    // even if the aggregate absence receipt failed to commit.
+    storage.objects.put(&Path::from(key.as_str()), bytes.clone().into()).await.expect("simulate reappearance");
+    assert!(service.execute_restore_cleanup(request.clone(), evidence.clone(), &allowed).await.is_err());
+    assert!(storage.objects.head(&Path::from(key.as_str())).await.is_ok());
+    storage.objects.delete(&Path::from(key.as_str())).await.expect("fixture external repair");
+    for sql in [
+        "UPDATE module_artifact_data_restore_delete_effects SET returned_at=NULL",
+        "DELETE FROM module_artifact_data_restore_delete_effects",
+        "INSERT OR REPLACE INTO module_artifact_data_restore_delete_effects SELECT * FROM module_artifact_data_restore_delete_effects",
+    ] {
+        assert!(db.execute_unprepared(sql).await.is_err());
+    }
     db.execute_unprepared("DROP TRIGGER fixture_cleanup_absence_failure").await.expect("remove failure injection");
     let absence = service.execute_restore_cleanup(request.clone(), evidence.clone(), &allowed)
         .await.expect("resume already absent key");

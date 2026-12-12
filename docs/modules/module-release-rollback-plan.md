@@ -2754,3 +2754,8 @@ This plan is complete only when:
 - [`rustok-static-distribution-worker` documentation](../../crates/workers/rustok-static-distribution-worker/docs/README.md)
 - [`rustok-installer` implementation plan](../../crates/utils/rustok-installer/docs/implementation-plan.md)
 - [`rustok-migrations` documentation](../../crates/utils/rustok-migrations/README.md)
+
+The standalone restore logical DELETE path now has an owner-database per-key
+one-attempt journal and an unresolved-effect gate at absence/finalization.
+External reconciliation, SDK dispatch semantics and distributed exact-version
+maintenance remain open. Source regression changes are unrun.

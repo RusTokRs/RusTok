@@ -131,3 +131,8 @@ immutable ID, additive predecessor/readback, and bucket configuration
 freeze. Live propagation, IAM issuance and administrator isolation,
 in-flight request drain, distributed execution and production verification
 remain open. Source regressions are unrun.
+
+Modules now reserves durable per-key logical DELETE effects under its restore
+authorization before dispatch, blocking repeat dispatch and unresolved hold
+release. This is not distributed exact-version AWS execution; independent
+uncertain-effect reconciliation and provider verification remain open.

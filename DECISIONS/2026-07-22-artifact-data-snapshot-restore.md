@@ -77,7 +77,13 @@ standalone path. Execute cleanup only against that durable authorization,
 recheck the manifest and abandoned keys before and after provider I/O,
 and preserve an immutable observation only after the entire inventory
 returns NotFound. Retry incomplete execution by rechecking the bounded
-inventory. This is logical object absence, not erasure of historical
+inventory. Before any owner logical DELETE, commit one permanent per-key
+dispatch reservation under the same owner locks. Record a definitive return
+separately; unresolved reservations prohibit new dispatch for that key and
+block absence/finalization even if HEAD returns NotFound. Independently
+reconcile uncertain effects before terminal release; no elapsed-time reset.
+This is distinct from physical version deletion, external operator effects,
+and SDK-level request retries. This is logical object absence, not erasure of historical
 versions or power-loss-durable media reclamation; reappearance after an
 observation fails closed. Production external writer and storage-deployment
 evidence remain mandatory before final hold release. The terminal

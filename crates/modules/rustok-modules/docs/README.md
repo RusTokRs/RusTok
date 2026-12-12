@@ -2804,3 +2804,14 @@ marker removal while payload versions remain. The operation is not a host
 verification port and cannot release the hold; separately authenticate the
 owner authorization, provider fence and completion evidence. No provider
 execution evidence is claimed.
+
+Standalone restore logical cleanup persists a one-attempt per-key DELETE
+reservation under the canonical target/source/hold locks before provider I/O
+and records a definitive return separately. No transaction spans the I/O.
+Reappeared bytes never authorize another owner DELETE. An unresolved intent
+blocks absence observation and finalization, even if HEAD returns NotFound.
+SQL guards bind the exact authorized key and active hold and retain evidence.
+This is not a provider-side exactly-once guarantee or a version deletion
+journal; SDK retries, pre-upgrade dispatches, external operators and independent
+reconciliation of an uncertain return remain production evidence boundaries.
+No automatic reset or timeout recovery is supplied. Regression sources unrun.

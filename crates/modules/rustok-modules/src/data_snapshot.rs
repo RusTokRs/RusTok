@@ -848,10 +848,9 @@ where
         let completed = load_restore_cleanup_absence_on(&transaction, &request.restore, &authorization).await?;
         transaction.commit().await.map_err(snapshot_storage_error)?;
 
-        // Permanent abandoned allocations and verified external quiescence
-        // make repeated deletes safe. Avoid creating extra delete markers
-        // when the key is already absent. A prior completed observation is
-        // not authority to hide an unexpected reappearance after recovery.
+        // A durable per-key dispatch reservation prevents competing workers
+        // and uncertain returns from issuing another logical delete. A prior
+        // absence or returned delete is not authority to hide reappearance.
         let paths: Vec<_> = keys.iter().map(|key| Path::from(key.as_str())).collect();
         if self.storage.kind == rustok_storage::StorageKind::Local && !paths.is_empty() {
             self.storage.inspect_local_cleanup_paths(&paths).await.map_err(snapshot_storage_error)?;
@@ -864,10 +863,12 @@ where
                     Ok(_) => {}
                     Err(error) => return Err(snapshot_storage_error(error)),
                 }
+                self.reserve_restore_delete(&request, &evidence, &authorization, &keys, key, authorizer).await?;
                 match self.storage.objects.delete(&path).await {
                     Ok(()) | Err(object_store::Error::NotFound { .. }) => {}
                     Err(error) => return Err(snapshot_storage_error(error)),
                 }
+                self.settle_restore_delete(&request, &evidence, &authorization, &keys, key, authorizer).await?;
             }
         }
         // Confirm the whole inventory, not just successful delete responses.
@@ -890,6 +891,7 @@ where
         authorizer.authorize_cleanup_on(
             &transaction, &request, &self.storage, &current.preflight, &current_keys, &evidence,
         ).await?;
+        ensure_restore_deletes_returned(&transaction, &request.restore).await?;
         let observed_at = match load_restore_cleanup_absence_on(&transaction, &request.restore, &current).await? {
             Some(time) => time,
             None => {
@@ -949,6 +951,7 @@ where
         let (authorization, keys) = self.load_restore_cleanup_authorization_on(
             &transaction, &request, &evidence, &restore_digest, &cancel_digest,
         ).await?.ok_or(ArtifactDataError::RestorePrecondition)?;
+        ensure_restore_deletes_returned(&transaction, &request.restore).await?;
         let observed_at = load_restore_cleanup_absence_on(&transaction, &request.restore, &authorization)
             .await?.ok_or(ArtifactDataError::RestorePrecondition)?;
         authorizer.authorize_cleanup_on(
@@ -989,6 +992,7 @@ where
         authorizer.authorize_cleanup_on(
             &transaction, &request, &self.storage, &current.preflight, &keys, &evidence,
         ).await?;
+        ensure_restore_deletes_returned(&transaction, &request.restore).await?;
         authorizer.authorize_finalization_on(
             &transaction, &request, &self.storage,
             &ArtifactDataRestoreCleanupAbsence { authorization: current, observed_at },
@@ -1036,6 +1040,91 @@ where
         ).await?.ok_or(ArtifactDataError::SnapshotIntegrity)?;
         transaction.commit().await.map_err(snapshot_storage_error)?;
         Ok(receipt)
+    }
+
+    // Reacquire the canonical target/source/hold fence before reserving a
+    // dispatch and before settling its return. No transaction spans I/O.
+    async fn reserve_restore_delete(
+        &self,
+        request: &ArtifactDataRestoreCancelRequest,
+        evidence: &ArtifactDataRestoreCleanupEvidence,
+        authorization: &ArtifactDataRestoreCleanupAuthorization,
+        keys: &[String],
+        key: &str,
+        authorizer: &dyn ArtifactDataRestoreCleanupAuthorizer,
+    ) -> Result<(), ArtifactDataError> {
+        self.record_restore_delete(request, evidence, authorization, keys, key, authorizer, false).await
+    }
+
+    async fn settle_restore_delete(
+        &self,
+        request: &ArtifactDataRestoreCancelRequest,
+        evidence: &ArtifactDataRestoreCleanupEvidence,
+        authorization: &ArtifactDataRestoreCleanupAuthorization,
+        keys: &[String],
+        key: &str,
+        authorizer: &dyn ArtifactDataRestoreCleanupAuthorizer,
+    ) -> Result<(), ArtifactDataError> {
+        self.record_restore_delete(request, evidence, authorization, keys, key, authorizer, true).await
+    }
+
+    async fn record_restore_delete(
+        &self,
+        request: &ArtifactDataRestoreCancelRequest,
+        evidence: &ArtifactDataRestoreCleanupEvidence,
+        authorization: &ArtifactDataRestoreCleanupAuthorization,
+        keys: &[String],
+        key: &str,
+        authorizer: &dyn ArtifactDataRestoreCleanupAuthorizer,
+        returned: bool,
+    ) -> Result<(), ArtifactDataError> {
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await.map_err(snapshot_storage_error)?;
+        let (restore_digest, cancel_digest) = self.lock_restore_cleanup_on(&transaction, request).await?;
+        let (current, current_keys) = self.load_restore_cleanup_authorization_on(
+            &transaction, request, evidence, &restore_digest, &cancel_digest,
+        ).await?.ok_or(ArtifactDataError::RestorePrecondition)?;
+        if &current != authorization || current_keys.as_slice() != keys
+            || !keys.iter().any(|candidate| candidate == key)
+        {
+            return Err(ArtifactDataError::SnapshotIntegrity);
+        }
+        authorizer.authorize_cleanup_on(
+            &transaction, request, &self.storage, &current.preflight, keys, evidence,
+        ).await?;
+        if load_restore_cleanup_absence_on(&transaction, &request.restore, &current).await?.is_some() {
+            return Err(ArtifactDataError::RestorePrecondition);
+        }
+        let backend = SupportedBackend::new(transaction.get_database_backend()).map_err(snapshot_storage_error)?;
+        let mark = |n| backend.placeholder(n);
+        let mut values = scope_values(&request.restore.target, backend)?;
+        values.extend([backend.uuid_value(request.restore.context.idempotency_key), key.to_owned().into()]);
+        let predicate = format!("tenant_id={} AND data_owner_id={} AND namespace_instance_id={}
+            AND restore_id={} AND storage_key={}", mark(1),mark(2),mark(3),mark(4),mark(5));
+        let sql = if returned {
+            format!("UPDATE module_artifact_data_restore_delete_effects SET returned_at={}
+                WHERE {predicate} AND returned_at IS NULL", backend.lease_now_sql())
+        } else {
+            if transaction.query_one_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!("SELECT 1 FROM module_artifact_data_restore_delete_effects WHERE {predicate}"),
+                values.clone(),
+            )).await.map_err(snapshot_storage_error)?.is_some() {
+                return Err(ArtifactDataError::RestorePrecondition);
+            }
+            let placeholders = (1..=values.len()).map(mark).collect::<Vec<_>>().join(", ");
+            format!("INSERT INTO module_artifact_data_restore_delete_effects
+                (tenant_id,data_owner_id,namespace_instance_id,restore_id,storage_key,started_at)
+                VALUES ({placeholders},{})", backend.lease_now_sql())
+        };
+        let result = transaction.execute_raw(Statement::from_sql_and_values(
+            backend.db_backend(), sql, values,
+        )).await.map_err(snapshot_storage_error)?;
+        if result.rows_affected() != 1 {
+            return Err(ArtifactDataError::SnapshotIntegrity);
+        }
+        transaction.commit().await.map_err(snapshot_storage_error)?;
+        Ok(())
     }
 
     // Shared exact decision reader; execution must never synthesize a
@@ -3766,6 +3855,26 @@ async fn load_restore_cleanup_finalization_on(
 }
 
 /// Load the original absence observation for exactly this authorization.
+async fn ensure_restore_deletes_returned(
+    transaction: &DatabaseTransaction,
+    restore: &ArtifactDataRestoreRequest,
+) -> Result<(), ArtifactDataError> {
+    let backend = SupportedBackend::new(transaction.get_database_backend()).map_err(snapshot_storage_error)?;
+    let mark = |n| backend.placeholder(n);
+    let mut values = scope_values(&restore.target, backend)?;
+    values.push(backend.uuid_value(restore.context.idempotency_key));
+    if transaction.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("SELECT 1 FROM module_artifact_data_restore_delete_effects
+            WHERE tenant_id={} AND data_owner_id={} AND namespace_instance_id={}
+              AND restore_id={} AND returned_at IS NULL LIMIT 1",mark(1),mark(2),mark(3),mark(4)),
+        values,
+    )).await.map_err(snapshot_storage_error)?.is_some() {
+        return Err(ArtifactDataError::RestorePrecondition);
+    }
+    Ok(())
+}
+
 async fn load_restore_cleanup_absence_on(
     transaction: &DatabaseTransaction,
     restore: &ArtifactDataRestoreRequest,
