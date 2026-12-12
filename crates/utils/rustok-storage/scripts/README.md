@@ -412,9 +412,14 @@ The Modules owner broker calls the pinned Python inspector using
 `--aws-executable /absolute/pinned/aws` and `--plan -` (bounded raw plan bytes).
 It alone invokes the pinned AWS CLI for the exact version mutation, after
 durable owner admission and host-issued attempt-bound temporary credentials.
-The host issuer is default-deny until composed. IAM trust, session scoping,
-privileged administrator exclusion, complete process containment and independent
-verification remain production gates. Old deployed binaries and external AWS
+The concrete pinned STS issuer checks the exact same-account issuer/cleanup
+role ARN and immutable IDs, single-issuer trust readback before/after issuance,
+900-second session and exact committed request. Its session policy explicitly
+denies other actions, resources, versions and resource accounts; reads are
+bucket-wide metadata only. IAM session-policy size is bounded to 2048 bytes;
+unrepresentable versions fail closed, not broadened. Host authorization is
+default-deny. Actual IAM provisioning, administrator exclusion, complete
+process containment and independent verification remain production gates. Old deployed binaries and external AWS
 clients must be stripped of cleanup authority; removing a CLI command is not
 provider-side isolation. A timeout does not prove descendants or provider
 effects stopped.

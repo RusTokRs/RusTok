@@ -147,8 +147,11 @@ Production credential issuance and verification remain open.
 The owner has a concrete executor with private commit-before-dispatch
 admission, raw-plan binding, pinned files and bounded transport. Python
 performs read-only pre/post inspection; Rust alone dispatches exact deletion.
-The default-deny host issuer supplies attempt-bound temporary credentials only
-after durable admission. The direct CLI apply command and pre-issued
+A concrete pinned STS issuer supplies attempt-bound credentials only after
+its exact request commitment and physical admission commit. Host policy
+independently approves issuer/deployment/trust and defaults to deny. The
+session permits exact-version deletion and bucket metadata reads only;
+explicit denies constrain other actions, resources and version IDs. The direct CLI apply command and pre-issued
 executor credentials have been removed.
 Local journal cutover preparation now supports permanent cooperative sealing
 and deterministic bounded export of every intent/receipt filename identity,

@@ -2771,7 +2771,10 @@ attempt per restore. Actual trusted dispatch, offline journal cutover,
 provider authentication and production completion remain open.
 
 The owner broker invokes the pinned AWS CLI for exact deletion only after
-private durable admission and an attempt-bound host credential return.
+private durable admission and an attempt-bound concrete STS credential return.
+The request commitment is persisted atomically with admission; the adapter
+validates issuer and cleanup role identity, exact trust and scoped session
+policy. Host authorization remains default-deny.
 Python is read-only and direct apply is removed. Production host wiring,
 exclusive credential isolation and independent provider verification remain
 open. The owner now imports the complete independently attested offline

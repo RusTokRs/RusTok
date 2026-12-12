@@ -538,10 +538,13 @@ provider evidence authentication remain open.
 
 The owner version broker consumes a reviewed plan and pinned AWS/Python
 installation, commits single-use admission, then requests attempt-bound
-temporary credentials from a default-deny host issuer. Python only inspects;
+temporary credentials from a concrete one-shot STS issuer, independently
+authorized by a default-deny host policy. Python only inspects;
 Rust alone submits the exact version DELETE and validates acknowledgement and
-expected absence. Its return is not settlement. Production issuer, verifier,
-credential isolation and process containment remain open.
+expected absence. Its return is not settlement. The exact STS request digest is committed with admission. The session
+policy explicitly denies other actions/resources/versions; bucket metadata
+inspection remains bucket-wide, no payload reads. Production verifier,
+IAM deployment/administrator isolation and process containment remain open.
 
 Modules now imports the complete independently attested sealed inventory
 in one immutable global transaction. Every filename hash consumes its

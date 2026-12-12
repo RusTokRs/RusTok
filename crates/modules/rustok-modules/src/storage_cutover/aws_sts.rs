@@ -14,6 +14,9 @@ use sha2::{Digest, Sha256};
 use std::{path::PathBuf, process::Stdio};
 use tokio::{io::AsyncReadExt, process::Command};
 
+mod restore_version;
+pub use restore_version::AwsStsRestoreVersionIssuer;
+
 const SESSION_SECONDS: i64 = 900;
 const MAX_RESPONSE: u64 = 256 * 1024;
 const IAM_ENDPOINT: &str = "https://iam.amazonaws.com";
