@@ -81,7 +81,6 @@ async fn exercise(
              metadata = '{{}}'::jsonb WHERE tenant_id = '{TENANT_ID}';
          INSERT INTO prices (id, variant_id, currency_code, amount, amount_decimal) VALUES
             ('{}', '{VARIANT_A_ID}', 'USD', 2250, 22.50),
-            ('{PRICE_B}', '{VARIANT_B_ID}', 'USD', 1525, 15.25),
             ('{}', '{EXTRA_VARIANT_ID}', 'USD', 0, 0.00);",
             Uuid::from_u128(758),
             Uuid::from_u128(760),
@@ -124,9 +123,9 @@ async fn exercise(
             Some(CHANNEL),
         )
     };
-    let initial = prices().await?;
+    let baseline = prices().await?;
     assert_eq!(
-        initial
+        baseline
             .items()
             .iter()
             .map(|row| row.item.variant_id)
@@ -134,6 +133,21 @@ async fn exercise(
         BTreeSet::from(VARIANTS),
         "the bounded comparison must cover the entire candidate set"
     );
+    let unpriced = baseline
+        .items()
+        .iter()
+        .find(|row| row.item.variant_id == VARIANT_B_ID)
+        .ok_or("missing never-priced SKU")?;
+    assert_eq!(unpriced.base_price_revision, 1);
+    assert!(unpriced.item.price.is_none());
+    let owner_revision = || {
+        owner.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT revision, refreshed_revision FROM pricing_base_price_revisions WHERE variant_id = $1",
+            [VARIANT_B_ID.into()],
+        ))
+    };
+    assert!(owner_revision().await?.is_none());
     let storage = Uuid::from_u128(761);
     index
         .mutation
@@ -155,12 +169,19 @@ async fn exercise(
         .await
     };
 
+    let priced_only = pricing
+        .read_storefront_variant_base_price_snapshot(
+            context.clone(),
+            vec![PRODUCT_A_ID],
+            CURRENCY.into(),
+        )
+        .await?;
     assert!(matches!(
         publish_base_price_index_scope_to_separate_store(
             owner,
             &index.mutation,
             Uuid::new_v4(),
-            &initial,
+            &priced_only,
             budget,
         )
         .await,
@@ -174,9 +195,12 @@ async fn exercise(
         )
         .await?;
     assert!(matches!(
-        publish(&initial).await,
+        publish(&baseline).await,
         Err(BasePriceIndexLinkFenceError::Preparation(_))
     ));
+    let pending = owner_revision().await?.ok_or("missing durable baseline")?;
+    assert_eq!(pending.try_get::<i64>("", "revision")?, 1);
+    assert_eq!(pending.try_get::<i64>("", "refreshed_revision")?, 0);
     for table in ["index_entities", "index_links", "index_inbox"] {
         let count = index
             .query
@@ -196,25 +220,61 @@ async fn exercise(
         .mutation
         .execute_unprepared("ALTER TABLE index_entities DROP CONSTRAINT refuse_test_price_link")
         .await?;
-    let first = publish(&initial).await?;
+    let first = publish(&baseline).await?;
     assert_eq!(first.len(), VARIANTS.len());
     assert!(
         first
             .iter()
             .all(|outcome| matches!(outcome, MutationApplyOutcome::Applied { .. }))
     );
-    let retry = publish(&initial).await?;
+    let retry = publish(&baseline).await?;
     assert_eq!(retry.len(), VARIANTS.len());
     assert!(
         retry
             .iter()
             .all(|outcome| matches!(outcome, MutationApplyOutcome::Duplicate { .. }))
     );
-    let (registry, query) = build_query(index, &initial).await?;
+    let (registry, query) = build_query(index, &baseline).await?;
     let port = PostgresIndexQueryPort::new(index.query.clone(), Arc::clone(&registry));
-
     let quantities = stock().await?;
     assert_eq!(quantities[&EXTRA_VARIANT_ID], 0);
+    compare_pages(
+        &port,
+        &query,
+        &baseline,
+        &quantities,
+        &[(Decimal::new(2250, 2), PRODUCT_A_ID)],
+    )
+    .await?;
+
+    owner
+        .execute_unprepared(&format!(
+            "INSERT INTO prices (id, variant_id, currency_code, amount, amount_decimal)
+             VALUES ('{PRICE_B}', '{VARIANT_B_ID}', 'USD', 1525, 15.25)"
+        ))
+        .await?;
+    let initial = prices().await?;
+    assert!(matches!(
+        publish(&baseline).await,
+        Err(BasePriceIndexLinkFenceError::NotCurrent)
+    ));
+    let stale = page(&port, stock_query(&query, &quantities)?, &initial).await;
+    assert!(
+        matches!(&stale, Err(IndexQueryExecutionError::Storage { operation: "owner read", details })
+            if details.contains(STALE_WITNESS)),
+        "{stale:?}"
+    );
+    let updated = publish(&initial).await?;
+    assert_eq!(
+        updated
+            .iter()
+            .filter(|outcome| matches!(
+                outcome,
+                MutationApplyOutcome::Applied { source_version: 2 }
+            ))
+            .count(),
+        1
+    );
     compare_pages(
         &port,
         &query,

@@ -1159,7 +1159,7 @@ Warehouse location edits now verify up to 1,024 affected Variants in bounded
 pages and retain the 4,096-level limit for the entire atomic edit. The combined
 PostgreSQL runner checks late-page rollback, stale channel rows during catch-up,
 and replay after refresh. Any larger warehouse edit still needs a staging
-workflow. An explicit non-serving Price publisher fences one tracked Variant scope in
+workflow. An explicit non-serving Price publisher fences one Variant scope in
 the owner PostgreSQL database and commits the Price rows, canonical
 Variant → Price links and their receipts in one transaction on a separately
 identified Index database. Retired SKUs require the retained Product deletion
@@ -1170,8 +1170,13 @@ exercises wrong-destination refusal, rollback after Price writes, idempotent
 retry, and stale owner revision rejection before page/count. The retirement comparison
 covers a zero-priced SKU and an already-unpriced SKU, rejection before
 publication, a late link-write failure and reuse of a retired UUID. This is not a
-distributed commit or a Pricing queue acknowledgement. Initial untracked price
-absence and serving admission remain separate work.
+distributed commit or a Pricing queue acknowledgement. For a never-priced live
+SKU, Pricing first commits a revision-1 baseline, then the publisher rechecks
+the exact owner revision under the normal fence. The combined run verifies that
+a failed destination write leaves this baseline pending but commits neither
+the Price tombstone nor the empty live link. A retry publishes both; a first
+real price invalidates the old absence and changes the filtered page and count.
+Serving admission remains separate work.
 An explicit Inventory publisher
 pins one Channel and up to 128 native SKU revisions, including retained
 deletions, while another PostgreSQL database commits the complete stock page

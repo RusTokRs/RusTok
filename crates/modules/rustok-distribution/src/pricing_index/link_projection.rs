@@ -6,7 +6,9 @@ use rustok_index::{
     MutationDelivery, PostgresMutationStore, SchemaRegistry, derive_index_schema_source_event_id,
     lock_index_storage_identity,
 };
-use rustok_pricing::StorefrontVariantBasePriceSnapshot;
+use rustok_pricing::{
+    StorefrontVariantBasePriceSnapshot, index_projection::provision_base_price_baselines,
+};
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, Statement,
     TransactionTrait,
@@ -107,11 +109,12 @@ pub async fn publish_base_price_index_links(
 /// The current Product, Pricing and Channel rows are share-locked on the owner
 /// connection until the single Index transaction finishes. Price rows/tombstones
 /// and links either commit together at the destination or roll back together.
-/// The owner transaction changes nothing. This is not a distributed transaction:
+/// A never-priced live SKU may first need a durable Pricing baseline. That
+/// preparation does not acknowledge delivery and survives destination failure.
+/// The subsequent owner fence is read-only. This is not a distributed transaction:
 /// delivery may need to be retried after an ambiguous commit, and owners can
 /// change immediately afterward. It is not query admission or a Pricing queue ACK.
 /// Retired SKUs remove both the price and its membership, not an empty live edge.
-/// Initial untracked absence still requires separate owner work.
 pub async fn publish_base_price_index_scope_to_separate_store(
     owner: &DatabaseConnection,
     index: &DatabaseConnection,
@@ -153,6 +156,24 @@ pub async fn publish_base_price_index_scope_to_separate_store(
     links.sort_unstable_by_key(|delivery| delivery.mutation().key().entity_id);
 
     tokio::time::timeout(budget, async {
+        if snapshot
+            .items()
+            .iter()
+            .any(|row| row.base_price_revision == 1 && row.item.price.is_none())
+        {
+            let tx = owner.begin().await?;
+            cap_publication_statement_timeout(&tx, budget).await?;
+            if provision_base_price_baselines(&tx, snapshot).await? != 0 {
+                lock_base_price_index_link_plan(&tx, &plan).await?;
+                lock_retired_base_prices(&tx, snapshot).await?;
+                tx.commit().await?;
+            } else {
+                tx.rollback().await?;
+            }
+        }
+
+        // Start a fresh snapshot after committing any baseline. A concurrent
+        // first price advances the revision, so the old absence cannot pass.
         let owner_tx = owner.begin().await?;
         let result = async {
             owner_tx
