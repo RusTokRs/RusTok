@@ -2747,3 +2747,24 @@ no production verifier, backend binding authority or automatic worker is
 composed here. Reclamation/version policy and recovery reappearance must be
 handled before claiming stronger guarantees or releasing the hold. Source
 regressions are unrun.
+
+### Terminal restore cleanup
+
+Migration 000313 and `finalize_restore_cleanup` require the existing exact
+authorization and absence observation, a fresh absence check, and an
+independently retained completion digest authenticated by the host-only
+`authorize_finalization_on` port (default deny). The port receives the
+actual storage runtime and must verify its deployment identity, continuing
+writer exclusion and provider-specific durability/recovery/version policy.
+No delete occurs during finalization. Under the original owner locks, the
+terminal cancellation is inserted using the original drain audit metadata.
+A guarded SQL trigger releases exactly that hold in the same statement,
+clearing its transient drain fields only after their durable history is
+preserved in the authorization and cancellation ledgers. Failed release
+rolls back the cancellation. The terminal cancellation and abandoned keys
+prevent reopening the restore; SQL also prevents hold updates or replacement
+of terminal cancellation rows. Exact finalization replay returns historical
+evidence without consulting the collected source or deleting any bytes.
+Earlier cleanup commands require the active drain; use terminal finalization
+for post-release replay. No production completion verifier or automatic
+worker is wired. Runtime regressions are unrun.

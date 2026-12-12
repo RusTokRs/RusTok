@@ -80,7 +80,13 @@ returns NotFound. Retry incomplete execution by rechecking the bounded
 inventory. This is logical object absence, not erasure of historical
 versions or power-loss-durable media reclamation; reappearance after an
 observation fails closed. Production external writer and storage-deployment
-evidence remain mandatory before final hold release.
+evidence remain mandatory before final hold release. The terminal
+cancellation must authenticate independent completion evidence against the
+actual storage runtime, recheck absence and atomically release only its
+drained hold. Preserve drain identity and audit history in immutable
+authorization/cancellation ledgers before clearing the active drain fields;
+terminal cancellation fences admission permanently and remains replayable
+after source collection. The production verifier is not yet composed.
 
 ## Consequences
 
