@@ -1912,6 +1912,13 @@ tests for long chains and context-sensitive cycles are present but unrun.
   returns an error instead of admitting obsolete locale policy. Exhausted
   local version counters retain the uncached owner-read path. This fences
   observed local invalidations, not yet-undelivered cross-instance changes.
+  A registered but unready locale generation listener now disables cache
+  reads and fills, using the existing owner-policy port directly. Cached
+  reads and coalesced fills recheck listener readiness after I/O; direct
+  owner reads also retry on observed local version changes. Standalone
+  contexts without a listener retain their existing local-cache contract.
+  This is an observation fence, not a synchronous cross-replica freshness
+  guarantee; focused failure and recovery regressions are unrun.
 - The global Event DLQ physical duplicate-alert scanner and identifier-free
   telemetry companion share a shutdown-aware registration lock. Their
   `shared_contains` / `shared_insert` race could spawn duplicate tasks,
