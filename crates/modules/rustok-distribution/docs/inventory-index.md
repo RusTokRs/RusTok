@@ -20,6 +20,16 @@ duplicate a mutation or resurrect the deleted Variant. This drives saved
 envelopes directly into the listener; it does not certify a live broker ACK or
 real OAuth credential rotation.
 
+The same scenario opts into embedded PostgreSQL stock admission for its
+comparison queries. One statement checks the active Inventory baseline and
+its final receipt, live owner revision and journal head, exact stored stock
+payload, and current Product Variant ownership. A delayed update or deletion
+does not affect stock filters, ordering, cursors or exact totals, even though
+the old projection still exists. A valid zero is distinct from unavailable
+stock. A lookalike table cannot substitute for the selected owner schema.
+This uses disposable Product roots linked to real Inventory rows, not a
+mounted relationship source or channel-specific sellable availability.
+
 ## Ownership and selection
 
 The actual Inventory module contributes `InventoryRuntimeSelected`. Only that selected marker
@@ -29,8 +39,9 @@ Index source-factory catalog contributes the real sealed `inventory_stock_index`
 through `IndexModule::register_event_listeners`, after immutable capabilities exist.
 
 Inventory owns baselines, positive per-Variant revisions, original change identities, live
-records and retained tombstones. Auth owns current service contexts. Distribution owns only
-native-port conversion/registration and event adaptation; it performs no Inventory SQL. Index
+records and retained tombstones. Auth owns current service contexts. Distribution composes
+the native port, event adapter and owner-published comparison relations; it does not read
+Inventory tables directly. Index
 owns durable schema/inbox/record/job/checkpoint mutations and remains domain-neutral. The server
 composes existing owner capabilities; it contains no Inventory source query or conversion.
 

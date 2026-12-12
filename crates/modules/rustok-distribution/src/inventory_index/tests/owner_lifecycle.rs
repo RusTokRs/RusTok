@@ -1,11 +1,16 @@
 //! One PostgreSQL scenario from native Inventory writes through the registered Index listener.
-use std::time::Duration;
+use std::{collections::BTreeMap, time::Duration};
 
 use rustok_core::events::TransactionalEventBus;
 use rustok_index::{
-    FieldPath, IndexJobOperatorAuthority, IndexQuery, IndexQueryPort, IndexQueryScope,
-    IndexReplayRunRequest, IndexReplayRunStatus, OrderDirection, OrderExpr, Pagination,
-    PostgresIndexQueryPort, SharedIndexSchemaRegistry, materialize_postgres_index_replay_runtime,
+    CursorCodec, EntityName, FieldCardinality, FieldPath, FilterExpr, IndexField,
+    IndexJobOperatorAuthority, IndexLink, IndexLinkValue, IndexQuery, IndexQueryPort,
+    IndexQueryScope, IndexRecord, IndexReplayRunRequest, IndexReplayRunStatus, IndexSchema,
+    IndexValueType, LinkCardinality, LinkName, LinkedEntityKey, LocaleMode, ModuleName,
+    MutationDelivery, OrderDirection, OrderExpr, Pagination, PostgresIndexQueryAdmissionCatalog,
+    PostgresIndexQueryPort, PostgresMutationStore, PostgresSchemaRegistrationStore, SchemaRef,
+    SchemaRegistry, SchemaVersion, SharedIndexSchemaRegistry,
+    materialize_postgres_index_replay_runtime,
 };
 use rustok_inventory::{
     BootstrapService, InventoryService,
@@ -19,6 +24,8 @@ use super::*;
 
 type TestResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const SECOND: Uuid = Uuid::from_u128(31);
+const PRODUCT_A: Uuid = Uuid::from_u128(4);
+const PRODUCT_B: Uuid = Uuid::from_u128(40);
 
 #[tokio::test]
 #[ignore = "requires isolated RUSTOK_INVENTORY_INDEX_DATABASE_URL PostgreSQL database"]
@@ -37,17 +44,16 @@ async fn postgres_inventory_owner_baseline_replays_then_updates_and_deletes_stoc
 
 async fn exercise(fixture: &Fixture) -> TestResult<()> {
     let db = &fixture.db;
-    let parent = Uuid::from_u128(4);
     let location = Uuid::from_u128(11);
     // Only Product identities are fixtures. Inventory and Index use their native migrations/APIs.
     db.execute_unprepared(&format!(
         "CREATE TABLE products (id UUID PRIMARY KEY, tenant_id UUID NOT NULL);
          CREATE TABLE product_variants (id UUID PRIMARY KEY, tenant_id UUID NOT NULL,
              product_id UUID NOT NULL REFERENCES products(id), sku TEXT, inventory_policy TEXT NOT NULL);
-         INSERT INTO products VALUES ('{parent}', '{TENANT}');
+         INSERT INTO products VALUES ('{PRODUCT_A}', '{TENANT}'), ('{PRODUCT_B}', '{TENANT}');
          INSERT INTO product_variants VALUES
-             ('{VARIANT}', '{TENANT}', '{parent}', 'sku-one', 'deny'),
-             ('{SECOND}', '{TENANT}', '{parent}', 'sku-two', 'deny');"
+             ('{VARIANT}', '{TENANT}', '{PRODUCT_A}', 'sku-one', 'deny'),
+             ('{SECOND}', '{TENANT}', '{PRODUCT_B}', 'sku-two', 'deny');"
     )).await?;
     let manager = SchemaManager::new(db);
     for migration in rustok_inventory::InventoryModule.migrations() {
@@ -164,14 +170,40 @@ async fn exercise(fixture: &Fixture) -> TestResult<()> {
     assert_eq!(duplicate.status(), IndexReplayRunStatus::AlreadyComplete);
     assert_eq!(fixture.inbox_count().await, 2);
 
-    let port = PostgresIndexQueryPort::new(
-        db.clone(),
-        extensions
-            .get::<SharedIndexSchemaRegistry>()
-            .ok_or("missing stock schema")?
-            .shared(),
-    );
+    let schemas = extensions
+        .get::<SharedIndexSchemaRegistry>()
+        .ok_or("missing stock schema")?
+        .shared();
+    let raw = PostgresIndexQueryPort::new(db.clone(), Arc::clone(&schemas));
+    let (port, product_query) = stock_product_query(db).await?;
+    let initial_inbox_count = fixture.inbox_count().await;
     assert_stock(&port, &[(SECOND, 0), (VARIANT, 7)]).await?;
+    assert_product_pages(&port, &product_query, &[(PRODUCT_B, 0), (PRODUCT_A, 7)]).await?;
+    let mut high_stock = product_query.clone();
+    high_stock.filter = Some(stock_at_least(LinkName::new("stock")?, 5)?);
+    assert_product_pages(&port, &high_stock, &[(PRODUCT_A, 7)]).await?;
+
+    // Even a complete copy of the owner rows in a temporary table is not a
+    // current stock witness from the selected schema.
+    db.execute_unprepared(
+        "CREATE TEMP TABLE inventory_source_records AS TABLE inventory_source_records",
+    )
+    .await?;
+    assert_product_pages(&port, &product_query, &[]).await?;
+    db.execute_unprepared("DROP TABLE pg_temp.inventory_source_records")
+        .await?;
+
+    // A matching revision alone is insufficient when the saved quantity is wrong.
+    for (amount, expected) in [
+        (99, &[(PRODUCT_B, 0)][..]),
+        (7, &[(PRODUCT_B, 0), (PRODUCT_A, 7)][..]),
+    ] {
+        db.execute_unprepared(&format!(
+            "UPDATE index_entities SET payload = jsonb_set(payload, '{{available,value}}', '{amount}')
+             WHERE module_name = 'rustok-inventory' AND entity_id = '{VARIANT}'"
+        )).await?;
+        assert_product_pages(&port, &product_query, expected).await?;
+    }
 
     InventoryService::new(db.clone(), events.clone())
         .set_variant_quantity(TENANT, SERVICE, VARIANT, 3)
@@ -182,12 +214,23 @@ async fn exercise(fixture: &Fixture) -> TestResult<()> {
     let changed = saved_envelope(db, row.change_id).await?;
     fixture.authority.revoked.store(true, Ordering::SeqCst);
     assert!(handler.handle_contract(&changed).await.is_err());
-    assert_stock(&port, &[(SECOND, 0), (VARIANT, 7)]).await?;
+    // The old Index row still exists, but must not affect either page or count.
+    assert_stock(&raw, &[(SECOND, 0), (VARIANT, 7)]).await?;
+    assert_stock(&port, &[(SECOND, 0)]).await?;
+    assert_product_pages(&port, &product_query, &[(PRODUCT_B, 0)]).await?;
+    assert_product_pages(&port, &high_stock, &[]).await?;
     fixture.authority.revoked.store(false, Ordering::SeqCst);
     handler.handle_contract(&changed).await?;
     handler.handle_contract(&changed).await?;
     assert_stock(&port, &[(SECOND, 0), (VARIANT, row.available)]).await?;
-    assert_eq!(fixture.inbox_count().await, 3);
+    assert_product_pages(
+        &port,
+        &product_query,
+        &[(PRODUCT_B, 0), (PRODUCT_A, row.available)],
+    )
+    .await?;
+    assert_product_pages(&port, &high_stock, &[]).await?;
+    assert_eq!(fixture.inbox_count().await, initial_inbox_count + 1);
 
     let tx = db.begin().await?;
     BootstrapService::delete_records_for_variants_in_tx(&tx, &events, TENANT, SERVICE, &[SECOND])
@@ -198,10 +241,13 @@ async fn exercise(fixture: &Fixture) -> TestResult<()> {
     assert!(tombstone.deleted);
     assert_eq!(tombstone.source_version, 2);
     let deleted = saved_envelope(db, tombstone.change_id).await?;
+    assert_stock(&raw, &[(SECOND, 0), (VARIANT, row.available)]).await?;
+    assert_product_pages(&port, &product_query, &[(PRODUCT_A, row.available)]).await?;
     handler.handle_contract(&deleted).await?;
     handler.handle_contract(&deleted).await?;
     assert_stock(&port, &[(VARIANT, row.available)]).await?;
-    assert_eq!(fixture.inbox_count().await, 4);
+    assert_product_pages(&port, &product_query, &[(PRODUCT_A, row.available)]).await?;
+    assert_eq!(fixture.inbox_count().await, initial_inbox_count + 2);
     Ok(())
 }
 
@@ -251,5 +297,154 @@ async fn assert_stock(port: &PostgresIndexQueryPort, expected: &[(Uuid, i64)]) -
             .map(|(id, amount)| (*id, IndexValue::Integer(*amount)))
             .collect::<Vec<_>>()
     );
+    Ok(())
+}
+
+// Disposable Product roots link to actual Inventory projections. No installed
+// Product schema or storefront policy participates in this comparison.
+async fn stock_product_query(
+    db: &DatabaseConnection,
+) -> TestResult<(PostgresIndexQueryPort, IndexQuery)> {
+    let root = SchemaRef {
+        module: ModuleName::new("m8-inventory-comparison")?,
+        entity: EntityName::new("product")?,
+        version: SchemaVersion::INITIAL,
+    };
+    let stock = schema_ref()?;
+    let link = LinkName::new("stock")?;
+    let id = FieldName::new("id")?;
+    let schema = IndexSchema {
+        reference: root.clone(),
+        locale_mode: LocaleMode::None,
+        fields: vec![IndexField {
+            name: id.clone(),
+            value_type: IndexValueType::Uuid,
+            cardinality: FieldCardinality::One,
+            nullable: false,
+            selectable: true,
+            filterable: true,
+            sortable: true,
+        }],
+        links: vec![IndexLink {
+            name: link.clone(),
+            source_fields: vec![id.clone()],
+            target_schema: stock.clone(),
+            target_fields: vec![FieldName::new("product_id")?],
+            cardinality: LinkCardinality::Many,
+        }],
+    };
+    let mut schemas = SchemaRegistry::new();
+    schemas.register_batch([schema.clone(), stock_schema()?])?;
+    PostgresSchemaRegistrationStore::new(db.clone())
+        .register(TENANT, &schema)
+        .await?;
+    let store = PostgresMutationStore::new(db.clone());
+    for (product, variant) in [(PRODUCT_A, VARIANT), (PRODUCT_B, SECOND)] {
+        store
+            .apply(
+                &schemas,
+                &MutationDelivery::from_event(
+                    "m8-stock-comparison",
+                    IndexMutation::Upsert {
+                        event_id: Uuid::new_v4(),
+                        record: IndexRecord {
+                            key: EntityKey {
+                                tenant_id: TENANT,
+                                schema: root.clone(),
+                                entity_id: product,
+                                locale: None,
+                            },
+                            source_version: 1,
+                            fields: BTreeMap::from([(id.clone(), IndexValue::Uuid(product))]),
+                            links: vec![IndexLinkValue {
+                                name: link.clone(),
+                                targets: vec![LinkedEntityKey {
+                                    schema: stock.clone(),
+                                    entity_id: variant,
+                                    locale: None,
+                                }],
+                            }],
+                        },
+                    },
+                )?,
+            )
+            .await?;
+    }
+
+    let mut admissions = PostgresIndexQueryAdmissionCatalog::new();
+    crate::inventory_index::register_inventory_stock_query_admission(&mut admissions)?;
+    admissions.require_current_link_targets("product", root.clone())?;
+    let query = IndexQuery {
+        scope: IndexQueryScope {
+            tenant_id: TENANT,
+            locale: None,
+        },
+        schema: root,
+        fields: vec![FieldPath::new(id)],
+        filter: Some(stock_at_least(link.clone(), 0)?),
+        order_by: vec![OrderExpr {
+            field: FieldPath::linked([link], FieldName::new("available")?),
+            direction: OrderDirection::MinAsc,
+        }],
+        pagination: Pagination::Cursor {
+            first: 1,
+            after: None,
+        },
+        include_exact_count: true,
+    };
+    Ok((
+        PostgresIndexQueryPort::with_admissions(db.clone(), Arc::new(schemas), admissions),
+        query,
+    ))
+}
+
+fn stock_at_least(link: LinkName, threshold: i64) -> TestResult<FilterExpr> {
+    Ok(FilterExpr::AnyLinked {
+        link: link.clone(),
+        predicate: Box::new(FilterExpr::Gte(
+            FieldPath::linked([link], FieldName::new("available")?),
+            IndexValue::Integer(threshold),
+        )),
+    })
+}
+
+async fn assert_product_pages(
+    port: &PostgresIndexQueryPort,
+    initial: &IndexQuery,
+    expected: &[(Uuid, i64)],
+) -> TestResult<()> {
+    let mut query = initial.clone();
+    if expected.is_empty() {
+        let page = port.execute_query(query).await?;
+        assert!(page.items.is_empty() && !page.has_more && page.next_cursor.is_none());
+        assert_eq!(page.exact_count, Some(0));
+        return Ok(());
+    }
+    for (position, (product, amount)) in expected.iter().enumerate() {
+        let page = port.execute_query(query.clone()).await?;
+        assert_eq!(page.exact_count, Some(expected.len() as u64));
+        assert_eq!(
+            page.items
+                .iter()
+                .map(|item| item.entity_id)
+                .collect::<Vec<_>>(),
+            [*product]
+        );
+        assert_eq!(page.has_more, position + 1 < expected.len());
+        if page.has_more {
+            let cursor = page.next_cursor.ok_or("missing stock continuation")?;
+            assert_eq!(
+                CursorCodec::decode_scoped_for_query(&cursor, &query, port.registry())?
+                    .order_values,
+                [IndexValue::Integer(*amount)]
+            );
+            query.pagination = Pagination::Cursor {
+                first: 1,
+                after: Some(cursor),
+            };
+        } else {
+            assert!(page.next_cursor.is_none());
+        }
+    }
     Ok(())
 }

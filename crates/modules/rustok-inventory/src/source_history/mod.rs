@@ -2,6 +2,7 @@
 //! This journal is not broker delivery, Index storage, a global watermark or authorization.
 
 mod baseline;
+pub mod index_projection;
 mod model;
 mod publication;
 mod reader;
