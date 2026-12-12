@@ -8,7 +8,7 @@ use rustok_channel_ports::{
 };
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 
-use super::{CHANNEL_SLUG_MAX_CHARS, ChannelService, normalize_module_slug};
+use super::{ChannelService, normalize_channel_slug, normalize_module_slug};
 use crate::entities::channel;
 use crate::ports::{map_channel_error, parse_tenant_id};
 
@@ -55,15 +55,20 @@ impl ChannelPublicModuleReadPort for ChannelService {
             ));
         }
         let (selector, required_identity) = match request.channel {
+            ChannelPublicModuleSelector::Id(id) if id.is_nil() => {
+                return Err(PortError::validation(
+                    "channel.public_module_request_invalid",
+                    "Channel ID must not be nil",
+                ));
+            }
             ChannelPublicModuleSelector::Id(id) => (channel::Column::Id.eq(id), true),
             ChannelPublicModuleSelector::Slug(slug) => {
-                let slug = slug.trim().to_ascii_lowercase();
-                if slug.is_empty() || slug.chars().count() > CHANNEL_SLUG_MAX_CHARS {
-                    return Err(PortError::validation(
+                let slug = normalize_channel_slug(&slug).map_err(|_| {
+                    PortError::validation(
                         "channel.public_module_request_invalid",
                         "Channel slug exceeds its bounds",
-                    ));
-                }
+                    )
+                })?;
                 (channel::Column::Slug.eq(slug), false)
             }
         };

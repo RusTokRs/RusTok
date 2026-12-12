@@ -72,11 +72,16 @@ impl ChannelIndexIdentityService for ChannelIndexIdentityGrpcService {
         &self,
         request: Request<ReadIdentityRequest>,
     ) -> Result<Response<ReadIdentityResponse>, Status> {
-        let secret = request
-            .metadata()
-            .get(AUTHORIZATION)
+        // Authorization is a singleton credential, not a precedence list.
+        let credentials = request.metadata().get_all(AUTHORIZATION);
+        let mut credentials = credentials.iter();
+        let secret = credentials
+            .next()
             .filter(|value| value.as_encoded_bytes().len() <= 4103)
             .ok_or_else(unauthenticated)?;
+        if credentials.next().is_some() {
+            return Err(unauthenticated());
+        }
         let digest: [u8; 32] = Sha256::digest(secret.as_encoded_bytes()).into();
         if !bool::from(digest.ct_eq(&self.credential_digest)) {
             return Err(unauthenticated());
@@ -86,6 +91,9 @@ impl ChannelIndexIdentityService for ChannelIndexIdentityGrpcService {
             .tenant_id
             .parse::<Uuid>()
             .map_err(|_| Status::invalid_argument("Channel identity requires a tenant UUID"))?;
+        if tenant_id.is_nil() {
+            return Err(Status::invalid_argument("Channel identity requires a non-nil tenant UUID"));
+        }
         if !self.tenants.contains(&tenant_id) {
             return Err(Status::permission_denied(
                 "Channel identity tenant is not authorized",
@@ -172,6 +180,42 @@ mod tests {
         ) -> Result<ChannelIndexIdentitySnapshot, PortError> {
             std::future::pending().await
         }
+    }
+
+    #[tokio::test]
+    async fn grpc_server_rejects_duplicate_authorization_and_nil_tenant() {
+        let tenant = Uuid::new_v4();
+        let secret = "test-credential";
+        let service = ChannelIndexIdentityGrpcService::new(
+            Arc::new(PendingOwner),
+            secret,
+            [tenant],
+        )
+        .unwrap();
+        let request = |tenant_id: Uuid| {
+            let mut request = Request::new(ReadIdentityRequest {
+                tenant_id: tenant_id.to_string(),
+                selector: IdentitySelector::All.into(),
+                slugs: Vec::new(),
+                deadline_ms: 10,
+                correlation_id: "credential-regression".into(),
+                traceparent: None,
+            });
+            request.metadata_mut().insert(AUTHORIZATION, authorization(secret).unwrap());
+            request
+        };
+        for second in [secret, "different-credential"] {
+            let mut duplicate = request(tenant);
+            duplicate.metadata_mut().append(AUTHORIZATION, authorization(second).unwrap());
+            assert_eq!(
+                service.read_identity(duplicate).await.unwrap_err().code(),
+                tonic::Code::Unauthenticated
+            );
+        }
+        assert_eq!(
+            service.read_identity(request(Uuid::nil())).await.unwrap_err().code(),
+            tonic::Code::InvalidArgument
+        );
     }
 
     #[tokio::test]

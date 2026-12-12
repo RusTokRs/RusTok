@@ -7,7 +7,7 @@
 - The standalone Channel service serves identity snapshots to the
   [standalone Product convergence worker](../rustok-product/README.md#standalone-channel-convergence).
   Channel catalog reads, commands and host resolution use the embedded profile.
-- The Product downstream saved-selector read completes/validates Channel ID/slug through
+- The Product downstream saved-selector read bounds the selected provider call by the caller's deadline and rejects contradictory active/status projections. It completes/validates Channel ID/slug through
   `ChannelReadPort::read_selected_channel` without page/default fallback. Its new regression
   sources and selected syntax checks are not Rust, database, cancellation or mounted/remote
   execution evidence. See the [owner plan](docs/implementation-plan.md#selected-commerce-channel-reads-2026-10-30-source-work).
