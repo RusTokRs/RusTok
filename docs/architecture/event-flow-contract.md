@@ -523,3 +523,11 @@ transaction as global neutral and WAL checks. Social Graph supplies a port
 backed by the current paused reservation and both saved boundaries. Forum
 Search, module build and any other additional owners need their own checks;
 no checkpoint or source release is granted by this preflight.
+
+Independent Module Build dispatch follows the same Events boundary as other
+specialized consumers: resolve the admitted subscription from the Events
+database, expose only validated owner delivery identities, commit the owner
+result, then acknowledge through Events. The host may configure a concrete
+broker, but neither a missing nor a retired journal authorizes fallback to
+that broker's legacy cursor. A new backend must provide the required Events
+delivery contract rather than introducing a direct queue reader in an owner.

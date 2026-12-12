@@ -3,7 +3,7 @@
 ## Role
 
 `rustok-module-build-dispatcher` is the dedicated transport-neutral delivery consumer for queued module builds in the RusToK platform.
-It bridges the external event broker (`rustok-iggy`) to the owner-side module build queue service (`SeaOrmModuleBuildService`), decoupling the build worker execution from broker-specific delivery and cursor-tracking details.
+It bridges the Events-owned subscription to the owner-side module build queue service (`SeaOrmModuleBuildService`), decoupling build worker execution from backend-specific delivery and cursor-tracking details.
 
 The dispatcher process operates under strict isolation boundaries:
 - It maintains **no Cargo binary access**, **no CAS storage mutation capabilities**, and **no local build container invocation**.
@@ -22,7 +22,7 @@ The dispatcher process operates under strict isolation boundaries:
 - `MODULE_BUILD_CONSUMER_GROUP`: Constant identifying the dedicated external consumer group (`"rustok-module-build-dispatcher"`).
 - `ModuleBuildDelivery`: Normalized delivery message containing `delivery_id`, `request_id`, and `tenant_id`.
 - `ModuleBuildDeliverySource`: Asynchronous trait for delivery acknowledgement (`acknowledge(&self, delivery_id: Uuid)`).
-- `IggyModuleBuildDeliverySource`: Production broker delivery source backed by a persistent Iggy consumer group on the `module-build` topic. The public `shutdown()` releases the cursor without acknowledging outstanding work; callers must stop receiving and processing before shutdown.
+- `IggyModuleBuildDeliverySource`: Production Events-backed delivery source for the `module-build` subscription. Only `open_for_database` admits a cursor via Events; it never creates an unscoped legacy subscription. The public `shutdown()` releases the cursor without acknowledging outstanding work; callers must stop receiving and processing before shutdown.
 - `ModuleBuildDeliveryResult`: Result enum for delivery execution attempts (`Persisted(ModuleBuildResultRecord)`, `AlreadySettled`).
 - `ModuleBuildDeliveryConsumer`: Coordinator executing owner-validated remote build dispatches against `SeaOrmModuleBuildService` and remote `ModuleBuildWorker`.
 - `ModuleBuildDispatcherConfig`: Deployment-owned configuration parsing database URL, worker endpoint, Iggy configuration, and idle polling duration from environment variables.

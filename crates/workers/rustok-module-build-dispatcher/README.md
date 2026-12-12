@@ -23,16 +23,19 @@ process.
 
 ### Standalone journal route admission
 
-The production dispatcher opens its broker cursor through
-`IggyModuleBuildDeliverySource::open_for_database`. When the shared database
-has an admitted standalone journal, startup requires its active generation and
-exact verified broker route. Each decoded queue delivery and its acknowledgement
+The production dispatcher opens its Events subscription through
+`IggyModuleBuildDeliverySource::open_for_database`, which delegates to
+`IggyConsumerRuntime::for_database` and the opaque Events `ContractConsumer`.
+Events selects the admitted route and generation, not the Module Build owner.
+A retired journal or a non-broker Events profile cannot authorize a legacy
+Iggy cursor. There is no unscoped dispatcher constructor. Each decoded queue delivery and its acknowledgement
 are checked against the committed publication identity and captured generation.
 The dispatcher checks generation before and after polling, even for an empty
 poll. It holds the existing journal publication/maintenance fence through
 the actual broker ACK, not across idle polling or remote build execution.
 A refusal before ACK leaves the offset uncommitted. A confirmed broker ACK
 followed by a SQL fence commit error is reported distinctly; it is not proof
-of a failed broker ACK. Historical Outbox-backed delivery retains its existing
-path. Global route changes still require every dispatcher to be stopped.
+of a failed broker ACK. Only the persisted historical combined broker profile admits its legacy
+cursor. A different active Events backend needs its own supported delivery
+adapter; the dispatcher never falls back to polling an Outbox table. Global route changes still require every dispatcher to be stopped.
 Generation 2 requires the immutable successor release and exact group admission.

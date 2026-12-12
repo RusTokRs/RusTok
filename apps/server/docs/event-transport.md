@@ -1019,3 +1019,19 @@ cargo test --locked -p rustok-server --no-default-features --features mod-forum,
 
 Source authored; compilation and execution remain pending. The scenario
 does not constitute successful live cutover or production retirement evidence.
+
+### Independent Module Build subscription through Events
+
+The owner-facing queue consumer does not select a transport. Its independent
+host uses `database_publisher` for transactional publication and
+`IggyConsumerRuntime::for_database` for the currently implemented broker
+subscription. Events owns the opaque cursor, generation checks, exact
+publication admission, acknowledgement fence and cursor shutdown. A retired
+journal cannot be interpreted as legacy broker authority. The three-owner
+retirement scenario checks both former routes are refused after Events
+changes profile. No direct Outbox polling or substitute delivery path is
+introduced. Outbox is a concrete supported retirement target, not the
+platform's generic delivery API. Resuming Module Build on another backend
+requires an admitted Events subscription adapter for that backend; the
+existing standalone dispatcher cannot claim that support. Source changes
+and extended regression are not yet compiled or executed.

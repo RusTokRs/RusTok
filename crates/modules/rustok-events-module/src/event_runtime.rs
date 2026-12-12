@@ -931,6 +931,34 @@ impl IggyConsumerRuntime {
         Self { transport, journal_db: Some(db) }
     }
 
+    /// Independent hosts resolve their cursor through Events, not from the
+    /// absence of a journal alone. A retired journal must never turn into
+    /// permission to join the old broker as an unfenced legacy consumer.
+    #[cfg(feature = "profile-read")]
+    pub async fn for_database(
+        db: sea_orm::DatabaseConnection,
+        transport: Arc<IggyTransport>,
+    ) -> rustok_core::Result<Self> {
+        use rustok_iggy::postgres_journal::PostgresEventJournal;
+        // Match the Events publisher's bound-journal precedence. An
+        // incomplete binding fails here rather than selecting a fallback.
+        if PostgresEventJournal::from_bound_checkpoint(&db).await?.is_some() {
+            return Ok(Self::new_journal(transport, db));
+        }
+        let profile = crate::desired_profile(&db, EventDeliveryProfile::Outbox)
+            .await.map_err(|error| rustok_core::Error::Validation(error.to_string()))?;
+        if profile != EventDeliveryProfile::OutboxIggy
+            || PostgresEventJournal::is_retired(&db).await?
+        {
+            return Err(rustok_core::Error::Validation(format!(
+                "Events profile '{}' has no admitted independent Iggy consumer route",
+                profile.as_str(),
+            )));
+        }
+        transport.verify_admitted_route().await?;
+        Ok(Self::new(transport))
+    }
+
     pub async fn open_contract_consumer(
         &self,
         group: &str,

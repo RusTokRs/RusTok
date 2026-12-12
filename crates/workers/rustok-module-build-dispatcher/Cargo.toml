@@ -23,7 +23,7 @@ path = "src/main.rs"
 async-trait.workspace = true
 rustok-iggy.workspace = true
 rustok-events.workspace = true
-rustok-events-module = { workspace = true, features = ["outbox-publisher", "iggy-publisher"] }
+rustok-events-module = { workspace = true, features = ["outbox-publisher", "iggy-worker", "profile-read"] }
 rustok-module-build-transport.workspace = true
 rustok-modules.workspace = true
 rustok-worker-transport.workspace = true

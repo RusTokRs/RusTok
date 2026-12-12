@@ -3,8 +3,8 @@
 `ModuleBuildDeliveryConsumer` defines the durable delivery boundary between an
 external broker adapter and the owner-owned module build queue.
 `IggyModuleBuildDeliverySource` uses the `rustok-module-build-dispatcher`
-consumer group on the dedicated `module-build` topic. It holds a persistent
-Iggy cursor across receive and acknowledgement, so `process_and_acknowledge`
+consumer group on the dedicated `module-build` topic. It holds an opaque Events
+`ContractConsumer` across receive and acknowledgement, so `process_and_acknowledge`
 commits an offset only after remote worker delivery and owner result persistence
 succeed. A completed replay must validate the exact owner record and result
 digest. An active execution claim is not completion evidence; it leaves the
@@ -15,6 +15,10 @@ the payload tenant to equal the envelope tenant. A processing failure leaves
 the offset uncommitted; an uncertain ACK must be resolved by broker redelivery
 and exact owner-result replay.
 
+Events admits the independent subscription using the shared database's
+route authority. The dispatcher does not inspect journal tables or manage
+broker ACK tokens. A retired journal and a non-broker profile refuse this
+adapter; a different backend requires its own Events delivery implementation.
 For the standalone journal, the captured generation is checked on both sides
 of every receive. The exact publication check is held in a SQL transaction
 through broker acknowledgement so offline settlement and retirement cannot

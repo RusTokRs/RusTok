@@ -159,6 +159,18 @@ Outbox retention obligation before invoking ACK; raw poison is acknowledged
 only after the neutral exact-byte receipt is durably published. Product Index
 keeps its existing durable mutation/acknowledger boundary.
 
+Independent broker consumers can resolve their admitted route with
+`IggyConsumerRuntime::for_database` (`iggy-worker` + `profile-read`).
+A bound journal has publisher-consistent precedence; missing or retired
+journal state is not authority for a legacy cursor. Only the persisted
+historical combined broker profile admits that path. For strict decoded
+deliveries, `ContractConsumer::verify_published_delivery` checks the exact
+publication before owner effects, and `acknowledge_published_delivery` retains
+that fence through ACK. Any ACK error requires stopping the cursor; confirmed
+ACK plus SQL cleanup failure is reported separately. These methods do not
+replace raw/neutral poison recovery. Module Build uses this Events boundary
+rather than owning Iggy cursor tokens or PostgreSQL journal transactions.
+
 ### Optional publisher composition
 
 Select `outbox-publisher` or `iggy-publisher` to compile the corresponding
