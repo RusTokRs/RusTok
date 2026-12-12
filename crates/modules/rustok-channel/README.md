@@ -227,6 +227,12 @@ operator repair; resolution explicitly rejects those rules in its trace and
 continues to the next rule or default. New or edited definitions must pass
 strict runtime locale validation.
 
+The rule's action foreign key and typed JSON action must agree. Resolution
+rejects inconsistent stored actions explicitly and continues through the
+remaining rules. An operator can repair the rule by explicitly selecting its
+target channel; a predicate-only edit cannot silently change the FK. The
+action edit compares against the target ID shown by the catalog.
+
 Rule predicates are a conjunction. An exact host and a host suffix may coexist
 only when the exact host equals the suffix or is its subdomain on a label
 boundary. A partial update preserves the relative order of existing predicate

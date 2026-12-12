@@ -1970,6 +1970,15 @@ impl ChannelService {
                 .validated_for_read()?;
 
         if has_definition_patch {
+            // The persisted FK is what the admin saw; an inconsistent JSON
+            // action must not silently overwrite it during a predicate edit.
+            if next_definition.action_channel_id() != rule.action_channel_id
+                && input.action_channel_id.is_none()
+            {
+                return Err(ChannelError::InvalidPolicyOperation(
+                    "policy action is inconsistent; explicitly select its channel before editing predicates".into(),
+                ));
+            }
             let mut host_equals =
                 next_definition
                     .predicates
@@ -2014,7 +2023,7 @@ impl ChannelService {
             if let Some(edit) = input.action_channel_id {
                 require_rule_field(
                     "action_channel_id",
-                    &next_definition.action_channel_id(),
+                    &rule.action_channel_id,
                     &edit.expected,
                 )?;
                 let channel_id = edit.value;

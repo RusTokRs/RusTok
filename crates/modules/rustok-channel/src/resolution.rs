@@ -392,6 +392,17 @@ impl ChannelResolver {
         }
 
         for rule in rules {
+            if rule.definition.action_channel_id() != rule.action_channel_id {
+                trace.push(ResolutionTraceStep {
+                    stage: ResolutionStage::Policy,
+                    outcome: ResolutionOutcome::Rejected,
+                    detail: format!(
+                        "Policy rule '{}' in set '{}' has an inconsistent action channel",
+                        rule.id, rule.policy_set_slug
+                    ),
+                });
+                continue;
+            }
             if rule.definition.has_invalid_runtime_locale() {
                 trace.push(ResolutionTraceStep {
                     stage: ResolutionStage::Policy,
@@ -845,6 +856,87 @@ mod tests {
             policy_channel_id
         );
         assert_ne!(policy_channel_id, default_channel_id);
+    }
+
+    #[tokio::test]
+    async fn inconsistent_stored_action_is_rejected_until_explicitly_repaired() {
+        let db = setup_channel_db().await;
+        let tenant_id = Uuid::new_v4();
+        seed_tenant(&db, tenant_id, "tenant").await;
+        let default_channel_id = create_channel(&db, tenant_id, "default").await;
+        let policy_channel_id = create_channel(&db, tenant_id, "policy").await;
+        let other_channel_id = create_channel(&db, tenant_id, "other").await;
+        add_policy_rule(
+            &db,
+            tenant_id,
+            policy_channel_id,
+            vec![ResolutionPredicate::LocaleEquals("en".into())],
+        )
+        .await;
+
+        let definition = ChannelResolutionRuleDefinition {
+            predicates: vec![ResolutionPredicate::LocaleEquals("en".into())],
+            action: ResolutionAction::ResolveToChannel {
+                channel_id: other_channel_id,
+            },
+        };
+        db.execute_raw(Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "UPDATE channel_resolution_policy_rules SET definition = ? WHERE action_channel_id = ?",
+            [
+                serde_json::to_string(&definition).unwrap().into(),
+                policy_channel_id.into(),
+            ],
+        ))
+        .await
+        .unwrap();
+
+        let facts = RequestFacts {
+            tenant_id,
+            locale: Some("en".into()),
+            ..Default::default()
+        };
+        let resolver = ChannelResolver::new(db.clone());
+        let decision = resolver.resolve(&facts).await.unwrap();
+        assert_eq!(decision.source, Some(ChannelResolutionOrigin::Default));
+        assert_eq!(decision.detail.unwrap().channel.id, default_channel_id);
+        assert!(decision.trace.iter().any(|step| {
+            step.stage == ResolutionStage::Policy
+                && step.outcome == ResolutionOutcome::Rejected
+                && step.detail.contains("inconsistent action channel")
+        }));
+
+        let service = crate::ChannelService::new(db);
+        let rule = service.list_active_resolution_rules(tenant_id).await.unwrap().remove(0);
+        assert_eq!(rule.action_channel_id, policy_channel_id);
+        let mut patch = crate::UpdateChannelResolutionRuleInput {
+            priority: None,
+            is_active: None,
+            action_channel_id: None,
+            host_equals: None,
+            host_suffix: None,
+            oauth_app_id: None,
+            surface: None,
+            locale: Some(crate::ChannelRuleFieldEdit::new("en".into(), "fr".into())),
+        };
+        assert!(matches!(
+            service.update_resolution_rule(rule.policy_set_id, rule.id, patch.clone()).await,
+            Err(crate::ChannelError::InvalidPolicyOperation(_))
+        ));
+        patch.locale = None;
+        patch.action_channel_id = Some(crate::ChannelRuleFieldEdit::new(
+            policy_channel_id,
+            other_channel_id,
+        ));
+        let repaired = service
+            .update_resolution_rule(rule.policy_set_id, rule.id, patch)
+            .await
+            .unwrap();
+        assert_eq!(repaired.action_channel_id, other_channel_id);
+        assert_eq!(repaired.definition.action_channel_id(), other_channel_id);
+        let decision = resolver.resolve(&facts).await.unwrap();
+        assert_eq!(decision.source, Some(ChannelResolutionOrigin::Policy));
+        assert_eq!(decision.detail.unwrap().channel.id, other_channel_id);
     }
 
     #[tokio::test]
