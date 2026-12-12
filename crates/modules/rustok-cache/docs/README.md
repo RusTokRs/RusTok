@@ -132,6 +132,19 @@ thresholds, incident response and safe tuning procedures are maintained in the
 
 ## Verification
 
+The optional-block contract fixture runs the same read flow with no cache and
+with the in-memory backend. It verifies equal output, scoped invalidation, and
+three owner reads instead of eight. To include the identical Redis case, point
+the test at a disposable Redis instance:
+
+```sh
+RUSTOK_CACHE_REAL_REDIS_URL=redis://127.0.0.1:6379 \
+  cargo test --locked -p rustok-cache --test optional_block_cache -- --include-ignored
+```
+
+This is a consumer fixture for healthy backends, not a new production block or
+an outage/rollout test.
+
 Required source/compiled gates:
 
 ```bash
