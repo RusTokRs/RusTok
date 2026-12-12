@@ -2549,3 +2549,14 @@ a database transaction across the reconciliation storage read. Missing parents
 remain unresolved; no age-based deletion or implicit recovery is authorized.
 An unresolved backlog larger than the reconciliation scan limit remains open.
 Source regressions are authored; runtime execution remains pending.
+
+Restore admission serializes on the immutable target namespace identity
+before testing staging eligibility, and replays the exact operation receipt
+after that lock. Both reservation and final commit use the same fence.
+Source manifest verification runs on the locked source within the reservation
+transaction rather than a detached preflight. If an exact concurrent attempt
+finishes while another copies, the latter may return only the matching
+durable receipt, not infer success from a changed state. Different requests
+still conflict; unrelated operations cannot reuse a verified target.
+The deterministic admission regression is authored, not executed; PostgreSQL
+concurrent restore execution remains a maintainer gate.

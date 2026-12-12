@@ -4946,3 +4946,18 @@ PostgreSQL concurrency and SQLite exact transition regression sources authored, 
 - **Evidence:** [snapshot service](../../crates/modules/rustok-modules/src/data_snapshot.rs),
   [copy-intent reconciliation](../../crates/modules/rustok-modules/src/data_snapshot_intents.rs).
   Source regressions authored, not executed.
+
+
+### P-SNAPSHOT-RESTORE-REPLAY-AFTER-LOCK — Serialize by immutable identity
+
+- **Category / dimensions:** idempotency, concurrency, lifecycle.
+- **Failure:** a restore checked its receipt before acquiring a target lock
+  filtered by mutable staging status; a concurrent successful restore could
+  advance the target to verified and cause an exact retry to fail.
+- **Canonical correction:** lock immutable tenant/owner/namespace identity,
+  re-read the exact operation receipt, then check staging, contract, revision
+  and reference predicates. Apply the same fence at final commit. A failed
+  copy may recover only an exact committed receipt.
+- **Detection:** `rg -n 'admit_restore_namespace|find_restore_operation_in' crates/modules/rustok-modules/src/data_snapshot.rs`.
+- **Evidence:** [restore admission and regression](../../crates/modules/rustok-modules/src/data_snapshot.rs).
+  Source regression authored, not executed.
