@@ -120,8 +120,10 @@ test("suppressed level updates cannot count as release success", () =>
 
 test("checked signed response conversion cannot become truncation", () =>
   fixture((root) => {
-    mutate(root, "service", "i32::try_from(total)", "Ok(total as i32)");
-    refused(root);
+    mutate(root, "quantity", "i32::try_from(quantity)", "Ok(quantity as i32)");
+    assert.ok(verifyInventoryQuantityRelease({ root }).failures.some(
+      (failure) => failure.includes("signed checked availability"),
+    ));
   }));
 
 test("fresh anonymous reservations cannot exceed the release pool bound", () =>
@@ -143,4 +145,19 @@ test("source evidence cannot promote notification delivery or step eight", () =>
     record.step8_complete = true;
     fs.writeFileSync(file, JSON.stringify(record, null, 2));
     refused(root);
+  }));
+
+test("zero reserve cannot take the positive Product policy lock", () =>
+  fixture((root) => {
+    const zeroRead = "if quantity == 0 {\n            let variant = self.load_variant";
+    mutate(
+      root,
+      "service",
+      zeroRead,
+      "let _policy = crate::product_port::find_variant_info_for_reservation(&txn, tenant_id, variant_id).await?;\n        " +
+        zeroRead,
+    );
+    assert.ok(verifyInventoryQuantityRelease({ root }).failures.some(
+      (failure) => failure.includes("zero returns before owner write locks"),
+    ));
   }));

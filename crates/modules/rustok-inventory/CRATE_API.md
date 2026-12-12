@@ -74,6 +74,8 @@ commit together or not at all. No-op retries do not republish. This is not a pub
   re-admit stock against changed policy. Release/adoption keep nonlocking Product
   proofs where they already hold the item lock. SQL-shape and reservation lifecycle
   regressions are authored but unrun; live database contention is not certified.
+- Zero-quantity anonymous reserve and release first prove the tenant-owned Variant, then read
+  availability without Product or Inventory row locks, writes or reservation events.
 - Tenant isolation enforced across all database queries, levels, and reservations.
 
 ### Identity allocation and recovery (2026-10-30; source only)
