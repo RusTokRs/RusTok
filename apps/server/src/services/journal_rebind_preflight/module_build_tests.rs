@@ -399,3 +399,6 @@ async fn module_build_owner_rebind_preserves_terminal_results() -> TestResult<()
     )).await?;
     Ok(())
 }
+
+#[path = "three_owner_tests.rs"]
+mod three_owner_tests;

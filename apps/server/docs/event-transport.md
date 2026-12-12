@@ -985,3 +985,34 @@ cargo test --locked -p rustok-server --no-default-features --features mod-forum,
 
 The source scenario has not yet been compiled or executed. It is not
 production cutover evidence or proof of the three-owner composition.
+
+### Three-owner journal retirement evidence
+
+The ignored server scenario `three_owners_rebind_release_retire_to_outbox`
+composes the actual three settlement adapters and exact manifest group
+inventory, with a single disposable PostgreSQL WAL slot and two broker
+streams. Each generation submits and settles a real Module Build queue
+request (deterministic remote worker port), publishes a Social Graph typed
+relation fact and executes a Forum category command through Taxonomy.
+Both domain consumers must account for unrelated events on their shared
+topic before the offline boundary is accepted.
+
+The scenario deliberately leaves the Forum inbox unresolved after broker
+drain in each generation. The first refusal must not commit a namespace
+transition; the second must not retire the journal or change the publisher
+profile. It also exercises every omitted owner, a too-small build inventory,
+closed admission, wrong observation, exact release, all-owner settlement,
+atomic retirement and bounded host compaction. It checks retained Social
+Graph physical completions, Forum documents and exact head, build results
+and permanent publication identities. It does not run an actual remote
+build or test post-retirement owner delivery under Outbox.
+
+Use a fresh disposable database named `journal_three_owners` and the
+existing journal fixture environment variables:
+
+```sh
+cargo test --locked -p rustok-server --no-default-features --features mod-forum,mod-social_graph --lib three_owners_rebind_release_retire_to_outbox -- --ignored --nocapture --test-threads=1
+```
+
+Source authored; compilation and execution remain pending. The scenario
+does not constitute successful live cutover or production retirement evidence.
