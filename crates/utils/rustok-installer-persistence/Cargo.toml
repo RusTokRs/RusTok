@@ -17,7 +17,7 @@ workspace = true
 
 [features]
 # Explicit opt-in; the standard installer schema remains the default.
-iggy-schema = ["rustok-migrations/iggy-schema"]
+iggy-schema = ["rustok-migrations/iggy-schema", "rustok-events-module/iggy-publisher"]
 
 [dependencies]
 chrono.workspace = true
@@ -28,7 +28,7 @@ rustok-channel.workspace = true
 rustok-installer.workspace = true
 rustok-migrations = { workspace = true, features = ["composition"] }
 rustok-modules.workspace = true
-rustok-events-module = { workspace = true, features = ["outbox-publisher", "iggy-publisher"] }
+rustok-events-module = { workspace = true, features = ["outbox-publisher"] }
 rustok-rbac.workspace = true
 rustok-tenant.workspace = true
 sea-orm.workspace = true

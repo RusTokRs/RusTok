@@ -17,7 +17,7 @@ workspace = true
 
 [features]
 # Explicit opt-in; the standard installer schema remains the default.
-iggy-schema = ["rustok-installer-persistence/iggy-schema"]
+iggy-schema = ["rustok-installer-persistence/iggy-schema", "rustok-events-module/iggy-publisher"]
 
 [dependencies]
 async-trait.workspace = true
@@ -27,7 +27,7 @@ rustok-distribution = { workspace = true, features = ["mod-cart", "mod-customer"
 rustok-core.workspace = true
 rustok-installer.workspace = true
 rustok-installer-persistence.workspace = true
-rustok-events-module = { workspace = true, features = ["outbox-publisher", "iggy-publisher"] }
+rustok-events-module = { workspace = true, features = ["outbox-publisher"] }
 rustok-runtime.workspace = true
 rustok-starter = { workspace = true, features = ["mod-blog", "mod-forum", "mod-pages"] }
 rustok-tenant.workspace = true

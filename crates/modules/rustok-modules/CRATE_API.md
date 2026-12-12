@@ -1,5 +1,11 @@
 # `rustok-modules` crate API
 
+The Modules owner uses the Events transactional writer. Independently
+compiled control-plane processes default to the Outbox publisher and reject a
+database with an unretired Iggy journal. Opt into the Events Iggy publisher
+with the `iggy-publisher` Cargo feature only for a deployment already admitted
+to that route. A host-provided writer remains authoritative.
+
 `rustok-modules` is the platform-owned control plane for module artifact identity,
 marketplace publication, admission, installation, lifecycle, static distribution,
 and effective tenant policy. This file is the crate-level contract included in

@@ -167,6 +167,8 @@ Historical
 `outbox_iggy` is not selectable. An Iggy request needs PostgreSQL and must not
 request database creation. Iggy installation schema support is opt-in via
 the existing `iggy-schema` feature, forwarded by the server and platform CLI.
+This is also the explicit Iggy publisher feature for the persistence and
+CLI adapters. Their standard Outbox builds do not request it.
 A build without it reports `event_delivery_unavailable` in host preflight
 and refuses apply before layout, job creation or database mutation.
 

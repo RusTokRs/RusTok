@@ -93,6 +93,12 @@ dependency descriptors are preserved. Activated builds still select the
 server feature for these owners. The three pilot profiles resolve only
 their migration features, not their server features.
 
+Modules and the standard installer now request only the Events Outbox
+publisher when built on their own. The installer requests the journal
+publisher only with its explicit prepared-journal option. The server still
+explicitly links both transports; this is not evidence that the Core
+executable is physically free of Iggy.
+
 Do not resume the consolidated PostgreSQL run as evidence of isolation while
 other unselected runtimes remain in the dependency graph. The pilot now refuses an Outbox-only Cargo graph that includes the Iggy SDK,
 transport feature, publisher, or workers. Iggy still enters through unconditional
