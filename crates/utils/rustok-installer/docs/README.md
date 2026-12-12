@@ -185,6 +185,13 @@ writer. This is a database admission check, not a live broker readiness probe.
 Keep profile changes and administrative mutations quiescent during install.
 Plan/preflight is offline and does not establish database readiness.
 
+A reviewed native candidate with the optional Iggy Connector now stages a
+deployment-pinned broker executable as a separate companion asset. It is not
+present in an Outbox-only candidate. Signing this asset into the server role,
+and materializing the admitted release, still require the native rollout
+wiring. Artifact staging does not provision the journal, switch the delivery
+profile, start the broker, or mark the module installed.
+
 Automatic broker/slot provisioning, subscription creation, initial preparation
 and publisher activation within the shared installer remain open. Integrate
 them into the existing executor and host adapters, not a second installer

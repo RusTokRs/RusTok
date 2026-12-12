@@ -177,6 +177,25 @@ with the unpublished server artifact. These checks reject substitutions; they
 are not a signature, browser run, or role-bundle attestation. The server stage
 never renews the lease or writes serving state.
 
+### Optional bundled Iggy payload
+
+Only a reviewed manifest that explicitly includes `iggy_connector` requires
+a bundled broker in the native candidate. The deployment-owned job config
+supplies `native_iggy_broker` with absolute `executable`, `digest`
+(`sha256:<lowercase hex>`), and the identical `target`. Provision the
+reviewed Apache Iggy executable before starting the offline job; do not
+download or execute a broker at candidate-build time. The connector's
+evidence workflows identify the pinned upstream OCI artifact used to test
+the journal. The job verifies the executable's size, digest and Linux ELF
+target, writes it alongside this attempt's server output without replacing
+any file, and reports its path and digest as a companion asset. An Outbox
+candidate neither opens this input nor emits a broker. No delivery-profile
+setting, broker data directory, or worker startup is changed.
+
+The signed-role packaging stage must carry this companion asset into the
+server image at the configured executable path. A successful native build
+alone does not prove installation or readiness.
+
 The promotion launcher does not call this native stage. Orchestration still
 needs to make and renew the lease, produce any required Storefront output,
 run release tests, publish the complete signed role bundle and hand it to

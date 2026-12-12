@@ -1,5 +1,6 @@
 use std::{
     fs,
+    io::{Read, Write},
     path::{Path, PathBuf},
 };
 
@@ -7,9 +8,9 @@ use rustok_build::{BuildExecutionPlan, NativeCandidateOverlayBinding};
 use rustok_modules::NativeCandidateWork;
 
 use super::{
-    MAX_CARGO_LOCK_BYTES, NativeAdminToolchain, PreparedNativeCandidateWorkspace,
-    StaticDistributionJobConfig, StaticDistributionJobError, WORKSPACE_LOCK_FILE,
-    digest_bounded_regular, digest_file, io_error,
+    MAX_CARGO_LOCK_BYTES, NativeAdminToolchain, NativeIggyBrokerInput,
+    PreparedNativeCandidateWorkspace, StaticDistributionJobConfig, StaticDistributionJobError,
+    WORKSPACE_LOCK_FILE, digest_bounded_regular, digest_bytes, digest_file, io_error,
     native_admin::{
         admin_assets_digest, build_admin_assets, requires_embedded_admin, validate_admin_plan,
     },
@@ -18,6 +19,26 @@ use super::{
     workspace::{NativeCandidateFiles, validate_native_workspace_plan},
 };
 
+const IGGY_CONNECTOR_SLUG: &str = "iggy_connector";
+const IGGY_BROKER_FILENAME: &str = "iggy-server";
+const MAX_IGGY_BROKER_BYTES: u64 = 128 * 1024 * 1024;
+
+#[derive(Debug)]
+pub struct NativeIggyBrokerArtifact {
+    binary: PathBuf,
+    digest: String,
+}
+
+impl NativeIggyBrokerArtifact {
+    pub fn binary(&self) -> &Path {
+        &self.binary
+    }
+
+    pub fn digest(&self) -> &str {
+        &self.digest
+    }
+}
+
 /// Output of the unpublished native server build stage. This is neither test
 /// evidence nor a role bundle and must not be passed to the promotion publisher.
 #[derive(Debug)]
@@ -25,6 +46,7 @@ pub struct NativeCandidateServerArtifact {
     binary: PathBuf,
     digest: String,
     admin_assets_digest: Option<String>,
+    iggy_broker: Option<NativeIggyBrokerArtifact>,
     lock_digest: String,
     binding: NativeCandidateOverlayBinding,
     lease_id: uuid::Uuid,
@@ -41,6 +63,9 @@ impl NativeCandidateServerArtifact {
     }
     pub fn admin_assets_digest(&self) -> Option<&str> {
         self.admin_assets_digest.as_deref()
+    }
+    pub fn iggy_broker(&self) -> Option<&NativeIggyBrokerArtifact> {
+        self.iggy_broker.as_ref()
     }
     pub fn lock_digest(&self) -> &str {
         &self.lock_digest
@@ -91,6 +116,12 @@ pub async fn compile_native_candidate_server(
         &prepared.source_lock_digest,
         config,
     )?;
+    let broker_input = native_iggy_broker_input(release.manifest_bytes(), config)?;
+    let artifact_limit = publisher.max_artifact_bytes.min(MAX_IGGY_BROKER_BYTES);
+    // Reject missing or untrusted input before starting the costly server build.
+    if let Some(input) = broker_input {
+        read_native_iggy_broker(input, artifact_limit)?;
+    }
     let admin_assets_digest = if requires_embedded_admin(plan) {
         validate_admin_plan(release.manifest_bytes(), plan)?;
         let tools = admin_tools
@@ -109,16 +140,117 @@ pub async fn compile_native_candidate_server(
         admin_assets_digest.as_deref(),
     )
     .await?;
+    let iggy_broker = broker_input
+        .map(|input| stage_native_iggy_broker(input, &binary, artifact_limit))
+        .transpose()?;
     Ok(NativeCandidateServerArtifact {
         binary,
         digest,
         admin_assets_digest,
+        iggy_broker,
         lock_digest: prepared.source_lock_digest.clone(),
         binding: prepared.binding.clone(),
         lease_id: work.lease().lease_id,
         toolchain_digest: config.toolchain_digest.clone(),
         target: config.build_target.clone(),
     })
+}
+
+fn native_iggy_broker_input<'a>(
+    manifest: &[u8],
+    config: &'a StaticDistributionJobConfig,
+) -> Result<Option<&'a NativeIggyBrokerInput>, StaticDistributionJobError> {
+    let manifest =
+        std::str::from_utf8(manifest).map_err(|_| invalid("invalid native manifest UTF-8"))?;
+    let manifest = rustok_manifest::parse_modules_manifest(manifest)
+        .map_err(|_| invalid("invalid native manifest"))?;
+    if !manifest.modules.contains_key(IGGY_CONNECTOR_SLUG) {
+        return Ok(None);
+    }
+    let input = config.native_iggy_broker.as_ref().ok_or_else(|| {
+        invalid("Iggy Connector was selected but no pinned native broker was provisioned")
+    })?;
+    if input.target != config.build_target {
+        return Err(invalid(
+            "native Iggy broker target does not match the release target",
+        ));
+    }
+    Ok(Some(input))
+}
+
+fn read_native_iggy_broker(
+    input: &NativeIggyBrokerInput,
+    max_bytes: u64,
+) -> Result<Vec<u8>, StaticDistributionJobError> {
+    validate_output_file(&input.executable, max_bytes)?;
+    let mut bytes = Vec::new();
+    fs::File::open(&input.executable)
+        .map_err(io_error)?
+        .take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(io_error)?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(invalid(
+            "native Iggy broker exceeds the artifact size limit",
+        ));
+    }
+    if digest_bytes(&bytes) != input.digest {
+        return Err(invalid(
+            "native Iggy broker digest does not match the pinned input",
+        ));
+    }
+    let machine: u16 = match input.target.as_str() {
+        "x86_64-unknown-linux-gnu" => 62,
+        "aarch64-unknown-linux-gnu" => 183,
+        _ => return Err(invalid("bundled Iggy broker target is unsupported")),
+    };
+    // Require a little-endian ELF64 executable or PIE for the reviewed CPU.
+    if !bytes.starts_with(b"\x7fELF\x02\x01\x01")
+        || !matches!(bytes.get(16..18), Some([2 | 3, 0]))
+        || bytes.get(18..20) != Some(machine.to_le_bytes().as_slice())
+    {
+        return Err(invalid(
+            "native Iggy broker executable does not match the release target",
+        ));
+    }
+    Ok(bytes)
+}
+
+fn stage_native_iggy_broker(
+    input: &NativeIggyBrokerInput,
+    server_binary: &Path,
+    max_bytes: u64,
+) -> Result<NativeIggyBrokerArtifact, StaticDistributionJobError> {
+    #[cfg(not(unix))]
+    {
+        let _ = (input, server_binary, max_bytes);
+        Err(invalid("bundled Iggy release needs a Unix build worker"))
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let bytes = read_native_iggy_broker(input, max_bytes)?;
+        let path = server_binary
+            .parent()
+            .ok_or_else(|| invalid("native server output has no parent directory"))?
+            .join(IGGY_BROKER_FILENAME);
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(io_error)?;
+        file.write_all(&bytes).map_err(io_error)?;
+        file.set_permissions(fs::Permissions::from_mode(0o755))
+            .map_err(io_error)?;
+        file.sync_all().map_err(io_error)?;
+        if digest_bounded_regular(&path, max_bytes)? != input.digest {
+            return Err(invalid("staged Iggy broker digest changed after packaging"));
+        }
+        Ok(NativeIggyBrokerArtifact {
+            binary: path,
+            digest: input.digest.clone(),
+        })
+    }
 }
 
 async fn compile_server(
@@ -276,6 +408,63 @@ mod tests {
     use super::*;
     use rustok_build::BuildRuntimeMode;
     use std::{os::unix::fs::PermissionsExt, process::Command};
+
+    #[test]
+    fn broker_is_staged_only_for_an_explicit_connector_and_keeps_the_reviewed_digest() {
+        let mut fixture = Fixture::new(false);
+        let with_iggy = br#"
+schema = 2
+[modules.iggy_connector]
+crate = "rustok-iggy-connector"
+source = "path"
+path = "crates/modules/rustok-iggy-connector"
+runtime = "extension"
+"#;
+        assert!(
+            native_iggy_broker_input(SOURCE_DEFAULT, &fixture.config)
+                .unwrap()
+                .is_none()
+        );
+        assert!(native_iggy_broker_input(with_iggy, &fixture.config).is_err());
+        let source = fixture.root.join("verified-iggy");
+        let mut bytes = vec![0; 64];
+        bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+        bytes[16] = 3;
+        bytes[18] = 62;
+        fs::write(&source, &bytes).unwrap();
+        fixture.config.native_iggy_broker = Some(NativeIggyBrokerInput {
+            executable: source.clone(),
+            digest: digest_bytes(&bytes),
+            target: "x86_64-unknown-linux-gnu".into(),
+        });
+        fixture.config.build_target = "x86_64-unknown-linux-gnu".into();
+        assert!(
+            native_iggy_broker_input(SOURCE_DEFAULT, &fixture.config)
+                .unwrap()
+                .is_none()
+        );
+        let chosen = native_iggy_broker_input(with_iggy, &fixture.config)
+            .unwrap()
+            .unwrap();
+        let server = fixture.root.join("rustok-server");
+        let artifact = stage_native_iggy_broker(chosen, &server, 64).unwrap();
+        assert_eq!(artifact.binary().file_name().unwrap(), IGGY_BROKER_FILENAME);
+        assert_eq!(artifact.digest(), chosen.digest.as_str());
+        assert_eq!(fs::read(artifact.binary()).unwrap(), bytes);
+        assert_eq!(
+            fs::metadata(artifact.binary())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o755
+        );
+        assert!(stage_native_iggy_broker(chosen, &server, 64).is_err());
+        assert!(read_native_iggy_broker(chosen, 63).is_err());
+        bytes[63] ^= 1;
+        fs::write(&source, bytes).unwrap();
+        assert!(read_native_iggy_broker(chosen, 64).is_err());
+    }
 
     const SOURCE_LOCK: &str =
         "version = 4\n\n[[package]]\nname = \"rustok-server\"\nversion = \"0.0.0\"\n";
@@ -436,6 +625,7 @@ ai_blog_connector = {{ crate = "rustok-ai-blog-connector", path = "crates/exampl
                 publisher_config_digest: super::super::digest_bytes(&publisher_bytes),
                 toolchain_digest: tool_digest,
                 build_target: target,
+                native_iggy_broker: None,
                 max_archive_bytes: 1024 * 1024,
                 max_source_extracted_bytes: 1024 * 1024,
                 max_total_extracted_bytes: 1024 * 1024,

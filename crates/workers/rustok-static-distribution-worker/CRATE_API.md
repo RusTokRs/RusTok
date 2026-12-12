@@ -11,7 +11,7 @@ Trusted CI executor and evidence publisher boundary for reviewed native module p
 - `StaticDistributionTestEvidence`, `StaticDistributionPublisherRequest`, `StaticDistributionPublicationReceipt`: Schemas for test results, publication requests, and final cryptographic publication receipts.
 - `materialize_static_distribution_workspace`, `run_static_distribution_job`, `run_static_distribution_publisher`: Promotion entrypoints for workspace materialization, Cargo pipelines, and evidence publication.
 - `materialize_native_candidate_workspace`, `compile_native_candidate_server`: Native preparation and unpublished Linux server compilation. Requires the owner claim and reviewed manifest/lock bytes. Embedded Admin is built offline from that same snapshot using a separately pinned `NativeAdminToolchain`.
-- `NativeCandidateServerArtifact`: In-process result binding the binary and digest to the candidate, claim, source lock, target, toolchain and (when embedded) Admin asset digest. Not a test record, signer request, deployable role bundle or release admission.
+- `NativeCandidateServerArtifact`: In-process result binding the binary and digest (plus an optional verified Iggy companion) to the candidate, claim, source lock, target, toolchain and (when embedded) Admin asset digest. Not a test record, signer request, deployable role bundle or release admission.
 
 ## Operational Framing & Execution Lifecycle
 1. **Admission & Identity Verification**: Verifies that work item toolchain, build target, launcher digest, job config digest, and active deployment identities match.

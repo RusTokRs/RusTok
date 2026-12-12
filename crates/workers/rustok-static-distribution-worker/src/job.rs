@@ -20,7 +20,9 @@ mod native_admin;
 mod native_plan;
 mod native_server;
 pub use native_admin::NativeAdminToolchain;
-pub use native_server::{NativeCandidateServerArtifact, compile_native_candidate_server};
+pub use native_server::{
+    NativeCandidateServerArtifact, NativeIggyBrokerArtifact, compile_native_candidate_server,
+};
 mod pipeline;
 mod workspace;
 use pipeline::{CargoPipelineEvidence, run_cargo_pipeline, validate_cargo_home};
@@ -41,6 +43,15 @@ const PUBLISHER_REQUEST_FILE: &str = "publisher-request.json";
 const PUBLISHER_RECEIPT_FILE: &str = "publisher-receipt.json";
 pub(super) const WORKSPACE_LOCK_FILE: &str = "Cargo.lock";
 
+/// Deployment-owned input, pinned by the existing static-distribution job config digest.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeIggyBrokerInput {
+    pub executable: PathBuf,
+    pub digest: String,
+    pub target: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StaticDistributionJobConfig {
@@ -57,6 +68,8 @@ pub struct StaticDistributionJobConfig {
     pub publisher_config_digest: String,
     pub toolchain_digest: String,
     pub build_target: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_iggy_broker: Option<NativeIggyBrokerInput>,
     pub max_archive_bytes: u64,
     pub max_source_extracted_bytes: u64,
     pub max_total_extracted_bytes: u64,
@@ -123,6 +136,11 @@ impl StaticDistributionJobConfig {
             || !valid_digest(&self.publisher_config_digest)
             || !valid_digest(&self.toolchain_digest)
             || !valid_build_target(&self.build_target)
+            || self.native_iggy_broker.as_ref().is_some_and(|broker| {
+                !broker.executable.is_absolute()
+                    || !valid_digest(&broker.digest)
+                    || broker.target != self.build_target
+            })
             || !self.cargo_home.is_absolute()
             || self.max_total_extracted_bytes < self.max_source_extracted_bytes
             || self.command_timeout_seconds == 0

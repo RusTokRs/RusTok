@@ -59,6 +59,7 @@ fn sample_job_config() -> StaticDistributionJobConfig {
         publisher_config_digest: valid_digest(),
         toolchain_digest: valid_digest(),
         build_target: "x86_64-unknown-linux-gnu".to_string(),
+        native_iggy_broker: None,
         max_archive_bytes: 50 * 1024 * 1024,
         max_source_extracted_bytes: 100 * 1024 * 1024,
         max_total_extracted_bytes: 200 * 1024 * 1024,

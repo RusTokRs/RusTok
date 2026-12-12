@@ -11,12 +11,13 @@ pub use executor::{
     StaticDistributionJobReceipt, StaticDistributionJobRequest, StaticDistributionWorker,
 };
 pub use job::{
-    NativeAdminToolchain, NativeCandidateServerArtifact, PreparedNativeCandidateWorkspace,
-    PreparedStaticDistributionWorkspace, StaticDistributionJobConfig, StaticDistributionJobError,
-    StaticDistributionJobPaths, StaticDistributionPublicationReceipt,
-    StaticDistributionPublisherRequest, StaticDistributionTestEvidence,
-    compile_native_candidate_server, materialize_native_candidate_workspace,
-    materialize_static_distribution_workspace, run_static_distribution_job,
+    NativeAdminToolchain, NativeCandidateServerArtifact, NativeIggyBrokerArtifact,
+    NativeIggyBrokerInput, PreparedNativeCandidateWorkspace, PreparedStaticDistributionWorkspace,
+    StaticDistributionJobConfig, StaticDistributionJobError, StaticDistributionJobPaths,
+    StaticDistributionPublicationReceipt, StaticDistributionPublisherRequest,
+    StaticDistributionTestEvidence, compile_native_candidate_server,
+    materialize_native_candidate_workspace, materialize_static_distribution_workspace,
+    run_static_distribution_job,
 };
 pub use publisher::{
     StaticDistributionPublisherConfig, StaticDistributionPublisherError,
