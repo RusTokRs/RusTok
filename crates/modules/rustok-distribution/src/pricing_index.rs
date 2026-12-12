@@ -38,7 +38,9 @@ mod link_projection;
 pub use link_projection::{base_price_link_index_schema, publish_base_price_index_links};
 
 mod query_admission;
-pub use query_admission::register_base_price_query_admission;
+pub use query_admission::{
+    register_base_price_link_query_admission, register_base_price_query_admission,
+};
 
 const MAX_REFRESH_SCOPES: usize = 8;
 const SOURCE: &str = "pricing-variant-base-price-postgres";

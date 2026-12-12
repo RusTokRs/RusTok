@@ -592,7 +592,10 @@ needed for Direct.
       rows and exact receipts atomically. An explicit non-serving writer
       acquires that fence again and publishes one Variant/Channel/currency
       membership with one Price target or confirmed absence. It does not
-      modify Product/Variant records or register a query strategy.
+      modify Product/Variant records or register a hosted query strategy.
+      A separate opt-in read rule checks the exact current Price row and
+      matching edge, or a current scoped tombstone and no edge. A missing
+      edge or tombstone is not absence and never enters the count.
       Contextual price-list, regional, quantity and time-window rules are not
       admitted.
 - [ ] **Qualify SQL join for a shared database.** Use a concrete Product/Channel

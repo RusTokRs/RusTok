@@ -4,10 +4,11 @@ use rust_decimal::Decimal;
 use rustok_api::{PortActor, PortContext};
 use rustok_core::events::{MemoryTransport, TransactionalEventBus};
 use rustok_distribution::pricing_index::{
-    BasePriceIndexLinkFenceError, apply_base_price_index_snapshot, base_price_index_schema,
-    lock_base_price_index_link_plan, lock_delivered_base_price_index_link_plan,
-    plan_base_price_index_links, prepare_base_price_index_link_plan,
-    publish_base_price_index_links, register_base_price_query_admission,
+    BasePriceIndexLinkFenceError, apply_base_price_index_snapshot, base_price_index_entity_id,
+    base_price_index_schema, base_price_link_index_schema, lock_base_price_index_link_plan,
+    lock_delivered_base_price_index_link_plan, plan_base_price_index_links,
+    prepare_base_price_index_link_plan, publish_base_price_index_links,
+    register_base_price_link_query_admission, register_base_price_query_admission,
 };
 use rustok_index::{
     CursorCodec, FieldCardinality, IndexField, IndexLink, IndexLinkValue, IndexRecord, IndexSchema,
@@ -183,6 +184,13 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
         vec![MutationApplyOutcome::Applied { source_version: 1 }; 3]
     );
     assert_scope_edges(database, 3, 0).await?;
+    let (link_port, link_query) = scoped_price_link_read(database)?;
+    let no_prices = [
+        (VARIANT_A_ID, None),
+        (VARIANT_B_ID, None),
+        (EXTRA_VARIANT_ID, None),
+    ];
+    assert_link_amounts(&link_port, &link_query, &no_prices).await?;
     let repeated =
         publish_base_price_index_links(&database.mutation, destination, &unpriced).await?;
     assert_eq!(
@@ -207,6 +215,7 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
     )).await?;
 
     let frozen = snapshot().await?;
+    assert_link_amounts(&link_port, &link_query, &[]).await?;
     assert!(matches!(
         prepare_base_price_index_link_plan(&database.mutation, destination, &unpriced).await,
         Err(BasePriceIndexLinkFenceError::NotCurrent)
@@ -289,8 +298,19 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
     ));
     assert_scope_edges(database, 3, 0).await?;
     apply_base_price_index_snapshot(&database.mutation, &frozen).await?;
+    assert_link_amounts(&link_port, &link_query, &[]).await?;
     publish_base_price_index_links(&database.mutation, destination, &frozen).await?;
     assert_scope_edges(database, 3, 3).await?;
+    assert_link_amounts(
+        &link_port,
+        &link_query,
+        &[
+            (VARIANT_A_ID, Some(Decimal::new(2250, 2))),
+            (VARIANT_B_ID, Some(Decimal::new(1525, 2))),
+            (EXTRA_VARIANT_ID, Some(Decimal::ONE)),
+        ],
+    )
+    .await?;
     assert!(matches!(
         publish_base_price_index_links(&database.mutation, destination, &unpriced).await,
         Err(BasePriceIndexLinkFenceError::NotCurrent)
@@ -399,7 +419,9 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
     // A persistent receipt cannot substitute for a missing or superseded entity.
     let price_key = usd_a.target.as_ref().ok_or("missing USD target")?.entity_id;
     for sql in [
-        format!("DELETE FROM index_entities WHERE entity_name = 'variant-base-price' AND entity_id = '{price_key}'"),
+        format!(
+            "DELETE FROM index_entities WHERE entity_name = 'variant-base-price' AND entity_id = '{price_key}'"
+        ),
         format!(
             "UPDATE index_entities SET source_version = source_version + 1 WHERE entity_name = 'variant-base-price' AND entity_id = '{price_key}'"
         ),
@@ -679,6 +701,32 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
         PRODUCT_A_ID,
     )
     .await?;
+    publish_base_price_index_links(&database.mutation, destination, &free).await?;
+    assert_link_amounts(
+        &link_port,
+        &link_query,
+        &[
+            (VARIANT_A_ID, None),
+            (VARIANT_B_ID, Some(Decimal::ZERO)),
+            (EXTRA_VARIANT_ID, None),
+        ],
+    )
+    .await?;
+
+    // Missing a live edge or an absence tombstone is unknown, not no price.
+    let free_key = base_price_index_entity_id(VARIANT_B_ID, CHANNEL_A_ID, CHANNEL, CURRENCY);
+    let absent_key = base_price_index_entity_id(VARIANT_A_ID, CHANNEL_A_ID, CHANNEL, CURRENCY);
+    database
+        .writer
+        .execute_unprepared(&format!(
+            "DELETE FROM index_links WHERE tenant_id = '{TENANT_ID}'
+           AND source_entity = 'variant-base-price-link' AND source_entity_id = '{free_key}';
+         DELETE FROM index_entities WHERE tenant_id = '{TENANT_ID}'
+           AND entity_name = 'variant-base-price' AND entity_id = '{absent_key}'"
+        ))
+        .await?;
+    assert_link_amounts(&link_port, &link_query, &[(EXTRA_VARIANT_ID, None)]).await?;
+
     database
         .writer
         .execute_unprepared(&format!(
@@ -691,6 +739,78 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
         Err(BasePriceIndexLinkFenceError::NotCurrent)
     ));
     fence.rollback().await?;
+    Ok(())
+}
+
+fn scoped_price_link_read(
+    database: &TestDatabase,
+) -> TestResult<(PostgresIndexQueryPort, IndexQuery)> {
+    let mut registry = SchemaRegistry::new();
+    registry.register_batch([base_price_index_schema()?, base_price_link_index_schema()?])?;
+    let mut admissions = PostgresIndexQueryAdmissionCatalog::new();
+    register_base_price_query_admission(&mut admissions)?;
+    let schema = register_base_price_link_query_admission(&mut admissions)?;
+    let port = PostgresIndexQueryPort::with_admissions(
+        database.query.clone(),
+        Arc::new(registry),
+        admissions,
+    );
+    let root = |name| FieldName::new(name).map(FieldPath::new);
+    let query = IndexQuery {
+        scope: IndexQueryScope {
+            tenant_id: TENANT_ID,
+            locale: None,
+        },
+        schema,
+        fields: vec![
+            root("variant_id")?,
+            FieldPath::linked([LinkName::new("price")?], FieldName::new("amount")?),
+        ],
+        filter: Some(FilterExpr::And(vec![
+            FilterExpr::Eq(root("channel_id")?, IndexValue::Uuid(CHANNEL_A_ID)),
+            FilterExpr::Eq(
+                root("channel_slug")?,
+                IndexValue::String(CHANNEL.to_owned()),
+            ),
+            FilterExpr::Eq(
+                root("currency_code")?,
+                IndexValue::String(CURRENCY.to_owned()),
+            ),
+        ])),
+        order_by: vec![],
+        pagination: Pagination::Offset {
+            limit: 10,
+            offset: 0,
+        },
+        include_exact_count: true,
+    };
+    Ok((port, query))
+}
+
+async fn assert_link_amounts(
+    port: &PostgresIndexQueryPort,
+    query: &IndexQuery,
+    expected: &[(Uuid, Option<Decimal>)],
+) -> TestResult<()> {
+    let page = port.execute_query(query.clone()).await?;
+    assert_eq!(page.exact_count, Some(expected.len() as u64));
+    assert_eq!(page.items.len(), expected.len());
+    let actual = page
+        .items
+        .iter()
+        .map(|row| {
+            let IndexValue::Uuid(id) = row.fields[0].value else {
+                panic!("SKU identity missing")
+            };
+            let amount = match row.fields[1].value {
+                IndexValue::Null => None,
+                IndexValue::Decimal(amount) => Some(amount),
+                ref other => panic!("invalid price projection: {other:?}"),
+            };
+            (id, amount)
+        })
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(actual, expected.iter().copied().collect());
     Ok(())
 }
 

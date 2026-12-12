@@ -447,5 +447,13 @@ delivery fence in the transaction that registers the schema and applies the
 exact link revisions. A scoped row with no target means confirmed absence.
 A missing or stale row is not an absence proof. Repeated delivery does not
 duplicate membership, and a stale observation cannot restore an old edge.
-Product and Variant records are not rewritten. No worker, live query
-admission, catalog completeness or storefront routing is implied.
+Product and Variant records are not rewritten.
+
+An explicit same-schema query admission rule for that membership separately
+checks its owner revision and current Price revision inside page and count.
+A live Price requires exactly its one declared edge and matching scope; a
+scoped tombstone requires the absence of an edge. A physically missing edge
+or tombstone is not an unpriced result. The PostgreSQL comparison covers
+confirmed no price, positive and zero prices, an owner write before refresh,
+and the loss of an edge or tombstone. No worker, hosted query admission,
+catalog completeness or storefront routing is implied.
