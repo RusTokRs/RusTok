@@ -39,6 +39,15 @@ capacity. Fixed-size counters may use entry-count capacity.
 | Flex field-definition cache | User/product/order/topic field-definition tables; durable source is `flex_field_definition_cache_generation` | Byte-weighted Moka; 16 MiB; `(tenant_id, entity_type)` key; variable JSON fields included in weight | 30 s TTL | Local EventBus invalidates exact entries and full-clears on lag. Transaction-local triggers on all four owner tables advance one singleton generation for insert/update/delete, including reorder and soft delete. The reconciler separates task liveness from durable readiness, full-clears before recording startup/advance, and clears plus fails closed on database error/regression. Source evidence covers the complete SQLite owner matrix, PostgreSQL rollback/concurrency/replay with an independent reader, and two replica caches through startup, advancement, database outage/recovery and regression | Source wiring hardened; compiled PostgreSQL and server execution pending |
 | SEO redirect cache | `seo_redirect` database rows; durable recovery source is the `source_kind=redirect` delivery log | Byte-weighted Moka; 8 MiB; UUID tenant key; redirect string payloads included in weight. Persisted cursor query is indexed by `(source_kind, created_at, id)` and consumed in batches of 256 | 30 s TTL; reconciliation polls every 5 s | Redirect transition and delivery row are written in the same transaction, then the committing replica invalidates after commit. Every serving runtime reads count and high-water cursor before startup full-clear, invalidates exact tenants for later rows and compares processed rows with the independent count. Mismatch or query failure clears the namespace and reseeds or restarts fail-closed. Two-replica source evidence covers startup, exact delivery, multi-page catch-up, out-of-order cursor gaps, database outage/recovery and terminal isolation of one worker while the other remains ready | Source wiring hardened; compiled multi-replica execution pending |
 
+## Candidate validation scope
+
+Redis candidate preparation derives its value-prefix sample from the bounded
+runtime registry, not from a parallel list in the host. Aliased tenant
+positive/negative caches share domain-owned generation authority; probing
+their physical keys does not validate that authority. Explicit local caches,
+rate-limit counters, leases, and invalidation channels are separate
+capabilities and are not covered by the value-prefix report.
+
 ## Compatibility paths that are not production cache owners
 
 - `MarketplaceCatalogService::evolutionary_defaults()` and the legacy

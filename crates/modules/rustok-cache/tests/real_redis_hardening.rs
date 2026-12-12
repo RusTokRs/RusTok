@@ -4,11 +4,69 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use rustok_cache::{
-    CacheBackendOptions, CacheGenerationSource, CacheLeaseOptions, CacheLeaseOutcome, CacheService,
+    CacheBackendOptions, CacheDeploymentMode, CacheGenerationSource, CacheLeaseOptions, CacheLeaseOutcome, CacheService,
     DurableCacheInvalidationRecord, VersionedCacheInvalidation,
 };
 use rustok_core::CircuitBreakerConfig;
 use tokio::process::{Child, Command};
+
+#[tokio::test]
+#[ignore = "requires an isolated Redis instance via RUSTOK_CACHE_REAL_REDIS_URL"]
+async fn candidate_probes_registered_prefixes_without_repairing_generations() {
+    let url = real_redis_url();
+    let service = CacheService::from_mode(CacheDeploymentMode::Memory, None);
+    let unique = format!("candidate-unique-{}", uuid::Uuid::new_v4());
+    let canonical = format!("candidate-canonical-{}", uuid::Uuid::new_v4());
+    let alias = format!("candidate-alias-{}", uuid::Uuid::new_v4());
+    rustok_cache::bind_cache_backend_generation_aliases(&canonical, &[&alias]).unwrap();
+    let ttl = Duration::from_secs(30);
+    let first = service.backend(&unique, ttl, 8).await;
+    let _weighted = service.backend_weighted(&unique, ttl, 4096).await;
+    let _alias = service.backend(&alias, ttl, 8).await;
+    first.set("live".into(), vec![1]).await.unwrap();
+    let before = first.write_epoch();
+    let candidate = service.prepare_value_backend_target(CacheDeploymentMode::Redis, Some(&url)).await.unwrap();
+    let report = candidate.redis_validation().unwrap();
+    assert_eq!(report.registered_value_prefixes, 2);
+    assert_eq!(report.generation_reads, 1);
+    assert_eq!(report.missing_generation_keys, 1);
+    assert_eq!(report.owner_recovery_required_prefixes, 1);
+    assert_eq!(first.write_epoch(), before);
+    assert_eq!(first.get("live").await.unwrap(), Some(vec![1]));
+
+    // A missing counter below a trusted local floor must not be repaired
+    // by an unpublished candidate, even when Redis is reachable.
+    rustok_cache::observe_cache_backend_generation(&unique, 5).unwrap();
+    assert!(service.prepare_value_backend_target(CacheDeploymentMode::Redis, Some(&url)).await.is_err());
+    let remote = CacheService::from_mode(CacheDeploymentMode::Redis, Some(&url));
+    assert_eq!(remote.namespace_generations().read(&unique).await.unwrap().value(), 0);
+    assert_eq!(first.write_epoch().unwrap().generation, 5);
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated Redis 7 instance with ACL administration via RUSTOK_CACHE_REAL_REDIS_URL"]
+async fn candidate_cannot_pass_with_only_generic_probe_acl() {
+    let url = real_redis_url();
+    let client = redis::Client::open(url.as_str()).unwrap();
+    let mut conn = client.get_multiplexed_async_connection().await.unwrap();
+    let username = format!("candidate-{}", uuid::Uuid::new_v4().simple());
+    let password = uuid::Uuid::new_v4().simple().to_string();
+    redis::cmd("ACL").arg("SETUSER").arg(&username).arg("on")
+        .arg(format!(">{password}")).arg("~rustok-cache:activation-probe:*")
+        .arg("+@all").query_async::<()>(&mut conn).await.unwrap();
+    let mut restricted = url::Url::parse(&url).unwrap();
+    restricted.set_username(&username).unwrap();
+    restricted.set_password(Some(&password)).unwrap();
+    let service = CacheService::from_mode(CacheDeploymentMode::Memory, None);
+    let generic = service.prepare_value_backend_target(CacheDeploymentMode::Redis, Some(restricted.as_str())).await;
+    let prefix = format!("candidate-denied-{}", uuid::Uuid::new_v4());
+    let _handle = service.backend(&prefix, Duration::from_secs(30), 8).await;
+    let scoped = service.prepare_value_backend_target(CacheDeploymentMode::Redis, Some(restricted.as_str())).await;
+    redis::cmd("ACL").arg("DELUSER").arg(&username).query_async::<i64>(&mut conn).await.unwrap();
+    assert!(generic.is_ok());
+    let Err(error) = scoped else { panic!("generic ACL incorrectly validated application namespace") };
+    assert!(!error.to_string().contains(&password));
+}
 
 fn real_redis_url() -> String {
     std::env::var("RUSTOK_CACHE_REAL_REDIS_URL")

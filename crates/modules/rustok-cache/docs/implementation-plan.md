@@ -565,8 +565,17 @@ a single-flight admission limit, bounded binary CRUD/CAS probes, secret-free
 returned errors and shutdown fencing are implemented. Regression sources cover
 serving-state isolation, malformed or missing targets, concurrent preparation,
 retired admission and Redis unavailability (including feature-disabled builds).
-Candidate success is limited to its probe prefix, not all application ACLs,
-distributed coordination, namespace recovery or subscriber readiness.
+Redis candidate validation now covers the deduplicated registered physical
+value-prefix inventory at preparation time (generic probe only if empty).
+It exercises disposable TTL-bounded keys in the observed namespace and,
+for unique generation states, the candidate counter's namespace. Canonical
+generation keys are read without repairing or publishing observations;
+regression below a trusted local floor, malformed or exhausted counters
+reject preparation. Missing counters are reported distinctly from zero.
+Aliased states explicitly require domain-owner evidence; no guessed counter
+is read. The report is point-in-time only: future namespaces, real-key ACL
+patterns, generation writes, distributed coordination, and subscriber
+readiness still require separate cutover evidence.
 Live activation and fleet cutover remain open.
 The reversible local admission barrier now shares the terminal I/O lock:
 a single owner drains admitted futures within a bounded acquisition deadline;

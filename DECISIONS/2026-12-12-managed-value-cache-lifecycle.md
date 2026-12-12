@@ -100,6 +100,16 @@ publication. Each retained handle receives a fresh activation identity.
 Cancellation before publication leaves the old targets intact; terminal
 retirement wins if it acquires the registry lock first. Local invalidation
 transport, namespace authority and deployment mode are unchanged.
-Cross-target atomic publication, Redis namespace validation and distributed
+Redis candidate preparation now samples registered physical value prefixes,
+deduplicates capacity-policy variants, and probes reserved random TTL keys
+under the observed physical namespace. For a unique generation state it
+reads the canonical candidate Redis counter without invoking recovering
+stores, rejects malformed/exhausted values or regression below a trusted
+local floor, and probes the observed candidate generation's physical key.
+Missing counters are separate evidence; aliased states require owner
+recovery instead of guessing their counter. The report does not establish
+fleet authority, arbitrary-key ACLs, later registry coverage, or generation
+write permissions. Revalidation under the cutover barrier remains necessary.
+Cross-target atomic publication, owner-specific recovery and distributed
 subscriber coordination remain open.
 This decision does not expose administrative hot switching.

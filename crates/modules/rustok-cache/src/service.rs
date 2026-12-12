@@ -335,12 +335,21 @@ impl CacheService {
         })?;
         let admission = self.value_backend_admission();
         let _lease = admission.admit()?;
-        let revision = self.shared_registry()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .activation_revision;
+        let (revision, prefixes) = {
+            let registry = self.shared_registry()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut prefixes = if mode == CacheDeploymentMode::Redis {
+                registry.backends.keys().map(|key| key.prefix.clone()).collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            };
+            prefixes.sort_unstable();
+            prefixes.dedup();
+            (registry.activation_revision, prefixes)
+        };
         let candidate = PreparedCacheTarget::prepare(
-            mode, redis_url, self.default_backend_options(), &admission, revision,
+            mode, redis_url, self.default_backend_options(), &admission, revision, &prefixes,
         ).await?;
         if admission.is_retired() {
             return Err(rustok_core::Error::Cache(VALUE_BACKENDS_RETIRED.into()));
@@ -2323,6 +2332,7 @@ mod tests {
             .await.unwrap();
         assert_eq!(candidate.deployment_mode(), CacheDeploymentMode::Memory);
         assert!(!candidate.redis_required());
+        assert_eq!(candidate.redis_validation(), None);
         assert_eq!(service.deployment_mode(), CacheDeploymentMode::Memory);
         assert_eq!(service.shared_backend_registry_len(), 1);
         assert_eq!(service.shared_backend_construction_count(), 1);

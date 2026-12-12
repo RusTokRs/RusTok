@@ -96,6 +96,12 @@ barrier rather than being rejected on rollback. Terminal retirement wakes
 queued callers. Explicit memory-only runtimes can atomically rebuild all
 registered value targets via a runtime- and revision-bound prepared candidate;
 existing handles and the local bus survive, and old fill/CAS epochs are fenced.
+Redis preparation samples the registered value-prefix inventory, probes
+short-lived reserved keys in the observed physical namespaces, and reads
+unique generation counters without catch-up or observation publication.
+The candidate exposes counts of sampled prefixes, reads, missing counters
+and aliased prefixes requiring owner recovery. This is not fleet or future
+namespace ACL evidence, subscriber readiness, or permission to activate.
 Redis mode or endpoint changes remain unavailable.
 `wait_for_retired_value_backends` waits for admitted backend I/O and construction
 futures to settle; the host bounds this wait and records failure on timeout.

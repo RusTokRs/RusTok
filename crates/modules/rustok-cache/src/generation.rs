@@ -708,6 +708,51 @@ fn generation_key(namespace: &str) -> Result<String, CacheGenerationError> {
     ))
 }
 
+/// Candidate inspection uses the canonical key but never the recovering
+/// store: a read must not register observations, repair or advance a counter.
+#[cfg(feature = "redis-cache")]
+pub(crate) async fn read_candidate_generation(
+    client: &redis::Client,
+    namespace: &str,
+) -> rustok_core::Result<Option<u64>> {
+    use rustok_core::Error;
+    let key = generation_key(namespace)
+        .map_err(|_| Error::Cache("invalid candidate generation namespace".into()))?;
+    let mut connection = generation_timeout(
+        DEFAULT_GENERATION_OPERATION_TIMEOUT,
+        "candidate generation connection",
+        client.get_multiplexed_async_connection(),
+    ).await.map_err(|_| Error::Cache("candidate generation connection failed".into()))?;
+    let value = generation_timeout(
+        DEFAULT_GENERATION_OPERATION_TIMEOUT,
+        "candidate generation GET",
+        redis::cmd("GET").arg(key).query_async::<Option<String>>(&mut connection),
+    ).await.map_err(|_| Error::Cache("candidate generation read failed".into()))?;
+    parse_candidate_generation(value.as_deref())
+}
+
+#[cfg(feature = "redis-cache")]
+fn parse_candidate_generation(value: Option<&str>) -> rustok_core::Result<Option<u64>> {
+    let Some(value) = value else { return Ok(None) };
+    let parsed = value.parse::<u64>().ok().filter(|number| {
+        *number < i64::MAX as u64 && number.to_string() == value
+    }).ok_or_else(|| rustok_core::Error::Cache(
+        "candidate generation is malformed or exhausted".into(),
+    ))?;
+    Ok(Some(parsed))
+}
+
+#[cfg(all(test, feature = "redis-cache"))]
+#[test]
+fn candidate_generation_distinguishes_missing_zero_and_invalid_values() {
+    assert_eq!(parse_candidate_generation(None).unwrap(), None);
+    assert_eq!(parse_candidate_generation(Some("0")).unwrap(), Some(0));
+    assert_eq!(parse_candidate_generation(Some("12")).unwrap(), Some(12));
+    for invalid in ["-1", "+1", "01", "1.5", "9223372036854775807", "18446744073709551616"] {
+        assert!(parse_candidate_generation(Some(invalid)).is_err());
+    }
+}
+
 #[cfg(feature = "redis-cache")]
 async fn generation_timeout<T, F, E>(
     timeout: Duration,

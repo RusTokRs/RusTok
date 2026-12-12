@@ -51,7 +51,7 @@ mod weighted;
 mod contract_tests;
 
 pub use backend_lifecycle::ValueBackendQuiescence;
-pub use backend_target::PreparedCacheTarget;
+pub use backend_target::{CandidateRedisValidation, PreparedCacheTarget};
 pub use module::CacheModule;
 pub use settings::{
     CacheDeploymentMode, CacheSettings, DEFAULT_CACHE_MODE, DEFAULT_REDIS_DB, DEFAULT_REDIS_HOST, DEFAULT_REDIS_MODE,

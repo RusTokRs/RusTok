@@ -319,6 +319,51 @@ pub fn cache_backend_generation_snapshot(
     Ok(generation_state(prefix)?.snapshot())
 }
 
+/// Read-only candidate inventory. Never create or observe generation state
+/// during preparation. Aliases share a state, but their durable authority
+/// belongs to the domain owner rather than to a guessed Redis counter.
+#[cfg(feature = "redis-cache")]
+pub(crate) struct CandidateGenerationScope {
+    pub(crate) prefix: String,
+    pub(crate) snapshot: CacheBackendGenerationSnapshot,
+    pub(crate) unique_namespace: bool,
+    state: Arc<BackendGenerationState>,
+}
+
+#[cfg(feature = "redis-cache")]
+impl CandidateGenerationScope {
+    pub(crate) fn probe_key(&self, snapshot: CacheBackendGenerationSnapshot, nonce: &str) -> String {
+        self.state.physical_key(snapshot, nonce)
+    }
+}
+
+#[cfg(feature = "redis-cache")]
+pub(crate) fn candidate_generation_scopes(
+    prefixes: &[String],
+) -> Result<Vec<CandidateGenerationScope>, CacheBackendGenerationError> {
+    let registry = backend_generations()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut references = HashMap::new();
+    for state in registry.values() {
+        *references.entry(Arc::as_ptr(state)).or_insert(0usize) += 1;
+    }
+    prefixes.iter().map(|prefix| {
+        validate_prefix(prefix)?;
+        let state = registry.get(prefix).ok_or_else(|| {
+            CacheBackendGenerationError::SharedGeneration(
+                "registered cache prefix has no generation state".into(),
+            )
+        })?;
+        Ok(CandidateGenerationScope {
+            prefix: prefix.clone(),
+            snapshot: state.snapshot(),
+            unique_namespace: references.get(&Arc::as_ptr(state)) == Some(&1),
+            state: Arc::clone(state),
+        })
+    }).collect()
+}
+
 pub fn cache_backend_generation_registry_size() -> usize {
     backend_generations()
         .lock()
@@ -844,6 +889,29 @@ mod tests {
         assert!(!registry.contains_key(&canonical));
         assert!(!registry.contains_key(&new_alias));
         assert!(registry.contains_key(&conflicting_alias));
+    }
+
+    #[cfg(feature = "redis-cache")]
+    #[test]
+    fn candidate_scope_does_not_create_states_or_guess_aliased_authority() {
+        let missing = unique_prefix("candidate-missing");
+        assert!(candidate_generation_scopes(&[missing.clone()]).is_err());
+        assert!(!backend_generations().lock().unwrap().contains_key(&missing));
+
+        let unique = unique_prefix("candidate-unique");
+        let canonical = unique_prefix("candidate-canonical");
+        let alias = unique_prefix("candidate-alias");
+        let _unique_state = generation_state(&unique).unwrap();
+        bind_cache_backend_generation_aliases(&canonical, &[&alias]).unwrap();
+        let _alias_state = generation_state(&alias).unwrap();
+        observe_cache_backend_generation(&canonical, 4).unwrap();
+
+        let scopes = candidate_generation_scopes(&[unique, alias]).unwrap();
+        assert!(scopes[0].unique_namespace);
+        assert!(!scopes[0].snapshot.trusted);
+        assert!(!scopes[1].unique_namespace);
+        assert_eq!(scopes[1].snapshot.generation, 4);
+        assert_eq!(scopes[1].probe_key(scopes[1].snapshot, "probe"), "g-4:probe");
     }
 
     #[test]

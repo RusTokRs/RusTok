@@ -761,6 +761,16 @@ fn candidate_preparation_is_isolated_from_serving_generation() {
     let service = source("crates/modules/rustok-cache/src/service.rs");
     assert!(target.contains("SharedClientRedisCacheBackend::new("));
     assert!(target.contains("verify_value_operations("));
+    assert!(target.contains("candidate_generation_scopes(prefixes)"));
+    assert!(target.contains("read_candidate_generation(&client, &scope.prefix)"));
+    assert!(target.contains("owner_recovery_required_prefixes"));
+    assert!(service.contains("prefixes.dedup()"));
+    let generation = source("crates/modules/rustok-cache/src/generation.rs");
+    let candidate_read = generation.split("pub(crate) async fn read_candidate_generation(")
+        .nth(1).unwrap().split("fn parse_candidate_generation(").next().unwrap();
+    assert!(candidate_read.contains("generation_key(namespace)"));
+    assert!(!candidate_read.contains("catch_up_shared("));
+    assert!(!candidate_read.contains("observe_shared("));
     assert!(!target.contains("DegradationAwareFallbackBackend::new("));
     assert!(!target.contains("CacheService::from_"));
     assert!(!target.contains("wrap_generation_aware_backend("));
