@@ -591,6 +591,13 @@ tenant-locale Redis recovery use a verified shared generation read, rejecting
 local fallback even if the local value matches the checkpoint. The existing
 owner recovery and local bus remain unchanged. This is a prerequisite for
 handoff, not a new transport activation or fleet readiness receipt.
+The value factory, namespace generation store and invalidation transport
+now share the same resolved target allocation rather than separate copies
+of its Redis policy and client. No mutable target slot or additional
+coordinator is introduced. Existing distributed counters and acquired
+leases are intentionally not migrated by value-cache activation. The
+shared target remains immutable until the full authority and subscriber
+handoff can be published safely.
 Live activation and fleet cutover remain open.
 The reversible local admission barrier now shares the terminal I/O lock:
 a single owner drains admitted futures within a bounded acquisition deadline;

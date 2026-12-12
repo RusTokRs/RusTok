@@ -320,11 +320,7 @@ impl CacheService {
         options: CacheBackendOptions,
     ) -> Self {
         let target = Arc::new(ResolvedCacheTarget::new(mode, redis_url));
-        let redis_required = target.redis_required();
-        #[cfg(feature = "redis-cache")]
-        let invalidations = CacheInvalidationService::new(redis_required, target.redis_client.clone());
-        #[cfg(not(feature = "redis-cache"))]
-        let invalidations = CacheInvalidationService::new(redis_required);
+        let invalidations = CacheInvalidationService::new(Arc::clone(&target));
         Self {
             target,
             candidate_preparation: Arc::new(AsyncMutex::new(())),
@@ -465,6 +461,12 @@ impl CacheService {
         })
         .await
         .map_err(|_| Error::Cache("cache activation timed out".into()))?
+    }
+
+    /// Internal target identity shared by the value factory, namespace
+    /// generation store and invalidation transport.
+    pub(crate) fn resolved_target(&self) -> &Arc<ResolvedCacheTarget> {
+        &self.target
     }
 
     /// Requested deployment policy; effective mode is derived from the target.
@@ -1032,9 +1034,7 @@ pub struct CacheInvalidationStats {
 
 #[derive(Clone)]
 pub struct CacheInvalidationService {
-    redis_required: bool,
-    #[cfg(feature = "redis-cache")]
-    redis_client: Option<redis::Client>,
+    target: Arc<ResolvedCacheTarget>,
     /// Reused publish connection. Opening a connection per `PUBLISH` turns a burst of
     /// invalidations into a connection storm and adds handshake latency to every fan-out.
     #[cfg(feature = "redis-cache")]
@@ -1052,23 +1052,12 @@ struct CacheInvalidationMetrics {
 }
 
 impl CacheInvalidationService {
-    #[cfg(feature = "redis-cache")]
-    fn new(redis_required: bool, redis_client: Option<redis::Client>) -> Self {
+    fn new(target: Arc<ResolvedCacheTarget>) -> Self {
         let (local, _) = broadcast::channel(256);
         Self {
-            redis_required,
-            redis_client,
+            target,
+            #[cfg(feature = "redis-cache")]
             publish_manager: Arc::new(AsyncMutex::new(None)),
-            local,
-            stats: Arc::new(CacheInvalidationMetrics::default()),
-        }
-    }
-
-    #[cfg(not(feature = "redis-cache"))]
-    fn new(redis_required: bool) -> Self {
-        let (local, _) = broadcast::channel(256);
-        Self {
-            redis_required,
             local,
             stats: Arc::new(CacheInvalidationMetrics::default()),
         }
@@ -1160,7 +1149,7 @@ impl CacheInvalidationService {
             )));
         }
 
-        let Some(client) = &self.redis_client else {
+        let Some(client) = &self.target.redis_client else {
             return Err(CacheInvalidationTransportError::NotConfigured);
         };
 
@@ -1222,7 +1211,7 @@ impl CacheInvalidationService {
             .fetch_add(1, Ordering::Relaxed);
 
         #[cfg(feature = "redis-cache")]
-        if let Some(client) = &self.redis_client {
+        if let Some(client) = &self.target.redis_client {
             return match self.publish_shared(client, &message).await {
                 Ok(()) => {
                     self.stats
@@ -1250,7 +1239,7 @@ impl CacheInvalidationService {
             };
         }
 
-        if self.redis_required {
+        if self.target.redis_required() {
             self.stats
                 .redis_publish_failure_total
                 .fetch_add(1, Ordering::Relaxed);
@@ -2427,6 +2416,24 @@ mod tests {
         let candidate = service.prepare_value_backend_target(CacheDeploymentMode::Memory, None).await.unwrap();
         service.retire_value_backends();
         assert!(service.activate_memory_value_backend_target(candidate, Duration::from_secs(5)).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn invalidation_clones_share_the_resolved_target_without_fallback() {
+        // No connection is needed: an explicitly required but missing Redis
+        // target must remain unavailable to every clone, while local delivery
+        // preserves the existing invalidation contract.
+        let service = CacheService::from_resolved_mode(
+            CacheDeploymentMode::Redis, None, CacheBackendOptions::default(),
+        );
+        let clone = service.clone();
+        let bus = clone.invalidations();
+        assert!(Arc::ptr_eq(service.resolved_target(), &bus.target));
+        let mut local = service.invalidations().subscribe_local();
+        let message = CacheInvalidationMessage::new("target.identity", "key");
+        assert!(matches!(bus.publish(message.clone()).await,
+            Err(CacheInvalidationError::SharedTransport { .. })));
+        assert_eq!(local.try_recv().unwrap(), message);
     }
 
     #[tokio::test]

@@ -756,6 +756,15 @@ fn memory_activation_uses_the_single_factory_and_keeps_cross_target_switch_close
 }
 
 #[test]
+fn generation_and_invalidation_share_the_resolved_target() {
+    let service = source("crates/modules/rustok-cache/src/service.rs");
+    let generation = source("crates/modules/rustok-cache/src/generation.rs");
+    assert!(service.contains("CacheInvalidationService::new(Arc::clone(&target))"));
+    assert!(generation.contains("CacheNamespaceGenerationStore::new(Arc::clone(self.resolved_target()))"));
+    assert!(!generation.contains("store.redis_required ="));
+}
+
+#[test]
 fn durable_subscribers_require_successful_recovery_before_delivery() {
     let service = source("crates/modules/rustok-cache/src/service.rs");
     let strict = service.split("pub async fn consume_subscription_with_recovery<")

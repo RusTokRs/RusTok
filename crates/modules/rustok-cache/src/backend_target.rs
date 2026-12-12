@@ -19,7 +19,9 @@ use crate::backend_generation::{CacheBackendGenerationSnapshot, candidate_genera
 const PROBE_TTL: Duration = Duration::from_secs(30);
 const PREPARATION_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// One resolved deployment target, including the client shared by its factories.
+/// One resolved deployment target shared by the value factory, namespace
+/// generation store and invalidation transport. Policy and client must be
+/// obtained from this same object, not independently resolved or copied.
 pub(crate) struct ResolvedCacheTarget {
     pub(crate) mode: CacheDeploymentMode,
     pub(crate) redis_url: Option<String>,

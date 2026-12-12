@@ -127,6 +127,11 @@ Redis-required tenant and tenant-locale recovery reject local fallback
 generation observations as shared authority. These changes strengthen the
 serving recovery path used by future cutover; they do not transfer authority
 to a candidate or establish an activation receipt.
+The value factory, generation store and invalidation transport share one
+resolved target allocation, including its policy and Redis client. Their
+existing local observations, bus and metrics remain separate from the
+target. No mutable target is published yet. A value-cache change must not
+redirect authority-bearing rate-limit counters or acquired leases.
 Cross-target atomic publication, owner-specific recovery and distributed
 subscriber coordination remain open.
 This decision does not expose administrative hot switching.

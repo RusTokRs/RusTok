@@ -7,6 +7,7 @@ use std::time::Duration;
 use sha2::{Digest, Sha256};
 
 use crate::CacheService;
+use crate::backend_target::ResolvedCacheTarget;
 
 const GENERATION_KEY_PREFIX: &str = "rustok:cache-generation:v1";
 const DEFAULT_GENERATION_OPERATION_TIMEOUT: Duration = Duration::from_secs(2);
@@ -95,9 +96,7 @@ struct CacheGenerationMetrics {
 /// store rejects new namespaces after a bounded capacity is reached.
 #[derive(Clone)]
 pub struct CacheNamespaceGenerationStore {
-    redis_required: bool,
-    #[cfg(feature = "redis-cache")]
-    redis_client: Option<redis::Client>,
+    target: Arc<ResolvedCacheTarget>,
     local: Arc<StdMutex<HashMap<String, u64>>>,
     max_local_snapshots: usize,
     operation_timeout: Duration,
@@ -106,23 +105,9 @@ pub struct CacheNamespaceGenerationStore {
 }
 
 impl CacheNamespaceGenerationStore {
-    #[cfg(feature = "redis-cache")]
-    fn new(redis_client: Option<redis::Client>) -> Self {
+    fn new(target: Arc<ResolvedCacheTarget>) -> Self {
         Self {
-            redis_required: redis_client.is_some(),
-            redis_client,
-            local: Arc::new(StdMutex::new(HashMap::new())),
-            max_local_snapshots: DEFAULT_MAX_LOCAL_GENERATION_SNAPSHOTS,
-            operation_timeout: DEFAULT_GENERATION_OPERATION_TIMEOUT,
-            metrics: Arc::new(CacheGenerationMetrics::default()),
-            registry_rejected: false,
-        }
-    }
-
-    #[cfg(not(feature = "redis-cache"))]
-    fn new() -> Self {
-        Self {
-            redis_required: false,
+            target,
             local: Arc::new(StdMutex::new(HashMap::new())),
             max_local_snapshots: DEFAULT_MAX_LOCAL_GENERATION_SNAPSHOTS,
             operation_timeout: DEFAULT_GENERATION_OPERATION_TIMEOUT,
@@ -188,7 +173,7 @@ impl CacheNamespaceGenerationStore {
         &self,
         namespace: &str,
     ) -> Result<CacheNamespaceGeneration, CacheGenerationError> {
-        if !self.redis_required {
+        if !self.target.redis_required() {
             return Err(CacheGenerationError::Redis(
                 "shared generation verification requires Redis".into(),
             ));
@@ -213,7 +198,7 @@ impl CacheNamespaceGenerationStore {
         let namespace_key = generation_key(namespace)?;
 
         #[cfg(feature = "redis-cache")]
-        if let Some(client) = &self.redis_client {
+        if let Some(client) = &self.target.redis_client {
             match self.read_shared(client, &namespace_key).await {
                 Ok(value) => match self.observe_shared(&namespace_key, value) {
                     Ok(()) => {
@@ -314,7 +299,7 @@ impl CacheNamespaceGenerationStore {
             }
         }
 
-        if self.redis_required {
+        if self.target.redis_required() {
             self.metrics.read_failures.fetch_add(1, Ordering::Relaxed);
             return Err(CacheGenerationError::Redis("Redis generation client unavailable".to_string()));
         }
@@ -336,7 +321,7 @@ impl CacheNamespaceGenerationStore {
         let namespace_key = generation_key(namespace)?;
 
         #[cfg(feature = "redis-cache")]
-        if let Some(client) = &self.redis_client {
+        if let Some(client) = &self.target.redis_client {
             match self.bump_shared(client, &namespace_key).await {
                 Ok(value) => {
                     if let Err(error) = self.observe_shared(&namespace_key, value) {
@@ -361,7 +346,7 @@ impl CacheNamespaceGenerationStore {
             }
         }
 
-        if self.redis_required {
+        if self.target.redis_required() {
             self.metrics.bump_failures.fetch_add(1, Ordering::Relaxed);
             return Err(CacheGenerationError::Redis("Redis generation client unavailable".to_string()));
         }
@@ -592,11 +577,7 @@ impl CacheService {
         // identity so allocator address reuse can never attach a service to another store.
         registry.remove(&identity_key);
 
-        #[cfg(feature = "redis-cache")]
-        let mut store = CacheNamespaceGenerationStore::new(self.redis_client().cloned());
-        #[cfg(not(feature = "redis-cache"))]
-        let mut store = CacheNamespaceGenerationStore::new();
-        store.redis_required = self.redis_configuration_present();
+        let store = CacheNamespaceGenerationStore::new(Arc::clone(self.resolved_target()));
 
         if registry.len() >= DEFAULT_MAX_SHARED_GENERATION_STORES {
             tracing::error!(
@@ -860,10 +841,9 @@ mod tests {
         let first_identity: Arc<dyn Any + Send + Sync> = Arc::new(String::from("first"));
         let second_identity: Arc<dyn Any + Send + Sync> = Arc::new(String::from("second"));
         let identity_key = generation_store_identity_key(&second_identity);
-        #[cfg(feature = "redis-cache")]
-        let store = CacheNamespaceGenerationStore::new(None);
-        #[cfg(not(feature = "redis-cache"))]
-        let store = CacheNamespaceGenerationStore::new();
+        let store = CacheNamespaceGenerationStore::new(Arc::new(ResolvedCacheTarget::new(
+            crate::CacheDeploymentMode::Memory, None,
+        )));
         let mut registry = GenerationStoreRegistry::new();
         registry.insert(
             identity_key,
@@ -883,10 +863,9 @@ mod tests {
 
     #[tokio::test]
     async fn generation_store_registry_saturation_fails_closed() {
-        #[cfg(feature = "redis-cache")]
-        let store = CacheNamespaceGenerationStore::new(None);
-        #[cfg(not(feature = "redis-cache"))]
-        let store = CacheNamespaceGenerationStore::new();
+        let store = CacheNamespaceGenerationStore::new(Arc::new(ResolvedCacheTarget::new(
+            crate::CacheDeploymentMode::Memory, None,
+        )));
         let store = store.reject_registry_capacity();
         let expected = CacheGenerationError::GenerationStoreRegistryCapacityExceeded {
             maximum: DEFAULT_MAX_SHARED_GENERATION_STORES,
@@ -997,6 +976,22 @@ mod tests {
         );
         let key = generation_key("tenant-cache").unwrap();
         assert_eq!(generations.local_snapshot(&key), Some(7));
+    }
+
+    #[tokio::test]
+    async fn generation_store_clones_share_the_resolved_target_and_observations() {
+        let service = CacheService::from_mode(crate::CacheDeploymentMode::Memory, None);
+        let store = service.namespace_generations();
+        let retained = service.clone().namespace_generations();
+        assert!(Arc::ptr_eq(service.resolved_target(), &store.target));
+        assert!(Arc::ptr_eq(&store.target, &retained.target));
+        store.seed_local("target-identity", 3).unwrap();
+        assert_eq!(retained.read("target-identity").await.unwrap().value(), 3);
+
+        let other = CacheService::from_mode(crate::CacheDeploymentMode::Memory, None);
+        let other_store = other.namespace_generations();
+        assert!(!Arc::ptr_eq(&store.target, &other_store.target));
+        assert_eq!(other_store.read("target-identity").await.unwrap().value(), 0);
     }
 
     #[tokio::test]

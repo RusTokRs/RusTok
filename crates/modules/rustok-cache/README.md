@@ -112,6 +112,11 @@ Durable server listeners use the fallible post-subscribe recovery path:
 failed owner recovery closes the subscription before buffered messages are
 handled. Redis-required tenant and locale recovery reject local-fallback
 generation reads instead of acknowledging them as shared authority.
+The value factory, generation store and invalidation transport retain the
+same resolved target allocation. The generation store's observations and
+the local invalidation bus retain their existing identities. The target
+is still immutable. Rate-limit counters and acquired leases keep their
+coordination authority; changing a value cache must not redirect them.
 Redis mode or endpoint changes remain unavailable.
 `wait_for_retired_value_backends` waits for admitted backend I/O and construction
 futures to settle; the host bounds this wait and records failure on timeout.
