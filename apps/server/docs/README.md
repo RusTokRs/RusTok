@@ -1023,6 +1023,13 @@ the worker starters, which may return a stopped-host no-op. Two focused
 registration and cancellation regressions are authored, not executed.
 Readiness and Prometheus use the same runtime snapshot for Outbox relay,
 Outbox retention, and remote-executor reaper, including host-mode admission.
+A composed process-local EventBus requires its EventForwarder in every
+host mode, including API/SSR and registry-only when that bus exists. This
+bridge persists local publications; it is not a general background
+consumer. Both readiness and Prometheus use the same requirement and
+liveness snapshot, and a missing required forwarder is not disabled.
+Prometheus samples worker liveness after awaited dependency scrapes.
+Focused cross-mode regressions are authored, not executed.
 The cache reconciliation workers retain their independent serving-profile
 requirements; they are not limited to general background-worker hosts.
 
