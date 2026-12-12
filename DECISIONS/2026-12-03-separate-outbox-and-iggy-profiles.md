@@ -173,6 +173,16 @@ immutable retirement and profile write. It binds the exact committed transition
 and both route identities, retains predecessor evidence, and cannot use an
 earlier diagnostic report as authority. External participants remain stopped
 through commit; this is not a distributed broker lease.
+Global settlement and retirement coordination belong to Events, not to the
+destination transport. The target must supply its actual execution-policy
+admission and resume checks under the existing transaction fences. Events
+persists the target's admitted profile together with immutable source
+retirement. Target admission cannot be inferred from source settlement.
+The released Iggy successor currently supports only an Outbox destination;
+other destinations require implemented admission, subscription restoration
+and delivery continuation contracts. Independent Module Build broker
+consumption is not implicitly migrated to Outbox by this operation.
+
 It verifies the mandatory host group, enabled owner groups, deployment-declared
 external groups and any other registered groups on each journal topic. Group
 offsets are read without changing membership or positions. A retention gap
