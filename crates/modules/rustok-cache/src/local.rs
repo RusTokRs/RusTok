@@ -94,9 +94,21 @@ where
         self.inner.run_pending_tasks().await;
     }
 
-    /// Clear local storage only. Rotate the owner's admission fence first.
-    pub async fn invalidate_all(&self) {
+    /// Publish a local clear without awaiting cache maintenance.
+    /// Rotate the owner's admission fence first. This is suitable for
+    /// synchronous invalidation boundaries and does not drain in-flight loads.
+    pub fn invalidate_all_now(&self) {
         self.inner.invalidate_all();
+    }
+
+    /// Clear local storage and settle pending cache maintenance.
+    pub async fn invalidate_all(&self) {
+        self.invalidate_all_now();
+        self.settle_maintenance().await;
+    }
+
+    /// Settle deferred eviction and accounting work; not a loader barrier.
+    pub async fn settle_maintenance(&self) {
         self.inner.run_pending_tasks().await;
     }
 
@@ -159,6 +171,19 @@ mod tests {
         cache.insert(2, 9).await;
         clone.invalidate_all().await;
         assert_eq!(cache.get(&2).await, None);
+    }
+
+    #[tokio::test]
+    async fn synchronous_clear_is_visible_before_maintenance() {
+        let cache = LocalCache::weighted(Duration::from_secs(60), 64, |_: &u64, _: &u64| 8);
+        let clone = cache.clone();
+        cache.insert(1, 7).await;
+        cache.settle_maintenance().await;
+        assert_eq!(clone.get(&1).await, Some(7));
+        clone.invalidate_all_now();
+        assert_eq!(cache.get(&1).await, None);
+        cache.settle_maintenance().await;
+        assert_eq!(clone.entry_count(), 0);
     }
 
     #[tokio::test]
