@@ -49,7 +49,10 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   `ArtifactDataRestoreCleanupEvidence`. Its immutable
   `ArtifactDataRestoreCleanupAuthorization` records the manifest-bound
   inventory and terminal reserved allocations, not provider deletion or hold
-  release. No production verifier is provided.
+  release. `execute_restore_cleanup` resumes only that authorized inventory,
+  confirms logical ObjectStore absence and returns an immutable
+  `ArtifactDataRestoreCleanupAbsence`. Replays recheck absence. No production
+  verifier, automatic worker or hold release is provided.
 
 - `module_preset_catalog` exposes the first-party functional root selections and independent optional defaults through `ModulePresetCatalog`. Its `validate_against` checks the complete trusted catalog's slug/required facts. `ModulePresetSelection`, `initial_selection`, `select_roots`, `ModulePresetReason` and `validate_resolved_selection` implement explicit, deterministic selection intent, root provenance and exclusion/advanced opt-in policy before and after the existing manifest resolver. The `validate_additive_selection` policy distinguishes retained and new membership, rejects installed exclusions and checks advanced opt-in only for additions. The selection also carries optional exact version pins; `validate_version_pins` compares them against resolved semantic versions without adding roots or relabeling packages. These operations do not resolve versions, authorize installation, report runtime availability or change state.
 

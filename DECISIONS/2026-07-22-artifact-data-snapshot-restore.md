@@ -73,7 +73,14 @@ cleanup authorization before any physical deletion. The decision is not proof
 of physical absence or completed cancellation. Future deletion must resume
 only the authorized inventory; the source hold remains until a separately
 verified terminal cancellation. Post-purge recovery is excluded from this
-standalone path.
+standalone path. Execute cleanup only against that durable authorization,
+recheck the manifest and abandoned keys before and after provider I/O,
+and preserve an immutable observation only after the entire inventory
+returns NotFound. Retry incomplete execution by rechecking the bounded
+inventory. This is logical object absence, not erasure of historical
+versions or power-loss-durable media reclamation; reappearance after an
+observation fails closed. Production external writer and storage-deployment
+evidence remain mandatory before final hold release.
 
 ## Consequences
 

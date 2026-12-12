@@ -403,7 +403,7 @@ pub use data::{
 };
 pub use data_snapshot::{
     ArtifactDataRestoreCancelRequest, ArtifactDataRestoreCancellation,
-    ArtifactDataRestoreCleanupAuthorization, ArtifactDataRestoreCleanupAuthorizer,
+    ArtifactDataRestoreCleanupAbsence, ArtifactDataRestoreCleanupAuthorization, ArtifactDataRestoreCleanupAuthorizer,
     ArtifactDataRestoreCleanupEvidence, ArtifactDataRestoreCleanupPreflight,
     ArtifactDataRestoreDrain, ArtifactDataRestoreRequest,
     ArtifactDataRestoreResult, ArtifactDataSnapshot,

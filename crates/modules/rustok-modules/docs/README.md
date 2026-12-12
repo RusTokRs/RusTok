@@ -2717,6 +2717,33 @@ original timestamp after rechecking the exact abandoned inventory; conflicting
 evidence is refused. Any failed allocation
 transition or receipt insert rolls back the entire decision. The host port
 must authenticate external evidence, including historical unjournaled
-writers and pending provider-side effects. No production verifier is wired;
-no automatic deletion, absence attestation, cancellation completion or hold
-release is implemented by this step. Regression sources are unrun.
+writers and pending provider-side effects. No production verifier is wired.
+The authorization alone performs no deletion or hold release. Regression
+sources are unrun.
+
+### Restore cleanup execution and logical absence
+
+Migration 000312 and `execute_restore_cleanup` require an existing immutable
+authorization, current host verification and the same manifest-bound
+abandoned inventory under the target/source/hold locks. The executor uses
+only owner-derived keys, commits before storage I/O, skips keys already
+absent, and confirms the whole inventory with the existing collection
+absence helper. Only provider NotFound counts as absence; all other errors
+retain the hold and leave execution retryable. After provider I/O the owner
+rechecks the exact authorization, inventory and host evidence in a new
+transaction and inserts the immutable tenant-scoped absence observation.
+A crash after any delete or before observation commit resumes the bounded
+inventory; concurrent exact calls converge on one observation. Completed
+replays recheck absence and refuse unexpected reappearance rather than
+silently delete it or replace historical evidence. Empty inventories receive
+an explicit observation. No hold is released and no final cancellation is
+recorded.
+
+The observation proves only current logical absence through the configured
+ObjectStore, not erasure of S3 noncurrent versions, durability of Local
+unlinks across power loss, or external writer quiescence. The host must bind
+the evidence to the original storage deployment and retain its writer fence;
+no production verifier, backend binding authority or automatic worker is
+composed here. Reclamation/version policy and recovery reappearance must be
+handled before claiming stronger guarantees or releasing the hold. Source
+regressions are unrun.

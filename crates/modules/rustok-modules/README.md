@@ -199,10 +199,10 @@ digests and cannot change the active composition or an existing intake record.
 ## Known Limitations / Pending Implementation
 
 - Standalone snapshot restore cleanup now has a durable, separately authorized
-  inventory/abandonment decision. The production quiescence verifier, resumable
-  provider deletion, physical absence confirmation and final cancellation/hold
-  release remain unimplemented; the owner does not delete objects or release
-  holds based on preflight or abandonment alone.
+  inventory/abandonment decision and explicit resumable provider cleanup with
+  an immutable logical absence observation. Production quiescence verification,
+  storage-deployment binding, physical reclamation guarantees and final
+  cancellation/hold release remain open. No automatic worker is enabled.
 
 - Native composition intake has no production host adapter or worker claim.
   It is not a signed build or activation, and the promoted-module worker

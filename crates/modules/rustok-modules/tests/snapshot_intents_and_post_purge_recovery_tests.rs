@@ -1217,7 +1217,11 @@ async fn pre_copy_cancellation_is_terminal_and_releases_only_exact_hold() {
     assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_restore_cleanup_authorizations").await, 0);
     let authorization = service.authorize_restore_cleanup(empty_cancel.clone(), evidence.clone(), &allowed).await.expect("durable authorization");
     assert_eq!(authorization.preflight, empty_preflight);
-    assert_eq!(service.authorize_restore_cleanup(empty_cancel.clone(), evidence.clone(), &allowed).await, Ok(authorization));
+    assert_eq!(service.authorize_restore_cleanup(empty_cancel.clone(), evidence.clone(), &allowed).await, Ok(authorization.clone()));
+    let absence = service.execute_restore_cleanup(empty_cancel.clone(), evidence.clone(), &allowed)
+        .await.expect("explicit empty absence");
+    assert_eq!(absence.authorization, authorization);
+    assert_eq!(service.execute_restore_cleanup(empty_cancel.clone(), evidence.clone(), &allowed).await, Ok(absence));
     assert_eq!(service.authorize_restore_cleanup(empty_cancel.clone(), evidence.clone(), &denied).await, Err(ArtifactDataError::PolicyDenied));
     let mut conflicting = evidence;
     conflicting.evidence_id = Uuid::new_v4();
@@ -1519,6 +1523,9 @@ async fn drained_restore_cleanup_authorization_abandons_exact_keys_atomically() 
     let denied = FixtureCleanupVerifier { allowed: false };
     assert_eq!(service.authorize_restore_cleanup(request.clone(), evidence.clone(), &denied).await,
         Err(ArtifactDataError::PolicyDenied));
+    assert_eq!(service.execute_restore_cleanup(request.clone(), evidence.clone(), &allowed).await,
+        Err(ArtifactDataError::RestorePrecondition));
+    assert!(storage.objects.head(&Path::from(key.as_str())).await.is_ok());
     // Force a failure after abandonment, before the receipt can commit.
     db.execute_unprepared("CREATE TRIGGER fixture_cleanup_receipt_failure BEFORE INSERT ON
         module_artifact_data_restore_cleanup_authorizations BEGIN SELECT RAISE(ABORT,'fixture failure'); END")
@@ -1532,7 +1539,7 @@ async fn drained_restore_cleanup_authorization_abandons_exact_keys_atomically() 
     let receipt = service.authorize_restore_cleanup(request.clone(), evidence.clone(), &allowed)
         .await.expect("atomic decision");
     assert_eq!(receipt.preflight, preflight);
-    assert_eq!(service.authorize_restore_cleanup(request, evidence, &allowed).await, Ok(receipt));
+    assert_eq!(service.authorize_restore_cleanup(request.clone(), evidence.clone(), &allowed).await, Ok(receipt.clone()));
     assert_eq!(scalar_with(&db, "SELECT count(*) AS value FROM module_artifact_data_physical_keys
         WHERE storage_key=?1 AND state='reserved' AND abandoned_at IS NOT NULL AND retired_at IS NULL",
         vec![key.clone().into()]).await, 1);
@@ -1542,5 +1549,46 @@ async fn drained_restore_cleanup_authorization_abandons_exact_keys_atomically() 
     assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_restore_cancellations").await, 0);
     assert!(storage.objects.head(&Path::from(key.as_str())).await.is_ok());
     assert!(storage.objects.head(&Path::from(snapshot_key.as_str())).await.is_ok());
+    assert_eq!(service.execute_restore_cleanup(request.clone(), evidence.clone(), &denied).await,
+        Err(ArtifactDataError::PolicyDenied));
+    let mut wrong = evidence.clone();
+    wrong.evidence_id = Uuid::new_v4();
+    assert_eq!(service.execute_restore_cleanup(request.clone(), wrong, &allowed).await,
+        Err(ArtifactDataError::IdempotencyConflict));
+    assert!(storage.objects.head(&Path::from(key.as_str())).await.is_ok());
+
+    // Simulate a crash after provider deletion, before durable observation.
+    db.execute_unprepared("CREATE TRIGGER fixture_cleanup_absence_failure BEFORE INSERT ON
+        module_artifact_data_restore_cleanup_absences BEGIN SELECT RAISE(ABORT,'fixture failure'); END")
+        .await.expect("install observation failure");
+    assert!(service.execute_restore_cleanup(request.clone(), evidence.clone(), &allowed).await.is_err());
+    assert!(matches!(storage.objects.head(&Path::from(key.as_str())).await,
+        Err(object_store::Error::NotFound { .. })));
+    assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_restore_cleanup_absences").await, 0);
+    assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_snapshot_holds
+        WHERE holder_kind='restore' AND released_at IS NULL").await, 1);
+    db.execute_unprepared("DROP TRIGGER fixture_cleanup_absence_failure").await.expect("remove failure injection");
+    let absence = service.execute_restore_cleanup(request.clone(), evidence.clone(), &allowed)
+        .await.expect("resume already absent key");
+    assert_eq!(absence.authorization, receipt);
+    assert_eq!(service.execute_restore_cleanup(request.clone(), evidence.clone(), &allowed).await, Ok(absence));
+    assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_restore_cleanup_absences").await, 1);
+    for sql in [
+        "UPDATE module_artifact_data_restore_cleanup_absences SET object_count=0",
+        "DELETE FROM module_artifact_data_restore_cleanup_absences",
+        "INSERT OR REPLACE INTO module_artifact_data_restore_cleanup_absences SELECT * FROM module_artifact_data_restore_cleanup_absences",
+    ] {
+        assert!(db.execute_unprepared(sql).await.is_err());
+    }
+
+    // Recovery or a broken writer fence can reintroduce bytes. A previous
+    // observation must never be presented as a fresh successful cleanup.
+    storage.objects.put(&Path::from(key.as_str()), bytes.clone().into()).await.expect("simulate reappearance");
+    assert!(service.execute_restore_cleanup(request, evidence, &allowed).await.is_err());
+    assert!(storage.objects.head(&Path::from(key.as_str())).await.is_ok());
+    assert!(storage.objects.head(&Path::from(snapshot_key.as_str())).await.is_ok());
+    assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_snapshot_holds
+        WHERE holder_kind='restore' AND released_at IS NULL").await, 1);
+    assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_restore_cancellations").await, 0);
     assert_eq!(service.restore(restore).await, Err(ArtifactDataError::RestorePrecondition));
 }
