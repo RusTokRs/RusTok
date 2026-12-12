@@ -13,7 +13,7 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use moka::future::Cache;
+use rustok_cache::LocalCache;
 use rustok_api::{
     PLATFORM_FALLBACK_LOCALE, PortActor, PortContext, request::resolve_request_locale,
 };
@@ -64,7 +64,7 @@ struct TenantLocaleCacheKey {
 
 #[derive(Clone)]
 struct TenantLocaleCache {
-    cache: Cache<TenantLocaleCacheKey, Arc<TenantLocaleSnapshot>>,
+    cache: LocalCache<TenantLocaleCacheKey, Arc<TenantLocaleSnapshot>>,
     versions: TenantCacheVersions,
     hits: Arc<AtomicU64>,
     misses: Arc<AtomicU64>,
@@ -83,11 +83,11 @@ impl TenantLocaleCache {
 
     fn with_limits(max_weight_bytes: u64, max_tenant_versions: usize) -> Self {
         Self {
-            cache: Cache::builder()
-                .time_to_live(TENANT_LOCALE_CACHE_TTL)
-                .weigher(tenant_locale_entry_weight)
-                .max_capacity(max_weight_bytes)
-                .build(),
+            cache: LocalCache::weighted(
+                TENANT_LOCALE_CACHE_TTL,
+                max_weight_bytes,
+                tenant_locale_entry_weight,
+            ),
             hits: Arc::new(AtomicU64::new(0)),
             misses: Arc::new(AtomicU64::new(0)),
             db_queries: Arc::new(AtomicU64::new(0)),
@@ -203,8 +203,7 @@ impl TenantLocaleCache {
         let invalidation = self.versions.invalidate(tenant_id);
 
         if invalidation.clear_all {
-            self.cache.invalidate_all();
-            self.cache.run_pending_tasks().await;
+            self.cache.invalidate_all().await;
             return;
         }
 
@@ -212,15 +211,13 @@ impl TenantLocaleCache {
             self.cache
                 .invalidate(&self.cache_key(tenant_id, old_version))
                 .await;
-            self.cache.run_pending_tasks().await;
         }
     }
 
     async fn invalidate_all(&self) {
         self.invalidations.fetch_add(1, Ordering::Relaxed);
         self.versions.invalidate_all();
-        self.cache.invalidate_all();
-        self.cache.run_pending_tasks().await;
+        self.cache.invalidate_all().await;
     }
 
     #[cfg(test)]
