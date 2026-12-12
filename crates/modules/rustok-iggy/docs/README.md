@@ -135,12 +135,21 @@ partition identity, and first-generation settlement checks the complete
 inventory. Normal offset progress is allowed. This is an observational
 contract, not proof against metadata-preserving restore.
 
-Rollout remains incomplete: existing unregistered generation-1 installations
-retain their prior deployment-owned contract until historical adoption is
-implemented. Do not enroll them by treating an observed replacement group as
-original. The first-route installer must still integrate fresh enrollment
-before business publication; an installation with history cannot use this
-command. No live enrollment/restart evidence has been obtained.
+Historical adoption is a separate Events operator operation documented in
+[server event transport](../../../../apps/server/docs/event-transport.md#historical-subscription-adoption).
+Apply both first-inventory and admission-kind migrations. A historical
+record retains the verified drained tail for each partition; its stored
+positions are minimum recovery offsets, not values to write back to the
+broker. Runtime reuses initialized-boundary verification, and settlement
+rejects a missing or lower tail. Existing fresh records retain their
+pristine meaning; generation-2 evidence is unchanged.
+
+Rollout remains incomplete: unregistered generation-1 installations retain
+their prior deployment-owned startup contract until mandatory admission is
+integrated. The first-route installer must integrate fresh enrollment
+before business publication; an installation with history cannot use the
+fresh command. No live adoption, enrollment or restart evidence has been
+obtained.
 
 ### Initialize the first checkpoint
 
