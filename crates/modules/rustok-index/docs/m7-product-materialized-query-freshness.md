@@ -233,7 +233,9 @@ contracts are now complete. Remaining work before Storefront cutover is no longe
 policy or owner clock:
 
 - review the retained PostgreSQL packets against the selected deployment profile before admission;
-- retain the typed incremental route's separate crash-between-commit-and-ack/redelivery evidence;
+- review the [isolated M7 Events evidence](https://github.com/RusTokRs/RusTok/actions/runs/48957058792):
+  Product/ProductVariant retry after a durable write and before acknowledgement,
+  plus exact committed SalesChannel delivery through the configured Iggy host;
 - retain broker evidence for locale fan-out; the
   [owner-to-Index fixture](m7-product-materialized-query-freshness-postgres-harness.md#scenario-3-productupdated-locale-fan-out)
   covers the durable ledger, Outbox relay and repeated Index application;

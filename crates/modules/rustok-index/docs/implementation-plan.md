@@ -1,7 +1,8 @@
 # Implementation plan for `rustok-index`
 
-The active materialized read work is [M7](#m7---first-vertical-slice), with outstanding
-M5/M6 delivery and recovery evidence. [Query Graph delivery](#query-graph-delivery)
+The active materialized read work is M8. The isolated live Events gate for
+[M7](#m7---first-vertical-slice) passed; deployment admission and outstanding
+M5/M6 delivery and recovery evidence remain separate. [Query Graph delivery](#query-graph-delivery)
 starts with a single Direct Product list binding. The
 [accepted ADR](../../../../DECISIONS/2026-12-03-index-query-graph.md) governs future
 strategy qualification; no second strategy is admitted for this operation.
@@ -93,7 +94,8 @@ pull requests record checks and PostgreSQL runs that were not executed.
 ## Current state
 
 - Rewrite status: `in_progress`
-- Current milestone: `M7 - Product/ProductVariant/SalesChannel bounded replay graph (live sources, Product/ProductVariant/SalesChannel tombstones, and bounded reconciliation source-complete; incremental events, persisted readiness, durable Product-to-Channel relations, consumer cutover, and retained evidence open)`
+- Current milestone: `M8 - scoped relations and commerce inputs`. The isolated M7
+  Events gate passed; persisted deployment readiness and consumer cutover remain open.
 - FFA status: `in_progress`
 - FBA status: `in_progress`
 - M0 code reset: `complete`
@@ -501,8 +503,8 @@ needed for Direct.
       cursor/count, aggregate order that excludes unmatched values at both
       levels, and a tombstoned grandchild. For governed roots, a stale target
       anywhere on a referenced chain excludes the root before page/count.
-      Unreferenced links do not affect the result. Storefront stays Direct; this work
-      does not close the independent live M7 Events gate.
+      Unreferenced links do not affect the result. Storefront stays Direct;
+      the M7 Events gate was verified separately.
 - [ ] **Integrate locale and pagination.** Prove one identity per product across
       translations and links, requested/fallback display versus any-locale title match,
       wildcard and collation equivalence, exact decimal/null order and stable ties.
@@ -1031,14 +1033,14 @@ deletes, and live/tombstone coexistence fails closed.
 Product and Channel crates own normalized storage, revisions, and tombstones without
 depending on Index. `rustok-distribution` owns the selected generic bridges. Index owns
 schema/source/runtime contracts, reconciliation, and mutation persistence. Runtime
-capability presence does not establish persisted schema readiness. The remaining
-M7 development gate is fresh incremental Events evidence on the selected live
-Iggy profile: retain outcomes for Product, ProductVariant, and SalesChannel
-on the candidate revision, including retry after durable write and before
-acknowledgement. Earlier live runs and fresh PostgreSQL/Outbox or
-transport-neutral runs do not substitute for that run. Storefront remains
-Direct; deploying a materialized candidate still needs separate release
-admission and is not required to start M8. Historical local PostgreSQL 16.13
+capability presence does not establish persisted schema readiness. The
+[2026-12-12 isolated Iggy run](https://github.com/RusTokRs/RusTok/actions/runs/48957058792)
+closed the M7 development Events gate on `d1965df`. Product and ProductVariant
+redelivered after a durable Index write and before acknowledgement;
+SalesChannel reached its committed owner revision before the acknowledgement
+observation. Both named tests passed without skips against PostgreSQL 16.16
+and Iggy 0.10.0. Storefront remains Direct; deploying a materialized candidate
+still needs separate release admission. Historical local PostgreSQL 16.13
 coverage includes the retained relation
 convergence, delete/recreate, linked target availability and checkpoint retry,
 locale absence and key4 promotion packets. The

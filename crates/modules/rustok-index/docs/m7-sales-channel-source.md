@@ -154,7 +154,12 @@ reached the SalesChannel completion assertion, but the old fixture assumed
 revision 1. The first Channel is promoted to the default before its create
 event, advancing the owner revision. The fixture now compares the actual
 committed owner revision and live Index row before accepting the broker
-offset. Fresh live SalesChannel evidence remains open until this run passes.
+offset. The [2026-12-12 isolated rerun](https://github.com/RusTokRs/RusTok/actions/runs/48957058792)
+on commit `d1965df` passed both the Product/ProductVariant redelivery and the
+SalesChannel configured-Iggy test, without skips, on PostgreSQL 16.16 and
+Iggy 0.10.0. SalesChannel reached the exact committed owner revision before
+the broker offset was accepted. This closes the isolated M7 Events gate,
+not deployment admission or a storefront cutover.
 
 ## Explicitly open
 
@@ -185,8 +190,8 @@ compiled both test targets and passed real Product/ProductVariant redelivery.
 The SalesChannel test stopped before its delivery assertions: it still looked
 for the previously shared raw transport rather than the configured journal
 publisher's broker. The fixture now reads offsets from that publisher's actual
-broker without exposing a new transport handle. The replacement CI run is
-required before treating SalesChannel Iggy delivery as verified.
+broker without exposing a new transport handle. The later passing CI run is
+recorded above.
 
 The fixture correction [compiled in CI](https://github.com/RusTokRs/RusTok/actions/runs/48857361984).
 The run stopped before either live test because Docker Hub authentication timed
