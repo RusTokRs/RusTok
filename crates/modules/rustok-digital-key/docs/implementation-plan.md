@@ -88,6 +88,20 @@ API. The inventory provides the source document IDs for journal lookup.
 
 ## Verification
 
+For the two-profile pilot, run one end-to-end scenario from the workspace root.
+It builds only Core and Digital Keys + Accounting, starts a private PostgreSQL
+cluster on loopback, checks the two registries across restart and exercises
+import, issue and one idempotent journal posting over the host APIs. It does
+not use an existing database, contact Magento or launch the admin UI.
+
+```sh
+python3 scripts/verify/verify-digital-keys-pilot.py --pg-bin /path/to/postgresql/bin
+```
+
+Use Python 3.11+, OpenSSL and a non-root account with PostgreSQL binaries
+matching the test environment. The test creates and removes its own cluster
+and uses only generated credentials and synthetic stock.
+
 - `cargo xtask module lint digital_key`
 - `cargo xtask module validate digital_key`
 - `cargo check -p rustok-digital-key`
