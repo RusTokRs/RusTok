@@ -3,7 +3,7 @@ use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
 use rustok_ui_core::UiRouteContext;
 use rustok_ui_leptos::{Button, ButtonVariant, Size};
 
-use crate::{core::{media_has_next_page, pickable_image}, i18n::t, transport};
+use crate::{core::{media_has_next_page, media_page_needs_reset, pickable_image}, i18n::t, transport};
 
 const PAGE_SIZE: i32 = 12;
 
@@ -46,6 +46,18 @@ pub fn MediaImagePicker(on_pick: Callback<String>, disabled: Signal<bool>) -> im
         let term = draft_search.get_untracked().trim().to_owned();
         if query.get_untracked() != (1, term.clone()) {
             query.set((1, term));
+        } else {
+            retry.update(|value| *value = value.saturating_add(1));
+        }
+    };
+    let change_page = move |next: i32| {
+        if disabled.get_untracked() {
+            return;
+        }
+        if query.get_untracked().0 == next {
+            retry.update(|value| *value = value.saturating_add(1));
+        } else {
+            query.update(|query| query.0 = next);
         }
     };
     let library = Resource::new(
@@ -63,10 +75,21 @@ pub fn MediaImagePicker(on_pick: Callback<String>, disabled: Signal<bool>) -> im
                 return None;
             }
             let term = (!selected_query.1.is_empty()).then(|| selected_query.1.clone());
-            let result =
-                transport::fetch_media_images(selected_query.0, PAGE_SIZE, token, loaded_scope.2.clone(), term)
-                    .await;
-            Some((selected_query, loaded_scope, revision, result))
+            let mut displayed_page = selected_query.0;
+            let mut result = transport::fetch_media_images(
+                displayed_page, PAGE_SIZE, token.clone(), loaded_scope.2.clone(), term.clone(),
+            ).await;
+            if result.as_ref().is_ok_and(|library| {
+                media_page_needs_reset(displayed_page, PAGE_SIZE, library.total)
+            }) {
+                displayed_page = 1;
+                result = transport::fetch_media_images(
+                    displayed_page, PAGE_SIZE, token, loaded_scope.2.clone(), term,
+                ).await;
+            }
+            // Keep the original request identity for stale-result checks;
+            // the displayed page can differ after first-page recovery.
+            Some((selected_query, loaded_scope, revision, displayed_page, result))
         },
     );
 
@@ -109,7 +132,7 @@ pub fn MediaImagePicker(on_pick: Callback<String>, disabled: Signal<bool>) -> im
                 <Suspense fallback=move || view! { <p role="status">{loading_label.get_value()}</p> }>
                     {move || library.get().map(|result| {
                         let (empty_label, previous_label, next_label) = labels.get_value();
-                        let Some((loaded_query, loaded_scope, revision, result)) = result else {
+                        let Some((loaded_query, loaded_scope, revision, displayed_page, result)) = result else {
                             return ().into_any();
                         };
                         if loaded_query != query.get() || loaded_scope != scope.get() || !loaded_scope.1
@@ -129,7 +152,7 @@ pub fn MediaImagePicker(on_pick: Callback<String>, disabled: Signal<bool>) -> im
                                 </div>
                             }.into_any(),
                         };
-                        let current = loaded_query.0;
+                        let current = displayed_page;
                         let has_next = media_has_next_page(current, PAGE_SIZE, library.total);
                         let images = library.items.into_iter().filter(pickable_image).collect::<Vec<_>>();
                         view! {
@@ -168,11 +191,11 @@ pub fn MediaImagePicker(on_pick: Callback<String>, disabled: Signal<bool>) -> im
                                 <div class="flex items-center gap-3 text-sm">
                                     <Button variant=ButtonVariant::Link size=Size::Sm
                                         disabled=move || disabled.get() || current <= 1
-                                        on_click=Box::new(move || query.update(|query| query.0 = (current - 1).max(1)))>{previous_label}</Button>
+                                        on_click=Box::new(move || change_page((current - 1).max(1)))>{previous_label}</Button>
                                     <span>{current}</span>
                                     <Button variant=ButtonVariant::Link size=Size::Sm
                                         disabled=move || disabled.get() || !has_next
-                                        on_click=Box::new(move || if has_next { query.update(|query| query.0 = current + 1); })>{next_label}</Button>
+                                        on_click=Box::new(move || if has_next { change_page(current + 1); })>{next_label}</Button>
                                 </div>
                             </div>
                         }.into_any()
