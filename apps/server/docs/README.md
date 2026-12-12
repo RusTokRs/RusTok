@@ -1389,6 +1389,16 @@ When Redis rate limiting is enabled, startup accepts the same explicit
 continues to defer to the environment resolver; rate limiting and cache
 construction therefore cannot disagree about whether a Redis target is configured.
 
+Tenant resolution data and negative entries continue to use the CacheService
+backend factories, including their generation and degradation policy.
+Tenant hit/miss, negative-cache and coalescing counters are now replica-local
+in every backend mode. They do not execute Redis INCR/GET or change counter
+authority during Redis failure and recovery. Aggregate these counters across
+replicas in Prometheus rather than summing a Redis-wide counter exposed by
+each replica. Existing backend occupancy/eviction stats retain their backend
+contract. No Redis data migration is needed. Focused counter regression
+authored, not executed.
+
 The module event dispatcher and its four startup-owned recovery workers
 (paid-order labels, marketplace financial, payment-provider events and
 product-media release) now share one per-runtime synchronous registration
