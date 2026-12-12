@@ -289,6 +289,56 @@ async fn object_put_key_collision_does_not_overwrite_or_delete_existing_bytes() 
 }
 
 #[tokio::test]
+async fn object_read_rejects_provider_size_and_digest_drift() {
+    let database = Database::connect("sqlite::memory:").await.unwrap();
+    for migration in ModulesModule.migrations() {
+        migration
+            .up(&sea_orm_migration::SchemaManager::new(&database))
+            .await
+            .unwrap();
+    }
+    let scope = test_scope(Uuid::new_v4(), "sample_module");
+    setup_test_serving_namespace(&database, &scope).await;
+    let storage = StorageRuntime::in_memory();
+    let broker = SeaOrmArtifactDataObjectBroker::new(
+        database.clone(),
+        storage.clone(),
+        ExactArtifactDataAuthorizer { scope: scope.clone() },
+    );
+    broker.put_object(&scope, ArtifactDataObjectUpload {
+        name: "original".into(),
+        content_type: "application/octet-stream".into(),
+        data: Bytes::from_static(b"original"),
+        expected_revision: None,
+        idempotency_key: Uuid::new_v4(),
+    }).await.unwrap();
+    let stored = find_artifact_data_object(&database, &scope, "original")
+        .await.unwrap().unwrap();
+    let path = Path::from(stored.storage_key.as_str());
+
+    for bytes in [
+        Bytes::from(vec![0; MAX_SANDBOX_ARTIFACT_OBJECT_BYTES + 1]),
+        Bytes::from_static(b"short"),
+        Bytes::from_static(b"changed!"),
+    ] {
+        storage.objects.put(&path, bytes.into()).await.unwrap();
+        assert!(matches!(
+            broker.read_object(&scope, "original").await,
+            Err(ArtifactDataError::ObjectIntegrity)
+        ));
+        assert_eq!(
+            broker.get_object(&scope, "original").await.unwrap().unwrap(),
+            stored.object
+        );
+    }
+    storage.objects.put(&path, Bytes::from_static(b"original").into()).await.unwrap();
+    assert_eq!(
+        broker.read_object(&scope, "original").await.unwrap().unwrap().data,
+        Bytes::from_static(b"original")
+    );
+}
+
+#[tokio::test]
 async fn object_delete_is_revisioned_idempotent_and_queues_private_bytes() {
     let database = Database::connect("sqlite::memory:")
         .await

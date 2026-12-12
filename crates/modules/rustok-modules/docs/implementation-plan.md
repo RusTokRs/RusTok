@@ -3896,3 +3896,14 @@ This does not couple direct tenant_modules edits to the cursor or prove that
 a manually supplied successor digest describes the current policy; the
 existing content observation remains necessary. Privileged DDL, restores
 and pre-cutover lost history are not covered. Source regressions unrun.
+
+### Private object read bound
+
+The direct sandbox object broker now reuses the existing snapshot/restore
+verified-object reader. The sandbox metadata limit remains unchanged; the
+provider's response metadata must match the committed size before allocation,
+and streamed chunks cannot extend the accumulated body beyond that size.
+The exact digest is verified before returning bytes. Integrity failures keep
+the broker's ObjectIntegrity contract and never mutate owner metadata or
+repair storage. Source regression covers oversized, truncated and same-size
+changed provider objects, followed by a valid read; execution pending.

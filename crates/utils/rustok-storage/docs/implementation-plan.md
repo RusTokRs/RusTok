@@ -352,3 +352,9 @@ on unrelated operations. Local exact cleanup rejects writable descendants,
 including when the final object is absent, consistent with offline tooling.
 Actual concurrent power-loss durability and provider behavior remain unverified;
 source regressions authored, not executed.
+
+Consumer contract review: the private Modules object broker now reuses its
+owner's existing bounded snapshot/restore reader instead of collecting an
+unbounded provider response before integrity validation. The sandbox limit
+and public error contract are unchanged. No shared Storage CRUD facade is
+introduced. Source regression authored, unrun.
