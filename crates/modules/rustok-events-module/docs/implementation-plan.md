@@ -266,12 +266,23 @@ their deployment-owned startup contract during this staged rollout.
 Completion rows alone cannot establish group identity or prove that pending
 offsets survived.
 
-Next: implement controlled historical adoption, integrate fresh enrollment
-before installer publication, then require the durable binding for every
-generation-1 startup. Do not infer historical identity or silently recreate
-a group. Generation-2 release evidence remains its own authority. Verify
-migration, restart, lost-group rejection and live multi-owner behavior;
-source regressions are authored but unrun.
+Historical adoption is now implemented in the supported server composition
+as a distinct immutable admission kind. Events requires exact non-host group
+coverage, checks Forum Search owner heads, Module Build settlement and the
+paused Social Graph receipt/drain observation, verifies all neutral receipts
+and exact host/WAL settlement, then re-observes the same broker before
+recording the existing physical groups and acknowledged tails. No target
+route, successor reservation or offset write is necessary. The stored
+historical tails become minimum offsets for future admission and settlement.
+Unknown owner groups and incomplete history refuse adoption. This records
+a new settled baseline; it does not prove an unrecorded original group ID.
+
+Next: integrate fresh enrollment before installer publication, then require
+the durable binding for every generation-1 startup after supported
+deployment adoption. Do not silently recreate a group. Generation-2 release
+evidence remains its own authority. Verify migration, restart, lost-group
+rejection and live multi-owner behavior; source regressions are authored
+but unrun.
 
 ## Host-global authority boundary
 
