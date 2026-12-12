@@ -16,7 +16,7 @@ pub enum AggregateOrderValidationError {
     AggregateRequiresManyLink(FieldPath),
     #[error("many-link aggregate ordering requires a supported ordered scalar field: {0:?}")]
     AggregateRequiresOrderedScalar(FieldPath),
-    #[error("scoped aggregate ordering requires one mandatory positive scope per hop: {0:?}")]
+    #[error("scoped aggregate ordering requires one mandatory positive scope through the final many-link: {0:?}")]
     AmbiguousScopedAggregateOrdering(FieldPath),
 }
 
@@ -55,7 +55,6 @@ impl SchemaRegistry {
             .iter()
             .filter(|order| order.direction.aggregate().is_some())
         {
-            matching_child_predicates(query.filter.as_ref(), &order.field)?;
             let resolved = self
                 .resolve_field(&query.schema, &order.field)
                 .map_err(|error| match error {
@@ -69,6 +68,11 @@ impl SchemaRegistry {
                     order.field.clone(),
                 ));
             }
+            matching_child_predicates(
+                query.filter.as_ref(),
+                &order.field,
+                resolved.last_many_hop,
+            )?;
             if !resolved.field.sortable {
                 return Err(QueryValidationError::FieldNotSortable {
                     schema: resolved.schema.clone(),
@@ -91,18 +95,20 @@ impl SchemaRegistry {
     }
 }
 
-/// Resolve the mandatory scope on each hop of the order path. No scope on the
-/// first hop preserves unscoped ordering; a partially scoped chain is ambiguous.
+/// Resolve mandatory scopes through the final many-link. Suffix links with
+/// cardinality one cannot supply a competing child, so need no extra scope.
+/// No scope on the first hop still selects unrestricted aggregate ordering.
 pub(crate) fn matching_child_predicates<'a>(
     filter: Option<&'a FilterExpr>,
     path: &FieldPath,
+    last_many_hop: usize,
 ) -> Result<Vec<&'a FilterExpr>, AggregateOrderValidationError> {
     let Some(mut predicate) = filter else {
         return Ok(Vec::new());
     };
     let invalid = || AggregateOrderValidationError::AmbiguousScopedAggregateOrdering(path.clone());
     let mut scopes = Vec::new();
-    for link in path.links() {
+    for link in path.links().iter().take(last_many_hop) {
         let mut found = None;
         collect_positive_scope(predicate, link, &mut found).map_err(|()| invalid())?;
         match found {
@@ -254,6 +260,31 @@ mod tests {
                     .is_ok()
             );
         }
+    }
+
+    #[test]
+    fn scoped_aggregate_allows_a_singular_suffix_but_not_an_unscoped_many_hop() {
+        let children = LinkName::new("children").unwrap();
+        let path = FieldPath::linked(
+            [children.clone(), LinkName::new("base_price").unwrap()],
+            FieldName::new("score").unwrap(),
+        );
+        let predicate = FilterExpr::IsNull(
+            FieldPath::linked([children.clone()], FieldName::new("score").unwrap()),
+            false,
+        );
+        let filter = FilterExpr::AnyLinked {
+            link: children,
+            predicate: Box::new(predicate.clone()),
+        };
+        assert_eq!(
+            matching_child_predicates(Some(&filter), &path, 1).unwrap(),
+            vec![&predicate],
+        );
+        assert!(matches!(
+            matching_child_predicates(Some(&filter), &path, 2),
+            Err(AggregateOrderValidationError::AmbiguousScopedAggregateOrdering(_))
+        ));
     }
 
     #[test]

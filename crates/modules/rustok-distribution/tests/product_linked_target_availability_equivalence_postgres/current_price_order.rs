@@ -540,6 +540,9 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
         ]
     );
     assert_pages(&port, query.clone(), &expected).await?;
+    let (stored_port, stored_query) =
+        build_stored_price_product_query(database, &frozen, &allowed).await?;
+    assert_pages(&stored_port, stored_query.clone(), &expected).await?;
 
     let shadow = scoped_connection(
         &database.database_url,
@@ -578,8 +581,19 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
     let stale = port.execute_query(query.clone()).await?;
     assert!(!stale.has_more);
     assert_ids_ordered(stale, &[PRODUCT_B_ID], 1);
+    assert_ids_ordered(
+        stored_port.execute_query(stored_query.clone()).await?,
+        &[PRODUCT_B_ID],
+        1,
+    );
     // Refresh only Price. The same Product and Variant edges are still valid.
     apply_base_price_index_snapshot(&database.mutation, &current).await?;
+    assert_ids_ordered(
+        stored_port.execute_query(stored_query.clone()).await?,
+        &[PRODUCT_B_ID],
+        1,
+    );
+    publish_base_price_index_links(&database.mutation, destination, &current).await?;
     let expected = owner_order(&current, &allowed);
     assert_eq!(
         expected,
@@ -589,6 +603,7 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
         ]
     );
     assert_pages(&port, query.clone(), &expected).await?;
+    assert_pages(&stored_port, stored_query.clone(), &expected).await?;
 
     // The fixture links only the alpha/USD scope. An unfiltered aggregate also
     // keeps Products with no eligible price, sorting them after priced Products.
@@ -623,6 +638,14 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
     apply_base_price_index_snapshot(&database.mutation, &absent).await?;
     publish_base_price_index_links(&database.mutation, destination, &absent).await?;
     assert_scope_edges(database, 3, 1).await?;
+    assert_page_pair(
+        &stored_port,
+        stored_query.clone(),
+        (Decimal::new(1525, 2), PRODUCT_B_ID),
+        PRODUCT_A_ID,
+    )
+    .await?;
+
     assert_ids_ordered(
         port.execute_query(include_unpriced.clone()).await?,
         &[PRODUCT_B_ID],
@@ -702,6 +725,13 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
     )
     .await?;
     publish_base_price_index_links(&database.mutation, destination, &free).await?;
+    assert_page_pair(
+        &stored_port,
+        stored_query.clone(),
+        (Decimal::ZERO, PRODUCT_B_ID),
+        PRODUCT_A_ID,
+    )
+    .await?;
     assert_link_amounts(
         &link_port,
         &link_query,
@@ -726,6 +756,7 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
         ))
         .await?;
     assert_link_amounts(&link_port, &link_query, &[(EXTRA_VARIANT_ID, None)]).await?;
+    assert_ids_ordered(stored_port.execute_query(stored_query).await?, &[], 0);
 
     database
         .writer
@@ -740,6 +771,141 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
     ));
     fence.rollback().await?;
     Ok(())
+}
+
+// The Product root is a bounded comparison fixture. Its edges point straight
+// at the real scoped Variant projections, not at rewritten Product records.
+async fn build_stored_price_product_query(
+    database: &TestDatabase,
+    snapshot: &StorefrontVariantBasePriceSnapshot,
+    allowed: &[Uuid],
+) -> TestResult<(PostgresIndexQueryPort, IndexQuery)> {
+    let root_schema = comparison_schema("product-price-order")?;
+    let scope_schema = base_price_link_index_schema()?;
+    let scopes = LinkName::new("price_scopes")?;
+    let price = LinkName::new("price")?;
+    let id = FieldName::new("id")?;
+    let root = IndexSchema {
+        reference: root_schema.clone(),
+        locale_mode: LocaleMode::None,
+        fields: vec![IndexField {
+            name: id.clone(),
+            value_type: IndexValueType::Uuid,
+            nullable: false,
+            cardinality: FieldCardinality::One,
+            selectable: true,
+            filterable: true,
+            sortable: false,
+        }],
+        links: vec![IndexLink {
+            name: scopes.clone(),
+            source_fields: vec![id.clone()],
+            target_schema: scope_schema.reference.clone(),
+            target_fields: vec![FieldName::new("variant_id")?],
+            cardinality: LinkCardinality::Many,
+        }],
+    };
+    let mut registry = SchemaRegistry::new();
+    registry.register_batch([
+        root.clone(),
+        scope_schema.clone(),
+        base_price_index_schema()?,
+    ])?;
+    PostgresSchemaRegistrationStore::new(database.mutation.clone())
+        .register(TENANT_ID, &root)
+        .await?;
+    let mut products = BTreeMap::<Uuid, Vec<LinkedEntityKey>>::new();
+    for row in snapshot.items() {
+        products
+            .entry(row.item.product_id)
+            .or_default()
+            .push(LinkedEntityKey {
+                schema: scope_schema.reference.clone(),
+                entity_id: base_price_index_entity_id(
+                    row.item.variant_id,
+                    CHANNEL_A_ID,
+                    CHANNEL,
+                    CURRENCY,
+                ),
+                locale: None,
+            });
+    }
+    let store = PostgresMutationStore::new(database.mutation.clone());
+    for (product_id, targets) in products {
+        store
+            .apply(
+                &registry,
+                &MutationDelivery::from_event(
+                    "m8-stored-price-product-comparison",
+                    IndexMutation::Upsert {
+                        event_id: Uuid::new_v4(),
+                        record: IndexRecord {
+                            key: EntityKey {
+                                tenant_id: TENANT_ID,
+                                schema: root_schema.clone(),
+                                entity_id: product_id,
+                                locale: None,
+                            },
+                            source_version: 1,
+                            fields: BTreeMap::from([(id.clone(), IndexValue::Uuid(product_id))]),
+                            links: vec![IndexLinkValue {
+                                name: scopes.clone(),
+                                targets,
+                            }],
+                        },
+                    },
+                )?,
+            )
+            .await?;
+    }
+    let mut admissions = PostgresIndexQueryAdmissionCatalog::new();
+    register_base_price_query_admission(&mut admissions)?;
+    register_base_price_link_query_admission(&mut admissions)?;
+    admissions.require_current_link_targets("product", root_schema.clone())?;
+    let field = |name| FieldName::new(name).map(|field| FieldPath::linked([scopes.clone()], field));
+    let query = IndexQuery {
+        scope: IndexQueryScope {
+            tenant_id: TENANT_ID,
+            locale: None,
+        },
+        schema: root_schema,
+        fields: vec![FieldPath::new(id)],
+        filter: Some(FilterExpr::AnyLinked {
+            link: scopes.clone(),
+            predicate: Box::new(FilterExpr::And(vec![
+                FilterExpr::In(
+                    field("variant_id")?,
+                    allowed.iter().copied().map(IndexValue::Uuid).collect(),
+                ),
+                FilterExpr::Eq(field("channel_id")?, IndexValue::Uuid(CHANNEL_A_ID)),
+                FilterExpr::Eq(
+                    field("channel_slug")?,
+                    IndexValue::String(CHANNEL.to_owned()),
+                ),
+                FilterExpr::Eq(
+                    field("currency_code")?,
+                    IndexValue::String(CURRENCY.to_owned()),
+                ),
+            ])),
+        }),
+        order_by: vec![OrderExpr {
+            field: FieldPath::linked([scopes, price], FieldName::new("amount")?),
+            direction: OrderDirection::MinAsc,
+        }],
+        pagination: Pagination::Cursor {
+            first: 1,
+            after: None,
+        },
+        include_exact_count: true,
+    };
+    Ok((
+        PostgresIndexQueryPort::with_admissions(
+            database.query.clone(),
+            Arc::new(registry),
+            admissions,
+        ),
+        query,
+    ))
 }
 
 fn scoped_price_link_read(

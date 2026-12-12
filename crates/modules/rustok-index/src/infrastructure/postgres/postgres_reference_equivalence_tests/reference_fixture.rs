@@ -5,7 +5,7 @@ use std::{cmp::Ordering, collections::BTreeMap};
 use crate::{
     CursorCodec, EntityKey, ExecutableQueryPlan, FieldPath, FilterExpr, IndexNestedRelationItem,
     IndexNestedRelationProjection, IndexProjectedValue, IndexQuery, IndexQueryItem, IndexQueryPage,
-    IndexRecord, IndexRelationIdentity, IndexValue, LinkName, ManyOrderAggregate, OrderDirection,
+    IndexRecord, IndexRelationIdentity, IndexValue, LinkCardinality, LinkName, ManyOrderAggregate, OrderDirection,
     OrderExpr, Pagination, PlannedField, SchemaRegistry, application::matching_child_predicates,
 };
 
@@ -347,7 +347,17 @@ impl<'a> ReferenceFixture<'a> {
                 .into_iter()
                 .next();
         };
-        let predicates = matching_child_predicates(query.filter.as_ref(), &order.field)
+        let mut schema = &query.schema;
+        let mut last_many_hop = 0;
+        for (index, name) in order.field.links().iter().enumerate() {
+            let link = self.registry.get(schema).unwrap().schema.links.iter()
+                .find(|link| link.name == *name).unwrap();
+            if link.cardinality == LinkCardinality::Many {
+                last_many_hop = index + 1;
+            }
+            schema = &link.target_schema;
+        }
+        let predicates = matching_child_predicates(query.filter.as_ref(), &order.field, last_many_hop)
             .expect("the reference query's scoped aggregate should validate");
         let values = self
             .relation_chains(record, order.field.links())

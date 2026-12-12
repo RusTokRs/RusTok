@@ -498,8 +498,9 @@ needed for Direct.
       of the current entity, including nested scopes. They preserve independent
       `And`, match page and exact-count semantics, and keep projections
       unfiltered by the match. Explicit `MIN`/`MAX` uses values from the
-      matching chain when each hop on the order path has one mandatory positive
-      scope. The PostgreSQL fixture covers split matches, nested negation,
+      matching chain when every hop through the final many-link has one mandatory
+      positive scope. A trailing single link cannot choose a competing child and
+      needs no additional existential scope. The PostgreSQL fixture covers split matches, nested negation,
       cursor/count, aggregate order that excludes unmatched values at both
       levels, and a tombstoned grandchild. For governed roots, a stale target
       anywhere on a referenced chain excludes the root before page/count.
@@ -595,7 +596,10 @@ needed for Direct.
       modify Product/Variant records or register a hosted query strategy.
       A separate opt-in read rule checks the exact current Price row and
       matching edge, or a current scoped tombstone and no edge. A missing
-      edge or tombstone is not absence and never enters the count.
+      edge or tombstone is not absence and never enters the count. A bounded
+      Product fixture now sorts through those actual stored scope and Price
+      rows, exercising minimum price, cursor and count before and after
+      refresh. The fixture anchors are not published Product membership.
       Contextual price-list, regional, quantity and time-window rules are not
       admitted.
 - [ ] **Qualify SQL join for a shared database.** Use a concrete Product/Channel

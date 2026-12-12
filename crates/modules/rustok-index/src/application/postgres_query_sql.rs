@@ -631,8 +631,20 @@ fn compile_many_order_aggregate(
     let mut from_sql = String::new();
     let mut predicates = Vec::new();
     let mut terminal_alias = None;
-    let child_predicates = matching_child_predicates(plan.filter.as_ref(), &field.path)
-        .map_err(|_| PostgresQueryCompileError::InvalidScopedFilter)?;
+    let last_many_hop = plan
+        .joins
+        .iter()
+        .filter(|join| {
+            join.cardinality == LinkCardinality::Many && field.path.links().starts_with(&join.path)
+        })
+        .map(|join| join.path.len())
+        .max()
+        .ok_or_else(|| {
+            PostgresQueryCompileError::ManyTraversalMismatch(field.path.links().to_vec())
+        })?;
+    let child_predicates =
+        matching_child_predicates(plan.filter.as_ref(), &field.path, last_many_hop)
+            .map_err(|_| PostgresQueryCompileError::InvalidScopedFilter)?;
 
     for (index, link_name) in field.path.links().iter().enumerate() {
         path.push(link_name.clone());

@@ -110,6 +110,7 @@ pub(super) struct ResolvedField<'a> {
     pub(super) schema: &'a SchemaRef,
     pub(super) field: &'a IndexField,
     pub(super) traverses_many: bool,
+    pub(super) last_many_hop: usize,
 }
 
 impl SchemaRegistry {
@@ -472,9 +473,9 @@ impl SchemaRegistry {
         let mut registered = self
             .get(root)
             .ok_or_else(|| SchemaRegistryError::SchemaNotFound(root.clone()))?;
-        let mut traverses_many = false;
+        let mut last_many_hop = 0;
 
-        for link_name in path.links() {
+        for (index, link_name) in path.links().iter().enumerate() {
             let link = registered
                 .schema
                 .links
@@ -484,7 +485,9 @@ impl SchemaRegistry {
                     schema: registered.schema.reference.clone(),
                     link: link_name.clone(),
                 })?;
-            traverses_many |= link.cardinality == LinkCardinality::Many;
+            if link.cardinality == LinkCardinality::Many {
+                last_many_hop = index + 1;
+            }
             registered = self
                 .get(&link.target_schema)
                 .ok_or_else(|| SchemaRegistryError::SchemaNotFound(link.target_schema.clone()))?;
@@ -503,7 +506,8 @@ impl SchemaRegistry {
         Ok(ResolvedField {
             schema: &registered.schema.reference,
             field,
-            traverses_many,
+            traverses_many: last_many_hop > 0,
+            last_many_hop,
         })
     }
 }

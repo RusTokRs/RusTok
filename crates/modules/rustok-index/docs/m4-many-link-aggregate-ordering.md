@@ -86,14 +86,15 @@ string derived from typed text; the ordering expression itself remains `numeric`
 
 ### M8: order by matching children
 
-For a single mandatory positive `AnyLinked` scope, explicit aggregate order
-on that one-hop link applies the same child predicate inside the aggregate
-subquery. A lower or higher value on a nonmatching child cannot influence
-ordering. The page's root filter and exact-count SQL still use the original
-predicate; the count does not execute the aggregate. A scope under `Or` or
-`Not`, multiple scopes for that link, or a deeper aggregate path are rejected
-rather than inferring a matching set. Aggregates on other links and orders
-without a scope are unchanged.
+A mandatory positive `AnyLinked` scope applies the same child predicate
+inside the aggregate subquery. Scoped multi-hop order requires a single
+mandatory scope on every hop through the final many-link. A trailing
+single-link suffix needs no additional scope: each selected child reaches at
+most one candidate through it. A missing optional target contributes no
+value to `MIN` or `MAX`. A lower or higher value on a nonmatching child cannot
+influence ordering. The root page filter and exact count still use the
+original predicate; the count does not execute the aggregate. Ambiguous or
+incomplete many-link scopes fail closed. Unrestricted aggregates are unchanged.
 
 ## Compatibility boundary
 

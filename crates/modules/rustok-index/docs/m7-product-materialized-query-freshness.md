@@ -457,3 +457,12 @@ or tombstone is not an unpriced result. The PostgreSQL comparison covers
 confirmed no price, positive and zero prices, an owner write before refresh,
 and the loss of an edge or tombstone. No worker, hosted query admission,
 catalog completeness or storefront routing is implied.
+
+A bounded Product comparison also follows the stored scoped edges when
+sorting by the minimum amount. A matching scope selects its unique optional
+Price; another SKU's lower price cannot determine the order. The Product
+page and count exclude stale or broken membership. Price delivery alone does
+not restore a Product until its scoped links are current. Confirmed absence
+sorts after priced Products in ascending order, with genuine zero still
+encoded in the cursor. The Product anchors in this comparison are fixtures,
+not an installed relation source.
