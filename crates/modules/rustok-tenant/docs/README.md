@@ -105,7 +105,9 @@ domain contract and must not dissolve into middleware or host-specific logic.
   exact historical replay, and existing response ordering is preserved.
   Locale rows are inserted in bounded statements so large replacements do not
   hit SQLite's parameter limit; all batches still share one transaction,
-  revision, receipt and event set;
+  revision, receipt and event set. The Leptos editor delegates validation to
+  Tenant, with the native request-body byte limit rather than an independent
+  100-row restriction;
 - locale-policy reads obtain the tenant default and locale rows in one
   statement. SQLite resolves the parent through the same indexed UUID
   representations as tenant metadata, rejects ambiguous parents, and joins

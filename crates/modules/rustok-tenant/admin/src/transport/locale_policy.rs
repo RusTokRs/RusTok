@@ -28,9 +28,7 @@ pub async fn replace_site_languages(
 ) -> Result<SiteLanguageSaveOutcome, ServerFnError> {
     use rustok_api::PortErrorKind;
     use rustok_core::events::TransactionalEventBus;
-    use rustok_tenant::{
-        ReplaceTenantLocalePolicyRequest, TenantLocale, TenantLocalePolicyEntry, TenantService,
-    };
+    use rustok_tenant::TenantService;
 
     let Ok((runtime, context, scope, _)) = authorized_context(true).await else {
         return Ok(SiteLanguageSaveOutcome::Rejected(
@@ -42,15 +40,49 @@ pub async fn replace_site_languages(
             "Site language access is denied".to_string(),
         ));
     }
-    if input.idempotency_key.is_nil() || input.languages.len() > 100 {
-        return Ok(SiteLanguageSaveOutcome::Rejected(
-            "Invalid site languages request".to_string(),
-        ));
-    }
+    let (idempotency_key, replacement) = match decode_language_replacement(input) {
+        Ok(decoded) => decoded,
+        Err(message) => return Ok(SiteLanguageSaveOutcome::Rejected(message.to_string())),
+    };
     let key = format!(
-        "tenant-admin-languages:{}:{}",
-        context.actor.id, input.idempotency_key
+        "tenant-admin-languages:{}:{idempotency_key}",
+        context.actor.id
     );
+    let bus = runtime
+        .shared_get::<TransactionalEventBus>()
+        .ok_or_else(|| ServerFnError::new("Site language management is temporarily unavailable"))?;
+    let result = TenantService::with_event_bus(runtime.db_clone(), bus)
+        .replace_locale_policy(context.with_idempotency_key(key), replacement)
+        .await;
+    match result {
+        Ok(_) => Ok(SiteLanguageSaveOutcome::Saved),
+        Err(error)
+            if matches!(
+                error.kind,
+                PortErrorKind::Validation | PortErrorKind::Conflict
+            ) =>
+        {
+            Ok(SiteLanguageSaveOutcome::Rejected(format!(
+                "{} ({})",
+                error.message, error.code
+            )))
+        }
+        Err(error) => Err(public_error(error)),
+    }
+}
+
+#[cfg(feature = "ssr")]
+fn decode_language_replacement(
+    input: ReplaceSiteLanguagesInput,
+) -> Result<(uuid::Uuid, rustok_tenant::ReplaceTenantLocalePolicyRequest), &'static str> {
+    use rustok_tenant::{ReplaceTenantLocalePolicyRequest, TenantLocale, TenantLocalePolicyEntry};
+
+    // The native server function codec bounds the request body. Tenant owns
+    // policy validation; a transport-only row limit made larger policies
+    // readable but impossible to edit or replay in Admin.
+    if input.idempotency_key.is_nil() {
+        return Err("Invalid site languages request");
+    }
     let locales = input
         .languages
         .into_iter()
@@ -70,39 +102,15 @@ pub async fn replace_site_languages(
                 })
             },
         )
-        .collect::<Result<Vec<_>, _>>();
-    let Ok(locales) = locales else {
-        return Ok(SiteLanguageSaveOutcome::Rejected(
-            "Invalid language code".to_string(),
-        ));
-    };
-    let bus = runtime
-        .shared_get::<TransactionalEventBus>()
-        .ok_or_else(|| ServerFnError::new("Site language management is temporarily unavailable"))?;
-    let result = TenantService::with_event_bus(runtime.db_clone(), bus)
-        .replace_locale_policy(
-            context.with_idempotency_key(key),
-            ReplaceTenantLocalePolicyRequest {
-                expected_revision: input.expected_revision,
-                locales,
-            },
-        )
-        .await;
-    match result {
-        Ok(_) => Ok(SiteLanguageSaveOutcome::Saved),
-        Err(error)
-            if matches!(
-                error.kind,
-                PortErrorKind::Validation | PortErrorKind::Conflict
-            ) =>
-        {
-            Ok(SiteLanguageSaveOutcome::Rejected(format!(
-                "{} ({})",
-                error.message, error.code
-            )))
-        }
-        Err(error) => Err(public_error(error)),
-    }
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| "Invalid language code")?;
+    Ok((
+        input.idempotency_key,
+        ReplaceTenantLocalePolicyRequest {
+            expected_revision: input.expected_revision,
+            locales,
+        },
+    ))
 }
 
 #[cfg(feature = "ssr")]
@@ -199,4 +207,63 @@ fn to_view(
 fn public_error(error: rustok_api::PortError) -> ServerFnError {
     tracing::warn!(code = %error.code, "Tenant locale policy operation failed");
     ServerFnError::new("Site language management is temporarily unavailable")
+}
+
+#[cfg(all(test, feature = "ssr"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_growth_to_101_and_name_edits_to_existing_large_policies() {
+        let scope = SiteLanguageScope {
+            tenant_id: uuid::Uuid::new_v4(),
+            actor_id: uuid::Uuid::new_v4(),
+            session_id: uuid::Uuid::new_v4(),
+        };
+        let mut input = ReplaceSiteLanguagesInput {
+            scope,
+            expected_revision: 4,
+            idempotency_key: uuid::Uuid::new_v4(),
+            languages: vec![SiteLanguage {
+                locale: "en".into(),
+                name: "English".into(),
+                native_name: "English".into(),
+                is_default: true,
+                is_enabled: true,
+                fallback_locale: None,
+            }],
+        };
+        let variant = |index: usize| SiteLanguage {
+            locale: format!("en-v{index:04}"),
+            name: format!("Language {index}"),
+            native_name: format!("Language {index}"),
+            is_default: false,
+            is_enabled: false,
+            fallback_locale: Some("en".into()),
+        };
+        input.languages.extend((0..99).map(variant));
+        assert_eq!(input.languages.len(), 100);
+        input.languages.push(variant(99));
+        let (key, added) = decode_language_replacement(input.clone()).unwrap();
+        assert_eq!(key, input.idempotency_key);
+        assert_eq!(added.expected_revision, 4);
+        assert_eq!(added.locales.len(), 101);
+
+        input.expected_revision += 1;
+        input.idempotency_key = uuid::Uuid::new_v4();
+        input.languages[100].name = "New name".into();
+        let first = decode_language_replacement(input.clone()).unwrap();
+        let replay = decode_language_replacement(input.clone()).unwrap();
+        assert_eq!(first.0, replay.0);
+        assert_eq!(first.1.expected_revision, replay.1.expected_revision);
+        assert_eq!(first.1.locales, replay.1.locales);
+        assert_eq!(first.0, input.idempotency_key);
+        assert_eq!(first.1.expected_revision, 5);
+        assert_eq!(first.1.locales.len(), 101);
+        assert_eq!(first.1.locales[100].name, "New name");
+        assert_eq!(first.1.locales[100].locale.as_str(), "en-v0099");
+
+        input.idempotency_key = uuid::Uuid::nil();
+        assert!(decode_language_replacement(input).is_err());
+    }
 }
