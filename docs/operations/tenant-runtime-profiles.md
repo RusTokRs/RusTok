@@ -152,9 +152,13 @@ separation, session revocation, and company suspension/resumption while the
 other company stays usable. In replica mode it requires healthy Redis and
 invalidation listeners, warms the active and disabled cache entries through
 the second process, and checks that lifecycle changes sent to the first
-process reach both. The fixture allows time for asynchronous delivery. It
-does not simulate a Redis outage or check work admitted before suspension.
-Discard the fixture database and credentials afterward.
+process reach both. In GitHub Actions it also disconnects only the second
+process from the disposable Redis instance. The second process must reject a
+newly suspended company with its listener offline, recover the missed
+invalidation after reconnecting, and observe reactivation. An unrelated
+company remains routable during the disconnect. The fixture allows time for
+asynchronous delivery; it does not model a total Redis outage or check work
+admitted before suspension. Discard the fixture database and credentials afterward.
 
 ### Background service authority
 

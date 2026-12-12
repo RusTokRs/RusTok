@@ -1,7 +1,10 @@
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { promisify } from 'node:util';
 import { expect, test } from '@playwright/test';
 
 const operatorPath = '/api/operator/tenants';
+const runProcess = promisify(execFile);
 type Company = { id: string; slug: string; is_active: boolean };
 type ProvisionedCompany = { tenant: Company; admin_id: string };
 type Session = { access_token: string; refresh_token: string; user: { id: string } };
@@ -24,11 +27,15 @@ test('one installation keeps company identities and sessions separate', async ({
     process.env.RUSTOK_BROWSER_MUTATIONS !== '1' || process.env.RUSTOK_BROWSER_MULTI_TENANT !== '1',
     'Requires an explicitly opted-in disposable multi-tenant host and database.',
   );
-  test.setTimeout(150_000);
+  test.setTimeout(300_000);
   const origin = loopbackOrigin(baseURL);
   const replicaURL = process.env.RUSTOK_BROWSER_REPLICA_URL;
   const replica = replicaURL === undefined ? undefined : loopbackOrigin(replicaURL);
   if (replica === origin) throw new Error('Replica must use a different loopback port');
+  const redisContainer = process.env.RUSTOK_BROWSER_REPLICA_REDIS_CONTAINER;
+  if (redisContainer !== undefined && (!replica || !/^[a-f0-9]{64}$/.test(redisContainer))) {
+    throw new Error('Redis outage requires a second host and a dedicated disposable container');
+  }
   const hosts = replica ? [origin, replica] : [origin];
   const observer = replica ?? origin;
   const operatorToken = process.env.RUSTOK_BROWSER_HOST_OPERATOR_TOKEN;
@@ -45,14 +52,16 @@ test('one installation keeps company identities and sessions separate', async ({
       return Number(sample.slice(name.length + 1));
     };
   };
+  const listenerStatus = async (host: string) => {
+    const response = await request.get(`${host}/health/ready`, operator);
+    const { checks } = await response.json() as { checks: { name: string; status: string }[] };
+    return [response.status(), checks.find(({ name }) => name === 'tenant_cache_invalidation')?.status];
+  };
   if (replica) {
     await test.step('both replicas have Redis and a ready invalidation listener', async () => {
       await Promise.all(hosts.map(async (host) => {
-        await expect.poll(async () => {
-          const response = await request.get(`${host}/health/ready`, operator);
-          const { checks } = await response.json() as { checks: { name: string; status: string }[] };
-          return [response.status(), checks.find(({ name }) => name === 'tenant_cache_invalidation')?.status];
-        }, { timeout: 30_000, message: `Tenant invalidation readiness at ${host}` }).toEqual([200, 'ok']);
+        await expect.poll(() => listenerStatus(host),
+          { timeout: 30_000, message: `Tenant invalidation readiness at ${host}` }).toEqual([200, 'ok']);
         const readMetric = await metrics(host);
         expect(readMetric('rustok_cache_redis_configured')).toBe(1);
         expect(readMetric('rustok_cache_redis_healthy')).toBe(1);
@@ -106,6 +115,20 @@ test('one installation keeps company identities and sessions separate', async ({
   const sessionB = await login(b);
   const me = (company: Company, session: Session, host = origin) =>
     request.get(`${host}/api/auth/me`, tenantRequest(company, session));
+  const changeActivity = async (is_active: boolean) => {
+    const response = await request.put(`${origin}${operatorPath}/${a.tenant.id}/active`, {
+      ...operator,
+      data: { is_active },
+    });
+    expect(response.status()).toBe(200);
+    expect((await response.json() as Company).is_active).toBe(is_active);
+  };
+  const routeStatus = async (host: string, company: Company) => {
+    const response = await request.get(`${host}/api/users`, tenantRequest(company));
+    return response.status() === 403
+      ? (await response.json() as { code: string }).code
+      : response.status();
+  };
 
   await test.step('each administrator lists only their own company identity', async () => {
     for (const [company, session] of [[a, sessionA], [b, sessionB]] as const) {
@@ -155,14 +178,6 @@ test('one installation keeps company identities and sessions separate', async ({
         return (await metrics(replica))('rustok_tenant_cache_hits');
       }, { message: 'The other replica serves company A from the positive cache' }).toBeGreaterThan(hits);
     }
-    const changeActivity = async (is_active: boolean) => {
-      const response = await request.put(`${origin}${operatorPath}/${a.tenant.id}/active`, {
-        ...operator,
-        data: { is_active },
-      });
-      expect(response.status()).toBe(200);
-      expect((await response.json() as Company).is_active).toBe(is_active);
-    };
     await changeActivity(false);
     try {
       await Promise.all(hosts.map((host) => expect.poll(
@@ -187,4 +202,53 @@ test('one installation keeps company identities and sessions separate', async ({
     await login(a, observer);
     await expectCompanyB();
   });
+
+  if (replica && redisContainer) {
+    await test.step('a disconnected Redis listener bypasses stale routing and recovers', async () => {
+      const redis = async (...args: string[]) => {
+        const { stdout } = await runProcess('docker', [
+          'exec', redisContainer, 'redis-cli', '--raw', ...args,
+        ], { timeout: 5_000 });
+        return stdout.trim();
+      };
+      const hits = (await metrics(replica))('rustok_tenant_cache_hits');
+      await expect.poll(async () => {
+        expect(await routeStatus(replica, a.tenant)).toBe(401);
+        return (await metrics(replica))('rustok_tenant_cache_hits');
+      }, { message: 'Warm the replica cache before disconnecting Redis' }).toBeGreaterThan(hits);
+
+      try {
+        expect(await redis('ACL', 'SETUSER', 'tenant_smoke_replica', 'off')).toBe('OK');
+        expect(Number(await redis('CLIENT', 'KILL', 'USER', 'tenant_smoke_replica'))).toBeGreaterThan(0);
+        await expect.poll(async () => (await listenerStatus(replica))[1],
+          { timeout: 30_000, message: 'Replica detected loss of its Redis listener' }).toBe('degraded');
+        expect(await listenerStatus(origin)).toEqual([200, 'ok']);
+
+        await changeActivity(false);
+        await expect.poll(() => routeStatus(origin, a.tenant),
+          { timeout: 30_000, message: 'Primary applied the suspension while replica was disconnected' })
+          .toBe('tenant_disabled');
+        expect(await routeStatus(replica, a.tenant)).toBe('tenant_disabled');
+        expect(await routeStatus(replica, b.tenant)).toBe(401);
+        expect((await me(b.tenant, sessionB)).status()).toBe(200);
+
+        expect(await redis('ACL', 'SETUSER', 'tenant_smoke_replica', 'on')).toBe('OK');
+        await expect.poll(() => listenerStatus(replica),
+          { timeout: 45_000, message: 'Replica reconciles the missed generation after reconnect' })
+          .toEqual([200, 'ok']);
+        const negativeHits = (await metrics(replica))('rustok_tenant_cache_negative_hits');
+        await expect.poll(async () => {
+          expect(await routeStatus(replica, a.tenant)).toBe('tenant_disabled');
+          return (await metrics(replica))('rustok_tenant_cache_negative_hits');
+        }, { message: 'Recovered replica caches the current disabled state' }).toBeGreaterThan(negativeHits);
+      } finally {
+        expect(await redis('ACL', 'SETUSER', 'tenant_smoke_replica', 'on')).toBe('OK');
+        await changeActivity(true);
+      }
+      await expect.poll(() => routeStatus(replica, a.tenant),
+        { timeout: 30_000, message: 'Recovered replica observes reactivation' }).toBe(401);
+      await login(a, replica);
+      expect((await me(b.tenant, sessionB, replica)).status()).toBe(200);
+    });
+  }
 });

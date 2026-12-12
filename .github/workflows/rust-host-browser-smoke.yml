@@ -161,6 +161,7 @@ jobs:
       - name: Start monolith browser host
         env:
           TENANT_REPLICA_SMOKE: ${{ inputs.tenant_only && '1' || '0' }}
+          TENANT_REPLICA_REDIS_CONTAINER: ${{ job.services.redis.id }}
           CARGO_TARGET_DIR: ${{ github.workspace }}/target/browser-server
           RUSTOK_MODULES_MANIFEST: ${{ github.workspace }}/modules.toml
           DATABASE_URL: postgres://${{ env.RUSTOK_BROWSER_DATABASE_ROLE }}:${{ env.RUSTOK_BROWSER_DATABASE_PASSWORD }}@127.0.0.1:5432/${{ env.RUSTOK_BROWSER_DATABASE }}
@@ -200,6 +201,13 @@ jobs:
             sed 's/^  port: 5150$/  port: 5151/' apps/server/config/browser-smoke.yaml \
               > "$replica_config/browser-smoke.yaml"
             grep -qx '  port: 5151' "$replica_config/browser-smoke.yaml"
+            [[ "$TENANT_REPLICA_REDIS_CONTAINER" =~ ^[[:xdigit:]]{64}$ ]]
+            redis_password=$(openssl rand -hex 32)
+            echo "::add-mask::$redis_password"
+            # Only the second process uses this disposable ACL user.
+            test "$(docker exec "$TENANT_REPLICA_REDIS_CONTAINER" redis-cli --raw \
+              ACL SETUSER tenant_smoke_replica on ">$redis_password" allkeys allchannels +@all)" = OK
+            RUSTOK_REDIS_URL="redis://tenant_smoke_replica:$redis_password@127.0.0.1:6379/0" \
             RUSTOK_CONFIG_DIR="$replica_config" \
               RUSTOK_ARTIFACT_NODE_ID="$(cat /proc/sys/kernel/random/uuid)" \
               "$CARGO_TARGET_DIR/debug/rustok-server" > rust-host-browser-replica.log 2>&1 &
@@ -221,12 +229,14 @@ jobs:
         env:
           RUSTOK_BROWSER_BASE_URL: http://127.0.0.1:5150
           RUSTOK_BROWSER_REPLICA_URL: http://127.0.0.1:5151
+          RUSTOK_BROWSER_REPLICA_REDIS_CONTAINER: ${{ job.services.redis.id }}
           RUSTOK_BROWSER_TENANT_SLUG: default
           RUSTOK_BROWSER_MUTATIONS: "1"
           RUSTOK_BROWSER_MULTI_TENANT: "1"
         working-directory: apps/next-admin
         run: |
           set -euo pipefail
+          [[ "$RUSTOK_BROWSER_REPLICA_REDIS_CONTAINER" =~ ^[[:xdigit:]]{64}$ ]]
           export RUSTOK_BROWSER_HOST_OPERATOR_TOKEN="$(<"$RUNNER_TEMP/rustok-jwt/tenant-operator-token")"
           npx --no-install playwright test --config playwright.rust-hosts.config.ts \
             tests/rust-hosts/tenant-company-isolation.spec.ts
