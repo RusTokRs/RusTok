@@ -20,6 +20,7 @@ static REDIS_STATUS_COLLECTOR: OnceLock<Mutex<Option<RedisStatusCollector>>> = O
 /// "Redis not configured" or healthy memory-only operation.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RedisCacheStatus {
+    /// Legacy field name: true if Redis is requested, including explicit Redis mode without a URL.
     pub url_present: bool,
     pub client_initialized: bool,
     /// Pure transport reachability: a connection and a `PONG` succeeded.
@@ -76,7 +77,7 @@ pub fn format_redis_cache_status_prometheus_metrics(status: &RedisCacheStatus) -
 
 impl CacheService {
     pub fn redis_configuration_present(&self) -> bool {
-        self.redis_url().is_some()
+        self.redis_required()
     }
 
     pub fn redis_client_initialized(&self) -> bool {
@@ -103,7 +104,9 @@ impl CacheService {
             };
         }
         if !client_initialized {
-            let last_error = if cfg!(feature = "redis-cache") {
+            let last_error = if self.redis_url().is_none() {
+                "Redis mode requires a configured target".to_string()
+            } else if cfg!(feature = "redis-cache") {
                 "Redis URL is configured but the client could not be initialized".to_string()
             } else {
                 "Redis URL is configured but this build has no Redis client (`redis-cache` feature is disabled)".to_string()
@@ -366,6 +369,18 @@ mod tests {
         assert!(!status.connectivity_healthy);
         assert!(status.last_error.is_none());
         assert!(status.is_healthy());
+    }
+
+    #[tokio::test]
+    async fn explicit_memory_mode_ignores_even_an_explicit_redis_target() {
+        let service = CacheService::from_mode(
+            crate::CacheDeploymentMode::Memory, Some("redis://unused:6379/0"),
+        );
+        assert!(service.redis_url().is_none());
+        assert!(!service.redis_configuration_present());
+        assert!(!service.redis_client_initialized());
+        assert!(service.redis_status().await.is_healthy());
+        assert_eq!(service.settings_projection().mode, crate::DEFAULT_CACHE_MODE);
     }
 
     #[cfg(feature = "redis-cache")]
