@@ -5,9 +5,12 @@ use rustok_index::{
 };
 use rustok_pricing::StorefrontVariantBasePriceSnapshot;
 use rustok_pricing::index_projection::{
-    BasePriceBaselineError, POSTGRES_BASE_PRICE_REVISIONS, provision_base_price_baselines,
+    BasePriceBaselineError, POSTGRES_BASE_PRICE_REVISIONS, POSTGRES_RETIRED_BASE_PRICE_REVISIONS,
+    provision_base_price_baselines,
 };
-use rustok_product::index_projection::POSTGRES_LIVE_VARIANT_IDENTITIES;
+use rustok_product::index_projection::{
+    POSTGRES_LIVE_VARIANT_IDENTITIES, POSTGRES_RETAINED_VARIANT_DELETIONS,
+};
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr, Statement,
     TransactionTrait,
@@ -105,8 +108,6 @@ pub enum BasePriceIndexLinkFenceError {
     InvalidPublicationBudget,
     #[error("separate-store base-price publication deadline elapsed; retry the original scope")]
     PublicationDeadline,
-    #[error("separate-store base-price publication does not admit retained SKU deletions")]
-    RetainedDeletions,
     #[error("base-price link fencing requires at least one observed SKU")]
     Empty,
     #[error("a Channel, Product/Variant identity or tracked Pricing revision is no longer current")]
@@ -183,6 +184,50 @@ FOR SHARE OF channel, sku, price NOWAIT
         ))
         .await?;
     if matched.len() != plan.variants.len() {
+        return Err(BasePriceIndexLinkFenceError::NotCurrent);
+    }
+    Ok(())
+}
+
+/// A retained Product row and a tracked Pricing counter without base prices
+/// must both be current. The native Product tombstone is held against reuse
+/// of the Variant ID throughout the destination transaction.
+pub(super) async fn lock_retired_base_prices(
+    transaction: &DatabaseTransaction,
+    snapshot: &StorefrontVariantBasePriceSnapshot,
+) -> Result<(), BasePriceIndexLinkFenceError> {
+    if snapshot.deleted_revisions().is_empty() {
+        return Ok(());
+    }
+    let expected = snapshot.deleted_revisions().iter()
+        .map(|(variant, revision)| serde_json::json!({ "variant_id": variant, "revision": revision }))
+        .collect::<Vec<_>>();
+    let rows = transaction
+        .query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            format!(
+                r#"
+SELECT retired.variant_id
+FROM jsonb_to_recordset($4::jsonb) AS request(variant_id uuid, revision bigint)
+JOIN ({POSTGRES_RETAINED_VARIANT_DELETIONS}) AS retired
+    ON retired.tenant_id = $1 AND retired.variant_id = request.variant_id
+JOIN ({POSTGRES_RETIRED_BASE_PRICE_REVISIONS}) AS price
+    ON price.variant_id = retired.variant_id AND price.revision = request.revision
+JOIN ({POSTGRES_ACTIVE_CHANNEL_SELECTORS}) AS channel
+    ON channel.tenant_id = $1 AND channel.channel_id = $2 AND channel.slug = $3
+ORDER BY retired.variant_id
+FOR SHARE OF channel, retired, price NOWAIT
+"#
+            ),
+            [
+                snapshot.tenant_id().into(),
+                snapshot.channel_id().into(),
+                snapshot.channel_slug().into(),
+                serde_json::Value::Array(expected).into(),
+            ],
+        ))
+        .await?;
+    if rows.len() != snapshot.deleted_revisions().len() {
         return Err(BasePriceIndexLinkFenceError::NotCurrent);
     }
     Ok(())

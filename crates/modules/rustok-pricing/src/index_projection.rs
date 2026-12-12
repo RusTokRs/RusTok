@@ -19,6 +19,22 @@ WHERE pg_catalog.to_regclass('pricing_base_price_revisions')
     ))
 "#;
 
+/// Native counters without any remaining base price in any scope. Consumers
+/// must also verify the Product deletion; absence of a price does not retire a SKU.
+pub const POSTGRES_RETIRED_BASE_PRICE_REVISIONS: &str = r#"
+SELECT tracked.variant_id, tracked.revision
+FROM pricing_base_price_revisions tracked
+WHERE pg_catalog.to_regclass('pricing_base_price_revisions')
+    = pg_catalog.to_regclass(pg_catalog.format('%I.pricing_base_price_revisions', pg_catalog.current_schema()))
+  AND pg_catalog.to_regclass('prices')
+    = pg_catalog.to_regclass(pg_catalog.format('%I.prices', pg_catalog.current_schema()))
+  AND NOT EXISTS (
+      SELECT 1 FROM prices p WHERE p.variant_id = tracked.variant_id
+      AND p.price_list_id IS NULL AND p.region_id IS NULL
+      AND p.min_quantity IS NULL AND p.max_quantity IS NULL
+  )
+"#;
+
 #[derive(Debug, Error)]
 pub enum BasePriceBaselineError {
     #[error("base-price baselines require native PostgreSQL owners")]

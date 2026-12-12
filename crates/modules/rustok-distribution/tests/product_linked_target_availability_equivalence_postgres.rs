@@ -647,7 +647,15 @@ mod m8_base_price {
         let writer = &database.writer;
         let reader = &database.source;
         let price_id = Uuid::from_u128(714);
+        let mut retirement = None;
         for step in rustok_pricing::migrations::migrations() {
+            if step
+                .name()
+                .ends_with("_track_base_price_variant_retirement")
+            {
+                retirement = Some(step);
+                continue;
+            }
             if step.name().ends_with("_track_pending_base_price_refresh") {
                 // Simulate a Price change in the already deployed revision storage.
                 writer
@@ -721,6 +729,14 @@ mod m8_base_price {
         assert!(!complete_refresh(reader, EXTRA_VARIANT_ID, 3).await?);
         assert!(complete_refresh(reader, EXTRA_VARIANT_ID, 4).await?);
         assert_eq!(pending_revision(reader, EXTRA_VARIANT_ID).await?, None);
+        // Upgrading existing owners gives previously retained tracked SKUs
+        // a newer revision too, even when the old cleanup was acknowledged.
+        retirement
+            .ok_or("missing retirement migration")?
+            .up(&manager)
+            .await?;
+        assert_eq!(pending_revision(reader, EXTRA_VARIANT_ID).await?, Some(5));
+        assert_eq!(pending_revision(reader, VARIANT_B_ID).await?, None);
         Ok(())
     }
 

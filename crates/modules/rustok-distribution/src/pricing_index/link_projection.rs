@@ -20,6 +20,8 @@ use super::{
     plan_base_price_index_links, snapshot_price_deliveries,
 };
 
+use super::link_plan::lock_retired_base_prices;
+
 const SOURCE: &str = "pricing-variant-base-price-link-postgres";
 const EVENT_DOMAIN: &str = "rustok-pricing.variant-base-price-link-v1";
 
@@ -101,14 +103,15 @@ pub async fn publish_base_price_index_links(
     }
 }
 
-/// Publish a bounded live-Variant price scope to a separately selected Index database.
+/// Publish a bounded live or retired Variant scope to a separate Index database.
 /// The current Product, Pricing and Channel rows are share-locked on the owner
 /// connection until the single Index transaction finishes. Price rows/tombstones
 /// and links either commit together at the destination or roll back together.
 /// The owner transaction changes nothing. This is not a distributed transaction:
 /// delivery may need to be retried after an ambiguous commit, and owners can
 /// change immediately afterward. It is not query admission or a Pricing queue ACK.
-/// Retained SKU deletions and initial untracked absence require separate owner work.
+/// Retired SKUs remove both the price and its membership, not an empty live edge.
+/// Initial untracked absence still requires separate owner work.
 pub async fn publish_base_price_index_scope_to_separate_store(
     owner: &DatabaseConnection,
     index: &DatabaseConnection,
@@ -124,8 +127,8 @@ pub async fn publish_base_price_index_scope_to_separate_store(
     if budget < Duration::from_millis(1) || budget > Duration::from_secs(30) {
         return Err(BasePriceIndexLinkFenceError::InvalidPublicationBudget);
     }
-    if !snapshot.deleted_revisions().is_empty() {
-        return Err(BasePriceIndexLinkFenceError::RetainedDeletions);
+    if snapshot.items().is_empty() && snapshot.deleted_revisions().is_empty() {
+        return Err(BasePriceIndexLinkFenceError::Empty);
     }
 
     let plan = plan_base_price_index_links(snapshot)?;
@@ -135,14 +138,31 @@ pub async fn publish_base_price_index_scope_to_separate_store(
     registry
         .register_batch([price.clone(), scope.clone()])
         .map_err(BasePriceIndexApplyError::from)?;
-    let prices = snapshot_price_deliveries(snapshot, &price.reference, None, false)?;
-    let links = link_deliveries(&scope, &plan)?;
+    let mut prices = snapshot_price_deliveries(snapshot, &price.reference, None, true)?;
+    prices.sort_unstable_by_key(|delivery| delivery.mutation().key().entity_id);
+    let mut links = link_deliveries(&scope, &plan)?;
+    for (&variant, &revision) in snapshot.deleted_revisions() {
+        let key = super::snapshot_price_key(snapshot, &scope.reference, variant);
+        let source_version = super::price_source_version(revision)?;
+        links.push(link_delivery(IndexMutation::Delete {
+            event_id: link_event_id(&key, source_version)?,
+            key,
+            source_version,
+        })?);
+    }
+    links.sort_unstable_by_key(|delivery| delivery.mutation().key().entity_id);
 
     tokio::time::timeout(budget, async {
         let owner_tx = owner.begin().await?;
         let result = async {
+            owner_tx
+                .execute_unprepared("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+                .await?;
             cap_publication_statement_timeout(&owner_tx, budget).await?;
-            lock_base_price_index_link_plan(&owner_tx, &plan).await?;
+            if !plan.variants().is_empty() {
+                lock_base_price_index_link_plan(&owner_tx, &plan).await?;
+            }
+            lock_retired_base_prices(&owner_tx, snapshot).await?;
             let index_tx = index.begin().await?;
             let publication = async {
                 cap_publication_statement_timeout(&index_tx, budget).await?;
@@ -240,47 +260,51 @@ fn link_deliveries(
             ),
             locale: None,
         };
-        let event_id = derive_index_schema_source_event_id(
-            EVENT_DOMAIN,
-            key.tenant_id,
-            &key.schema,
-            key.entity_id,
-            None,
-            row.price_revision,
-        )?;
-        deliveries.push(MutationDelivery::from_event(
-            SOURCE,
-            IndexMutation::Upsert {
-                event_id,
-                record: IndexRecord {
-                    key,
-                    source_version: row.price_revision,
-                    fields: BTreeMap::from([
-                        (
-                            FieldName::new("variant_id")?,
-                            IndexValue::Uuid(row.variant_id),
-                        ),
-                        (
-                            FieldName::new("channel_id")?,
-                            IndexValue::Uuid(plan.channel_id()),
-                        ),
-                        (
-                            FieldName::new("channel_slug")?,
-                            IndexValue::String(plan.channel_slug().to_owned()),
-                        ),
-                        (
-                            FieldName::new("currency_code")?,
-                            IndexValue::String(plan.currency_code().to_owned()),
-                        ),
-                    ]),
-                    links: vec![IndexLinkValue {
-                        name: price.clone(),
-                        targets: row.target.iter().cloned().collect(),
-                    }],
-                },
+        deliveries.push(link_delivery(IndexMutation::Upsert {
+            event_id: link_event_id(&key, row.price_revision)?,
+            record: IndexRecord {
+                key,
+                source_version: row.price_revision,
+                fields: BTreeMap::from([
+                    (
+                        FieldName::new("variant_id")?,
+                        IndexValue::Uuid(row.variant_id),
+                    ),
+                    (
+                        FieldName::new("channel_id")?,
+                        IndexValue::Uuid(plan.channel_id()),
+                    ),
+                    (
+                        FieldName::new("channel_slug")?,
+                        IndexValue::String(plan.channel_slug().to_owned()),
+                    ),
+                    (
+                        FieldName::new("currency_code")?,
+                        IndexValue::String(plan.currency_code().to_owned()),
+                    ),
+                ]),
+                links: vec![IndexLinkValue {
+                    name: price.clone(),
+                    targets: row.target.iter().cloned().collect(),
+                }],
             },
-        )?);
+        })?);
     }
     deliveries.sort_unstable_by_key(|delivery| delivery.mutation().key().entity_id);
     Ok(deliveries)
+}
+
+fn link_event_id(key: &EntityKey, source_version: u64) -> Result<Uuid, BasePriceIndexApplyError> {
+    Ok(derive_index_schema_source_event_id(
+        EVENT_DOMAIN,
+        key.tenant_id,
+        &key.schema,
+        key.entity_id,
+        None,
+        source_version,
+    )?)
+}
+
+fn link_delivery(mutation: IndexMutation) -> Result<MutationDelivery, BasePriceIndexApplyError> {
+    Ok(MutationDelivery::from_event(SOURCE, mutation)?)
 }

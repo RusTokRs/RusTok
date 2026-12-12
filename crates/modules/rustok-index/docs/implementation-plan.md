@@ -1159,14 +1159,19 @@ Warehouse location edits now verify up to 1,024 affected Variants in bounded
 pages and retain the 4,096-level limit for the entire atomic edit. The combined
 PostgreSQL runner checks late-page rollback, stale channel rows during catch-up,
 and replay after refresh. Any larger warehouse edit still needs a staging
-workflow. An explicit non-serving Price publisher now fences one tracked
-live-Variant scope in the owner PostgreSQL database and commits the Price
-rows or tombstones, canonical Variant → Price links and their receipts in one
-transaction on a separately identified Index database. The combined runner
+workflow. An explicit non-serving Price publisher fences one tracked Variant scope in
+the owner PostgreSQL database and commits the Price rows, canonical
+Variant → Price links and their receipts in one transaction on a separately
+identified Index database. Retired SKUs require the retained Product deletion
+and the exact Pricing revision without any remaining base prices. They receive
+two tombstones, not an empty live link. Pricing advances its counter even when a
+tracked Variant had already lost its last price, and on reuse of a retired UUID. The combined runner
 exercises wrong-destination refusal, rollback after Price writes, idempotent
-retry, and stale owner revision rejection before page/count. This is not a
-distributed commit or a Pricing queue acknowledgement. Untracked price absence,
-retained SKU deletion for Pricing and serving admission remain separate work.
+retry, and stale owner revision rejection before page/count. The retirement comparison
+covers a zero-priced SKU and an already-unpriced SKU, rejection before
+publication, a late link-write failure and reuse of a retired UUID. This is not a
+distributed commit or a Pricing queue acknowledgement. Initial untracked price
+absence and serving admission remain separate work.
 An explicit Inventory publisher
 pins one Channel and up to 128 native SKU revisions, including retained
 deletions, while another PostgreSQL database commits the complete stock page

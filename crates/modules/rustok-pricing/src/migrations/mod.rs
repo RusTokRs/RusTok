@@ -13,8 +13,12 @@ mod m20261211_000010_track_pending_base_price_refresh;
 mod m20261211_000011_bind_base_price_refresh_scopes;
 mod m20261211_000012_bind_base_price_refresh_index_storage;
 mod m20261211_000013_schedule_base_price_refresh_sweeps;
+mod m20261212_000014_track_base_price_variant_retirement;
 
-use rustok_core::MigrationDependencyDescriptor;
+use rustok_core::{
+    MigrationDependencyDescriptor, MigrationPhaseConstraint, MigrationSafetyClass,
+    MigrationSafetyMetadata,
+};
 use sea_orm_migration::MigrationTrait;
 
 pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
@@ -32,6 +36,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261211_000011_bind_base_price_refresh_scopes::Migration),
         Box::new(m20261211_000012_bind_base_price_refresh_index_storage::Migration),
         Box::new(m20261211_000013_schedule_base_price_refresh_sweeps::Migration),
+        Box::new(m20261212_000014_track_base_price_variant_retirement::Migration),
     ]
 }
 
@@ -69,6 +74,13 @@ pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
             vec!["m20261211_000011_bind_base_price_refresh_scopes"],
         ),
         MigrationDependencyDescriptor::new(
+            "m20261212_000014_track_base_price_variant_retirement",
+            vec![
+                "m20261211_000010_track_pending_base_price_refresh",
+                "m20260731_000004_add_product_index_tombstones",
+            ],
+        ),
+        MigrationDependencyDescriptor::new(
             "m20261211_000013_schedule_base_price_refresh_sweeps",
             vec!["m20261211_000012_bind_base_price_refresh_index_storage"],
         ),
@@ -84,6 +96,16 @@ pub struct PricingMigrationSource;
 impl rustok_core::MigrationSource for PricingMigrationSource {
     fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
         self::migrations()
+    }
+
+    fn migration_safety_metadata(&self) -> Vec<MigrationSafetyMetadata> {
+        let mut retirement = MigrationSafetyMetadata::new(
+            "m20261212_000014_track_base_price_variant_retirement",
+            MigrationSafetyClass::MaintenanceOnly,
+            MigrationPhaseConstraint::MaintenanceWindow,
+        );
+        retirement.backfill_required = true;
+        vec![retirement]
     }
 
     fn migration_dependencies(&self) -> Vec<MigrationDependencyDescriptor> {
