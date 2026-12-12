@@ -1979,7 +1979,16 @@ tests for long chains and context-sensitive cycles are present but unrun.
   that window. Existing middleware bypasses the cache and reads the owner;
   successful recovery clears the old local entries before restoring trust.
   Memory-only deployments retain event-driven readiness without an artificial
-  remote verification deadline. Focused mode/freshness regression authored,
+  remote verification deadline.
+  Locale and Channel now use one host-owned bounded tenant-version fence
+  implementation, with independent instances per cache. Tokens are local
+  admission evidence, not distributed namespace generations. Rotation,
+  bounded registry eviction and exhaustion remain fail-closed; value storage,
+  coalescing, TTLs and durable invalidation contracts are unchanged.
+  A shared-fence isolation and exhaustion regression is authored, not run.
+  Migrating typed local value storage itself to the Cache module requires
+  a module-owned typed local cache API; this host change does not switch
+  those values to Redis. Focused mode/freshness regression authored,
   not executed.
   A monotonic failure epoch now fences readiness publication from older
   in-flight observations. Recovering trust clears every local locale cache
