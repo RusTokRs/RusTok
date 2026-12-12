@@ -1270,6 +1270,14 @@ layout. Neither is a production capacity or latency claim. See the
       refuses unknown or malformed persisted rules. No collection shadow
       schema or live route is enabled; no category subtree or arbitrary
       expression semantics are implied.
+      Tag membership that affects selection is separate from localized display
+      hydration. A bounded, native Product read intersects one canonical
+      Product tag UUID with the already admitted candidates; Distribution
+      applies it before price order, cursor, and exact count. A label edit
+      does not change membership; removing an attachment invalidates the old
+      cursor when it changes the admitted set. A tag from another tenant or
+      module cannot establish an empty selection. No Product schema promotion
+      or mounted filter is enabled by this comparison.
 - [x] Filter the bounded embedded comparison by price, stock, category,
       channel, and seller before ordering, pagination and count. Product and
       Marketplace still supply the bounded category and seller selections.

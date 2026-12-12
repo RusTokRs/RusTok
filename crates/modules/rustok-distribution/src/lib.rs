@@ -35,6 +35,8 @@ pub use static_write_admission::attach_standalone_blog_admission;
 #[cfg(feature = "mod-product")]
 pub mod product_index;
 #[cfg(feature = "mod-product")]
+mod product_scope;
+#[cfg(feature = "mod-product")]
 mod product_taxonomy_port;
 
 use rustok_auth::AuthModule;

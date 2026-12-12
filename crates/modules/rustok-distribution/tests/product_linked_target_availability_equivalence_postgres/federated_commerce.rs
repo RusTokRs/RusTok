@@ -10,6 +10,8 @@ mod contextual_prices;
 #[cfg(feature = "mod-marketplace_listing")]
 #[path = "federated_marketplace.rs"]
 mod marketplace;
+#[path = "federated_tag_filter.rs"]
+mod tags;
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -348,6 +350,7 @@ async fn exercise(
     let quantities = stock().await?;
     assert_eq!(quantities[&EXTRA_VARIANT_ID], 4);
     contextual_prices::exercise(owner, &pricing, &context).await?;
+    tags::exercise(owner, (&port, &query, &initial, &quantities), &context).await?;
     compare_pages(
         &port,
         &query,
