@@ -2507,3 +2507,15 @@ retired permanent keys may accept it, legacy paths may not. No new retry or
 writer fence is introduced. HEAD is point-in-time evidence, not proof of
 physical reclamation (including versions), durable deletion after power loss,
 or external quiescence. Regression sources are not executed.
+
+### Registry publish-artifact download integrity (source only)
+
+The owner download projection now rejects missing/invalid checksum or size,
+noncanonical locators and sizes above the existing publish-bundle cap. The
+host validates the signed-download HEAD size before issuing a redirect; the
+claimed validation reader remains responsible for verifying redirected bytes.
+Direct downloads bound the body by the owner size and verify SHA-256 before
+returning any bytes. Legacy noncanonical locators are intentionally not served;
+operators must inventory and repair old metadata through verified owner recovery
+before relying on those downloads. No automatic rewrite, new authorization
+path, or change to the signing TTL is introduced. Regression execution pending.

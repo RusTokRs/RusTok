@@ -429,3 +429,8 @@ commit remain the caller's responsibility.
 - Collection completion for Modules-owned CAS and artifact-data/snapshot GC
   requires observed HEAD NotFound after accepted DELETE; visibility or probe
   failure leaves the claim unresolved. This is not a physical deletion proof.
+
+Registry publish-artifact download snapshots require the exact canonical
+checksum-derived object key and a bounded recorded size; inconsistent or
+incomplete locators are not returned. The trusted host receives the recorded
+size and checksum for delivery verification, not through public status DTOs.

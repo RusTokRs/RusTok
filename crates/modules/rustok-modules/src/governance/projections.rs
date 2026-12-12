@@ -364,7 +364,7 @@ impl SeaOrmModuleGovernanceService {
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
-                    "SELECT artifact_storage_key, artifact_content_type \
+                    "SELECT artifact_storage_key, artifact_content_type, artifact_checksum_sha256, artifact_size \
                      FROM registry_publish_requests WHERE id = {} LIMIT 1",
                     backend.placeholder(1)
                 ),
@@ -380,12 +380,27 @@ impl SeaOrmModuleGovernanceService {
         else {
             return Ok(None);
         };
+        let Some(checksum_sha256) = optional_column::<String>(&row, "artifact_checksum_sha256")?
+            else { return Ok(None); };
+        let Some(size_bytes) = optional_column::<i64>(&row, "artifact_size")?
+            .and_then(|size| u64::try_from(size).ok())
+            .filter(|size| *size <= crate::MODULE_PUBLISH_ARTIFACT_MAX_BYTES as u64)
+            else { return Ok(None); };
+        // A stored locator is not authority to read an arbitrary object
+        // in the shared storage runtime. Require the exact digest-derived key.
+        if registry_publish_artifact_storage_key(&checksum_sha256).ok().as_deref()
+            != Some(storage_key.as_str())
+        {
+            return Ok(None);
+        }
         let content_type = optional_column::<String>(&row, "artifact_content_type")?
             .filter(|value| !value.trim().is_empty())
             .unwrap_or_else(|| "application/octet-stream".to_string());
         Ok(Some(ModuleGovernancePublishArtifactDownloadSnapshot {
             storage_key,
             content_type,
+            checksum_sha256,
+            size_bytes,
         }))
     }
 

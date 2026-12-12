@@ -11,6 +11,7 @@ use axum::{
     routing::{get, post, put},
 };
 use object_store::ObjectStoreExt;
+use futures_util::TryStreamExt;
 
 /// Maximum allowed size for a registry publish-bundle upload (2 MiB).
 ///
@@ -947,9 +948,22 @@ async fn download_publish_artifact(
         .shared_get::<rustok_storage::StorageRuntime>()
         .ok_or_else(|| Error::Message("StorageRuntime not initialized".to_string()))?;
 
+    let path = object_store::path::Path::from(artifact.storage_key.as_str());
+    if storage.signer.is_some() {
+        // Signed delivery cannot attest bytes: verify the metadata size,
+        // and leave checksum verification to the claimed validation reader.
+        let meta = storage.objects.head(&path).await.map_err(|_| {
+            tracing::error!("Failed to inspect registry artifact before signing");
+            Error::InternalServerError
+        })?;
+        if meta.size != artifact.size_bytes {
+            tracing::error!("Registry artifact size differs from owner metadata");
+            return Err(Error::InternalServerError);
+        }
+    }
     if let Some(download_url) = storage
         .signed_download_url(
-            &object_store::path::Path::from(artifact.storage_key.as_str()),
+            &path,
             std::time::Duration::from_secs(300),
         )
         .await
@@ -968,22 +982,34 @@ async fn download_publish_artifact(
         return Ok(response);
     }
 
-    let bytes = storage
-        .objects
-        .get(&object_store::path::Path::from(
-            artifact.storage_key.as_str(),
-        ))
-        .await
-        .map_err(|_| {
-            tracing::error!("Failed to read registry artifact");
-            Error::InternalServerError
-        })?
-        .bytes()
-        .await
-        .map_err(|_| {
-            tracing::error!("Failed to read registry artifact body");
-            Error::InternalServerError
-        })?;
+    let result = storage.objects.get(&path).await.map_err(|_| {
+        tracing::error!("Failed to read registry artifact");
+        Error::InternalServerError
+    })?;
+    if result.meta.size != artifact.size_bytes {
+        tracing::error!("Registry artifact size differs from owner metadata");
+        return Err(Error::InternalServerError);
+    }
+    let mut stream = result.into_stream();
+    let mut bytes = Vec::new();
+    while let Some(chunk) = stream.try_next().await.map_err(|_| {
+        tracing::error!("Failed to read registry artifact body");
+        Error::InternalServerError
+    })? {
+        if (bytes.len() as u64).checked_add(chunk.len() as u64)
+            .is_none_or(|size| size > artifact.size_bytes)
+        {
+            tracing::error!("Registry artifact body exceeds owner metadata");
+            return Err(Error::InternalServerError);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    if bytes.len() as u64 != artifact.size_bytes
+        || hex::encode(Sha256::digest(&bytes)) != artifact.checksum_sha256
+    {
+        tracing::error!("Registry artifact body differs from owner metadata");
+        return Err(Error::InternalServerError);
+    }
     Response::builder()
         .status(StatusCode::OK)
         .header(axum::http::header::CONTENT_TYPE, artifact.content_type)

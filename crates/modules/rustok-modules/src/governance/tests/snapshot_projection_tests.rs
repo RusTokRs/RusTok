@@ -483,17 +483,19 @@ async fn artifact_download_snapshot_exposes_only_attached_delivery_facts() {
             .execute_raw(Statement::from_string(
                 DbBackend::Sqlite,
                 "CREATE TABLE registry_publish_requests (\
-                    id TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 1, artifact_storage_key TEXT NULL, artifact_content_type TEXT NULL\
+                    id TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 1, artifact_storage_key TEXT NULL, artifact_content_type TEXT NULL, artifact_checksum_sha256 TEXT NULL, artifact_size INTEGER NULL\
                  )"
                 .to_string(),
             ))
             .await
             .expect("schema");
+    let checksum = "a".repeat(64);
+    let key = format!("registry-publish-artifact/objects/platform/sha256/aa/aa/{checksum}");
     for statement in [
-        "INSERT INTO registry_publish_requests (id, artifact_storage_key, artifact_content_type) \
-             VALUES ('attached', 'registry/publish/attached.wasm', 'application/wasm')",
-        "INSERT INTO registry_publish_requests (id, artifact_storage_key, artifact_content_type) \
-             VALUES ('draft', NULL, NULL)",
+        format!("INSERT INTO registry_publish_requests (id, artifact_storage_key, artifact_content_type, artifact_checksum_sha256, artifact_size) VALUES ('attached', '{key}', 'application/wasm', '{checksum}', 7)"),
+        format!("INSERT INTO registry_publish_requests (id, artifact_storage_key, artifact_content_type, artifact_checksum_sha256, artifact_size) VALUES ('foreign', 'media/objects/platform/other', 'application/wasm', '{checksum}', 7)"),
+        format!("INSERT INTO registry_publish_requests (id, artifact_storage_key, artifact_content_type, artifact_checksum_sha256, artifact_size) VALUES ('oversized', '{key}', 'application/wasm', '{checksum}', 999999999)"),
+        "INSERT INTO registry_publish_requests (id, artifact_storage_key, artifact_content_type) VALUES ('draft', NULL, NULL)".to_string(),
     ] {
         database
             .execute_raw(Statement::from_string(
@@ -510,8 +512,13 @@ async fn artifact_download_snapshot_exposes_only_attached_delivery_facts() {
         .await
         .expect("download projection")
         .expect("attached artifact");
-    assert_eq!(attached.storage_key, "registry/publish/attached.wasm");
+    assert_eq!(attached.storage_key, key);
     assert_eq!(attached.content_type, "application/wasm");
+    assert_eq!(attached.checksum_sha256, checksum);
+    assert_eq!(attached.size_bytes, 7);
+    for id in ["foreign", "oversized"] {
+        assert!(service.publish_artifact_download_snapshot(id).await.unwrap().is_none());
+    }
     assert!(
         service
             .publish_artifact_download_snapshot("draft")

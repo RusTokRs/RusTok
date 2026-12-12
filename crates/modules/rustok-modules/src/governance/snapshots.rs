@@ -206,6 +206,8 @@ pub struct ModuleGovernancePublishRequestStatusSnapshot {
 pub struct ModuleGovernancePublishArtifactDownloadSnapshot {
     pub storage_key: String,
     pub content_type: String,
+    pub checksum_sha256: String,
+    pub size_bytes: u64,
 }
 
 /// Complete registry lifecycle projection for one module slug. All policy and
