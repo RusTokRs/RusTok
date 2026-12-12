@@ -79,7 +79,7 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
         database.source.clone(),
         TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
     );
-    let direct_ids = || direct_product_ids(&direct_catalog, &context);
+    let direct_ids = || direct_product_ids(&direct_catalog, &context, None);
     let snapshot = || {
         owner.read_storefront_variant_base_price_snapshot(
             context.clone(),
@@ -575,7 +575,15 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
     .await?;
 
     #[cfg(feature = "mod-inventory")]
-    channel_stock_order::compare(database, &stored_port, &stored_query, &visible, &frozen).await?;
+    channel_stock_order::compare(
+        database,
+        &stored_port,
+        &stored_query,
+        &visible,
+        &frozen,
+        &context,
+    )
+    .await?;
 
     let shadow = scoped_connection(
         &database.database_url,
@@ -838,6 +846,7 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
 async fn direct_product_ids(
     catalog: &CatalogService,
     context: &PortContext,
+    category_id: Option<Uuid>,
 ) -> TestResult<Vec<Uuid>> {
     let mut ids = Vec::new();
     for page in 1..=2 {
@@ -849,7 +858,11 @@ async fn direct_product_ids(
                     locale: None,
                     fallback_locale: None,
                     public_channel_slug: Some(CHANNEL.to_owned()),
-                    query: StorefrontProductListQuery::default().with_pagination(page, 1),
+                    query: StorefrontProductListQuery {
+                        category_id,
+                        ..Default::default()
+                    }
+                    .with_pagination(page, 1),
                 },
             )
             .await?;

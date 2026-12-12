@@ -1,4 +1,6 @@
 //! Bounded, non-serving comparison with Inventory's native channel-scoped quantity.
+use std::time::Instant;
+
 use rustok_inventory::services::public_channel::load_available_inventory_by_variant_for_public_channel;
 
 use super::*;
@@ -14,6 +16,7 @@ pub(super) async fn compare(
     query: &IndexQuery,
     visible: &[Uuid],
     prices: &StorefrontVariantBasePriceSnapshot,
+    context: &PortContext,
 ) -> TestResult<()> {
     // Use the native Inventory storage and reader. Only these stock quantities
     // and the test location allowlists are fixtures; no mock supplies eligibility.
@@ -83,14 +86,49 @@ pub(super) async fn compare(
     assert!(!page.has_more && page.next_cursor.is_none());
     assert_ids_ordered(page, &[PRODUCT_B_ID], 1);
 
-    // Change only location visibility. The amount of stock and saved Price
-    // rows do not change; current channel eligibility must be read anew.
-    database.writer.execute_unprepared(&format!(
-        r#"UPDATE stock_locations
-           SET metadata = '{{"channel_visibility":{{"allowed_channel_slugs":["{CHANNEL}"]}}}}'::jsonb
-           WHERE tenant_id = '{TENANT_ID}' AND id = '{OTHER_LOCATION}'"#
-    )).await?;
+    // Commit a location change between owner selection and Index evaluation.
+    // A second owner read in the open snapshot must still see the old scope.
+    let original = query.clone();
+    let selected = visible.to_vec();
+    let writer = database.writer.clone();
+    let price_key = base_price_index_entity_id(VARIANT_B_ID, CHANNEL_A_ID, CHANNEL, CURRENCY);
+    let page = port.execute_query_from_snapshot(
+        Instant::now() + Duration::from_secs(10),
+        move |tx| Box::pin(async move {
+            let before = load_available_inventory_by_variant_for_public_channel(tx, TENANT_ID, &VARIANTS, Some(CHANNEL)).await?;
+            assert_eq!(before[&EXTRA_VARIANT_ID], 0);
+            writer.execute_unprepared(&format!(
+                r#"UPDATE stock_locations
+                   SET metadata = '{{"channel_visibility":{{"allowed_channel_slugs":["{CHANNEL}"]}}}}'::jsonb
+                   WHERE tenant_id = '{TENANT_ID}' AND id = '{OTHER_LOCATION}';
+                   UPDATE index_entities SET source_version = source_version + 1
+                   WHERE tenant_id = '{TENANT_ID}' AND module_name = 'rustok-pricing'
+                     AND entity_name = 'variant-base-price' AND entity_id = '{price_key}'"#
+            )).await?;
+            let pinned = load_available_inventory_by_variant_for_public_channel(tx, TENANT_ID, &VARIANTS, Some(CHANNEL)).await?;
+            assert_eq!(pinned, before);
+            composed_query(&original, &selected, &sku_candidates, &pinned)
+                .map_err(|error| DbErr::Custom(error.to_string()))
+        }),
+    ).await?;
+    assert!(!page.has_more && page.next_cursor.is_none());
+    assert_ids_ordered(page, &[PRODUCT_B_ID], 1);
+
     let after = quantities(CHANNEL).await?;
+    // A query on a new snapshot sees that B's saved price is no longer
+    // current. Restore the injected mismatch before the remaining checks.
+    let live = port
+        .execute_query(composed_query(query, visible, &sku_candidates, &after)?)
+        .await?;
+    assert_ids_ordered(live, &[PRODUCT_A_ID], 1);
+    database
+        .writer
+        .execute_unprepared(&format!(
+            "UPDATE index_entities SET source_version = source_version - 1
+         WHERE tenant_id = '{TENANT_ID}' AND module_name = 'rustok-pricing'
+           AND entity_name = 'variant-base-price' AND entity_id = '{price_key}'"
+        ))
+        .await?;
     assert_eq!(after[&EXTRA_VARIANT_ID], 4);
     assert_eq!(quantities(CHANNEL_B).await?[&EXTRA_VARIANT_ID], 0);
     let expected = owner_order(prices, &VARIANTS);
@@ -113,6 +151,40 @@ pub(super) async fn compare(
         &expected,
     )
     .await?;
+    // Product resolves the chosen Taxonomy category before the same
+    // Variant scope is applied; B still has stock and price but is outside it.
+    let category = Uuid::from_u128(728);
+    database
+        .writer
+        .execute_unprepared(&format!(
+        "INSERT INTO taxonomy_terms (id, tenant_id, kind, scope_type, scope_value, canonical_key)
+         VALUES ('{category}', '{TENANT_ID}', 'category', 'module', 'product', 'product-category-{category}');
+         INSERT INTO taxonomy_category_hierarchy (term_id, tenant_id, parent_term_id, position)
+         VALUES ('{category}', '{TENANT_ID}', NULL, 0);
+         INSERT INTO catalog_categories (id, tenant_id, code, path)
+         VALUES ('{category}', '{TENANT_ID}', 'm8selected', 'm8selected');
+         UPDATE products SET primary_category_id = '{category}' WHERE id = '{PRODUCT_A_ID}';"
+    ))
+        .await?;
+    let catalog = CatalogService::new(
+        database.source.clone(),
+        TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
+    );
+    let catalog = catalog.with_taxonomy_port(
+        rustok_distribution::in_process_product_taxonomy_port(database.source.clone()),
+    );
+    let eligible_products = direct_product_ids(&catalog, context, Some(category)).await?;
+    assert_eq!(eligible_products, [PRODUCT_A_ID]);
+    let page = port
+        .execute_query(composed_query(
+            query,
+            &eligible_products,
+            &sku_candidates,
+            &after,
+        )?)
+        .await?;
+    assert!(!page.has_more && page.next_cursor.is_none());
+    assert_ids_ordered(page, &[PRODUCT_A_ID], 1);
     Ok(())
 }
 

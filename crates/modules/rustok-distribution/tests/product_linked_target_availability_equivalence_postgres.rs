@@ -2034,9 +2034,14 @@ mod m8_base_price {
             .await?
             .ok_or("continued sweep is missing")?;
         assert_eq!(abandoned.after_variant_id, Some(VARIANT_A_ID));
-        writer.execute_unprepared(
-            "UPDATE pricing_base_price_refresh_config SET sweep_lease_until = clock_timestamp() - INTERVAL '1 second'"
-        ).await?;
+        let expired = writer.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE pricing_base_price_refresh_config
+             SET sweep_lease_until = clock_timestamp() - INTERVAL '1 second'
+             WHERE tenant_id = $1 AND sweep_lease_id = $2",
+            [TENANT_ID.into(), abandoned.lease_id.into()],
+        )).await?;
+        assert_eq!(expired.rows_affected(), 1);
         assert!(
             !pricing
                 .finish_base_price_sweep(&abandoned, None, true)

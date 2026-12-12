@@ -37,8 +37,12 @@ the minimum price and cursor. A stocked sibling cannot make a cheaper
 out-of-channel SKU eligible. Changing only location visibility reruns the
 owner read and changes Index ordering and exact membership without a price
 update. This is a fixed, non-serving comparison of positive quantity; it
-does not create a channel-specific Index stock source, prove a cross-owner
-transactional snapshot, or implement backorder policy.
+runs the Inventory lookup and admitted Index page/count in one embedded
+read-only PostgreSQL snapshot. Product category/visibility selection still
+precedes that snapshot. The comparison does not create a channel-specific
+Index stock source, admit remote composition, or implement backorder policy.
+Use `--scale` for the same run plus the generic 100k-row Index storage
+benchmark on the runner's disposable cluster.
 
 ## Ownership and selection
 
