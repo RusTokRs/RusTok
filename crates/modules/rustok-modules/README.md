@@ -201,7 +201,9 @@ digests and cannot change the active composition or an existing intake record.
 - Standalone snapshot restore cleanup now has a durable, separately authorized
   inventory/abandonment decision and explicit resumable provider cleanup with
   an immutable logical absence observation. Production quiescence verification,
-  storage-deployment binding and physical reclamation guarantees remain open.
+  external storage-deployment attestation and physical reclamation guarantees
+  remain open. The host verifier now receives the actual runtime before
+  deletion; Unix Local exact-path checks and directory sync are implemented.
   Terminal cancellation and exact hold release are implemented behind an
   independently verified, default-deny completion port. No automatic worker
   is enabled.

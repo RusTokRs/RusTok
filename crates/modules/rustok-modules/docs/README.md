@@ -2768,3 +2768,17 @@ evidence without consulting the collected source or deleting any bytes.
 Earlier cleanup commands require the active drain; use terminal finalization
 for post-release replay. No production completion verifier or automatic
 worker is wired. Runtime regressions are unrun.
+
+### Runtime-bound cleanup and Local durability
+
+The host cleanup verifier receives the actual runtime at authorization,
+execution and finalization. The immutable evidence digest must commit to the
+original physical deployment and independently established writer fence;
+reusing a logical key or backend kind is not proof. Before nonempty Local
+cleanup, the owner calls the native exact-path inspection, and before terminal
+release it calls the Unix absence/directory-sync check, then confirms logical
+absence again. Runtime mismatch, links, mount/device drift and sync errors
+fail closed. This does not automatically authenticate historical deployments
+or establish exclusive host access; no production verifier is wired. S3
+versioning and provider durability require separate evidence. Regression
+sources are unrun.

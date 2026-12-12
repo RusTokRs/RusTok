@@ -102,3 +102,8 @@ inspect are implemented in source, with service-marker pagination, part and
 configuration drift checks, and no automatic mutation retries. Lifecycle and
 versioning are observed only. No live AWS verification or generic compatible
 provider administration is claimed.
+
+Unix Local exact-key cleanup preflight and surviving-directory absence sync
+are implemented in source. Original native handle/root placement is checked;
+external mount/writer fencing and provider-specific S3 evidence remain open.
+No live or power-loss verification is claimed.

@@ -462,3 +462,11 @@ size and checksum for delivery verification, not through public status DTOs.
   exact operation. It returns an immutable cancellation receipt, requires
   the explicit transaction-local `authorize_cancel_restore_on` port (default
   deny), and never deletes bytes or cancels a post-purge recovery.
+
+Restore cleanup authorization and execution now pass the actual
+`StorageRuntime` to the host-only `authorize_cleanup_on` port. Its evidence
+must bind the independently verified original deployment before DELETE, not
+only before finalization. Nonempty native Local cleanup performs exact-path
+preflight; terminal finalization explicitly syncs surviving directories before
+committing. The production host still owns independent writer/mount/provider
+verification.

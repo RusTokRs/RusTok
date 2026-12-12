@@ -142,3 +142,22 @@ No automatic bucket policy/Lifecycle change or completed-object deletion.
 Provider quiescence, actual freed allocation and S3-compatible equivalents
 remain separate operational gates. See the operator procedure for required
 external fencing and handling uncertain outcomes.
+
+### Native Local cleanup durability
+
+Unix runtime cleanup checks bind the original native object handle to the
+canonical root device/inode, reject replaced handles or backend kind, descendant symlinks,
+cross-device traversal and hard-linked present objects, and inspect only
+exact canonical ASCII keys already authorized by the owner. After an unlink,
+`sync_local_cleanup_absence` checks absence and syncs the surviving containing
+directory chain bottom-up to the root, including when automatic cleanup has
+removed the immediate parent. It rechecks the chain and root identity; errors
+block the owner's terminal decision. These checks run off async worker threads.
+In-memory and non-Unix runtimes do not supply native Local durability evidence.
+
+This is not a sandbox or exclusive writer/mount fence; device/inode is not a
+globally unique deployment ID. The host must protect the entire tree and
+ancestors, establish actual deployment identity and prevent concurrent path
+or mount replacement. No physical-sector erasure or power-loss certification
+is claimed. The S3 path still requires independent provider-specific evidence.
+Regression sources are unrun.

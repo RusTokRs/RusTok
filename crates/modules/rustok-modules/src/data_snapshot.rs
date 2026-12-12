@@ -137,14 +137,18 @@ pub struct ArtifactDataRestoreCleanupAbsence {
 /// Host-only authorization. Verify independently retained external evidence
 /// for the exact restore, inventory and keys, including older unjournaled
 /// dispatches and outstanding provider requests, bound to the same trusted
-/// storage deployment used for the original allocations. A role, elapsed time or
-/// an absent HEAD result is insufficient. No default implementation exists.
+/// storage deployment used for the original allocations. The evidence digest
+/// must bind this independently verified deployment and the actual runtime
+/// supplied at every authorization/execution call (including before DELETE).
+/// A role, elapsed time or an absent HEAD result is insufficient. No default
+/// implementation exists.
 #[async_trait]
 pub trait ArtifactDataRestoreCleanupAuthorizer: Send + Sync {
     async fn authorize_cleanup_on(
         &self,
         transaction: &DatabaseTransaction,
         request: &ArtifactDataRestoreCancelRequest,
+        storage: &StorageRuntime,
         preflight: &ArtifactDataRestoreCleanupPreflight,
         target_keys: &[String],
         evidence: &ArtifactDataRestoreCleanupEvidence,
@@ -745,7 +749,7 @@ where
         if let Some((receipt, target_keys)) = self.load_restore_cleanup_authorization_on(
             &transaction, &request, &evidence, &restore_digest, &cancel_digest,
         ).await? {
-            authorizer.authorize_cleanup_on(&transaction, &request, &receipt.preflight, &target_keys, &evidence).await?;
+            authorizer.authorize_cleanup_on(&transaction, &request, &self.storage, &receipt.preflight, &target_keys, &evidence).await?;
             transaction.commit().await.map_err(snapshot_storage_error)?;
             return Ok(receipt);
         }
@@ -765,7 +769,7 @@ where
         if preflight.inventory_digest != evidence.inventory_digest {
             return Err(ArtifactDataError::RestorePrecondition);
         }
-        authorizer.authorize_cleanup_on(&transaction, &request, &preflight, &target_keys, &evidence).await?;
+        authorizer.authorize_cleanup_on(&transaction, &request, &self.storage, &preflight, &target_keys, &evidence).await?;
 
         // The same target, source and hold locks remain held through all
         // allocations and the immutable decision. Any error rolls back all.
@@ -839,7 +843,7 @@ where
             &transaction, &request, &evidence, &restore_digest, &cancel_digest,
         ).await?.ok_or(ArtifactDataError::RestorePrecondition)?;
         authorizer.authorize_cleanup_on(
-            &transaction, &request, &authorization.preflight, &keys, &evidence,
+            &transaction, &request, &self.storage, &authorization.preflight, &keys, &evidence,
         ).await?;
         let completed = load_restore_cleanup_absence_on(&transaction, &request.restore, &authorization).await?;
         transaction.commit().await.map_err(snapshot_storage_error)?;
@@ -848,6 +852,10 @@ where
         // make repeated deletes safe. Avoid creating extra delete markers
         // when the key is already absent. A prior completed observation is
         // not authority to hide an unexpected reappearance after recovery.
+        let paths: Vec<_> = keys.iter().map(|key| Path::from(key.as_str())).collect();
+        if self.storage.kind == rustok_storage::StorageKind::Local && !paths.is_empty() {
+            self.storage.inspect_local_cleanup_paths(&paths).await.map_err(snapshot_storage_error)?;
+        }
         if completed.is_none() {
             for key in &keys {
                 let path = Path::from(key.as_str());
@@ -880,7 +888,7 @@ where
             return Err(ArtifactDataError::SnapshotIntegrity);
         }
         authorizer.authorize_cleanup_on(
-            &transaction, &request, &current.preflight, &current_keys, &evidence,
+            &transaction, &request, &self.storage, &current.preflight, &current_keys, &evidence,
         ).await?;
         let observed_at = match load_restore_cleanup_absence_on(&transaction, &request.restore, &current).await? {
             Some(time) => time,
@@ -944,14 +952,20 @@ where
         let observed_at = load_restore_cleanup_absence_on(&transaction, &request.restore, &authorization)
             .await?.ok_or(ArtifactDataError::RestorePrecondition)?;
         authorizer.authorize_cleanup_on(
-            &transaction, &request, &authorization.preflight, &keys, &evidence,
+            &transaction, &request, &self.storage, &authorization.preflight, &keys, &evidence,
         ).await?;
         transaction.commit().await.map_err(snapshot_storage_error)?;
 
         // No deletes here and no DB locks during provider requests. An
-        // unexpected reappearance blocks finalization.
-        for key in &keys {
-            crate::collection_absence::confirm_absence(&self.storage, &Path::from(key.as_str()))
+        // unexpected reappearance blocks finalization. Native Local unlinks
+        // are not fsynced by the object-store adapter: explicitly sync the
+        // surviving ancestor chain before the terminal owner transaction.
+        let paths: Vec<_> = keys.iter().map(|key| Path::from(key.as_str())).collect();
+        if self.storage.kind == rustok_storage::StorageKind::Local && !paths.is_empty() {
+            self.storage.sync_local_cleanup_absence(&paths).await.map_err(snapshot_storage_error)?;
+        }
+        for path in &paths {
+            crate::collection_absence::confirm_absence(&self.storage, path)
                 .await.map_err(snapshot_storage_error)?;
         }
         let transaction = crate::backend::begin_fenced_transaction(&self.db)
@@ -973,7 +987,7 @@ where
             return Err(ArtifactDataError::SnapshotIntegrity);
         }
         authorizer.authorize_cleanup_on(
-            &transaction, &request, &current.preflight, &keys, &evidence,
+            &transaction, &request, &self.storage, &current.preflight, &keys, &evidence,
         ).await?;
         authorizer.authorize_finalization_on(
             &transaction, &request, &self.storage,
@@ -1100,6 +1114,7 @@ where
         transaction: &DatabaseTransaction,
         request: &ArtifactDataRestoreCancelRequest,
     ) -> Result<(String, String), ArtifactDataError> {
+        self.storage.verify_original_backend().map_err(snapshot_storage_error)?;
         let restore = &request.restore;
         validate_restore_request(restore)?;
         let tenant_id = restore.target.tenant_id;

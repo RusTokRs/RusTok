@@ -86,7 +86,14 @@ actual storage runtime, recheck absence and atomically release only its
 drained hold. Preserve drain identity and audit history in immutable
 authorization/cancellation ledgers before clearing the active drain fields;
 terminal cancellation fences admission permanently and remains replayable
-after source collection. The production verifier is not yet composed.
+after source collection. The host verifier must receive the actual runtime
+at every cleanup authorization, including before external deletion, and
+authenticate the deployment commitment in the retained evidence. Nonempty
+Unix Local cleanup inspects the native handle/root and exact paths before
+deletion and syncs surviving directory ancestors before final release.
+These observations do not establish external writer or mount exclusion,
+S3 version erasure, or globally unique placement. The production verifier
+is not yet composed.
 
 ## Consequences
 

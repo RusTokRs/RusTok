@@ -2291,8 +2291,10 @@ backend preflight.
   irreversible reserved-key abandonment, resumable provider deletion and
   immutable logical absence observation, terminal cancellation and guarded
   exact hold release are implemented in source. Production quiescence and
-  completion verifiers, exact storage-deployment binding and physical
-  reclamation guarantees remain open. The default-deny completion port
+  completion verifiers, independently authenticated deployment identity and
+  physical reclamation guarantees remain open. Actual runtime is passed to
+  every cleanup verification; Unix Local exact-path preflight and explicit
+  directory sync are implemented. The default-deny completion port
   requires independent evidence; do not infer physical erasure from a
   logical absence receipt. Runtime evidence is pending.
 - [x] Reserve durable per-copy snapshot/restore keys before publication, verify

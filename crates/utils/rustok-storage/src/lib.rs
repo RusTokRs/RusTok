@@ -16,3 +16,6 @@ pub use object_store;
 pub use runtime::{
     LocalStorageConfig, S3StorageConfig, StorageConfig, StorageDriver, StorageKind, StorageRuntime,
 };
+
+#[cfg(unix)]
+pub use runtime::LocalStoragePlacement;
