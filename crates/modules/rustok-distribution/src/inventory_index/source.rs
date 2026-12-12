@@ -98,7 +98,7 @@ impl InventoryStockSource {
         correlation: Uuid,
         baseline_id: Uuid,
         changed: Option<(Uuid, u64, Uuid)>,
-    ) -> Result<(), IndexSourceFailure> {
+    ) -> Result<PortContext, IndexSourceFailure> {
         self.validate(&schema_ref().map_err(|_| permanent("inventory_index_contract_invalid"))?)?;
         within_budget(async {
             let (context, current) = self.authenticated_baseline(tenant, correlation).await?;
@@ -128,7 +128,7 @@ impl InventoryStockSource {
                     return Err(permanent("inventory_index_change_identity_invalid"));
                 }
             }
-            Ok(())
+            Ok(context)
         })
         .await
     }

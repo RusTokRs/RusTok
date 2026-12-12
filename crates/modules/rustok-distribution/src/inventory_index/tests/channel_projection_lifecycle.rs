@@ -1,6 +1,6 @@
 use crate::inventory_index::{
-    ChannelStockRefresh, ChannelStockRefreshError, channel_stock_entity_id,
-    channel_stock_index_schema, refresh_channel_stock_index,
+    ChannelStockEventScopes, ChannelStockRefresh, ChannelStockRefreshError,
+    channel_stock_entity_id, channel_stock_index_schema, refresh_channel_stock_index,
     register_channel_stock_query_admission,
 };
 use rustok_index::MutationApplyOutcome;
@@ -8,13 +8,14 @@ use rustok_index::MutationApplyOutcome;
 use super::*;
 
 pub(super) async fn exercise(
-    db: &DatabaseConnection,
+    fixture: &Fixture,
     history: &InventorySourceHistory,
     owner: &PortContext,
     events: &TransactionalEventBus,
     location: Uuid,
     available: i64,
 ) -> TestResult<()> {
+    let db = &fixture.db;
     let manager = SchemaManager::new(db);
     let migration = rustok_channel::migrations::migrations()
         .into_iter()
@@ -69,6 +70,41 @@ pub(super) async fn exercise(
     assert_channel(&admitted, alpha, "alpha", Some(0)).await?;
     assert_channel(&admitted, beta, "beta", Some(available)).await?;
 
+    let mut scopes = ChannelStockEventScopes::default();
+    scopes.register(
+        TENANT,
+        destination,
+        vec![(beta, "beta".into()), (alpha, "alpha".into())],
+    )?;
+    scopes.register(
+        Uuid::from_u128(65),
+        Uuid::from_u128(66),
+        vec![(alpha, "alpha".into())],
+    )?;
+    assert!(
+        scopes
+            .register(TENANT, destination, vec![(alpha, "alpha".into())])
+            .is_err()
+    );
+    let mut extensions = fixture.extensions();
+    extensions.insert(scopes);
+    let mut listeners = ModuleEventListenerRegistry::new();
+    IndexModule.register_event_listeners(
+        &mut listeners,
+        &ModuleEventListenerContext {
+            db: db.clone(),
+            extensions: &extensions,
+        },
+    );
+    let [handler]: [Arc<dyn EventHandler>; 1] = listeners
+        .into_handlers()
+        .try_into()
+        .map_err(|_| "expected one registered listener")?;
+    // Activating the global baseline again must not silently claim scoped backfill.
+    handler
+        .handle_contract(&saved_envelope(db, BASELINE).await?)
+        .await?;
+
     let updated = history
         .set_location_channel_visibility(
             owner,
@@ -85,10 +121,36 @@ pub(super) async fn exercise(
     assert_channel(&raw, beta, "beta", Some(available)).await?;
     assert_channel(&admitted, alpha, "alpha", None).await?;
     assert_channel(&admitted, beta, "beta", None).await?;
-    refresh_channel_stock_index(db, request(alpha, "alpha")).await?;
+    let current = history.load(owner, BASELINE, &[VARIANT]).await?.remove(0);
+    let envelope = saved_envelope(db, current.change_id).await?;
+    let blocked_id = channel_stock_entity_id(VARIANT, beta, "beta");
+    // Alpha writes first. Reject the new Beta revision after Alpha's write
+    // to prove that neither scope commits and the handler withholds success.
+    db.execute_unprepared(&format!(
+        "ALTER TABLE index_entities ADD CONSTRAINT fixture_block_beta_refresh
+         CHECK (entity_id <> '{blocked_id}' OR source_version < {})",
+        current.source_version,
+    ))
+    .await?;
+    let error = handler
+        .handle_contract(&envelope)
+        .await
+        .expect_err("Beta write must withhold ACK");
+    assert!(
+        error
+            .to_string()
+            .contains("inventory.index_channel_refresh_unavailable")
+    );
+    assert_channel(&raw, alpha, "alpha", Some(0)).await?;
+    assert_channel(&raw, beta, "beta", Some(available)).await?;
+    assert_channel(&admitted, alpha, "alpha", None).await?;
+    db.execute_unprepared("ALTER TABLE index_entities DROP CONSTRAINT fixture_block_beta_refresh")
+        .await?;
+    handler.handle_contract(&envelope).await?;
+    let receipts = fixture.inbox_count().await;
+    handler.handle_contract(&envelope).await?;
+    assert_eq!(fixture.inbox_count().await, receipts);
     assert_channel(&admitted, alpha, "alpha", Some(available)).await?;
-    assert_channel(&admitted, beta, "beta", None).await?;
-    refresh_channel_stock_index(db, request(beta, "beta")).await?;
     assert_channel(&admitted, beta, "beta", Some(0)).await?;
 
     // Channel changes do not need to create a fake stock revision to make
@@ -103,6 +165,37 @@ pub(super) async fn exercise(
     ));
     assert_channel(&admitted, beta, "beta", None).await?;
     assert_channel(&admitted, alpha, "alpha", Some(available)).await?;
+    history
+        .set_location_channel_visibility(
+            owner,
+            events,
+            StockLocationChannelVisibilityChange {
+                location_id: location,
+                expected_channels: vec!["alpha".into()],
+                allowed_channels: vec!["beta".into()],
+            },
+        )
+        .await?;
+    // An older authentic delivery observes the newer owner revision instead of
+    // replaying old quantities; the eventual current event is then a duplicate.
+    handler.handle_contract(&envelope).await?;
+    let latest = history.load(owner, BASELINE, &[VARIANT]).await?.remove(0);
+    let receipts = fixture.inbox_count().await;
+    handler
+        .handle_contract(&saved_envelope(db, latest.change_id).await?)
+        .await?;
+    assert_eq!(fixture.inbox_count().await, receipts);
+    assert_channel(&admitted, alpha, "alpha", Some(0)).await?;
+    let saved_beta = db.query_one_raw(Statement::from_string(
+        DbBackend::Postgres,
+        format!("SELECT source_version::bigint AS revision FROM index_entities WHERE entity_id = '{blocked_id}'"),
+    )).await?.ok_or("missing previous Beta row")?;
+    assert_eq!(
+        saved_beta.try_get::<i64>("", "revision")?,
+        current.source_version as i64
+    );
+    assert_channel(&raw, beta, "beta", Some(0)).await?;
+    assert_channel(&admitted, beta, "beta", None).await?;
     Ok(())
 }
 

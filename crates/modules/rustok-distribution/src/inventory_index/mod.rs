@@ -23,6 +23,7 @@ pub use channel_projection::{
     channel_stock_index_schema, refresh_channel_stock_index,
     register_channel_stock_query_admission,
 };
+pub use consumer::ChannelStockEventScopes;
 pub use query_admission::register_inventory_stock_query_admission;
 
 pub const INVENTORY_STOCK_INDEX_SOURCE: &str = "inventory-stock-primary";

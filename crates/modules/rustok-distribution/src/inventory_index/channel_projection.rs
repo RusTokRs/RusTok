@@ -2,7 +2,9 @@
 use std::{collections::BTreeMap, time::Duration};
 
 use rustok_api::PortContext;
-use rustok_channel::index_projection::POSTGRES_ACTIVE_CHANNEL_SELECTORS;
+use rustok_channel::index_projection::{
+    POSTGRES_ACTIVE_CHANNEL_SELECTORS, POSTGRES_CHANNEL_SELECTORS,
+};
 use rustok_index::{
     DomainError, EntityKey, EntityName, FieldCardinality, FieldName, IndexField, IndexMutation,
     IndexRecord, IndexSchema, IndexValue, IndexValueType, LocaleMode, ModuleName,
@@ -93,30 +95,51 @@ pub async fn refresh_channel_stock_index(
     db: &DatabaseConnection,
     request: ChannelStockRefresh,
 ) -> Result<Vec<MutationApplyOutcome>, ChannelStockRefreshError> {
+    let channel = request
+        .context
+        .channel
+        .as_deref()
+        .ok_or(ChannelStockRefreshError::Invalid)?;
+    refresh_channels(
+        db,
+        &request.context,
+        request.baseline_id,
+        &request.variants,
+        request.index_storage_id,
+        &[(request.channel_id, channel)],
+        false,
+    )
+    .await
+}
+
+pub(super) async fn refresh_channels(
+    db: &DatabaseConnection,
+    context: &PortContext,
+    baseline_id: Uuid,
+    variants: &[Uuid],
+    index_storage_id: Uuid,
+    channels: &[(Uuid, &str)],
+    skip_inactive: bool,
+) -> Result<Vec<MutationApplyOutcome>, ChannelStockRefreshError> {
     use ChannelStockRefreshError as E;
     if db.get_database_backend() != DbBackend::Postgres
-        || request.channel_id.is_nil()
-        || request.baseline_id.is_nil()
-        || request.index_storage_id.is_nil()
-        || !(1..=MAX_SOURCE_PAGE).contains(&request.variants.len())
+        || baseline_id.is_nil()
+        || index_storage_id.is_nil()
+        || !(1..=MAX_SOURCE_PAGE).contains(&variants.len())
+        || channels.is_empty()
+        || channels
+            .iter()
+            .any(|(id, slug)| id.is_nil() || slug.is_empty() || slug.len() > 100)
     {
         return Err(E::Invalid);
     }
-    let tenant = request
-        .context
+    let tenant = context
         .tenant_id
         .parse::<Uuid>()
         .ok()
         .filter(|id| !id.is_nil())
         .ok_or(E::Invalid)?;
-    let channel = request
-        .context
-        .channel
-        .as_deref()
-        .filter(|slug| !slug.is_empty() && slug.len() <= 100)
-        .ok_or(E::Invalid)?;
-    let budget = request
-        .context
+    let budget = context
         .deadline_ms
         .filter(|ms| (1..=30_000).contains(ms))
         .ok_or(E::Invalid)?;
@@ -126,27 +149,36 @@ pub async fn refresh_channel_stock_index(
             // No owner read may occur before the repeatable snapshot is set.
             tx.execute_unprepared("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
                 .await?;
-            let observations = load_channel_stock_in_transaction(
-                &tx,
-                &request.context,
-                request.baseline_id,
-                &request.variants,
-            )
-            .await?;
-            let current = tx
-                .query_one_raw(Statement::from_sql_and_values(
-                    DbBackend::Postgres,
-                    format!(
-                        "SELECT channel_id FROM ({POSTGRES_ACTIVE_CHANNEL_SELECTORS}) channel
-                         WHERE tenant_id = $1 AND channel_id = $2 AND slug = $3"
-                    ),
-                    [tenant.into(), request.channel_id.into(), channel.into()],
-                ))
-                .await?;
-            if current.is_none() {
-                return Err(E::ChannelNotCurrent);
+            let mut batches = Vec::with_capacity(channels.len());
+            for &(channel_id, channel) in channels {
+                let scoped_context = context.clone().with_channel(channel);
+                let observations =
+                    load_channel_stock_in_transaction(&tx, &scoped_context, baseline_id, variants)
+                        .await?;
+                let current = tx
+                    .query_one_raw(Statement::from_sql_and_values(
+                        DbBackend::Postgres,
+                        format!(
+                            "SELECT is_active FROM ({POSTGRES_CHANNEL_SELECTORS}) channel
+                             WHERE tenant_id = $1 AND channel_id = $2 AND slug = $3"
+                        ),
+                        [tenant.into(), channel_id.into(), channel.into()],
+                    ))
+                    .await?
+                    .map(|row| row.try_get::<bool>("", "is_active"))
+                    .transpose()?;
+                match current {
+                    Some(true) => {}
+                    Some(false) if skip_inactive => continue,
+                    _ => return Err(E::ChannelNotCurrent),
+                }
+                batches.push((channel_id, channel, observations));
             }
-            lock_index_storage_identity(&tx, request.index_storage_id)
+            if batches.is_empty() {
+                // All exactly configured channels are dormant in this snapshot.
+                return Ok(Vec::new());
+            }
+            lock_index_storage_identity(&tx, index_storage_id)
                 .await
                 .map_err(|_| E::Index)?;
             let schema = channel_stock_index_schema().map_err(|_| E::Index)?;
@@ -159,59 +191,61 @@ pub async fn refresh_channel_stock_index(
                 .await
                 .map_err(|_| E::Index)?;
             let store = PostgresMutationStore::new(db.clone());
-            let mut outcomes = Vec::with_capacity(observations.len());
-            for observation in observations {
-                let stock = observation.stock;
-                let entity_id =
-                    channel_stock_entity_id(stock.variant_id, request.channel_id, channel);
-                let key = EntityKey {
-                    tenant_id: tenant,
-                    schema: schema.reference.clone(),
-                    entity_id,
-                    locale: None,
-                };
-                let mut bytes = [0; 32];
-                bytes[..16].copy_from_slice(entity_id.as_bytes());
-                bytes[16..].copy_from_slice(stock.change_id.as_bytes());
-                let event_id = Uuid::new_v5(&DELIVERY_NAMESPACE, &bytes);
-                let mutation = if let Some(available) = observation.available {
-                    let fields = [
-                        ("variant_id", IndexValue::Uuid(stock.variant_id)),
-                        ("product_id", IndexValue::Uuid(stock.product_id)),
-                        ("baseline_id", IndexValue::Uuid(stock.baseline_id)),
-                        ("change_id", IndexValue::Uuid(stock.change_id)),
-                        ("channel_id", IndexValue::Uuid(request.channel_id)),
-                        ("channel_slug", IndexValue::String(channel.to_owned())),
-                        ("available", IndexValue::Integer(i64::from(available))),
-                    ]
-                    .into_iter()
-                    .map(|(name, value)| FieldName::new(name).map(|name| (name, value)))
-                    .collect::<Result<BTreeMap<_, _>, _>>()
-                    .map_err(|_| E::Index)?;
-                    IndexMutation::Upsert {
-                        event_id,
-                        record: IndexRecord {
+            let mut outcomes = Vec::new();
+            for (channel_id, channel, observations) in batches {
+                for observation in observations {
+                    let stock = observation.stock;
+                    let entity_id = channel_stock_entity_id(stock.variant_id, channel_id, channel);
+                    let key = EntityKey {
+                        tenant_id: tenant,
+                        schema: schema.reference.clone(),
+                        entity_id,
+                        locale: None,
+                    };
+                    let mut bytes = [0; 32];
+                    bytes[..16].copy_from_slice(entity_id.as_bytes());
+                    bytes[16..].copy_from_slice(stock.change_id.as_bytes());
+                    let event_id = Uuid::new_v5(&DELIVERY_NAMESPACE, &bytes);
+                    let mutation = if let Some(available) = observation.available {
+                        let fields = [
+                            ("variant_id", IndexValue::Uuid(stock.variant_id)),
+                            ("product_id", IndexValue::Uuid(stock.product_id)),
+                            ("baseline_id", IndexValue::Uuid(stock.baseline_id)),
+                            ("change_id", IndexValue::Uuid(stock.change_id)),
+                            ("channel_id", IndexValue::Uuid(channel_id)),
+                            ("channel_slug", IndexValue::String(channel.to_owned())),
+                            ("available", IndexValue::Integer(i64::from(available))),
+                        ]
+                        .into_iter()
+                        .map(|(name, value)| FieldName::new(name).map(|name| (name, value)))
+                        .collect::<Result<BTreeMap<_, _>, _>>()
+                        .map_err(|_| E::Index)?;
+                        IndexMutation::Upsert {
+                            event_id,
+                            record: IndexRecord {
+                                key,
+                                source_version: stock.source_version,
+                                fields,
+                                links: vec![],
+                            },
+                        }
+                    } else {
+                        IndexMutation::Delete {
+                            event_id,
                             key,
                             source_version: stock.source_version,
-                            fields,
-                            links: vec![],
-                        },
-                    }
-                } else {
-                    IndexMutation::Delete {
-                        event_id,
-                        key,
-                        source_version: stock.source_version,
-                    }
-                };
-                let delivery = MutationDelivery::from_event("inventory-channel-stock", mutation)
-                    .map_err(|_| E::Index)?;
-                outcomes.push(
-                    store
-                        .apply_in_transaction(&tx, &registry, &delivery)
-                        .await
-                        .map_err(|_| E::Index)?,
-                );
+                        }
+                    };
+                    let delivery =
+                        MutationDelivery::from_event("inventory-channel-stock", mutation)
+                            .map_err(|_| E::Index)?;
+                    outcomes.push(
+                        store
+                            .apply_in_transaction(&tx, &registry, &delivery)
+                            .await
+                            .map_err(|_| E::Index)?,
+                    );
+                }
             }
             Ok(outcomes)
         }
