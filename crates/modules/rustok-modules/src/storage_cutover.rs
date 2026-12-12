@@ -6,7 +6,8 @@ mod credential_issuance;
 mod principal_registry;
 pub(crate) mod principal_purpose;
 mod principal_history;
-pub use principal_history::{AwsStoragePrincipalHistory, AwsStoragePrincipalHistoryAuthorizer,
+pub use principal_history::{AwsStoragePrincipalChange, AwsStoragePrincipalChangeAction,
+    AwsStoragePrincipalChangeAuthorizer, AwsStoragePrincipalHistory, AwsStoragePrincipalHistoryAuthorizer,
     AwsStoragePrincipalHistoryEntry, AwsStoragePrincipalHistoryPurpose};
 pub use aws_sts::{
     AwsStsBootstrapCredentials, AwsStsCli, AwsStsGenerationCredential, AwsStsGenerationPlan,

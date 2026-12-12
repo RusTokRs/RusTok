@@ -55,7 +55,7 @@ pub(crate) async fn bind_restore_pair_on(tx:&DatabaseTransaction,backend:Support
 {
     visibility(tx,backend).await?;
     if cleanup==issuer { return Err(invalid()); }
-    // Both identities must be in the authenticated frozen inventory.
+    // Both identities must be in the authenticated inventory and not revoked.
     super::principal_history::require_allowed_on(tx,backend,cleanup,"restore_cleanup").await?;
     super::principal_history::require_allowed_on(tx,backend,issuer,"restore_issuer").await
 }

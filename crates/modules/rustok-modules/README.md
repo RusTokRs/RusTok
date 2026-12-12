@@ -592,9 +592,11 @@ inventory. Entries bind canonical account and immutable RoleId, purpose,
 and explicit dispatch eligibility; legacy and retired historical roles
 must be ineligible. All pre-existing purpose rows must be covered exactly.
 The immutable manifest and eligible role map commit atomically with any
-missing historical purpose claims. New roles are not automatically allowed
-after import; rotation requires a separately designed authenticated extension
-protocol. Existing history cannot be overwritten. The host authorizer must
+missing historical purpose claims. New roles are not automatically allowed.
+An offline independently authenticated append-only change can admit a never
+classified immutable RoleId before CAS registration or irrevocably revoke
+an eligible role. Existing history cannot be overwritten or promoted.
+Exact evidence replay reauthorizes but does not reactivate a revoked role. The host authorizer must
 verify complete historical deployments, prior issuer sessions and canonical
 identity commitments, including roles absent from previous journals.
 Noncanonical or conflicting historical records fail closed and require
@@ -609,6 +611,10 @@ incomplete PostgreSQL row visibility. CAS rechecks both immutable roles
 in its durable dispatch and response transactions; a globally denied but
 locally valid response is uncertain and its secret is not returned. Restore
 rechecks both roles before handing the returned session to its executor.
-Rotation still requires an authenticated append-only change ledger and
-serialization with its writers. Already admitted provider requests and
-delivered sessions require independent AWS fencing and reconciliation.
+The append-only change ledger serializes PostgreSQL admission readers
+against change writers; SQLite owner write transactions fail on stale
+snapshot upgrades. A separate replacement admission and permanent revoke
+do not alter AWS. Already admitted provider requests and delivered sessions
+require independent AWS fencing and reconciliation. Replacement roles still
+need exact provider plans, drain-bound CAS registration where applicable,
+and a deployment-owned independent production verifier.

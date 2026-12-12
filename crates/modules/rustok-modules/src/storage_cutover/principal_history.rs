@@ -176,6 +176,123 @@ impl ArtifactStorageCutoverService {
     }
 }
 
+/// Independently authenticated change to the immutable role inventory.
+/// Admission requires a never-classified RoleId; revocation is local and permanent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AwsStoragePrincipalChange {
+    pub evidence_id: Uuid,
+    pub evidence_digest: String,
+    pub attestor_id: Uuid,
+    pub account: String,
+    pub role_id: String,
+    pub purpose: AwsStoragePrincipalHistoryPurpose,
+    pub action: AwsStoragePrincipalChangeAction,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AwsStoragePrincipalChangeAction { Admit, Revoke }
+
+impl AwsStoragePrincipalChangeAction {
+    fn as_str(self) -> &'static str {
+        match self { Self::Admit => "admit", Self::Revoke => "revoke" }
+    }
+}
+
+/// A distinct trusted host port, fail closed by default. Verify the exact
+/// evidence, immutable identity, exclusive administration, prior sessions
+/// and replacement provider fences. No caller assertion grants authority.
+#[async_trait::async_trait]
+pub trait AwsStoragePrincipalChangeAuthorizer: Send + Sync {
+    async fn authorize_change_on(&self, _transaction: &DatabaseTransaction,
+        _request: &AwsStoragePrincipalChange) -> Result<(), ModuleInstallationError> {
+        Err(conflict("storage principal change authorization required"))
+    }
+}
+
+async fn lock_changes_on(tx: &DatabaseTransaction, backend: SupportedBackend, writer: bool) -> Result<(), DbErr> {
+    principal_purpose::visibility(tx, backend).await?;
+    if backend == SupportedBackend::Postgres {
+        let row = tx.query_one_raw(Statement::from_string(backend.db_backend(),
+            "SELECT row_security_active('module_artifact_storage_principal_history'::regclass)
+                OR row_security_active('module_artifact_storage_principal_changes'::regclass) AS incomplete"))
+            .await?.ok_or_else(|| DbErr::Custom("history visibility unavailable".into()))?;
+        if row.try_get::<bool>("", "incomplete")? {
+            return Err(DbErr::Custom("history visibility incomplete".into()));
+        }
+        let sql = if writer {
+            "LOCK TABLE module_artifact_storage_principal_changes IN SHARE ROW EXCLUSIVE MODE NOWAIT"
+        } else {
+            "LOCK TABLE module_artifact_storage_principal_changes IN SHARE MODE NOWAIT"
+        };
+        tx.execute_unprepared(sql).await?;
+    }
+    Ok(())
+}
+
+async fn persist_change_on(tx: &DatabaseTransaction, backend: SupportedBackend,
+    request: &AwsStoragePrincipalChange) -> Result<(), ModuleInstallationError> {
+    let identity = AwsStoragePrincipalHistoryEntry { account: request.account.clone(),
+        role_id: request.role_id.clone(), purpose: request.purpose, dispatch_allowed: false }.identity_digest()?;
+    if request.evidence_id.is_nil() || request.attestor_id.is_nil()
+        || !crate::installation::valid_digest(&request.evidence_digest)
+        || request.purpose == AwsStoragePrincipalHistoryPurpose::Legacy {
+        return Err(conflict("invalid storage principal change"));
+    }
+    let manifest = serde_json::to_string(request).map_err(store_error)?;
+    if manifest.len() > 4096 { return Err(conflict("storage principal change exceeds bound")); }
+    lock_changes_on(tx, backend, true).await.map_err(store_error)?;
+    let p = backend.placeholder_prefix();
+    if let Some(row) = tx.query_one_raw(Statement::from_sql_and_values(backend.db_backend(),
+        format!("SELECT manifest_json FROM module_artifact_storage_principal_changes WHERE evidence_id={p}1"),
+        vec![backend.uuid_value(request.evidence_id)])).await.map_err(store_error)? {
+        if row.try_get::<String>("", "manifest_json").map_err(store_error)? == manifest {
+            return Ok(());
+        }
+        return Err(conflict("storage principal change evidence already used"));
+    }
+    if tx.query_one_raw(Statement::from_string(backend.db_backend(),
+        "SELECT 1 FROM module_artifact_storage_principal_history WHERE singleton=1"))
+        .await.map_err(store_error)?.is_none() {
+        return Err(conflict("storage principal history must be sealed first"));
+    }
+    if request.action == AwsStoragePrincipalChangeAction::Admit {
+        if tx.query_one_raw(Statement::from_sql_and_values(backend.db_backend(),
+            format!("SELECT 1 FROM module_artifact_storage_principal_purposes WHERE identity_digest={p}1"),
+            vec![identity.clone().into()])).await.map_err(store_error)?.is_some() {
+            return Err(conflict("storage principal admission requires a new immutable role"));
+        }
+    } else if !allowed_on(tx, backend, &identity, request.purpose.as_str()).await.map_err(store_error)? {
+        return Err(conflict("storage principal is not currently eligible"));
+    }
+    let result = tx.execute_raw(Statement::from_sql_and_values(backend.db_backend(),
+        format!("INSERT INTO module_artifact_storage_principal_changes
+            (evidence_id,identity_digest,purpose,action,manifest_json,recorded_at)
+            VALUES({p}1,{p}2,{p}3,{p}4,{p}5,{})", backend.lease_now_sql()),
+        vec![backend.uuid_value(request.evidence_id), identity.clone().into(),
+            request.purpose.as_str().into(),request.action.as_str().into(),manifest.into()]))
+        .await.map_err(store_error)?;
+    if result.rows_affected()!=1 { return Err(store_error("storage principal change not recorded")); }
+    if request.action == AwsStoragePrincipalChangeAction::Admit {
+        principal_purpose::claim(tx, backend, &identity, request.purpose.as_str()).await.map_err(store_error)?;
+    }
+    Ok(())
+}
+
+impl ArtifactStorageCutoverService {
+    /// Offline owner only; exact replay reauthorizes and cannot reactivate a role.
+    pub async fn change_aws_storage_principal(&self, request: AwsStoragePrincipalChange,
+        authorizer: &dyn AwsStoragePrincipalChangeAuthorizer) -> Result<(), ModuleInstallationError> {
+        let (tx, backend) = self.transaction().await?;
+        lock_changes_on(&tx, backend, true).await.map_err(store_error)?;
+        authorizer.authorize_change_on(&tx, &request).await?;
+        persist_change_on(&tx, backend, &request).await?;
+        tx.commit().await.map_err(store_error)?;
+        Ok(())
+    }
+}
+
 pub(super) async fn require_allowed_on(tx:&DatabaseTransaction,backend:SupportedBackend,
     identity:&str,purpose:&str)->Result<(),DbErr>{
     if !allowed_on(tx,backend,identity,purpose).await? {
@@ -187,15 +304,7 @@ pub(super) async fn require_allowed_on(tx:&DatabaseTransaction,backend:Supported
 pub(super) async fn allowed_on(tx:&DatabaseTransaction,backend:SupportedBackend,
     identity:&str,purpose:&str)->Result<bool,DbErr>{
     if !crate::installation::valid_digest(identity) {return Err(DbErr::Custom("invalid role identity".into()));}
-    principal_purpose::visibility(tx,backend).await?;
-    if backend==SupportedBackend::Postgres {
-        let row=tx.query_one_raw(Statement::from_string(backend.db_backend(),
-            "SELECT row_security_active('module_artifact_storage_principal_history'::regclass) AS incomplete"))
-            .await?.ok_or_else(||DbErr::Custom("history visibility unavailable".into()))?;
-        if row.try_get::<bool>("","incomplete")? {
-            return Err(DbErr::Custom("history visibility incomplete".into()));
-        }
-    }
+    lock_changes_on(tx, backend, false).await?;
     let a=backend.placeholder(1);
     let b=backend.placeholder(2);
     let member=match backend {
@@ -206,7 +315,11 @@ pub(super) async fn allowed_on(tx:&DatabaseTransaction,backend:SupportedBackend,
     Ok(tx.query_one_raw(Statement::from_sql_and_values(backend.db_backend(),
         format!("SELECT 1 FROM module_artifact_storage_principal_history h
             JOIN module_artifact_storage_principal_purposes p ON p.identity_digest={a}
-            WHERE h.singleton=1 AND p.purpose={b} AND {member}
+            WHERE h.singleton=1 AND p.purpose={b}
+            AND ({member} OR EXISTS(SELECT 1 FROM module_artifact_storage_principal_changes c
+                WHERE c.identity_digest=p.identity_digest AND c.purpose=p.purpose AND c.action='admit'))
+            AND NOT EXISTS(SELECT 1 FROM module_artifact_storage_principal_changes c
+                WHERE c.identity_digest=p.identity_digest AND c.action='revoke')
             AND NOT EXISTS(SELECT 1 FROM module_artifact_storage_principals registered
                 JOIN module_artifact_storage_principal_retirements retired ON retired.principal_id=registered.principal_id
                 WHERE registered.identity_digest=p.identity_digest)"),
@@ -243,7 +356,7 @@ mod tests {
         let legacy_id=legacy.identity_digest().unwrap();
         db.execute_raw(Statement::from_sql_and_values(db.get_database_backend(),
             "INSERT INTO module_artifact_storage_principals VALUES('legacy',?,'legacy')",vec![legacy_id.into()])).await.unwrap();
-        for name in ["m20261212_000319_storage_principal_purposes","m20261212_000320_storage_principal_history"]{
+        for name in ["m20261212_000319_storage_principal_purposes","m20261212_000320_storage_principal_history","m20261212_000322_storage_principal_changes"]{
             crate::migrations::migrations().into_iter().find(|m|m.name()==name).unwrap()
                 .up(&SchemaManager::new(&db)).await.unwrap();
         }
@@ -277,6 +390,37 @@ mod tests {
         let tx=db.begin().await.unwrap();
         assert!(require_allowed_on(&tx,backend,&generation_id,"generation").await.is_err());
         tx.rollback().await.unwrap();
+        let mut change=AwsStoragePrincipalChange {
+            evidence_id:Uuid::new_v4(), evidence_digest:format!("sha256:{}","b".repeat(64)),
+            attestor_id:Uuid::new_v4(), account:"123456789012".into(),
+            role_id:format!("AROA{}","F".repeat(16)), purpose:GenerationIssuer,
+            action:AwsStoragePrincipalChangeAction::Admit,
+        };
+        let new_id=aws_sts::role_identity_digest(&change.account,&change.role_id);
+        let tx=db.begin().await.unwrap();
+        persist_change_on(&tx,backend,&change).await.unwrap();
+        persist_change_on(&tx,backend,&change).await.unwrap();
+        assert!(allowed_on(&tx,backend,&new_id,"generation_issuer").await.unwrap());
+        tx.commit().await.unwrap();
+        let admission=change.clone();
+        change.evidence_id=Uuid::new_v4();
+        change.action=AwsStoragePrincipalChangeAction::Revoke;
+        let tx=db.begin().await.unwrap();
+        persist_change_on(&tx,backend,&change).await.unwrap();
+        assert!(!allowed_on(&tx,backend,&new_id,"generation_issuer").await.unwrap());
+        tx.commit().await.unwrap();
+        let tx=db.begin().await.unwrap();
+        persist_change_on(&tx,backend,&admission).await.unwrap();
+        assert!(!allowed_on(&tx,backend,&new_id,"generation_issuer").await.unwrap());
+        let mut replay=admission;
+        replay.evidence_id=Uuid::new_v4();
+        assert!(persist_change_on(&tx,backend,&replay).await.is_err());
+        replay.role_id=old_issuer.role_id.clone();
+        assert!(persist_change_on(&tx,backend,&replay).await.is_err());
+        tx.rollback().await.unwrap();
+        assert!(db.execute_unprepared("DELETE FROM module_artifact_storage_principal_changes").await.is_err());
+        assert!(db.execute_unprepared("UPDATE module_artifact_storage_principal_changes SET action='admit'").await.is_err());
+        assert!(db.execute_unprepared("INSERT OR REPLACE INTO module_artifact_storage_principal_changes SELECT * FROM module_artifact_storage_principal_changes").await.is_err());
         assert!(db.execute_unprepared("DELETE FROM module_artifact_storage_principal_history").await.is_err());
     }
 }

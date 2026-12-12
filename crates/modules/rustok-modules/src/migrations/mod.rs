@@ -147,6 +147,7 @@ mod m20261212_000318_restore_version_issuances;
 mod m20261212_000319_storage_principal_purposes;
 mod m20261212_000320_storage_principal_history;
 mod m20261212_000321_storage_principal_registration_mirror;
+mod m20261212_000322_storage_principal_changes;
 
 use sea_orm_migration::prelude::MigrationTrait;
 
@@ -301,6 +302,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261212_000319_storage_principal_purposes::Migration),
         Box::new(m20261212_000320_storage_principal_history::Migration),
         Box::new(m20261212_000321_storage_principal_registration_mirror::Migration),
+        Box::new(m20261212_000322_storage_principal_changes::Migration),
     ]
 }
 
