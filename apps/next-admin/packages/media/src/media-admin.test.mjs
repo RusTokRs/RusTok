@@ -34,6 +34,7 @@ const createApiModule = (mockGraphqlRequest) => {
       MEDIA_USAGE_QUERY,
       DELETE_MEDIA_MUTATION,
       listMedia,
+      loadMediaPage,
       mediaUsage,
       deleteMedia
     });`,
@@ -67,6 +68,8 @@ test('mediaNavItems specifies correct dashboard route and plugin group', () => {
 test('formatBytes handles boundary conditions and units', () => {
   const api = createApiModule(async () => ({}));
   assert.equal(api.formatBytes(-50), '0 B');
+  assert.equal(api.formatBytes(NaN), '0 B');
+  assert.equal(api.formatBytes(Infinity), '0 B');
   assert.equal(api.formatBytes(0), '0 B');
   assert.equal(api.formatBytes(512), '512 B');
   assert.equal(api.formatBytes(1024), '1.0 KB');
@@ -247,11 +250,56 @@ test('library links and picker share the same safe owner delivery URL policy', a
   }
 });
 
-test('library wires server-side pages and leaves the last empty page after deletion', () => {
+test('library uses scoped server pages and serializes row deletion', () => {
   const source = readFileSync(new URL('./pages/media-page.tsx', import.meta.url), 'utf8');
-  assert.match(source, /listMedia\(opts, \{ page, perPage: PAGE_SIZE \}\)/);
+  assert.match(source, /loadMediaPage\(opts, \{ page, perPage: PAGE_SIZE \}\)/);
   assert.match(source, /Math\.ceil\(total \/ PAGE_SIZE\)/);
   assert.match(source, /<DataTablePaginationBar/);
-  assert.match(source, /items\.length === 1 && page > 1/);
+  assert.match(source, /useDashboardSessionScope\(\)/);
+  assert.match(source, /if \(deleteGate\.current\) return/);
+  assert.match(source, /finally \{[\s\S]*reload\(\)/);
+  assert.match(source, /page=\{displayedPage\}/);
   assert.match(source, /isMediaPublicUrl\(item\.publicUrl\)/);
+});
+
+
+test('out-of-range media pages reread the first page with the exact filters', async () => {
+  const calls = [];
+  const opts = { tenantId: '00000000-0000-0000-0000-000000000001', expectedSessionId: 'session', tenantSlug: 'demo' };
+  const api = createApiModule(async (query, vars, token, slug, options) => {
+    calls.push({ vars, slug, options });
+    return { media: { items: [], total: calls.length === 1 ? 1 : 2 } };
+  });
+  const result = await api.loadMediaPage(opts, { page: 4, perPage: 12, publicImagesOnly: true, filenameSearch: 'logo' });
+  assert.equal(result.page, 1);
+  assert.equal(result.library.total, 2);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls.map(({ vars }) => vars.pagination), [{ offset: 36, limit: 12 }, { offset: 0, limit: 12 }]);
+  for (const call of calls) {
+    assert.equal(call.vars.publicImagesOnly, true);
+    assert.equal(call.vars.filenameSearch, 'logo');
+    assert.equal(call.options.expectedSessionId, opts.expectedSessionId);
+    assert.equal(call.slug, opts.tenantSlug);
+  }
+});
+
+test('invalid pagination is rejected before GraphQL dispatch', async () => {
+  let called = false;
+  const api = createApiModule(async () => { called = true; });
+  const opts = { tenantId: 'tenant' };
+  for (const pagination of [{ page: NaN }, { perPage: Infinity }, { page: 1.5 }, { page: Number.MAX_SAFE_INTEGER }]) {
+    await assert.rejects(() => api.listMedia(opts, pagination), /Invalid Media pagination/);
+  }
+  assert.equal(called, false);
+});
+
+test('malformed or foreign library results and malformed mutation results fail closed', async () => {
+  const opts = { tenantId: 'tenant' };
+  for (const media of [null, { items: [], total: -1 }, { items: [], total: NaN }, { items: [{ id: 'asset', tenantId: 'other' }], total: 1 }]) {
+    const api = createApiModule(async () => ({ media }));
+    await assert.rejects(() => api.listMedia(opts), /Invalid Media library response/);
+  }
+  const api = createApiModule(async () => ({ mediaUsage: { fileCount: -1, totalBytes: 1 }, deleteMedia: 'true' }));
+  await assert.rejects(() => api.mediaUsage(opts), /Invalid Media usage response/);
+  await assert.rejects(() => api.deleteMedia('asset', opts), /Invalid Media deletion response/);
 });

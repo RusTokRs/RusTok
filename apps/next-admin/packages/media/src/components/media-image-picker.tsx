@@ -12,7 +12,7 @@ import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-s
 import { useAdminQuery } from '@/shared/hooks/use-admin-query';
 import { Button } from '@/shared/ui/shadcn/button';
 import { Input } from '@/shared/ui/shadcn/input';
-import { listMedia, type GqlOpts } from '../api/media';
+import { loadMediaPage, type GqlOpts } from '../api/media';
 import { mediaImageCandidates } from './media-image-candidates';
 
 const PAGE_SIZE = 12;
@@ -65,19 +65,17 @@ function MediaImagePickerPage({
   const [query, setQuery] = useState({ page: 1, filenameSearch: '' });
   const { page, filenameSearch } = query;
   const load = useCallback(async () => {
-    const library = await listMedia(session, {
+    return loadMediaPage(session, {
       page, perPage: PAGE_SIZE, publicImagesOnly: true, filenameSearch,
     });
-    if (!Array.isArray(library?.items) || !Number.isSafeInteger(library.total) || library.total < 0)
-      throw new Error('Invalid Media library response');
-    return library;
   }, [session, page, filenameSearch]);
-  const { result, reload } = useAdminQuery(load);
+  const { result, reload } = useAdminQuery(load, { retainResultOnReload: false });
   const applySearch = () => {
     if (disabled) return;
     const term = draftSearch.trim();
     if (page !== 1 || term !== filenameSearch)
       setQuery({ page: 1, filenameSearch: term });
+    else reload();
   };
   const search = (
     <div className='flex flex-wrap gap-2'>
@@ -116,7 +114,13 @@ function MediaImagePickerPage({
     );
   }
 
-  const images = mediaImageCandidates(result.data.items, tenantId);
+  const { page: displayedPage, library } = result.data;
+  const images = mediaImageCandidates(library.items, tenantId);
+  const changePage = (next: number) => {
+    if (disabled) return;
+    if (next === page) reload();
+    else setQuery({ page: next, filenameSearch });
+  };
   return (
     <div className='space-y-2 rounded-md border p-2'>
       {search}
@@ -135,11 +139,11 @@ function MediaImagePickerPage({
         ))}
       </ul>
       <div className='flex items-center gap-2'>
-        <Button type='button' size='sm' variant='outline' disabled={disabled || page === 1}
-          onClick={() => setQuery((value) => ({ ...value, page: Math.max(1, value.page - 1) }))}>{t('picker.previous')}</Button>
-        <span className='text-sm'>{page}</span>
-        <Button type='button' size='sm' variant='outline' disabled={disabled || page * PAGE_SIZE >= result.data.total}
-          onClick={() => setQuery((value) => ({ ...value, page: value.page + 1 }))}>{t('picker.next')}</Button>
+        <Button type='button' size='sm' variant='outline' disabled={disabled || displayedPage === 1}
+          onClick={() => changePage(Math.max(1, displayedPage - 1))}>{t('picker.previous')}</Button>
+        <span className='text-sm'>{displayedPage}</span>
+        <Button type='button' size='sm' variant='outline' disabled={disabled || displayedPage * PAGE_SIZE >= library.total}
+          onClick={() => changePage(displayedPage + 1)}>{t('picker.next')}</Button>
       </div>
     </div>
   );
