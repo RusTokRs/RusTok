@@ -10,12 +10,13 @@ Stateless DigiSeller Supplier API adapter for Digital Keys.
 - standalone::from_env: temporary launcher wiring with the standalone feature.
 
 ## Primary entry points
-The legacy process mounts /supplier/stock and /supplier/order. The connector
-does not register routes in the RusToK host yet.
+The same /supplier/stock and /supplier/order callbacks are available in the
+legacy process or in the opt-in RusToK project build with an exact tenant binding.
 
 ## Platform Capability Bindings
-No migrations, database or UI. The temporary standalone gateway uses existing
-OAuth Service app permissions and Digital Keys store binding.
+No migrations, database or UI. The native gateway invokes the canonical OAuth
+Service app exchange and revalidates persisted authority on stock operations.
+Both gateways use the same Digital Keys store binding and receipt identity.
 
 ## Domain Collaborations
 Digital Keys owns available balances, invoice receipts, key allocation and audit.

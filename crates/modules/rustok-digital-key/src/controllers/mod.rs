@@ -36,6 +36,10 @@ use crate::{
     services::{Crypto, MAX_IMPORT_BYTES, Vault},
 };
 
+mod supplier;
+
+pub use supplier::{SupplierBridge, SupplierError, SupplierKey, SupplierOrder, SupplierReceipt};
+
 #[derive(Clone)]
 struct HttpState {
     vault: Vault,
@@ -87,15 +91,18 @@ fn store_bindings() -> Result<BTreeMap<Uuid, StoreBinding>, DigitalKeyError> {
 
 /// Host-composed digital key routes. The host supplies tenant and principal middleware.
 pub fn axum_router(runtime: &HostRuntimeContext) -> Result<Router, DigitalKeyError> {
-    let state = HttpState {
+    Ok(router(http_state(runtime)?))
+}
+
+fn http_state(runtime: &HostRuntimeContext) -> Result<HttpState, DigitalKeyError> {
+    Ok(HttpState {
         vault: Vault::new(runtime.db_clone(), Crypto::from_host(runtime)?),
         policy: runtime.shared_get::<SharedModuleEffectivePolicyReader>(),
         stores: Arc::new(store_bindings()?),
         accounting: runtime
             .shared_get::<StockPostingPortFactory>()
             .map(|factory| (factory.0)(runtime.db_clone())),
-    };
-    Ok(router(state))
+    })
 }
 
 fn router(state: HttpState) -> Router {
@@ -138,6 +145,21 @@ impl HttpState {
         access: Access,
         headers: &HeaderMap,
     ) -> HttpResult<Uuid> {
+        if headers.get(header::AUTHORIZATION).is_none() {
+            return Err(deny());
+        }
+        self.authorize(tenant, auth, principal, access)
+            .await
+            .map_err(SupplierError::into_http)
+    }
+
+    async fn authorize(
+        &self,
+        tenant: &TenantContext,
+        auth: &AuthContext,
+        principal: AuthPrincipalContext,
+        access: Access,
+    ) -> Result<Uuid, SupplierError> {
         let required = match access {
             Access::Bridge(permission) | Access::Operator(permission) => permission,
         };
@@ -145,43 +167,39 @@ impl HttpState {
             || tenant.id.is_nil()
             || tenant.id != auth.tenant_id
             || !has_effective_permission(&auth.permissions, &required)
-            || headers.get(header::AUTHORIZATION).is_none()
         {
-            return Err(deny());
+            return Err(SupplierError::Forbidden);
         }
         let actor = match access {
             Access::Bridge(_) => {
                 if !principal.kind.is_service()
                     || auth.require_scope(&required.to_string()).is_err()
                 {
-                    return Err(deny());
+                    return Err(SupplierError::Forbidden);
                 }
                 auth.client_id
                     .filter(|id| self.stores.contains_key(id))
-                    .ok_or_else(deny)?
+                    .ok_or(SupplierError::Forbidden)?
             }
             Access::Operator(_) => {
                 if !principal.kind.is_direct_user() || auth.user_id.is_nil() {
-                    return Err(deny());
+                    return Err(SupplierError::Forbidden);
                 }
                 auth.user_id
             }
         };
-        let policy = self
-            .policy
-            .as_ref()
-            .ok_or_else(|| error(DigitalKeyError::Storage))?;
+        let policy = self.policy.as_ref().ok_or(DigitalKeyError::Storage)?;
         let view = policy
             .0
             .resolve(tenant.id)
             .await
-            .map_err(|_| error(DigitalKeyError::Storage))?;
+            .map_err(|_| DigitalKeyError::Storage)?;
         if !view
             .decisions
             .iter()
             .any(|decision| decision.module_slug == "digital_key" && decision.enabled)
         {
-            return Err(deny());
+            return Err(SupplierError::Forbidden);
         }
         Ok(actor)
     }
@@ -206,21 +224,11 @@ async fn submit(
         .await?;
     let Json(invoice) =
         input.map_err(|_| error(DigitalKeyError::Invalid("invalid invoice request")))?;
-    let binding = state.stores.get(&actor).ok_or_else(deny)?;
-    if binding.store_id != invoice.store_id
-        || invoice
-            .lines
-            .iter()
-            .any(|line| !binding.pools.contains(&line.pool))
-    {
-        return Err(deny());
-    }
     Ok(Json(
         state
-            .vault
-            .submit(tenant.id, actor, invoice, binding.sales_channel.as_deref())
+            .submit_bridge(tenant.id, actor, invoice)
             .await
-            .map_err(error)?,
+            .map_err(SupplierError::into_http)?,
     ))
 }
 
@@ -539,18 +547,11 @@ async fn availability(
         )
         .await?;
     let Json(query) = input.map_err(|_| error(DigitalKeyError::Invalid("invalid pool request")))?;
-    let binding = state.stores.get(&actor).ok_or_else(deny)?;
-    let pools = match query.pools {
-        Some(pools) if !pools.is_empty() && pools.is_subset(&binding.pools) => pools,
-        Some(_) => return Err(deny()),
-        None => binding.pools.clone(),
-    };
     Ok(Json(
         state
-            .vault
-            .availability(tenant.id, pools)
+            .availability_bridge(tenant.id, actor, query.pools)
             .await
-            .map_err(error)?,
+            .map_err(SupplierError::into_http)?,
     ))
 }
 
@@ -608,27 +609,12 @@ async fn lookup_invoice(
         .await?;
     let Json(input) =
         input.map_err(|_| error(DigitalKeyError::Invalid("invalid invoice lookup")))?;
-    if !label(&input.invoice_id) {
-        return Err(error(DigitalKeyError::Invalid("invalid invoice lookup")));
-    }
-    let binding = state.stores.get(&app).ok_or_else(deny)?;
-    let receipt = state
-        .vault
-        .receipt_for_external_invoice(tenant.id, app, &input.invoice_id)
-        .await
-        .map_err(error)?;
-    state
-        .vault
-        .validate_delivery_scope(
-            tenant.id,
-            app,
-            receipt.id,
-            &binding.store_id,
-            &binding.pools,
-        )
-        .await
-        .map_err(error)?;
-    Ok(Json(receipt))
+    Ok(Json(
+        state
+            .lookup_bridge(tenant.id, app, &input.invoice_id)
+            .await
+            .map_err(SupplierError::into_http)?,
+    ))
 }
 
 async fn delivery(
@@ -648,17 +634,10 @@ async fn delivery(
             &headers,
         )
         .await?;
-    let binding = state.stores.get(&actor).ok_or_else(deny)?;
-    state
-        .vault
-        .validate_delivery_scope(tenant.id, actor, id, &binding.store_id, &binding.pools)
-        .await
-        .map_err(error)?;
     let keys = state
-        .vault
-        .prepare_delivery(tenant.id, actor, id, binding.issue_on_delivery)
+        .delivery_bridge(tenant.id, actor, id)
         .await
-        .map_err(error)?;
+        .map_err(SupplierError::into_http)?;
     Ok(secret_response(keys))
 }
 

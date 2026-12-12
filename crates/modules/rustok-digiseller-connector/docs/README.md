@@ -10,10 +10,12 @@ with Digital Keys. The legacy standalone launcher supplies the temporary
 OAuth/REST gateway. There is no copy of the protocol in the launcher.
 
 ## Integration
-The native registry can register the identity but does not mount its
-callbacks yet. There are no new UI routes, migrations or outbox producers.
-The native provider must preserve the tenant and public OAuth client UUID
-used by existing receipts. See the implementation plan for the cutover gate.
+The project manifest registers the supplier callbacks. The host binds them
+to a single configured tenant, checks effective policy, and composes the
+native Digital Keys bridge with a real OAuth Service app exchange.
+There are no UI routes, migrations, or outbox producers. The native provider
+uses the tenant and public OAuth client UUID used by existing receipts.
+See the implementation plan for the cutover gate.
 
 ### Connecting a capability
 

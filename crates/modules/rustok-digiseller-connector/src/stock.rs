@@ -1,3 +1,4 @@
+use rustok_api::context::TenantContext;
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 use uuid::Uuid;
@@ -37,15 +38,32 @@ pub struct StockUnavailable;
 /// The implementation must enforce owner admission.
 #[async_trait::async_trait]
 pub trait StockGateway: Send + Sync {
-    async fn availability(&self, pool: &str) -> Result<i64, StockUnavailable>;
-    async fn lookup(&self, invoice_id: &str) -> Result<Option<ReceiptStatus>, StockUnavailable>;
-    async fn submit(&self, order: Order<'_>) -> Result<Uuid, StockUnavailable>;
+    async fn availability(
+        &self,
+        tenant: Option<&TenantContext>,
+        pool: &str,
+    ) -> Result<i64, StockUnavailable>;
+    async fn lookup(
+        &self,
+        tenant: Option<&TenantContext>,
+        invoice_id: &str,
+    ) -> Result<Option<ReceiptStatus>, StockUnavailable>;
+    async fn submit(
+        &self,
+        tenant: Option<&TenantContext>,
+        order: Order<'_>,
+    ) -> Result<Uuid, StockUnavailable>;
     /// Return None only when issuance is pending or stock is insufficient.
-    async fn disclose(&self, id: Uuid) -> Result<Option<Vec<DeliveredKey>>, StockUnavailable>;
+    async fn disclose(
+        &self,
+        tenant: Option<&TenantContext>,
+        id: Uuid,
+    ) -> Result<Option<Vec<DeliveredKey>>, StockUnavailable>;
 }
 
 pub(crate) async fn deliver(
     stock: &dyn StockGateway,
+    tenant: Option<&TenantContext>,
     invoice: u64,
     product: &Product,
     purchase: VerifiedPurchase,
@@ -54,24 +72,31 @@ pub(crate) async fn deliver(
     let line_id = product.product_id.to_string();
     // Use the saved receipt on retries, even if the configured pool changed.
     let id = match stock
-        .lookup(&invoice_id)
+        .lookup(tenant, &invoice_id)
         .await
         .map_err(|_| Failure::Rustok)?
     {
         Some(receipt) if !purchase.already_delivered || receipt.issued => receipt.id,
         None if !purchase.already_delivered => stock
-            .submit(Order {
-                invoice_id: &invoice_id,
-                line_id: &line_id,
-                pool: &product.pool,
-                quantity: purchase.quantity,
-                paid_at: purchase.paid_at,
-            })
+            .submit(
+                tenant,
+                Order {
+                    invoice_id: &invoice_id,
+                    line_id: &line_id,
+                    pool: &product.pool,
+                    quantity: purchase.quantity,
+                    paid_at: purchase.paid_at,
+                },
+            )
             .await
             .map_err(|_| Failure::Rustok)?,
         _ => return Err(Failure::InvalidPurchase),
     };
-    let Some(keys) = stock.disclose(id).await.map_err(|_| Failure::Rustok)? else {
+    let Some(keys) = stock
+        .disclose(tenant, id)
+        .await
+        .map_err(|_| Failure::Rustok)?
+    else {
         return Ok(None);
     };
     if keys.len() != purchase.quantity as usize

@@ -35,6 +35,8 @@ pub mod comments_provider_runtime;
 pub mod commerce_provider_runtime;
 pub mod dashboard_user_activity;
 pub(crate) mod dev_jwt_activation;
+#[cfg(feature = "mod-digiseller_connector")]
+mod digiseller_supplier;
 pub mod effective_module_policy;
 pub mod email;
 mod email_admin_settings;

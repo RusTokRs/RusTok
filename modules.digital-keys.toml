@@ -1,4 +1,4 @@
-# Explicit Digital Keys + Accounting composition. Do not use the stock Cargo features.
+# Generic Digital Keys, Accounting and Media. DigiSeller is not selected.
 schema = 2
 app = "rustok-server"
 
@@ -30,6 +30,7 @@ modules = { crate = "rustok-modules", source = "path", path = "crates/modules/ru
 events = { crate = "rustok-events-module", source = "path", path = "crates/modules/rustok-events-module", required = true }
 accounting = { crate = "rustok-accounting", source = "path", path = "crates/modules/rustok-accounting" }
 digital_key = { crate = "rustok-digital-key", source = "path", path = "crates/modules/rustok-digital-key" }
+media = { crate = "rustok-media", source = "path", path = "crates/modules/rustok-media" }
 
 [settings]
-default_enabled = ["accounting", "digital_key"]
+default_enabled = ["accounting", "digital_key", "media"]

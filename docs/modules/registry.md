@@ -495,6 +495,7 @@ Synchronization with `modules.toml`: updated per manifest composition as of 2026
 | `calendar` | `rustok-calendar` | — | Calendar & Appointment Scheduling capability module for RusToK |
 | `tasks` | `rustok-tasks` | — | Team Issues & Tasks capability module for RusToK |
 | `digital_key` | `rustok-digital-key` | none | Encrypted stock and acquisition cost, CSV/XLSX/XML imports, invoice intake, and audited issue through embedded HTTP |
+| `digiseller_connector` | `rustok-digiseller-connector` | `digital_key` | Optional signed supplier callbacks with tenant and OAuth Service app binding; no database or UI |
 | `ai_media_connector` | `rustok-ai-media-connector` | `ai`, `media` | Tenant-scoped storage for AI-generated images through the Media owner |
 | `ai_order_connector` | `rustok-ai-order-connector` | `ai`, `order` | Tenant-scoped read-only order status for AI through the Order owner |
 | `ai_product_connector` | `rustok-ai-product-connector` | `ai`, `product` | Tenant-scoped AI catalogue enrichment and localized copy through Product |

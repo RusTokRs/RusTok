@@ -22,18 +22,20 @@ This is the separate feature plan for functional module sets, initial compositio
 
 **Digital Keys** is the selected build name for the digital-keys use case. Its target is the twelve Core owners plus `digital_key`, `accounting` and `media` (15 registered modules). Shared `rustok-storage` is host infrastructure, not a sixteenth module. Core stays at 12 without the Media runtime. Media is selected for supplier documents, cards and photographs. Attachments that contain redeemable keys must stay private and respect the owner's existing disclosure permissions; do not route them through public asset delivery. Selecting Media does not by itself implement attachment workflows.
 
-The project variant adds the separate optional `digiseller_connector` (16
-registered modules). Generic Digital Keys remains at 15 with the connector
-absent. Local commit `3645c03c0a` scaffolds the connector and its opt-in
-feature; the current manifest does not select the draft. Move and verify
-the existing supplier behavior before enabling it in the project variant
-or removing the standalone service. See the
-[connector owner plan](../../crates/modules/rustok-digiseller-connector/docs/implementation-plan.md).
+The [project variant](../../modules.digital-keys-digiseller.toml) adds the separate
+optional DigiSeller connector (16 registered modules). The
+[generic variant](../../modules.digital-keys.toml) selects 15 and omits it.
+The server requires an explicit tenant and existing seller Service app
+binding before mounting callbacks. Keep the standalone process until the
+same receipts and disclosure audit have been verified across cutover.
+See the [connector owner plan](../../crates/modules/rustok-digiseller-connector/docs/implementation-plan.md).
 
-The [in-flight baseline](../../modules.digital-keys.toml) still contains only Digital Keys and Accounting beyond Core (14 owners). It uses external Next.js Admin with no embedded storefront. Record its result against that composition, then align native features and dependencies with the new target before rerunning. Retain the existing Distribution posting adapter and the external Magento boundary.
+The initial 14-owner baseline did not include Media. The revised compositions
+still use external Next.js Admin without an embedded storefront. Keep the
+Distribution posting adapter and external Magento integration unchanged.
 
 - [x] **Feature selection:** CLI selects Core and the dedicated target without enabling unrelated application modules. Verified by the scoped Manifest and release CLI tests. This evidence does not establish the compiled registry, dependency isolation or deployment.
-- [ ] **Fresh deployment acceptance:** build and start each reviewed target against a separate disposable PostgreSQL database. Verify the registry after migration and restart (12/14 in the baseline, 12/15 in the new target), Core auth and Outbox, no embedded storefront, and no active optional infrastructure. No demo data. Record failures before widening the test matrix.
+- [ ] **Fresh deployment acceptance:** build and start each reviewed target against a separate disposable PostgreSQL database. Verify the registry after migration and restart (12 Core, 15 generic, 16 project), Core auth and Outbox, no embedded storefront, and no active optional infrastructure. No demo data. Record failures before widening the test matrix.
 - [ ] **One business flow:** on the dedicated target, import synthetic keys, issue a test unit, post its document through the existing Accounting adapter, and replay posting to verify no duplicates. Verify the document in the existing Admin workspace. No live Magento, provider traffic or new connector module is needed for this first pass.
 - [ ] **Installer execution:** carry the reviewed composition into the existing owner-controlled bundle rollout and verify apply, convergence and recovery before calling this a supported installer path. Until then retain the HTTP/CLI refusal and use the documented explicit build for the pilot.
 

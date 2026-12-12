@@ -17,3 +17,6 @@ entry_type = "DigisellerConnectorModule"
 
 [dependencies.digital_key]
 version_req = "0.1"
+
+[provides.http]
+axum_webhook_router = "axum_webhook_router"

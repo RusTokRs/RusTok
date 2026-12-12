@@ -16,7 +16,7 @@ Magento sells and sends emails using only the per-invoice delivery response.
 
 1. For the dedicated Digital Keys and Accounting installation, use
    [modules.digital-keys.toml](../../../../modules.digital-keys.toml).
-   It selects the twelve Core owners, Digital Keys and Accounting only,
+   It selects the twelve Core owners plus Digital Keys, Accounting and Media,
    with external Next.js Admin and no embedded storefront. The existing
    Distribution posting adapter is available when both owners are present;
    Magento remains a separately configured external client, not a server module.
@@ -29,6 +29,9 @@ Magento sells and sends emails using only the per-invoice delivery response.
    cargo build --locked -p rustok-server --bin rustok-server --release \
      --no-default-features --features "$features"
    ```
+
+   For the project that uses DigiSeller, use the [optional connector profile](../../../../modules.digital-keys-digiseller.toml)
+   and its [tenant binding instructions](../../rustok-digiseller-connector/README.md).
 
    Apply the platform migrations and configure the target tenant and external
    Admin. A feature plan alone does not install or start a deployment.

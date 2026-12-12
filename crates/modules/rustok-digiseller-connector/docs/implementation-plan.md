@@ -2,8 +2,8 @@
 
 ## Scope
 Create the opt-in `digiseller_connector` module, then move the supplier protocol
-from `apps/digiseller`. The project build will select the connector after
-cutover validation; Core and generic Digital Keys will not select it.
+from `apps/digiseller`. The project build selects the connector; Core and generic Digital Keys omit it.
+An explicit tenant binding is required to mount callbacks.
 The connector is stateless. Digital Keys owns inventory, receipts and key
 disclosure; seller and tenant bindings must not alter replay identity.
 
@@ -14,10 +14,10 @@ operation boundary for allocation and audit. Then retire the standalone
 app and update deployment instructions together. No Magento change.
 
 ## Current state
-- Runtime identity: the Cargo dependency is present only in opt-in server builds; native callback registration is pending.
+- Runtime identity: project-only native callback registration with tenant and effective-policy gates.
 - Supplier implementation: shared signed stock/order routes, marketplace checks,
   and a typed stock gateway. The standalone app is a compatibility launcher.
-- Native host composition and owner-side provider: pending.
+- Native host composition: calls the shared Digital Keys owner operations after canonical service authentication.
 - Data schema and persistence: not applicable; the connector owns no tables.
 - UI surfaces: No UI packages requested.
 - UI readiness: not applicable; no UI packages or live UI routes
@@ -62,9 +62,9 @@ verify both execution profiles before promoting readiness.
 ## Local work phases
 - [x] Define native module runtime metadata and contract tests.
 - [x] Move supplier routes and behavior into the connector and leave a thin compatibility launcher.
-- [ ] Compose the native provider through the Digital Keys owner and canonical service
+- [x] Compose the native provider through the Digital Keys owner and canonical service
   authorization; do not replace the existing OAuth client identity with a module ID.
-- [ ] Mount callbacks only with an enabled connector and an exact seller / tenant
+- [x] Mount callbacks only with an enabled connector and an exact seller / tenant
   binding. Opt the project build in without changing generic Digital Keys or Core.
 - [ ] Run one consolidated scenario: enabled/disabled, valid and invalid callbacks,
   paid order, pending/insufficient stock, duplicate across cutover, and existing
@@ -109,6 +109,9 @@ do not add unused layers or dependencies to fill the reference checklist.
   mod-digiseller_connector. This checks compile-time selection, not mounted routes.
 - Stock manifest feature check passed. No test executed; callback execution and
   native availability/disablement belong to the consolidated verification.
+- The pilot runner checks callback absence and stock through native authorization
+  without contacting DigiSeller. It does not substitute for paid-order and replay
+  validation across cutover on staging.
 
 ## Change rules
 Synchronize implementation, manifest, local contracts and central registry.

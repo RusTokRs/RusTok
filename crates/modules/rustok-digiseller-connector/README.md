@@ -11,13 +11,30 @@ Digital Keys remains the owner of inventory, assignment and disclosure audit.
 - The stock gateway interface is bound to one authorized Digital Keys seller and store.
 - The temporary standalone feature supplies the existing OAuth/REST gateway.
   The old executable is now only a launcher for this same implementation.
-- The native module identity declares a Digital Keys dependency, with no
-  migrations, database, UI, or published native HTTP routes.
+- The native module declares a Digital Keys dependency. It has no migrations,
+  database, UI, or independent listener.
 
-## Deployment
-The connector is not yet mounted in RusToK or selected by shipped profiles.
-Keep the [standalone deployment](../../../apps/digiseller/README.md) until the
-native path and replay across cutover pass the consolidated verification.
+## Native project profile
+
+Build RusToK with [modules.digital-keys-digiseller.toml](../../../modules.digital-keys-digiseller.toml).
+Core and generic Digital Keys do not compile this connector. With the project
+artifact, leave DIGISELLER_TENANT_ID unset to omit the callbacks entirely.
+
+1. Enable OAuth Service apps. Set DIGISELLER_TENANT_ID to the intended RusToK
+   tenant UUID. Keep the existing RUSTOK_CLIENT_ID, RUSTOK_CLIENT_SECRET and
+   RUSTOK_STORE_ID and the same RUSTOK_DIGITAL_KEY_STORES entry (including
+   previously authorized pools). Do not create a replacement app at cutover.
+2. Copy the DigiSeller seller, supplier signature and product settings from
+   the [standalone deployment](../../../apps/digiseller/README.md). RUSTOK_ORIGIN
+   and DIGISELLER_BIND are not used by the native path. Use the deployment's
+   secret provider; do not commit values.
+3. The server serves POST /supplier/stock and POST /supplier/order on the bound
+   tenant origin. It rejects other tenants and does not serve the callbacks
+   when the connector or Digital Keys is disabled in tenant policy. Do not log
+   or cache these callback payloads.
+4. In staging, verify a paid order and a retry of an already issued order from
+   the previous service before changing any production supplier URL. Keep
+   the old launcher available until the consolidated verification passes.
 
 ## Verification
 - `cargo xtask module lint digiseller_connector`

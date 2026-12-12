@@ -782,6 +782,12 @@ pub fn compose_application_router(
     } else {
         server_fn_runtime_ctx
     };
+    #[cfg(feature = "mod-digiseller_connector")]
+    let server_fn_runtime_ctx = if runtime.registry.get("digiseller_connector").is_some() {
+        super::digiseller_supplier::compose(server_fn_runtime_ctx, auth_runtime.clone())?
+    } else {
+        server_fn_runtime_ctx
+    };
     let server_fn_registry = runtime.registry.clone();
     let storefront_runtime_ctx = server_fn_runtime_ctx.clone();
 

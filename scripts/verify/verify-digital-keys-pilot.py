@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""One disposable PostgreSQL acceptance run for Core and Digital Keys + Accounting."""
+"""One disposable PostgreSQL acceptance run for Core, Digital Keys and DigiSeller."""
 
 import argparse
+import base64
 import contextlib
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -21,7 +23,11 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[2]
-MANIFESTS = {"core": "modules.browser-smoke.toml", "keys": "modules.digital-keys.toml"}
+MANIFESTS = {
+    "core": "modules.browser-smoke.toml",
+    "keys": "modules.digital-keys.toml",
+    "seller": "modules.digital-keys-digiseller.toml",
+}
 CORE_FEATURES = {"redis-cache", "mod-translation"}
 EMAIL = "digital-pilot@example.invalid"
 TENANT = "default"
@@ -61,19 +67,21 @@ def build_servers(destination):
     revision = run("git", "rev-parse", "HEAD", output=True).strip()
     for name, manifest in MANIFESTS.items():
         require(run("git", "rev-parse", "HEAD", output=True).strip() == revision,
-                "checkout changed while building the two pilot profiles")
+                "checkout changed while building the pilot profiles")
         env["RUSTOK_MODULES_MANIFEST"] = str(ROOT / manifest)
         features = run("cargo", "run", "--locked", "--quiet", "-p", "rustok-manifest",
                        "--bin", "rustok-release-composition", "--", "server", manifest,
                        "apps/server/Cargo.toml", env=env, output=True).strip()
-        expected = CORE_FEATURES if name == "core" else CORE_FEATURES | {"mod-accounting", "mod-digital_key"}
+        expected = CORE_FEATURES if name == "core" else CORE_FEATURES | {"mod-accounting", "mod-digital_key", "mod-media"}
+        if name == "seller":
+            expected |= {"mod-digiseller_connector"}
         require(set(features.split(",")) == expected, f"{name}: unexpected pilot feature set: {features}")
         print(f"[{name}] building {features}", flush=True)
         run("cargo", "build", "--locked", "-p", "rustok-server", "--bin", "rustok-server",
             "--no-default-features", "--features", features, env=env)
         shutil.copy2(target / "debug/rustok-server", destination / name)
     require(run("git", "rev-parse", "HEAD", output=True).strip() == revision,
-            "checkout changed while building the two pilot profiles")
+            "checkout changed while building the pilot profiles")
 
 
 @contextlib.contextmanager
@@ -180,19 +188,35 @@ def registry(base, token, expected):
     http(base, "/admin/", status=404)
 
 
+def toggle_supplier(base, token, enabled):
+    modules = graphql(
+        base, token, "{ moduleRegistry(limit: 100) { moduleSlug lifecycleRevision } }",
+    )["moduleRegistry"]
+    revision = next(row["lifecycleRevision"] for row in modules
+                    if row["moduleSlug"] == "digiseller_connector")
+    result = graphql(
+        base, token,
+        "mutation PilotToggle($enabled: Boolean!, $revision: Int!, $key: UUID!) {"
+        " toggleModule(moduleSlug: \"digiseller_connector\", enabled: $enabled,"
+        " expectedRevision: $revision, idempotencyKey: $key) { enabled } }",
+        {"enabled": enabled, "revision": revision, "key": str(uuid4())},
+    )["toggleModule"]
+    require(result["enabled"] == enabled, "connector module change did not take effect")
+
+
 def create_bridge(base, token):
-    permission = "digital_keys:create"
+    permissions = ["digital_keys:create", "digital_keys:read", "digital_keys:resolve"]
     return graphql(
         base, token,
         "mutation PilotBridge($input: CreateOAuthAppInput!) {"
         " createOAuthApp(input: $input) { app { clientId } clientSecret } }",
         {"input": {"name": "Pilot bridge", "slug": "pilot-bridge", "appType": "SERVICE",
-                   "scopes": [permission], "grantTypes": ["client_credentials"],
-                   "grantedPermissions": [permission]}},
+                   "scopes": permissions, "grantTypes": ["client_credentials"],
+                   "grantedPermissions": permissions}},
     )["createOAuthApp"]
 
 
-def exercise_keys(base, token, bridge):
+def exercise_keys(base, token, bridge, supplier_check=None):
     for code, account_type in [("pilot-stock", "asset"), ("pilot-expense", "expense")]:
         http(base, "/api/accounting/accounts", token=token,
              headers={"Idempotency-Key": code},
@@ -208,6 +232,8 @@ def exercise_keys(base, token, bridge):
                     headers={"Content-Type": "text/csv"},
                     raw=f"product_key\nPILOT-{uuid4()}\n".encode())
     require(imported["id"] == batch_id, "import receipt does not match the batch")
+    if supplier_check:
+        supplier_check()
     service = http(base, "/api/oauth/token", headers={"Content-Type": "application/x-www-form-urlencoded"},
                    raw=urlencode({"grant_type": "client_credentials",
                                   "client_id": bridge["app"]["clientId"],
@@ -244,50 +270,83 @@ def pilot(bins, work, db, config):
     (config / "browser-smoke.yaml").write_text(source.replace("oauth_enabled: false", "oauth_enabled: true"))
     env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "LD_LIBRARY_PATH") if k in os.environ}
     env.update(RUSTOK_ENV="browser-smoke", RUSTOK_CONFIG_DIR=str(config),
-               RUSTOK_JWT_KEYRING_FILE=str(jwt), RUSTOK_BINDING="127.0.0.1",
+               RUSTOK_JWT_KEYRING_FILE=str(jwt), JWT_ISSUER="https://pilot.example.invalid",
+               RUSTOK_BINDING="127.0.0.1",
                SUPERADMIN_EMAIL=EMAIL, SUPERADMIN_PASSWORD=password,
                SUPERADMIN_TENANT_SLUG=TENANT, SUPERADMIN_TENANT_NAME="Pilot",
                RUSTOK_ARTIFACT_NODE_ID=str(uuid4()), DATABASE_AUTO_MIGRATE="true")
     for name, filename in MANIFESTS.items():
+        profile_env = env.copy()
         manifest = ROOT / filename
         expected = set(tomllib.loads(manifest.read_text())["modules"])
         required = {"modules", "auth", "rbac", "tenant", "cache", "channel", "email",
                     "index", "search", "outbox", "events", "translation"}
-        require(expected == (required if name == "core" else required | {"digital_key", "accounting"}),
-                f"{name}: unexpected pilot manifest membership")
-        env.update(DATABASE_URL=f"{db}/{name}", RUSTOK_MODULES_MANIFEST=str(manifest))
-        if name == "keys":
-            env["RUSTOK_DIGITAL_KEY_KEYRING"] = json.dumps({
+        selected = required if name == "core" else required | {"digital_key", "accounting", "media"}
+        if name == "seller":
+            selected |= {"digiseller_connector"}
+        require(expected == selected, f"{name}: unexpected pilot manifest membership")
+        profile_env.update(DATABASE_URL=f"{db}/{name}", RUSTOK_MODULES_MANIFEST=str(manifest))
+        if name != "core":
+            profile_env["RUSTOK_DIGITAL_KEY_KEYRING"] = json.dumps({
                 "active": "pilot",
-                "keys": {"pilot": {"resolver": "env", "key": "PILOT_ENCRYPTION"}},
+                "encryption": {"pilot": {"resolver": "env", "key": "PILOT_ENCRYPTION"}},
                 "fingerprint": {"resolver": "env", "key": "PILOT_FINGERPRINT"},
             })
-            env.update(PILOT_ENCRYPTION=secrets.token_hex(32), PILOT_FINGERPRINT=secrets.token_hex(32))
+            profile_env.update(PILOT_ENCRYPTION=secrets.token_hex(32), PILOT_FINGERPRINT=secrets.token_hex(32))
         print(f"[{name}] migration, startup, login and registry", flush=True)
-        with host(bins / name, env, work, name) as base:
+        with host(bins / name, profile_env, work, name) as base:
             token = login(base, password)
             registry(base, token, expected)
-            if name == "keys":
+            http(base, "/supplier/stock", payload={}, status=404)
+            if name != "core":
                 bridge = create_bridge(base, token)
-        if name == "keys":
-            env["RUSTOK_DIGITAL_KEY_STORES"] = json.dumps({
+                # Read the disposable host's own login token only to configure its fixture.
+                segment = token.split(".")[1]
+                tenant_id = json.loads(base64.urlsafe_b64decode(segment + "=" * (-len(segment) % 4)))["tenant_id"]
+        if name != "core":
+            profile_env["RUSTOK_DIGITAL_KEY_STORES"] = json.dumps({
                 bridge["app"]["clientId"]: {"store_id": "pilot", "pools": [POOL],
                                              "issue_on_delivery": False},
             })
+        supplier_secret = secrets.token_hex(24)
+        if name == "seller":
+            profile_env.update(
+                DIGISELLER_TENANT_ID=tenant_id, RUSTOK_CLIENT_ID=bridge["app"]["clientId"],
+                RUSTOK_CLIENT_SECRET=bridge["clientSecret"], RUSTOK_STORE_ID="pilot",
+                DIGISELLER_SELLER_ID="1", DIGISELLER_SELLER_API_KEY=secrets.token_hex(24),
+                DIGISELLER_SUPPLIER_KEY=supplier_secret,
+                DIGISELLER_PRODUCTS=json.dumps({"pilot": {"product_id": 1, "pool": POOL}}),
+            )
         print(f"[{name}] restart and registry", flush=True)
-        with host(bins / name, env, work, f"{name}-restart") as base:
+        with host(bins / name, profile_env, work, f"{name}-restart") as base:
             token = login(base, password)
             registry(base, token, expected)
-            if name == "keys":
-                print("[keys] import, issue and replay Accounting posting", flush=True)
-                exercise_keys(base, token, bridge)
+            if name != "seller":
+                http(base, "/supplier/stock", payload={}, status=404)
+
+            def supplier_check():
+                signed = sha256(f"pilot:1:{supplier_secret}".encode()).hexdigest()
+                request = {"product_id": "pilot", "count": 1, "sign": signed}
+                http(base, "/supplier/stock", payload={**request, "sign": "0" * 64}, status=403)
+                reply = http(base, "/supplier/stock", payload=request)
+                require(reply == {"product_id": "pilot", "count": 1},
+                        "native DigiSeller stock did not use the bound Digital Keys pool")
+                toggle_supplier(base, token, False)
+                http(base, "/supplier/stock", payload=request, status=404)
+                toggle_supplier(base, token, True)
+                require(http(base, "/supplier/stock", payload=request) == reply,
+                        "native supplier did not recover after re-enabling it")
+
+            if name != "core":
+                print(f"[{name}] import, issue and replay Accounting posting", flush=True)
+                exercise_keys(base, token, bridge, supplier_check if name == "seller" else None)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pg-bin", type=Path, default=None)
     parser.add_argument("--pg-share", type=Path, help="PostgreSQL share directory for relocated binaries")
-    parser.add_argument("--binaries", type=Path, help="reuse previously built 'core' and 'keys' binaries")
+    parser.add_argument("--binaries", type=Path, help="reuse previously built 'core', 'keys' and 'seller' binaries")
     args = parser.parse_args()
     initdb = shutil.which("initdb")
     require(args.pg_bin or initdb, "set --pg-bin to the directory containing PostgreSQL initdb and pg_ctl")

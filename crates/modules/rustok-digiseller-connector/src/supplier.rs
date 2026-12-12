@@ -9,6 +9,7 @@ use axum::{
     routing::post,
 };
 use quick_xml::{Reader, events::Event, name::QName};
+use rustok_api::context::OptionalTenant;
 use secrecy::ExposeSecret;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
@@ -93,6 +94,7 @@ enum Format {
 
 async fn stock(
     State(state): State<Supplier>,
+    OptionalTenant(tenant): OptionalTenant,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, StatusCode> {
@@ -114,10 +116,13 @@ async fn stock(
         .products
         .get(&input.product_id)
         .ok_or(StatusCode::NOT_FOUND)?;
-    let count = tokio::time::timeout(REQUEST_TIMEOUT, state.stock.availability(&product.pool))
-        .await
-        .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
-        .map_err(|_| upstream_status(Failure::Rustok))?;
+    let count = tokio::time::timeout(
+        REQUEST_TIMEOUT,
+        state.stock.availability(tenant.as_ref(), &product.pool),
+    )
+    .await
+    .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
+    .map_err(|_| upstream_status(Failure::Rustok))?;
     reply(
         format,
         StockResponse {
@@ -129,6 +134,7 @@ async fn stock(
 
 async fn order(
     State(state): State<Supplier>,
+    OptionalTenant(tenant): OptionalTenant,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, StatusCode> {
@@ -147,7 +153,14 @@ async fn order(
     let goods = tokio::time::timeout(REQUEST_TIMEOUT, async {
         match state.seller.check_purchase(input.inv, product).await {
             Ok(purchase) => {
-                stock::deliver(state.stock.as_ref(), input.inv, product, purchase).await
+                stock::deliver(
+                    state.stock.as_ref(),
+                    tenant.as_ref(),
+                    input.inv,
+                    product,
+                    purchase,
+                )
+                .await
             }
             Err(Failure::PurchasePending) => Ok(None),
             Err(error) => Err(error),

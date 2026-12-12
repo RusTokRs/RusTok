@@ -10,6 +10,7 @@ use std::{
 use anyhow::{Context, ensure};
 use axum::{Router, routing::get};
 use reqwest::{Client, Response, StatusCode};
+use rustok_api::context::TenantContext;
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 use serde_json::json;
@@ -91,7 +92,11 @@ struct ApiFailure {
 
 #[async_trait::async_trait]
 impl StockGateway for OAuthStockGateway {
-    async fn availability(&self, pool: &str) -> Result<i64, StockUnavailable> {
+    async fn availability(
+        &self,
+        _tenant: Option<&TenantContext>,
+        pool: &str,
+    ) -> Result<i64, StockUnavailable> {
         let response = self
             .request("api/digital-keys/availability", json!({"pools": [pool]}))
             .await?;
@@ -103,7 +108,11 @@ impl StockGateway for OAuthStockGateway {
             .ok_or(StockUnavailable)
     }
 
-    async fn lookup(&self, invoice_id: &str) -> Result<Option<ReceiptStatus>, StockUnavailable> {
+    async fn lookup(
+        &self,
+        _tenant: Option<&TenantContext>,
+        invoice_id: &str,
+    ) -> Result<Option<ReceiptStatus>, StockUnavailable> {
         let response = self
             .request(
                 "api/digital-keys/invoices/lookup",
@@ -119,7 +128,11 @@ impl StockGateway for OAuthStockGateway {
         Ok(Some(parse(response).await?))
     }
 
-    async fn submit(&self, order: Order<'_>) -> Result<Uuid, StockUnavailable> {
+    async fn submit(
+        &self,
+        _tenant: Option<&TenantContext>,
+        order: Order<'_>,
+    ) -> Result<Uuid, StockUnavailable> {
         let mut input = json!({
             "invoice_id": order.invoice_id,
             "invoice_number": order.invoice_id,
@@ -134,7 +147,11 @@ impl StockGateway for OAuthStockGateway {
         Ok(parse::<Receipt>(response).await?.id)
     }
 
-    async fn disclose(&self, receipt: Uuid) -> Result<Option<Vec<DeliveredKey>>, StockUnavailable> {
+    async fn disclose(
+        &self,
+        _tenant: Option<&TenantContext>,
+        receipt: Uuid,
+    ) -> Result<Option<Vec<DeliveredKey>>, StockUnavailable> {
         let response = self
             .request(
                 &format!("api/digital-keys/invoices/{receipt}/delivery"),
