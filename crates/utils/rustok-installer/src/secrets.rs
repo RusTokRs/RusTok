@@ -210,6 +210,7 @@ pub fn redact_install_plan(plan: &InstallPlan) -> serde_json::Value {
     serde_json::json!({
         "environment": plan.environment,
         "profile": plan.profile,
+        "event_delivery": plan.topology.event_delivery,
         "database": {
             "engine": plan.database.engine,
             "url": redact_secret(&plan.database.url),

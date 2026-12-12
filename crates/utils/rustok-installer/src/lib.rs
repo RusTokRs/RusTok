@@ -38,7 +38,7 @@ pub use execution::{
 };
 pub use plan::{
     AdminBootstrap, DatabaseConfig, DatabaseEngine, InstallComposition, InstallDistributionBinding,
-    InstallEnvironment, InstallPlan, InstallProfile, InstallRole, InstallRoleAssignment,
+    InstallEnvironment, InstallEventDelivery, InstallPlan, InstallProfile, InstallRole, InstallRoleAssignment,
     InstallSurface, InstallTopology, InstallTopologyMode, ModuleSelection, SeedProfile,
     TenantBootstrap,
 };

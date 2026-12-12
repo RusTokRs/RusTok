@@ -196,6 +196,24 @@ pub trait InstallSchemaPort<R>: Send + Sync {
     /// the durable operation and import a signed base distribution.
     async fn apply_owner_schema(&self, runtime: &R) -> Result<(), InstallExecutionError>;
 
+    /// Select the owner schema for this explicit installation request.
+    /// Adapters without a prepared Iggy installation path must refuse it.
+    async fn apply_owner_schema_for_plan(
+        &self,
+        runtime: &R,
+        plan: &InstallPlan,
+    ) -> Result<(), InstallExecutionError>
+    where
+        R: Sync,
+    {
+        if plan.topology.event_delivery != crate::InstallEventDelivery::Outbox {
+            return Err(InstallExecutionError::new(
+                "installer adapter does not support the selected event delivery profile",
+            ));
+        }
+        self.apply_owner_schema(runtime).await
+    }
+
     /// Applies the remaining canonical schema after the base distribution is
     /// durably owned by `rustok-modules`.
     async fn apply_remaining_schema(&self, runtime: &R) -> Result<(), InstallExecutionError>;
@@ -352,7 +370,7 @@ where
         .await
         .map_err(InstallExecutionError::mark_recovery_required)?;
     ports
-        .apply_owner_schema(&database.runtime)
+        .apply_owner_schema_for_plan(&database.runtime, &plan)
         .await
         .map_err(InstallExecutionError::mark_recovery_required)?;
     let snapshot = crate::redact_install_plan(&plan);

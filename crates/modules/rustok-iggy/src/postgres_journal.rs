@@ -1370,6 +1370,32 @@ impl PostgresJournalTransport {
         })
     }
 
+    /// Read-only prepared installation gate. The caller has resolved the
+    /// database writer through the bound checkpoint and must retain deployment
+    /// quiescence against profile transitions while running installer effects.
+    /// This is durable writer admission, not a live broker readiness probe.
+    pub async fn verify_installation_admission(db: &DatabaseConnection) -> Result<()> {
+        let row = db.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT c.broker_route AS route
+             FROM iggy_journal_checkpoint c CROSS JOIN iggy_journal_admission a
+             WHERE c.singleton AND a.singleton AND c.broker_route IS NOT NULL
+               AND a.drain_lsn IS NULL
+               AND NOT pg_catalog.row_security_active('iggy_journal_checkpoint'::regclass)
+               AND NOT pg_catalog.row_security_active('iggy_journal_admission'::regclass)".to_owned(),
+        )).await?.ok_or_else(|| Error::Validation(
+            "Iggy installer requires a bound journal with open writer admission".into(),
+        ))?;
+        let route: String = row.try_get("", "route")?;
+        let generation = Self::consumer_generation(db, &route).await?;
+        if generation == 1 && Self::first_subscription_inventory(db, &route).await?.is_none() {
+            return Err(Error::Validation(
+                "Iggy installer requires a durable subscription inventory".into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Read the active journal generation for a host consumer. No slot
     /// mutation, route binding or admission reopening is performed here.
     pub async fn consumer_generation(

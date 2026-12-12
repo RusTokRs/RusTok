@@ -1,8 +1,8 @@
 use rustok_auth::{AuthUserBootstrapDbWriter, AuthUserBootstrapRecord, AuthUserBootstrapRequest};
-use rustok_events_module::database_publisher;
+use rustok_events_module::{EventDeliveryProfile, database_publisher, verify_installation_publisher_profile};
 use rustok_installer::{
     DatabaseEngine, InstallAdminOutcome, InstallAdminPort, InstallApplyOptions,
-    InstallBootstrapPort, InstallDatabasePort, InstallDatabaseReady, InstallDeploymentPort,
+    InstallBootstrapPort, InstallDatabasePort, InstallDatabaseReady, InstallDeploymentPort, InstallEventDelivery,
     InstallDistributionDeployment, InstallDistributionDeploymentRequest, InstallExecutionError,
     InstallPersistencePort, InstallPlan, InstallReceipt, InstallReceiptRecord, InstallSchemaPort,
     InstallSeedOutcome, InstallSeedPort, InstallSessionRecord, InstallState,
@@ -148,6 +148,14 @@ impl InstallSchemaPort<DatabaseConnection> for SeaOrmInstallerApplyPorts<'_> {
         runtime: &DatabaseConnection,
     ) -> Result<(), InstallExecutionError> {
         InstallSchemaPort::apply_owner_schema(&SeaOrmInstallerPorts, runtime).await
+    }
+
+    async fn apply_owner_schema_for_plan(
+        &self,
+        runtime: &DatabaseConnection,
+        plan: &InstallPlan,
+    ) -> Result<(), InstallExecutionError> {
+        InstallSchemaPort::apply_owner_schema_for_plan(&SeaOrmInstallerPorts, runtime, plan).await
     }
 
     async fn apply_remaining_schema(
@@ -330,6 +338,8 @@ impl<'a> SeaOrmInstallerBootstrapPorts<'a> {
             ));
         }
 
+        verify_installation_publisher_profile(&self.db, requested_event_profile(plan))
+            .await.map_err(execution_error)?;
         let mut enabled_modules = plan.seed_profile.default_enabled_modules();
         enabled_modules.extend(plan.modules.enable.iter().cloned());
         let outcome = rustok_installer::execute_seed_profile(
@@ -760,6 +770,20 @@ async fn verify_standalone_installation(
     })
 }
 
+fn requested_event_profile(plan: &InstallPlan) -> EventDeliveryProfile {
+    match plan.topology.event_delivery {
+        InstallEventDelivery::Outbox => EventDeliveryProfile::Outbox,
+        InstallEventDelivery::Iggy => EventDeliveryProfile::Iggy,
+    }
+}
+
+fn requested_installation_schema(plan: &InstallPlan) -> rustok_migrations::InstallationSchema {
+    match plan.topology.event_delivery {
+        InstallEventDelivery::Outbox => rustok_migrations::InstallationSchema::Standard,
+        InstallEventDelivery::Iggy => rustok_migrations::InstallationSchema::Iggy,
+    }
+}
+
 #[async_trait::async_trait]
 impl InstallDatabasePort for SeaOrmInstallerPorts {
     type Runtime = DatabaseConnection;
@@ -770,6 +794,13 @@ impl InstallDatabasePort for SeaOrmInstallerPorts {
         database_url: &str,
         options: &InstallApplyOptions,
     ) -> Result<InstallDatabaseReady<Self::Runtime>, InstallExecutionError> {
+        if plan.topology.event_delivery == InstallEventDelivery::Iggy
+            && (plan.database.engine != DatabaseEngine::Postgres || plan.database.create_if_missing)
+        {
+            return Err(InstallExecutionError::new(
+                "Iggy installer requires an existing prepared PostgreSQL database",
+            ));
+        }
         let target = parse_database_target(&plan.database.engine, database_url)?;
         let mut created_database = false;
         if plan.database.create_if_missing {
@@ -795,6 +826,12 @@ impl InstallDatabasePort for SeaOrmInstallerPorts {
             ))
             .await
             .map_err(database_error)?;
+        // Verify the selected schema and durable writer before creating the
+        // installer session or applying owner/remaining schema.
+        rustok_migrations::installation_inventory(&runtime, Some(requested_installation_schema(plan)))
+            .await.map_err(database_error)?;
+        verify_installation_publisher_profile(&runtime, requested_event_profile(plan))
+            .await.map_err(execution_error)?;
         Ok(InstallDatabaseReady {
             runtime,
             database_name: target.database_name,
@@ -812,6 +849,17 @@ impl InstallSchemaPort<DatabaseConnection> for SeaOrmInstallerPorts {
         rustok_migrations::apply_installer_owner_schema(runtime)
             .await
             .map_err(database_error)
+    }
+
+    async fn apply_owner_schema_for_plan(
+        &self,
+        runtime: &DatabaseConnection,
+        plan: &InstallPlan,
+    ) -> Result<(), InstallExecutionError> {
+        verify_installation_publisher_profile(runtime, requested_event_profile(plan))
+            .await.map_err(execution_error)?;
+        rustok_migrations::apply_installer_owner_schema_for(runtime, Some(requested_installation_schema(plan)))
+            .await.map_err(database_error)
     }
 
     async fn apply_remaining_schema(
