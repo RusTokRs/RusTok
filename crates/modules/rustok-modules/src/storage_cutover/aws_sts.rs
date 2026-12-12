@@ -598,7 +598,7 @@ impl ArtifactStorageCutoverService {
             cli,
             bootstrap,
         };
-        let credential = self.issue_storage_credential_once(request, &provider).await?;
+        let credential = self.issue_storage_credential_once(request, &provider, Some(&issuer)).await?;
         credential.ensure_unexpired().map_err(super::store_error)?;
         Ok(credential)
     }

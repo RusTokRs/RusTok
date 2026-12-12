@@ -124,6 +124,14 @@ async fn load(
     .transpose()
 }
 
+fn dispatch_outcome(has_response: bool, admitted: bool, globally_allowed: bool) -> StorageCredentialDispatchOutcome {
+    match (has_response, admitted, globally_allowed) {
+        (true, true, true) => StorageCredentialDispatchOutcome::ResponseAdmitted,
+        (true, false, _) => StorageCredentialDispatchOutcome::ResponseDiscarded,
+        _ => StorageCredentialDispatchOutcome::Uncertain,
+    }
+}
+
 // Private, non-Clone capability. The only constructor follows a fresh
 // reservation and a committed dispatch marker. Never exposed as an API.
 struct DispatchPermit {
@@ -135,6 +143,7 @@ impl ArtifactStorageCutoverService {
     async fn admit_credential_dispatch(
         &self,
         request: StorageCredentialIssuance,
+        issuer: Option<&str>,
     ) -> Result<DispatchPermit, ModuleInstallationError> {
         let (tx, backend) = self.transaction().await?;
         ensure_visibility(&tx, backend).await?;
@@ -156,6 +165,10 @@ impl ArtifactStorageCutoverService {
         let identity_digest: String = row.try_get("", "identity_digest").map_err(store_error)?;
         if !crate::installation::valid_digest(&identity_digest) {
             return Err(store_error("invalid storage principal identity commitment"));
+        }
+        if let Some(issuer) = issuer {
+            super::principal_purpose::bind_generation_issuer_on(&tx, backend, &request, &identity_digest, issuer)
+                .await.map_err(store_error)?;
         }
         let inserted = tx
             .execute_raw(Statement::from_sql_and_values(
@@ -197,6 +210,7 @@ impl ArtifactStorageCutoverService {
         &self,
         permit: DispatchPermit,
         has_response: bool,
+        issuer: Option<&str>,
     ) -> Result<StorageCredentialDispatchOutcome, ModuleInstallationError> {
         let request = permit.request;
         let (tx, backend) = self.transaction().await?;
@@ -210,15 +224,19 @@ impl ArtifactStorageCutoverService {
                      AND NOT EXISTS (SELECT 1 FROM module_artifact_storage_principal_retirements WHERE principal_id={p}1)
                      AND NOT EXISTS (SELECT 1 FROM module_artifact_storage_credential_settlements WHERE issuance_id={p}5) AS admitted"),
             vec![backend.uuid_value(request.principal_id), backend.uuid_value(request.drain_id),
-                backend.uuid_value(request.plan_id), permit.identity_digest.into(),
+                backend.uuid_value(request.plan_id), permit.identity_digest.clone().into(),
                 backend.uuid_value(request.issuance_id)],
         )).await.map_err(store_error)?.ok_or_else(|| store_error("storage credential return admission missing"))?;
         let admitted: bool = row.try_get("", "admitted").map_err(store_error)?;
-        let outcome = match (has_response, admitted) {
-            (true, true) => StorageCredentialDispatchOutcome::ResponseAdmitted,
-            (true, false) => StorageCredentialDispatchOutcome::ResponseDiscarded,
-            (false, _) => StorageCredentialDispatchOutcome::Uncertain,
-        };
+        // A globally denied but locally valid response is uncertain under
+        // the existing SQL return contract; never release its secret.
+        let globally_allowed = if let Some(issuer) = issuer {
+            super::principal_history::allowed_on(&tx, backend, &permit.identity_digest, "generation")
+                .await.map_err(store_error)?
+                && super::principal_history::allowed_on(&tx, backend, issuer, "generation_issuer")
+                    .await.map_err(store_error)?
+        } else { true };
+        let outcome = dispatch_outcome(has_response, admitted, globally_allowed);
         let inserted = tx
             .execute_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
@@ -266,7 +284,7 @@ impl ArtifactStorageCutoverService {
         request: StorageCredentialIssuance,
         provider: &P,
     ) -> Result<P::Credential, ModuleInstallationError> {
-        self.issue_storage_credential_once(request, provider).await
+        self.issue_storage_credential_once(request, provider, None).await
     }
 
     // Production calls only through the concrete AWS adapter after the
@@ -275,9 +293,14 @@ impl ArtifactStorageCutoverService {
         &self,
         request: StorageCredentialIssuance,
         provider: &P,
+        issuer: Option<&str>,
     ) -> Result<P::Credential, ModuleInstallationError> {
+        #[cfg(not(any(test, feature = "test-support")))]
+        if issuer.is_none() {
+            return Err(conflict("authenticated storage issuer required"));
+        }
         let reservation = self.reserve_storage_credential_issuance(request).await?;
-        let permit = self.admit_credential_dispatch(reservation.issuance).await?;
+        let permit = self.admit_credential_dispatch(reservation.issuance, issuer).await?;
         let response = tokio::time::timeout(
             PROVIDER_CALL_TIMEOUT,
             provider.issue_once(&permit.request, &permit.identity_digest),
@@ -288,7 +311,7 @@ impl ArtifactStorageCutoverService {
             Ok(Err(_)) | Err(_) => None,
         };
         let outcome = self
-            .record_credential_dispatch_return(permit, credential.is_some())
+            .record_credential_dispatch_return(permit, credential.is_some(), issuer)
             .await?;
         match (outcome, credential) {
             (StorageCredentialDispatchOutcome::ResponseAdmitted, Some(value)) => Ok(value),
@@ -311,5 +334,19 @@ impl ArtifactStorageCutoverService {
         let record = load(&tx, backend, issuance_id).await?;
         tx.commit().await.map_err(store_error)?;
         Ok(record)
+    }
+}
+
+#[cfg(test)]
+mod outcome_tests {
+    use super::*;
+
+    #[test]
+    fn principal_history_denied_response_never_releases_secret() {
+        use StorageCredentialDispatchOutcome::*;
+        assert_eq!(dispatch_outcome(true, true, true), ResponseAdmitted);
+        assert_eq!(dispatch_outcome(true, true, false), Uncertain);
+        assert_eq!(dispatch_outcome(true, false, false), ResponseDiscarded);
+        assert_eq!(dispatch_outcome(false, true, true), Uncertain);
     }
 }

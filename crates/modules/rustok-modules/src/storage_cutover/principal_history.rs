@@ -178,6 +178,14 @@ impl ArtifactStorageCutoverService {
 
 pub(super) async fn require_allowed_on(tx:&DatabaseTransaction,backend:SupportedBackend,
     identity:&str,purpose:&str)->Result<(),DbErr>{
+    if !allowed_on(tx,backend,identity,purpose).await? {
+        return Err(DbErr::Custom("authenticated storage principal inventory does not permit dispatch".into()));
+    }
+    Ok(())
+}
+
+pub(super) async fn allowed_on(tx:&DatabaseTransaction,backend:SupportedBackend,
+    identity:&str,purpose:&str)->Result<bool,DbErr>{
     if !crate::installation::valid_digest(identity) {return Err(DbErr::Custom("invalid role identity".into()));}
     principal_purpose::visibility(tx,backend).await?;
     if backend==SupportedBackend::Postgres {
@@ -195,7 +203,7 @@ pub(super) async fn require_allowed_on(tx:&DatabaseTransaction,backend:Supported
         SupportedBackend::Sqlite=>format!("EXISTS(SELECT 1 FROM json_each(h.allowed_json)
             WHERE key=p.identity_digest AND type='text' AND value={b})"),
     };
-    if tx.query_one_raw(Statement::from_sql_and_values(backend.db_backend(),
+    Ok(tx.query_one_raw(Statement::from_sql_and_values(backend.db_backend(),
         format!("SELECT 1 FROM module_artifact_storage_principal_history h
             JOIN module_artifact_storage_principal_purposes p ON p.identity_digest={a}
             WHERE h.singleton=1 AND p.purpose={b} AND {member}
@@ -203,10 +211,7 @@ pub(super) async fn require_allowed_on(tx:&DatabaseTransaction,backend:Supported
                 JOIN module_artifact_storage_principal_retirements retired ON retired.principal_id=registered.principal_id
                 WHERE registered.identity_digest=p.identity_digest)"),
         vec![identity.to_owned().into(),purpose.to_owned().into()]
-    )).await?.is_none(){
-        return Err(DbErr::Custom("authenticated storage principal inventory does not permit dispatch".into()));
-    }
-    Ok(())
+    )).await?.is_some())
 }
 
 #[cfg(test)]

@@ -214,6 +214,10 @@ Historical purpose claims can be reused by an exact later CAS registration;
 the mirror rejects different purposes without modifying the original claim.
 History import fences concurrent registration and retirement writers, and
 dispatch eligibility checks reject subsequently retired CAS identities and
-incomplete PostgreSQL row visibility. Rotation still requires authenticated
-append-only extension and dispatch/response fencing; a preflight check alone
-does not revoke an already admitted provider request.
+incomplete PostgreSQL row visibility. CAS rechecks both immutable roles
+in its durable dispatch and response transactions; a globally denied but
+locally valid response is uncertain and its secret is not returned. Restore
+rechecks both roles before handing the returned session to its executor.
+Rotation still requires an authenticated append-only change ledger and
+serialization with its writers. Already admitted provider requests and
+delivered sessions require independent AWS fencing and reconciliation.
