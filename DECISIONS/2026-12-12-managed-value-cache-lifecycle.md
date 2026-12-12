@@ -82,6 +82,13 @@ authority to activate. Activation must revalidate and establish a
 generation-wide admission/drain barrier before publication.
 It must use a distinct write-token activation identity for every replacement,
 coordinate namespace recovery and subscribers, and reject activation after
-shutdown. The terminal drain is implemented; reversible live admission and
-atomic replacement publication are not.
+shutdown. The reversible local barrier reserves the existing fair I/O write
+lock with a single transition owner and a bounded acquisition deadline.
+Admitted operations can settle; new I/O is rejected while the writer waits
+or owns the barrier. New construction waits instead of returning a permanently
+rejected handle on rollback. Dropping or cancelling the owner restores
+admission unless terminal retirement intervened. No target or activation token
+changes on rollback. The acquisition deadline does not bound the owner's guard
+lifetime. This is only a local future drain, not a distributed effect fence.
+Atomic replacement publication and subscriber coordination remain open.
 This decision does not expose administrative hot switching.

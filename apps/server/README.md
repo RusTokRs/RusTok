@@ -48,6 +48,8 @@ shutdown acknowledgement only when a current drain and settled effects
 permit it. This is not a process-exit or provider-quiescence certificate.
 
 
+Redis status monitor replacement retains aborted but unjoined tasks under its
+startup lock; shutdown collects both retired and current monitor tasks.
 Cache listener startup for Channel/RBAC invalidation, tenant generation,
 tenant locale and Redis-status is stop-interruptible during unfinished
 initial recovery and replacement joins. Shutdown still takes and drains

@@ -9,7 +9,7 @@ use tokio::sync::{Mutex as AsyncMutex, broadcast};
 use rustok_core::CircuitBreakerConfig;
 use rustok_core::{CacheBackend, InMemoryCacheBackend};
 
-use crate::backend_lifecycle::{ManagedValueBackend, VALUE_BACKENDS_RETIRED, ValueBackendAdmission};
+use crate::backend_lifecycle::{ManagedValueBackend, VALUE_BACKENDS_RETIRED, ValueBackendAdmission, ValueBackendQuiescence};
 use crate::backend_target::{PreparedCacheTarget, ResolvedCacheTarget};
 use crate::instrumentation::InstrumentedCacheBackend;
 use crate::settings::{CacheDeploymentMode, CacheSettings};
@@ -440,7 +440,7 @@ impl CacheService {
         }
 
         let admission = self.value_backend_admission();
-        let Ok(_lease) = admission.admit() else {
+        let Ok(_lease) = admission.admit_construction().await else {
             return Arc::new(RejectedSharedBackend(VALUE_BACKENDS_RETIRED));
         };
         let backend = build().await;
@@ -519,6 +519,18 @@ impl CacheService {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .admission,
         )
+    }
+
+    /// Temporarily close value-backend I/O and construction admission and drain
+    /// admitted local futures. The deadline bounds acquisition, not the guard
+    /// lifetime. Dropping the guard restores admission unless retired.
+    /// No target, generation or transport is changed. Do not await new backend
+    /// construction or acquire this guard from an admitted backend operation.
+    pub async fn quiesce_value_backends(
+        &self,
+        timeout: Duration,
+    ) -> rustok_core::Result<ValueBackendQuiescence> {
+        self.value_backend_admission().quiesce(timeout).await
     }
 
     /// Wait for all admitted value-backend I/O and construction futures to
@@ -2068,6 +2080,28 @@ mod tests {
         assert!(construction.await.unwrap().health().await.is_err());
         assert_eq!(service.shared_backend_registry_len(), 0);
         assert_eq!(service.shared_backend_construction_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn reversible_barrier_preserves_retained_handles_and_waits_for_new_construction() {
+        let service = CacheService::from_mode(CacheDeploymentMode::Memory, None);
+        let prefix = format!("rollback-{}", uuid::Uuid::new_v4());
+        let ttl = Duration::from_secs(30);
+        let handle = service.backend(&prefix, ttl, 8).await;
+        handle.set("key".into(), vec![1]).await.unwrap();
+        let epoch = handle.write_epoch();
+        let barrier = service.quiesce_value_backends(Duration::from_secs(5)).await.unwrap();
+        assert!(handle.get("key").await.is_err());
+        let new_prefix = format!("{prefix}-new");
+        let mut construction = Box::pin(service.backend(&new_prefix, ttl, 8));
+        assert!(std::future::Future::poll(construction.as_mut(), &mut std::task::Context::from_waker(std::task::Waker::noop())).is_pending());
+        assert_eq!(service.shared_backend_registry_len(), 1);
+        assert!(Arc::ptr_eq(&handle, &service.backend(&prefix, ttl, 8).await));
+        drop(barrier);
+        assert!(construction.await.health().await.is_ok());
+        assert_eq!(handle.get("key").await.unwrap(), Some(vec![1]));
+        assert_eq!(handle.write_epoch(), epoch);
+        assert_eq!(service.shared_backend_registry_len(), 2);
     }
 
     #[tokio::test]

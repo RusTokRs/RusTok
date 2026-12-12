@@ -50,6 +50,7 @@ mod weighted;
 #[cfg(test)]
 mod contract_tests;
 
+pub use backend_lifecycle::ValueBackendQuiescence;
 pub use backend_target::PreparedCacheTarget;
 pub use module::CacheModule;
 pub use settings::{

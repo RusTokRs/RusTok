@@ -12,7 +12,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use rustok_core::context::CacheWriteEpoch;
 use rustok_core::{CacheBackend, CacheCompareAndSetOutcome, CacheStats, Error, Result};
-use tokio::sync::{OwnedRwLockReadGuard, RwLock};
+use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
 use uuid::Uuid;
 
 pub(crate) const VALUE_BACKENDS_RETIRED: &str = "cache value backend lifecycle is retired";
@@ -23,6 +23,15 @@ pub(crate) const VALUE_BACKENDS_RETIRED: &str = "cache value backend lifecycle i
 pub(crate) struct ValueBackendAdmission {
     retired: AtomicBool,
     operations: Arc<RwLock<()>>,
+    transition: Arc<AsyncMutex<()>>,
+}
+
+/// Exclusive local drain; dropping it reopens admission unless retired.
+/// No target or distributed capability is changed by this guard.
+#[must_use = "dropping the drain guard reopens value backend admission"]
+pub struct ValueBackendQuiescence {
+    _exclusive: OwnedRwLockWriteGuard<()>,
+    _transition: OwnedMutexGuard<()>,
 }
 
 impl ValueBackendAdmission {
@@ -48,6 +57,29 @@ impl ValueBackendAdmission {
             .map_err(|_| Error::Cache("cache value backend admission is closed".to_string()))?;
         self.ensure_active()?;
         Ok(lease)
+    }
+
+    /// Construction waits for a reversible barrier rather than returning a
+    /// permanently rejected handle that a consumer could retain after rollback.
+    pub(crate) async fn admit_construction(&self) -> Result<OwnedRwLockReadGuard<()>> {
+        self.ensure_active()?;
+        let lease = Arc::clone(&self.operations).read_owned().await;
+        self.ensure_active()?;
+        Ok(lease)
+    }
+
+    pub(crate) async fn quiesce(&self, timeout: Duration) -> Result<ValueBackendQuiescence> {
+        self.ensure_active()?;
+        let transition = Arc::clone(&self.transition).try_lock_owned().map_err(|_| {
+            Error::Cache("another cache value backend transition is in progress".into())
+        })?;
+        // The fair writer reservation blocks new read leases while queued.
+        // Cancellation or timeout releases both reservation and ownership.
+        let exclusive = tokio::time::timeout(timeout, Arc::clone(&self.operations).write_owned())
+            .await
+            .map_err(|_| Error::Cache("cache value backend quiescence timed out".into()))?;
+        self.ensure_active()?;
+        Ok(ValueBackendQuiescence { _exclusive: exclusive, _transition: transition })
     }
 
     /// Only terminally closed admission may be drained without an activation owner.
@@ -277,6 +309,42 @@ mod tests {
         release.notify_one();
         admission.wait_retired().await.unwrap();
         assert!(read.await.unwrap().is_err());
+    }
+
+    #[tokio::test]
+    async fn reversible_quiescence_drains_and_cancel_or_drop_reopens_admission() {
+        let admission = Arc::new(ValueBackendAdmission::default());
+        let admitted = admission.admit().unwrap();
+        let mut pending = Box::pin(admission.quiesce(Duration::from_secs(5)));
+        assert!(std::future::Future::poll(pending.as_mut(), &mut std::task::Context::from_waker(std::task::Waker::noop())).is_pending());
+        assert!(admission.admit().is_err());
+        assert!(admission.quiesce(Duration::from_secs(5)).await.is_err());
+        drop(pending);
+        assert!(admission.admit().is_ok());
+        assert!(admission.quiesce(Duration::ZERO).await.is_err());
+        assert!(admission.admit().is_ok());
+        let mut pending = Box::pin(admission.quiesce(Duration::from_secs(5)));
+        assert!(std::future::Future::poll(pending.as_mut(), &mut std::task::Context::from_waker(std::task::Waker::noop())).is_pending());
+        drop(admitted);
+        let barrier = pending.await.unwrap();
+        assert!(admission.admit().is_err());
+        let mut construction = Box::pin(admission.admit_construction());
+        assert!(std::future::Future::poll(construction.as_mut(), &mut std::task::Context::from_waker(std::task::Waker::noop())).is_pending());
+        drop(barrier);
+        assert!(construction.await.is_ok());
+        assert!(admission.admit().is_ok());
+    }
+
+    #[tokio::test]
+    async fn terminal_retirement_cannot_be_rolled_back_by_quiescence() {
+        let admission = ValueBackendAdmission::default();
+        let barrier = admission.quiesce(Duration::from_secs(5)).await.unwrap();
+        admission.retire();
+        drop(barrier);
+        assert!(admission.admit().is_err());
+        assert!(admission.admit_construction().await.is_err());
+        assert!(admission.quiesce(Duration::from_secs(5)).await.is_err());
+        admission.wait_retired().await.unwrap();
     }
 
     #[tokio::test]

@@ -1941,14 +1941,14 @@ async fn drain_runtime_workers(
     };
 
     let cache_redis_status_drain = async {
-        if let Some(task) =
-            crate::services::cache_redis_status_monitor::take_task_for_shutdown(runtime_ctx).await
-            && !await_cancelled_runtime_workers(
-                "Cache Redis status monitor",
-                vec![task],
-                timeout_duration,
-            )
-            .await
+        let tasks =
+            crate::services::cache_redis_status_monitor::take_tasks_for_shutdown(runtime_ctx).await;
+        if !await_cancelled_runtime_workers(
+            "Cache Redis status monitor",
+            tasks,
+            timeout_duration,
+        )
+        .await
         {
             failures.record("Cache Redis status monitor");
         }

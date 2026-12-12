@@ -567,7 +567,14 @@ serving-state isolation, malformed or missing targets, concurrent preparation,
 retired admission and Redis unavailability (including feature-disabled builds).
 Candidate success is limited to its probe prefix, not all application ACLs,
 distributed coordination, namespace recovery or subscriber readiness.
-Live activation, reversible admission and fleet cutover remain open.
+Live activation and fleet cutover remain open.
+The reversible local admission barrier now shares the terminal I/O lock:
+a single owner drains admitted futures within a bounded acquisition deadline;
+cancellation, timeout or dropping the guard reopens admission unless shutdown
+has retired the service. Retained handles survive rollback, and new construction
+waits rather than returning a permanently rejected handle. No target publication,
+generation recovery or subscriber handoff occurs yet. Regression sources cover
+timeout, cancellation, rollback, waiting construction and terminal precedence.
 Compilation and tests are unrun.
 
 Required cutover evidence includes memory-to-Redis and Redis-to-memory with

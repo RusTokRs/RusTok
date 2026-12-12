@@ -97,7 +97,7 @@ impl CacheRedisStatusMonitorHandle {
 }
 
 #[derive(Clone, Default)]
-struct CacheRedisStatusMonitorStartLock(Arc<tokio::sync::Mutex<()>>);
+struct CacheRedisStatusMonitorStartLock(Arc<tokio::sync::Mutex<Vec<JoinHandle<()>>>>);
 
 pub async fn start_cache_redis_status_monitor(ctx: &ServerRuntimeContext, cache: CacheService) {
     ctx.shared_insert_if_absent(CacheRedisStatusMonitorStartLock::default());
@@ -106,7 +106,7 @@ pub async fn start_cache_redis_status_monitor(ctx: &ServerRuntimeContext, cache:
         return;
     };
     let stop = StopHandle::ensure(ctx);
-    let Some(_start_guard) = await_worker_startup_or_stop(&stop, start_lock.0.lock()).await else {
+    let Some(mut start_guard) = await_worker_startup_or_stop(&stop, start_lock.0.lock()).await else {
         return;
     };
 
@@ -117,18 +117,18 @@ pub async fn start_cache_redis_status_monitor(ctx: &ServerRuntimeContext, cache:
         tracing::warn!("Cache Redis status monitor stopped; replacing runtime");
         existing.abort();
         if let Some(task) = existing.take_task() {
-            let Some(result) = await_worker_startup_or_stop(&stop, task).await else {
-                return;
-            };
-            if let Err(error) = result
-                && !error.is_cancelled()
-            {
-                tracing::warn!(
-                    ?error,
-                    "Old Cache Redis status monitor failed while being replaced"
-                );
-            }
+            task.abort();
+            start_guard.push(task);
         }
+    }
+    if !crate::services::stop_handle::join_retiring_listener_tasks(
+        &stop,
+        &mut start_guard,
+        "Cache Redis status monitor",
+    )
+    .await
+    {
+        return;
     }
 
     let Some(initial) = await_worker_startup_or_stop(&stop, cache.redis_status()).await else {
@@ -167,9 +167,9 @@ pub async fn start_cache_redis_status_monitor(ctx: &ServerRuntimeContext, cache:
     ctx.shared_insert(CacheRedisStatusMonitorHandle::new(task));
 }
 
-pub(crate) async fn take_task_for_shutdown(ctx: &ServerRuntimeContext) -> Option<JoinHandle<()>> {
+pub(crate) async fn take_tasks_for_shutdown(ctx: &ServerRuntimeContext) -> Vec<JoinHandle<()>> {
     let start_lock = ctx.shared_get_or_insert_with(CacheRedisStatusMonitorStartLock::default);
-    let _start_guard = match tokio::time::timeout(Duration::from_secs(5), start_lock.0.lock()).await
+    let mut start_guard = match tokio::time::timeout(Duration::from_secs(5), start_lock.0.lock()).await
     {
         Ok(guard) => guard,
         Err(_) => {
@@ -180,11 +180,14 @@ pub(crate) async fn take_task_for_shutdown(ctx: &ServerRuntimeContext) -> Option
                 ctx,
                 "Redis status startup barrier",
             );
-            return None;
+            return Vec::new();
         }
     };
-    ctx.shared_take::<CacheRedisStatusMonitorHandle>()
-        .and_then(|worker| worker.take_task())
+    let mut tasks = std::mem::take(&mut *start_guard);
+    if let Some(worker) = ctx.shared_take::<CacheRedisStatusMonitorHandle>() {
+        tasks.extend(worker.take_task());
+    }
+    tasks
 }
 
 async fn run_cache_redis_status_monitor(cache: CacheService, mut previous: RedisCacheStatus) {
@@ -305,6 +308,28 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
+
+    #[tokio::test]
+    async fn shutdown_collects_retiring_and_current_monitor_tasks() {
+        let ctx = ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            crate::common::settings::RustokSettings::default(),
+        );
+        let start_lock = ctx.shared_get_or_insert_with(CacheRedisStatusMonitorStartLock::default);
+        let retired = tokio::spawn(std::future::pending::<()>());
+        retired.abort();
+        start_lock.0.lock().await.push(retired);
+        ctx.shared_insert(CacheRedisStatusMonitorHandle::new(Some(tokio::spawn(
+            std::future::pending::<()>(),
+        ))));
+        let tasks = take_tasks_for_shutdown(&ctx).await;
+        assert_eq!(tasks.len(), 2);
+        for task in tasks {
+            task.abort();
+            assert!(task.await.unwrap_err().is_cancelled());
+        }
+        assert!(take_tasks_for_shutdown(&ctx).await.is_empty());
+    }
 
     #[test]
     fn state_transition_ignores_error_text_and_credentials() {
