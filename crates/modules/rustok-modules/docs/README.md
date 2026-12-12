@@ -2605,3 +2605,23 @@ objects are deleted, and no elapsed lease or missing object proves a stopped
 writer. Existing conflicting holds require explicit operator review. Host
 authorizers default to deny and must compose the new cancellation capability
 before it can be used. Source regressions are not executed.
+
+### Collection command identity and readiness scope
+
+Migration 000306 extends the existing collection receipt with the original
+create-command key and semantic digest. Completion persists both in the same
+transaction as manifest removal and the outbox event. An exact collected
+create retry returns a snapshot precondition error rather than creating another
+snapshot; different semantic input with the same key conflicts. Completed
+receipts carrying that identity are immutable. Historical collections without
+the original key cannot be reconstructed from the GC command and remain a
+legacy gap. Drain old collectors before migration. Retention and collection
+mutation fences explicitly use read committed on PostgreSQL. Readiness reads
+install transaction-local tenant RLS context. Regression sources are unrun.
+
+Physical-key retirement does not prove a previously dispatched storage PUT has
+settled. A delayed create-only PUT can still arrive after a delete. Do not enable
+post-copy cancellation from retirement, age, or HEAD alone. The legacy CAS
+fleet drain is not a namespace-copy writer fence. A future operation-scoped
+dispatch/settlement contract must establish external quiescence before deleting
+reserved keys or releasing source holds; this remains an open safety gate.

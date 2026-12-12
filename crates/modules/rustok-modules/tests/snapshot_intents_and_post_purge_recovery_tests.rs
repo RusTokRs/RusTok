@@ -761,6 +761,25 @@ async fn snapshot_restore_reuses_reserved_keys_and_preserves_tombstones_and_hold
         .expect("resume retired snapshot collection");
     assert_eq!(resumed.collected, 1);
     assert_eq!(resumed.resumed, 1);
+    // Collection retains the exact original create command, not the GC key.
+    assert_eq!(
+        scalar_with(&db,
+            "SELECT count(*) AS value FROM module_artifact_data_snapshot_collections
+             WHERE snapshot_id=?1 AND create_idempotency_key=?2
+               AND create_request_digest IS NOT NULL AND completed_at IS NOT NULL",
+            vec![snapshot.snapshot_id.to_string().into(), create.context.idempotency_key.to_string().into()],
+        ).await,
+        1
+    );
+    assert_eq!(service.create(create.clone()).await, Err(ArtifactDataError::SnapshotPrecondition));
+    let mut changed_create = create.clone();
+    changed_create.expected_namespace_revision += 1;
+    assert_eq!(service.create(changed_create).await, Err(ArtifactDataError::IdempotencyConflict));
+    assert!(db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "DELETE FROM module_artifact_data_snapshot_collections WHERE snapshot_id=?1",
+        vec![snapshot.snapshot_id.to_string().into()],
+    )).await.is_err());
     assert!(
         storage
             .objects

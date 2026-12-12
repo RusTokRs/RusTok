@@ -563,6 +563,26 @@ where
             return Ok(snapshot_id);
         }
 
+        // Collection removes manifest rows, not the original command identity.
+        // The source namespace lock also serializes this read with collection.
+        let mut values = scope_values(&request.scope, backend)?;
+        values.push(backend.uuid_value(request.context.idempotency_key));
+        if let Some(row) = transaction.query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("SELECT create_request_digest FROM module_artifact_data_snapshot_collections
+                WHERE tenant_id={} AND data_owner_id={} AND namespace_instance_id={}
+                  AND create_idempotency_key={} AND completed_at IS NOT NULL",
+                backend.placeholder(1), backend.placeholder(2), backend.placeholder(3), backend.placeholder(4)),
+            values,
+        )).await.map_err(snapshot_storage_error)? {
+            let stored: String = row.try_get("", "create_request_digest").map_err(snapshot_storage_error)?;
+            return Err(if stored == request_digest {
+                ArtifactDataError::SnapshotPrecondition
+            } else {
+                ArtifactDataError::IdempotencyConflict
+            });
+        }
+
         let namespace = namespace.ok_or(ArtifactDataError::SnapshotPrecondition)?;
         let namespace_revision = positive_u64(&namespace, "namespace_revision")?;
         let is_purged: i64 = namespace
@@ -1246,7 +1266,9 @@ where
         self.authorizer.authorize_retention_update(&request).await?;
         let request_digest = crate::idempotency::semantic_request_digest(&request)
             .map_err(snapshot_storage_error)?;
-        let transaction = self.db.begin().await.map_err(snapshot_storage_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(snapshot_storage_error)?;
         configure_tenant_scope(&transaction, request.tenant_id).await?;
         let backend = SupportedBackend::new(transaction.get_database_backend())
             .map_err(snapshot_storage_error)?;
@@ -1580,7 +1602,9 @@ where
         candidate: &ArtifactDataSnapshotCollectionCandidate,
         now: DateTime<Utc>,
     ) -> Result<CollectionWork, ArtifactDataError> {
-        let transaction = self.db.begin().await.map_err(snapshot_storage_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(snapshot_storage_error)?;
         configure_tenant_scope(&transaction, request.tenant_id).await?;
         let backend = SupportedBackend::new(transaction.get_database_backend())
             .map_err(snapshot_storage_error)?;
@@ -1708,7 +1732,9 @@ where
         tenant_id: Uuid,
         snapshot_id: Uuid,
     ) -> Result<CollectionWork, ArtifactDataError> {
-        let transaction = self.db.begin().await.map_err(snapshot_storage_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(snapshot_storage_error)?;
         configure_tenant_scope(&transaction, tenant_id).await?;
         let row = lock_snapshot(&transaction, tenant_id, snapshot_id).await?;
         let status: String = row.try_get("", "status").map_err(snapshot_storage_error)?;
@@ -1761,7 +1787,9 @@ where
         work: &CollectionWork,
         deleted_objects: u64,
     ) -> Result<(), ArtifactDataError> {
-        let transaction = self.db.begin().await.map_err(snapshot_storage_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(snapshot_storage_error)?;
         configure_tenant_scope(&transaction, work.tenant_id).await?;
         let backend = SupportedBackend::new(transaction.get_database_backend())
             .map_err(snapshot_storage_error)?;
@@ -1782,15 +1810,21 @@ where
             .execute_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
-                    "UPDATE module_artifact_data_snapshot_collections SET completed_at = {}
+                    "UPDATE module_artifact_data_snapshot_collections
+                     SET completed_at = {}, create_idempotency_key = {}, create_request_digest = {}
                      WHERE tenant_id = {} AND snapshot_id = {} AND collection_id = {}
-                       AND completed_at IS NULL",
+                       AND completed_at IS NULL
+                       AND create_idempotency_key IS NULL AND create_request_digest IS NULL",
                     backend.now_sql(),
                     backend.placeholder(1),
                     backend.placeholder(2),
                     backend.placeholder(3),
+                    backend.placeholder(4),
+                    backend.placeholder(5),
                 ),
                 vec![
+                    backend.uuid_value(uuid_from_row(&row, "idempotency_key", backend)?),
+                    row.try_get::<String>("", "request_digest").map_err(snapshot_storage_error)?.into(),
                     backend.uuid_value(work.tenant_id),
                     backend.uuid_value(work.snapshot_id),
                     backend.uuid_value(work.collection_id),
