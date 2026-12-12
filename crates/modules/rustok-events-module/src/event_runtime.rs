@@ -214,6 +214,44 @@ pub struct OfflineContractDrainObserver {
     profile: EventDeliveryProfile,
 }
 
+// Only fully implemented retirement destinations belong here. The target
+// owns its admission checks; the coordinator owns source settlement,
+// transaction fences and the atomic retirement/profile commit.
+#[cfg(feature = "profile-control")]
+enum SuccessorRetirementTarget {
+    Outbox(rustok_outbox::RelayConfig),
+}
+
+#[cfg(feature = "profile-control")]
+impl SuccessorRetirementTarget {
+    fn profile(&self) -> EventDeliveryProfile {
+        match self {
+            Self::Outbox(_) => EventDeliveryProfile::Outbox,
+        }
+    }
+
+    async fn verify_execution_admission_on(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+    ) -> rustok_core::Result<()> {
+        match self {
+            Self::Outbox(config) => {
+                config.verify_execution_admission_in_tx(txn).await?;
+                Ok(())
+            }
+        }
+    }
+
+    async fn verify_resume_on(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+    ) -> rustok_core::Result<()> {
+        match self {
+            Self::Outbox(_) => crate::profile_control::verify_outbox_resume_on(txn).await,
+        }
+    }
+}
+
 #[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
 enum SuccessorSettlementAction {
     Verify { neutral: bool },
@@ -222,7 +260,7 @@ enum SuccessorSettlementAction {
         old_route: String,
         observation_id: uuid::Uuid,
         operator_id: uuid::Uuid,
-        relay_config: rustok_outbox::RelayConfig,
+        target: SuccessorRetirementTarget,
     },
 }
 
@@ -338,7 +376,10 @@ impl OfflineContractDrainObserver {
         self.inspect_successor_settlement(
             db, required_groups, Some(owners),
             SuccessorSettlementAction::Retire {
-                old_route: old_route.to_owned(), observation_id, operator_id, relay_config,
+                old_route: old_route.to_owned(),
+                observation_id,
+                operator_id,
+                target: SuccessorRetirementTarget::Outbox(relay_config),
             },
         ).await
     }
@@ -371,12 +412,12 @@ impl OfflineContractDrainObserver {
                     *neutral
                 }
                 #[cfg(feature = "profile-control")]
-                SuccessorSettlementAction::Retire { relay_config, .. } => {
-                    // SET LOCAL does not establish a query snapshot. Bound the
-                    // relay-policy lock wait before its READ COMMITTED admission.
+                SuccessorSettlementAction::Retire { target, .. } => {
+                    // Bound the target admission lock wait before any owner,
+                    // profile or source fence. SET LOCAL establishes no snapshot.
                     txn.execute_unprepared("SET LOCAL lock_timeout = '5s'").await?;
                     txn.execute_unprepared("SET LOCAL row_security = off").await?;
-                    relay_config.verify_execution_admission_in_tx(&txn).await?;
+                    target.verify_execution_admission_on(&txn).await?;
                     true
                 }
             };
@@ -469,13 +510,13 @@ impl OfflineContractDrainObserver {
                 &txn, route, &current,
             ).await?;
             #[cfg(feature = "profile-control")]
-            if let SuccessorSettlementAction::Retire { old_route, observation_id, .. } = &action {
+            if let SuccessorSettlementAction::Retire { old_route, observation_id, target, .. } = &action {
                 if settlement.get("old_route").and_then(serde_json::Value::as_str) != Some(old_route.as_str())
                     || settlement.get("observation_id") != Some(&serde_json::json!(observation_id))
                 {
                     return Err(Error::Validation("Successor retirement references another transition".into()));
                 }
-                crate::profile_control::verify_outbox_resume_on(&txn).await?;
+                target.verify_resume_on(&txn).await?;
             }
             if source.get("wal") != settlement.get("wal") || observe().await? != current
                 || PostgresJournalTransport::verify_offline_wal_drain_on(&txn, route).await? != settlement["wal"]
@@ -487,16 +528,17 @@ impl OfflineContractDrainObserver {
                     return Err(Error::Validation("Host and owner transition identities differ".into()));
                 }
             }
-            let retired = match &action {
-                SuccessorSettlementAction::Verify { .. } => false,
+            let committed_profile: Option<EventDeliveryProfile> = match &action {
+                SuccessorSettlementAction::Verify { .. } => None,
                 #[cfg(feature = "profile-control")]
-                SuccessorSettlementAction::Retire { operator_id, .. } => {
+                SuccessorSettlementAction::Retire { operator_id, target, .. } => {
+                    let profile = target.profile();
                     PostgresJournalTransport::retire_released_successor_on(
                         &txn, route, &current, &settlement, *operator_id,
                     ).await?;
-                    crate::profile_control::persist_profile_on(&txn, EventDeliveryProfile::Outbox, *operator_id)
+                    crate::profile_control::persist_profile_on(&txn, profile, *operator_id)
                         .await.map_err(|error| Error::Validation(error.to_string()))?;
-                    true
+                    Some(profile)
                 }
             };
             Ok(serde_json::json!({
@@ -505,8 +547,8 @@ impl OfflineContractDrainObserver {
                 "owner_settlement_verified": owner_evidence.is_some(),
                 "owner_pairs": owner_evidence.map(|(_, pairs)| pairs),
                 "neutral_receipt_settlement_verified": verify_neutral,
-                "retirement_authorized": retired,
-                "outbox_profile_committed": retired,
+                "retirement_authorized": committed_profile.is_some(),
+                "outbox_profile_committed": committed_profile == Some(EventDeliveryProfile::Outbox),
             }))
         }.await;
         match result {
