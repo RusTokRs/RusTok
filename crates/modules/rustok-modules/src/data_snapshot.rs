@@ -108,6 +108,40 @@ pub struct ArtifactDataRestoreCleanupPreflight {
     pub inventory_digest: String,
 }
 
+/// External evidence must bind the exact owner-derived inventory and prove
+/// that no admitted, legacy or provider-side writer can ever affect its keys.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArtifactDataRestoreCleanupEvidence {
+    pub inventory_digest: String,
+    pub evidence_id: Uuid,
+    pub evidence_digest: String,
+}
+
+/// Durable authorization and terminal allocation decision, not deletion proof.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactDataRestoreCleanupAuthorization {
+    pub preflight: ArtifactDataRestoreCleanupPreflight,
+    pub evidence: ArtifactDataRestoreCleanupEvidence,
+    pub authorized_at: DateTime<Utc>,
+}
+
+/// Host-only authorization. Verify independently retained external evidence
+/// for the exact restore, inventory and keys, including older unjournaled
+/// dispatches and outstanding provider requests. A role, elapsed time or
+/// an absent HEAD result is insufficient. No default implementation exists.
+#[async_trait]
+pub trait ArtifactDataRestoreCleanupAuthorizer: Send + Sync {
+    async fn authorize_cleanup_on(
+        &self,
+        transaction: &DatabaseTransaction,
+        request: &ArtifactDataRestoreCancelRequest,
+        preflight: &ArtifactDataRestoreCleanupPreflight,
+        target_keys: &[String],
+        evidence: &ArtifactDataRestoreCleanupEvidence,
+    ) -> Result<(), ArtifactDataError>;
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtifactDataRestoreResult {
     pub snapshot_id: Uuid,
@@ -646,6 +680,174 @@ where
         &self,
         request: ArtifactDataRestoreCancelRequest,
     ) -> Result<ArtifactDataRestoreCleanupPreflight, ArtifactDataError> {
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await.map_err(snapshot_storage_error)?;
+        let (restore_digest, cancel_digest) =
+            self.lock_restore_cleanup_on(&transaction, &request).await?;
+        let (receipt, _) = self.inspect_restore_cleanup_on(
+            &transaction, &request, &restore_digest, &cancel_digest, false,
+        ).await?;
+        transaction.commit().await.map_err(snapshot_storage_error)?;
+        Ok(receipt)
+    }
+
+    /// Authorize and irreversibly abandon the exact reserved keys in one
+    /// transaction. No provider I/O or hold release occurs. A retry with the
+    /// same evidence returns the original durable decision; never reconstruct
+    /// authorization from a newly observed inventory or from key state alone.
+    pub async fn authorize_restore_cleanup(
+        &self,
+        request: ArtifactDataRestoreCancelRequest,
+        evidence: ArtifactDataRestoreCleanupEvidence,
+        authorizer: &dyn ArtifactDataRestoreCleanupAuthorizer,
+    ) -> Result<ArtifactDataRestoreCleanupAuthorization, ArtifactDataError> {
+        if evidence.evidence_id.is_nil()
+            || !crate::installation::valid_digest(&evidence.evidence_digest)
+            || !crate::installation::valid_digest(&evidence.inventory_digest)
+        {
+            return Err(ArtifactDataError::RestorePrecondition);
+        }
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await.map_err(snapshot_storage_error)?;
+        let (restore_digest, cancel_digest) =
+            self.lock_restore_cleanup_on(&transaction, &request).await?;
+        let restore = &request.restore;
+        let backend = SupportedBackend::new(transaction.get_database_backend())
+            .map_err(snapshot_storage_error)?;
+        let mark = |n| backend.placeholder(n);
+        let mut values = scope_values(&restore.target, backend)?;
+        values.push(backend.uuid_value(restore.context.idempotency_key));
+        let existing = transaction.query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("SELECT * FROM module_artifact_data_restore_cleanup_authorizations
+                WHERE tenant_id={} AND data_owner_id={} AND namespace_instance_id={} AND restore_id={}",
+                mark(1),mark(2),mark(3),mark(4)),
+            values.clone(),
+        )).await.map_err(snapshot_storage_error)?;
+        if let Some(row) = existing {
+            if uuid_from_row(&row, "snapshot_id", backend)? != restore.snapshot_id
+                || uuid_from_row(&row, "cancel_id", backend)? != request.context.idempotency_key
+                || row.try_get::<String>("", "restore_request_digest").map_err(snapshot_storage_error)? != restore_digest
+                || row.try_get::<String>("", "cancel_request_digest").map_err(snapshot_storage_error)? != cancel_digest
+                || uuid_from_row(&row, "evidence_id", backend)? != evidence.evidence_id
+                || row.try_get::<String>("", "evidence_digest").map_err(snapshot_storage_error)? != evidence.evidence_digest
+                || row.try_get::<String>("", "inventory_digest").map_err(snapshot_storage_error)? != evidence.inventory_digest
+            {
+                return Err(ArtifactDataError::IdempotencyConflict);
+            }
+            let preflight = ArtifactDataRestoreCleanupPreflight {
+                drain: ArtifactDataRestoreDrain {
+                    snapshot_id: restore.snapshot_id,
+                    restore_id: restore.context.idempotency_key,
+                    cancel_id: request.context.idempotency_key,
+                    started_at: datetime_from_row(&row, "drain_started_at", backend)?,
+                },
+                reserved_objects: nonnegative_u64(&row, "reserved_objects")?,
+                inventory_digest: evidence.inventory_digest.clone(),
+            };
+            let target_keys: Vec<String> = serde_json::from_str(
+                &row.try_get::<String>("", "target_keys_json").map_err(snapshot_storage_error)?,
+            ).map_err(snapshot_storage_error)?;
+            if target_keys.len() > MAX_SNAPSHOT_OBJECTS
+                || target_keys.len() as u64 != preflight.reserved_objects
+                || target_keys.iter().collect::<std::collections::HashSet<_>>().len() != target_keys.len()
+                || target_keys.iter().any(|key| !canonical_restore_cleanup_key(&restore.target, key))
+            {
+                return Err(ArtifactDataError::SnapshotIntegrity);
+            }
+            // Re-derive the exact inventory from immutable intents and the
+            // manifest; the recorded JSON is a decision snapshot, not a new
+            // authority for a different key list.
+            let (current, current_keys) = self.inspect_restore_cleanup_on(
+                &transaction, &request, &restore_digest, &cancel_digest, true,
+            ).await?;
+            if current != preflight || current_keys != target_keys {
+                return Err(ArtifactDataError::SnapshotIntegrity);
+            }
+            authorizer.authorize_cleanup_on(&transaction, &request, &preflight, &target_keys, &evidence).await?;
+            let receipt = ArtifactDataRestoreCleanupAuthorization {
+                preflight, evidence, authorized_at: datetime_from_row(&row, "authorized_at", backend)?,
+            };
+            transaction.commit().await.map_err(snapshot_storage_error)?;
+            return Ok(receipt);
+        }
+
+        let reused_evidence = transaction.query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("SELECT 1 FROM module_artifact_data_restore_cleanup_authorizations
+                WHERE tenant_id={} AND evidence_id={}",mark(1),mark(2)),
+            vec![backend.uuid_value(restore.target.tenant_id),backend.uuid_value(evidence.evidence_id)],
+        )).await.map_err(snapshot_storage_error)?;
+        if reused_evidence.is_some() {
+            return Err(ArtifactDataError::IdempotencyConflict);
+        }
+        let (preflight, target_keys) = self.inspect_restore_cleanup_on(
+            &transaction, &request, &restore_digest, &cancel_digest, false,
+        ).await?;
+        if preflight.inventory_digest != evidence.inventory_digest {
+            return Err(ArtifactDataError::RestorePrecondition);
+        }
+        authorizer.authorize_cleanup_on(&transaction, &request, &preflight, &target_keys, &evidence).await?;
+
+        // The same target, source and hold locks remain held through all
+        // allocations and the immutable decision. Any error rolls back all.
+        for key in &target_keys {
+            let mut key_values = scope_values(&restore.target, backend)?;
+            key_values.push(key.clone().into());
+            let updated = transaction.execute_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!("UPDATE module_artifact_data_physical_keys SET abandoned_at={}
+                    WHERE tenant_id={} AND data_owner_id={} AND namespace_instance_id={} AND storage_key={}
+                      AND state='reserved' AND retired_at IS NULL AND abandoned_at IS NULL",
+                    backend.lease_now_sql(),mark(1),mark(2),mark(3),mark(4)),
+                key_values,
+            )).await.map_err(snapshot_storage_error)?;
+            if updated.rows_affected() != 1 {
+                return Err(ArtifactDataError::SnapshotIntegrity);
+            }
+        }
+        let target_keys_json = serde_json::to_string(&target_keys).map_err(snapshot_storage_error)?;
+        let mut insert = values.clone();
+        insert.extend([
+            backend.uuid_value(restore.snapshot_id),
+            backend.uuid_value(request.context.idempotency_key),
+            restore_digest.into(), cancel_digest.into(),
+            evidence.inventory_digest.clone().into(),
+            revision_value(preflight.reserved_objects)?,
+            backend.uuid_value(evidence.evidence_id),
+            evidence.evidence_digest.clone().into(),
+            target_keys_json.into(),
+            backend.datetime_value(preflight.drain.started_at),
+        ]);
+        let placeholders = (1..=insert.len()).map(mark).collect::<Vec<_>>().join(", ");
+        transaction.execute_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("INSERT INTO module_artifact_data_restore_cleanup_authorizations
+                (tenant_id,data_owner_id,namespace_instance_id,restore_id,snapshot_id,cancel_id,
+                 restore_request_digest,cancel_request_digest,inventory_digest,reserved_objects,
+                 evidence_id,evidence_digest,target_keys_json,drain_started_at,authorized_at)
+                VALUES ({placeholders},{})",backend.lease_now_sql()),
+            insert,
+        )).await.map_err(snapshot_storage_error)?;
+        let row = transaction.query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("SELECT authorized_at FROM module_artifact_data_restore_cleanup_authorizations
+                WHERE tenant_id={} AND data_owner_id={} AND namespace_instance_id={} AND restore_id={}",
+                mark(1),mark(2),mark(3),mark(4)),
+            values,
+        )).await.map_err(snapshot_storage_error)?.ok_or(ArtifactDataError::SnapshotIntegrity)?;
+        let receipt = ArtifactDataRestoreCleanupAuthorization {
+            preflight, evidence, authorized_at: datetime_from_row(&row, "authorized_at", backend)?,
+        };
+        transaction.commit().await.map_err(snapshot_storage_error)?;
+        Ok(receipt)
+    }
+
+    async fn lock_restore_cleanup_on(
+        &self,
+        transaction: &DatabaseTransaction,
+        request: &ArtifactDataRestoreCancelRequest,
+    ) -> Result<(String, String), ArtifactDataError> {
         let restore = &request.restore;
         validate_restore_request(restore)?;
         let tenant_id = restore.target.tenant_id;
@@ -662,20 +864,31 @@ where
             "restore_digest": restore_digest,
             "actor_id": request.context.actor_id,
         }))?;
-        let transaction = crate::backend::begin_fenced_transaction(&self.db)
-            .await.map_err(snapshot_storage_error)?;
-        configure_tenant_scope(&transaction, tenant_id).await?;
-        if !lock_restore_target_identity(&transaction, restore).await? {
+        configure_tenant_scope(transaction, tenant_id).await?;
+        if !lock_restore_target_identity(transaction, restore).await? {
             return Err(ArtifactDataError::RestorePrecondition);
         }
-        self.authorizer.authorize_cancel_restore_on(&transaction, &request).await?;
+        self.authorizer.authorize_cancel_restore_on(transaction, request).await?;
+        Ok((restore_digest, cancel_digest))
+    }
+
+    async fn inspect_restore_cleanup_on(
+        &self,
+        transaction: &DatabaseTransaction,
+        request: &ArtifactDataRestoreCancelRequest,
+        restore_digest: &str,
+        cancel_digest: &str,
+        abandoned: bool,
+    ) -> Result<(ArtifactDataRestoreCleanupPreflight, Vec<String>), ArtifactDataError> {
+        let restore = &request.restore;
+        let tenant_id = restore.target.tenant_id;
         let backend = SupportedBackend::new(transaction.get_database_backend())
             .map_err(snapshot_storage_error)?;
         let mark = |n| backend.placeholder(n);
         // Preserve target -> source -> hold lock order.
-        let snapshot_row = lock_snapshot(&transaction, tenant_id, restore.snapshot_id).await?;
+        let snapshot_row = lock_snapshot(transaction, tenant_id, restore.snapshot_id).await?;
         if snapshot_row.try_get::<String>("", "status").map_err(snapshot_storage_error)? != "ready"
-            || find_restore_operation_in(&transaction, restore, &restore_digest).await?.is_some()
+            || find_restore_operation_in(transaction, restore, restore_digest).await?.is_some()
         {
             return Err(ArtifactDataError::RestorePrecondition);
         }
@@ -728,7 +941,7 @@ where
         if positive_u64(&target, "namespace_revision")? != restore.expected_namespace_revision {
             return Err(ArtifactDataError::RestorePrecondition);
         }
-        ensure_namespace_empty(&transaction, &restore.target).await?;
+        ensure_namespace_empty(transaction, &restore.target).await?;
         let rows = transaction.query_all_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!("SELECT i.* FROM module_artifact_data_snapshot_copy_intents i
@@ -740,7 +953,7 @@ where
         if rows.len() > MAX_SNAPSHOT_OBJECTS {
             return Err(ArtifactDataError::SnapshotLimitExceeded);
         }
-        let manifest = load_manifest(&transaction, tenant_id, restore.snapshot_id).await?;
+        let manifest = load_manifest(transaction, tenant_id, restore.snapshot_id).await?;
         if !manifest_within_limits(&manifest)
             || digest_json(&manifest.logical())? != snapshot.manifest_digest
             || !manifest_matches_snapshot(&manifest, &snapshot)
@@ -749,6 +962,7 @@ where
         }
         let mut inventory = Vec::with_capacity(rows.len());
         let mut keys = std::collections::HashSet::new();
+        let mut target_keys = Vec::with_capacity(rows.len());
         for row in rows {
             let intent_id = uuid_from_row(&row,"intent_id",backend)?;
             let key: String = row.try_get("", "target_storage_key").map_err(snapshot_storage_error)?;
@@ -762,6 +976,7 @@ where
                 || row.try_get::<String>("","operation_request_digest").map_err(snapshot_storage_error)? != restore_digest
                 || !matches!(status.as_str(),"intent"|"staging")
                 || key == source_key || !keys.insert(key.clone())
+                || !canonical_restore_cleanup_key(&restore.target, &key)
             {
                 return Err(ArtifactDataError::SnapshotIntegrity);
             }
@@ -778,8 +993,8 @@ where
             if !manifest.objects.iter().any(|o| o.object.name == name
                 && o.snapshot_storage_key.as_deref() == Some(source_key.as_str())
                 && o.object.digest_sha256 == digest && o.object.size_bytes == size)
-                || !matches!(private_object_key_state(&transaction,tenant_id,restore.target.data_owner_id,
-                    restore.target.namespace_instance_id,&key).await?,Some((ref state,false)) if state=="reserved")
+                || !matches!(private_object_key_state(transaction,tenant_id,restore.target.data_owner_id,
+                    restore.target.namespace_instance_id,&key).await?,Some((ref state,terminal)) if state=="reserved" && terminal==abandoned)
             {
                 return Err(ArtifactDataError::SnapshotIntegrity);
             }
@@ -814,6 +1029,7 @@ where
             if other_intent.is_some() {
                 return Err(ArtifactDataError::SnapshotIntegrity);
             }
+            target_keys.push(key.clone());
             inventory.push(serde_json::json!({
                 "intent_id":intent_id,"target_storage_key":key,"source_storage_key":source_key,
                 "object_name":name,"digest_sha256":digest,"size_bytes":size
@@ -828,8 +1044,7 @@ where
             }))?,
             drain,
         };
-        transaction.commit().await.map_err(snapshot_storage_error)?;
-        Ok(receipt)
+        Ok((receipt, target_keys))
     }
 
     async fn stage_snapshot(
@@ -3213,6 +3428,29 @@ fn validate_collection_request(
         return Err(ArtifactDataError::SnapshotCollectionPrecondition);
     }
     Ok(())
+}
+
+/// Only an exact canonical restore allocation in this private namespace can
+/// be authorized. The ledger's owner columns do not validate path syntax.
+fn canonical_restore_cleanup_key(scope: &ArtifactDataScope, key: &str) -> bool {
+    let prefix = format!("module-artifact-data/objects/tenants/{}/owners/{}/instances/{}/",
+        scope.tenant_id, scope.data_owner_id, scope.namespace_instance_id);
+    let Some(suffix) = key.strip_prefix(&prefix) else { return false; };
+    let parts = suffix.split('/').collect::<Vec<_>>();
+    let [year, month, day, _, file] = parts.as_slice() else { return false; };
+    let Ok(date) = chrono::NaiveDate::parse_from_str(&format!("{year}-{month}-{day}"), "%Y-%m-%d")
+        else { return false; };
+    let Some(created_at) = date.and_hms_opt(0, 0, 0) else { return false; };
+    let Some(id) = file.strip_suffix(".restore") else { return false; };
+    let Ok(id) = Uuid::parse_str(id) else { return false; };
+    ObjectKey::chronological(
+        "module-artifact-data", ObjectZone::Objects,
+        ObjectScope::Namespace {
+            tenant_id: scope.tenant_id, owner_id: scope.data_owner_id,
+            instance_id: scope.namespace_instance_id,
+        },
+        created_at.and_utc(), id, "restore",
+    ).is_ok_and(|canonical| canonical.to_string() == key)
 }
 
 fn valid_command_context(tenant_id: Uuid, context: &ModuleCommandContext) -> bool {

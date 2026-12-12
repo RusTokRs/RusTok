@@ -2698,7 +2698,25 @@ copy and PUT admission reject abandoned identities, and generic GC continues
 to retain reserved keys. The SQL transition requires the exact closed restore
 hold, an uncommitted intent, no unresolved journaled PUT and no competing
 known physical references. These are minimum database conditions, not a
-complete external quiescence proof or a cleanup claim. No owner command
-performs the transition yet; no deletion, publication or hold release is
-introduced. Historical unjournaled writes require separate proof. Drain old
-writers before migration. Source regressions are unrun.
+complete external quiescence proof or a cleanup claim. The authorized owner
+command below performs the transition; no deletion,
+publication or hold release is introduced by this migration. Historical
+unjournaled writes require separate proof. Drain old writers before migration.
+Source regressions are unrun.
+
+### Restore cleanup authorization
+
+Migration 000311 and `authorize_restore_cleanup` bind independently
+verified quiescence evidence to the exact locked preflight inventory. The
+owner rechecks the target/source/hold, manifest, pending PUTs, competing
+references and canonical namespace restore paths in the same transaction
+that abandons every key and inserts an immutable tenant-scoped authorization.
+The stored ordered key list and inventory digest preserve the authorized
+scope, including an empty inventory. Exact authorized replay returns the
+original timestamp after rechecking the exact abandoned inventory; conflicting
+evidence is refused. Any failed allocation
+transition or receipt insert rolls back the entire decision. The host port
+must authenticate external evidence, including historical unjournaled
+writers and pending provider-side effects. No production verifier is wired;
+no automatic deletion, absence attestation, cancellation completion or hold
+release is implemented by this step. Regression sources are unrun.

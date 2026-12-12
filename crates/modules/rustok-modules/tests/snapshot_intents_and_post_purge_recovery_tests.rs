@@ -6,7 +6,9 @@ use chrono::Utc;
 use object_store::{ObjectStoreExt, path::Path};
 use rustok_core::MigrationSource;
 use rustok_modules::{
-    ArtifactDataError, ArtifactDataQuota, ArtifactDataRestoreCancelRequest, ArtifactDataRestoreRequest, ArtifactDataScope,
+    ArtifactDataError, ArtifactDataQuota, ArtifactDataRestoreCancelRequest,
+    ArtifactDataRestoreCleanupAuthorizer, ArtifactDataRestoreCleanupEvidence,
+    ArtifactDataRestoreCleanupPreflight, ArtifactDataRestoreRequest, ArtifactDataScope,
     ArtifactDataSnapshotAuthorizer, ArtifactDataSnapshotCollectionAuthorizer,
     ArtifactDataSnapshotCollectionRequest, ArtifactDataSnapshotCollectionRule,
     ArtifactDataSnapshotCreateRequest, ArtifactDataSnapshotIntentService, ModuleCommandContext,
@@ -128,6 +130,29 @@ impl SnapshotPutReconciliationAuthorizer for FixturePutVerifier {
             return Err(SnapshotIntentError::AuthorizationDenied);
         }
         // Fixture controls all writes. Production must verify external evidence.
+        Ok(())
+    }
+}
+
+struct FixtureCleanupVerifier {
+    allowed: bool,
+}
+
+#[async_trait]
+impl ArtifactDataRestoreCleanupAuthorizer for FixtureCleanupVerifier {
+    async fn authorize_cleanup_on(
+        &self,
+        _: &sea_orm::DatabaseTransaction,
+        _: &ArtifactDataRestoreCancelRequest,
+        preflight: &ArtifactDataRestoreCleanupPreflight,
+        keys: &[String],
+        evidence: &ArtifactDataRestoreCleanupEvidence,
+    ) -> Result<(), ArtifactDataError> {
+        if !self.allowed || preflight.inventory_digest != evidence.inventory_digest
+            || keys.len() as u64 != preflight.reserved_objects
+        {
+            return Err(ArtifactDataError::PolicyDenied);
+        }
         Ok(())
     }
 }
@@ -1147,6 +1172,65 @@ async fn pre_copy_cancellation_is_terminal_and_releases_only_exact_hold() {
     )).await;
     assert!(insert.expect_err("late copy intent must fail").to_string().contains("active exact hold"));
 
+    // An empty inventory is still an explicit immutable cleanup decision.
+    // It cannot be confused with a completed cancellation or hold release.
+    let mut empty = restore.clone();
+    empty.context = context();
+    empty.target.namespace_instance_id = Uuid::new_v4();
+    execute(&db, "INSERT INTO module_artifact_data_namespaces
+        (tenant_id,data_owner_id,namespace_instance_id,module_slug,data_contract_revision,data_contract_digest,
+         state,namespace_revision,purged_at,created_at,updated_at)
+        VALUES (?1,?2,?3,?4,1,?5,'staging',1,NULL,?6,?6)",
+        vec![tenant_id.to_string().into(),owner_id.to_string().into(),
+             empty.target.namespace_instance_id.to_string().into(),empty.target.module_slug.clone().into(),
+             empty.target.data_contract_digest.clone().into(),now.into()]).await;
+    let mut empty_hold = hold(empty.context.idempotency_key, "restore");
+    empty_hold[5] = empty.target.namespace_instance_id.to_string().into();
+    let mut empty_identity = serde_json::to_value(&empty).expect("empty restore identity");
+    let fields = empty_identity.as_object_mut().expect("object");
+    fields.remove("context");
+    fields.remove("reason");
+    fields.insert("actor_id".into(), serde_json::json!(actor_id));
+    empty_hold[6] = format!("sha256:{}", hex::encode(Sha256::digest(
+        rustok_api::manifest_hash::canonical_json_bytes(&empty_identity).expect("canonical empty identity")
+    ))).into();
+    execute(&db, hold_sql, empty_hold).await;
+    let empty_cancel = ArtifactDataRestoreCancelRequest {
+        restore: empty.clone(), context: context(), reason: "Close empty restore".into(),
+    };
+    service.begin_restore_cancellation(empty_cancel.clone()).await.expect("empty drain");
+    let empty_preflight = service.preflight_restore_cleanup(empty_cancel.clone()).await.expect("empty inventory");
+    assert_eq!(empty_preflight.reserved_objects, 0);
+    let evidence = ArtifactDataRestoreCleanupEvidence {
+        inventory_digest: empty_preflight.inventory_digest.clone(),
+        evidence_id: Uuid::new_v4(),
+        evidence_digest: digest.clone(),
+    };
+    let denied = FixtureCleanupVerifier { allowed: false };
+    let allowed = FixtureCleanupVerifier { allowed: true };
+    assert_eq!(service.authorize_restore_cleanup(empty_cancel.clone(), evidence.clone(), &denied).await,
+        Err(ArtifactDataError::PolicyDenied));
+    let mut stale = evidence.clone();
+    stale.inventory_digest = digest.clone();
+    assert_eq!(service.authorize_restore_cleanup(empty_cancel.clone(), stale, &allowed).await,
+        Err(ArtifactDataError::RestorePrecondition));
+    assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_restore_cleanup_authorizations").await, 0);
+    let authorization = service.authorize_restore_cleanup(empty_cancel.clone(), evidence.clone(), &allowed).await.expect("durable authorization");
+    assert_eq!(authorization.preflight, empty_preflight);
+    assert_eq!(service.authorize_restore_cleanup(empty_cancel.clone(), evidence.clone(), &allowed).await, Ok(authorization));
+    assert_eq!(service.authorize_restore_cleanup(empty_cancel.clone(), evidence.clone(), &denied).await, Err(ArtifactDataError::PolicyDenied));
+    let mut conflicting = evidence;
+    conflicting.evidence_id = Uuid::new_v4();
+    assert_eq!(service.authorize_restore_cleanup(empty_cancel, conflicting, &allowed).await, Err(ArtifactDataError::IdempotencyConflict));
+    assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_restore_cleanup_authorizations").await, 1);
+    assert!(db.execute_raw(Statement::from_string(DbBackend::Sqlite,
+        "DELETE FROM module_artifact_data_restore_cleanup_authorizations")).await.is_err());
+    assert!(db.execute_raw(Statement::from_string(DbBackend::Sqlite,
+        "UPDATE module_artifact_data_restore_cleanup_authorizations SET reserved_objects=1")).await.is_err());
+    assert!(db.execute_raw(Statement::from_string(DbBackend::Sqlite,
+        "INSERT OR REPLACE INTO module_artifact_data_restore_cleanup_authorizations SELECT * FROM module_artifact_data_restore_cleanup_authorizations")).await.is_err());
+    assert_eq!(service.restore(empty).await, Err(ArtifactDataError::RestorePrecondition));
+
     // A distinct restore can enter the durable drain while retaining its hold.
     let mut draining = restore.clone();
     draining.context = context();
@@ -1207,7 +1291,7 @@ async fn pre_copy_cancellation_is_terminal_and_releases_only_exact_hold() {
     assert_eq!(service.preflight_restore_cleanup(request.clone()).await,
         Err(ArtifactDataError::SnapshotIntegrity));
     // Exercise the SQL-side terminal transition only. The synthetic
-    // manifest remains invalid, and the service exposes no cleanup command.
+    // manifest remains invalid and cannot obtain cleanup authorization.
     execute(&db, abandon_sql, abandon_values()).await;
     assert_eq!(scalar_with(&db, "SELECT count(*) AS value FROM module_artifact_data_physical_keys
         WHERE storage_key=?1 AND state='reserved' AND abandoned_at IS NOT NULL AND retired_at IS NULL",
@@ -1222,11 +1306,241 @@ async fn pre_copy_cancellation_is_terminal_and_releases_only_exact_hold() {
     }
     assert!(service.cancel_restore_before_copy(request).await.is_err());
     assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_snapshot_holds
-        WHERE holder_kind='restore' AND released_at IS NULL AND drain_cancel_id IS NOT NULL").await, 1);
+        WHERE holder_kind='restore' AND released_at IS NULL AND drain_cancel_id IS NOT NULL").await, 2);
     assert!(db.execute_raw(Statement::from_string(DbBackend::Sqlite,
         "UPDATE module_artifact_data_snapshot_holds SET drain_cancel_id=NULL WHERE drain_cancel_id IS NOT NULL"
     )).await.is_err());
     assert!(db.execute_raw(Statement::from_string(DbBackend::Sqlite,
         "DELETE FROM module_artifact_data_snapshot_holds WHERE drain_cancel_id IS NOT NULL"
     )).await.is_err());
+}
+
+#[tokio::test]
+async fn drained_restore_cleanup_authorization_abandons_exact_keys_atomically() {
+    let db = Database::connect("sqlite::memory:").await.expect("sqlite");
+    rustok_outbox::SysEventsMigration
+        .up(&SchemaManager::new(&db))
+        .await
+        .expect("outbox");
+    for migration in ModulesModule.migrations() {
+        migration
+            .up(&SchemaManager::new(&db))
+            .await
+            .expect("module migration");
+    }
+    let root = FixtureRoot::new();
+    let storage = StorageRuntime::local(&LocalStorageConfig {
+        base_dir: root.0.display().to_string(),
+        fsync: true,
+        ..Default::default()
+    })
+    .expect("real local storage");
+    let tenant_id = Uuid::new_v4();
+    let owner_id = Uuid::new_v4();
+    let actor_id = Uuid::new_v4();
+    let source = ArtifactDataScope {
+        tenant_id,
+        data_owner_id: owner_id,
+        namespace_instance_id: Uuid::new_v4(),
+        data_contract_digest: format!(
+            "sha256:{}",
+            hex::encode(Sha256::digest(b"fixture data contract"))
+        ),
+        module_slug: "snapshot_module".into(),
+        data_contract_revision: 1,
+        policy_revision: 1,
+    };
+    let target = ArtifactDataScope {
+        namespace_instance_id: Uuid::new_v4(),
+        ..source.clone()
+    };
+    let now = Utc::now();
+    for (scope, state) in [(&source, "serving"), (&target, "staging")] {
+        execute(&db,"INSERT INTO module_artifact_data_namespaces
+            (tenant_id,data_owner_id,namespace_instance_id,module_slug,data_contract_revision,data_contract_digest,
+             state,namespace_revision,purged_at,created_at,updated_at) VALUES (?1,?2,?3,?4,1,?5,?6,1,NULL,?7,?7)",
+            vec![tenant_id.to_string().into(),owner_id.to_string().into(),scope.namespace_instance_id.to_string().into(),
+                 scope.module_slug.clone().into(),scope.data_contract_digest.clone().into(),state.into(),now.into()]).await;
+    }
+    execute(
+        &db,
+        "INSERT INTO module_artifact_data_owner_references VALUES (?1,?2,?3,1)",
+        vec![
+            tenant_id.to_string().into(),
+            owner_id.to_string().into(),
+            source.namespace_instance_id.to_string().into(),
+        ],
+    )
+    .await;
+    let bytes = bytes::Bytes::from_static(b"actual snapshot payload");
+    let digest = format!("sha256:{}", hex::encode(Sha256::digest(&bytes)));
+    let source_key = ObjectKey::chronological(
+        "module-artifact-data",
+        ObjectZone::Objects,
+        ObjectScope::Namespace {
+            tenant_id,
+            owner_id,
+            instance_id: source.namespace_instance_id,
+        },
+        now,
+        Uuid::new_v4(),
+        "bin",
+    )
+    .expect("source private key")
+    .to_string();
+    storage
+        .objects
+        .put(&Path::from(source_key.as_str()), bytes.clone().into())
+        .await
+        .expect("publish source bytes");
+    execute(&db,"INSERT INTO module_artifact_data_objects
+        (tenant_id,data_owner_id,namespace_instance_id,object_name,storage_key,content_type,size_bytes,digest_sha256,
+         revision,created_at,updated_at) VALUES (?1,?2,?3,'payload',?4,'application/octet-stream',?5,?6,4,?7,?7)",
+        vec![tenant_id.to_string().into(),owner_id.to_string().into(),source.namespace_instance_id.to_string().into(),
+             source_key.clone().into(),i64::try_from(bytes.len()).expect("size").into(),digest.into(),now.into()]).await;
+    execute(
+        &db,
+        "INSERT INTO module_artifact_data_physical_keys
+         (storage_key,tenant_id,data_owner_id,namespace_instance_id,state)
+         VALUES (?1,?2,?3,?4,'reserved')",
+        vec![
+            source_key.clone().into(),
+            tenant_id.to_string().into(),
+            owner_id.to_string().into(),
+            source.namespace_instance_id.to_string().into(),
+        ],
+    )
+    .await;
+    execute(
+        &db,
+        "UPDATE module_artifact_data_physical_keys SET state='published' WHERE storage_key=?1",
+        vec![source_key.clone().into()],
+    )
+    .await;
+    let context = ModuleCommandContext {
+        actor_id,
+        tenant_id: Some(tenant_id),
+        trace_id: "test:snapshot-intents".into(),
+        correlation_id: Uuid::new_v4(),
+        idempotency_key: Uuid::new_v4(),
+    };
+    let service = SeaOrmArtifactDataSnapshotService::new(
+        db.clone(),
+        storage.clone(),
+        FixturePolicy {
+            db: db.clone(),
+            tenant_id,
+            actor_id,
+            owner_id,
+        },
+    );
+    let create = ArtifactDataSnapshotCreateRequest {
+        scope: source.clone(),
+        expected_namespace_revision: 1,
+        context: context.clone(),
+        reason: "Capture fixture".into(),
+        retain_until: now + chrono::Duration::days(1),
+        legal_hold: false,
+    };
+    let snapshot = service
+        .create(create.clone())
+        .await
+        .expect("copy and finalize actual snapshot");
+    assert_eq!(
+        service
+            .create(create.clone())
+            .await
+            .expect("exact snapshot replay"),
+        snapshot
+    );
+    assert_eq!(
+        scalar(
+            &db,
+            "SELECT count(*) AS value FROM module_artifact_data_snapshot_copy_intents"
+        )
+        .await,
+        1
+    );
+    let snapshot_key: String = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT snapshot_storage_key FROM module_artifact_data_snapshot_objects",
+        ))
+        .await
+        .expect("snapshot key SQL")
+        .expect("snapshot object")
+        .try_get("", "snapshot_storage_key")
+        .expect("snapshot key");
+    assert_eq!(
+        scalar_with(
+            &db,
+            "SELECT count(*) AS value FROM module_artifact_data_physical_keys
+             WHERE storage_key=?1 AND tenant_id=?2 AND data_owner_id=?3
+               AND namespace_instance_id=?4 AND state='published' AND retired_at IS NULL",
+            vec![
+                snapshot_key.clone().into(),
+                tenant_id.to_string().into(),
+                owner_id.to_string().into(),
+                source.namespace_instance_id.to_string().into(),
+            ],
+        )
+        .await,
+        1
+    );
+
+    // Failure after reservation but before dispatch leaves a real,
+    // manifest-bound reserved restore key with no unresolved PUT.
+    storage.objects.put(&Path::from(snapshot_key.as_str()), bytes::Bytes::from_static(b"corrupt").into())
+        .await.expect("corrupt source fixture");
+    let restore = ArtifactDataRestoreRequest {
+        snapshot_id: snapshot.snapshot_id, target: target.clone(), expected_namespace_revision: 1,
+        context: ModuleCommandContext { idempotency_key: Uuid::new_v4(), ..context.clone() },
+        reason: "Reserve failed restore".into(),
+    };
+    assert_eq!(service.restore(restore.clone()).await, Err(ArtifactDataError::SnapshotIntegrity));
+    let key: String = db.query_one_raw(Statement::from_string(DbBackend::Sqlite,
+        "SELECT target_storage_key FROM module_artifact_data_snapshot_copy_intents WHERE operation_kind='restore'"))
+        .await.expect("intent query").expect("restore intent").try_get("","target_storage_key").expect("key");
+    storage.objects.put(&Path::from(snapshot_key.as_str()), bytes.clone().into()).await.expect("repair source");
+    storage.objects.put(&Path::from(key.as_str()), bytes.clone().into()).await.expect("fixture orphan bytes");
+    let request = ArtifactDataRestoreCancelRequest {
+        restore: restore.clone(),
+        context: ModuleCommandContext { idempotency_key: Uuid::new_v4(), ..context },
+        reason: "Close failed restore".into(),
+    };
+    service.begin_restore_cancellation(request.clone()).await.expect("drain");
+    let preflight = service.preflight_restore_cleanup(request.clone()).await.expect("exact inventory");
+    assert_eq!(preflight.reserved_objects, 1);
+    let evidence = ArtifactDataRestoreCleanupEvidence {
+        inventory_digest: preflight.inventory_digest.clone(), evidence_id: Uuid::new_v4(),
+        evidence_digest: format!("sha256:{}", "a".repeat(64)),
+    };
+    let allowed = FixtureCleanupVerifier { allowed: true };
+    let denied = FixtureCleanupVerifier { allowed: false };
+    assert_eq!(service.authorize_restore_cleanup(request.clone(), evidence.clone(), &denied).await,
+        Err(ArtifactDataError::PolicyDenied));
+    // Force a failure after abandonment, before the receipt can commit.
+    db.execute_unprepared("CREATE TRIGGER fixture_cleanup_receipt_failure BEFORE INSERT ON
+        module_artifact_data_restore_cleanup_authorizations BEGIN SELECT RAISE(ABORT,'fixture failure'); END")
+        .await.expect("install failure injection");
+    assert!(service.authorize_restore_cleanup(request.clone(), evidence.clone(), &allowed).await.is_err());
+    assert_eq!(scalar_with(&db, "SELECT count(*) AS value FROM module_artifact_data_physical_keys
+        WHERE storage_key=?1 AND state='reserved' AND abandoned_at IS NULL",
+        vec![key.clone().into()]).await, 1);
+    assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_restore_cleanup_authorizations").await, 0);
+    db.execute_unprepared("DROP TRIGGER fixture_cleanup_receipt_failure").await.expect("remove failure injection");
+    let receipt = service.authorize_restore_cleanup(request.clone(), evidence.clone(), &allowed)
+        .await.expect("atomic decision");
+    assert_eq!(receipt.preflight, preflight);
+    assert_eq!(service.authorize_restore_cleanup(request, evidence, &allowed).await, Ok(receipt));
+    assert_eq!(scalar_with(&db, "SELECT count(*) AS value FROM module_artifact_data_physical_keys
+        WHERE storage_key=?1 AND state='reserved' AND abandoned_at IS NOT NULL AND retired_at IS NULL",
+        vec![key.clone().into()]).await, 1);
+    assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_restore_cleanup_authorizations").await, 1);
+    assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_snapshot_holds
+        WHERE holder_kind='restore' AND released_at IS NULL").await, 1);
+    assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_restore_cancellations").await, 0);
+    assert!(storage.objects.head(&Path::from(key.as_str())).await.is_ok());
+    assert!(storage.objects.head(&Path::from(snapshot_key.as_str())).await.is_ok());
+    assert_eq!(service.restore(restore).await, Err(ArtifactDataError::RestorePrecondition));
 }
