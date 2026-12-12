@@ -693,7 +693,10 @@ fn validate_database_deployment(database_uri: &str, production: bool) -> Result<
             || host.ends_with(".localhost")
             || host
                 .parse::<std::net::IpAddr>()
-                .is_ok_and(|address| address.is_loopback() || address.is_unspecified())
+                .is_ok_and(|address| {
+                    let address = address.to_canonical();
+                    address.is_loopback() || address.is_unspecified()
+                })
     });
     let host_is_placeholder = hosts.iter().any(|host| {
         matches!(host.as_str(), "example.com" | "example.net" | "example.org")
@@ -1905,6 +1908,27 @@ mod tests {
             super::validate_database_deployment(uri, false)
                 .expect("development endpoint policy is unchanged");
         }
+    }
+
+    #[test]
+    fn production_rejects_ipv4_mapped_local_database_addresses() {
+        for uri in [
+            "postgres://app:secret@[::ffff:127.0.0.1]/custom_db",
+            "postgres://app:secret@[::ffff:0.0.0.0]/custom_db",
+            "postgres://app:secret@prod-db.internal/custom_db?host=%3A%3Affff%3A127.0.0.2",
+            "postgres://app:secret@prod-db.internal/custom_db?host=%3A%3Affff%3A0.0.0.0",
+        ] {
+            let error = super::validate_database_deployment(uri, true)
+                .expect_err("mapped local addresses follow the IPv4 production policy");
+            assert!(error.to_string().contains("local placeholders"));
+            super::validate_database_deployment(uri, false)
+                .expect("development endpoint policy is unchanged");
+        }
+        super::validate_database_deployment(
+            "postgres://app:secret@[::ffff:192.0.2.10]/custom_db",
+            true,
+        )
+        .expect("mapped non-local IPv4 follows the existing endpoint policy");
     }
 
     #[test]
