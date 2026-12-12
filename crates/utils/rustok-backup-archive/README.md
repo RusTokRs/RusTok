@@ -60,6 +60,24 @@ the destination directory. A nonzero PostgreSQL tool exit prevents
 publication. The command does not start or stop services, export Storage on
 its own, or capture state of an external Events broker.
 
+## Stage an archive for restore without touching the installation
+
+```sh
+cargo run -p rustok-backup-archive -- stage-restore ./platform-backup.tar ./private-restore-parent
+```
+
+Use an existing private parent directory. A successful command prints the new
+staging directory path. It contains `postgres.dump`, the numbered Storage
+payloads, and the verified `manifest.json` with original Storage identities.
+The output never uses object keys as filenames. The command checks the
+same bytes it writes, then writes the inventory last. It doesn't reuse
+earlier staging directories. On a normal error the temporary directory is
+removed. After a crash, discard incomplete or unreported staging directories.
+
+Staging is not an import: it does not execute SQL, change Storage, apply
+migrations, or use the source manifest to set the destination's deployment
+topology. Protect these files as production data and remove them after use.
+
 ## Format 1
 
 Use an uncompressed tar of regular files, in this order:
@@ -96,4 +114,4 @@ point. A future restore must separately validate release/module compatibility
 and referenced objects before switching traffic, keep target deployment
 settings rather than source topology, and must never treat archive contents
 as credentials or instructions. Protect archives as production data. This
-utility does not perform unattended live capture, restore, or admin actions.
+utility does not perform unattended live capture, apply a restore to an installation, or expose admin actions.

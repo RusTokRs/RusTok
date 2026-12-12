@@ -1,4 +1,4 @@
-//! Offline packing and verification of PostgreSQL + Storage backups. Never restores.
+//! Offline packing, verification, and restore staging of PostgreSQL + Storage backups.
 
 mod capture;
 mod pack;
@@ -9,7 +9,12 @@ pub use pack::pack;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeSet, io::Read};
+use std::{
+    collections::BTreeSet,
+    fs::{self, File, OpenOptions},
+    io::{self, BufWriter, Read, Write},
+    path::{Path, PathBuf},
+};
 
 const FORMAT_VERSION: u32 = 1;
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
@@ -48,12 +53,33 @@ pub struct StorageObject {
 /// Validate structure and payload digests without opening any destination.
 /// This proves byte integrity, not archive provenance or database/Storage consistency.
 pub fn verify(reader: impl Read) -> Result<Manifest> {
+    inspect(reader, None)
+}
+
+/// Copy the verified PostgreSQL and Storage bytes to a fresh private directory.
+/// The caller owns the returned directory. Existing files and live services
+/// are never changed. A failed verification does not retain staged files.
+pub fn stage_restore(reader: impl Read, private_parent: &Path) -> Result<PathBuf> {
+    let directory = private_tempdir(private_parent, "rustok-restore-")
+        .context("create private restore staging directory")?;
+    fs::create_dir(directory.path().join("objects")).context("create Storage staging directory")?;
+    let manifest = inspect(reader, Some(directory.path()))?;
+
+    // This inventory is written last, only after all payload and archive checks.
+    let mut file = create_private_file(&directory.path().join("manifest.json"))?;
+    serde_json::to_writer(&mut file, &manifest).context("write verified restore inventory")?;
+    file.sync_all()
+        .context("flush verified restore inventory")?;
+    Ok(directory.keep())
+}
+
+fn inspect(reader: impl Read, staging: Option<&Path>) -> Result<Manifest> {
     let mut archive = tar::Archive::new(reader);
     let manifest = {
         let mut entries = archive.entries()?.raw(true);
         let mut database = entries.next().context("missing PostgreSQL payload")??;
-        check_entry(&database, b"postgres.dump")?;
-        let database = hash(&mut database, DUMP_MAGIC).context("invalid PostgreSQL payload")?;
+        let database = read_payload(&mut database, "postgres.dump", DUMP_MAGIC, staging)
+            .context("invalid PostgreSQL payload")?;
 
         let mut objects = Vec::new();
         let manifest = loop {
@@ -67,9 +93,11 @@ pub fn verify(reader: impl Read) -> Result<Manifest> {
             }
             let index = objects.len();
             ensure!(index < MAX_OBJECTS, "too many Storage objects");
-            check_entry(&entry, object_entry_name(index).as_bytes())?;
-            objects
-                .push(hash(&mut entry, b"").with_context(|| format!("Storage payload {index}"))?);
+            let name = object_entry_name(index);
+            objects.push(
+                read_payload(&mut entry, &name, b"", staging)
+                    .with_context(|| format!("Storage payload {index}"))?,
+            );
         };
         ensure!(
             entries.next().transpose()?.is_none(),
@@ -158,7 +186,52 @@ fn check_entry<R: Read>(entry: &tar::Entry<'_, R>, name: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn hash(mut reader: impl Read, prefix: &[u8]) -> Result<Payload> {
+fn private_tempdir(parent: &Path, prefix: &str) -> io::Result<tempfile::TempDir> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(prefix);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    builder.tempdir_in(parent)
+}
+
+fn create_private_file(path: &Path) -> Result<File> {
+    let mut options = OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options
+        .open(path)
+        .context("create private restore staging file")
+}
+
+fn read_payload<R: Read>(
+    entry: &mut tar::Entry<'_, R>,
+    expected_name: &str,
+    prefix: &[u8],
+    staging: Option<&Path>,
+) -> Result<Payload> {
+    check_entry(entry, expected_name.as_bytes())?;
+    if let Some(directory) = staging {
+        // Only protocol-defined filenames enter this join; never a tar path,
+        // Storage key, or source version taken from archive metadata.
+        let file = create_private_file(&directory.join(expected_name))?;
+        let mut writer = BufWriter::new(file);
+        let result = hash(entry, prefix, &mut writer)?;
+        writer.flush().context("flush staged payload")?;
+        writer.get_ref().sync_all().context("sync staged payload")?;
+        Ok(result)
+    } else {
+        hash(entry, prefix, io::sink())
+    }
+}
+
+fn hash(mut reader: impl Read, prefix: &[u8], mut writer: impl Write) -> Result<Payload> {
     let mut hasher = Sha256::new();
     let mut buffer = [0; 64 * 1024];
     reader.read_exact(&mut buffer[..prefix.len()])?;
@@ -166,6 +239,7 @@ fn hash(mut reader: impl Read, prefix: &[u8]) -> Result<Payload> {
         buffer[..prefix.len()] == *prefix,
         "unexpected payload signature"
     );
+    writer.write_all(prefix)?;
     hasher.update(prefix);
     let mut bytes = prefix.len() as u64;
     loop {
@@ -176,6 +250,7 @@ fn hash(mut reader: impl Read, prefix: &[u8]) -> Result<Payload> {
         bytes = bytes
             .checked_add(read as u64)
             .context("payload too large")?;
+        writer.write_all(&buffer[..read])?;
         hasher.update(&buffer[..read]);
     }
     Ok(Payload {
@@ -207,13 +282,13 @@ mod tests {
             format_version: 1,
             source_release: "example".into(),
             postgres_major: 16,
-            database: hash(&database[..], b"").unwrap(),
+            database: hash(&database[..], b"", io::sink()).unwrap(),
             objects: (0..if duplicate { 2 } else { 1 })
                 .map(|_| StorageObject {
                     store: "media".into(),
                     key: "attachments/hello".into(),
                     source_version: None,
-                    payload: hash(&b"hello"[..], b"").unwrap(),
+                    payload: hash(&b"hello"[..], b"", io::sink()).unwrap(),
                 })
                 .collect(),
         };
@@ -240,5 +315,41 @@ mod tests {
         assert!(verify(&bytes[..bytes.len() - 512]).is_err());
         bytes.extend_from_slice(b"trailing");
         assert!(verify(bytes.as_slice()).is_err());
+    }
+
+    #[test]
+    fn stages_only_verified_payloads_in_new_directories() {
+        let parent = tempfile::tempdir().unwrap();
+        let bytes = fixture(b"hello", false);
+        let staged = stage_restore(bytes.as_slice(), parent.path()).unwrap();
+        let second = stage_restore(bytes.as_slice(), parent.path()).unwrap();
+        assert_ne!(staged, second);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(&staged).unwrap().permissions().mode() & 0o077,
+                0
+            );
+            assert_eq!(
+                fs::metadata(staged.join("postgres.dump"))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o077,
+                0
+            );
+        }
+        assert_eq!(
+            fs::read(staged.join("postgres.dump")).unwrap(),
+            b"PGDMPexample"
+        );
+        assert_eq!(fs::read(staged.join("objects/00000000")).unwrap(), b"hello");
+        let manifest: Manifest =
+            serde_json::from_slice(&fs::read(staged.join("manifest.json")).unwrap()).unwrap();
+        assert_eq!(manifest.objects[0].key, "attachments/hello");
+        assert!(!staged.join("attachments").exists());
+        assert!(stage_restore(fixture(b"world", false).as_slice(), parent.path()).is_err());
+        assert_eq!(fs::read_dir(parent.path()).unwrap().count(), 2);
     }
 }

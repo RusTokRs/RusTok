@@ -479,8 +479,9 @@ structurally rather than through a broad text allowlist.
 - `HARD-304` Add backup, point-in-time recovery and restore verification runbooks with scheduled restore drills.
   The [offline archive utility](../../crates/utils/rustok-backup-archive/README.md)
   packages and verifies a PostgreSQL + Storage copy, and can dump PostgreSQL
-  from an operator-drained source alongside staged Storage. Managed writer
-  fencing, Storage export, compatibility checks, restore and drills remain open.
+  from an operator-drained source alongside staged Storage. It can also stage
+  verified restore payloads without touching the destination services. Managed
+  writer fencing, Storage export, compatibility checks, restore and drills remain open.
 - `HARD-305` Add secret rotation, key rotation and emergency credential revocation runbooks.
 - `HARD-306` Add chaos and dependency degradation tests for PostgreSQL, Redis, search, event transport and storage.
 - `HARD-307` Add per-tenant quotas, rate limits, storage budgets and noisy-neighbor protection.

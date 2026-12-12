@@ -22,9 +22,7 @@ pub fn capture_quiesced(storage_staging: &Path, destination: &Path) -> Result<Ma
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error).context("inspect destination archive"),
     }
-    let temp = tempfile::Builder::new()
-        .prefix(".rustok-capture-")
-        .tempdir_in(destination_parent(destination))
+    let temp = crate::private_tempdir(destination_parent(destination), ".rustok-capture-")
         .context("create private PostgreSQL staging directory")?;
 
     let version = Command::new("psql")
