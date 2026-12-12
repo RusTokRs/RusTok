@@ -1260,8 +1260,8 @@ where
         if policy.snapshot_id() != request.policy_snapshot_id {
             return Err(ArtifactDataError::SnapshotCollectionPrecondition);
         }
-        let candidates = self.load_collection_candidates(&request).await?;
         let now = self.infrastructure.now();
+        let candidates = self.load_collection_candidates(&request, now.to_owned()).await?;
         let mut result = ArtifactDataSnapshotCollectionResult::default();
         for candidate in candidates {
             if result.collected >= u64::from(request.limit) {
@@ -1308,9 +1308,13 @@ where
         Ok(result)
     }
 
+    // Prioritize durable recovery and locally eligible ready snapshots before
+    // applying the scan cap; retained rows must not consume the entire window.
+    // Policy approval and the locked retention/hold recheck remain mandatory.
     async fn load_collection_candidates(
         &self,
         request: &ArtifactDataSnapshotCollectionRequest,
+        now: DateTime<Utc>,
     ) -> Result<Vec<CollectionCandidate>, ArtifactDataError> {
         let transaction = self.db.begin().await.map_err(snapshot_storage_error)?;
         configure_tenant_scope(&transaction, request.tenant_id).await?;
@@ -1329,13 +1333,19 @@ where
                      AND NOT EXISTS (SELECT 1 FROM module_artifact_data_snapshot_holds hold
                        WHERE hold.tenant_id = snapshot.tenant_id AND hold.snapshot_id = snapshot.snapshot_id
                          AND hold.released_at IS NULL)
-                     ORDER BY CASE WHEN snapshot.status = 'collecting' THEN 0 ELSE 1 END,
+                     ORDER BY CASE WHEN snapshot.status = 'collecting' THEN 0
+                                   WHEN snapshot.legal_hold = {} AND snapshot.retain_until <= {} THEN 1
+                                   ELSE 2 END,
                               snapshot.created_at ASC, snapshot.snapshot_id ASC LIMIT {}",
                     backend.placeholder(1),
                     backend.placeholder(2),
+                    backend.placeholder(3),
+                    backend.placeholder(4),
                 ),
                 vec![
                     backend.uuid_value(request.tenant_id),
+                    backend.bool_value(false),
+                    backend.datetime_value(now),
                     i64::from(MAX_SNAPSHOT_COLLECTION_SCAN).into(),
                 ],
             ))
@@ -2621,6 +2631,121 @@ mod tests {
             correlation_id: Uuid::new_v4(),
             idempotency_key: Uuid::new_v4(),
         }
+    }
+
+
+    struct CollectionScanAuthorizer;
+
+    #[async_trait::async_trait]
+    impl ArtifactDataSnapshotCollectionAuthorizer for CollectionScanAuthorizer {
+        async fn authorize_collection(
+            &self,
+            _request: &ArtifactDataSnapshotCollectionRequest,
+        ) -> Result<(), ArtifactDataError> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn collection_scan_prioritizes_eligible_snapshots_over_retained_backlog() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.expect("sqlite");
+        for sql in [
+            "CREATE TABLE module_artifact_data_namespaces (
+                tenant_id TEXT, data_owner_id TEXT, namespace_instance_id TEXT,
+                module_slug TEXT, data_contract_revision INTEGER, data_contract_digest TEXT
+            )",
+            "CREATE TABLE module_artifact_data_snapshots (
+                snapshot_id TEXT PRIMARY KEY, tenant_id TEXT, data_owner_id TEXT,
+                namespace_instance_id TEXT, policy_revision INTEGER, status TEXT,
+                retention_revision INTEGER, retain_until TEXT, legal_hold INTEGER,
+                object_count INTEGER, created_at TEXT
+            )",
+            "CREATE TABLE module_artifact_data_snapshot_holds (
+                tenant_id TEXT, snapshot_id TEXT, released_at TEXT
+            )",
+        ] {
+            db.execute_raw(Statement::from_string(sea_orm::DbBackend::Sqlite, sql))
+                .await.expect("fixture schema");
+        }
+        let tenant_id = Uuid::new_v4();
+        let owner_id = Uuid::new_v4();
+        let namespace_id = Uuid::new_v4();
+        let backend = SupportedBackend::Sqlite;
+        let now = Utc::now();
+        let old = now - chrono::Duration::days(2);
+        let future = now + chrono::Duration::days(2);
+        let scope = || vec![
+            backend.uuid_value(tenant_id),
+            backend.uuid_value(owner_id),
+            backend.uuid_value(namespace_id),
+        ];
+        let mut namespace_values = scope();
+        namespace_values.push(format!("sha256:{}", "0".repeat(64)).into());
+        db.execute_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            "INSERT INTO module_artifact_data_namespaces VALUES (?1,?2,?3,'snapshot_module',1,?4)",
+            namespace_values,
+        )).await.expect("namespace");
+
+        // More old retained rows than the bounded scan can inspect. Half are
+        // legally held and half have an unexpired retention deadline.
+        let mut backlog_values = scope();
+        backlog_values.extend([
+            backend.datetime_value(old),
+            backend.datetime_value(future),
+            i64::from(MAX_SNAPSHOT_COLLECTION_SCAN).into(),
+        ]);
+        db.execute_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            "WITH RECURSIVE backlog(n) AS (
+                SELECT 1 UNION ALL SELECT n+1 FROM backlog WHERE n < ?6
+            )
+            INSERT INTO module_artifact_data_snapshots
+            SELECT printf('00000000-0000-4000-8000-%012x',n),?1,?2,?3,1,'ready',1,
+                   CASE WHEN n % 2 = 0 THEN ?4 ELSE ?5 END,
+                   CASE WHEN n % 2 = 0 THEN 1 ELSE 0 END,0,?4 FROM backlog",
+            backlog_values,
+        )).await.expect("retained backlog");
+
+        let eligible = Uuid::new_v4();
+        let collecting = Uuid::new_v4();
+        let held = Uuid::new_v4();
+        for (id, status) in [(eligible, "ready"), (collecting, "collecting"), (held, "ready")] {
+            let mut values = scope();
+            values.extend([
+                backend.uuid_value(id),
+                status.into(),
+                backend.datetime_value(now),
+            ]);
+            db.execute_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                "INSERT INTO module_artifact_data_snapshots
+                 VALUES (?4,?1,?2,?3,1,?5,1,?6,0,0,?6)",
+                values,
+            )).await.expect("new candidate");
+        }
+        db.execute_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            "INSERT INTO module_artifact_data_snapshot_holds VALUES (?1,?2,NULL)",
+            vec![backend.uuid_value(tenant_id), backend.uuid_value(held)],
+        )).await.expect("active hold");
+
+        let service = SeaOrmArtifactDataSnapshotCollectionService::new(
+            db, StorageRuntime::in_memory(), CollectionScanAuthorizer,
+        );
+        let request = ArtifactDataSnapshotCollectionRequest {
+            tenant_id,
+            context: command_context(tenant_id),
+            reason: "collection scan regression".into(),
+            policy_snapshot_id: "test-policy".into(),
+            limit: 1,
+        };
+        let candidates = service.load_collection_candidates(&request, now)
+            .await.expect("bounded candidates");
+        assert_eq!(candidates.len(), MAX_SNAPSHOT_COLLECTION_SCAN as usize);
+        assert_eq!(candidates[0].snapshot.snapshot_id, collecting);
+        assert_eq!(candidates[1].snapshot.snapshot_id, eligible);
+        assert!(!candidates.iter().any(|candidate| candidate.snapshot.snapshot_id == held));
     }
 
     #[test]

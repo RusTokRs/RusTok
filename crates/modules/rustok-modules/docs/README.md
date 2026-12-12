@@ -2523,3 +2523,12 @@ returning any bytes. Legacy noncanonical locators are intentionally not served;
 operators must inventory and repair old metadata through verified owner recovery
 before relying on those downloads. No automatic rewrite, new authorization
 path, or change to the signing TTL is introduced. Regression execution pending.
+
+Snapshot collection prioritizes interrupted collecting work and then ready
+snapshots whose durable legal hold is clear and retention deadline has elapsed,
+before applying the bounded candidate scan. Retained snapshots are still
+reported when encountered; active holds are excluded and policy authorization
+and the locked retention recheck remain mandatory. This removes starvation by
+older locally ineligible snapshots, but does not guarantee progress past a
+persistent storage failure or a policy-denied backlog larger than the scan cap.
+The bounded SQLite selection regression is authored, not executed.

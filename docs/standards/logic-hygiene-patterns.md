@@ -4916,3 +4916,16 @@ PostgreSQL concurrency and SQLite exact transition regression sources authored, 
   [HTTP adapter](../../apps/server/src/services/registry_governance/publishing.rs),
   [platform authoring](../../crates/modules/rustok-modules/src/authoring.rs).
   Source regression authored, not executed.
+
+### P-SNAPSHOT-COLLECTION-SCAN-PRIORITY — Apply eligibility before a bounded scan
+
+- **Category / dimensions:** lifecycle progress, bounds, retention.
+- **Failure:** Snapshot GC ordered all ready rows by age before applying its
+  1,000-row scan limit. Old legal holds and future retention deadlines could
+  indefinitely hide newer eligible snapshots.
+- **Canonical correction:** prioritize durable interrupted claims, then rows
+  satisfying local retention predicates, then retained rows. Preserve the
+  policy decision and the locked precondition recheck before deletion.
+- **Detection:** `rg -n 'MAX_SNAPSHOT_COLLECTION_SCAN|load_collection_candidates' crates/modules/rustok-modules/src/data_snapshot.rs`.
+- **Evidence:** [snapshot collection and regression](../../crates/modules/rustok-modules/src/data_snapshot.rs).
+  Source regression authored, not executed.
