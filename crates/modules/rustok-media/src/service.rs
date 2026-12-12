@@ -2561,22 +2561,28 @@ impl MediaService {
             return Err(MediaError::InvalidAssetReferenceId);
         }
 
-        let Some(existing) = AssetReferenceEntity::find_by_id(input.reference_id)
+        // Authorize the mutation itself, not a preceding read. A concurrent
+        // release and reuse of the reference UUID must not remove a new
+        // holder in a different tenant, asset or module.
+        let deleted = AssetReferenceEntity::delete_many()
+            .filter(AssetReferenceCol::ReferenceId.eq(input.reference_id))
+            .filter(AssetReferenceCol::TenantId.eq(tenant_id))
+            .filter(AssetReferenceCol::MediaId.eq(media_id))
+            .filter(AssetReferenceCol::OwnerModule.eq(owner_module))
+            .exec(transaction)
+            .await?;
+        if deleted.rows_affected == 1 {
+            return Ok(());
+        }
+        // Preserve conflict reporting for an identity held by another owner,
+        // and idempotent success when the reference is already absent.
+        if AssetReferenceEntity::find_by_id(input.reference_id)
             .one(transaction)
             .await?
-        else {
-            return Ok(());
-        };
-        // INVARIANT: In-memory verification ensures caller cannot release a reference held by another tenant, media, or module.
-        if existing.tenant_id != tenant_id
-            || existing.media_id != media_id
-            || existing.owner_module != owner_module
+            .is_some()
         {
             return Err(MediaError::AssetReferenceConflict(input.reference_id));
         }
-        AssetReferenceEntity::delete_by_id(input.reference_id)
-            .exec(transaction)
-            .await?;
         Ok(())
     }
 

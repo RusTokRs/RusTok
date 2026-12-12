@@ -352,6 +352,32 @@ async fn retained_reference_blocks_delete_until_released() {
         .expect_err("cross-tenant media references must not be admitted");
     assert!(matches!(cross_tenant, MediaError::NotFound(_)));
 
+    for (tenant, media_id, module) in [
+        (other_tenant_id, item.id, "forum"),
+        (tenant_id, other_item.id, "forum"),
+        (tenant_id, item.id, "product"),
+    ] {
+        let error = service
+            .release_asset_reference(
+                tenant,
+                media_id,
+                MediaAssetReferenceInput {
+                    owner_module: module.to_string(),
+                    reference_id,
+                },
+            )
+            .await
+            .expect_err("a different owner must not release the hold");
+        assert!(matches!(
+            error,
+            MediaError::AssetReferenceConflict(id) if id == reference_id
+        ));
+        assert!(matches!(
+            service.delete(tenant_id, item.id).await,
+            Err(MediaError::AssetReferenced(id)) if id == item.id
+        ));
+    }
+
     service
         .release_asset_reference(tenant_id, item.id, input.clone())
         .await
