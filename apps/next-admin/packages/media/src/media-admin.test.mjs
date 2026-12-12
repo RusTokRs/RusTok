@@ -235,3 +235,23 @@ test('image picker requests owner-filtered pagination and ordinary library pagin
   assert.equal(Object.hasOwn(calls[1].variables, 'publicImagesOnly'), false);
   assert.equal(Object.hasOwn(calls[1].variables, 'filenameSearch'), false);
 });
+
+
+test('library links and picker share the same safe owner delivery URL policy', async () => {
+  const { isMediaPublicUrl } = await import('./components/media-image-candidates.ts');
+  for (const url of ['', 'private/path.png', '//example.org/a', 'javascript:alert(1)', '/\\example.org/a', 'https://user:pass@example.org/a', '/with space']) {
+    assert.equal(isMediaPublicUrl(url), false, url);
+  }
+  for (const url of ['/api/media/public/images/id/checksum', 'https://cdn.example.org/image.png']) {
+    assert.equal(isMediaPublicUrl(url), true, url);
+  }
+});
+
+test('library wires server-side pages and leaves the last empty page after deletion', () => {
+  const source = readFileSync(new URL('./pages/media-page.tsx', import.meta.url), 'utf8');
+  assert.match(source, /listMedia\(opts, \{ page, perPage: PAGE_SIZE \}\)/);
+  assert.match(source, /Math\.ceil\(total \/ PAGE_SIZE\)/);
+  assert.match(source, /<DataTablePaginationBar/);
+  assert.match(source, /items\.length === 1 && page > 1/);
+  assert.match(source, /isMediaPublicUrl\(item\.publicUrl\)/);
+});

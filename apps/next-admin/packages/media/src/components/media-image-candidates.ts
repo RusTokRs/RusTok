@@ -25,15 +25,16 @@ export function mediaImageCandidates<T extends MediaImageCandidate>(
       /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(item.id) &&
       item.id !== '00000000-0000-0000-0000-000000000000' &&
       item.mimeType.trim().toLowerCase().startsWith('image/') &&
-      !/[\s\\]/.test(url) &&
-      !Array.from(url).some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127) &&
-      isPublicPickerUrl(url)
+      isMediaPublicUrl(url)
     );
   });
 }
 
 
-function isPublicPickerUrl(url: string): boolean {
+/** Owner delivery URLs only; empty/private keys and unsafe schemes are not links. */
+export function isMediaPublicUrl(url: string): boolean {
+  if (typeof url !== 'string' || !url || /[\s\\]/.test(url) ||
+    Array.from(url).some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)) return false;
   if (url.startsWith('/')) return !url.startsWith('//');
   if (!/^https?:\/\//.test(url)) return false;
   try {

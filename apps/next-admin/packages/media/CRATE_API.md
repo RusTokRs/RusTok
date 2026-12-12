@@ -13,7 +13,7 @@
 
 ### Exported Components & Pages
 
-- `MediaPage` (default export & alias `MediaAdminPage`): Server component rendering the media library table, usage statistics (`fileCount`, `totalBytes`), preview links, MIME types, and action controls.
+- `MediaPage` (default export & alias `MediaAdminPage`): Client component rendering server-paginated media library rows (24 per page), usage statistics (`fileCount`, `totalBytes`), validated preview links, MIME types, and action controls.
 - `MediaActions`: Client component providing interactive delete confirmation with optimistic transition state and router refresh.
 
 ### Navigation
@@ -40,7 +40,7 @@
 
 - **Strict Tenant Scoping**: All mutations and queries require an active `tenantId` in `opts`. Calling `listMedia`, `mediaUsage`, or `deleteMedia` without `opts.tenantId` fails closed by throwing an Error before initiating any network request.
 - **Bounds Checking**: Byte formatting handles negative values safely by returning `0 B`. Pagination clamps `page` to a minimum of 1 and `perPage` to between 1 and 100.
-- **Error Isolation**: Server rendering in `MediaPage` wraps data loading in `try/catch`, rendering an accessible alert banner (`role="alert"`) rather than crashing the page tree.
+- **Error Isolation**: `MediaPage` uses the shared admin-query lifecycle, rendering an accessible alert banner (`role="alert"`) on failure. Page state is scoped to session and tenant; deleting the only item on a later page navigates back. Non-addressable or unsafe delivery URLs are rendered as text.
 
 ## 5. Verification & Testing
 
