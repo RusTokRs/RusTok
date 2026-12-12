@@ -240,6 +240,58 @@ pub struct PhysicalSuccessorSelection {
     pub operator_id: String,
 }
 
+/// Historical enrollment retains the existing canonical namespace; it
+/// does not require or allocate a successor. The existing paused drain
+/// observation must already identify the exact physical broker boundary.
+pub struct SocialGraphHistoricalSubscriptionSettlement;
+
+#[async_trait::async_trait]
+impl rustok_events_module::OfflineSubscriptionSettlement for SocialGraphHistoricalSubscriptionSettlement {
+    fn subscription_topic(&self) -> &str {
+        crate::index_consumer::SOCIAL_GRAPH_INDEX_TOPIC
+    }
+
+    fn group(&self) -> &str {
+        crate::index_consumer::SOCIAL_GRAPH_INDEX_CONSUMER_GROUP
+    }
+
+    async fn verify_adoption_on(
+        &self,
+        txn: &DatabaseTransaction,
+        boundary: &rustok_events_module::OfflineContractBoundary,
+    ) -> rustok_core::Result<()> {
+        let result: Result<(), SocialGraphIndexDlqReceiptError> = async {
+            use crate::index_consumer::{SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, SOCIAL_GRAPH_INDEX_TOPIC};
+            let group = SOCIAL_GRAPH_INDEX_CONSUMER_GROUP;
+            if boundary.group_name() != group || boundary.topic() != SOCIAL_GRAPH_INDEX_TOPIC {
+                return Err(SocialGraphIndexDlqReceiptError::DrainBoundaryConflict);
+            }
+            let admission = SocialGraphIndexDlqReceiptStore::physical_route_admission_on(txn, group)
+                .await?.ok_or(SocialGraphIndexDlqReceiptError::RouteAdmissionConflict)?;
+            SocialGraphIndexDlqReceiptStore::verify_paused_receipt_drain_on(
+                txn, group, boundary.route_fingerprint(), admission.generation,
+            ).await?;
+            SocialGraphIndexDlqReceiptStore::verify_owner_receipts_within_boundary_on(
+                txn, group, boundary.stream(), boundary.topic(), boundary.offsets(),
+            ).await?;
+            txn.execute_unprepared(
+                "LOCK TABLE social_graph_index_source_drain_observations IN SHARE MODE NOWAIT",
+            ).await.map_err(storage_error)?;
+            let evidence = serde_json::to_value(boundary).map_err(storage_error)?;
+            if txn.query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT 1 FROM social_graph_index_source_drain_observations
+                 WHERE consumer_group = $1 AND generation = $2 AND evidence->'broker' = $3::jsonb",
+                vec![group.to_owned().into(), admission.generation.into(), evidence.into()],
+            )).await.map_err(storage_error)?.is_none() {
+                return Err(SocialGraphIndexDlqReceiptError::DrainEvidenceConflict);
+            }
+            Ok(())
+        }.await;
+        result.map_err(|error| rustok_core::Error::Validation(error.stable_code().into()))
+    }
+}
+
 /// Owner-specific preflight adapter using the durable Social Graph successor
 /// reservation. Its public fields are not authority: every field and both
 /// observed boundaries are checked against SQL under the caller's locks.
