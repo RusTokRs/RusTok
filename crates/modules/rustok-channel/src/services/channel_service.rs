@@ -1167,13 +1167,7 @@ impl ChannelService {
             .one(&self.db)
             .await?
             .ok_or(ChannelError::NotFound(channel_id))?;
-        if !channel.is_active {
-            return Err(ChannelError::InactiveChannel(channel_id));
-        }
-
-        self.replace_default_channel(channel.tenant_id, channel_id)
-            .await?;
-        self.get_channel(channel_id).await
+        self.replace_default_channel(channel.tenant_id, channel_id).await
     }
 
     /// Sets the explicit default channel for a tenant, proving the channel scope
@@ -1185,14 +1179,10 @@ impl ChannelService {
         tenant_id: Uuid,
         channel_id: Uuid,
     ) -> ChannelResult<ChannelResponse> {
-        let channel = self
-            .ensure_channel_for_tenant(tenant_id, channel_id)
-            .await?;
-        if !channel.is_active {
-            return Err(ChannelError::InactiveChannel(channel_id));
+        if tenant_id.is_nil() || channel_id.is_nil() {
+            return Err(ChannelError::NotFound(channel_id));
         }
-        self.replace_default_channel(tenant_id, channel_id).await?;
-        self.get_channel_for_tenant(tenant_id, channel_id).await
+        self.replace_default_channel(tenant_id, channel_id).await
     }
 
     /// Module gate that trusts its channel id.
@@ -1394,8 +1384,18 @@ impl ChannelService {
         let settings = input.settings.map(normalize_channel_settings).transpose()?;
         let (txn, tenant_id) = self.begin_channel_child_write(channel_id).await?;
         let existing_target = Self::load_target_for_write(&txn, channel_id, target_id).await?;
+        let settings = settings.filter(|settings| *settings != existing_target.settings);
+        if existing_target.target_type == target_type.as_str()
+            && existing_target.value == target_value
+            && existing_target.is_primary == input.is_primary
+            && settings.is_none()
+        {
+            let response = to_channel_target_response(existing_target);
+            txn.commit().await?;
+            return Ok(response);
+        }
         let now = chrono::Utc::now().into();
-        if input.is_primary {
+        if input.is_primary && !existing_target.is_primary {
             clear_primary_target(&txn, channel_id, Some(target_id), now).await?;
         }
 
@@ -2550,18 +2550,18 @@ impl ChannelService {
         txn: &DatabaseTransaction,
         channel: channel::Model,
         now: chrono::DateTime<chrono::FixedOffset>,
-    ) -> ChannelResult<()> {
+    ) -> ChannelResult<channel::Model> {
         let (tenant_id, id) = (channel.tenant_id, channel.id);
         let mut active: channel::ActiveModel = channel.into();
         active.is_default = Set(true);
         active.updated_at = Set(now);
-        active
+        let promoted = active
             .update(txn)
             .await
             .map_err(|error| map_unique_violation(error, "promote the tenant default channel"))?;
         self.publish_index_refresh(txn, tenant_id, id, false)
             .await?;
-        Ok(())
+        Ok(promoted)
     }
 
     /// Moves the tenant default pointer in one transaction.
@@ -2574,7 +2574,7 @@ impl ChannelService {
         &self,
         tenant_id: Uuid,
         channel_id: Uuid,
-    ) -> ChannelResult<()> {
+    ) -> ChannelResult<ChannelResponse> {
         let now = chrono::Utc::now().fixed_offset();
         let txn = self.begin_lifecycle_tx(tenant_id).await?;
 
@@ -2583,8 +2583,9 @@ impl ChannelService {
             return Err(ChannelError::InactiveChannel(channel_id));
         }
         if target.is_default {
+            let response = self.project_channel(&txn, target).await?;
             txn.commit().await?;
-            return Ok(());
+            return Ok(response);
         }
 
         let previous = channel::Entity::find()
@@ -2604,9 +2605,12 @@ impl ChannelService {
                 .await?;
         }
 
-        self.promote_locked_channel(&txn, target, now).await?;
+        let promoted = self.promote_locked_channel(&txn, target, now).await?;
+        // Build the mutation receipt before releasing the lifecycle fence.
+        // A failed projection must roll back the default change as well.
+        let response = self.project_channel(&txn, promoted).await?;
         txn.commit().await?;
-        Ok(())
+        Ok(response)
     }
 
     fn lock_policy_selection(
@@ -3602,6 +3606,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn default_change_rolls_back_if_response_projection_fails() {
+        let db = setup_channel_db().await;
+        let tenant_id = Uuid::new_v4();
+        seed_tenant(&db, tenant_id, "default-rollback").await;
+        let service = ChannelService::new(db.clone());
+        let first = create_channel(&service, tenant_id, "first").await;
+        let second = create_channel(&service, tenant_id, "second").await;
+        let generation = crate::read_resolution_invalidation_generation(&db).await.unwrap();
+
+        // The mutation itself does not need localized names; its response does.
+        // A missing projection source must not leave a committed default switch.
+        db.execute_unprepared(
+            "ALTER TABLE channel_translations RENAME TO unavailable_channel_translations",
+        ).await.unwrap();
+        assert!(service.set_default_channel_for_tenant(tenant_id, second).await.is_err());
+        assert!(service.set_default_channel(second).await.is_err());
+        db.execute_unprepared(
+            "ALTER TABLE unavailable_channel_translations RENAME TO channel_translations",
+        ).await.unwrap();
+
+        assert_eq!(
+            service.get_default_channel(tenant_id).await.unwrap().unwrap().channel.id,
+            first
+        );
+        assert!(!service.get_channel_for_tenant(tenant_id, second).await.unwrap().is_default);
+        assert_eq!(
+            crate::read_resolution_invalidation_generation(&db).await.unwrap(),
+            generation
+        );
+        let promoted = service.set_default_channel_for_tenant(tenant_id, second).await.unwrap();
+        assert!(promoted.is_default);
+        assert_eq!(promoted.id, second);
+        let generation = crate::read_resolution_invalidation_generation(&db).await.unwrap();
+        assert_eq!(
+            service.set_default_channel(second).await.unwrap(),
+            promoted
+        );
+        assert_eq!(
+            crate::read_resolution_invalidation_generation(&db).await.unwrap(),
+            generation
+        );
+    }
+
+    #[tokio::test]
     async fn rejects_slug_beyond_the_column_width_and_counts_characters() {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
@@ -3929,6 +3977,15 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(updated.settings, settings);
+        let generation = crate::read_resolution_invalidation_generation(&service.db).await.unwrap();
+        let unchanged = service
+            .update_target(channel_id, target.id, target_patch(Some(settings.clone())))
+            .await.unwrap();
+        assert_eq!(unchanged, updated);
+        assert_eq!(
+            crate::read_resolution_invalidation_generation(&service.db).await.unwrap(),
+            generation
+        );
 
         let binding_input = |is_enabled, settings| BindChannelModuleInput {
             module_slug: "pages".into(),
