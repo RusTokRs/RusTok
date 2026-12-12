@@ -450,7 +450,7 @@ impl TenantLocaleGenerationListenerHandle {
 }
 
 #[derive(Clone, Default)]
-struct TenantLocaleGenerationStartLock(Arc<tokio::sync::Mutex<()>>);
+struct TenantLocaleGenerationStartLock(Arc<tokio::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>>);
 
 pub async fn start_tenant_locale_generation_listener(
     ctx: &ServerRuntimeContext,
@@ -462,7 +462,7 @@ pub async fn start_tenant_locale_generation_listener(
         .shared_get::<TenantLocaleGenerationStartLock>()
         .unwrap_or(candidate);
     let stop = StopHandle::ensure(ctx);
-    let Some(_start_guard) = await_worker_startup_or_stop(&stop, start_lock.0.lock()).await else {
+    let Some(mut start_guard) = await_worker_startup_or_stop(&stop, start_lock.0.lock()).await else {
         return;
     };
 
@@ -470,28 +470,22 @@ pub async fn start_tenant_locale_generation_listener(
         if existing.is_running() {
             return;
         }
-        tracing::warn!("Tenant locale generation listener stopped; replacing runtime");
+        tracing::warn!("Tenant locale generation runtime stopped; replacing workers");
         existing.abort();
         let tasks = existing.take_tasks();
         for task in &tasks {
             task.abort();
         }
-        let Some(()) = await_worker_startup_or_stop(&stop, async {
-            for task in tasks {
-                if let Err(error) = task.await
-                    && !error.is_cancelled()
-                {
-                    tracing::warn!(
-                        ?error,
-                        "Old tenant locale generation task failed while being replaced"
-                    );
-                }
-            }
-        })
-        .await
-        else {
-            return;
-        };
+        start_guard.extend(tasks);
+    }
+    if !crate::services::stop_handle::join_retiring_listener_tasks(
+        &stop,
+        &mut start_guard,
+        "Tenant locale generation",
+    )
+    .await
+    {
+        return;
     }
 
     let health = Arc::new(TenantLocaleGenerationHealth::default());
@@ -544,7 +538,7 @@ pub(crate) async fn take_listener_tasks_for_shutdown(
     ctx: &ServerRuntimeContext,
 ) -> Vec<JoinHandle<()>> {
     let start_lock = ctx.shared_get_or_insert_with(TenantLocaleGenerationStartLock::default);
-    let _start_guard = match tokio::time::timeout(Duration::from_secs(5), start_lock.0.lock()).await
+    let mut start_guard = match tokio::time::timeout(Duration::from_secs(5), start_lock.0.lock()).await
     {
         Ok(guard) => guard,
         Err(_) => {
@@ -558,9 +552,11 @@ pub(crate) async fn take_listener_tasks_for_shutdown(
             return Vec::new();
         }
     };
-    ctx.shared_take::<TenantLocaleGenerationListenerHandle>()
-        .map(|listener| listener.take_tasks())
-        .unwrap_or_default()
+    let mut tasks = std::mem::take(&mut *start_guard);
+    if let Some(listener) = ctx.shared_take::<TenantLocaleGenerationListenerHandle>() {
+        tasks.extend(listener.take_tasks());
+    }
+    tasks
 }
 
 async fn recover_local_listener_until_ready(
