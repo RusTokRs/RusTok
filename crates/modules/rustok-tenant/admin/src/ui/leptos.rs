@@ -50,7 +50,7 @@ pub fn TenantAdmin() -> impl IntoView {
         t(
             locale.as_deref(),
             "tenant.modules.subtitle",
-            "Core modules stay enabled by contract; optional modules reflect tenant-side state.",
+            "Effective module availability for this tenant.",
         ),
         t(locale.as_deref(), "tenant.modules.updated", "Updated"),
         t(locale.as_deref(), "tenant.modules.enabled", "enabled"),
@@ -91,7 +91,7 @@ pub fn TenantAdmin() -> impl IntoView {
                                 core::TenantAdminInfoCardCopy {
                                     tenant_label: t(locale.as_deref(), "tenant.info.tenant", "Tenant"),
                                     name_label: t(locale.as_deref(), "tenant.info.name", "Name"),
-                                    domain_label: t(locale.as_deref(), "tenant.info.domain", "Domain"),
+                                    domain_label: t(locale.as_deref(), "tenant.info.domain", "Tenant routing domain"),
                                     status_label: t(locale.as_deref(), "tenant.info.status", "Status"),
                                     not_available: t(locale.as_deref(), "tenant.value.notAvailable", "n/a"),
                                     active: t(locale.as_deref(), "tenant.value.active", "active"),
@@ -106,6 +106,9 @@ pub fn TenantAdmin() -> impl IntoView {
                                 <InfoCard label=info.status_label value=info.status_value />
                             </section>
 
+                            {bootstrap.modules.map(|modules| {
+                                let updated_at = bootstrap.tenant.updated_at.clone();
+                                view! {
                             <section class="rounded-2xl border border-border bg-card p-6 shadow-sm">
                                 <div class="flex items-center justify-between gap-4">
                                     <div>
@@ -117,12 +120,11 @@ pub fn TenantAdmin() -> impl IntoView {
                                         </p>
                                     </div>
                                     <div class="text-sm text-muted-foreground">
-                                        {format!("{} {}", modules_copy.updated_prefix.clone(), bootstrap.tenant.updated_at)}
+                                        {format!("{} {}", modules_copy.updated_prefix.clone(), updated_at)}
                                     </div>
                                 </div>
                                 <div class="mt-4 grid gap-3">
-                                    {bootstrap
-                                        .modules
+                                    {modules
                                         .into_iter()
                                         .map(|module| core::module_view_model(module, &modules_copy))
                                         .map(|module| {
@@ -146,6 +148,8 @@ pub fn TenantAdmin() -> impl IntoView {
                                         .collect_view()}
                                 </div>
                             </section>
+                                }
+                            })}
                         }
                         .into_any()
                         },

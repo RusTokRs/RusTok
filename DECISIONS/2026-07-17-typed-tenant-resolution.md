@@ -7,7 +7,7 @@
 
 Tenant resolution is a typed domain boundary, not a string switch in HTTP middleware.
 
-`TenantSettings.resolution` uses `TenantResolutionMode`. Unknown configuration values fail during deserialization. Structural combinations are validated once by `TenantSettings`, including subdomain base domains and development-only fallback policy.
+`TenantSettings.resolution` uses `TenantResolutionMode`. Unknown configuration values fail during deserialization. Structural combinations are validated by `TenantSettings`, including subdomain base domains and development-only fallback policy. The older `domain` spelling deserializes as `host`; both previously ran the same lookup and no distinct runtime strategy is needed.
 
 `middleware/tenant_resolution.rs` is the single owner of tenant identifier extraction, validation, source classification and typed resolution failures. `middleware/tenant_route_policy.rs` separately owns route-scope classification so transport exposure cannot become resolver logic.
 

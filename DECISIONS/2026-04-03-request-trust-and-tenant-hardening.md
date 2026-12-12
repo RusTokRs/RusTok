@@ -17,7 +17,7 @@ These two behaviors weakened tenant isolation and made production safety depend 
 - Default to `ignore`, meaning `Forwarded` / `X-Forwarded-*` are not trusted unless an operator explicitly opts in.
 - Route tenant, channel, rate-limit and OAuth secure-cookie transport decisions through one shared request-trust helper.
 - Add an explicit tenant runtime profile with `settings.rustok.tenant.profile = "multi_tenant" | "single_tenant" | "development"`.
-- Retain `settings.rustok.tenant.enabled` as a compatibility switch, but validate it against the profile: `single_tenant` requires `false`; request-derived profiles require `true`.
+- Retain `settings.rustok.tenant.enabled` as an optional compatibility assertion. If supplied, `single_tenant` requires `false` and request-derived profiles require `true`. New configurations omit it.
 - Permit `settings.rustok.tenant.fallback_mode = "default_tenant"` only in the `development` profile and only with header resolution.
 - Reject the entire `development` profile in production, even when fallback is disabled.
 - Keep the default production posture as strict:

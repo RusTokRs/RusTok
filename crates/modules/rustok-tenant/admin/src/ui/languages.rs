@@ -101,7 +101,7 @@ pub(super) fn LanguagesPanel(locale: Option<String>) -> impl IntoView {
         }
     });
     let text = |key, fallback| t(locale.as_deref(), key, fallback);
-    let title = text("tenant.languages.title", "Site languages");
+    let title = text("tenant.languages.title", "Tenant languages");
     let primary = text("tenant.languages.default", "Default");
     let disabled = text("tenant.languages.disabled", "Disabled");
     let make_default = text("tenant.languages.makeDefault", "Make default");

@@ -205,7 +205,7 @@ pub async fn tenant_bootstrap_native() -> Result<TenantAdminBootstrap, ServerFnE
                 Permission::MODULES_MANAGE,
             ],
         );
-        if !(can_read_tenant && can_read_modules) {
+        if !can_read_tenant {
             tracing::warn!(
                 owner = TENANT_ADMIN_OWNER,
                 owner_operation = "tenant_bootstrap_native",
@@ -219,19 +219,6 @@ pub async fn tenant_bootstrap_native() -> Result<TenantAdminBootstrap, ServerFnE
             return Err(ServerFnError::new("Tenant admin access is denied"));
         }
 
-        let effective_policy_reader = runtime_ctx
-            .shared_get::<SharedModuleEffectivePolicyReader>()
-            .ok_or_else(|| {
-                tenant_admin_internal_error(
-                    "effective module policy reader is not configured",
-                    "resolve_enabled",
-                    correlation_id.as_str(),
-                    tenant.id,
-                    "tenant.admin_effective_policy_unavailable",
-                    "Effective module policy is temporarily unavailable",
-                )
-            })?;
-
         let service = TenantService::new(runtime_ctx.db_clone());
         let tenant_record = service.get_tenant(tenant.id).await.map_err(|error| {
             tenant_admin_owner_error(
@@ -242,50 +229,68 @@ pub async fn tenant_bootstrap_native() -> Result<TenantAdminBootstrap, ServerFnE
                 "Tenant data is temporarily unavailable",
             )
         })?;
-        let effective_modules = effective_policy_reader
-            .0
-            .resolve(tenant.id)
-            .await
-            .map_err(|error| {
-                tenant_admin_internal_error(
-                    error,
-                    "resolve_enabled",
-                    correlation_id.as_str(),
-                    tenant.id,
-                    "tenant.admin_effective_policy_unavailable",
-                    "Effective module policy is temporarily unavailable",
-                )
-            })?
-            .decisions
-            .into_iter()
-            .map(|decision| {
-                (
-                    decision.module_slug,
-                    (decision.enabled, decision.selection_source),
-                )
-            })
-            .collect::<HashMap<_, _>>();
+        let modules = if can_read_modules {
+            let effective_policy_reader = runtime_ctx
+                .shared_get::<SharedModuleEffectivePolicyReader>()
+                .ok_or_else(|| {
+                    tenant_admin_internal_error(
+                        "effective module policy reader is not configured",
+                        "resolve_enabled",
+                        correlation_id.as_str(),
+                        tenant.id,
+                        "tenant.admin_effective_policy_unavailable",
+                        "Effective module policy is temporarily unavailable",
+                    )
+                })?;
 
-        let mut modules = registry
-            .list()
-            .into_iter()
-            .map(|module| {
-                let is_core = registry.is_core(module.slug());
-                let (enabled, source) = effective_modules
-                    .get(module.slug())
-                    .copied()
-                    .unwrap_or((false, ModuleEffectivePolicySelectionSource::Disabled));
-                TenantAdminModule {
-                    slug: module.slug().to_string(),
-                    name: module.name().to_string(),
-                    description: module.description().to_string(),
-                    kind: if is_core { "core" } else { "optional" }.to_string(),
-                    enabled,
-                    source: source.code().to_string(),
-                }
-            })
-            .collect::<Vec<_>>();
-        modules.sort_by(|left, right| left.slug.cmp(&right.slug));
+            let effective_modules = effective_policy_reader
+                .0
+                .resolve(tenant.id)
+                .await
+                .map_err(|error| {
+                    tenant_admin_internal_error(
+                        error,
+                        "resolve_enabled",
+                        correlation_id.as_str(),
+                        tenant.id,
+                        "tenant.admin_effective_policy_unavailable",
+                        "Effective module policy is temporarily unavailable",
+                    )
+                })?
+                .decisions
+                .into_iter()
+                .map(|decision| {
+                    (
+                        decision.module_slug,
+                        (decision.enabled, decision.selection_source),
+                    )
+                })
+                .collect::<HashMap<_, _>>();
+
+            let mut modules = registry
+                .list()
+                .into_iter()
+                .map(|module| {
+                    let is_core = registry.is_core(module.slug());
+                    let (enabled, source) = effective_modules
+                        .get(module.slug())
+                        .copied()
+                        .unwrap_or((false, ModuleEffectivePolicySelectionSource::Disabled));
+                    TenantAdminModule {
+                        slug: module.slug().to_string(),
+                        name: module.name().to_string(),
+                        description: module.description().to_string(),
+                        kind: if is_core { "core" } else { "optional" }.to_string(),
+                        enabled,
+                        source: source.code().to_string(),
+                    }
+                })
+                .collect::<Vec<_>>();
+            modules.sort_by(|left, right| left.slug.cmp(&right.slug));
+            Some(modules)
+        } else {
+            None
+        };
 
         Ok(TenantAdminBootstrap {
             tenant: TenantAdminTenant {

@@ -316,8 +316,8 @@ pub use rustok_events_module::EventDeliveryProfile;
 pub enum TenantResolutionMode {
     #[default]
     Header,
+    #[serde(alias = "domain")]
     Host,
-    Domain,
     Subdomain,
 }
 
@@ -326,7 +326,6 @@ impl TenantResolutionMode {
         match self {
             Self::Header => "header",
             Self::Host => "host",
-            Self::Domain => "domain",
             Self::Subdomain => "subdomain",
         }
     }
@@ -371,10 +370,14 @@ impl std::fmt::Display for TenantRuntimeProfile {
 pub struct TenantSettings {
     #[serde(default)]
     pub profile: TenantRuntimeProfile,
-    /// Compatibility switch validated against `profile`.
-    /// `single_tenant` requires false; all request-derived profiles require true.
-    #[serde(default = "default_true")]
-    pub enabled: bool,
+    /// Optional assertion for previously deployed configurations.
+    /// The profile alone selects the runtime behavior.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_tenant_enabled_assertion",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub enabled: Option<bool>,
     #[serde(default)]
     pub resolution: TenantResolutionMode,
     #[serde(default = "default_header_name")]
@@ -385,6 +388,13 @@ pub struct TenantSettings {
     pub fallback_mode: TenantFallbackMode,
     #[serde(default)]
     pub base_domains: Vec<String>,
+}
+
+fn deserialize_tenant_enabled_assertion<'de, D>(value: D) -> Result<Option<bool>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    bool::deserialize(value).map(Some)
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -549,11 +559,12 @@ impl std::error::Error for TenantSettingsError {}
 
 impl TenantSettings {
     pub fn validate(&self) -> Result<(), TenantSettingsError> {
-        let expected_enabled = self.profile.derives_tenant_from_request();
-        if self.enabled != expected_enabled {
+        if let Some(enabled) = self.enabled
+            && enabled != self.profile.derives_tenant_from_request()
+        {
             return Err(TenantSettingsError::ProfileEnabledMismatch {
                 profile: self.profile,
-                enabled: self.enabled,
+                enabled,
             });
         }
 
@@ -654,7 +665,7 @@ impl Default for TenantSettings {
     fn default() -> Self {
         Self {
             profile: TenantRuntimeProfile::MultiTenant,
-            enabled: true,
+            enabled: None,
             resolution: TenantResolutionMode::Header,
             header_name: default_header_name(),
             default_id: default_tenant_id(),
@@ -2930,6 +2941,8 @@ mod tests {
     fn tenant_policy_requires_profile_and_enabled_to_agree() {
         let mut settings = RustokSettings::default();
         settings.tenant.profile = TenantRuntimeProfile::SingleTenant;
+        assert!(settings.tenant.validate().is_ok());
+        settings.tenant.enabled = Some(true);
         assert_eq!(
             settings.tenant.validate(),
             Err(TenantSettingsError::ProfileEnabledMismatch {
@@ -2937,8 +2950,34 @@ mod tests {
                 enabled: true,
             })
         );
-        settings.tenant.enabled = false;
+        settings.tenant.enabled = Some(false);
         assert!(settings.tenant.validate().is_ok());
+
+        let omitted: TenantSettings =
+            serde_json::from_value(serde_json::json!({"profile": "single_tenant"})).unwrap();
+        assert!(omitted.validate().is_ok());
+        assert!(
+            serde_json::to_value(omitted)
+                .unwrap()
+                .get("enabled")
+                .is_none()
+        );
+        assert!(
+            serde_json::from_value::<TenantSettings>(serde_json::json!({
+                "profile": "single_tenant", "enabled": null
+            }))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn tenant_policy_accepts_domain_as_legacy_host_selector() {
+        for input in ["host", "domain"] {
+            let mode: TenantResolutionMode =
+                serde_json::from_value(serde_json::json!(input)).expect("valid mode");
+            assert_eq!(mode, TenantResolutionMode::Host);
+            assert_eq!(serde_json::to_value(mode).unwrap(), "host");
+        }
     }
 
     #[test]

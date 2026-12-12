@@ -1,7 +1,7 @@
 # rustok-tenant-admin / CRATE_API
 
 ## Platform Capability Bindings
-- Implements Leptos FFA UI components for tenant management and module enablement inspection.
+- Implements Leptos FFA UI for the current tenant overview and language settings, with a separately authorized module summary.
 - Integrates with `rustok-ui-core`, `rustok-ui-i18n`, and `rustok-auth-ui`.
 
 ## Domain Collaborations
@@ -9,7 +9,7 @@
 - Collaborates with `apps/admin` as a registered admin module package.
 
 ## Public surface
-- `pub use ui::leptos::TenantAdmin`: Root admin view component for tenancy operations.
+- `pub use ui::leptos::TenantAdmin`: Root admin view component for the current tenant, not cross-company management.
 
 ## Minimum Contract Set
 
@@ -22,6 +22,7 @@
 ### Domain Invariants
 - FFA boundary separation: `core/` contains no UI framework types.
 - Tenant context is authoritative from host runtime; package does not invent tenant credentials.
+- The module summary is omitted without Modules read permission; the tenant overview still requires tenant read permission.
 - Availability and the source badge come from the same Modules owner decision.
 
 ### Events / Outbox Side Effects

@@ -2,12 +2,21 @@
 
 ## Purpose
 
-`rustok-tenant` owns tenant lifecycle and tenant-scoped module-state projections for RusToK.
+`rustok-tenant` owns the identity and lifecycle of an isolated customer
+workspace in one RusToK installation. A workspace can contain multiple users
+and delivery channels. It is not a storefront.
+
+`apps/server` selects the tenant before applying tenant-bound authentication
+and dispatch. Auth and RBAC own credentials and permissions; each data owner
+must enforce the admitted tenant on its own reads and writes, including workers.
+[`rustok-channel`](../rustok-channel/README.md) selects the website, mobile app,
+sales channel, or other delivery surface **within** the selected tenant. A
+Tenant routing domain is not a list of the tenant's storefront domains.
 
 ## Responsibilities
 
 - Provide `TenantModule` metadata for the runtime registry.
-- Manage tenant CRUD, domain lookup, and read-only tenant-module projections.
+- Manage tenant creation, reads, metadata updates and active state, including routing-domain lookup. There is no hard-delete command.
 - Own concurrent-idempotent installer/bootstrap tenant provisioning through
   `TenantService::ensure_tenant`.
 - Own the revisioned enabled/default/fallback locale-policy aggregate, including
@@ -30,8 +39,8 @@
 - Tenant resolver invariants for `header`/`host`/`subdomain` resolution and disabled/not-found
   semantics are covered in `apps/server/tests/tenant_resolver_invariants_test.rs`.
 - Exposes `TenantReadPort` (`tenant.read_projection.v1`) for transport-neutral read projections by tenant id, slug, or domain with shared `rustok_api::PortContext`/`PortError` deadline semantics.
-- Exposes a read-only `TenantLocalePolicyPort` to modules. Site language
-  installation is a Tenant admin command guarded by `tenants:manage`.
+- Exposes a read-only `TenantLocalePolicyPort` to modules. Tenant language
+  configuration is a Tenant admin command guarded by `tenants:manage`.
   Its revision and idempotency receipts prevent conflicting updates.
 - `apps/server` locale middleware consumes `TenantLocalePolicyPort`; it does not
   query `tenant_locales` directly.

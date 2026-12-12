@@ -1315,6 +1315,140 @@ async fn tenant_locale_policy_replay_rejects_mismatched_receipt_evidence() {
 }
 
 #[tokio::test]
+async fn locale_policy_writes_and_retries_stay_with_each_tenant() {
+    let db = setup_db().await;
+    let service = outbox_service(db.clone());
+    let provision = |slug: &str| {
+        service.create_tenant(CreateTenantInput {
+            name: slug.to_string(),
+            slug: slug.to_string(),
+            domain: None,
+        })
+    };
+    let a = provision("company-a").await.unwrap().id;
+    let b = provision("company-b").await.unwrap().id;
+    let a_read = locale_port_context(a, None);
+    let b_read = locale_port_context(b, None);
+    let a_initial = service.read_locale_policy(a_read.clone()).await.unwrap();
+    let b_initial = service.read_locale_policy(b_read.clone()).await.unwrap();
+    let a_write = locale_port_context(a, Some("company-language-update"));
+    let b_write = locale_port_context(b, Some("company-language-update"));
+    let a_request = ReplaceTenantLocalePolicyRequest {
+        expected_revision: a_initial.revision,
+        locales: vec![locale_entry("fr", true, true, None)],
+    };
+    let b_request = ReplaceTenantLocalePolicyRequest {
+        expected_revision: b_initial.revision,
+        locales: vec![locale_entry("de", true, true, None)],
+    };
+
+    let a_saved = service
+        .replace_locale_policy(a_write.clone(), a_request.clone())
+        .await
+        .unwrap();
+    assert_eq!(a_saved.tenant_id, a);
+    assert_eq!(a_saved.default_locale.as_str(), "fr");
+    assert_eq!(
+        service.read_locale_policy(b_read.clone()).await.unwrap(),
+        b_initial
+    );
+
+    let b_saved = service
+        .replace_locale_policy(b_write.clone(), b_request.clone())
+        .await
+        .unwrap();
+    assert_eq!(b_saved.tenant_id, b);
+    assert_eq!(b_saved.default_locale.as_str(), "de");
+    let events = SysEvents::find().all(&db).await.unwrap();
+    let enabled_events = events
+        .iter()
+        .filter(|event| event.event_type == "locale.enabled")
+        .collect::<Vec<_>>();
+    assert_eq!(enabled_events.len(), 2);
+    for (tenant_id, locale) in [(a, "fr"), (b, "de")] {
+        assert!(enabled_events.iter().any(|event| {
+            event.payload["tenant_id"] == serde_json::json!(tenant_id)
+                && event.payload["event"]["data"]["locale"] == locale
+        }));
+    }
+
+    assert_eq!(
+        service
+            .replace_locale_policy(a_write, a_request)
+            .await
+            .unwrap(),
+        a_saved
+    );
+    assert_eq!(
+        service
+            .replace_locale_policy(b_write, b_request)
+            .await
+            .unwrap(),
+        b_saved
+    );
+    assert_eq!(service.read_locale_policy(a_read).await.unwrap(), a_saved);
+    assert_eq!(service.read_locale_policy(b_read).await.unwrap(), b_saved);
+    assert_eq!(
+        SysEvents::find().all(&db).await.unwrap().len(),
+        events.len()
+    );
+}
+
+#[tokio::test]
+async fn tenant_outbox_worker_keeps_each_company_event_in_its_own_scope() {
+    use rustok_events::DomainEvent;
+    use rustok_outbox::OutboxRelay;
+    use std::{collections::BTreeSet, sync::Mutex};
+    use uuid::Uuid;
+
+    #[derive(Default)]
+    struct Capture(Mutex<Vec<(Uuid, Uuid)>>);
+
+    #[async_trait::async_trait]
+    impl EventTransport for Capture {
+        async fn publish(&self, event: EventEnvelope) -> rustok_core::Result<()> {
+            let DomainEvent::TenantCreated { tenant_id, .. } = event.event else {
+                panic!("only tenant creation is queued in this fixture");
+            };
+            self.0.lock().unwrap().push((event.tenant_id, tenant_id));
+            Ok(())
+        }
+
+        fn reliability_level(&self) -> ReliabilityLevel {
+            ReliabilityLevel::InMemory
+        }
+
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+    }
+
+    let db = setup_db().await;
+    let service = outbox_service(db.clone());
+    let mut expected = BTreeSet::new();
+    for slug in ["worker-company-a", "worker-company-b"] {
+        let id = service
+            .create_tenant(CreateTenantInput {
+                name: slug.to_string(),
+                slug: slug.to_string(),
+                domain: None,
+            })
+            .await
+            .unwrap()
+            .id;
+        expected.insert((id, id));
+    }
+
+    let target = Arc::new(Capture::default());
+    let relay = OutboxRelay::new(db, target.clone());
+    assert_eq!(relay.process_pending_once(Some(2)).await.unwrap(), 2);
+    assert_eq!(relay.process_pending_once(Some(2)).await.unwrap(), 0);
+    let delivered = target.0.lock().unwrap();
+    assert_eq!(delivered.len(), 2);
+    assert_eq!(delivered.iter().copied().collect::<BTreeSet<_>>(), expected);
+}
+
+#[tokio::test]
 async fn sqlite_locale_policy_batches_large_replacements_without_partial_commit() {
     let db = setup_db().await;
     let service = outbox_service(db.clone());

@@ -1,18 +1,23 @@
 # `rustok-tenant` Documentation
 
 `rustok-tenant` — canonical tenancy module of the platform. It defines the tenant
-domain contract and must not dissolve into middleware or host-specific logic.
+domain contract for independent customer workspaces sharing one deployment.
+The host resolves a workspace; Channel selects a delivery surface within it.
+A tenant identifier selects a scope, not permission to access it. Auth/RBAC and
+each serving or background owner must enforce that scope independently.
 
 ## Purpose
 
-- publish the canonical tenant domain contract, CRUD and tenant-module read surfaces;
+- publish the canonical tenant identity, lifecycle and tenant-module read surfaces;
 - keep tenant-aware domain logic inside the module;
 - keep `apps/server` in the middleware/cache adapter layer role, not as owner of the tenancy domain.
 
 ## Scope
 
 - tenant and tenant-module entities/DTOs/read services;
-- public tenant CRUD, module-state projections and tenant settings contract;
+- owner-service creation, reads, metadata and active-state updates, module-state
+  projections and tenant settings. These methods do not imply tenant-admin
+  authority to manage other companies or a hard-delete endpoint;
 - schema guard for tenant settings (object JSON + depth/key/payload limits);
 - transactional publication of tenant lifecycle and locale-policy
   events from every owner mutation, including installer/bootstrap tenant creation;
@@ -76,7 +81,7 @@ domain contract and must not dissolve into middleware or host-specific logic.
 - Events owns delivery selection. The host supplies its transactional publisher to Tenant for lifecycle and locale-policy writes. The installer resolves the database publisher through Events before seeding the tenant;
 - `TenantService::new` supports readers. `TenantService::with_event_bus` admits event-producing writes. A missing or failing publisher rolls back the mutation and any locale receipt;
 - installer/bootstrap callers delegate tenant creation to `ensure_tenant`; its owner-side replay keeps independent provisioning calls idempotent without host-local retries;
-- tenant admin read paths must go through tenant-scoped RBAC checks (`tenants:(read|list|manage)` + `modules:(read|list|manage)`) and remain synchronized with server adapters;
+- tenant admin overview checks `tenants:(read|list|manage)` after matching authenticated and resolved tenants. The optional module list separately requires `modules:(read|list|manage)`; without those permissions it is omitted, not reported as disabled;
 - tenant admin native server-function transport consumes host-provided `rustok_api::HostRuntimeContext` for DB access and the shared owner-issued effective-policy reader; it must not import a host-wide `AppContext` or reconstruct availability from tenant rows. Availability
   and the source badge are read from the same owner-issued policy snapshot;
 - Redis/in-memory cache semantics and cross-instance invalidation belong to the host cache layer, but must remain synchronized with the module contract;

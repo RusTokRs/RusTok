@@ -5,7 +5,7 @@
 
 ## Platform Capability Bindings
 - **Core Module Registration**: Exposes `TenantModule` implementing `RusToKModule` (slug `"tenant"`, kind `ModuleKind::Core`) and `MigrationSource`.
-- **Tenant Management**: Exposes `TenantService` for tenant CRUD, domain resolution, and module state inspection.
+- **Tenant Management**: Exposes `TenantService` for tenant creation, reads, metadata/active-state updates, routing identity, and module state inspection (no hard delete).
 - **Port Capabilities**:
   - `TenantReadPort` (`tenant.read_projection.v1`): Transport-neutral read projections by tenant id, slug, or domain.
   - `TenantLocalePolicyPort`: Read-only revisioned locale policy for module consumers.

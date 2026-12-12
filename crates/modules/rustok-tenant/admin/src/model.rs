@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TenantAdminBootstrap {
     pub tenant: TenantAdminTenant,
-    pub modules: Vec<TenantAdminModule>,
+    pub modules: Option<Vec<TenantAdminModule>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

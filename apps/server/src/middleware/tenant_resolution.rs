@@ -61,7 +61,6 @@ pub(crate) enum TenantResolutionSource {
     CompatibilitySlugHeader,
     SelfResolvingHandshake,
     Host,
-    Domain,
     Subdomain,
     DevelopmentFallback,
 }
@@ -74,7 +73,6 @@ impl TenantResolutionSource {
             Self::CompatibilitySlugHeader => "compatibility_slug_header",
             Self::SelfResolvingHandshake => "self_resolving_handshake",
             Self::Host => "host",
-            Self::Domain => "domain",
             Self::Subdomain => "subdomain",
             Self::DevelopmentFallback => "development_fallback",
         }
@@ -278,8 +276,7 @@ pub(crate) fn resolve_request(
 
     match settings.tenant.resolution {
         TenantResolutionMode::Header => resolve_header(req, settings),
-        TenantResolutionMode::Host => resolve_host(req, settings, TenantResolutionSource::Host),
-        TenantResolutionMode::Domain => resolve_host(req, settings, TenantResolutionSource::Domain),
+        TenantResolutionMode::Host => resolve_host(req, settings),
         TenantResolutionMode::Subdomain => resolve_subdomain(req, settings),
     }
 }
@@ -361,12 +358,11 @@ fn header_value<'a>(
 fn resolve_host(
     req: &Request<Body>,
     settings: &RustokSettings,
-    source: TenantResolutionSource,
 ) -> Result<TenantResolution, TenantResolutionError> {
     let host = effective_host(req, settings)?;
     Ok(TenantResolution {
         identifier: ResolvedTenantIdentifier::Host(host),
-        source,
+        source: TenantResolutionSource::Host,
         asserted_slug: None,
     })
 }
@@ -562,7 +558,6 @@ mod tests {
     fn explicit_single_tenant_profile_resolves_default_without_request_assertion() {
         let mut settings = RustokSettings::default();
         settings.tenant.profile = TenantRuntimeProfile::SingleTenant;
-        settings.tenant.enabled = false;
         let resolution = resolve_request(&request("/api/users"), &settings).expect("single tenant");
         assert_eq!(
             resolution.source,
@@ -630,7 +625,6 @@ mod tests {
     fn websocket_slug_is_only_an_assertion_in_single_tenant_mode() {
         let mut settings = RustokSettings::default();
         settings.tenant.profile = TenantRuntimeProfile::SingleTenant;
-        settings.tenant.enabled = false;
         let resolved = resolve_explicit_slug("other", &settings).unwrap();
         assert_eq!(
             resolved.identifier,
@@ -788,7 +782,7 @@ mod tests {
         let settings = RustokSettings {
             tenant: TenantSettings {
                 profile: TenantRuntimeProfile::MultiTenant,
-                enabled: true,
+                enabled: None,
                 resolution: TenantResolutionMode::Subdomain,
                 header_name: "X-Tenant-ID".to_string(),
                 default_id: Uuid::from_u128(1),
@@ -814,7 +808,7 @@ mod tests {
         let settings = RustokSettings {
             tenant: TenantSettings {
                 profile: TenantRuntimeProfile::MultiTenant,
-                enabled: true,
+                enabled: None,
                 resolution: TenantResolutionMode::Subdomain,
                 header_name: "X-Tenant-ID".to_string(),
                 default_id: Uuid::from_u128(1),
@@ -936,7 +930,7 @@ mod tests {
         let settings = RustokSettings {
             tenant: TenantSettings {
                 profile: TenantRuntimeProfile::MultiTenant,
-                enabled: true,
+                enabled: None,
                 resolution: TenantResolutionMode::Host,
                 header_name: "X-Tenant-ID".to_string(),
                 default_id: Uuid::from_u128(1),
@@ -968,7 +962,7 @@ mod tests {
         let mut settings = RustokSettings {
             tenant: TenantSettings {
                 profile: TenantRuntimeProfile::MultiTenant,
-                enabled: true,
+                enabled: None,
                 resolution: TenantResolutionMode::Host,
                 header_name: "X-Tenant-ID".to_string(),
                 default_id: Uuid::from_u128(1),

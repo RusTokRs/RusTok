@@ -409,7 +409,7 @@ mod tests {
                 created_at: "2026-01-01T00:00:00Z".to_string(),
                 updated_at: "2026-01-02T00:00:00Z".to_string(),
             },
-            modules: vec![],
+            modules: None,
         };
 
         let cards = info_cards(&bootstrap_active, card_copy);
@@ -437,7 +437,7 @@ mod tests {
                 created_at: "2026-01-01T00:00:00Z".to_string(),
                 updated_at: "2026-01-02T00:00:00Z".to_string(),
             },
-            modules: vec![],
+            modules: None,
         };
 
         let cards2 = info_cards(&bootstrap_inactive, card_copy2);
