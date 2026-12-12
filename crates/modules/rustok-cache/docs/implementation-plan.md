@@ -584,6 +584,13 @@ temporary subscriptions without spawning workers or publishing application
 events, changing local bus metrics, or acknowledging recovery. This is
 transport evidence only: exact application PUBLISH ACLs, durable generation
 recovery, handoff readiness and fleet admission remain open.
+The four server durable subscribers now use a fallible subscribe/recover
+contract. Failed post-subscribe recovery exits before buffered delivery,
+leaving the existing supervisors to reconnect and recover. Tenant and
+tenant-locale Redis recovery use a verified shared generation read, rejecting
+local fallback even if the local value matches the checkpoint. The existing
+owner recovery and local bus remain unchanged. This is a prerequisite for
+handoff, not a new transport activation or fleet readiness receipt.
 Live activation and fleet cutover remain open.
 The reversible local admission barrier now shares the terminal I/O lock:
 a single owner drains admitted futures within a bounded acquisition deadline;

@@ -120,6 +120,13 @@ local bus publication, owner callback, generation acknowledgement or worker
 startup occurs. The probe is bounded by the candidate deadline and reports
 point-in-time transport evidence only. Application PUBLISH ACLs, owner
 recovery, continuous listener readiness and handoff are not established.
+The existing server durable consumers now require successful owner recovery
+after SUBSCRIBE before delivering buffered messages. Failed recovery exits
+the subscription and the existing supervisor retries with a new connection.
+Redis-required tenant and tenant-locale recovery reject local fallback
+generation observations as shared authority. These changes strengthen the
+serving recovery path used by future cutover; they do not transfer authority
+to a candidate or establish an activation receipt.
 Cross-target atomic publication, owner-specific recovery and distributed
 subscriber coordination remain open.
 This decision does not expose administrative hot switching.

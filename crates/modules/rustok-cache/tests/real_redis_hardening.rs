@@ -116,6 +116,71 @@ async fn candidate_transport_checks_declared_channels_without_live_publication()
     assert_eq!(service.deployment_mode(), CacheDeploymentMode::Memory);
 }
 
+#[tokio::test]
+#[ignore = "requires an isolated Redis instance via RUSTOK_CACHE_REAL_REDIS_URL"]
+async fn failed_post_subscribe_recovery_never_delivers_buffered_messages() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let url = real_redis_url();
+    let service = CacheService::from_mode(CacheDeploymentMode::Redis, Some(&url));
+    let channel = format!("candidate.recovery.{}", uuid::Uuid::new_v4());
+    let calls = Arc::new(AtomicUsize::new(0));
+    let handler_calls = Arc::clone(&calls);
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+    let invalidations = service.invalidations();
+    let subscribed_channel = channel.clone();
+    let task = tokio::spawn(async move {
+        invalidations.consume_subscription_with_recovery(
+            &subscribed_channel,
+            move || async move {
+                started_tx.send(()).unwrap();
+                release_rx.await.unwrap();
+                Err("owner recovery rejected".into())
+            },
+            move |_| {
+                handler_calls.fetch_add(1, Ordering::SeqCst);
+                async {}
+            },
+        ).await
+    });
+    tokio::time::timeout(Duration::from_secs(5), started_rx).await.unwrap().unwrap();
+    service.publish_invalidation(rustok_cache::CacheInvalidationMessage::new(
+        &channel, "buffered",
+    )).await.unwrap();
+    release_tx.send(()).unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(5), task).await.unwrap().unwrap();
+    assert!(result.is_err());
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated Redis 7 instance with ACL administration via RUSTOK_CACHE_REAL_REDIS_URL"]
+async fn verified_shared_read_rejects_fallback_after_redis_acl_loss() {
+    let url = real_redis_url();
+    let client = redis::Client::open(url.as_str()).unwrap();
+    let mut conn = client.get_multiplexed_async_connection().await.unwrap();
+    let username = format!("verified-generation-{}", uuid::Uuid::new_v4().simple());
+    let password = uuid::Uuid::new_v4().simple().to_string();
+    redis::cmd("ACL").arg("SETUSER").arg(&username).arg("on")
+        .arg(format!(">{password}")).arg("~*").arg("+@all")
+        .query_async::<()>(&mut conn).await.unwrap();
+    let mut restricted = url::Url::parse(&url).unwrap();
+    restricted.set_username(&username).unwrap();
+    restricted.set_password(Some(&password)).unwrap();
+    let service = CacheService::from_mode(CacheDeploymentMode::Redis, Some(restricted.as_str()));
+    let store = service.namespace_generations();
+    let namespace = format!("verified-generation-{}", uuid::Uuid::new_v4());
+    let initial = store.read_verified_shared(&namespace).await.unwrap();
+    redis::cmd("ACL").arg("SETUSER").arg(&username).arg("-get")
+        .query_async::<()>(&mut conn).await.unwrap();
+    let fallback = store.read(&namespace).await;
+    let rejected = store.read_verified_shared(&namespace).await;
+    redis::cmd("ACL").arg("DELUSER").arg(&username).query_async::<i64>(&mut conn).await.unwrap();
+    assert!(initial.is_shared());
+    assert_eq!(fallback.unwrap().source(), CacheGenerationSource::LocalFallback);
+    assert!(rejected.is_err());
+}
+
 fn real_redis_url() -> String {
     std::env::var("RUSTOK_CACHE_REAL_REDIS_URL")
         .expect("RUSTOK_CACHE_REAL_REDIS_URL must point to an isolated Redis instance")

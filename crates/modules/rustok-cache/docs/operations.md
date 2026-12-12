@@ -61,6 +61,12 @@ application channels. A successful private round-trip does not prove PUBLISH
 permission on application channels, continuous connection health, or durable
 owner recovery. The old runtime remains active.
 
+A server durable subscriber must complete owner recovery after SUBSCRIBE
+before consuming buffered messages. Failure closes the subscription and the
+supervisor retries. For Redis-required tenant generation recovery, a local
+fallback is not verified shared state; readiness must remain failed until a
+shared read/catch-up succeeds.
+
 To change the target:
 
 1. update the deployment configuration;

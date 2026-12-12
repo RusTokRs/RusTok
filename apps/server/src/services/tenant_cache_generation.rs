@@ -411,7 +411,7 @@ impl TenantCacheGenerationListener {
             }
             self.cache
                 .namespace_generations()
-                .read(TENANT_CACHE_BACKEND_PREFIX)
+                .read_verified_shared(TENANT_CACHE_BACKEND_PREFIX)
                 .await
                 .map_err(|error| Error::Cache(error.to_string()))?
                 .value()
@@ -714,7 +714,7 @@ pub async fn start_tenant_cache_generation_listener(
                 let handler_listener = redis_listener.clone();
                 let handler_state = Arc::clone(&redis_state);
                 let _result = invalidations
-                    .consume_subscription_with_ready(
+                    .consume_subscription_with_recovery(
                         TENANT_CACHE_GENERATION_CHANNEL,
                         move || {
                             let ready_listener = ready_listener.clone();
@@ -736,7 +736,9 @@ pub async fn start_tenant_cache_generation_listener(
                                         "tenant.cache.generation",
                                         "redis_ready_recovery",
                                     );
+                                    return Err("tenant cache post-subscribe recovery failed".into());
                                 }
+                                Ok(())
                             }
                         },
                         move |message| {

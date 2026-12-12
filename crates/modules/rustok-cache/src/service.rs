@@ -1122,13 +1122,36 @@ impl CacheInvalidationService {
         &self,
         channel: &str,
         ready: R,
-        mut handler: F,
+        handler: F,
     ) -> Result<(), CacheInvalidationTransportError>
     where
         F: FnMut(CacheInvalidationMessage) -> Fut,
         Fut: Future<Output = ()>,
         R: FnOnce() -> ReadyFut,
         ReadyFut: Future<Output = ()>,
+    {
+        self.consume_subscription_with_recovery(channel, || async {
+            ready().await;
+            Ok(())
+        }, handler).await
+    }
+
+    /// Subscribe before recovering the durable owner state. A failed recovery
+    /// closes the connection before any buffered messages reach the handler.
+    /// The owner supervisor must retry with a fresh subscription and recovery.
+    /// This is not a durable acknowledgement or a cutover receipt by itself.
+    #[cfg(feature = "redis-cache")]
+    pub async fn consume_subscription_with_recovery<F, Fut, R, ReadyFut>(
+        &self,
+        channel: &str,
+        recover: R,
+        mut handler: F,
+    ) -> Result<(), CacheInvalidationTransportError>
+    where
+        F: FnMut(CacheInvalidationMessage) -> Fut,
+        Fut: Future<Output = ()>,
+        R: FnOnce() -> ReadyFut,
+        ReadyFut: Future<Output = Result<(), CacheInvalidationTransportError>>,
     {
         if let Err(error) = CacheInvalidationMessage::try_new(channel, "subscription-probe") {
             self.stats.rejected_total.fetch_add(1, Ordering::Relaxed);
@@ -1143,7 +1166,7 @@ impl CacheInvalidationService {
 
         let mut pubsub = open_redis_invalidation_subscription(client, channel).await?;
 
-        ready().await;
+        recover().await?;
 
         let mut messages = pubsub.on_message();
         use futures_util::StreamExt;

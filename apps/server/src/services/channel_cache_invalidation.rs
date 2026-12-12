@@ -506,7 +506,7 @@ async fn run_redis_worker(cache: CacheService, listener: ChannelCacheInvalidatio
     let handler_listener = listener.clone();
     let result = cache
         .invalidations()
-        .consume_subscription_with_ready(
+        .consume_subscription_with_recovery(
             CHANNEL_RESOLUTION_INVALIDATION_CHANNEL,
             move || {
                 let ready_listener = ready_listener.clone();
@@ -516,7 +516,9 @@ async fn run_redis_worker(cache: CacheService, listener: ChannelCacheInvalidatio
                             %error,
                             "Channel cache recovery after Redis subscribe failed"
                         );
+                        return Err("channel cache post-subscribe recovery failed".into());
                     }
+                    Ok(())
                 }
             },
             move |message| {

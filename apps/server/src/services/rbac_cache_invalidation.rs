@@ -531,7 +531,7 @@ async fn run_redis_invalidation_worker(
     let handler_listener = listener;
     let result = cache
         .invalidations()
-        .consume_subscription_with_ready(
+        .consume_subscription_with_recovery(
             RBAC_PERMISSION_INVALIDATION_CHANNEL,
             move || {
                 let ready_listener = ready_listener.clone();
@@ -545,7 +545,9 @@ async fn run_redis_invalidation_worker(
                             RBAC_PERMISSION_INVALIDATION_CHANNEL,
                             "redis_recovery",
                         );
+                        return Err("RBAC post-subscribe recovery failed".into());
                     }
+                    Ok(())
                 }
             },
             move |message| {

@@ -181,6 +181,27 @@ impl CacheNamespaceGenerationStore {
         Ok(self)
     }
 
+    /// A correctness-sensitive Redis recovery must not acknowledge a local
+    /// fallback as shared authority. Reuses the normal store's bounded
+    /// read/catch-up path but rejects every non-shared result.
+    pub async fn read_verified_shared(
+        &self,
+        namespace: &str,
+    ) -> Result<CacheNamespaceGeneration, CacheGenerationError> {
+        if !self.redis_required {
+            return Err(CacheGenerationError::Redis(
+                "shared generation verification requires Redis".into(),
+            ));
+        }
+        let generation = self.read(namespace).await?;
+        if !generation.is_shared() {
+            return Err(CacheGenerationError::Redis(
+                "shared generation was not verified; local fallback is not authority".into(),
+            ));
+        }
+        Ok(generation)
+    }
+
     pub async fn read(
         &self,
         namespace: &str,
@@ -976,6 +997,15 @@ mod tests {
         );
         let key = generation_key("tenant-cache").unwrap();
         assert_eq!(generations.local_snapshot(&key), Some(7));
+    }
+
+    #[tokio::test]
+    async fn verified_shared_read_rejects_memory_authority() {
+        let service = CacheService::from_mode(crate::CacheDeploymentMode::Memory, None);
+        let store = service.namespace_generations();
+        store.seed_local("verified-shared-memory", 7).unwrap();
+        assert_eq!(store.read("verified-shared-memory").await.unwrap().value(), 7);
+        assert!(store.read_verified_shared("verified-shared-memory").await.is_err());
     }
 
     #[test]

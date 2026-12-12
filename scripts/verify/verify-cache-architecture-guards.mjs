@@ -481,7 +481,7 @@ console.log('Verifying tenant_cache_architecture_guard invariants...');
 // Tenant Guard 11: tenant_generation_closes_subscribe_gap_and_rotates_before_delivery
 {
   const generation = source('apps/server/src/services/tenant_cache_generation.rs');
-  assert(generation.includes('consume_subscription_with_ready('), 'must use consume_subscription_with_ready');
+  assert(generation.includes('consume_subscription_with_recovery('), 'must fail closed on post-subscribe recovery');
   assert(generation.includes('redis_ready_recovery'), 'must use redis_ready_recovery');
 
   const bump = generation.indexOf('.bump_cache_backend_generation(TENANT_CACHE_BACKEND_PREFIX)');

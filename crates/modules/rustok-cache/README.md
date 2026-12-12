@@ -108,6 +108,10 @@ round-trips a nonce over an isolated random probe channel. No application
 channel is published to, no local subscriber is notified, and no domain
 recovery runs. The report is not evidence of application PUBLISH permission
 or of durable listener readiness.
+Durable server listeners use the fallible post-subscribe recovery path:
+failed owner recovery closes the subscription before buffered messages are
+handled. Redis-required tenant and locale recovery reject local-fallback
+generation reads instead of acknowledging them as shared authority.
 Redis mode or endpoint changes remain unavailable.
 `wait_for_retired_value_backends` waits for admitted backend I/O and construction
 futures to settle; the host bounds this wait and records failure on timeout.

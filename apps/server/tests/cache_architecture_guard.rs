@@ -756,6 +756,29 @@ fn memory_activation_uses_the_single_factory_and_keeps_cross_target_switch_close
 }
 
 #[test]
+fn durable_subscribers_require_successful_recovery_before_delivery() {
+    let service = source("crates/modules/rustok-cache/src/service.rs");
+    let strict = service.split("pub async fn consume_subscription_with_recovery<")
+        .nth(1).unwrap().split("/// Publish one validated invalidation").next().unwrap();
+    let subscribe = strict.find("open_redis_invalidation_subscription(client, channel)").unwrap();
+    let recovery = strict.find("recover().await?").unwrap();
+    let delivery = strict.find("handler(message).await").unwrap();
+    assert!(subscribe < recovery && recovery < delivery);
+    for owner in [
+        "tenant_cache_generation",
+        "tenant_locale_generation",
+        "channel_cache_invalidation",
+        "rbac_cache_invalidation",
+    ] {
+        let owner_source = source(&format!("apps/server/src/services/{owner}.rs"));
+        assert!(owner_source.contains(".consume_subscription_with_recovery("));
+        if owner.starts_with("tenant_") {
+            assert!(owner_source.contains(".read_verified_shared(TENANT_CACHE_BACKEND_PREFIX)"));
+        }
+    }
+}
+
+#[test]
 fn candidate_transport_reuses_wire_contract_without_serving_publication() {
     let service = source("crates/modules/rustok-cache/src/service.rs");
     let target = source("crates/modules/rustok-cache/src/backend_target.rs");

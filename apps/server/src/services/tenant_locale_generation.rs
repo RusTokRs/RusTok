@@ -132,7 +132,7 @@ impl TenantLocaleGenerationListener {
             return match self
                 .cache
                 .namespace_generations()
-                .read(TENANT_CACHE_BACKEND_PREFIX)
+                .read_verified_shared(TENANT_CACHE_BACKEND_PREFIX)
                 .await
             {
                 Ok(generation) => Ok(generation.value()),
@@ -698,7 +698,7 @@ async fn run_redis_listener(listener: TenantLocaleGenerationListener) -> Result<
     let ready_listener = listener.clone();
     let handler_listener = listener;
     invalidations
-        .consume_subscription_with_ready(
+        .consume_subscription_with_recovery(
             TENANT_CACHE_GENERATION_CHANNEL,
             move || async move {
                 if let Err(error) = ready_listener.recover_if_advanced().await {
@@ -707,7 +707,9 @@ async fn run_redis_listener(listener: TenantLocaleGenerationListener) -> Result<
                         "tenant.locale.generation",
                         "redis_ready_recovery",
                     );
+                    return Err("tenant locale post-subscribe recovery failed".into());
                 }
+                Ok(())
             },
             move |message| {
                 let handler_listener = handler_listener.clone();
