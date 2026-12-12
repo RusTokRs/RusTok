@@ -602,7 +602,11 @@ needed for Direct.
       refresh. The comparison roots take their membership from the native
       Product Variant replay port; they do not install a live Product relation.
       Run the [combined price evidence](m7-product-materialized-query-freshness.md#one-command-m8-base-price-evidence)
-      before advancing the candidate.
+      to verify the bounded base-price comparison against Direct Product
+      visibility and the Pricing owner. This is the end of the isolated
+      base-price evidence, not a serving gate: Direct has no price-sort
+      contract, and the comparison roots are not a deployed relation.
+      Keep inventory and other commerce inputs separate.
       Contextual price-list, regional, quantity and time-window rules are not
       admitted.
 - [ ] **Qualify SQL join for a shared database.** Use a concrete Product/Channel
