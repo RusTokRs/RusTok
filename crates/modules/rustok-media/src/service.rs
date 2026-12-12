@@ -43,6 +43,44 @@ use crate::{
     translation_evidence::{TranslationChangeEvidence, record_translation_change_in_transaction},
 };
 
+/// Read an exact full object into an owner-bounded buffer. Metadata alone
+/// cannot limit the actual stream delivered by an object-store backend.
+pub(crate) async fn read_exact_media_body(
+    result: object_store::GetResult,
+    expected: u64,
+    mime_type: &str,
+) -> Result<bytes::Bytes> {
+    use tokio_stream::StreamExt;
+
+    if expected > DEFAULT_MAX_SIZE {
+        return Err(MediaError::FileTooLarge {
+            size: expected,
+            max: DEFAULT_MAX_SIZE,
+        });
+    }
+    let mismatch = || MediaError::InvalidMediaContent {
+        declared: mime_type.to_string(),
+        reason: "object body does not match expected size or range".to_string(),
+    };
+    if expected == 0 || result.meta.size != expected || result.range != (0..expected) {
+        return Err(mismatch());
+    }
+    let expected = usize::try_from(expected).map_err(|_| mismatch())?;
+    let mut bytes = Vec::with_capacity(expected);
+    let mut stream = result.into_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk?;
+        if chunk.len() > expected - bytes.len() {
+            return Err(mismatch());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    if bytes.len() != expected {
+        return Err(mismatch());
+    }
+    Ok(bytes.into())
+}
+
 pub struct MediaService {
     db: DatabaseConnection,
     storage: StorageRuntime,
@@ -1179,10 +1217,9 @@ impl MediaService {
                     self.settle_upload_session_failure(tenant_id, session_id, attempt_id, &error).await;
                     return Err(error);
                 }
-                match result.bytes().await {
+                match read_exact_media_body(result, staged_size, &session.expected_mime_type).await {
                     Ok(bytes) => bytes,
                     Err(error) => {
-                        let error = MediaError::from(error);
                         self.settle_upload_session_failure(tenant_id, session_id, attempt_id, &error)
                             .await;
                         return Err(error);
@@ -1387,24 +1424,28 @@ impl MediaService {
         let rendition_id = claim.id;
         debug_assert_eq!(claim.attempt_id, Some(attempt_id));
 
-        let source = match self
-            .storage
-            .objects
-            .get(&Path::from(source_blob.object_key.as_str()))
-            .await
-        {
-            Ok(result) => match result.bytes().await {
-                Ok(bytes) => bytes,
-                Err(error) => {
-                    self.mark_rendition_failed(input.tenant_id, rendition_id, attempt_id, &error.to_string())
-                        .await;
-                    return Err(error.into());
-                }
-            },
+        let source_result: Result<bytes::Bytes> = async {
+            let expected = u64::try_from(source_blob.size)
+                .ok()
+                .filter(|size| (1..=DEFAULT_MAX_SIZE).contains(size))
+                .ok_or_else(|| MediaError::InvalidMediaContent {
+                    declared: source_blob.mime_type.clone(),
+                    reason: "rendition source size is outside the media limit".to_string(),
+                })?;
+            let result = self
+                .storage
+                .objects
+                .get(&Path::from(source_blob.object_key.as_str()))
+                .await?;
+            read_exact_media_body(result, expected, &source_blob.mime_type).await
+        }
+        .await;
+        let source = match source_result {
+            Ok(bytes) => bytes,
             Err(error) => {
                 self.mark_rendition_failed(input.tenant_id, rendition_id, attempt_id, &error.to_string())
                     .await;
-                return Err(error.into());
+                return Err(error);
             }
         };
         if i64::try_from(source.len()).ok() != Some(source_blob.size)
@@ -3110,6 +3151,43 @@ mod tests {
             data: Bytes::from(data),
             owner_module: None,
         }
+    }
+
+    #[tokio::test]
+    async fn bounded_media_read_rejects_untrusted_body_length_and_range() {
+        use object_store::{ObjectStoreExt, memory::InMemory, path::Path};
+
+        let store = InMemory::new();
+        let path = Path::from("media-test");
+        store.put(&path, Bytes::from_static(b"data").into()).await.unwrap();
+        let exact = store.get(&path).await.unwrap();
+        assert_eq!(
+            super::read_exact_media_body(exact, 4, "image/png").await.unwrap(),
+            Bytes::from_static(b"data"),
+        );
+
+        for expected in [3, 5] {
+            let mut result = store.get(&path).await.unwrap();
+            result.meta.size = expected;
+            result.range = 0..expected;
+            assert!(matches!(
+                super::read_exact_media_body(result, expected, "image/png").await,
+                Err(MediaError::InvalidMediaContent { .. })
+            ));
+        }
+
+        let mut result = store.get(&path).await.unwrap();
+        result.range = 1..4;
+        assert!(matches!(
+            super::read_exact_media_body(result, 4, "image/png").await,
+            Err(MediaError::InvalidMediaContent { .. })
+        ));
+
+        let result = store.get(&path).await.unwrap();
+        assert!(matches!(
+            super::read_exact_media_body(result, DEFAULT_MAX_SIZE + 1, "image/png").await,
+            Err(MediaError::FileTooLarge { .. })
+        ));
     }
 
     #[test]
