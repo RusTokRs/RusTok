@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use rustok_storage::StorageConfig;
 
-use crate::services::redis_runtime::resolve_redis_url;
+use rustok_cache::CacheDeploymentMode;
 
 const MAX_OUTBOX_RELAY_BATCH_SIZE: u64 = 10_000;
 const MAX_OUTBOX_RELAY_CONCURRENCY: usize = 128;
@@ -74,12 +74,13 @@ pub struct RegistryRemoteExecutorSettings {
 
 /// Cache configuration.
 ///
-/// `redis_url` overrides `RUSTOK_REDIS_URL` / `REDIS_URL` env vars when set.
-/// This lets ops teams set Redis URL via YAML config instead of env, useful in
-/// containerised deployments where config files are preferred over env injection.
+/// Auto retains the historical explicit URL/environment precedence. Memory
+/// ignores Redis environment variables; Redis requires a selected target.
 #[derive(Clone, Deserialize, Serialize, Default)]
 pub struct CacheSettings {
-    /// Explicit Redis URL. When absent, falls back to `RUSTOK_REDIS_URL` → `REDIS_URL` env vars.
+    #[serde(default)]
+    pub mode: CacheDeploymentMode,
+    /// Explicit Redis URL, applicable to Auto and Redis modes.
     pub redis_url: Option<String>,
 }
 
@@ -178,6 +179,7 @@ impl std::fmt::Debug for RegistryRemoteExecutorSettings {
 impl std::fmt::Debug for CacheSettings {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CacheSettings")
+            .field("mode", &self.mode)
             .field(
                 "redis_url_configured",
                 &self
@@ -1048,13 +1050,28 @@ impl RustokSettings {
             )));
         }
 
+        if parsed.cache.mode == CacheDeploymentMode::Memory
+            && parsed.cache.redis_url.as_deref().is_some_and(|url| !url.trim().is_empty())
+        {
+            return Err(settings_validation_error(
+                "rustok.cache.mode=memory contradicts an explicit rustok.cache.redis_url",
+            ));
+        }
+
+        let cache_redis_url = parsed.cache.mode.resolve_url(parsed.cache.redis_url.as_deref());
+        if parsed.cache.mode == CacheDeploymentMode::Redis && cache_redis_url.is_none() {
+            return Err(settings_validation_error(
+                "rustok.cache.mode=redis requires rustok.cache.redis_url, RUSTOK_REDIS_URL or REDIS_URL",
+            ));
+        }
+
         if parsed.rate_limit.enabled && parsed.rate_limit.backend == RateLimitBackendKind::Redis {
-            let cache_redis_url_configured = parsed
-                .cache
-                .redis_url
-                .as_deref()
-                .is_some_and(|url| !url.trim().is_empty());
-            if !cache_redis_url_configured && resolve_redis_url().is_none() {
+            if parsed.cache.mode == CacheDeploymentMode::Memory {
+                return Err(settings_validation_error(
+                    "rustok.rate_limit.backend=redis contradicts rustok.cache.mode=memory",
+                ));
+            }
+            if cache_redis_url.is_none() {
                 return Err(serde_json::Error::io(std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
                     "rustok.rate_limit.backend=redis requires rustok.cache.redis_url, RUSTOK_REDIS_URL or REDIS_URL",
@@ -2820,6 +2837,46 @@ mod tests {
         assert!(err.to_string().contains(
             "invalid RUSTOK_RUNTIME_HOST_MODE `broken`; expected `full`, `registry_only`, `api`, `admin_ssr`, `storefront_ssr`, or `worker`"
         ));
+    }
+
+    #[test]
+    fn explicit_cache_memory_mode_ignores_environment_and_rejects_redis_rate_limit() {
+        let _guard = env_lock().lock().expect("env lock poisoned");
+        let _event = EnvVarGuard::clear(EVENT_TRANSPORT_ENV);
+        let _redis = EnvVarGuard::set(RUSTOK_REDIS_URL_ENV, "redis://localhost:6379/0");
+        let _generic = EnvVarGuard::clear(REDIS_URL_ENV);
+        let raw = |cache, rate_limit| Some(serde_json::json!({
+            "rustok": {"cache": cache, "rate_limit": rate_limit}
+        }));
+        let settings = RustokSettings::from_settings(&raw(
+            serde_json::json!({"mode": "memory"}),
+            serde_json::json!({"enabled": false}),
+        )).unwrap();
+        assert_eq!(settings.cache.mode, CacheDeploymentMode::Memory);
+        assert!(settings.cache.mode.resolve_url(settings.cache.redis_url.as_deref()).is_none());
+
+        for (cache, rate_limit) in [
+            (serde_json::json!({"mode": "memory", "redis_url": "redis://localhost:6379/0"}),
+             serde_json::json!({"enabled": false})),
+            (serde_json::json!({"mode": "memory"}),
+             serde_json::json!({"enabled": true, "backend": "redis"})),
+        ] {
+            assert!(RustokSettings::from_settings(&raw(cache, rate_limit))
+                .unwrap_err().to_string().contains("contradicts"));
+        }
+    }
+
+    #[test]
+    fn explicit_redis_mode_requires_target_even_when_rate_limiting_is_disabled() {
+        let _guard = env_lock().lock().expect("env lock poisoned");
+        let _event = EnvVarGuard::clear(EVENT_TRANSPORT_ENV);
+        let _redis = EnvVarGuard::clear(RUSTOK_REDIS_URL_ENV);
+        let _generic = EnvVarGuard::clear(REDIS_URL_ENV);
+        let raw = Some(serde_json::json!({
+            "rustok": {"cache": {"mode": "redis"}, "rate_limit": {"enabled": false}}
+        }));
+        let error = RustokSettings::from_settings(&raw).unwrap_err();
+        assert!(error.to_string().contains("rustok.cache.mode=redis requires"));
     }
 
     #[test]

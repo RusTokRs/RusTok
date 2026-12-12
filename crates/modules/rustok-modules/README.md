@@ -585,3 +585,58 @@ noncanonical historical commitments require independently authenticated
 inventory; older binaries and external STS clients must remain fenced.
 A recreated role is a new immutable identity, not authorization to replace
 an existing reviewed ARN/RoleId fence or to inherit prior permissions.
+
+Before either concrete AWS credential broker may issue a session, the
+owner must import one independently authenticated complete historical IAM
+inventory. Entries bind canonical account and immutable RoleId, purpose,
+and explicit dispatch eligibility; legacy and retired historical roles
+must be ineligible. All pre-existing purpose rows must be covered exactly.
+The immutable manifest and eligible role map commit atomically with any
+missing historical purpose claims. New roles are not automatically allowed.
+An offline independently authenticated append-only change can admit a never
+classified immutable RoleId before CAS registration or irrevocably revoke
+an eligible role. Existing history cannot be overwritten or promoted.
+Exact evidence replay reauthorizes but does not reactivate a revoked role. The host authorizer must
+verify complete historical deployments, prior issuer sessions and canonical
+identity commitments, including roles absent from previous journals.
+Noncanonical or conflicting historical records fail closed and require
+independent remediation. The generic credential provider entry is test-only;
+production uses the concrete AWS adapter. This inventory is not evidence of
+provider-side revocation or quiescence. No AWS policies are changed by import.
+Historical purpose claims can be reused by an exact later CAS registration;
+the mirror rejects different purposes without modifying the original claim.
+History import fences concurrent registration and retirement writers, and
+dispatch eligibility checks reject subsequently retired CAS identities and
+incomplete PostgreSQL row visibility. CAS rechecks both immutable roles
+in its durable dispatch and response transactions; a globally denied but
+locally valid response is uncertain and its secret is not returned. Restore
+rechecks both roles before handing the returned session to its executor.
+The append-only change ledger serializes PostgreSQL admission readers
+against change writers, and change writers against CAS registration and
+retirement. A new admission must insert a new purpose; it cannot adopt a
+concurrent claim or reuse the original historical seal's evidence ID.
+SQLite owner write transactions fail on stale snapshot upgrades. A separate replacement admission and permanent revoke
+do not alter AWS. Already admitted provider requests and delivered sessions
+require independent AWS fencing and reconciliation. Replacement roles still
+need exact provider plans, drain-bound CAS registration where applicable,
+and a deployment-owned independent production verifier.
+
+The owner now provides `AwsStoragePrincipalEvidenceVerifier`, a concrete
+Ed25519 decision verifier for both history import and role changes. The
+deployment pins the independent attestor UUID, installation UUID and public
+key; the private key and AWS review credentials never enter the owner.
+The signed compact JSON array is domain-separated by
+`rustok.storage.aws-principal-review.v1` and binds deployment, attestor,
+evidence ID, operation kind, exact canonical request digest, exact review
+bytes digest, issue and expiration Unix seconds. Validity is at most 900
+seconds, with no future-time tolerance; verification repeats in the owner
+authorization call. Both historical import and incremental changes acquire
+the same registry writer fence before invoking independent authorization;
+invalid incremental input is rejected before invoking the reviewer. History order is normalized by immutable identity,
+whereas any change in role, purpose or eligibility changes the request hash.
+The independent reviewer must retain the signed decision and exact review
+bytes in its evidence store and sign only after completing the actual
+AWS and historical checks. This adapter authenticates that decision, not
+live AWS state; a concrete independent AWS evidence collector/reviewer and
+deployment trust-root provisioning remain required. No signing key, IAM
+readback-only fallback or caller-selected trust root is supplied by the owner.

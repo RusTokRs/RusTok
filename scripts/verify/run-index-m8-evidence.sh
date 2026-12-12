@@ -159,8 +159,10 @@ if [[ $scope != price ]]; then
     cargo test --locked -p rustok-inventory --lib -- --test-threads=1
   run_phase 'Inventory → Index on PostgreSQL' inventory-index \
     cargo test --locked -p rustok-distribution --features mod-inventory --lib inventory_index::tests \
-      -- --include-ignored --test-threads=1
+      -- --include-ignored --test-threads=1 --show-output
   grep -Fx 'test inventory_index::tests::owner_lifecycle::postgres_inventory_owner_baseline_replays_then_updates_and_deletes_stock ... ok' \
+    "$output/inventory-index.log" >/dev/null
+  grep -Fx 'test inventory_index::tests::owner_lifecycle::warehouse_fanout::postgres_large_warehouse_edit_commits_all_pages_and_events_or_none ... ok' \
     "$output/inventory-index.log" >/dev/null
 fi
 

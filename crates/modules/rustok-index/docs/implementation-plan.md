@@ -1144,8 +1144,12 @@ all active scoped rows before success. The server accepts explicit opt-in
 scopes, and an explicit backfill ID enrolls a channel in ModuleWork. The
 worker saves each bounded page and its durable checkpoint atomically and
 resumes that ID after restart; Events still covers changes behind the cursor.
-Large warehouse fan-out, cross-store commerce publication and serving admission
-remain open; the mounted storefront stays Direct.
+Warehouse location edits now verify up to 1,024 affected Variants in bounded
+pages and retain the 4,096-level limit for the entire atomic edit. The combined
+PostgreSQL runner checks late-page rollback, stale channel rows during catch-up,
+and replay after refresh. Any larger warehouse edit still needs a staging
+workflow. Cross-store commerce publication and serving admission remain open;
+the mounted storefront stays Direct.
 
 Run `bash scripts/verify/run-index-m8-evidence.sh --commerce-load` for the
 broad suite plus the bounded combined-query profile. It uses native Product

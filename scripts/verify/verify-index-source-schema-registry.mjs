@@ -70,16 +70,30 @@ requireMarkers('crates/modules/rustok-index/src/module.rs', [
 
 const socialGraph = requireMarkers('crates/modules/rustok-social-graph/src/lib.rs', [
   '#[cfg(feature = "index")]',
-  '&["index", "outbox"]',
+  'assert_eq!(module.dependencies(), &["index", "events"]);',
+  'assert_eq!(module.dependencies(), &["events"]);',
   'social_graph_relation_index_schema()',
   'module_publishes_complete_index_source_contracts',
 ]);
-requireMarkers('crates/modules/rustok-social-graph/src/module.rs', [
+const socialGraphModulePath = 'crates/modules/rustok-social-graph/src/module.rs';
+const socialGraphModule = requireMarkers(socialGraphModulePath, [
   'fn register_runtime_extensions(',
   'index::social_graph_relation_index_schema()',
   'rustok_index::register_index_schema_source(extensions, self.slug(), schema)',
+  'index_source::register_social_graph_index_source_contracts(extensions)',
 ]);
-if (socialGraph.includes('PostgresIndexQueryPort::new')) {
+const productionSocialGraphModule = socialGraphModule.split('#[cfg(test)]')[0];
+const socialGraphDependencies = productionSocialGraphModule
+  .split('fn dependencies(')[1]?.split('fn register_runtime_extensions(')[0];
+if (
+  !socialGraphDependencies ||
+  !/#\[cfg\(feature = "index"\)\]\s*\{\s*&\["index", "events"\]\s*\}/.test(socialGraphDependencies) ||
+  !/#\[cfg\(not\(feature = "index"\)\)\]\s*\{\s*&\["events"\]\s*\}/.test(socialGraphDependencies) ||
+  socialGraphDependencies.includes('"outbox"')
+) {
+  fail(`${socialGraphModulePath} must use Events regardless of Index and keep delivery transport out of its dependencies`);
+}
+if ([socialGraph, productionSocialGraphModule].some((source) => source.includes('PostgresIndexQueryPort::new'))) {
   fail('Social Graph module composition must not construct the query port');
 }
 

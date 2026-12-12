@@ -28,6 +28,8 @@ use super::*;
 
 #[path = "channel_projection_lifecycle.rs"]
 mod channel_projection_lifecycle;
+#[path = "warehouse_fanout.rs"]
+mod warehouse_fanout;
 
 type TestResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const SECOND: Uuid = Uuid::from_u128(31);
@@ -62,21 +64,7 @@ async fn exercise(fixture: &Fixture) -> TestResult<()> {
              ('{VARIANT}', '{TENANT}', '{PRODUCT_A}', 'sku-one', 'deny'),
              ('{SECOND}', '{TENANT}', '{PRODUCT_B}', 'sku-two', 'deny');"
     )).await?;
-    let manager = SchemaManager::new(db);
-    for migration in rustok_inventory::InventoryModule.migrations() {
-        if matches!(
-            migration.name(),
-            "m20250130_000016_create_commerce_inventory"
-                | "m20260411_000001_add_stock_location_translations"
-                | "m20261021_000024_create_inventory_return_restocks"
-                | "m20261101_000025_create_shipment_stock_proofs"
-                | "m20261212_000029_index_stock_location_refresh_fanout"
-                | "m20261212_000030_create_channel_stock_backfills"
-        ) {
-            migration.up(&manager).await?;
-        }
-    }
-    SysEventsMigration.up(&manager).await?;
+    migrate_inventory_owner(db).await?;
     db.execute_unprepared(&format!(
         "INSERT INTO stock_locations (id, tenant_id, code) VALUES ('{location}', '{TENANT}', 'default');
          INSERT INTO inventory_items (id, variant_id, sku) VALUES
@@ -377,6 +365,25 @@ async fn exercise(fixture: &Fixture) -> TestResult<()> {
         row.available,
     )
     .await?;
+    Ok(())
+}
+
+async fn migrate_inventory_owner(db: &DatabaseConnection) -> TestResult<()> {
+    let manager = SchemaManager::new(db);
+    for migration in rustok_inventory::InventoryModule.migrations() {
+        if matches!(
+            migration.name(),
+            "m20250130_000016_create_commerce_inventory"
+                | "m20260411_000001_add_stock_location_translations"
+                | "m20261021_000024_create_inventory_return_restocks"
+                | "m20261101_000025_create_shipment_stock_proofs"
+                | "m20261212_000029_index_stock_location_refresh_fanout"
+                | "m20261212_000030_create_channel_stock_backfills"
+        ) {
+            migration.up(&manager).await?;
+        }
+    }
+    SysEventsMigration.up(&manager).await?;
     Ok(())
 }
 

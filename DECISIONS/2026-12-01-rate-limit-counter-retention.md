@@ -3,7 +3,7 @@
 - Date: 2026-12-01
 - Decision status: Accepted
 - Implementation status: In progress
-- Owners: `apps/server`
+- Owners: `apps/server`, `rustok-cache`
 - Extends: [Request trust](./2026-04-03-request-trust-and-tenant-hardening.md)
 - Supersedes: None
 - Superseded by: None
@@ -26,8 +26,11 @@ live windows, and cleanup retains its runtime-owned task.
 
 ## Sources of truth and ownership
 
-The rate limiter owns its counter and window state. HTTP and GraphQL
-adapters retain their existing key, namespace and error mapping contracts.
+The host rate limiter owns quota policy, window configuration and local
+non-evicting counters. The Cache module owns the Redis fixed-window
+counter primitive, connection lifecycle, key encoding, script and health
+probe. HTTP and GraphQL adapters retain their existing key, namespace and
+error mapping contracts. Redis failure must not fall back to local quota.
 The Request trust ADR additionally requires HTTP to charge IP before any
 optional bearer scope. Each counter charge retains its own window; this is
 not a multi-key transaction, and a failed secondary charge does not refund

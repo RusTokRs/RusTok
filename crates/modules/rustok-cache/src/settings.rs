@@ -55,6 +55,42 @@ fn resolve_redis_url_from(
         .map(|value| value.trim().to_string())
         .find(|value| !value.is_empty())
 }
+/// Deployment policy, distinct from the admin document's effective mode.
+/// Auto preserves the historical explicit URL/environment precedence.
+/// Memory never consults Redis environment variables. Redis requires a
+/// shared primary, even if no usable target was supplied.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CacheDeploymentMode {
+    #[default]
+    Auto,
+    #[serde(alias = "in-memory", alias = "moka")]
+    Memory,
+    Redis,
+}
+
+impl CacheDeploymentMode {
+    pub fn resolve_url(self, explicit_url: Option<&str>) -> Option<String> {
+        self.resolve_url_from(explicit_url, |name| std::env::var(name).ok())
+    }
+
+    fn resolve_url_from(
+        self,
+        explicit_url: Option<&str>,
+        lookup: impl Fn(&str) -> Option<String>,
+    ) -> Option<String> {
+        match self {
+            Self::Memory => None,
+            Self::Auto | Self::Redis => resolve_redis_url_from(explicit_url, lookup),
+        }
+    }
+
+    /// Whether the selected policy requires a Redis primary.
+    pub fn requires_redis(self, resolved_url: Option<&str>) -> bool {
+        self == Self::Redis || (self == Self::Auto && resolved_url.is_some())
+    }
+}
+
 const VALID_URL_SCHEMES: [&str; 2] = ["redis", "rediss"];
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,7 +150,7 @@ struct RedisTargetIdentity {
 /// Typed error for Redis URL parsing and composition.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RedisUrlError {
-    #[error("redis_url '{url}' is not a valid URL: {error}")]
+    #[error("redis_url is not a valid URL: {error}")]
     InvalidUrl { url: String, error: String },
     #[error("redis_url must use one of the schemes {valid}, got '{actual}'")]
     InvalidScheme { valid: String, actual: String },
@@ -142,7 +178,9 @@ impl From<RedisUrlError> for String {
 
 fn parse_redis_url(url: &str) -> Result<url::Url, RedisUrlError> {
     let parsed = url::Url::parse(url).map_err(|error| RedisUrlError::InvalidUrl {
-        url: url.to_string(),
+        // Retain the existing typed error shape, but never the raw input:
+        // even an unparsable target can contain credentials.
+        url: "[redacted]".to_string(),
         error: error.to_string(),
     })?;
     if !VALID_URL_SCHEMES.contains(&parsed.scheme()) {
@@ -249,12 +287,13 @@ pub fn redis_url_has_password(url: &str) -> bool {
 /// Remove the password from a Redis URL, keeping any ACL username.
 ///
 /// This is the redaction policy for documents a client may see: a username is not a secret, the
-/// password always is. A URL that does not parse is returned unchanged (validation reports it), and
-/// a URL whose password cannot be removed yields an empty string — a document that is presented as
-/// credential-free must never carry a credential.
+/// password always is. Unparsable targets and failed password removal yield an
+/// empty string: a document presented as credential-free must never carry an
+/// unverified raw target. Validation and runtime health report malformed targets
+/// separately.
 pub fn redis_url_without_password(url: &str) -> String {
     let Ok(mut parsed) = parse_redis_url(url) else {
-        return url.to_string();
+        return String::new();
     };
     if parsed.password().is_none() {
         return parsed.to_string();
@@ -275,7 +314,7 @@ pub fn redis_url_without_password(url: &str) -> String {
 /// [`redis_url_without_password`].
 pub fn redis_url_without_credentials(url: &str) -> String {
     let Ok(mut parsed) = parse_redis_url(url) else {
-        return url.to_string();
+        return String::new();
     };
     if parsed.password().is_none() && parsed.username().is_empty() {
         return parsed.to_string();
@@ -287,7 +326,8 @@ pub fn redis_url_without_credentials(url: &str) -> String {
     parsed.to_string()
 }
 
-/// Strip the password from a Redis URL and report whether one was present.
+/// Mask the URL password, or drop an invalid URL. The boolean indicates
+/// whether the caller must replace its original value.
 fn redact_url_password(url: &str) -> (String, bool) {
     match parse_redis_url(url) {
         Ok(mut parsed) => {
@@ -304,7 +344,7 @@ fn redact_url_password(url: &str) -> (String, bool) {
             }
             (parsed.to_string(), true)
         }
-        Err(_) => (url.to_string(), false),
+        Err(_) => (String::new(), true),
     }
 }
 
@@ -377,15 +417,21 @@ impl CacheSettings {
             .filter(|url| !url.is_empty())
             .map(str::to_string)
             .or_else(crate::resolve_redis_url);
-        let Some(url) = resolved else {
+        Self::for_resolved_target(resolved.as_deref())
+    }
+
+    /// Describe an already selected runtime target without consulting the
+    /// environment. None is an explicit memory-only runtime, not auto mode.
+    pub fn for_resolved_target(redis_url: Option<&str>) -> Self {
+        let Some(url) = redis_url else {
             return Self::default();
         };
         let mut settings = Self {
             mode: DEFAULT_REDIS_MODE.to_string(),
-            redis_url: url.clone(),
+            redis_url: url.to_string(),
             ..Self::default()
         };
-        if let Ok(parsed) = parse_redis_url(&url) {
+        if let Ok(parsed) = parse_redis_url(url) {
             if let Some(host) = parsed.host_str() {
                 settings.redis_host = host.to_string();
             }
@@ -593,6 +639,33 @@ mod tests {
         assert_eq!(resolve_redis_url_from(None, |_| Some(String::new())), None);
     }
 
+    #[test]
+    fn deployment_mode_controls_resolution_without_changing_auto_precedence() {
+        let env = |name: &str| match name {
+            "RUSTOK_REDIS_URL" => Some("redis://environment:6379/0".to_string()),
+            _ => None,
+        };
+        assert_eq!(
+            CacheDeploymentMode::Memory.resolve_url_from(Some("redis://explicit:6379/0"), |_| {
+                panic!("memory policy must not read the Redis environment")
+            }),
+            None
+        );
+        for mode in [CacheDeploymentMode::Auto, CacheDeploymentMode::Redis] {
+            assert_eq!(
+                mode.resolve_url_from(Some(" redis://explicit:6379/0 "), env).as_deref(),
+                Some("redis://explicit:6379/0")
+            );
+            assert_eq!(
+                mode.resolve_url_from(Some(" "), env).as_deref(),
+                Some("redis://environment:6379/0")
+            );
+        }
+        assert!(!CacheDeploymentMode::Auto.requires_redis(None));
+        assert!(!CacheDeploymentMode::Memory.requires_redis(None));
+        assert!(CacheDeploymentMode::Redis.requires_redis(None));
+    }
+
     fn redis_settings(url: &str) -> CacheSettings {
         CacheSettings {
             mode: DEFAULT_REDIS_MODE.to_string(),
@@ -770,10 +843,25 @@ mod tests {
 
         assert_eq!(redis_url_without_password(url), url);
         assert_eq!(redis_url_without_credentials(url), url);
-        // Unparsable input is returned unchanged: `validate` is the owner of parse errors, and
-        // silently rewriting an unknown document would hide them.
-        assert_eq!(redis_url_without_password("not a url"), "not a url");
-        assert_eq!(redis_url_without_credentials("not a url"), "not a url");
+        // Redaction is not validation: unknown input must not escape as an
+        // ostensibly credential-free URL.
+        assert_eq!(redis_url_without_password("not a url"), "");
+        assert_eq!(redis_url_without_credentials("not a url"), "");
+    }
+
+    #[test]
+    fn invalid_targets_cannot_leak_credentials_in_redaction_or_parse_errors() {
+        let raw = "redis://app:malformed-secret@cache.internal:invalid-port/0";
+        let settings = redis_settings(raw);
+        let errors = settings.validate().unwrap_err();
+        assert!(!errors.join(" ").contains("malformed-secret"));
+        assert!(!format!("{:?}", parse_redis_url(raw).unwrap_err()).contains("malformed-secret"));
+        assert_eq!(redis_url_without_password(raw), "");
+        assert_eq!(redis_url_without_credentials(raw), "");
+        let redacted = settings.redacted_for_client();
+        assert!(redacted.redis_url.is_empty());
+        assert_eq!(redacted.mode, DEFAULT_REDIS_MODE);
+        assert_eq!(settings.redis_url, raw);
     }
 
     #[test]
@@ -893,6 +981,17 @@ mod tests {
         if settings.resolved_url().is_none() {
             assert_eq!(settings.mode, DEFAULT_CACHE_MODE);
         }
+    }
+
+    #[test]
+    fn resolved_target_projection_does_not_resolve_the_environment_again() {
+        let memory = CacheSettings::for_resolved_target(None);
+        assert_eq!(memory.mode, DEFAULT_CACHE_MODE);
+        assert!(memory.redis_url.is_empty());
+        let redis = CacheSettings::for_resolved_target(Some("redis://cache.internal:6380/4"));
+        assert_eq!(redis.mode, DEFAULT_REDIS_MODE);
+        assert_eq!(redis.redis_url, "redis://cache.internal:6380/4");
+        assert_eq!(redis.redis_db, 4);
     }
 
     #[test]

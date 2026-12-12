@@ -73,6 +73,36 @@ instance is part of that identity, so two callers get the same backend exactly w
 the same backend — a caller with a stricter breaker policy is never handed a backend built for
 another one.
 
+## Deployment mode
+
+`CacheDeploymentMode` is the startup policy, not an indication of current
+connectivity. `CacheService::from_mode` selects its target once.
+
+- `auto` (default): explicit URL, then RUSTOK_REDIS_URL, then REDIS_URL,
+  then memory. Existing `from_url` and `from_env` calls retain auto semantics.
+- `memory`: no Redis target and no environment lookup; the host rejects
+  contradictory explicit URLs and enabled distributed rate limiting.
+- `redis`: requires a target (same URL precedence). The host rejects
+  missing targets at settings validation; a directly constructed runtime
+  with a missing/unusable client remains degraded, not healthy memory.
+
+Redis-backed ordinary values may still use the existing bounded fallback.
+Shared invalidation and generation operations with a required but absent
+client return errors, never a successful local-only operation. The legacy
+Redis status field/metric `url_present` denotes requested Redis, including
+explicit Redis mode without a target. Effective settings remain a
+memory/Redis projection of the selected runtime, not a live mode editor.
+Changing policy or target requires a new runtime/restart.
+
+## Runtime settings projection
+
+`CacheSettings::for_resolved_target` describes the already selected
+CacheService target without consulting the environment again. Its
+`None` means memory-only runtime; `for_deployment` retains environment
+resolution for deployment input. Client redaction drops malformed URLs
+rather than returning unverified raw credentials. The selected runtime
+target is not changed by redaction. URL parse diagnostics omit raw input.
+
 ## Typed local value storage
 
 Use `LocalCache<K, V>` for bounded process-local typed values that do not
@@ -94,14 +124,34 @@ for values that require Redis/Moka backend selection, shared namespace
 generations, and degraded-mode recovery. Use distributed coordination APIs
 where the shared primary is authoritative; do not substitute LocalCache.
 
-Locale, Channel, Flex field definitions and RBAC permission snapshots in
-the server use this API. Synchronous owner invalidation boundaries can
+Locale, Channel, Flex field definitions, RBAC permission snapshots and
+Marketplace registry catalog/detail caches in the server use this API. Synchronous owner invalidation boundaries can
 call `invalidate_all_now` after rotating their admission fence;
 `invalidate_all` also awaits pending maintenance. Neither operation drains
 in-flight owner loaders. `settle_maintenance` is for eviction/accounting,
 not authorization or generation validation.
 Storage isolation, coalescing/error, per-value TTL and synchronous-clear
 regressions are authored, not executed.
+
+## Distributed fixed-window counters
+
+With the Redis feature, `CacheService::redis_fixed_window_counter`
+creates a namespace-scoped `RedisFixedWindowCounter` using the configured
+primary. The operation atomically charges a counter with a bounded
+millisecond window and returns the validated count and remaining lifetime
+rounded up to seconds. Clones share a reconnecting connection slot.
+Connection acquisition (including contention) and command execution are
+individually bounded; errors are typed and omit raw backend replies.
+The existing hashed v1 key format and script are preserved.
+
+This is admission coordination, not ordinary cache storage. Redis errors,
+invalid results and timeouts fail closed, with no local fallback or
+application-level retry of an ambiguous charge. Health checks exercise
+creation and increment on a unique short-lived probe. The host owns
+limit policy, HTTP/GraphQL responses and its separate non-evicting local
+quota implementation. Redis retention and failover durability require
+deployment guarantees; this API does not prove them. Focused regressions,
+including the existing isolated live Redis test, are authored, not run.
 
 ## Atomic compare-and-set
 

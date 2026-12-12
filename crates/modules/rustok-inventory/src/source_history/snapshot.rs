@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rustok_api::sha256_digest;
 use sea_orm::{
@@ -7,7 +7,7 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
-use super::{InventorySourceError as E, MAX_SOURCE_LEVELS};
+use super::{InventorySourceError as E, MAX_SOURCE_LEVELS, MAX_SOURCE_PAGE};
 use crate::entities::{inventory_item, inventory_level, stock_location};
 
 pub(super) struct Snapshot {
@@ -99,6 +99,15 @@ pub(super) async fn capture_with_budget<C: ConnectionTrait>(
         return Err(E::LimitExceeded);
     }
     let locations: BTreeSet<_> = levels.iter().map(|level| level.location_id).collect();
+    prove_locations(conn, tenant, &locations).await?;
+    summarize(variant, parent, item, &levels)
+}
+
+async fn prove_locations<C: ConnectionTrait>(
+    conn: &C,
+    tenant: Uuid,
+    locations: &BTreeSet<Uuid>,
+) -> Result<(), E> {
     let proved = stock_location::Entity::find()
         .select_only()
         .column(stock_location::Column::Id)
@@ -108,10 +117,111 @@ pub(super) async fn capture_with_budget<C: ConnectionTrait>(
         .into_tuple::<Uuid>()
         .all(conn)
         .await?;
-    if proved.into_iter().collect::<BTreeSet<_>>() != locations {
+    if proved.into_iter().collect::<BTreeSet<_>>() != *locations {
         return Err(E::StateUnverified);
     }
-    summarize(variant, parent, item, &levels)
+    Ok(())
+}
+
+/// Capture a whole bounded warehouse page using one read per owner relation.
+/// The location writer holds the exclusive Inventory source gate. The caller
+/// supplies the original Variant/item bindings and the remaining edit budget.
+pub(super) async fn capture_location_page<C: ConnectionTrait>(
+    conn: &C,
+    tenant: Uuid,
+    location: Uuid,
+    bindings: &[(Uuid, Uuid)],
+    allowance: usize,
+) -> Result<Vec<Snapshot>, E> {
+    if bindings.is_empty()
+        || bindings.len() > MAX_SOURCE_PAGE
+        || allowance == 0
+        || allowance > MAX_SOURCE_LEVELS
+    {
+        return Err(E::LimitExceeded);
+    }
+    let mut items_by_variant: BTreeMap<_, _> = bindings.iter().copied().collect();
+    let mut levels_by_item: BTreeMap<_, Vec<Level>> = bindings
+        .iter()
+        .map(|&(_, item)| (item, Vec::new()))
+        .collect();
+    if tenant.is_nil()
+        || location.is_nil()
+        || items_by_variant.len() != bindings.len()
+        || levels_by_item.len() != bindings.len()
+        || bindings
+            .iter()
+            .any(|(variant, item)| variant.is_nil() || item.is_nil())
+    {
+        return Err(E::StateUnverified);
+    }
+
+    let variants = items_by_variant.keys().copied().collect::<Vec<_>>();
+    let references = rustok_product::services::catalog_references::find_variant_references_in_conn(
+        conn, tenant, &variants,
+    )
+    .await?;
+    let mut parents: BTreeMap<_, _> = references
+        .iter()
+        .map(|row| (row.variant_id, row.product_id))
+        .collect();
+    if references.len() != bindings.len() || parents.len() != bindings.len() {
+        return Err(E::StateUnverified);
+    }
+    let items = inventory_item::Entity::find()
+        .select_only()
+        .column(inventory_item::Column::Id)
+        .column(inventory_item::Column::VariantId)
+        .filter(inventory_item::Column::VariantId.is_in(variants))
+        .limit((bindings.len() + 1) as u64)
+        .into_model::<Item>()
+        .all(conn)
+        .await?;
+    for item in items {
+        if items_by_variant.remove(&item.variant_id) != Some(item.id) {
+            return Err(E::StateUnverified);
+        }
+    }
+    if !items_by_variant.is_empty() {
+        return Err(E::StateUnverified);
+    }
+
+    let levels = inventory_level::Entity::find()
+        .select_only()
+        .column(inventory_level::Column::Id)
+        .column(inventory_level::Column::InventoryItemId)
+        .column(inventory_level::Column::LocationId)
+        .column(inventory_level::Column::StockedQuantity)
+        .column(inventory_level::Column::ReservedQuantity)
+        .column(inventory_level::Column::IncomingQuantity)
+        .filter(inventory_level::Column::InventoryItemId.is_in(levels_by_item.keys().copied()))
+        .order_by_asc(inventory_level::Column::Id)
+        .limit((allowance + 1) as u64)
+        .into_model::<Level>()
+        .all(conn)
+        .await?;
+    if levels.len() > allowance {
+        return Err(E::LimitExceeded);
+    }
+    let locations = levels.iter().map(|level| level.location_id).collect();
+    prove_locations(conn, tenant, &locations).await?;
+    for level in levels {
+        levels_by_item
+            .get_mut(&level.inventory_item_id)
+            .ok_or(E::StateUnverified)?
+            .push(level);
+    }
+    bindings
+        .iter()
+        .map(|&(variant, item)| {
+            let levels = levels_by_item.remove(&item).ok_or(E::StateUnverified)?;
+            if !levels.iter().any(|level| level.location_id == location) {
+                return Err(E::StateUnverified);
+            }
+            let parent = parents.remove(&variant).ok_or(E::StateUnverified)?;
+            summarize(variant, parent, item, &levels)
+        })
+        .collect()
 }
 
 pub(super) fn summarize(

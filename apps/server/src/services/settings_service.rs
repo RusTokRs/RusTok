@@ -753,17 +753,6 @@ impl SettingsService {
             }
         }
 
-        // Keep the aggregate view consistent with `get`: the `cache` target is deployment-owned,
-        // so a stored row must not be presented as the effective configuration.
-        for entry in result.iter_mut() {
-            if entry.0 == category::CACHE {
-                entry.1.settings = redact_secrets(
-                    category::CACHE,
-                    Self::yaml_defaults_for(ctx, category::CACHE),
-                );
-            }
-        }
-
         result.sort_by(|a, b| a.0.cmp(&b.0));
         Ok(result)
     }
@@ -771,7 +760,7 @@ impl SettingsService {
     /// Upsert settings for a supported generic category.
     ///
     /// Persists settings and outbox domain event atomically within a transaction.
-    /// Returns the stored and redacted `Value`.
+    /// Returns the effective redacted document (deployment projection for cache).
     #[tracing::instrument(
         skip(ctx, event_bus, settings, validators),
         fields(tenant_id = %tenant_id, category = %cat),
@@ -1001,16 +990,17 @@ impl SettingsService {
             category::EMAIL => serde_json::to_value(&rs.email).unwrap_or(Value::Null),
             category::RATE_LIMIT => serde_json::to_value(&rs.rate_limit).unwrap_or(Value::Null),
             category::FEATURES => serde_json::to_value(&rs.features).unwrap_or(Value::Null),
-            category::CACHE => serde_json::to_value(rustok_cache::CacheSettings::for_deployment(
-                rs.cache.redis_url.as_deref(),
-            ))
-            .unwrap_or(Value::Null),
+            category::CACHE => serde_json::to_value(deployment_cache_settings(ctx))
+                .unwrap_or(Value::Null),
             _ => Value::Null,
         }
     }
 }
 
 fn project_settings_document(ctx: &ServerRuntimeContext, cat: &str, settings: Value) -> Value {
+    if cat == category::CACHE {
+        return redact_secrets(cat, SettingsService::yaml_defaults_for(ctx, cat));
+    }
     let mut settings = redact_secrets(cat, settings);
     if cat == category::FEATURES {
         let mut object = match settings {
@@ -1073,12 +1063,9 @@ fn redact_secrets(cat: &str, mut settings: Value) -> Value {
                 if object.contains_key("redisPassword") {
                     object.insert("redisPassword".to_string(), Value::String(String::new()));
                 }
-                if let Some(redis_url) = object.get("redis_url").and_then(Value::as_str)
-                    && rustok_cache::redis_url_has_password(redis_url)
-                {
-                    // The crate owns both the decision and the stripping: a URL that still carries
-                    // the password is rewritten, and a failed rewrite yields an empty URL rather
-                    // than the original secret.
+                if let Some(redis_url) = object.get("redis_url").and_then(Value::as_str) {
+                    // A parse failure is not evidence that a URL has no
+                    // password. Always apply the owner's fail-closed redaction.
                     let redacted = rustok_cache::redis_url_without_password(redis_url);
                     object.insert("redis_url".to_string(), Value::String(redacted));
                 }
@@ -1344,7 +1331,8 @@ fn preserve_cache_secret_fields(existing: Value, mut incoming: Value) -> Value {
 
 /// Deployment-resolved cache settings: the only truthful description of the runtime target.
 fn deployment_cache_settings(ctx: &ServerRuntimeContext) -> rustok_cache::CacheSettings {
-    rustok_cache::CacheSettings::for_deployment(ctx.settings().cache.redis_url.as_deref())
+    let cache = crate::services::cache_runtime::ensure_cache_service(ctx);
+    cache.settings_projection()
 }
 
 /// Redis target of a settings document, with the password stripped.
@@ -1406,7 +1394,9 @@ fn prepare_cache_settings_for_write(
     // The stored row is an audit mirror that the runtime never reads, so it must not become a
     // second copy of the deployment secret. The response is redacted by `redact_secrets` anyway;
     // this keeps the *stored* document free of credentials.
-    let mut storable = parsed;
+    // Mirror canonical runtime fields, not redundant host/port values supplied
+    // by the client alongside an explicit URL.
+    let mut storable = deployment;
     storable.redis_password.clear();
     let storable_url = rustok_cache::redis_url_without_credentials(storable.redis_url.trim());
     storable.redis_url = storable_url;
@@ -1847,6 +1837,21 @@ mod tests {
         assert_eq!(value["redis_url"], "redis://127.0.0.1:6379/0");
     }
 
+    #[tokio::test]
+    async fn malformed_runtime_cache_target_is_redacted_without_claiming_memory_mode() {
+        let ctx = cache_context(Some(
+            "redis://app:malformed-secret@cache.internal:invalid-port/0",
+        )).await;
+        let projected = project_settings_document(&ctx, category::CACHE, Value::Null);
+        assert_eq!(projected["mode"], "redis");
+        assert_eq!(projected["redis_url"], "");
+        assert_eq!(projected["redis_password"], "");
+        assert!(!projected.to_string().contains("malformed-secret"));
+        let cache = crate::services::cache_runtime::ensure_cache_service(&ctx);
+        assert!(cache.redis_configuration_present());
+        assert!(!cache.redis_client_initialized());
+    }
+
     async fn cache_context(deployment_url: Option<&str>) -> ServerRuntimeContext {
         let db = sea_orm::Database::connect("sqlite::memory:")
             .await
@@ -2001,6 +2006,34 @@ mod tests {
             error.to_string().contains("deployment configuration"),
             "unexpected error: {error}"
         );
+    }
+
+    #[tokio::test]
+    async fn cache_settings_projection_uses_the_registered_service_for_reads_and_writes() {
+        let ctx = cache_context(Some("redis://stale-config.internal:6379/0")).await;
+        ctx.shared_insert(rustok_cache::CacheService::from_url(Some(
+            "redis://app:runtime-secret@active-cache.internal:6380/2",
+        )));
+        let expected = project_settings_document(&ctx, category::CACHE, Value::Null);
+        assert_eq!(expected["mode"], "redis");
+        assert_eq!(expected["redis_host"], "active-cache.internal");
+        assert_eq!(expected["redis_port"], 6380);
+        assert_eq!(expected["redis_db"], 2);
+        assert_eq!(expected["redis_url"], "redis://app@active-cache.internal:6380/2");
+        assert!(!expected.to_string().contains("runtime-secret"));
+
+        let mut incoming = expected.clone();
+        incoming["redis_host"] = json!("unrelated.internal");
+        incoming["redis_port"] = json!(1234);
+        let stored = prepare_cache_settings_for_write(&ctx, incoming).unwrap();
+        assert_eq!(stored["redis_host"], "active-cache.internal");
+        assert_eq!(stored["redis_port"], 6380);
+        assert_eq!(stored["redis_url"], "redis://active-cache.internal:6380/2");
+        assert_eq!(project_settings_document(&ctx, category::CACHE, stored), expected);
+        assert!(prepare_cache_settings_for_write(
+            &ctx,
+            json!({"mode": "redis", "redis_url": "redis://stale-config.internal:6379/0"}),
+        ).is_err());
     }
 
     #[tokio::test]

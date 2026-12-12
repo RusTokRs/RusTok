@@ -61,9 +61,14 @@ Events → Index listener and original facts; an old projection is
 inadmissible until refreshed. The expected allowlist fences competing edits,
 and a retry of the desired allowlist publishes nothing. Without an active
 source baseline it cannot certify refreshed Index data. The command is
-bounded to 128 affected Variants and 4,096 verified levels: overflow or failed
-publication rolls back the complete warehouse edit. Larger changes need a
-separate bounded staging workflow. This adds no public command.
+bounded to 1,024 affected Variants and 4,096 verified levels across the full
+edit. Inventory verifies the native Product, item, location and level bindings
+in pages of at most 128 Variants without committing a partial page. Overflow or
+a failure in a later page rolls back the whole warehouse edit and all Events.
+The broad runner exercises an edit at the Variant limit, refuses one SKU over,
+and verifies current channel rows and replay after the native Events listener
+runs. Work beyond those bounds still needs a separate staging workflow. This
+adds no public command.
 
 The separate `refresh_channel_stock_index` operation persists one explicit
 Channel/Variant batch in the configured Index destination. In one native

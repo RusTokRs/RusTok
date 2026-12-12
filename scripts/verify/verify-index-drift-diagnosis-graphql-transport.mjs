@@ -112,6 +112,16 @@ requireMarkers("doc", [
 requireMarkers("operatorDoc", ["IndexDriftDiagnosisOperatorRuntime"]);
 requireMarkers("plan", ["M6 guarded exact-entity drift diagnosis operator"]);
 
+// A completion claim for a different milestone, such as M7's retained Iggy
+// evidence, is not a claim about execution of this M6 transport.
+const planLines = content.plan.split(/\r?\n/);
+const m6Start = planLines.indexOf("### M6 - Rebuild and reconciliation");
+const m6End = planLines.findIndex((line, index) => index > m6Start && /^#{1,3} /.test(line));
+if (m6Start < 0 || m6End <= m6Start + 1) {
+  throw new Error("missing bounded M6 rebuild and reconciliation plan section");
+}
+const m6Plan = planLines.slice(m6Start + 1, m6End).join("\n");
+
 for (const claim of [
   "tests passed",
   "GraphQL execution passed",
@@ -122,7 +132,7 @@ for (const claim of [
   if (
     content.doc.toLowerCase().includes(claim.toLowerCase()) ||
     content.operatorDoc.toLowerCase().includes(claim.toLowerCase()) ||
-    content.plan.toLowerCase().includes(claim.toLowerCase())
+    m6Plan.toLowerCase().includes(claim.toLowerCase())
   ) {
     throw new Error(`forbidden completion claim: ${claim}`);
   }

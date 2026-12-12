@@ -1228,7 +1228,16 @@ where
             &issuer, &issuance_digest, authorizer).await?;
         // The concrete issuer is consumed. No public resume/issuance entry
         // point, and no arbitrary callback can return pre-issued credentials.
+        let (cleanup_id, issuer_id) = issuer.principal_identity_digests()?;
         let credential = issuer.issue_once(&identity, &issuance_digest).await?;
+        // Recheck both immutable roles before handing a returned session to
+        // the executor. A denied session leaves the attempt unresolved.
+        let tx = crate::backend::begin_fenced_transaction(&self.db).await.map_err(snapshot_storage_error)?;
+        let backend = SupportedBackend::new(tx.get_database_backend()).map_err(snapshot_storage_error)?;
+        crate::storage_cutover::principal_purpose::bind_restore_pair_on(
+            &tx, backend, &cleanup_id, &issuer_id,
+        ).await.map_err(snapshot_storage_error)?;
+        tx.commit().await.map_err(snapshot_storage_error)?;
         executor.execute_once(identity, credential).await
     }
 

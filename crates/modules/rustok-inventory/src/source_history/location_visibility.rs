@@ -17,6 +17,8 @@ use super::{
 };
 
 const MAX_LOCATION_CHANNELS: usize = 64;
+/// Maximum affected Variants in one atomic warehouse visibility edit.
+pub const MAX_LOCATION_VISIBILITY_VARIANTS: usize = 1_024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StockLocationChannelVisibilityChange {
@@ -35,7 +37,8 @@ impl InventorySourceHistory {
     /// Update one PostgreSQL location's channel allowlist and atomically queue
     /// the original Inventory source refreshes. An empty allowlist means all
     /// channels. A repeated desired state is a no-op. A changed expected state
-    /// or fan-out larger than one source page is refused, not partially applied.
+    /// or fan-out beyond the complete Variant/level bounds is refused. Owner
+    /// proof is batched, but the new allowlist and all facts commit together.
     pub async fn set_location_channel_visibility(
         &self,
         context: &PortContext,
@@ -129,28 +132,32 @@ async fn change_visibility(
             )
             .filter(inventory_level::Column::LocationId.eq(location_id))
             .order_by_asc(inventory_level::Column::InventoryItemId)
-            .limit((MAX_SOURCE_PAGE + 1) as u64)
+            .limit((MAX_LOCATION_VISIBILITY_VARIANTS + 1) as u64)
             .into_tuple::<(Uuid, Uuid)>()
             .all(tx)
             .await?;
-        if affected.len() > MAX_SOURCE_PAGE {
+        if affected.len() > MAX_LOCATION_VISIBILITY_VARIANTS {
             return Err(E::LimitExceeded);
         }
+        let mut seen = std::collections::BTreeSet::new();
+        if affected.iter().any(|(variant, _)| !seen.insert(*variant)) {
+            return Err(E::StateUnverified);
+        }
         let mut remaining = MAX_SOURCE_LEVELS;
-        for (variant, item) in affected {
-            let snapshot =
-                super::snapshot::capture_with_budget(tx, tenant, variant, remaining).await?;
-            remaining = remaining
-                .checked_sub(snapshot.level_count)
-                .ok_or(E::LimitExceeded)?;
-            if snapshot.item_id != item {
-                return Err(E::StateUnverified);
+        for page in affected.chunks(MAX_SOURCE_PAGE) {
+            let snapshots =
+                super::snapshot::capture_location_page(tx, tenant, location_id, page, remaining)
+                    .await?;
+            for snapshot in snapshots {
+                remaining = remaining
+                    .checked_sub(snapshot.level_count)
+                    .ok_or(E::LimitExceeded)?;
+                super::writer::invalidate_unchanged_stock(
+                    tx, events, tenant, baseline, snapshot, actor,
+                )
+                .await?;
+                invalidated_variants += 1;
             }
-            super::writer::invalidate_unchanged_stock(
-                tx, events, tenant, baseline, snapshot, actor,
-            )
-            .await?;
-            invalidated_variants += 1;
         }
     }
     visibility.insert(

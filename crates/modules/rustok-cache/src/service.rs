@@ -10,7 +10,7 @@ use rustok_core::CircuitBreakerConfig;
 use rustok_core::{CacheBackend, InMemoryCacheBackend};
 
 use crate::instrumentation::InstrumentedCacheBackend;
-use crate::settings::resolve_redis_url;
+use crate::settings::{CacheDeploymentMode, CacheSettings};
 
 pub const MAX_CACHE_INVALIDATION_CHANNEL_BYTES: usize = 256;
 pub const MAX_CACHE_INVALIDATION_KEY_BYTES: usize = 4 * 1024;
@@ -172,6 +172,7 @@ pub struct CacheService {
     /// configured Redis can never look healthy while the build serves a
     /// memory-only cache.
     redis_url: Option<String>,
+    deployment_mode: CacheDeploymentMode,
     #[cfg(feature = "redis-cache")]
     redis_client: Option<redis::Client>,
     default_backend_options: CacheBackendOptions,
@@ -209,33 +210,47 @@ impl CacheService {
         Self::from_url(None)
     }
 
-    /// Build from an explicit URL, falling back to env vars when `url` is `None`.
-    ///
-    /// Priority: `url` argument → `RUSTOK_REDIS_URL` → `REDIS_URL`.
-    /// Pass `Some(url)` to override env vars (e.g. from `settings.rustok.cache.redis_url`).
-    #[cfg(feature = "redis-cache")]
+    /// Historical auto mode: explicit URL, then environment, then memory.
     pub fn from_url(url: Option<&str>) -> Self {
-        Self::from_url_with_options(url, CacheBackendOptions::default())
+        Self::from_mode(CacheDeploymentMode::Auto, url)
     }
 
-    #[cfg(not(feature = "redis-cache"))]
-    pub fn from_url(_url: Option<&str>) -> Self {
-        Self::from_url_with_options(_url, CacheBackendOptions::default())
+    /// Select a deployment mode once for the lifetime of this service.
+    /// Redis mode without a target remains configured but unavailable.
+    pub fn from_mode(mode: CacheDeploymentMode, url: Option<&str>) -> Self {
+        Self::from_mode_with_options(mode, url, CacheBackendOptions::default())
     }
 
-    /// Build from an explicit URL and service-wide backend defaults.
-    #[cfg(feature = "redis-cache")]
     pub fn from_url_with_options(url: Option<&str>, options: CacheBackendOptions) -> Self {
-        let redis_url = url
-            .map(|s| s.to_string())
-            .filter(|s| !s.trim().is_empty())
-            .or_else(resolve_redis_url);
+        Self::from_mode_with_options(CacheDeploymentMode::Auto, url, options)
+    }
+
+    pub fn from_mode_with_options(
+        mode: CacheDeploymentMode,
+        url: Option<&str>,
+        options: CacheBackendOptions,
+    ) -> Self {
+        Self::from_resolved_mode(mode, mode.resolve_url(url), options)
+    }
+
+    fn from_resolved_mode(
+        mode: CacheDeploymentMode,
+        redis_url: Option<String>,
+        options: CacheBackendOptions,
+    ) -> Self {
+        let redis_required = mode.requires_redis(redis_url.as_deref());
+        #[cfg(feature = "redis-cache")]
         let redis_client = redis_url
             .as_ref()
-            .and_then(|u| redis::Client::open(u.as_str()).ok());
-        let invalidations = CacheInvalidationService::new(redis_client.clone());
+            .and_then(|url| redis::Client::open(url.as_str()).ok());
+        #[cfg(feature = "redis-cache")]
+        let invalidations = CacheInvalidationService::new(redis_required, redis_client.clone());
+        #[cfg(not(feature = "redis-cache"))]
+        let invalidations = CacheInvalidationService::new(redis_required);
         Self {
             redis_url,
+            deployment_mode: mode,
+            #[cfg(feature = "redis-cache")]
             redis_client,
             default_backend_options: options,
             loaders: Arc::new(CacheLoadCoordinator::default()),
@@ -245,24 +260,24 @@ impl CacheService {
         }
     }
 
-    #[cfg(not(feature = "redis-cache"))]
-    pub fn from_url_with_options(url: Option<&str>, options: CacheBackendOptions) -> Self {
-        // This build has no Redis client. The requested configuration is still
-        // resolved and kept, so `redis_status()`/`health()` report a
-        // configured-but-unavailable cache instead of a healthy memory-only
-        // deployment.
-        let redis_url = url
-            .map(|s| s.to_string())
-            .filter(|s| !s.trim().is_empty())
-            .or_else(resolve_redis_url);
-        Self {
-            redis_url,
-            default_backend_options: options,
-            loaders: Arc::new(CacheLoadCoordinator::default()),
-            invalidations: CacheInvalidationService::new(),
-            shared_backends: Arc::new(StdMutex::new(SharedBackendRegistry::default())),
-            invalid_backend_configuration: Arc::new(AtomicU64::new(0)),
+    /// Requested deployment policy; effective mode is derived from the target.
+    pub fn deployment_mode(&self) -> CacheDeploymentMode {
+        self.deployment_mode
+    }
+
+    /// Redis is required by policy or was selected by automatic resolution.
+    pub(crate) fn redis_required(&self) -> bool {
+        self.deployment_mode.requires_redis(self.redis_url())
+    }
+
+    /// Effective admin projection without another environment lookup.
+    pub fn settings_projection(&self) -> CacheSettings {
+        let mut settings = CacheSettings::for_resolved_target(self.redis_url());
+        if self.redis_required() && self.redis_url().is_none() {
+            settings.mode = crate::DEFAULT_REDIS_MODE.to_string();
+            settings.redis_host.clear();
         }
+        settings
     }
 
     pub(crate) fn get_shared_backend(
@@ -754,6 +769,7 @@ pub struct CacheInvalidationStats {
 
 #[derive(Clone)]
 pub struct CacheInvalidationService {
+    redis_required: bool,
     #[cfg(feature = "redis-cache")]
     redis_client: Option<redis::Client>,
     /// Reused publish connection. Opening a connection per `PUBLISH` turns a burst of
@@ -774,9 +790,10 @@ struct CacheInvalidationMetrics {
 
 impl CacheInvalidationService {
     #[cfg(feature = "redis-cache")]
-    fn new(redis_client: Option<redis::Client>) -> Self {
+    fn new(redis_required: bool, redis_client: Option<redis::Client>) -> Self {
         let (local, _) = broadcast::channel(256);
         Self {
+            redis_required,
             redis_client,
             publish_manager: Arc::new(AsyncMutex::new(None)),
             local,
@@ -785,9 +802,10 @@ impl CacheInvalidationService {
     }
 
     #[cfg(not(feature = "redis-cache"))]
-    fn new() -> Self {
+    fn new(redis_required: bool) -> Self {
         let (local, _) = broadcast::channel(256);
         Self {
+            redis_required,
             local,
             stats: Arc::new(CacheInvalidationMetrics::default()),
         }
@@ -949,6 +967,16 @@ impl CacheInvalidationService {
                     })
                 }
             };
+        }
+
+        if self.redis_required {
+            self.stats
+                .redis_publish_failure_total
+                .fetch_add(1, Ordering::Relaxed);
+            return Err(CacheInvalidationError::SharedTransport {
+                local_subscribers,
+                detail: "Redis invalidation client unavailable".to_string(),
+            });
         }
 
         Ok(CacheInvalidationOutcome {
@@ -1633,7 +1661,7 @@ mod tests {
 
     #[tokio::test]
     async fn invalidation_service_notifies_local_subscribers_without_redis() {
-        let service = CacheService::from_url(None);
+        let service = CacheService::from_mode(CacheDeploymentMode::Memory, None);
         let mut subscriber = service.invalidations().subscribe_local();
 
         let outcome = service
@@ -1646,6 +1674,42 @@ mod tests {
         assert_eq!(message.key, "key-1");
         assert_eq!(outcome.local_subscribers, 1);
         assert!(!outcome.redis_published);
+    }
+
+    #[tokio::test]
+    async fn explicit_redis_without_target_stays_unavailable_instead_of_becoming_memory() {
+        // Inject the already resolved target to avoid modifying global environment.
+        let service = CacheService::from_resolved_mode(
+            CacheDeploymentMode::Redis, None, CacheBackendOptions::default(),
+        );
+        assert!(service.redis_url().is_none());
+        assert!(service.redis_configuration_present());
+        assert!(!service.redis_client_initialized());
+        let status = service.redis_status().await;
+        assert!(status.is_degraded());
+        assert!(status.last_error.unwrap().contains("requires a configured target"));
+        assert_eq!(service.settings_projection().mode, crate::DEFAULT_REDIS_MODE);
+        assert!(service.settings_projection().redis_host.is_empty());
+        assert!(service.namespace_generations().bump("required").await.is_err());
+        assert!(matches!(
+            service.publish_invalidation(CacheInvalidationMessage::new("cache.test", "key")).await,
+            Err(CacheInvalidationError::SharedTransport { .. })
+        ));
+    }
+
+    #[tokio::test]
+    async fn configured_but_uninitialized_redis_invalidation_is_not_local_success() {
+        let service = CacheService::from_mode(CacheDeploymentMode::Redis, Some("://invalid-target"));
+        let mut subscriber = service.invalidations().subscribe_local();
+        let result = service.invalidations().publish(
+            CacheInvalidationMessage::new("cache.test", "key-1"),
+        ).await;
+        assert!(matches!(result, Err(CacheInvalidationError::SharedTransport {
+            local_subscribers: 1, ..
+        })));
+        assert_eq!(subscriber.recv().await.unwrap().key, "key-1");
+        assert_eq!(service.invalidations().stats().redis_publish_failure_total, 1);
+        assert_eq!(service.settings_projection().mode, crate::DEFAULT_REDIS_MODE);
     }
 
     #[tokio::test]

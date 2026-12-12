@@ -181,6 +181,10 @@ persistent orphan if setting a TTL fails after a write. Existing positive
 counters retain their expiry; persistent legacy keys still receive the
 configured expiry before GET/INCR. TTL above the configured window denies
 admission before charging, and the host independently checks returned TTL.
+The Redis fixed-window counter is now owned by `rustok-cache` and composed
+through `CacheService::redis_fixed_window_counter`. The host retains quota
+policy, local non-evicting counters and transport-specific error mapping.
+The Redis counter never falls back to a local quota on timeout or failure.
 Redis readiness and runtime metrics now exercise the admission script
 twice on a unique hashed probe identity with a five-second expiry, checking
 creation, increment and nonextended TTL rather than PING. No DEL or CONFIG
@@ -1389,6 +1393,31 @@ When Redis rate limiting is enabled, startup accepts the same explicit
 continues to defer to the environment resolver; rate limiting and cache
 construction therefore cannot disagree about whether a Redis target is configured.
 
+The deployment field `rustok.cache.mode` accepts `auto` (default),
+`memory` (aliases `in-memory`, `moka`) and `redis`. Auto preserves the
+historical target resolution. Memory never consults Redis environment
+variables; an explicit Redis URL or enabled Redis rate limiter is a
+configuration error in memory mode. Redis mode requires a target even if
+rate limiting is disabled. A programmatically constructed invalid Redis
+runtime remains degraded, and shared invalidation/generation operations
+cannot acknowledge local-only success. The legacy Redis URL-present
+metric means Redis is requested, not necessarily that a URL was supplied.
+Ordinary adaptive values retain their existing fallback contract. Changes
+to deployment policy and target require restart; this is not hot rebind.
+Focused resolution, configuration and missing-client tests are authored,
+not executed.
+
+The Cache settings API (single read, aggregate read and update response)
+projects the registered CacheService's resolved target, not a new
+environment lookup or the tenant's stored mirror. A write may mirror that
+target only; redundant input host/port fields cannot replace the canonical
+runtime fields in storage. The revision remains the stored CAS revision.
+Malformed Redis URLs are omitted from client documents rather than
+returned with possible credentials; a configured but invalid target
+still reports Redis mode and unhealthy runtime status, not memory mode.
+Changing the configured target still requires restart. Focused regressions
+are authored, not executed.
+
 Tenant resolution data and negative entries continue to use the CacheService
 backend factories, including their generation and degradation policy.
 Tenant hit/miss, negative-cache and coalescing counters are now replica-local
@@ -1993,6 +2022,10 @@ tests for long chains and context-sensitive cycles are present but unrun.
   owner readiness checks remain mandatory and separate from physical
   eviction. This API is deliberately process-local, not a Redis-backed
   value cache. Shared adaptive backends remain owned by CacheService.
+  Marketplace registry catalog and module detail caches now also use
+  LocalCache, preserving provider isolation, weighted capacity, single-flight
+  loads, positive/negative TTL policy and existing failure semantics.
+  The production and test detail constructors share the same factory.
   Flex field-definition and RBAC permission snapshot storage also use
   LocalCache. Flex retains synchronous generation rotation and clear,
   a 30-second TTL and a 16 MiB weight budget. RBAC retains its 60-second

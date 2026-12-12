@@ -30,7 +30,8 @@ pub use channel_snapshot::{
     scan_channel_stock_keys_in_transaction,
 };
 pub use location_visibility::{
-    StockLocationChannelVisibilityChange, StockLocationChannelVisibilityOutcome,
+    MAX_LOCATION_VISIBILITY_VARIANTS, StockLocationChannelVisibilityChange,
+    StockLocationChannelVisibilityOutcome,
 };
 pub use reader::{InventorySourceChange, InventorySourcePage, InventorySourceRecord};
 pub(crate) use writer::{prepare_deletion, record_changed, record_created};

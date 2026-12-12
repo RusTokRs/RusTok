@@ -15,9 +15,11 @@
 PostgreSQL write for an existing live location's channel allowlist. It requires
 an admitted Inventory manage context, expected and desired allowlists, and a
 transactional Events publisher when an active source baseline is tracking the
-tenant. An empty allowlist means all channels. The location change and at most
-128 affected Variant revisions commit together or not at all. No-op retries do
-not republish. This is not a public endpoint or a channel-specific projection.
+tenant. An empty allowlist means all channels. It accepts up to 1,024
+affected Variants and 4,096 original levels in total. Inventory checks complete
+Product and stock bindings in pages of up to 128 Variants, within one deadline
+and one transaction. The location edit and all source revisions and Events
+commit together or not at all. No-op retries do not republish. This is not a public endpoint or a channel-specific projection.
 
 ## Platform Capability Bindings
 

@@ -18,6 +18,8 @@ mod error;
 mod event_dedupe;
 #[cfg(feature = "redis-cache")]
 mod fallback;
+#[cfg(feature = "redis-cache")]
+mod fixed_window_counter;
 mod generation;
 mod instrumentation;
 mod invalidation;
@@ -48,7 +50,7 @@ mod contract_tests;
 
 pub use module::CacheModule;
 pub use settings::{
-    CacheSettings, DEFAULT_CACHE_MODE, DEFAULT_REDIS_DB, DEFAULT_REDIS_HOST, DEFAULT_REDIS_MODE,
+    CacheDeploymentMode, CacheSettings, DEFAULT_CACHE_MODE, DEFAULT_REDIS_DB, DEFAULT_REDIS_HOST, DEFAULT_REDIS_MODE,
     DEFAULT_REDIS_PORT, REDACTED_SECRET, REDIS_URL_ENV_NAMES, RedisUrlError, preserve_url_password,
     redis_url_has_password, redis_url_without_credentials, redis_url_without_password,
     resolve_redis_url, same_redis_target,
@@ -91,6 +93,8 @@ pub use event_dedupe::{
 };
 #[cfg(feature = "redis-cache")]
 pub use fallback::DegradationAwareFallbackBackend;
+#[cfg(feature = "redis-cache")]
+pub use fixed_window_counter::{FixedWindowCounterError, RedisFixedWindowCounter};
 pub use generation::{
     CacheGenerationError, CacheGenerationSource, CacheGenerationStats, CacheNamespaceGeneration,
     CacheNamespaceGenerationStore, DEFAULT_MAX_LOCAL_GENERATION_SNAPSHOTS,

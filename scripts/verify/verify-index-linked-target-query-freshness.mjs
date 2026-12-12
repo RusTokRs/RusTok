@@ -52,9 +52,13 @@ const compiler = requireMarkers(compilerPath, [
   'let target_alias_name = format!("mo_t{}", index + 1)',
   'JOIN index_entities AS {target_alias} ON {target_predicate}',
   'compile_many_exists(plan, field, bindings',
-  'compile_many_order_aggregate(plan, &order.field, aggregate, bindings)',
+  'fn compile_many_order_aggregate(',
+  'CROSS JOIN LATERAL (SELECT {function}',
   '.then(|| compile_exact_count(plan))',
 ]);
+if (!/compile_many_order_aggregate\(\s*plan,\s*&order\.field,\s*aggregate,\s*from_sql,\s*&alias,\s*bindings,?\s*\)/.test(compiler)) {
+  fail(compilerPath + ' must compile its aggregate key from the current joined path');
+}
 forbidMarkers(compilerPath, compiler, [
   'availability_link',
   'availability_target',
