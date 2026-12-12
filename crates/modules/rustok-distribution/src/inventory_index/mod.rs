@@ -22,8 +22,8 @@ use sea_orm::DatabaseConnection;
 
 pub use channel_projection::{
     ChannelStockRefresh, ChannelStockRefreshError, channel_stock_entity_id,
-    channel_stock_index_schema, refresh_channel_stock_index,
-    register_channel_stock_query_admission,
+    channel_stock_index_schema, publish_channel_stock_to_separate_store,
+    refresh_channel_stock_index, register_channel_stock_query_admission,
 };
 pub use channel_scope::{
     ChannelStockBackfillPage, ChannelStockCheckpoint, ChannelStockEventScopes,

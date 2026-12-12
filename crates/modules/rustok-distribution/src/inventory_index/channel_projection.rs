@@ -1,4 +1,4 @@
-//! Explicit same-schema Inventory → Index materialization for one Channel scope.
+//! Explicit Inventory → Index materialization for one Channel scope.
 use std::{collections::BTreeMap, time::Duration};
 
 use rustok_api::PortContext;
@@ -14,11 +14,15 @@ use rustok_index::{
 };
 use rustok_inventory::source_history::{
     InventoryChannelBackfill, InventoryChannelBackfillKey, InventoryChannelBackfillState,
-    InventorySourceError, MAX_SOURCE_PAGE, index_projection::POSTGRES_CURRENT_STOCK,
-    load_channel_stock_in_transaction, scan_channel_stock_keys_in_transaction,
+    InventoryChannelStockObservation, InventorySourceError, MAX_SOURCE_PAGE,
+    index_projection::POSTGRES_CURRENT_STOCK, load_channel_stock_in_transaction,
+    lock_channel_stock_in_transaction, scan_channel_stock_keys_in_transaction,
 };
 use rustok_product::index_projection::POSTGRES_LIVE_VARIANT_IDENTITIES;
-use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, DbErr, Statement, TransactionTrait};
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr, Statement,
+    TransactionTrait,
+};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -307,51 +311,8 @@ pub(super) async fn refresh_batch(
             let mut outcomes = Vec::new();
             for (channel_id, channel, observations) in batches {
                 for observation in observations {
-                    let stock = observation.stock;
-                    let entity_id = channel_stock_entity_id(stock.variant_id, channel_id, channel);
-                    let key = EntityKey {
-                        tenant_id: tenant,
-                        schema: schema.reference.clone(),
-                        entity_id,
-                        locale: None,
-                    };
-                    let mut bytes = [0; 32];
-                    bytes[..16].copy_from_slice(entity_id.as_bytes());
-                    bytes[16..].copy_from_slice(stock.change_id.as_bytes());
-                    let event_id = Uuid::new_v5(&DELIVERY_NAMESPACE, &bytes);
-                    let mutation = if let Some(available) = observation.available {
-                        let fields = [
-                            ("variant_id", IndexValue::Uuid(stock.variant_id)),
-                            ("product_id", IndexValue::Uuid(stock.product_id)),
-                            ("baseline_id", IndexValue::Uuid(stock.baseline_id)),
-                            ("change_id", IndexValue::Uuid(stock.change_id)),
-                            ("channel_id", IndexValue::Uuid(channel_id)),
-                            ("channel_slug", IndexValue::String(channel.to_owned())),
-                            ("available", IndexValue::Integer(i64::from(available))),
-                        ]
-                        .into_iter()
-                        .map(|(name, value)| FieldName::new(name).map(|name| (name, value)))
-                        .collect::<Result<BTreeMap<_, _>, _>>()
-                        .map_err(|_| E::Index)?;
-                        IndexMutation::Upsert {
-                            event_id,
-                            record: IndexRecord {
-                                key,
-                                source_version: stock.source_version,
-                                fields,
-                                links: vec![],
-                            },
-                        }
-                    } else {
-                        IndexMutation::Delete {
-                            event_id,
-                            key,
-                            source_version: stock.source_version,
-                        }
-                    };
                     let delivery =
-                        MutationDelivery::from_event("inventory-channel-stock", mutation)
-                            .map_err(|_| E::Index)?;
+                        stock_delivery(tenant, &schema, channel_id, channel, observation)?;
                     outcomes.push(
                         store
                             .apply_in_transaction(&tx, &registry, &delivery)
@@ -383,6 +344,240 @@ pub(super) async fn refresh_batch(
     })
     .await
     .map_err(|_| E::Deadline)?
+}
+
+fn stock_delivery(
+    tenant: Uuid,
+    schema: &IndexSchema,
+    channel_id: Uuid,
+    channel: &str,
+    observation: InventoryChannelStockObservation,
+) -> Result<MutationDelivery, ChannelStockRefreshError> {
+    use ChannelStockRefreshError as E;
+    let stock = observation.stock;
+    let entity_id = channel_stock_entity_id(stock.variant_id, channel_id, channel);
+    let key = EntityKey {
+        tenant_id: tenant,
+        schema: schema.reference.clone(),
+        entity_id,
+        locale: None,
+    };
+    let mut bytes = [0; 32];
+    bytes[..16].copy_from_slice(entity_id.as_bytes());
+    bytes[16..].copy_from_slice(stock.change_id.as_bytes());
+    let event_id = Uuid::new_v5(&DELIVERY_NAMESPACE, &bytes);
+    let mutation = if let Some(available) = observation.available {
+        let fields = [
+            ("variant_id", IndexValue::Uuid(stock.variant_id)),
+            ("product_id", IndexValue::Uuid(stock.product_id)),
+            ("baseline_id", IndexValue::Uuid(stock.baseline_id)),
+            ("change_id", IndexValue::Uuid(stock.change_id)),
+            ("channel_id", IndexValue::Uuid(channel_id)),
+            ("channel_slug", IndexValue::String(channel.to_owned())),
+            ("available", IndexValue::Integer(i64::from(available))),
+        ]
+        .into_iter()
+        .map(|(name, value)| FieldName::new(name).map(|name| (name, value)))
+        .collect::<Result<BTreeMap<_, _>, _>>()
+        .map_err(|_| E::Index)?;
+        IndexMutation::Upsert {
+            event_id,
+            record: IndexRecord {
+                key,
+                source_version: stock.source_version,
+                fields,
+                links: vec![],
+            },
+        }
+    } else {
+        IndexMutation::Delete {
+            event_id,
+            key,
+            source_version: stock.source_version,
+        }
+    };
+    MutationDelivery::from_event("inventory-channel-stock", mutation).map_err(|_| E::Index)
+}
+
+/// Publish one complete Channel page to an explicitly identified separate Index.
+/// Hold native owner row locks until the single destination transaction finishes.
+/// No owner write, replay checkpoint, automatic delivery or serving route is
+/// enabled. A lost acknowledgement is retried with the original request.
+pub async fn publish_channel_stock_to_separate_store(
+    owner: &DatabaseConnection,
+    index: &DatabaseConnection,
+    request: ChannelStockRefresh,
+) -> Result<Vec<MutationApplyOutcome>, ChannelStockRefreshError> {
+    use ChannelStockRefreshError as E;
+    let channel = request
+        .context
+        .channel
+        .as_deref()
+        .filter(|slug| !slug.is_empty() && slug.len() <= 100)
+        .ok_or(E::Invalid)?;
+    let tenant = request
+        .context
+        .tenant_id
+        .parse::<Uuid>()
+        .ok()
+        .filter(|id| !id.is_nil())
+        .ok_or(E::Invalid)?;
+    let budget = request
+        .context
+        .deadline_ms
+        .filter(|ms| (1..=30_000).contains(ms))
+        .ok_or(E::Invalid)?;
+    if owner.get_database_backend() != DbBackend::Postgres
+        || index.get_database_backend() != DbBackend::Postgres
+        || request.index_storage_id.is_nil()
+        || request.channel_id.is_nil()
+        || request.baseline_id.is_nil()
+        || !(1..=MAX_SOURCE_PAGE).contains(&request.variants.len())
+    {
+        return Err(E::Invalid);
+    }
+
+    tokio::time::timeout(Duration::from_millis(budget), async {
+        let owner_tx = owner.begin().await?;
+        let result = async {
+            owner_tx
+                .execute_unprepared("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+                .await?;
+            cap_statement_timeout(&owner_tx, budget).await?;
+            let observations = lock_channel_stock_in_transaction(
+                &owner_tx,
+                &request.context,
+                request.baseline_id,
+                &request.variants,
+            )
+            .await?;
+            let selected = owner_tx
+                .query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    format!(
+                        "SELECT channel_id FROM ({POSTGRES_ACTIVE_CHANNEL_SELECTORS}) channel
+                         WHERE tenant_id = $1 AND channel_id = $2 AND slug = $3
+                         FOR SHARE OF channel NOWAIT"
+                    ),
+                    [tenant.into(), request.channel_id.into(), channel.into()],
+                ))
+                .await?;
+            if selected.is_none() {
+                return Err(E::ChannelNotCurrent);
+            }
+            lock_live_stock_identities(&owner_tx, tenant, &observations).await?;
+            let schema = channel_stock_index_schema().map_err(|_| E::Index)?;
+            let mut registry = SchemaRegistry::new();
+            registry
+                .register_batch([schema.clone()])
+                .map_err(|_| E::Index)?;
+            let mut deliveries = observations
+                .into_iter()
+                .map(|row| stock_delivery(tenant, &schema, request.channel_id, channel, row))
+                .collect::<Result<Vec<_>, _>>()?;
+            deliveries.sort_unstable_by_key(|delivery| delivery.mutation().key().entity_id);
+            let index_tx = index.begin().await?;
+            let write = async {
+                cap_statement_timeout(&index_tx, budget).await?;
+                lock_index_storage_identity(&index_tx, request.index_storage_id)
+                    .await
+                    .map_err(|_| E::Index)?;
+                PostgresSchemaRegistrationStore::new(index.clone())
+                    .register_in_mutation_transaction(&index_tx, tenant, &schema)
+                    .await
+                    .map_err(|_| E::Index)?;
+                let store = PostgresMutationStore::new(index.clone());
+                let mut outcomes = Vec::with_capacity(deliveries.len());
+                for delivery in &deliveries {
+                    outcomes.push(
+                        store
+                            .apply_in_transaction(&index_tx, &registry, delivery)
+                            .await
+                            .map_err(|_| E::Index)?,
+                    );
+                }
+                if !PostgresMutationStore::lock_current_deliveries_in_transaction(
+                    &index_tx,
+                    &registry,
+                    &deliveries,
+                )
+                .await
+                .map_err(|_| E::Index)?
+                {
+                    return Err(E::Index);
+                }
+                // Refuse before committing if the owner lock session was lost.
+                owner_tx.execute_unprepared("SELECT 1").await?;
+                Ok(outcomes)
+            }
+            .await;
+            match write {
+                Ok(outcomes) => {
+                    index_tx.commit().await?;
+                    Ok(outcomes)
+                }
+                Err(error) => {
+                    index_tx.rollback().await?;
+                    Err(error)
+                }
+            }
+        }
+        .await;
+        owner_tx.rollback().await?;
+        result
+    })
+    .await
+    .map_err(|_| E::Deadline)?
+}
+
+async fn lock_live_stock_identities(
+    transaction: &DatabaseTransaction,
+    tenant: Uuid,
+    observations: &[InventoryChannelStockObservation],
+) -> Result<(), ChannelStockRefreshError> {
+    let live: Vec<_> = observations.iter().filter(|row| !row.stock.deleted)
+        .map(|row| serde_json::json!({ "variant_id": row.stock.variant_id, "product_id": row.stock.product_id }))
+        .collect();
+    if live.is_empty() {
+        return Ok(());
+    }
+    let expected = live.len();
+    let rows = transaction
+        .query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            format!(
+                "SELECT sku.variant_id
+                 FROM jsonb_to_recordset($2::jsonb) AS requested(variant_id UUID, product_id UUID)
+                 JOIN ({POSTGRES_LIVE_VARIANT_IDENTITIES}) sku
+                   ON sku.tenant_id = $1 AND sku.variant_id = requested.variant_id
+                   AND sku.product_id = requested.product_id
+                 ORDER BY sku.variant_id FOR SHARE OF sku NOWAIT"
+            ),
+            [tenant.into(), serde_json::Value::Array(live).into()],
+        ))
+        .await?;
+    if rows.len() != expected {
+        return Err(InventorySourceError::StateUnverified.into());
+    }
+    Ok(())
+}
+
+async fn cap_statement_timeout(
+    transaction: &DatabaseTransaction,
+    budget: u64,
+) -> Result<(), DbErr> {
+    transaction
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT set_config('statement_timeout',
+            LEAST(COALESCE(NULLIF(setting::bigint, 0), $1::bigint), $1::bigint)::text,
+            true) FROM pg_settings WHERE name = 'statement_timeout'",
+            [i64::try_from(budget)
+                .map_err(|error| DbErr::Custom(error.to_string()))?
+                .into()],
+        ))
+        .await?;
+    Ok(())
 }
 
 /// An old row is unavailable until its exact Inventory source revision

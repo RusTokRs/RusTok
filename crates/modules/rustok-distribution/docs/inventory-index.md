@@ -81,6 +81,16 @@ is disabled, even if the saved row still exists. A freshly observed zero
 remains a row. This is a non-serving materialization primitive, not an
 public sellability promise or durable cross-database worker.
 
+`publish_channel_stock_to_separate_store` is the corresponding explicit
+publication path for two PostgreSQL databases. It requires current Inventory
+read authority and a selected Index storage UUID. While it reads a bounded
+Channel page, it holds the native baseline, SKU revision and live identity
+locks until the destination publishes the rows or tombstones with their
+receipts in one transaction. The source transaction writes nothing. This
+does not enable remote serving or acknowledge a delivery or backfill; a
+timeout can be retried for the same page without duplicating an applied
+revision.
+
 ## Ownership and selection
 
 The actual Inventory module contributes `InventoryRuntimeSelected`. Only that selected marker

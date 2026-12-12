@@ -1,13 +1,18 @@
 use crate::inventory_index::{
     ChannelStockEventScopes, ChannelStockRefresh, ChannelStockRefreshError,
     channel_stock_entity_id, channel_stock_index_schema, configure_channel_stock_events,
-    refresh_channel_stock_index, register_channel_stock_query_admission,
+    publish_channel_stock_to_separate_store, refresh_channel_stock_index,
+    register_channel_stock_query_admission,
 };
 use rustok_index::MutationApplyOutcome;
 use rustok_inventory::source_history::{
     InventoryChannelBackfill, InventoryChannelBackfillKey, InventoryChannelBackfillState,
 };
 use rustok_runtime::{HostRuntimeContext, ModuleWorkRegistrations, ModuleWorkScheduler};
+use rustok_test_utils::{
+    create_postgres_database, drop_postgres_database_if_exists, postgres_database_url,
+    unique_postgres_database_name,
+};
 
 use crate::inventory_index::backfill_worker::{BackfillRegistration, BackfillTarget};
 
@@ -374,6 +379,194 @@ pub(super) async fn exercise(
     );
     assert_channel(&raw, beta, "beta", Some(0)).await?;
     assert_channel(&admitted, beta, "beta", None).await?;
+    separate_destination(
+        fixture,
+        history,
+        owner,
+        events,
+        location,
+        &request(alpha, "alpha"),
+        available,
+    )
+    .await
+}
+
+async fn separate_destination(
+    fixture: &Fixture,
+    history: &InventorySourceHistory,
+    owner: &PortContext,
+    events: &TransactionalEventBus,
+    location: Uuid,
+    request: &ChannelStockRefresh,
+    available: i64,
+) -> TestResult<()> {
+    let url = std::env::var("RUSTOK_INVENTORY_INDEX_DATABASE_URL")?;
+    let control = Database::connect(url.as_str()).await?;
+    let name = unique_postgres_database_name("m8_stock_index");
+    create_postgres_database(&control, &name).await?;
+    let outcome = async {
+        let target = Database::connect(postgres_database_url(&url, &name)).await?;
+        let outcome = exercise_separate_target(
+            fixture,
+            &target,
+            (history, owner, events),
+            location,
+            request,
+            available,
+        )
+        .await;
+        target.close().await?;
+        outcome
+    }
+    .await;
+    let cleanup = drop_postgres_database_if_exists(&control, &name).await;
+    outcome?;
+    cleanup?;
+    Ok(())
+}
+
+async fn exercise_separate_target(
+    fixture: &Fixture,
+    target: &DatabaseConnection,
+    (history, owner, events): (
+        &InventorySourceHistory,
+        &PortContext,
+        &TransactionalEventBus,
+    ),
+    location: Uuid,
+    request: &ChannelStockRefresh,
+    available: i64,
+) -> TestResult<()> {
+    let db = &fixture.db;
+    let tenant = TENANT;
+    let owner_receipts = fixture.inbox_count().await;
+    let destination = Uuid::from_u128(70);
+    let mut request = request.clone();
+    request.index_storage_id = destination;
+    let alpha = request.channel_id;
+    target
+        .execute_unprepared(&format!(
+            "CREATE TABLE tenants (id UUID PRIMARY KEY); INSERT INTO tenants VALUES ('{tenant}')"
+        ))
+        .await?;
+    let manager = SchemaManager::new(target);
+    for migration in IndexModule.migrations() {
+        migration.up(&manager).await?;
+    }
+    for table in [
+        "inventory_source_records",
+        "inventory_levels",
+        "channels",
+        "products",
+    ] {
+        assert!(
+            !manager.has_table(table).await?,
+            "Index contains owner table {table}"
+        );
+    }
+    target.execute_unprepared(&format!(
+        "INSERT INTO index_storage_identity (singleton, storage_id) VALUES (true, '{destination}')"
+    )).await?;
+    let publish =
+        async |request| publish_channel_stock_to_separate_store(db, target, request).await;
+    let mut unauthorized = request.clone();
+    unauthorized.context.claims.clear();
+    unauthorized.channel_id = Uuid::new_v4();
+    assert!(matches!(
+        publish(unauthorized).await,
+        Err(ChannelStockRefreshError::Inventory(
+            InventorySourceError::Forbidden
+        ))
+    ));
+    let mut wrong_destination = request.clone();
+    wrong_destination.index_storage_id = Uuid::from_u128(71);
+    assert!(matches!(
+        publish(wrong_destination).await,
+        Err(ChannelStockRefreshError::Index)
+    ));
+
+    // Refuse the second sorted key after the first key was written. Neither
+    // the first snapshot nor its receipt may survive the destination rollback.
+    let blocked = channel_stock_entity_id(VARIANT, alpha, "alpha")
+        .max(channel_stock_entity_id(SECOND, alpha, "alpha"));
+    target.execute_unprepared(&format!(
+        "ALTER TABLE index_entities ADD CONSTRAINT fixture_refuse_remote_stock CHECK (entity_id <> '{blocked}')"
+    )).await?;
+    assert!(matches!(
+        publish(request.clone()).await,
+        Err(ChannelStockRefreshError::Index)
+    ));
+    for table in ["index_entities", "index_inbox"] {
+        let count = target
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                format!("SELECT count(*) AS count FROM {table}"),
+            ))
+            .await?
+            .ok_or("missing rollback count")?
+            .try_get::<i64>("", "count")?;
+        assert_eq!(count, 0, "destination rollback left partial {table}");
+    }
+    target
+        .execute_unprepared(
+            "ALTER TABLE index_entities DROP CONSTRAINT fixture_refuse_remote_stock",
+        )
+        .await?;
+    let outcomes = publish(request.clone()).await?;
+    assert_eq!(outcomes.len(), 2);
+    assert!(
+        outcomes
+            .iter()
+            .all(|outcome| matches!(outcome, MutationApplyOutcome::Applied { .. }))
+    );
+    let retry = publish(request.clone()).await?;
+    assert_eq!(retry.len(), 2);
+    assert!(
+        retry
+            .iter()
+            .all(|outcome| matches!(outcome, MutationApplyOutcome::Duplicate { .. }))
+    );
+    let schema = channel_stock_index_schema()?;
+    let mut registry = SchemaRegistry::new();
+    registry.register_batch([schema.clone()])?;
+    let port = PostgresIndexQueryPort::new(target.clone(), Arc::new(registry));
+    assert_channel(&port, alpha, "alpha", Some(0)).await?;
+    let deleted = channel_stock_entity_id(SECOND, alpha, "alpha");
+    assert!(target.query_one_raw(Statement::from_string(
+        DbBackend::Postgres,
+        format!("SELECT 1 FROM index_entities WHERE entity_id = '{deleted}' AND is_deleted AND payload IS NULL"),
+    )).await?.is_some());
+
+    history
+        .set_location_channel_visibility(
+            owner,
+            events,
+            StockLocationChannelVisibilityChange {
+                location_id: location,
+                expected_channels: vec!["beta".into()],
+                allowed_channels: vec!["alpha".into()],
+            },
+        )
+        .await?;
+    assert_channel(&port, alpha, "alpha", Some(0)).await?;
+    let refreshed = publish(request.clone()).await?;
+    assert!(
+        refreshed
+            .iter()
+            .any(|outcome| matches!(outcome, MutationApplyOutcome::Applied { .. }))
+    );
+    assert_channel(&port, alpha, "alpha", Some(available)).await?;
+    let outcome = publish(request).await?;
+    assert!(
+        outcome
+            .iter()
+            .all(|result| matches!(result, MutationApplyOutcome::Duplicate { .. }))
+    );
+    assert_eq!(
+        fixture.inbox_count().await,
+        owner_receipts,
+        "remote publication wrote to the owner Index"
+    );
     Ok(())
 }
 

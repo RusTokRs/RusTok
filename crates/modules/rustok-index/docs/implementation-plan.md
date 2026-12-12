@@ -1159,8 +1159,13 @@ transaction on a separately identified Index database. The combined runner
 exercises wrong-destination refusal, rollback after Price writes, idempotent
 retry, and stale owner revision rejection before page/count. This is not a
 distributed commit or a Pricing queue acknowledgement. Untracked absence,
-retained SKU deletion, cross-store Inventory/Marketplace publication and
-serving admission remain separate work. The mounted storefront stays Direct.
+retained SKU deletion for Pricing, cross-store Marketplace publication and
+serving admission remain separate work. An explicit Inventory publisher now
+pins one Channel and up to 128 native SKU revisions, including retained
+deletions, while another PostgreSQL database commits the complete stock page
+and its receipts. It preserves a live zero, refuses unmatched storage, and
+does not acknowledge an event or advance a backfill checkpoint. The mounted
+storefront stays Direct.
 
 Run `bash scripts/verify/run-index-m8-evidence.sh --commerce-load` for the
 broad suite plus the bounded combined-query profile. It uses native Product

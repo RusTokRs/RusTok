@@ -27,7 +27,7 @@ pub use channel_backfill::{
 };
 pub use channel_snapshot::{
     InventoryChannelStockObservation, load_channel_stock_in_transaction,
-    scan_channel_stock_keys_in_transaction,
+    lock_channel_stock_in_transaction, scan_channel_stock_keys_in_transaction,
 };
 pub use location_visibility::{
     MAX_LOCATION_VISIBILITY_VARIANTS, StockLocationChannelVisibilityChange,
