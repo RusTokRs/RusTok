@@ -14,10 +14,14 @@ use rustok_index::{
 };
 use rustok_inventory::{
     BootstrapService, InventoryService,
-    source_history::{InventoryBaselinePageRequest, InventorySourceHistory},
+    services::load_available_inventory_by_variant_for_public_channel,
+    source_history::{
+        InventoryBaselinePageRequest, InventorySourceError, InventorySourceHistory,
+        StockLocationChannelVisibilityChange,
+    },
 };
 use rustok_outbox::{OutboxTransport, SysEvents, SysEventsMigration};
-use sea_orm::EntityTrait;
+use sea_orm::{EntityTrait, PaginatorTrait};
 use sea_orm_migration::MigrationTrait;
 
 use super::*;
@@ -63,6 +67,7 @@ async fn exercise(fixture: &Fixture) -> TestResult<()> {
                 | "m20260411_000001_add_stock_location_translations"
                 | "m20261021_000024_create_inventory_return_restocks"
                 | "m20261101_000025_create_shipment_stock_proofs"
+                | "m20261212_000029_index_stock_location_refresh_fanout"
         ) {
             migration.up(&manager).await?;
         }
@@ -232,6 +237,117 @@ async fn exercise(fixture: &Fixture) -> TestResult<()> {
     assert_product_pages(&port, &high_stock, &[]).await?;
     assert_eq!(fixture.inbox_count().await, initial_inbox_count + 1);
 
+    let route_change = StockLocationChannelVisibilityChange {
+        location_id: location,
+        expected_channels: vec![],
+        allowed_channels: vec!["beta".to_owned()],
+    };
+    let local_quantity = |channel: &'static str| {
+        load_available_inventory_by_variant_for_public_channel(
+            db,
+            TENANT,
+            &[VARIANT],
+            Some(channel),
+        )
+    };
+    assert_eq!(
+        local_quantity("alpha").await?[&VARIANT],
+        row.available as i32
+    );
+    let before = history.load(&owner, BASELINE, &[VARIANT, SECOND]).await?;
+    let incapable =
+        TransactionalEventBus::new(Arc::new(rustok_core::events::MemoryTransport::new()));
+    assert!(matches!(
+        history
+            .set_location_channel_visibility(&owner, &incapable, route_change.clone())
+            .await,
+        Err(InventorySourceError::PublicationUnavailable)
+    ));
+    assert_eq!(
+        history.load(&owner, BASELINE, &[VARIANT, SECOND]).await?,
+        before
+    );
+    assert_eq!(
+        local_quantity("alpha").await?[&VARIANT],
+        row.available as i32
+    );
+
+    // The first affected Variant has already enqueued its event when the
+    // second write fails. Neither that event nor the edit may survive.
+    let outbox_count = SysEvents::find().count(db).await?;
+    db.execute_unprepared(&format!(
+        "ALTER TABLE inventory_source_records ADD CONSTRAINT fixture_block_second_route
+         CHECK (variant_id <> '{SECOND}' OR source_version <> 2)"
+    ))
+    .await?;
+    assert!(matches!(
+        history
+            .set_location_channel_visibility(&owner, &events, route_change.clone())
+            .await,
+        Err(InventorySourceError::Database(_))
+    ));
+    assert_eq!(SysEvents::find().count(db).await?, outbox_count);
+    assert_eq!(
+        history.load(&owner, BASELINE, &[VARIANT, SECOND]).await?,
+        before
+    );
+    assert_eq!(
+        local_quantity("alpha").await?[&VARIANT],
+        row.available as i32
+    );
+    db.execute_unprepared(
+        "ALTER TABLE inventory_source_records DROP CONSTRAINT fixture_block_second_route",
+    )
+    .await?;
+
+    let outcome = history
+        .set_location_channel_visibility(&owner, &events, route_change.clone())
+        .await?;
+    assert!(outcome.changed);
+    assert_eq!(outcome.invalidated_variants, 2);
+    assert_eq!(local_quantity("alpha").await?[&VARIANT], 0);
+    assert_eq!(
+        local_quantity("beta").await?[&VARIANT],
+        row.available as i32
+    );
+    let retry = history
+        .set_location_channel_visibility(&owner, &events, route_change)
+        .await?;
+    assert!(!retry.changed);
+    assert_eq!(retry.invalidated_variants, 0);
+    assert!(matches!(
+        history
+            .set_location_channel_visibility(
+                &owner,
+                &events,
+                StockLocationChannelVisibilityChange {
+                    location_id: location,
+                    expected_channels: vec![],
+                    allowed_channels: vec!["alpha".to_owned()],
+                }
+            )
+            .await,
+        Err(InventorySourceError::Conflict)
+    ));
+    let routed = history.load(&owner, BASELINE, &[VARIANT, SECOND]).await?;
+    assert_stock(&raw, &[(SECOND, 0), (VARIANT, row.available)]).await?;
+    assert_product_pages(&port, &product_query, &[]).await?;
+    for (old, current) in before.iter().zip(routed) {
+        assert_eq!(current.variant_id, old.variant_id);
+        assert_eq!(current.source_version, old.source_version + 1);
+        assert_eq!(current.available, old.available);
+        let envelope = saved_envelope(db, current.change_id).await?;
+        handler.handle_contract(&envelope).await?;
+        handler.handle_contract(&envelope).await?;
+    }
+    assert_product_pages(
+        &port,
+        &product_query,
+        &[(PRODUCT_B, 0), (PRODUCT_A, row.available)],
+    )
+    .await?;
+    assert_eq!(fixture.inbox_count().await, initial_inbox_count + 3);
+
     let tx = db.begin().await?;
     BootstrapService::delete_records_for_variants_in_tx(&tx, &events, TENANT, SERVICE, &[SECOND])
         .await?;
@@ -239,7 +355,7 @@ async fn exercise(fixture: &Fixture) -> TestResult<()> {
     let mut current = history.load(&owner, BASELINE, &[SECOND]).await?;
     let tombstone = current.pop().ok_or("missing retained owner tombstone")?;
     assert!(tombstone.deleted);
-    assert_eq!(tombstone.source_version, 2);
+    assert_eq!(tombstone.source_version, 3);
     let deleted = saved_envelope(db, tombstone.change_id).await?;
     assert_stock(&raw, &[(SECOND, 0), (VARIANT, row.available)]).await?;
     assert_product_pages(&port, &product_query, &[(PRODUCT_A, row.available)]).await?;
@@ -247,7 +363,7 @@ async fn exercise(fixture: &Fixture) -> TestResult<()> {
     handler.handle_contract(&deleted).await?;
     assert_stock(&port, &[(VARIANT, row.available)]).await?;
     assert_product_pages(&port, &product_query, &[(PRODUCT_A, row.available)]).await?;
-    assert_eq!(fixture.inbox_count().await, initial_inbox_count + 2);
+    assert_eq!(fixture.inbox_count().await, initial_inbox_count + 4);
     Ok(())
 }
 

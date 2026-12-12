@@ -51,6 +51,19 @@ competitor's cheaper Variant cannot count for the selected seller. This is
 bounded pre-pagination matching, not seller enrichment applied to an
 already paginated storefront response.
 
+Inventory's native `set_location_channel_visibility` now updates the exact
+tenant/location and records and publishes a fresh per-Variant source
+revision for each affected SKU in the same PostgreSQL transaction, even
+when all physical counters are unchanged. Delivery uses the existing
+Events → Index listener and original facts; an old projection is
+inadmissible until refreshed. The expected allowlist fences competing edits,
+and a retry of the desired allowlist publishes nothing. Without an active
+source baseline it cannot certify refreshed Index data. The command is
+bounded to 128 affected Variants and 4,096 verified levels: overflow or failed
+publication rolls back the complete warehouse edit. Larger changes need a
+separate bounded staging workflow. This adds no public command or stored
+channel-specific stock projection.
+
 ## Ownership and selection
 
 The actual Inventory module contributes `InventoryRuntimeSelected`. Only that selected marker
