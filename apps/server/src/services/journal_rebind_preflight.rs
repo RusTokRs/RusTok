@@ -18,6 +18,38 @@ const DATABASE_URL_ENV: &str = "RUSTOK_JOURNAL_PREFLIGHT_DATABASE_URL";
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 type GroupInventory = BTreeMap<String, Vec<String>>;
 
+// A regular BTreeMap deserializer silently replaces an earlier value for a
+// repeated JSON key. Offline inventories must not admit ambiguous manifests.
+fn deserialize_group_inventory<'de, D>(deserializer: D) -> Result<GroupInventory, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct InventoryVisitor;
+
+    impl<'de> serde::de::Visitor<'de> for InventoryVisitor {
+        type Value = GroupInventory;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a topic-to-group inventory with unique topic keys")
+        }
+
+        fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+        where
+            A: serde::de::MapAccess<'de>,
+        {
+            let mut inventory = GroupInventory::new();
+            while let Some((topic, groups)) = map.next_entry::<String, Vec<String>>()? {
+                if inventory.insert(topic, groups).is_some() {
+                    return Err(serde::de::Error::custom("duplicate inventory topic"));
+                }
+            }
+            Ok(inventory)
+        }
+    }
+
+    deserializer.deserialize_map(InventoryVisitor)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
@@ -25,7 +57,9 @@ struct Manifest {
     target_route: String,
     old_config: OfflineIggyConfig,
     target_config: OfflineIggyConfig,
+    #[serde(deserialize_with = "deserialize_group_inventory")]
     old_required_groups: GroupInventory,
+    #[serde(deserialize_with = "deserialize_group_inventory")]
     target_required_groups: GroupInventory,
     module_build_max_rows: u32,
 }
@@ -540,6 +574,33 @@ mod tests {
         assert!(require_settlement_routes(&evidence, "wrong", "new").is_err());
         assert!(require_settlement_routes(&evidence, "old", "wrong").is_err());
         assert!(require_settlement_routes(&serde_json::json!({}), "old", "new").is_err());
+    }
+
+    #[test]
+    fn manifest_inventory_rejects_duplicate_json_topics_before_map_normalization() {
+        #[derive(Deserialize)]
+        struct Inventories {
+            #[serde(deserialize_with = "deserialize_group_inventory")]
+            old_required_groups: GroupInventory,
+            #[serde(deserialize_with = "deserialize_group_inventory")]
+            target_required_groups: GroupInventory,
+        }
+
+        for input in [
+            r#"{"old_required_groups":{"topic":["group"],"topic":["group"]},"target_required_groups":{"topic":["group"]}}"#,
+            r#"{"old_required_groups":{"topic":["group"]},"target_required_groups":{"topic":["wrong"],"topic":["group"]}}"#,
+        ] {
+            let error = serde_json::from_str::<Inventories>(input)
+                .err()
+                .expect("duplicate topic must be rejected");
+            assert!(error.to_string().contains("duplicate inventory topic"));
+        }
+
+        let valid = serde_json::from_str::<Inventories>(
+            r#"{"old_required_groups":{"topic":["old"]},"target_required_groups":{"topic":["new"]}}"#,
+        ).expect("unique topics");
+        assert_eq!(valid.old_required_groups["topic"], vec!["old".to_owned()]);
+        assert_eq!(valid.target_required_groups["topic"], vec!["new".to_owned()]);
     }
 
     #[test]

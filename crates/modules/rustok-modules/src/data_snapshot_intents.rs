@@ -263,6 +263,66 @@ impl ArtifactDataSnapshotIntentService {
         Ok(intent)
     }
 
+    /// Commit a fresh dispatch identity before calling the object store.
+    /// An unresolved attempt is never replaced or inferred from visible bytes.
+    pub(crate) async fn admit_put(
+        &self,
+        intent: &SnapshotCopyIntent,
+    ) -> Result<Uuid, SnapshotIntentError> {
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await.map_err(storage_error)?;
+        configure_tenant_scope(&transaction, intent.tenant_id).await.map_err(storage_error)?;
+        let backend = SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
+        let row = crate::data_snapshot::lock_snapshot(&transaction, intent.tenant_id, intent.snapshot_id)
+            .await.map_err(storage_error)?;
+        let status: String = row.try_get("", "status").map_err(storage_error)?;
+        if status != match intent.operation_kind {
+            SnapshotCopyKind::Snapshot => "staging",
+            SnapshotCopyKind::Restore => "ready",
+        } {
+            return Err(SnapshotIntentError::InvalidIntentState(intent.intent_id));
+        }
+        let id = Uuid::new_v4();
+        let inserted = transaction.execute_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("INSERT INTO module_artifact_data_snapshot_put_effects
+                (effect_id,tenant_id,intent_id,started_at,returned_at,outcome)
+                VALUES ({},{},{},{},NULL,NULL)",
+                backend.placeholder(1),backend.placeholder(2),backend.placeholder(3),backend.now_sql()),
+            vec![backend.uuid_value(id),backend.uuid_value(intent.tenant_id),backend.uuid_value(intent.intent_id)],
+        )).await.map_err(storage_error)?;
+        if inserted.rows_affected() != 1 {
+            return Err(SnapshotIntentError::InvalidIntentState(intent.intent_id));
+        }
+        transaction.commit().await.map_err(storage_error)?;
+        Ok(id)
+    }
+
+    /// Settle only an observed terminal provider response; cancellation,
+    /// transport errors, or an uncertain SQL commit leave the attempt open.
+    pub(crate) async fn record_put_returned(
+        &self,
+        intent: &SnapshotCopyIntent,
+        effect_id: Uuid,
+        outcome: &str,
+    ) -> Result<(), SnapshotIntentError> {
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await.map_err(storage_error)?;
+        configure_tenant_scope(&transaction, intent.tenant_id).await.map_err(storage_error)?;
+        let backend = SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
+        let updated = transaction.execute_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("UPDATE module_artifact_data_snapshot_put_effects SET returned_at={},outcome={}
+                WHERE tenant_id={} AND intent_id={} AND effect_id={} AND returned_at IS NULL",
+                backend.now_sql(),backend.placeholder(1),backend.placeholder(2),backend.placeholder(3),backend.placeholder(4)),
+            vec![outcome.into(),backend.uuid_value(intent.tenant_id),backend.uuid_value(intent.intent_id),backend.uuid_value(effect_id)],
+        )).await.map_err(storage_error)?;
+        if updated.rows_affected() != 1 {
+            return Err(SnapshotIntentError::InvalidIntentState(intent.intent_id));
+        }
+        transaction.commit().await.map_err(storage_error)
+    }
+
     pub(crate) async fn record_staging_receipt(
         &self,
         intent: &SnapshotCopyIntent,
@@ -417,11 +477,14 @@ async fn source_metadata_matches<C: ConnectionTrait>(
             "SELECT 1 FROM module_artifact_data_snapshot_objects object
              JOIN module_artifact_data_snapshots snapshot ON snapshot.tenant_id = object.tenant_id
               AND snapshot.snapshot_id = object.snapshot_id
+             JOIN module_artifact_data_namespaces namespace ON namespace.tenant_id = snapshot.tenant_id
+              AND namespace.data_owner_id = snapshot.data_owner_id
+              AND namespace.namespace_instance_id = snapshot.namespace_instance_id
              WHERE object.tenant_id = {1} AND object.snapshot_id = {2} AND object.object_name = {3}
               AND object.source_storage_key = {4} AND object.digest_sha256 = {5} AND object.size_bytes = {6}
               AND object.content_type = {7}
               AND snapshot.data_owner_id = {8} AND snapshot.namespace_instance_id = {9}
-              AND snapshot.request_digest = {10} AND snapshot.data_contract_digest = {11}
+              AND snapshot.request_digest = {10} AND namespace.data_contract_digest = {11}
               AND snapshot.status IN ('staging', 'ready')",
             vec![
                 backend.uuid_value(request.source_scope.tenant_id),
@@ -441,11 +504,14 @@ async fn source_metadata_matches<C: ConnectionTrait>(
             "SELECT 1 FROM module_artifact_data_snapshot_objects object
              JOIN module_artifact_data_snapshots snapshot ON snapshot.tenant_id = object.tenant_id
               AND snapshot.snapshot_id = object.snapshot_id
+             JOIN module_artifact_data_namespaces namespace ON namespace.tenant_id = snapshot.tenant_id
+              AND namespace.data_owner_id = snapshot.data_owner_id
+              AND namespace.namespace_instance_id = snapshot.namespace_instance_id
              WHERE object.tenant_id = {1} AND object.snapshot_id = {2} AND object.object_name = {3}
               AND object.snapshot_storage_key = {4} AND object.digest_sha256 = {5} AND object.size_bytes = {6}
               AND object.content_type = {7}
               AND snapshot.data_owner_id = {8} AND snapshot.namespace_instance_id = {9}
-              AND snapshot.data_contract_digest = {10} AND snapshot.status = 'ready'",
+              AND namespace.data_contract_digest = {10} AND snapshot.status = 'ready'",
             vec![
                 backend.uuid_value(request.source_scope.tenant_id),
                 backend.uuid_value(request.snapshot_id),
@@ -573,10 +639,20 @@ pub(crate) async fn mark_copy_intent_committed_on<C: ConnectionTrait>(
     db: &C,
     intent: &SnapshotCopyIntent,
 ) -> Result<(), SnapshotIntentError> {
+    let backend = SupportedBackend::new(db.get_database_backend()).map_err(storage_error)?;
+    let unresolved = db.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("SELECT 1 FROM module_artifact_data_snapshot_put_effects
+            WHERE tenant_id={} AND intent_id={} AND returned_at IS NULL LIMIT 1",
+            backend.placeholder(1),backend.placeholder(2)),
+        vec![backend.uuid_value(intent.tenant_id),backend.uuid_value(intent.intent_id)],
+    )).await.map_err(storage_error)?;
+    if unresolved.is_some() {
+        return Err(SnapshotIntentError::InvalidIntentState(intent.intent_id));
+    }
     if !intent_metadata_committed(db, intent).await? {
         return Err(SnapshotIntentError::InvalidIntentState(intent.intent_id));
     }
-    let backend = SupportedBackend::new(db.get_database_backend()).map_err(storage_error)?;
     // Recovery may find metadata committed while the durable intent is still
     // at its initial state. Advance through staging before committing; the
     // database guard intentionally forbids an intent -> committed shortcut.

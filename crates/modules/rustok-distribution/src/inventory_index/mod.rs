@@ -2,6 +2,7 @@
 //! All stock conversion stays here; source authority/state remain with Auth/Inventory.
 
 mod consumer;
+mod query_admission;
 mod schema;
 mod source;
 #[cfg(test)]
@@ -15,6 +16,8 @@ use rustok_index::{
     register_index_schema_source, register_index_source, register_postgres_index_source_factory,
 };
 use sea_orm::DatabaseConnection;
+
+pub use query_admission::register_inventory_stock_query_admission;
 
 pub const INVENTORY_STOCK_INDEX_SOURCE: &str = "inventory-stock-primary";
 use rustok_inventory::source_history::INVENTORY_SOURCE_CHANGED_EVENT_TYPE;

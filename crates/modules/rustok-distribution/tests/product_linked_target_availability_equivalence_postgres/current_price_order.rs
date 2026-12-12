@@ -27,6 +27,10 @@ use sea_orm::{DbErr, RuntimeErr, TransactionTrait};
 
 use super::*;
 
+#[cfg(feature = "mod-inventory")]
+#[path = "channel_stock_order.rs"]
+mod channel_stock_order;
+
 const CHANNEL: &str = "alpha";
 const CURRENCY: &str = "USD";
 
@@ -75,7 +79,7 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
         database.source.clone(),
         TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
     );
-    let direct_ids = || direct_product_ids(&direct_catalog, &context);
+    let direct_ids = || direct_product_ids(&direct_catalog, &context, None);
     let snapshot = || {
         owner.read_storefront_variant_base_price_snapshot(
             context.clone(),
@@ -570,6 +574,17 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
     )
     .await?;
 
+    #[cfg(feature = "mod-inventory")]
+    channel_stock_order::compare(
+        database,
+        &stored_port,
+        &stored_query,
+        &visible,
+        &frozen,
+        &context,
+    )
+    .await?;
+
     let shadow = scoped_connection(
         &database.database_url,
         &database.schema_name,
@@ -831,6 +846,7 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
 async fn direct_product_ids(
     catalog: &CatalogService,
     context: &PortContext,
+    category_id: Option<Uuid>,
 ) -> TestResult<Vec<Uuid>> {
     let mut ids = Vec::new();
     for page in 1..=2 {
@@ -842,7 +858,11 @@ async fn direct_product_ids(
                     locale: None,
                     fallback_locale: None,
                     public_channel_slug: Some(CHANNEL.to_owned()),
-                    query: StorefrontProductListQuery::default().with_pagination(page, 1),
+                    query: StorefrontProductListQuery {
+                        category_id,
+                        ..Default::default()
+                    }
+                    .with_pagination(page, 1),
                 },
             )
             .await?;
@@ -987,7 +1007,6 @@ async fn build_stored_price_product_query(
     register_base_price_query_admission(&mut admissions)?;
     register_base_price_link_query_admission(&mut admissions)?;
     admissions.require_current_link_targets("product", root_schema.clone())?;
-    let field = |name| FieldName::new(name).map(|field| FieldPath::linked([scopes.clone()], field));
     let query = IndexQuery {
         scope: IndexQueryScope {
             tenant_id: TENANT_ID,
@@ -995,24 +1014,7 @@ async fn build_stored_price_product_query(
         },
         schema: root_schema,
         fields: vec![FieldPath::new(id)],
-        filter: Some(FilterExpr::AnyLinked {
-            link: scopes.clone(),
-            predicate: Box::new(FilterExpr::And(vec![
-                FilterExpr::In(
-                    field("variant_id")?,
-                    allowed.iter().copied().map(IndexValue::Uuid).collect(),
-                ),
-                FilterExpr::Eq(field("channel_id")?, IndexValue::Uuid(CHANNEL_A_ID)),
-                FilterExpr::Eq(
-                    field("channel_slug")?,
-                    IndexValue::String(CHANNEL.to_owned()),
-                ),
-                FilterExpr::Eq(
-                    field("currency_code")?,
-                    IndexValue::String(CURRENCY.to_owned()),
-                ),
-            ])),
-        }),
+        filter: Some(stored_price_scope(scopes.clone(), allowed)?),
         order_by: vec![OrderExpr {
             field: FieldPath::linked([scopes, price], FieldName::new("amount")?),
             direction: OrderDirection::MinAsc,
@@ -1031,6 +1033,28 @@ async fn build_stored_price_product_query(
         ),
         query,
     ))
+}
+
+fn stored_price_scope(scopes: LinkName, allowed: &[Uuid]) -> TestResult<FilterExpr> {
+    let field = |name| FieldName::new(name).map(|field| FieldPath::linked([scopes.clone()], field));
+    Ok(FilterExpr::AnyLinked {
+        link: scopes.clone(),
+        predicate: Box::new(FilterExpr::And(vec![
+            FilterExpr::In(
+                field("variant_id")?,
+                allowed.iter().copied().map(IndexValue::Uuid).collect(),
+            ),
+            FilterExpr::Eq(field("channel_id")?, IndexValue::Uuid(CHANNEL_A_ID)),
+            FilterExpr::Eq(
+                field("channel_slug")?,
+                IndexValue::String(CHANNEL.to_owned()),
+            ),
+            FilterExpr::Eq(
+                field("currency_code")?,
+                IndexValue::String(CURRENCY.to_owned()),
+            ),
+        ])),
+    })
 }
 
 fn scoped_price_link_read(

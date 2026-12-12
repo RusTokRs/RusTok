@@ -771,6 +771,55 @@ async fn rendition_requires_ready_source_and_rejects_same_size_corruption() {
 }
 
 #[tokio::test]
+async fn staging_owner_mismatch_never_finalizes_or_deletes_the_object() {
+    use sea_orm::{ActiveModelTrait, Set};
+    use rustok_storage::{ObjectKey, ObjectScope, ObjectZone};
+
+    let (database, storage, _directory) = test_runtime().await;
+    let storage = storage.with_signer(Arc::new(TestSigner));
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&database, tenant_id).await;
+    let service = MediaService::new(database.clone(), storage.clone());
+    let upload = png_upload(tenant_id);
+    let prepared = service.prepare_upload_session(PrepareUploadSessionInput {
+        tenant_id,
+        actor_id: None,
+        original_name: upload.original_name,
+        content_type: upload.content_type,
+        content_length: Some(upload.data.len() as u64),
+        expires_in: Duration::from_secs(300),
+        owner_module: Some("blog".into()),
+    }).await.unwrap();
+    let row = upload_session::Entity::find_by_id(prepared.id)
+        .one(&database).await.unwrap().unwrap();
+    assert_eq!(row.owner_module.as_deref(), Some("blog"));
+    let wrong = ObjectKey::chronological(
+        "media", ObjectZone::Staging,
+        ObjectScope::TenantModule { tenant_id, module: "forum".into() },
+        row.created_at.with_timezone(&chrono::Utc), row.id, "upload",
+    ).unwrap().into_path();
+    storage.objects.put(&wrong, upload.data.into()).await.unwrap();
+    let mut corrupt: upload_session::ActiveModel = row.into();
+    corrupt.staging_key = Set(wrong.to_string());
+    corrupt.update(&database).await.unwrap();
+    assert!(service.complete_upload_session(tenant_id, prepared.id).await.is_err());
+    let row = upload_session::Entity::find_by_id(prepared.id)
+        .one(&database).await.unwrap().unwrap();
+    assert_eq!(row.state, UploadState::Pending.as_str());
+    assert!(row.attempt_id.is_none());
+    let mut expired: upload_session::ActiveModel = row.into();
+    expired.expires_at = Set((chrono::Utc::now() - chrono::Duration::seconds(1)).fixed_offset());
+    expired.update(&database).await.unwrap();
+    let report = service.reconcile_storage(tenant_id, 100).await.unwrap();
+    assert!(report.retry_later > 0);
+    assert!(storage.objects.head(&wrong).await.is_ok());
+    let row = upload_session::Entity::find_by_id(prepared.id)
+        .one(&database).await.unwrap().unwrap();
+    assert!(row.staging_deleted_at.is_none());
+    assert!(row.last_error.is_some());
+}
+
+#[tokio::test]
 async fn presigned_finalization_retries_missing_staging_and_reclaims_stale_attempt() {
     let (database, storage, _directory) = test_runtime().await;
     let storage = storage.with_signer(Arc::new(TestSigner));

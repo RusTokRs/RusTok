@@ -760,6 +760,8 @@ pub mod topic_field_service;
 pub mod user_admin_guard;
 pub mod user_field_service;
 mod worker_service_context;
+#[cfg(test)]
+pub(crate) use worker_service_context::worker_service_context_fixture;
 #[cfg(feature = "mod-pricing")]
 mod pricing_index_sweep;
 

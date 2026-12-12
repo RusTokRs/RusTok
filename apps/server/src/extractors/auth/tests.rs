@@ -1638,6 +1638,102 @@ async fn registered_service_access_token_rejects_disabled_tenant() {
 }
 
 #[tokio::test]
+async fn worker_service_context_isolated_across_two_companies() {
+    use crate::services::worker_service_context_fixture;
+    use rustok_api::PortActorKind;
+    use rustok_auth::WorkerServiceContextRequest;
+    use rustok_secrets::{MountedFileResolver, SecretAccessPolicy, SecretResolverRegistry};
+    use sea_orm::IntoActiveModel;
+
+    let db = setup_test_db_with_migrations::<Migrator>().await;
+    ensure_oauth_apps_table(&db).await;
+    let auth = test_auth_runtime(db.clone());
+    let secrets_root = tempfile::tempdir().expect("disposable worker secret mount");
+    let consumer = "tenant-isolation-check";
+    let mut companies = Vec::new();
+    let mut bindings = Vec::new();
+
+    for (slug, key) in [("company-a", "service-a"), ("company-b", "service-b")] {
+        let tenant = tenants::ActiveModel::new(slug, slug)
+            .insert(&db)
+            .await
+            .expect("create company");
+        let app = insert_oauth_app(&db, tenant.id, "service", &["client_credentials"], true).await;
+        let token = registered_service_token(
+            &db,
+            auth.require_auth_config().unwrap(),
+            &app,
+            &["forum:*".to_owned()],
+        )
+        .await;
+        std::fs::write(secrets_root.path().join(key), token).expect("mount fixture credential");
+        bindings.push(serde_json::json!({
+            "tenant_id": tenant.id,
+            "consumer": consumer,
+            "access_token": { "resolver": "mounted_file", "key": key },
+        }));
+        companies.push((tenant, app.client_id));
+    }
+
+    let secrets = SecretResolverRegistry::builder()
+        .resolver(
+            "mounted_file",
+            MountedFileResolver::new(secrets_root.path()),
+            SecretAccessPolicy::Exact(vec!["service-a".to_owned(), "service-b".to_owned()]),
+        )
+        .build();
+    let runtime = worker_service_context_fixture(
+        auth,
+        &serde_json::to_string(&bindings).expect("serialize worker bindings"),
+        secrets,
+    )
+    .expect("bind worker credential references");
+    let request = |tenant_id| {
+        WorkerServiceContextRequest::new(
+            tenant_id,
+            consumer,
+            Uuid::new_v4(),
+            std::time::Duration::from_secs(10),
+        )
+        .expect("construct tenant-bound worker request")
+    };
+
+    for (tenant, client_id) in &companies {
+        let request = request(tenant.id);
+        let correlation = request.correlation_id();
+        let context = runtime
+            .current_context(request)
+            .await
+            .expect("admit worker");
+        assert_eq!(context.tenant_id, tenant.id.to_string());
+        assert_eq!(context.actor.kind, PortActorKind::Service);
+        assert_eq!(context.actor.id, client_id.to_string());
+        assert_eq!(context.correlation_id, correlation.to_string());
+        assert_eq!(context.claims, vec!["forum_topics:list".to_owned()]);
+    }
+
+    let [(company_a, _), (company_b, client_b)]: [_; 2] =
+        companies.try_into().expect("exactly two companies");
+    let company_a_id = company_a.id;
+    let mut paused = company_a.into_active_model();
+    paused.is_active = Set(false);
+    paused.update(&db).await.expect("pause company A");
+
+    let denied = runtime
+        .current_context(request(company_a_id))
+        .await
+        .expect_err("a paused company cannot reuse a previously admitted credential");
+    assert_eq!(denied.code, "auth.worker_service_forbidden");
+    let still_active = runtime
+        .current_context(request(company_b.id))
+        .await
+        .expect("company B still has independent worker authority");
+    assert_eq!(still_active.tenant_id, company_b.id.to_string());
+    assert_eq!(still_active.actor.id, client_b.to_string());
+    assert_eq!(still_active.claims, vec!["forum_topics:list".to_owned()]);
+}
+
+#[tokio::test]
 async fn websocket_lease_rejects_a_disabled_tenant() {
     use super::{WebSocketAuthLease, WebSocketAuthLeaseError};
     use sea_orm::IntoActiveModel;

@@ -184,9 +184,9 @@ async fn run_dispatcher_event_loop(
                     Ok(Some(delivery)) => {
                         let consumer = ModuleBuildDeliveryConsumer::new(&service, &worker);
                         if let Err(error) = consumer.process_and_acknowledge(source, delivery).await {
-                            error!(error = %error, "Module build delivery failed; broker offset remains uncommitted");
+                            error!(error = %error, "Module build delivery failed; stopping Events subscription");
                             return Err(format!(
-                                "module-build delivery failed before acknowledgement; restart the dispatcher to redeliver: {error}"
+                                "module-build delivery or acknowledgement failed; restart under the admitted Events route and reconcile any redelivery: {error}"
                             ));
                         }
                     }

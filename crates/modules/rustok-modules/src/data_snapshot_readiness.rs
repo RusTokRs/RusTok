@@ -7,7 +7,7 @@
 use std::time::Duration as StdDuration;
 
 use chrono::{DateTime, Utc};
-use sea_orm::{ConnectionTrait, DatabaseConnection, Statement};
+use sea_orm::{ConnectionTrait, DatabaseConnection, Statement, TransactionTrait};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -96,8 +96,11 @@ impl ArtifactDataRecoveryReadinessService {
     ) -> Result<ArtifactDataSnapshotReadiness, SnapshotReadinessError> {
         let backend = SupportedBackend::new(self.db.get_database_backend())
             .map_err(|e| SnapshotReadinessError::Storage(e.to_string()))?;
-        let row_opt = self
-            .db
+        let transaction = self.db.begin().await
+            .map_err(|e| SnapshotReadinessError::Storage(e.to_string()))?;
+        crate::backend::set_tenant_scope(&transaction, tenant_id).await
+            .map_err(|e| SnapshotReadinessError::Storage(e.to_string()))?;
+        let row_opt = transaction
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
@@ -120,6 +123,8 @@ impl ArtifactDataRecoveryReadinessService {
             .await
             .map_err(|e| SnapshotReadinessError::Storage(e.to_string()))?;
 
+        transaction.commit().await
+            .map_err(|e| SnapshotReadinessError::Storage(e.to_string()))?;
         let row = match row_opt {
             Some(r) => r,
             None => {

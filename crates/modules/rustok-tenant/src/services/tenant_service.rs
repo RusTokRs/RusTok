@@ -501,6 +501,34 @@ impl TenantService {
             .await?)
     }
 
+    /// Filter a bounded PostgreSQL deployment allowlist before queue selection.
+    /// This is a fresh scheduling hint, not authority to execute a job.
+    #[instrument(skip(self, ids), fields(candidate_count = ids.len()))]
+    pub async fn filter_active_tenant_ids_postgres(&self, ids: &[Uuid]) -> TenantResult<Vec<Uuid>> {
+        if ids.len() > 256 || ids.iter().any(Uuid::is_nil) {
+            return Err(TenantError::Validation(
+                "background tenant allowlist must contain at most 256 non-nil UUIDs".into(),
+            ));
+        }
+        if self.db.get_database_backend() != DbBackend::Postgres {
+            return Err(TenantError::Validation(
+                "this background tenant projection requires PostgreSQL".into(),
+            ));
+        }
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(tenant::Entity::find()
+            .filter(tenant::Column::Id.is_in(ids.iter().copied()))
+            .filter(tenant::Column::IsActive.eq(true))
+            .select_only()
+            .column(tenant::Column::Id)
+            .order_by_asc(tenant::Column::Id)
+            .into_tuple::<Uuid>()
+            .all(&self.db)
+            .await?)
+    }
+
     #[instrument(skip(self), fields(tenant_id = %tenant_id))]
     pub async fn list_tenant_modules(
         &self,

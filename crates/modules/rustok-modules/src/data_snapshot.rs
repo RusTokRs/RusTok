@@ -292,7 +292,9 @@ where
         {
             return Ok(result);
         }
-        let transaction = self.db.begin().await.map_err(snapshot_storage_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(snapshot_storage_error)?;
         configure_tenant_scope(&transaction, request.target.tenant_id).await?;
         if let Some(result) = admit_restore_namespace(&transaction, &request, &request_digest).await? {
             transaction.commit().await.map_err(snapshot_storage_error)?;
@@ -503,9 +505,31 @@ where
         request: &ArtifactDataSnapshotCreateRequest,
         request_digest: &str,
     ) -> Result<Uuid, ArtifactDataError> {
-        let transaction = self.db.begin().await.map_err(snapshot_storage_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(snapshot_storage_error)?;
         configure_tenant_scope(&transaction, request.scope.tenant_id).await?;
         let backend = SupportedBackend::new(transaction.get_database_backend())
+            .map_err(snapshot_storage_error)?;
+        // Serialize on the immutable namespace identity before reading the
+        // operation receipt. A waiter must replay a committed request even
+        // when the namespace revision or lifecycle changed in the meantime.
+        let namespace = transaction
+            .query_one_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!(
+                    "SELECT namespace_revision, data_contract_digest,
+                            CASE WHEN purged_at IS NULL THEN 0 ELSE 1 END AS is_purged
+                     FROM module_artifact_data_namespaces
+                     WHERE tenant_id = {} AND data_owner_id = {} AND namespace_instance_id = {}{}",
+                    backend.placeholder(1),
+                    backend.placeholder(2),
+                    backend.placeholder(3),
+                    namespace_lock_clause(backend),
+                ),
+                scope_values(&request.scope, backend)?,
+            ))
+            .await
             .map_err(snapshot_storage_error)?;
         if let Some(row) = transaction
             .query_one_raw(Statement::from_sql_and_values(
@@ -539,28 +563,38 @@ where
             return Ok(snapshot_id);
         }
 
-        let namespace = transaction
-            .query_one_raw(Statement::from_sql_and_values(
-                backend.db_backend(),
-                format!(
-                    "SELECT namespace_revision, CASE WHEN purged_at IS NULL THEN 0 ELSE 1 END AS is_purged
-                     FROM module_artifact_data_namespaces
-                     WHERE tenant_id = {} AND data_owner_id = {} AND namespace_instance_id = {}{}",
-                    backend.placeholder(1),
-                    backend.placeholder(2),
-                    backend.placeholder(3),
-                    namespace_lock_clause(backend),
-                ),
-                scope_values(&request.scope, backend)?,
-            ))
-            .await
-            .map_err(snapshot_storage_error)?
-            .ok_or(ArtifactDataError::SnapshotPrecondition)?;
+        // Collection removes manifest rows, not the original command identity.
+        // The source namespace lock also serializes this read with collection.
+        let mut values = scope_values(&request.scope, backend)?;
+        values.push(backend.uuid_value(request.context.idempotency_key));
+        if let Some(row) = transaction.query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("SELECT create_request_digest FROM module_artifact_data_snapshot_collections
+                WHERE tenant_id={} AND data_owner_id={} AND namespace_instance_id={}
+                  AND create_idempotency_key={} AND completed_at IS NOT NULL",
+                backend.placeholder(1), backend.placeholder(2), backend.placeholder(3), backend.placeholder(4)),
+            values,
+        )).await.map_err(snapshot_storage_error)? {
+            let stored: String = row.try_get("", "create_request_digest").map_err(snapshot_storage_error)?;
+            return Err(if stored == request_digest {
+                ArtifactDataError::SnapshotPrecondition
+            } else {
+                ArtifactDataError::IdempotencyConflict
+            });
+        }
+
+        let namespace = namespace.ok_or(ArtifactDataError::SnapshotPrecondition)?;
         let namespace_revision = positive_u64(&namespace, "namespace_revision")?;
         let is_purged: i64 = namespace
             .try_get("", "is_purged")
             .map_err(snapshot_storage_error)?;
-        if is_purged != 0 || namespace_revision != request.expected_namespace_revision {
+        let contract_digest: String = namespace
+            .try_get("", "data_contract_digest")
+            .map_err(snapshot_storage_error)?;
+        if is_purged != 0
+            || namespace_revision != request.expected_namespace_revision
+            || contract_digest != request.scope.data_contract_digest
+        {
             return Err(ArtifactDataError::SnapshotPrecondition);
         }
 
@@ -813,7 +847,8 @@ where
         ).await?;
         let mut options = self.storage.put_options(&object.content_type);
         options.mode = PutMode::Create;
-        match self
+        let effect_id = service.admit_put(&intent).await.map_err(snapshot_storage_error)?;
+        let outcome = match self
             .storage
             .objects
             .put_opts(
@@ -823,11 +858,14 @@ where
             )
             .await
         {
-            Ok(_)
-            | Err(object_store::Error::AlreadyExists { .. })
-            | Err(object_store::Error::Precondition { .. }) => {}
+            Ok(_) => "success",
+            Err(object_store::Error::AlreadyExists { .. }) => "already_exists",
+            Err(object_store::Error::Precondition { .. }) => "precondition",
+            // Unknown provider outcomes deliberately leave the dispatch open.
             Err(error) => return Err(snapshot_storage_error(error)),
-        }
+        };
+        service.record_put_returned(&intent, effect_id, outcome)
+            .await.map_err(snapshot_storage_error)?;
         // Re-read also after successful create: the receipt attests actual
         // durable target bytes rather than the request or put acknowledgement.
         service
@@ -842,7 +880,8 @@ where
         tenant_id: Uuid,
         snapshot_id: Uuid,
     ) -> Result<ArtifactDataSnapshot, ArtifactDataError> {
-        let transaction = self.db.begin().await.map_err(snapshot_storage_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await.map_err(snapshot_storage_error)?;
         configure_tenant_scope(&transaction, tenant_id).await?;
         let backend = SupportedBackend::new(transaction.get_database_backend())
             .map_err(snapshot_storage_error)?;
@@ -863,6 +902,7 @@ where
         if status != "staging" {
             return Err(ArtifactDataError::SnapshotPrecondition);
         }
+        ensure_snapshot_puts_settled(&transaction, tenant_id, snapshot_id).await?;
         let context = command_context_from_row(&row, tenant_id, backend)?;
         let manifest = load_manifest(&transaction, tenant_id, snapshot_id).await?;
         if !manifest_within_limits(&manifest)
@@ -992,7 +1032,9 @@ where
         copied: &[SnapshotCopyIntent],
         quota: ArtifactDataQuota,
     ) -> Result<ArtifactDataRestoreResult, ArtifactDataError> {
-        let transaction = self.db.begin().await.map_err(snapshot_storage_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(snapshot_storage_error)?;
         configure_tenant_scope(&transaction, request.target.tenant_id).await?;
         let backend = SupportedBackend::new(transaction.get_database_backend())
             .map_err(snapshot_storage_error)?;
@@ -1230,7 +1272,9 @@ where
         self.authorizer.authorize_retention_update(&request).await?;
         let request_digest = crate::idempotency::semantic_request_digest(&request)
             .map_err(snapshot_storage_error)?;
-        let transaction = self.db.begin().await.map_err(snapshot_storage_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(snapshot_storage_error)?;
         configure_tenant_scope(&transaction, request.tenant_id).await?;
         let backend = SupportedBackend::new(transaction.get_database_backend())
             .map_err(snapshot_storage_error)?;
@@ -1564,13 +1608,16 @@ where
         candidate: &ArtifactDataSnapshotCollectionCandidate,
         now: DateTime<Utc>,
     ) -> Result<CollectionWork, ArtifactDataError> {
-        let transaction = self.db.begin().await.map_err(snapshot_storage_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(snapshot_storage_error)?;
         configure_tenant_scope(&transaction, request.tenant_id).await?;
         let backend = SupportedBackend::new(transaction.get_database_backend())
             .map_err(snapshot_storage_error)?;
         let row = lock_snapshot(&transaction, request.tenant_id, candidate.snapshot_id).await?;
         ensure_snapshot_has_no_active_holds(&transaction, request.tenant_id, candidate.snapshot_id)
             .await?;
+        ensure_snapshot_puts_settled(&transaction, request.tenant_id, candidate.snapshot_id).await?;
         let status: String = row.try_get("", "status").map_err(snapshot_storage_error)?;
         if status == "collecting" {
             let work =
@@ -1692,7 +1739,9 @@ where
         tenant_id: Uuid,
         snapshot_id: Uuid,
     ) -> Result<CollectionWork, ArtifactDataError> {
-        let transaction = self.db.begin().await.map_err(snapshot_storage_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(snapshot_storage_error)?;
         configure_tenant_scope(&transaction, tenant_id).await?;
         let row = lock_snapshot(&transaction, tenant_id, snapshot_id).await?;
         let status: String = row.try_get("", "status").map_err(snapshot_storage_error)?;
@@ -1700,6 +1749,7 @@ where
             return Err(ArtifactDataError::SnapshotCollectionPrecondition);
         }
         ensure_snapshot_has_no_active_holds(&transaction, tenant_id, snapshot_id).await?;
+        ensure_snapshot_puts_settled(&transaction, tenant_id, snapshot_id).await?;
         let work = collection_work_in(&transaction, tenant_id, snapshot_id).await?;
         transaction.commit().await.map_err(snapshot_storage_error)?;
         Ok(work)
@@ -1745,7 +1795,9 @@ where
         work: &CollectionWork,
         deleted_objects: u64,
     ) -> Result<(), ArtifactDataError> {
-        let transaction = self.db.begin().await.map_err(snapshot_storage_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(snapshot_storage_error)?;
         configure_tenant_scope(&transaction, work.tenant_id).await?;
         let backend = SupportedBackend::new(transaction.get_database_backend())
             .map_err(snapshot_storage_error)?;
@@ -1766,15 +1818,21 @@ where
             .execute_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
-                    "UPDATE module_artifact_data_snapshot_collections SET completed_at = {}
+                    "UPDATE module_artifact_data_snapshot_collections
+                     SET completed_at = {}, create_idempotency_key = {}, create_request_digest = {}
                      WHERE tenant_id = {} AND snapshot_id = {} AND collection_id = {}
-                       AND completed_at IS NULL",
+                       AND completed_at IS NULL
+                       AND create_idempotency_key IS NULL AND create_request_digest IS NULL",
                     backend.now_sql(),
                     backend.placeholder(1),
                     backend.placeholder(2),
                     backend.placeholder(3),
+                    backend.placeholder(4),
+                    backend.placeholder(5),
                 ),
                 vec![
+                    backend.uuid_value(uuid_from_row(&row, "idempotency_key", backend)?),
+                    row.try_get::<String>("", "request_digest").map_err(snapshot_storage_error)?.into(),
                     backend.uuid_value(work.tenant_id),
                     backend.uuid_value(work.snapshot_id),
                     backend.uuid_value(work.collection_id),
@@ -2174,6 +2232,7 @@ async fn admit_restore_namespace(
         }
         return Err(ArtifactDataError::RestorePrecondition);
     }
+    ensure_recovery_restore_identity_on(transaction, request, request_digest).await?;
     // This separate read sees mutable eligibility after acquiring the lock.
     // Keep the namespace's existing ownership, contract and reference fence.
     let row = transaction.query_one_raw(Statement::from_sql_and_values(backend.db_backend(), format!(
@@ -2192,6 +2251,74 @@ async fn admit_restore_namespace(
         return Err(ArtifactDataError::RestorePrecondition);
     }
     Ok(None)
+}
+
+/// A recovery-owned namespace is not a general-purpose restore destination.
+/// Bind the inner restore to the immutable outer prepare command, including
+/// its actor and full owner scope, before any hold or copy can be reserved.
+async fn ensure_recovery_restore_identity_on(
+    transaction: &DatabaseTransaction,
+    request: &ArtifactDataRestoreRequest,
+    request_digest: &str,
+) -> Result<(), ArtifactDataError> {
+    let backend = SupportedBackend::new(transaction.get_database_backend())
+        .map_err(snapshot_storage_error)?;
+    let rows = transaction.query_all_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!(
+            "SELECT installation_id, source_snapshot_id, source_namespace_instance_id,
+                    idempotency_key, request_digest, prepare_request_json, authorization_json, status
+             FROM module_artifact_data_namespace_recovery_operations
+             WHERE tenant_id={} AND data_owner_id={} AND namespace_instance_id={}
+             LIMIT 2",
+            backend.placeholder(1), backend.placeholder(2), backend.placeholder(3),
+        ),
+        scope_values(&request.target, backend)?,
+    )).await.map_err(snapshot_storage_error)?;
+    let row = match rows.as_slice() {
+        [] => return Ok(()),
+        [row] => row,
+        _ => return Err(ArtifactDataError::RestorePrecondition),
+    };
+    let prepare: crate::data_post_purge_recovery::PrepareRecoveryRequest =
+        serde_json::from_str(&row.try_get::<String>("", "prepare_request_json")
+            .map_err(snapshot_storage_error)?).map_err(snapshot_storage_error)?;
+    let original: crate::ArtifactDataPurgeAuthorizationContext =
+        serde_json::from_str(&row.try_get::<String>("", "authorization_json")
+            .map_err(snapshot_storage_error)?).map_err(snapshot_storage_error)?;
+    let status: String = row.try_get("", "status").map_err(snapshot_storage_error)?;
+    let prepare_digest: String = row.try_get("", "request_digest").map_err(snapshot_storage_error)?;
+    if status != "staging"
+        || prepare.context.tenant_id != Some(request.target.tenant_id)
+        || prepare.context.idempotency_key != request.context.idempotency_key
+        || uuid_from_row(row, "idempotency_key", backend)? != prepare.context.idempotency_key
+        || uuid_from_row(row, "source_snapshot_id", backend)? != prepare.source_snapshot_id
+        || uuid_from_row(row, "installation_id", backend)? != prepare.installation_id
+        || original.installation_id != prepare.installation_id
+        || original.data_owner_id != request.target.data_owner_id
+        || uuid_from_row(row, "source_namespace_instance_id", backend)? != original.scope.namespace_instance_id
+        || original.scope.namespace_instance_id == request.target.namespace_instance_id
+        || crate::idempotency::semantic_request_digest(&prepare).map_err(snapshot_storage_error)?
+            != prepare_digest
+    {
+        return Err(ArtifactDataError::RestorePrecondition);
+    }
+    let expected = ArtifactDataRestoreRequest {
+        snapshot_id: prepare.source_snapshot_id,
+        target: ArtifactDataScope {
+            namespace_instance_id: request.target.namespace_instance_id,
+            ..original.scope
+        },
+        expected_namespace_revision: 1,
+        context: prepare.context,
+        reason: prepare.reason,
+    };
+    if crate::idempotency::semantic_request_digest(&expected).map_err(snapshot_storage_error)?
+        != request_digest
+    {
+        return Err(ArtifactDataError::RestorePrecondition);
+    }
+    Ok(())
 }
 
 async fn lock_restore_target_identity(
@@ -2482,6 +2609,29 @@ async fn release_restore_snapshot_hold_on<C: ConnectionTrait>(
         .await.map_err(snapshot_storage_error)?;
     if released.rows_affected() != 1 {
         return Err(ArtifactDataError::RestorePrecondition);
+    }
+    Ok(())
+}
+
+// Called with the source snapshot lock held. Admission takes that same lock.
+async fn ensure_snapshot_puts_settled<C: ConnectionTrait>(
+    db: &C,
+    tenant_id: Uuid,
+    snapshot_id: Uuid,
+) -> Result<(), ArtifactDataError> {
+    let backend = SupportedBackend::new(db.get_database_backend()).map_err(snapshot_storage_error)?;
+    let unresolved = db.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("SELECT 1 FROM module_artifact_data_snapshot_put_effects effect
+            JOIN module_artifact_data_snapshot_copy_intents intent
+              ON intent.tenant_id=effect.tenant_id AND intent.intent_id=effect.intent_id
+            WHERE effect.tenant_id={} AND intent.snapshot_id={}
+              AND intent.operation_kind='snapshot' AND effect.returned_at IS NULL LIMIT 1",
+            backend.placeholder(1),backend.placeholder(2)),
+        vec![backend.uuid_value(tenant_id),backend.uuid_value(snapshot_id)],
+    )).await.map_err(snapshot_storage_error)?;
+    if unresolved.is_some() {
+        return Err(ArtifactDataError::SnapshotPrecondition);
     }
     Ok(())
 }
@@ -3088,6 +3238,12 @@ mod tests {
                 tenant_id TEXT, data_owner_id TEXT, namespace_instance_id TEXT,
                 restore_id TEXT, restore_request_digest TEXT
             )",
+            "CREATE TABLE module_artifact_data_namespace_recovery_operations (
+                tenant_id TEXT, data_owner_id TEXT, namespace_instance_id TEXT,
+                installation_id TEXT, source_snapshot_id TEXT, source_namespace_instance_id TEXT,
+                idempotency_key TEXT, request_digest TEXT, prepare_request_json TEXT,
+                authorization_json TEXT, status TEXT
+            )",
         ] {
             db.execute_raw(Statement::from_string(backend.db_backend(), sql))
                 .await.expect("fixture schema");
@@ -3119,6 +3275,58 @@ mod tests {
         let transaction = db.begin().await.expect("transaction");
         assert_eq!(admit_restore_namespace(&transaction, &request, &digest).await, Ok(None));
         transaction.commit().await.expect("admission");
+
+        // Recovery reservations own their target before any restore hold exists.
+        let prepare = crate::data_post_purge_recovery::PrepareRecoveryRequest {
+            installation_id: Uuid::new_v4(),
+            expected_reference_revision: 1,
+            expected_tombstone_revision: 2,
+            source_snapshot_id: request.snapshot_id,
+            context: request.context.clone(),
+            reason: request.reason.clone(),
+        };
+        let original = crate::ArtifactDataPurgeAuthorizationContext {
+            installation_id: prepare.installation_id,
+            data_owner_id: request.target.data_owner_id,
+            installation_revision: 1,
+            scope: ArtifactDataScope {
+                namespace_instance_id: Uuid::new_v4(),
+                ..request.target.clone()
+            },
+        };
+        let mut values = scope_values(&request.target, backend).expect("scope");
+        values.extend([
+            backend.uuid_value(prepare.installation_id),
+            backend.uuid_value(prepare.source_snapshot_id),
+            backend.uuid_value(original.scope.namespace_instance_id),
+            backend.uuid_value(prepare.context.idempotency_key),
+            crate::idempotency::semantic_request_digest(&prepare).expect("prepare digest").into(),
+            serde_json::to_string(&prepare).expect("prepare JSON").into(),
+            serde_json::to_string(&original).expect("authorization JSON").into(),
+        ]);
+        db.execute_raw(Statement::from_sql_and_values(backend.db_backend(),
+            "INSERT INTO module_artifact_data_namespace_recovery_operations
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'staging')",
+            values,
+        )).await.expect("recovery reservation");
+        let transaction = db.begin().await.expect("transaction");
+        assert_eq!(admit_restore_namespace(&transaction, &request, &digest).await, Ok(None));
+        let mut wrong_key = request.clone();
+        wrong_key.context.idempotency_key = Uuid::new_v4();
+        let mut wrong_actor = request.clone();
+        wrong_actor.context.actor_id = Uuid::new_v4();
+        let mut wrong_snapshot = request.clone();
+        wrong_snapshot.snapshot_id = Uuid::new_v4();
+        let mut wrong_scope = request.clone();
+        wrong_scope.target.policy_revision += 1;
+        for wrong in [wrong_key, wrong_actor, wrong_snapshot, wrong_scope] {
+            let wrong_digest = crate::idempotency::semantic_request_digest(&wrong).expect("digest");
+            assert_eq!(
+                admit_restore_namespace(&transaction, &wrong, &wrong_digest).await,
+                Err(ArtifactDataError::RestorePrecondition)
+            );
+        }
+        transaction.commit().await.expect("recovery admission");
 
         // Model a different transaction completing the exact operation while
         // a retry was waiting on the immutable target identity.

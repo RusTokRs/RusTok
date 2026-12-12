@@ -406,6 +406,14 @@ async fn three_owners_rebind_release_retire_to_outbox() -> TestResult<()> {
         assert!(PostgresJournalTransport::consumer_generation(&db, &new_route).await.is_err());
         assert!(store.bind_selected_physical_route(&new_route).await.is_err());
         assert_eq!(database_publisher(&db).await?.0, ReliabilityLevel::Outbox);
+        // Re-resolve the independent subscription through Events after the
+        // profile transition. Neither former broker may become a legacy
+        // unfenced delivery source just because the journal is retired.
+        for broker in [&old, &new] {
+            let refused = IggyModuleBuildDeliverySource::open_for_database(db.clone(), broker.clone()).await
+                .expect_err("retired journal cannot authorize a legacy subscription");
+            assert!(refused.contains("no admitted independent Iggy consumer route"));
+        }
 
         // Compaction is host-only: both generations' specialized owner
         // results, physical completions and publication IDs must survive.

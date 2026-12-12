@@ -233,9 +233,12 @@ persistence and broker offsets. Social Graph also settles its exact Outbox
 retention obligations when consuming the transitional route.
 
 On worker hosts, Events checks the Iggy consumer whenever the selected profile
-requires Iggy. Outbox relay startup follows the presence of a relay in the
-selected runtime. In `outbox_iggy`, the consumer opens its cursors before the
-relay starts. Repeated startup checks the Iggy worker even while the relay is
+requires Iggy. Outbox relay admission and its required-worker readiness
+inventory follow the selected profile, not the presence of a configuration.
+Outbox and the historical drain require a relay; standalone Iggy prohibits
+one. A missing or unexpected relay configuration refuses startup before
+starting any delivery worker. In `outbox_iggy`, the consumer opens its
+cursors before the relay starts. Repeated startup checks the Iggy worker even while the relay is
 running. During shutdown both workers drain before the dispatcher and broker
 close. If a topic is waiting to reopen its cursor on a delivery error when
 shutdown arrives, the topic reports the most recent cursor close result. A
@@ -519,7 +522,8 @@ The manifest is a regular JSON file up to 1 MiB. It contains `old_route`,
 `target_route` (exact broker route fingerprints), `old_config` and
 `target_config` (the existing IggyConfig JSON objects),
 `old_required_groups` and `target_required_groups` (complete topic-to-group
-maps, excluding the implicit journal host group; empty group lists are invalid),
+maps, excluding the implicit journal host group; duplicate topic keys, duplicate
+group names within a topic and empty group lists are invalid),
 and `module_build_max_rows` (1..=4096). The byte limit is checked again on the
 actual file contents before JSON decoding. Both inventories must contain the canonical Forum Search and
 Module Build groups, plus the original Social Graph group on the old route
@@ -760,6 +764,13 @@ broker administrator. Run:
 ```sh
 rustok-server retire-journal-successor-to-outbox manifest.json <transition-observation-uuid> <retirement-operator-uuid> --attest-offline
 ```
+
+The destination is explicitly Outbox. Events coordinates global settlement
+and atomic retirement; its internal target contract supplies the relay
+execution-policy admission and local resume checks. The command does not
+admit another backend or migrate the independent Iggy Module Build consumer.
+Any additional destination requires implemented admission, subscription
+restoration and continuation contracts, not just a selectable profile.
 
 The operator command reruns the complete global settlement; it never consumes
 a saved diagnostic report as authority. The relay execution policy is bound
@@ -1019,3 +1030,19 @@ cargo test --locked -p rustok-server --no-default-features --features mod-forum,
 
 Source authored; compilation and execution remain pending. The scenario
 does not constitute successful live cutover or production retirement evidence.
+
+### Independent Module Build subscription through Events
+
+The owner-facing queue consumer does not select a transport. Its independent
+host uses `database_publisher` for transactional publication and
+`IggyConsumerRuntime::for_database` for the currently implemented broker
+subscription. Events owns the opaque cursor, generation checks, exact
+publication admission, acknowledgement fence and cursor shutdown. A retired
+journal cannot be interpreted as legacy broker authority. The three-owner
+retirement scenario checks both former routes are refused after Events
+changes profile. No direct Outbox polling or substitute delivery path is
+introduced. Outbox is a concrete supported retirement target, not the
+platform's generic delivery API. Resuming Module Build on another backend
+requires an admitted Events subscription adapter for that backend; the
+existing standalone dispatcher cannot claim that support. Source changes
+and extended regression are not yet compiled or executed.

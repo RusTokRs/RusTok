@@ -64,7 +64,7 @@ remains the only owner of storage truth.
 4. Absolute/root-relative public URLs remain unchanged.
 5. Storage-relative image paths are replaced inside Media with a capability URL containing the asset id and active blob SHA-256. Consumers do not see or reconstruct the object key.
 6. Opaque or non-image references return no descriptor.
-7. The capability GET repeats tenant, lifecycle, image MIME, checksum, and object-size validation, then verifies the SHA-256 of the actual body before returning bytes. Same-size corruption is an invariant failure and cannot receive immutable cache headers or a conditional 304 response. Public image reads, staged upload finalization and rendition source reads use one Media-owned exact-length stream collector: the registered size (or staging GET size) must be positive and at most 50 MiB, the GET range must cover the entire object, and any excess chunk is rejected before copying it into the owner buffer. A short stream is rejected before serving or processing. Provider-level chunk allocation and concurrent requests remain separate resource bounds.
+7. The capability GET repeats tenant, lifecycle, image MIME, checksum, and object-size validation, then verifies the SHA-256 of the actual body before returning bytes. Same-size corruption is an invariant failure and cannot receive immutable cache headers or a conditional 304 response. Public image reads, staged upload finalization and rendition source reads use one Media-owned exact-length stream collector: the registered size (or staging GET size) must be positive and at most 50 MiB, the GET range must cover the entire object, and any excess chunk is rejected before copying it into the owner buffer. A short stream is rejected before serving or processing. Provider-level chunk allocation remains a separate resource bound. The Media REST adapter uses separate process-wide non-queuing admission limits: two multipart uploads (including profile uploads) and four public image responses. Excess requests receive retryable HTTP 503 before body collection. Multipart reading has a 120-second total deadline (HTTP 408); persistence is not cancelled by that deadline. Public image retrieval has a 30-second deadline, and a successful response retains its slot in the backing Bytes until the last transport clone is dropped. Conditional 304 responses still require full validation and release the slot without a body. These limits cover these REST routes, not other ingress, staged completion, reverse proxy buffering or aggregate process RSS.
 8. Invalid id, checksum, tenant, lifecycle, state, or MIME combinations are exposed uniformly as not found. Storage/database failures use static unavailable responses and retain details only in logs.
 9. The URL is immutable for one active blob and carries one-year immutable cache semantics. A new active blob receives a different checksum URL; a deleted/failed asset no longer resolves.
 
@@ -175,10 +175,37 @@ windows, not worker cancellation or provider quiescence: the older worker may
 continue I/O, but its UUID cannot publish or settle a replacement. Object-write
 intents protect separately keyed output. Retryable staging/storage/DB failures
 release the exact upload claim to Pending; content validation stays terminal.
+Staging finalization has two independent process-local body slots, acquired
+before a new claim and held through publication/settlement. Published replay
+needs no slot. Saturation is a retryable storage-category error without a
+session state change. Staging GET and body collection share a 30-second
+deadline; timeout releases the exact claim for retry. After reading, the
+attempt must still be current and unexpired before starting an immutable PUT,
+and its soft takeover timestamp is refreshed. The publication transaction
+still fences the attempt after PUT; the read deadline does not cancel PUT or
+database publication. These slots are separate from REST and rendition
+admission and do not bound all process memory.
 Recovery is request-driven; there is no autonomous rendition re-encoder.
 The write port marks in-progress conflicts retryable and releases the owner
 operation receipt, so the same idempotency key can resume the exact request.
 Expired sessions remain terminal conflicts.
+
+### Staging owner binding cutover
+
+Migration `m20261212_000009_bind_media_upload_owner` adds nullable
+`media_upload_sessions.owner_module`. New sessions always persist the
+normalized module independently of the key; signing, finalization, publication
+and cleanup require the same owner. The migration backfills module-scoped
+sessions only from an existing same-tenant asset linked by upload_session_id.
+Historical tenant-only sessions keep NULL and use the general module on
+publication. A module-scoped historical session without a linked asset remains
+unverified: no re-sign, read or delete is authorized from its key alone.
+Drain old writers and outstanding signed sessions before applying the migration
+and deploying new binaries (signed URLs can live up to 15 minutes). Inspect
+unverified historical rows against independent evidence before repairing
+owner_module; do not infer it from the locator or bulk-delete their objects.
+Already published assets remain replayable. Rollback drops the owner field
+and weakens staging identity checks; drain new writers first.
 Drain older binaries before enabling this protocol, and before rollback; old
 writers do not enforce the new attempt fence. Apply the schema migration first.
 

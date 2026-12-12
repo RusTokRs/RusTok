@@ -21,6 +21,13 @@ impl EventDeliveryProfile {
         }
     }
 
+    /// The SQL relay is required by Outbox and the historical drain, never
+    /// by the standalone Iggy profile. Missing runtime configuration must
+    /// not change that requirement.
+    pub const fn requires_outbox_relay(self) -> bool {
+        matches!(self, Self::Outbox | Self::OutboxIggy)
+    }
+
     pub const fn requires_iggy(self) -> bool {
         matches!(self, Self::OutboxIggy | Self::Iggy)
     }
@@ -58,6 +65,13 @@ impl EventDeliveryProfile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relay_requirement_follows_the_profile_not_configuration() {
+        assert!(EventDeliveryProfile::Outbox.requires_outbox_relay());
+        assert!(EventDeliveryProfile::OutboxIggy.requires_outbox_relay());
+        assert!(!EventDeliveryProfile::Iggy.requires_outbox_relay());
+    }
 
     #[test]
     fn legacy_route_is_readable_but_not_selectable() {

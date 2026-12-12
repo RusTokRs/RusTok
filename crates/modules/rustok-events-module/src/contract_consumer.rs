@@ -285,6 +285,59 @@ impl ContractConsumer {
         }))
     }
 
+    // A strict decoded-delivery consumer (for example Module Build) requires
+    // exact journal publication evidence before owner effects and again at ACK.
+    // Keep this separate from neutral poison recovery, which may use raw
+    // physical evidence rather than a successfully decoded envelope.
+    async fn fence_published_delivery(
+        &self,
+        delivery: &ContractEventDelivery,
+    ) -> Result<Option<DatabaseTransaction>> {
+        delivery.validate_connector_metadata()?;
+        let Some(scope) = &self.journal else { return Ok(None); };
+        let txn = scope.db.begin().await?;
+        txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
+        if let Err(error) = PostgresJournalTransport::verify_consumer_publication_on(
+            &txn, &scope.route, scope.generation, delivery.envelope(),
+        ).await {
+            if let Err(rollback) = txn.rollback().await {
+                return Err(Error::External(format!("{error}; journal publication fence rollback failed: {rollback}")));
+            }
+            return Err(error);
+        }
+        Ok(Some(txn))
+    }
+
+    /// Admit a decoded publication before invoking the owner. Never retain
+    /// a maintenance transaction during owner work or an idle poll.
+    pub async fn verify_published_delivery(&self, delivery: &ContractEventDelivery) -> Result<()> {
+        if let Some(txn) = self.fence_published_delivery(delivery).await? {
+            txn.commit().await?;
+        }
+        Ok(())
+    }
+
+    /// The owner must already have committed its terminal result. Retain the
+    /// exact publication fence through the broker ACK; stop the cursor on
+    /// any error, including a confirmed ACK followed by SQL cleanup failure.
+    pub async fn acknowledge_published_delivery(&self, delivery: &ContractEventDelivery) -> Result<()> {
+        let fence = self.fence_published_delivery(delivery).await?;
+        if let Err(error) = self.group.acknowledge(&delivery.0).await {
+            if let Some(txn) = fence {
+                if let Err(rollback) = txn.rollback().await {
+                    return Err(Error::External(format!("{error}; journal publication fence rollback failed: {rollback}")));
+                }
+            }
+            return Err(error);
+        }
+        if let Some(txn) = fence {
+            txn.commit().await.map_err(|error| Error::External(format!(
+                "Events broker ACK succeeded; journal publication fence commit failed: {error}"
+            )))?;
+        }
+        Ok(())
+    }
+
     pub async fn acknowledge(&self, delivery: &ContractEventDelivery) -> Result<()> {
         let fence = self.fence_journal_operation().await?;
         self.group.acknowledge(&delivery.0).await?;

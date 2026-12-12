@@ -1,3 +1,5 @@
+use std::{future::Future, time::Duration};
+
 use axum::{
     Json,
     body::Body,
@@ -14,6 +16,7 @@ use rustok_api::{
 use rustok_storage::StorageRuntime;
 use rustok_web::{HttpError, HttpResult};
 use serde::{Deserialize, Serialize};
+use tokio::{sync::{Semaphore, SemaphorePermit}, time::Instant};
 use uuid::Uuid;
 
 use crate::{
@@ -25,6 +28,50 @@ const MULTIPART_OVERHEAD_BYTES: u64 = 1024 * 1024;
 const PROFILE_IMAGE_BODY_LIMIT: usize = crate::PROFILE_IMAGE_MAX_BYTES as usize + 8 * 1024;
 const PUBLIC_IMAGE_CACHE_CONTROL: &str = "public, max-age=31536000, immutable";
 const PUBLIC_IMAGE_VARY: &str = "X-Tenant-ID, X-Tenant-Slug";
+
+// Independent ingress/egress budgets are process-wide, not per router,
+// service instance or tenant. Do not queue unbounded body-bearing requests.
+static HTTP_UPLOAD_SLOTS: Semaphore = Semaphore::const_new(2);
+static HTTP_IMAGE_SLOTS: Semaphore = Semaphore::const_new(4);
+const MULTIPART_READ_TIMEOUT: Duration = Duration::from_secs(120);
+const PUBLIC_IMAGE_READ_TIMEOUT: Duration = Duration::from_secs(30);
+
+fn try_body_slot(slots: &'static Semaphore) -> HttpResult<SemaphorePermit<'static>> {
+    slots.try_acquire().map_err(|_| {
+        HttpError::service_unavailable("media_body_busy", "Media body capacity is busy")
+            .with_retryable(true)
+    })
+}
+
+async fn read_multipart_before<T>(
+    deadline: Instant,
+    read: impl Future<Output = T>,
+) -> HttpResult<T> {
+    tokio::time::timeout_at(deadline, read).await.map_err(|_| {
+        HttpError::new(
+            StatusCode::REQUEST_TIMEOUT,
+            "media_upload_read_timeout",
+            "Media upload body read timed out",
+        ).with_retryable(true)
+    })
+}
+
+// The transport can retain or clone Bytes after the handler returns.
+// Attach admission to the backing allocation, not just to the handler.
+struct AdmittedImageBytes {
+    bytes: bytes::Bytes,
+    _permit: SemaphorePermit<'static>,
+}
+
+impl AsRef<[u8]> for AdmittedImageBytes {
+    fn as_ref(&self) -> &[u8] {
+        self.bytes.as_ref()
+    }
+}
+
+fn admitted_image_bytes(bytes: bytes::Bytes, permit: SemaphorePermit<'static>) -> bytes::Bytes {
+    bytes::Bytes::from_owner(AdmittedImageBytes { bytes, _permit: permit })
+}
 
 #[derive(Clone)]
 pub struct MediaHttpRuntime {
@@ -228,9 +275,11 @@ pub async fn upload(
     mut multipart: Multipart,
 ) -> HttpResult<(StatusCode, Json<MediaItem>)> {
     require_media_permission(&tenant, &auth, Action::Create)?;
+    let _permit = try_body_slot(&HTTP_UPLOAD_SLOTS)?;
+    let deadline = Instant::now() + MULTIPART_READ_TIMEOUT;
     let service = MediaService::new(runtime.db_clone(), runtime.storage());
 
-    while let Some(field) = multipart.next_field().await.map_err(|error| {
+    while let Some(field) = read_multipart_before(deadline, multipart.next_field()).await?.map_err(|error| {
         HttpError::bad_request("media_bad_request", format!("Multipart error: {error}"))
     })? {
         let field_name = field.name().unwrap_or("").to_string();
@@ -244,7 +293,7 @@ pub async fn upload(
             .unwrap_or("application/octet-stream")
             .to_string();
 
-        let data = field.bytes().await.map_err(|error| {
+        let data = read_multipart_before(deadline, field.bytes()).await?.map_err(|error| {
             HttpError::bad_request(
                 "media_bad_request",
                 format!("Failed to read upload: {error}"),
@@ -303,10 +352,11 @@ async fn upload_profile_image(
         }
     }
 
+    let _permit = try_body_slot(&HTTP_UPLOAD_SLOTS)?;
+    let deadline = Instant::now() + MULTIPART_READ_TIMEOUT;
     let invalid = || HttpError::bad_request("media_bad_request", "Expected exactly one image file");
-    let field = multipart
-        .next_field()
-        .await
+    let field = read_multipart_before(deadline, multipart.next_field())
+        .await?
         .map_err(|_| invalid())?
         .ok_or_else(invalid)?;
     if field.name() != Some("file") {
@@ -314,10 +364,9 @@ async fn upload_profile_image(
     }
     let file_name = field.file_name().ok_or_else(invalid)?.to_string();
     let mime = field.content_type().ok_or_else(invalid)?.to_string();
-    let data = field.bytes().await.map_err(|_| invalid())?;
-    if multipart
-        .next_field()
-        .await
+    let data = read_multipart_before(deadline, field.bytes()).await?.map_err(|_| invalid())?;
+    if read_multipart_before(deadline, multipart.next_field())
+        .await?
         .map_err(|_| invalid())?
         .is_some()
     {
@@ -384,10 +433,17 @@ pub async fn public_image(
             "Media image not found",
         ));
     }
-    let image = MediaPublicImageService::new(runtime.db_clone(), runtime.storage())
-        .read_public_image(tenant.id, id, &checksum_sha256)
-        .await
-        .map_err(public_image_error)?;
+    let permit = try_body_slot(&HTTP_IMAGE_SLOTS)?;
+    let service = MediaPublicImageService::new(runtime.db_clone(), runtime.storage());
+    let image = tokio::time::timeout(
+        PUBLIC_IMAGE_READ_TIMEOUT,
+        service.read_public_image(tenant.id, id, &checksum_sha256),
+    )
+    .await
+    .map_err(|_| HttpError::service_unavailable(
+        "media_public_image_read_timeout", "Media image is temporarily unavailable",
+    ).with_retryable(true))?
+    .map_err(public_image_error)?;
     let etag = image.etag();
 
     if headers
@@ -418,7 +474,7 @@ pub async fn public_image(
         .header(CACHE_CONTROL, PUBLIC_IMAGE_CACHE_CONTROL)
         .header(VARY, PUBLIC_IMAGE_VARY)
         .header("x-content-type-options", "nosniff")
-        .body(Body::from(image.bytes))
+        .body(Body::from(admitted_image_bytes(image.bytes, permit)))
         .map_err(|_| HttpError::internal("Failed to build media image response".to_string()))
 }
 
@@ -547,6 +603,29 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn response_bytes_hold_slot_until_last_transport_clone_is_dropped() {
+        static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+        let permit = super::try_body_slot(&SLOTS).unwrap();
+        assert!(super::try_body_slot(&SLOTS).is_err());
+        let bytes = super::admitted_image_bytes(bytes::Bytes::from_static(b"image"), permit);
+        let transport = bytes.clone();
+        drop(bytes);
+        assert_eq!(transport.as_ref(), b"image");
+        assert!(super::try_body_slot(&SLOTS).is_err());
+        drop(transport);
+        assert!(super::try_body_slot(&SLOTS).is_ok());
+    }
+
+    #[tokio::test]
+    async fn multipart_deadline_rejects_a_stalled_body() {
+        let result = super::read_multipart_before(
+            tokio::time::Instant::now() + std::time::Duration::from_millis(20),
+            std::future::pending::<()>(),
+        ).await;
+        assert!(result.is_err());
     }
 
     #[test]

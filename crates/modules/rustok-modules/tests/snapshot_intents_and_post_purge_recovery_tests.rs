@@ -423,6 +423,23 @@ async fn snapshot_restore_reuses_reserved_keys_and_preserves_tombstones_and_hold
         vec![now.into(), source.namespace_instance_id.to_string().into()],
     )
     .await;
+    // Replay must precede mutable source eligibility even after purge.
+    assert_eq!(
+        service.create(create.clone()).await.expect("replay after source purge"),
+        snapshot
+    );
+    let mut conflicting_create = create.clone();
+    conflicting_create.expected_namespace_revision += 1;
+    assert_eq!(
+        service.create(conflicting_create).await,
+        Err(ArtifactDataError::IdempotencyConflict)
+    );
+    let mut fresh_create = create.clone();
+    fresh_create.context.idempotency_key = Uuid::new_v4();
+    assert_eq!(
+        service.create(fresh_create).await,
+        Err(ArtifactDataError::SnapshotPrecondition)
+    );
     storage
         .objects
         .put(
@@ -542,6 +559,27 @@ async fn snapshot_restore_reuses_reserved_keys_and_preserves_tombstones_and_hold
         .put(&Path::from(snapshot_key.as_str()), bytes.clone().into())
         .await
         .expect("repair fixture bytes");
+    // Model a worker lost after dispatch. A visible object is not evidence
+    // that this attempt cannot still write; neither retry nor publish is safe.
+    let effect_id = Uuid::new_v4();
+    execute(&db, "INSERT INTO module_artifact_data_snapshot_put_effects
+        (effect_id,tenant_id,intent_id,started_at)
+        SELECT ?1,tenant_id,intent_id,?2 FROM module_artifact_data_snapshot_copy_intents
+        WHERE operation_kind='restore'",
+        vec![effect_id.to_string().into(),now.into()]).await;
+    assert!(service.restore(restore.clone()).await.is_err());
+    storage.objects.put(&Path::from(reserved.as_str()), bytes.clone().into())
+        .await.expect("simulate visible target despite unresolved dispatch");
+    assert!(service.restore(restore.clone()).await.is_err());
+    assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_restore_operations").await, 0);
+    assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_snapshot_put_effects WHERE returned_at IS NULL").await, 1);
+    assert!(db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+        "DELETE FROM module_artifact_data_snapshot_put_effects WHERE effect_id=?1",
+        vec![effect_id.to_string().into()])).await.is_err());
+    // Fixture-only terminal response; production has no operator settlement API yet.
+    execute(&db, "UPDATE module_artifact_data_snapshot_put_effects SET returned_at=?1,outcome='success' WHERE effect_id=?2",
+        vec![now.into(),effect_id.to_string().into()]).await;
+    storage.objects.delete(&Path::from(reserved.as_str())).await.expect("reset fixture target");
     let restored = service
         .restore(restore.clone())
         .await
@@ -744,6 +782,25 @@ async fn snapshot_restore_reuses_reserved_keys_and_preserves_tombstones_and_hold
         .expect("resume retired snapshot collection");
     assert_eq!(resumed.collected, 1);
     assert_eq!(resumed.resumed, 1);
+    // Collection retains the exact original create command, not the GC key.
+    assert_eq!(
+        scalar_with(&db,
+            "SELECT count(*) AS value FROM module_artifact_data_snapshot_collections
+             WHERE snapshot_id=?1 AND create_idempotency_key=?2
+               AND create_request_digest IS NOT NULL AND completed_at IS NOT NULL",
+            vec![snapshot.snapshot_id.to_string().into(), create.context.idempotency_key.to_string().into()],
+        ).await,
+        1
+    );
+    assert_eq!(service.create(create.clone()).await, Err(ArtifactDataError::SnapshotPrecondition));
+    let mut changed_create = create.clone();
+    changed_create.expected_namespace_revision += 1;
+    assert_eq!(service.create(changed_create).await, Err(ArtifactDataError::IdempotencyConflict));
+    assert!(db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "DELETE FROM module_artifact_data_snapshot_collections WHERE snapshot_id=?1",
+        vec![snapshot.snapshot_id.to_string().into()],
+    )).await.is_err());
     assert!(
         storage
             .objects

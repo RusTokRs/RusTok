@@ -614,7 +614,13 @@ needed for Direct.
       Distribution binds owner-published projections and parameter values. Prove a
       common read snapshot, matching database identity, linked admission, count and
       order under concurrent updates. Reject an undeclared join even in a monolith.
-      Retain the simpler plan if measurements show no benefit.
+      The embedded price/stock comparison now reads Inventory and executes
+      the admitted Index page/count on one read-only PostgreSQL snapshot
+      under one deadline. An isolated concurrent commit changes location
+      visibility and the stored price witness between those reads. The
+      in-flight page and total stay consistent; a new snapshot sees both
+      changes. Product category/visibility preselection remains a separate
+      owner read. Retain the simpler plan if measurements show no benefit.
 - [ ] **Qualify federation on independent stores.** Start with display-only tag
       hydration for a fixed Product page. Batch by tenant, locale and IDs, deduplicate,
       preserve order and account for missing IDs. Bound chunks, concurrency, bytes,
@@ -1090,8 +1096,20 @@ The [selected Inventory bridge](../../rustok-distribution/docs/inventory-index.m
 has an isolated PostgreSQL comparison covering baseline, bounded replay/resume,
 owner revisions, retained deletion and redelivery. Run
 `bash scripts/verify/run-index-m8-evidence.sh` for prices and Inventory together.
-A stock-dependent storefront query still needs current-owner admission and a
-serving evidence gate; the mounted storefront stays Direct. See the proposed
+An opt-in same-schema comparison now checks the current Inventory owner
+revision and Variant ownership before stock filters, cursor order and exact
+totals. The combined run also reads positive channel-local quantity from
+Inventory and intersects it with the matching Variant's price scope, so a
+stocked sibling cannot supply stock for a cheaper out-of-channel SKU.
+Serving still needs complete Product links, durable channel-specific
+invalidation and a serving gate; the mounted storefront stays Direct. The fixed Product owner
+category selection can be combined with channel, positive stock and price
+order in the same comparison. For repeatable cardinality evidence use
+`bash scripts/verify/run-index-m8-evidence.sh --scale`: the same run adds
+the generic 100k-row PostgreSQL Index storage benchmark and retains its
+JSON report. This measures the selected Index layout with generated
+Product/Variant/Channel links, not production storefront load or the
+latency of a remote marketplace owner. See the proposed
 [M8 execution sequence](#m8-after-acceptance--preserve-combinations-and-test-other-strategies).
 
 - [ ] Add Pricing, Inventory, Category, Collection, Tags, Region/Currency, and

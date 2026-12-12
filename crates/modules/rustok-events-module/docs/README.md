@@ -33,7 +33,14 @@ observer, enabled only for the historical `outbox_iggy` route; standalone
 Iggy is intentionally inactive and Outbox is not applicable. The host supplies
 the admitted connector lazily to this observer, registers its lifecycle handle
 and joins it on shutdown. Specialized consumer connector shutdown is performed
-through `EventRuntime` after consumer workers drain. Full single-backend
+through `EventRuntime` after consumer workers drain. Specialized cursor
+admission checks stop before route lookup and again after final generation
+verification. If admission is refused, Events closes the unpublished cursor;
+a cleanup failure is reported as a close failure, retaining the route error
+when both fail. The profile declares whether a SQL relay is required; the
+host uses this requirement for startup and readiness, rejecting missing or
+unexpected relay configuration. Focused regressions are authored but unrun.
+Full single-backend
 host/installer composition remains open. Future brokers must integrate behind Events;
 RabbitMQ is not currently implemented.
 
@@ -58,6 +65,22 @@ and the save endpoint accept only those two profiles. A previously saved
 `outbox_iggy` value remains readable while operators drain the old route. The
 [event flow contract](../../../../docs/architecture/event-flow-contract.md)
 records the delivery routes and cutover status.
+
+## Known Limitations / Pending Implementation
+
+The released Iggy successor settlement coordinator now selects its destination
+through an internal, closed retirement-target contract. The only implemented
+destination is Outbox; it supplies relay-policy admission and local resume
+checks. The coordinator retains source/owner/neutral settlement and persists
+the admitted profile atomically with journal retirement. The explicit
+Outbox operator command and its evidence format remain unchanged.
+
+This is a source-level separation of the retirement destination, not a
+universal transport lifecycle or runtime-certified cutover. Subscription
+restoration and delivery continuation for other destinations require their
+own implemented contracts. Independent Module Build consumption still uses
+Iggy; Outbox retirement does not migrate it. The combined host feature and
+full live multi-owner transition verification remain open.
 
 ## Verification
 

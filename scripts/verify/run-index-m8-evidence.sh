@@ -4,10 +4,11 @@ set -euo pipefail
 umask 077
 
 if [[ ${1:-} == --help && $# == 1 ]]; then
-  printf '%s\n' 'Usage: bash scripts/verify/run-index-m8-evidence.sh [--price | --inventory]' \
+  printf '%s\n' 'Usage: bash scripts/verify/run-index-m8-evidence.sh [--price | --inventory | --scale]' \
     'Uses a temporary PostgreSQL cluster (initdb, pg_ctl, psql), or the explicitly' \
     'supplied RUSTOK_INDEX_TEST_DATABASE_URL for a disposable PostgreSQL database.' \
     'Without an option, runs both price and Inventory evidence on the same PostgreSQL stand.' \
+    '--scale also runs the 100k-row Index storage benchmark on temporary PostgreSQL.' \
     'Logs: target/verification/index-m8-*/ (override RUSTOK_INDEX_M8_OUTPUT_DIR).'
   exit 0
 fi
@@ -15,10 +16,12 @@ if (( $# > 1 )); then
   echo 'Unexpected arguments; use --help.' >&2
   exit 2
 fi
+bench=false
 case "${1:-}" in
   "") scope=commerce ;;
   --price) scope=price ;;
   --inventory) scope=inventory ;;
+  --scale) scope=commerce; bench=true ;;
   *) echo 'Unexpected argument; use --help.' >&2; exit 2 ;;
 esac
 
@@ -64,6 +67,10 @@ done
 # Deliberately ignore DATABASE_URL, which may point to an application database.
 unset DATABASE_URL RUSTOK_INVENTORY_INDEX_DATABASE_URL
 if [[ ${RUSTOK_INDEX_TEST_DATABASE_URL+x} ]]; then
+  if [[ $bench == true ]]; then
+    echo '--scale requires the runner to create its own disposable PostgreSQL cluster.' >&2
+    exit 2
+  fi
   case "$RUSTOK_INDEX_TEST_DATABASE_URL" in
     postgres://*|postgresql://*) ;;
     *) echo 'RUSTOK_INDEX_TEST_DATABASE_URL must name a disposable PostgreSQL database.' >&2; exit 2 ;;
@@ -125,8 +132,12 @@ if [[ $scope != inventory ]]; then
     cargo test --locked -p rustok-index --lib -- --test-threads=1
   run_phase 'Index versus reference on PostgreSQL' postgres-reference \
     cargo test --locked -p rustok-index --lib postgres_reference_equivalence_tests -- --ignored --test-threads=1
-  run_phase 'Product/Pricing owners, Price refresh and saved Index links' price-chain \
-    cargo test --locked -p rustok-distribution --features mod-pricing,mod-region \
+  price_features=mod-pricing,mod-region
+  if [[ $scope == commerce ]]; then
+    price_features+=,mod-inventory
+  fi
+  run_phase 'Product/Pricing owners, saved Price links and selected channel stock' price-chain \
+    cargo test --locked -p rustok-distribution --features "$price_features" \
       --test product_linked_target_availability_equivalence_postgres -- --include-ignored --test-threads=1
   grep -Fx 'test current_price_order::current_price_orders_products_by_the_matching_variant_minimum ... ok' \
     "$output/price-chain.log" >/dev/null
@@ -141,6 +152,17 @@ if [[ $scope != price ]]; then
       -- --include-ignored --test-threads=1
   grep -Fx 'test inventory_index::tests::owner_lifecycle::postgres_inventory_owner_baseline_replays_then_updates_and_deletes_stock ... ok' \
     "$output/inventory-index.log" >/dev/null
+fi
+
+if [[ $bench == true ]]; then
+  phase='100k-row Index storage benchmark'
+  printf '\n=== %s ===\n' "$phase" | tee -a "$log"
+  DATABASE_URL="$RUSTOK_INDEX_TEST_DATABASE_URL" INDEX_BENCH_SCALE=100k \
+    INDEX_BENCH_LOCALES=en-US,ru-RU INDEX_BENCH_REPETITIONS=3 \
+    INDEX_BENCH_OUTPUT="$output/storage-100k.json" CARGO_TERM_COLOR=never \
+    cargo run --locked -p rustok-benchmarks --bin index-storage-benchmark \
+    2>&1 | tee "$output/storage-100k.log" | tee -a "$log"
+  test -s "$output/storage-100k.json"
 fi
 
 printf '\nTest results:\n'

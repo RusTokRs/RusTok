@@ -2560,6 +2560,15 @@ revisits work; after commit it continues from the saved position. These are
 owner-invoked APIs; no automatic snapshot maintenance worker is enabled.
 Source regressions are authored; runtime execution remains pending.
 
+Snapshot creation serializes on the immutable source namespace identity
+before replaying the durable request and checking mutable source revision,
+contract and purge state. Snapshot and restore admission use an explicitly
+read-committed PostgreSQL fence (SQLite retains its writer-transaction semantics).
+Copy-intent source matching resolves the data-contract digest through the exact
+source namespace row, not through a nonexistent snapshot-table column. The
+real-storage regression exercises both copy kinds and replay after source purge;
+source changes and PostgreSQL concurrency remain unverified at runtime.
+
 Restore admission serializes on the immutable target namespace identity
 before testing staging eligibility, and replays the exact operation receipt
 after that lock. Both reservation and final commit use the same fence.
@@ -2568,8 +2577,13 @@ transaction rather than a detached preflight. If an exact concurrent attempt
 finishes while another copies, the latter may return only the matching
 durable receipt, not infer success from a changed state. Different requests
 still conflict; unrelated operations cannot reuse a verified target.
-The deterministic admission regression is authored, not executed; PostgreSQL
-concurrent restore execution remains a maintainer gate.
+A post-purge recovery reservation owns its staging target before the first
+restore hold. Admission binds the inner restore to the persisted outer prepare
+command, exact actor, snapshot, operation key and owner scope; unrelated restores
+cannot occupy that target. Preparation and cutover also use explicit read-committed
+fences; cutover releases only the exact tenant/owner/target recovery hold.
+The deterministic admission regressions are authored, not executed; PostgreSQL
+concurrent restore and recovery execution remain maintainer gates.
 
 ### Standalone restore cancellation before copy reservation
 
@@ -2591,3 +2605,40 @@ objects are deleted, and no elapsed lease or missing object proves a stopped
 writer. Existing conflicting holds require explicit operator review. Host
 authorizers default to deny and must compose the new cancellation capability
 before it can be used. Source regressions are not executed.
+
+### Collection command identity and readiness scope
+
+Migration 000306 extends the existing collection receipt with the original
+create-command key and semantic digest. Completion persists both in the same
+transaction as manifest removal and the outbox event. An exact collected
+create retry returns a snapshot precondition error rather than creating another
+snapshot; different semantic input with the same key conflicts. Completed
+receipts carrying that identity are immutable. Historical collections without
+the original key cannot be reconstructed from the GC command and remain a
+legacy gap. Drain old collectors before migration. Retention and collection
+mutation fences explicitly use read committed on PostgreSQL. Readiness reads
+install transaction-local tenant RLS context. Regression sources are unrun.
+
+Physical-key retirement does not prove a previously dispatched storage PUT has
+settled. A delayed create-only PUT can still arrive after a delete. Do not enable
+post-copy cancellation from retirement, age, or HEAD alone. The legacy CAS
+fleet drain is not a namespace-copy writer fence. A future operation-scoped
+dispatch/settlement contract must establish external quiescence before deleting
+reserved keys or releasing source holds; this remains an open safety gate.
+
+### Snapshot PUT dispatch evidence
+
+Migration 000307 introduces the owner-local per-attempt PUT journal, using the
+same admission/terminal-response pattern as legacy CAS without reusing its
+platform-wide drain authority. A fresh dispatch must commit before external
+PUT. Admission locks the source snapshot and requires the exact reserved
+intent/key, active restore hold where applicable, and eligible source state.
+One unresolved attempt per intent is allowed. Only a terminal provider return
+is recorded; transport errors, process loss and ambiguous settlement remain
+unresolved. Visible bytes, age and retry do not settle an effect. Unresolved
+attempts prevent intent publication, snapshot finalization and collection of
+snapshot-owned bytes. Stop old writers and establish external quiescence before
+rollout: historical unjournaled writes cannot be reconstructed. Operator
+reconciliation and post-copy cancellation remain open; do not delete reserved
+objects or release holds on the strength of this journal alone. Regressions
+are authored and unrun.

@@ -1,7 +1,7 @@
 use std::{collections::BTreeSet, future::Future, sync::Arc, time::Instant};
 
 use async_trait::async_trait;
-use futures_util::TryStreamExt;
+use futures_util::{TryStreamExt, future::BoxFuture};
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr, QueryResult,
     RuntimeErr, Statement, StreamTrait, TransactionTrait, Value as SqlValue,
@@ -77,6 +77,80 @@ impl PostgresIndexQueryPort {
 
     pub fn admissions(&self) -> &PostgresIndexQueryAdmissionCatalog {
         &self.admissions
+    }
+
+    /// Build an ordinary query from bounded owner reads on this port's own
+    /// PostgreSQL connection. Owner reads, Index schema admission, page and
+    /// count share one read-only repeatable-read snapshot and total deadline.
+    /// The closure is trusted application code; it must read through the
+    /// supplied transaction rather than another pool or a remote owner.
+    pub async fn execute_query_from_snapshot<F>(
+        &self,
+        deadline: Instant,
+        build: F,
+    ) -> Result<IndexQueryPage, IndexQueryExecutionError>
+    where
+        F: for<'tx> FnOnce(&'tx DatabaseTransaction) -> BoxFuture<'tx, Result<IndexQuery, DbErr>>,
+    {
+        if self.db.get_database_backend() != DbBackend::Postgres {
+            return Err(IndexQueryExecutionError::UnsupportedBackend);
+        }
+        let budget = Some(deadline);
+        let transaction =
+            execute_storage_before(budget, "begin query snapshot", self.db.begin()).await?;
+        let result = async {
+            execute_storage_before(
+                budget,
+                "configure read-only snapshot",
+                transaction.execute_unprepared(READ_ONLY_SNAPSHOT_SQL),
+            )
+            .await?;
+            set_remaining_statement_timeout(
+                &transaction,
+                deadline,
+                PAGE_STATEMENT_TIMEOUT_MS,
+                "owner read",
+            )
+            .await?;
+            let query = execute_storage_before(budget, "owner read", build(&transaction)).await?;
+            let schemas = required_schema_contracts(&self.registry, &query)?;
+            let page_query = self.registry.compile_postgres_page_query(&query)?;
+            let compiled = self.admitted_compiled_query(&query, &page_query)?;
+            verify_persisted_schemas(&transaction, query.scope.tenant_id, &schemas, budget).await?;
+            set_remaining_statement_timeout(
+                &transaction,
+                deadline,
+                PAGE_STATEMENT_TIMEOUT_MS,
+                "page",
+            )
+            .await?;
+            let rows = wait_before(
+                budget,
+                "page",
+                execute_page_rows(&transaction, &compiled, page_query.requested_page_size()),
+            )
+            .await??;
+            let count = if let Some(count) = compiled.exact_count.as_ref() {
+                set_remaining_statement_timeout(
+                    &transaction,
+                    deadline,
+                    COUNT_STATEMENT_TIMEOUT_MS,
+                    "exact count",
+                )
+                .await?;
+                Some(
+                    wait_before(budget, "exact count", read_exact_count(&transaction, count))
+                        .await??,
+                )
+            } else {
+                None
+            };
+            self.registry
+                .decode_postgres_query_page(&query, &page_query, rows, count)
+                .map_err(IndexQueryExecutionError::from)
+        }
+        .await;
+        Self::finish_transaction(transaction, result, budget).await
     }
 
     fn admitted_compiled_query(

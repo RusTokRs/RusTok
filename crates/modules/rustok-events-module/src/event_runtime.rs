@@ -214,6 +214,44 @@ pub struct OfflineContractDrainObserver {
     profile: EventDeliveryProfile,
 }
 
+// Only fully implemented retirement destinations belong here. The target
+// owns its admission checks; the coordinator owns source settlement,
+// transaction fences and the atomic retirement/profile commit.
+#[cfg(feature = "profile-control")]
+enum SuccessorRetirementTarget {
+    Outbox(rustok_outbox::RelayConfig),
+}
+
+#[cfg(feature = "profile-control")]
+impl SuccessorRetirementTarget {
+    fn profile(&self) -> EventDeliveryProfile {
+        match self {
+            Self::Outbox(_) => EventDeliveryProfile::Outbox,
+        }
+    }
+
+    async fn verify_execution_admission_on(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+    ) -> rustok_core::Result<()> {
+        match self {
+            Self::Outbox(config) => {
+                config.verify_execution_admission_in_tx(txn).await?;
+                Ok(())
+            }
+        }
+    }
+
+    async fn verify_resume_on(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+    ) -> rustok_core::Result<()> {
+        match self {
+            Self::Outbox(_) => crate::profile_control::verify_outbox_resume_on(txn).await,
+        }
+    }
+}
+
 #[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
 enum SuccessorSettlementAction {
     Verify { neutral: bool },
@@ -222,7 +260,7 @@ enum SuccessorSettlementAction {
         old_route: String,
         observation_id: uuid::Uuid,
         operator_id: uuid::Uuid,
-        relay_config: rustok_outbox::RelayConfig,
+        target: SuccessorRetirementTarget,
     },
 }
 
@@ -338,7 +376,10 @@ impl OfflineContractDrainObserver {
         self.inspect_successor_settlement(
             db, required_groups, Some(owners),
             SuccessorSettlementAction::Retire {
-                old_route: old_route.to_owned(), observation_id, operator_id, relay_config,
+                old_route: old_route.to_owned(),
+                observation_id,
+                operator_id,
+                target: SuccessorRetirementTarget::Outbox(relay_config),
             },
         ).await
     }
@@ -371,12 +412,12 @@ impl OfflineContractDrainObserver {
                     *neutral
                 }
                 #[cfg(feature = "profile-control")]
-                SuccessorSettlementAction::Retire { relay_config, .. } => {
-                    // SET LOCAL does not establish a query snapshot. Bound the
-                    // relay-policy lock wait before its READ COMMITTED admission.
+                SuccessorSettlementAction::Retire { target, .. } => {
+                    // Bound the target admission lock wait before any owner,
+                    // profile or source fence. SET LOCAL establishes no snapshot.
                     txn.execute_unprepared("SET LOCAL lock_timeout = '5s'").await?;
                     txn.execute_unprepared("SET LOCAL row_security = off").await?;
-                    relay_config.verify_execution_admission_in_tx(&txn).await?;
+                    target.verify_execution_admission_on(&txn).await?;
                     true
                 }
             };
@@ -469,13 +510,13 @@ impl OfflineContractDrainObserver {
                 &txn, route, &current,
             ).await?;
             #[cfg(feature = "profile-control")]
-            if let SuccessorSettlementAction::Retire { old_route, observation_id, .. } = &action {
+            if let SuccessorSettlementAction::Retire { old_route, observation_id, target, .. } = &action {
                 if settlement.get("old_route").and_then(serde_json::Value::as_str) != Some(old_route.as_str())
                     || settlement.get("observation_id") != Some(&serde_json::json!(observation_id))
                 {
                     return Err(Error::Validation("Successor retirement references another transition".into()));
                 }
-                crate::profile_control::verify_outbox_resume_on(&txn).await?;
+                target.verify_resume_on(&txn).await?;
             }
             if source.get("wal") != settlement.get("wal") || observe().await? != current
                 || PostgresJournalTransport::verify_offline_wal_drain_on(&txn, route).await? != settlement["wal"]
@@ -487,16 +528,17 @@ impl OfflineContractDrainObserver {
                     return Err(Error::Validation("Host and owner transition identities differ".into()));
                 }
             }
-            let retired = match &action {
-                SuccessorSettlementAction::Verify { .. } => false,
+            let committed_profile: Option<EventDeliveryProfile> = match &action {
+                SuccessorSettlementAction::Verify { .. } => None,
                 #[cfg(feature = "profile-control")]
-                SuccessorSettlementAction::Retire { operator_id, .. } => {
+                SuccessorSettlementAction::Retire { operator_id, target, .. } => {
+                    let profile = target.profile();
                     PostgresJournalTransport::retire_released_successor_on(
                         &txn, route, &current, &settlement, *operator_id,
                     ).await?;
-                    crate::profile_control::persist_profile_on(&txn, EventDeliveryProfile::Outbox, *operator_id)
+                    crate::profile_control::persist_profile_on(&txn, profile, *operator_id)
                         .await.map_err(|error| Error::Validation(error.to_string()))?;
-                    true
+                    Some(profile)
                 }
             };
             Ok(serde_json::json!({
@@ -505,8 +547,8 @@ impl OfflineContractDrainObserver {
                 "owner_settlement_verified": owner_evidence.is_some(),
                 "owner_pairs": owner_evidence.map(|(_, pairs)| pairs),
                 "neutral_receipt_settlement_verified": verify_neutral,
-                "retirement_authorized": retired,
-                "outbox_profile_committed": retired,
+                "retirement_authorized": committed_profile.is_some(),
+                "outbox_profile_committed": committed_profile == Some(EventDeliveryProfile::Outbox),
             }))
         }.await;
         match result {
@@ -931,6 +973,34 @@ impl IggyConsumerRuntime {
         Self { transport, journal_db: Some(db) }
     }
 
+    /// Independent hosts resolve their cursor through Events, not from the
+    /// absence of a journal alone. A retired journal must never turn into
+    /// permission to join the old broker as an unfenced legacy consumer.
+    #[cfg(feature = "profile-read")]
+    pub async fn for_database(
+        db: sea_orm::DatabaseConnection,
+        transport: Arc<IggyTransport>,
+    ) -> rustok_core::Result<Self> {
+        use rustok_iggy::postgres_journal::PostgresEventJournal;
+        // Match the Events publisher's bound-journal precedence. An
+        // incomplete binding fails here rather than selecting a fallback.
+        if PostgresEventJournal::from_bound_checkpoint(&db).await?.is_some() {
+            return Ok(Self::new_journal(transport, db));
+        }
+        let profile = crate::desired_profile(&db, EventDeliveryProfile::Outbox)
+            .await.map_err(|error| rustok_core::Error::Validation(error.to_string()))?;
+        if profile != EventDeliveryProfile::OutboxIggy
+            || PostgresEventJournal::is_retired(&db).await?
+        {
+            return Err(rustok_core::Error::Validation(format!(
+                "Events profile '{}' has no admitted independent Iggy consumer route",
+                profile.as_str(),
+            )));
+        }
+        transport.verify_admitted_route().await?;
+        Ok(Self::new(transport))
+    }
+
     pub async fn open_contract_consumer(
         &self,
         group: &str,
@@ -938,6 +1008,9 @@ impl IggyConsumerRuntime {
         stop: &tokio::sync::watch::Receiver<bool>,
     ) -> std::result::Result<Option<ContractConsumer>, ConsumerOpenError<rustok_core::Error>> {
         use rustok_iggy::postgres_journal::PostgresJournalTransport;
+        if !rustok_runtime::may_admit_next_worker_operation(stop) {
+            return Ok(None);
+        }
         let generation = match &self.journal_db {
             Some(db) => Some(PostgresJournalTransport::verify_consumer_group_route(
                 db, &self.transport, group, topic,
@@ -950,23 +1023,24 @@ impl IggyConsumerRuntime {
             |consumer| async move { consumer.shutdown().await },
         ).await?;
         let Some(cursor) = opened else { return Ok(None); };
-        if let (Some(db), Some(expected)) = (&self.journal_db, generation) {
-            let checked = PostgresJournalTransport::verify_consumer_group_route(
+        let checked = if let (Some(db), Some(expected)) = (&self.journal_db, generation) {
+            PostgresJournalTransport::verify_consumer_group_route(
                 db, &self.transport, group, topic,
             ).await.and_then(|actual| {
                 if actual == expected { Ok(()) } else {
                     Err(rustok_core::Error::Validation("Iggy consumer generation changed while joining".into()))
                 }
-            });
-            if let Err(error) = checked {
-                if let Err(cleanup) = cursor.shutdown().await {
-                    return Err(ConsumerOpenError::Open(rustok_core::Error::External(
-                        format!("{error}; failed to close refused Iggy cursor: {cleanup}"),
-                    )));
-                }
-                return Err(ConsumerOpenError::Open(error));
-            }
-        }
+            })
+        } else {
+            Ok(())
+        };
+        // Route revalidation is asynchronous too. Do not return an admitted
+        // cursor if shutdown began during that final check.
+        let Some(cursor) = finish_contract_consumer_admission(
+            cursor, stop, checked, |cursor| async move { cursor.shutdown().await },
+        ).await? else {
+            return Ok(None);
+        };
         let journal = self.journal_db.clone().zip(generation);
         Ok(Some(ContractConsumer::new(
             cursor, Arc::clone(&self.transport), group.to_owned(), journal,
@@ -1175,6 +1249,33 @@ impl<E: std::fmt::Display> std::fmt::Display for ConsumerOpenError<E> {
             Self::Open(error) => write!(formatter, "consumer open failed: {error}"),
             Self::Close(error) => write!(formatter, "unpublished consumer close failed: {error}"),
         }
+    }
+}
+
+/// Complete the post-open route check without losing cleanup failures.
+/// A refused cursor is closed even when stop and validation failure coincide.
+#[cfg(feature = "iggy-worker")]
+async fn finish_contract_consumer_admission<T, CloseFuture>(
+    cursor: T,
+    stop: &tokio::sync::watch::Receiver<bool>,
+    checked: rustok_core::Result<()>,
+    close: impl FnOnce(T) -> CloseFuture,
+) -> std::result::Result<Option<T>, ConsumerOpenError<rustok_core::Error>>
+where
+    CloseFuture: std::future::Future<Output = rustok_core::Result<()>>,
+{
+    match checked {
+        Err(error) => match close(cursor).await {
+            Ok(()) => Err(ConsumerOpenError::Open(error)),
+            Err(cleanup) => Err(ConsumerOpenError::Close(rustok_core::Error::External(
+                format!("{error}; failed to close refused Iggy cursor: {cleanup}").into(),
+            ))),
+        },
+        Ok(()) if !rustok_runtime::may_admit_next_worker_operation(stop) => {
+            close(cursor).await.map_err(ConsumerOpenError::Close)?;
+            Ok(None)
+        }
+        Ok(()) => Ok(Some(cursor)),
     }
 }
 
@@ -1466,6 +1567,76 @@ mod tests {
         )
         .await;
         assert_eq!(result, Err(ConsumerOpenError::Open("open failed")));
+    }
+
+    #[cfg(feature = "iggy-worker")]
+    #[tokio::test]
+    async fn final_contract_admission_rechecks_shutdown_after_route_validation() {
+        for close_failed in [false, true] {
+            let (signal, stop) = tokio::sync::watch::channel(false);
+            // The cursor is already open when route verification sees stop.
+            signal.send(true).unwrap();
+            let closed = std::cell::Cell::new(false);
+            let result = finish_contract_consumer_admission(42, &stop, Ok(()), |cursor| {
+                let closed = &closed;
+                async move {
+                    assert_eq!(cursor, 42);
+                    closed.set(true);
+                    if close_failed {
+                        Err(rustok_core::Error::External("close failed".into()))
+                    } else {
+                        Ok(())
+                    }
+                }
+            }).await;
+            assert!(closed.get());
+            if close_failed {
+                assert!(matches!(result, Err(ConsumerOpenError::Close(_))));
+            } else {
+                assert!(matches!(result, Ok(None)));
+            }
+        }
+    }
+
+    #[cfg(feature = "iggy-worker")]
+    #[tokio::test]
+    async fn final_contract_admission_preserves_route_and_cleanup_failures() {
+        for close_failed in [false, true] {
+            let (signal, stop) = tokio::sync::watch::channel(false);
+            signal.send(true).unwrap();
+            let result = finish_contract_consumer_admission(
+                (),
+                &stop,
+                Err(rustok_core::Error::Validation("generation changed".into())),
+                |_| async move {
+                    if close_failed {
+                        Err(rustok_core::Error::External("close failed".into()))
+                    } else {
+                        Ok(())
+                    }
+                },
+            ).await;
+            match result {
+                Err(ConsumerOpenError::Close(error)) if close_failed => {
+                    assert!(error.to_string().contains("generation changed"));
+                    assert!(error.to_string().contains("close failed"));
+                }
+                Err(ConsumerOpenError::Open(error)) if !close_failed => {
+                    assert!(error.to_string().contains("generation changed"));
+                }
+                other => panic!("unexpected admission result: {other:?}"),
+            }
+        }
+    }
+
+    #[cfg(feature = "iggy-worker")]
+    #[tokio::test]
+    async fn final_contract_admission_returns_live_cursor_without_closing_it() {
+        let (_signal, stop) = tokio::sync::watch::channel(false);
+        let result = finish_contract_consumer_admission(42, &stop, Ok(()), |_| async {
+            panic!("admitted cursor must not close")
+        }).await;
+        assert!(matches!(result, Ok(Some(42))));
     }
 
     #[cfg(feature = "iggy-worker")]

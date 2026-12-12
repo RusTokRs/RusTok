@@ -136,6 +136,11 @@ async fn test_snapshot_readiness_and_attestation_lifecycle() {
     assert_eq!(ready_readiness.snapshot_id, Some(snapshot_id_ready));
     assert_eq!(ready_readiness.structured_record_count, Some(42));
     assert_eq!(ready_readiness.object_count, Some(5));
+    let foreign = service.evaluate_snapshot_readiness(
+        Uuid::new_v4(), data_owner_id, namespace_instance_id, Duration::from_secs(3600),
+    ).await.expect("foreign tenant readiness");
+    assert!(!foreign.ready);
+    assert_eq!(foreign.snapshot_id, None);
 
     // 4. Stale snapshot check: snapshot created 48 hours ago evaluated with a 1 hour SLA
     let snapshot_id_stale = Uuid::new_v4();
