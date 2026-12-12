@@ -29,11 +29,11 @@ class Fake:
     def call(self, operation, options=(), absent=None):
         self.calls.append((operation, list(options)))
         if operation == "list-multipart-uploads":
-            return {"Uploads": copy.deepcopy(self.uploads), "IsTruncated": False}
+            return {"Bucket": TARGET["bucket"], "Prefix": PREFIX, "Uploads": copy.deepcopy(self.uploads), "IsTruncated": False}
         if operation == "list-parts":
             if not any(row["UploadId"] == ID for row in self.uploads) and not self.leave_parts:
                 return None
-            return {"Parts": copy.deepcopy(self.parts), "IsTruncated": False}
+            return {"Bucket": TARGET["bucket"], "Key": KEY, "UploadId": ID, "Parts": copy.deepcopy(self.parts), "IsTruncated": False}
         if operation == "get-bucket-lifecycle-configuration":
             return None
         if operation == "get-bucket-versioning":
@@ -75,14 +75,28 @@ class MultipartTests(unittest.TestCase):
 
     def test_service_pagination_and_cycle_rejection(self):
         aws = Fake()
-        page = {"Uploads": [ROW], "IsTruncated": True, "NextKeyMarker": KEY, "NextUploadIdMarker": ID}
-        with patch.object(aws, "call", side_effect=[page, {"Uploads": [dict(ROW, UploadId="another")], "IsTruncated": False}]) as call:
+        page = {"Bucket": TARGET["bucket"], "Prefix": PREFIX, "Uploads": [ROW], "IsTruncated": True, "NextKeyMarker": KEY, "NextUploadIdMarker": ID}
+        with patch.object(aws, "call", side_effect=[page, {"Bucket": TARGET["bucket"], "Prefix": PREFIX, "Uploads": [dict(ROW, UploadId="another")], "IsTruncated": False}]) as call:
             self.assertEqual(len(m.list_uploads(aws, PREFIX)), 2)
             self.assertIn("--key-marker=" + KEY, call.call_args_list[1].args[1])
             self.assertIn("--upload-id-marker=" + ID, call.call_args_list[1].args[1])
         with patch.object(aws, "call", return_value=page):
             with self.assertRaises(m.Error):
                 m.list_uploads(aws, PREFIX)
+
+    def test_wrong_response_identity_and_disappearance_during_empty_page(self):
+        aws = Fake()
+        with patch.object(aws, "call", return_value={
+            "Bucket": TARGET["bucket"], "Key": KEY, "UploadId": "another",
+            "Parts": [], "IsTruncated": False,
+        }):
+            with self.assertRaises(m.Error):
+                m.list_parts(aws, KEY, ID)
+        page = {"Bucket": TARGET["bucket"], "Key": KEY, "UploadId": ID,
+                "Parts": [], "IsTruncated": True, "NextPartNumberMarker": 1}
+        with patch.object(aws, "call", side_effect=[page, None]):
+            with self.assertRaises(m.Error):
+                m.list_parts(aws, KEY, ID)
 
     def test_scope_and_error_codes(self):
         aws = Fake()

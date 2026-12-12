@@ -91,17 +91,19 @@ class Aws:
         return value
 
 
-def pages(aws, operation, options, collection, markers, *, absent=None):
+def pages(aws, operation, options, collection, markers, *, absent=None, expected=None):
     """Use service continuation markers, never CLI client pagination tokens."""
     seen = set()
     total = 0
     extra = []
-    for _ in range(MAX_PAGES):
+    for page_index in range(MAX_PAGES):
         response = aws.call(operation, [*options, "--no-paginate", *extra], absent=absent)
         if response is None:
-            if total:
+            if page_index:
                 raise Error("upload disappeared during paginated read")
             return None
+        if expected and any(response.get(field) != value for field, value in expected.items()):
+            raise Error("AWS page target identity mismatch")
         rows = response.get(collection, [])
         if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
             raise Error("invalid AWS page rows")
@@ -138,7 +140,8 @@ def list_uploads(aws, prefix):
     rows = collect(pages(aws, "list-multipart-uploads",
                          [f"--prefix={prefix}", "--max-uploads=100"],
                          "Uploads", [("NextKeyMarker", "--key-marker"),
-                                     ("NextUploadIdMarker", "--upload-id-marker")]))
+                                     ("NextUploadIdMarker", "--upload-id-marker")],
+                         expected={"Bucket": aws.target["bucket"], "Prefix": prefix}))
     if rows is None:
         raise Error("missing multipart inventory")
     seen = set()
@@ -161,7 +164,8 @@ def list_parts(aws, key, upload_id):
     rows = collect(pages(aws, "list-parts",
                          [f"--key={key}", f"--upload-id={upload_id}", "--max-parts=100"],
                          "Parts", [("NextPartNumberMarker", "--part-number-marker")],
-                         absent="NoSuchUpload"))
+                         absent="NoSuchUpload",
+                         expected={"Bucket": aws.target["bucket"], "Key": key, "UploadId": upload_id}))
     if rows is None:
         return None
     result = []
@@ -188,7 +192,8 @@ def configuration(aws):
 
 
 def inventory(aws, prefix):
-    return {"target": aws.target, "prefix": prefix, "uploads": list_uploads(aws, prefix),
+    uploads = list_uploads(aws, prefix)
+    return {"target": aws.target, "prefix": prefix, "uploads": uploads, "upload_count": len(uploads),
             "configuration": configuration(aws), "snapshot": False, "abort_authority": False}
 
 

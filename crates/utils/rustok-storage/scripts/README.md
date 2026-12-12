@@ -187,7 +187,8 @@ Verification source (not run): `python3 -m unittest discover -s crates/utils/rus
 single-upload plan/inspect/apply. It uses AWS CLI v2, fixed AWS HTTPS region
 endpoint and expected bucket owner on every request. It is not a generic
 S3-compatible tool. Inventory requires an explicit owner-zone-scope prefix;
-service markers paginate uploads and parts (maximum 10,000 rows / 200 pages;
+service markers paginate uploads and parts, verifying echoed bucket/prefix or
+bucket/key/upload ID on every page (maximum 10,000 rows / 200 pages;
 exceeding either fails rather than silently truncating). Inventory includes
 current Lifecycle and versioning configuration for review, not coverage proof.
 
