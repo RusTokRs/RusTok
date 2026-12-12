@@ -107,6 +107,29 @@ fn main() -> eyre::Result<()> {
         }
     }
     #[cfg(all(feature = "mod-forum", feature = "mod-social_graph"))]
+    if let [command, manifest, operator, attestation] = args.as_slice() {
+        if command == OsStr::new("adopt-historical-subscriptions")
+            && attestation == OsStr::new("--attest-offline")
+        {
+            let operator = operator.to_str().and_then(|value| uuid::Uuid::parse_str(value).ok())
+                .filter(|id| !id.is_nil())
+                .ok_or_else(|| eyre::eyre!("Historical subscription adoption requires a non-nil operator UUID"))?;
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?;
+            let evidence = runtime.block_on(
+                rustok_server::services::journal_rebind_preflight::adopt_historical_subscription_manifest(
+                    std::path::Path::new(manifest), operator,
+                ),
+            )?;
+            #[allow(clippy::print_stdout)]
+            {
+                println!("{}", serde_json::to_string_pretty(&evidence)?);
+            }
+            return Ok(());
+        }
+    }
+    #[cfg(all(feature = "mod-forum", feature = "mod-social_graph"))]
     if let [command, observation, max_rows, attestation] = args.as_slice() {
         if command == OsStr::new("compact-retired-journal-completions")
             && attestation == OsStr::new("--attest-offline")
