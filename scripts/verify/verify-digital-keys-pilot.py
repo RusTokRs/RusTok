@@ -58,8 +58,13 @@ def run(*args, env=None, output=False, cwd=ROOT):
                           stdout=subprocess.PIPE if output else None).stdout
 
 
+# No pilot manifest selects any of these domain owners. Keep their
+# upgrade history, but don't count their full runtime as Core. Iggy
+# Connector is intentionally not on this list: the Core connector may
+# link its SDK; the boot/restart fixture checks for broker independence.
 SCHEMA_ONLY_CRATES = {
     "rustok-comments", "rustok-moderation", "rustok-pages", "rustok-seo",
+    "rustok-content", "rustok-pricing", "rustok-product",
 }
 
 
