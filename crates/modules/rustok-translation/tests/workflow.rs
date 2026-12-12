@@ -1655,13 +1655,23 @@ async fn interchange_artifacts_are_tenant_scoped_expiring_and_report_conflicts()
             Expr::value((Utc::now() - ChronoDuration::seconds(1)).fixed_offset()))
         .filter(exchange_job::Column::Id.eq(exported.id))
         .exec(&database).await.unwrap();
-    let cleanup = exchange.create_export_artifact(
-        write_context(tenant_id, "foreign-key-cleanup-fence"),
-        CreateInterchangeExportArtifactInput { job_id: job.id, max_items: 1, expires_in_seconds: 300 },
-    ).await.unwrap_err();
-    assert!(matches!(cleanup, TranslationError::Provider {
-        code, retryable: false, ..
-    } if code == "translation.interchange.artifact_integrity"));
+    // A corrupt expired row must not block an independent import replay.
+    let replay_during_cleanup = exchange
+        .process_import_artifact(
+            write_context(tenant_id, "artifact-process-stale"),
+            ProcessInterchangeImportArtifactInput {
+                artifact_id: stale_import.id,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(replay_during_cleanup, stale_completed);
+    let rejected_cleanup = exchange_job::Entity::find_by_id(exported.id)
+        .one(&database)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(rejected_cleanup.storage_deleted_at.is_none());
     assert_eq!(storage.objects.get(foreign_key.as_path()).await.unwrap().bytes().await.unwrap(), original);
     exchange_job::Entity::update_many()
         .col_expr(exchange_job::Column::ObjectKey, Expr::value(export_model.object_key.clone()))

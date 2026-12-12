@@ -998,7 +998,14 @@ impl TranslationExchangeService {
         )
         .await?;
         for model in due {
-            expire_interchange_artifact(&self.database, &self.storage, &model).await?;
+            match expire_interchange_artifact(&self.database, &self.storage, &model).await {
+                Ok(_) => {}
+                // Corrupt metadata belongs to this expired artifact, not to
+                // the independent foreground command. Cleanup already
+                // recorded the failure and rotated the row for retry.
+                Err(error) if is_artifact_integrity_error(&error) => {}
+                Err(error) => return Err(error),
+            }
         }
         Ok(())
     }
@@ -1014,15 +1021,41 @@ pub(crate) async fn next_expired_interchange_artifact(
         .next())
 }
 
+/// Returns false when storage cleanup remains pending; a stale selection
+/// that no longer authorizes work is a successful no-op.
 pub(crate) async fn expire_interchange_artifact(
     database: &DatabaseConnection,
     storage: &StorageRuntime,
     model: &exchange_job::Model,
-) -> TranslationResult<()> {
-    // Reject foreign or malformed metadata before any expiry mutation.
-    // Never use a persisted string as authority to overwrite/delete bytes.
-    let path = artifact_path(model)?;
+) -> TranslationResult<bool> {
     let now = Utc::now().fixed_offset();
+    // Never use a persisted string as authority to overwrite/delete bytes.
+    let path = match artifact_path(model) {
+        Ok(path) => path,
+        Err(error) => {
+            // Rotate corrupt rows without modifying their lifecycle or
+            // touching storage. Preserve the operator repair evidence.
+            let attempt = exchange_job::Entity::update_many()
+                .col_expr(exchange_job::Column::UpdatedAt, Expr::value(now))
+                .filter(exchange_job::Column::TenantId.eq(model.tenant_id))
+                .filter(exchange_job::Column::Id.eq(model.id))
+                .filter(exchange_job::Column::ObjectKey.eq(model.object_key.as_str()))
+                .filter(exchange_job::Column::ExpiresAt.lte(now))
+                .filter(exchange_job::Column::StorageDeletedAt.is_null())
+                .exec(database)
+                .await?;
+            if attempt.rows_affected == 0 {
+                return Ok(true);
+            }
+            observability::record_interchange_expiry_cleanup(false);
+            tracing::warn!(
+                tenant_id = %model.tenant_id,
+                artifact_id = %model.id,
+                "translation artifact expiry rejected invalid object identity"
+            );
+            return Err(error);
+        }
+    };
     let transition = exchange_job::Entity::update_many()
         .col_expr(
             exchange_job::Column::Status,
@@ -1045,7 +1078,7 @@ pub(crate) async fn expire_interchange_artifact(
         .exec(database)
         .await?;
     if transition.rows_affected == 0 {
-        return Ok(());
+        return Ok(true);
     }
     let cleared = tokio::time::timeout(ARTIFACT_PUT_TIMEOUT, async {
         if is_fenced_artifact_key(&model.object_key) {
@@ -1100,10 +1133,13 @@ pub(crate) async fn expire_interchange_artifact(
             if completion.rows_affected == 1 {
                 observability::record_interchange_expiry_cleanup(true);
             }
+            Ok(true)
         }
-        Ok(false) | Err(_) => observability::record_interchange_expiry_cleanup(false),
+        Ok(false) | Err(_) => {
+            observability::record_interchange_expiry_cleanup(false);
+            Ok(false)
+        }
     }
-    Ok(())
 }
 
 /// Only the exact owner-generated key for this row is a valid locator.
@@ -1146,6 +1182,9 @@ async fn due_interchange_artifacts(
         query = query.filter(exchange_job::Column::TenantId.eq(tenant_id));
     }
     Ok(query
+        // Every attempt advances UpdatedAt, including rejected metadata.
+        // Do not let a single uncleanable object monopolize the bounded scan.
+        .order_by_asc(exchange_job::Column::UpdatedAt)
         .order_by_asc(exchange_job::Column::ExpiresAt)
         .order_by_asc(exchange_job::Column::Id)
         .limit(limit)
@@ -1358,6 +1397,14 @@ fn artifact_record(
         created_at: model.created_at,
         updated_at: model.updated_at,
     })
+}
+
+pub(crate) fn is_artifact_integrity_error(error: &TranslationError) -> bool {
+    matches!(
+        error,
+        TranslationError::Provider { code, retryable: false, .. }
+            if code == "translation.interchange.artifact_integrity"
+    )
 }
 
 fn artifact_integrity_error() -> TranslationError {

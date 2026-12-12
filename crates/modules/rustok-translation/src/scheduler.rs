@@ -18,7 +18,10 @@ use uuid::Uuid;
 use crate::{
     PurgeMemoryEntryInput, TombstoneMemoryEntryInput, TranslationError, TranslationMemoryService,
     entities::{exchange_job, machine_memory_binding, memory_entry},
-    exchange::{expire_interchange_artifact, next_expired_interchange_artifact},
+    exchange::{
+        expire_interchange_artifact, is_artifact_integrity_error,
+        next_expired_interchange_artifact,
+    },
 };
 
 pub const TRANSLATION_MEMORY_RETENTION_WORKER: &str = "translation_memory_retention";
@@ -349,10 +352,16 @@ impl ModuleWorkHandler for TranslationInterchangeArtifactExpiryWorkAdapter {
         {
             return Ok(ModuleWorkOutcome::Completed);
         }
-        expire_interchange_artifact(&self.database, &self.storage, &artifact)
-            .await
-            .map_err(|error| ModuleWorkError::Handler(error.to_string()))?;
-        Ok(ModuleWorkOutcome::Completed)
+        match expire_interchange_artifact(&self.database, &self.storage, &artifact).await {
+            Ok(true) => Ok(ModuleWorkOutcome::Completed),
+            Ok(false) => Ok(ModuleWorkOutcome::Retryable {
+                message: "translation artifact storage cleanup is unconfirmed".to_string(),
+            }),
+            Err(error) if is_artifact_integrity_error(&error) => Ok(ModuleWorkOutcome::Retryable {
+                message: "translation artifact object identity requires operator repair".to_string(),
+            }),
+            Err(error) => Err(ModuleWorkError::Handler(error.to_string())),
+        }
     }
 }
 
@@ -684,6 +693,70 @@ mod tests {
         ));
         assert_eq!(storage.objects.head(&object_path).await.unwrap().size, 0);
         assert_eq!(scheduler.run_once().await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn invalid_expiry_identity_does_not_starve_other_artifacts() {
+        let (database, tenant_id) = fixture().await;
+        let (storage, _storage_directory) = artifact_storage().await;
+        let (invalid_id, invalid_path) =
+            insert_expired_interchange_artifact(&database, tenant_id, &storage, "translation").await;
+        let (healthy_id, healthy_path) =
+            insert_expired_interchange_artifact(&database, tenant_id, &storage, "translation").await;
+
+        let mut invalid: exchange_job::ActiveModel = exchange_job::Entity::find_by_id(invalid_id)
+            .one(&database)
+            .await
+            .unwrap()
+            .unwrap()
+            .into();
+        let previous_attempt = Utc::now().fixed_offset() - Duration::hours(1);
+        invalid.updated_at = Set(previous_attempt);
+        invalid.object_key = Set(healthy_path.to_string());
+        invalid.update(&database).await.unwrap();
+
+        let adapter = TranslationInterchangeArtifactExpiryWorkAdapter::new(
+            database.clone(),
+            storage.clone(),
+        );
+        let first = adapter
+            .claim(TRANSLATION_INTERCHANGE_ARTIFACT_EXPIRY_WORKER)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(first.id, invalid_id);
+        assert!(matches!(
+            adapter.execute(first).await.unwrap(),
+            ModuleWorkOutcome::Retryable { .. }
+        ));
+        let row = exchange_job::Entity::find_by_id(invalid_id)
+            .one(&database)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(row.updated_at > previous_attempt);
+        assert!(row.storage_deleted_at.is_none());
+        assert_eq!(row.status, "ready");
+        assert_eq!(storage.objects.head(&healthy_path).await.unwrap().size, 2);
+
+        let second = adapter
+            .claim(TRANSLATION_INTERCHANGE_ARTIFACT_EXPIRY_WORKER)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(second.id, healthy_id);
+        assert_eq!(adapter.execute(second).await.unwrap(), ModuleWorkOutcome::Completed);
+        assert!(matches!(
+            storage.objects.head(&healthy_path).await,
+            Err(rustok_storage::object_store::Error::NotFound { .. })
+        ));
+        assert_eq!(storage.objects.head(&invalid_path).await.unwrap().size, 2);
+        let retry = adapter
+            .claim(TRANSLATION_INTERCHANGE_ARTIFACT_EXPIRY_WORKER)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(retry.id, invalid_id);
     }
 
     #[tokio::test]

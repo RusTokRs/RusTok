@@ -251,8 +251,13 @@ readback before the row becomes ready. Read, write and expiry validate the
 exact canonical key derived from the recorded tenant, artifact ID, creation
 date and supported namespace. Noncanonical legacy metadata fails closed and
 needs operator repair; it is never rewritten automatically. Expiry also
-binds the selected key to the database transition and completion. The
-foreign-key regression covers both read and expiry isolation (not executed).
+binds the selected key to the database transition and completion. The bounded
+cleanup scan orders due rows by their existing `updated_at`, expiry and ID;
+failed attempts advance the timestamp, including invalid-key observations
+that leave lifecycle state and bytes untouched. The worker reports pending
+cleanup as retryable; an unrelated foreground command skips an invalid
+expired row rather than failing, while database errors still propagate.
+The foreign-key and queue-rotation regressions cover isolation (not executed).
 
 Drain all older application instances and expiry workers before enabling
 instances that issue new keys. Older workers do not recognize markers as
