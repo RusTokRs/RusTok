@@ -63,6 +63,11 @@ The native `mod-cart` feature includes `mod-tax`, `mod-region`, and `mod-fulfill
 
 ## ProductVariant replay verification
 
+The source maps Product's replay port into the public `rustok-index-ports`
+schema and mutations. Host registration still selects the existing embedded
+or remote Product binding. The schema version, cursor and replay UUID domain
+are unchanged.
+
 Build `rustok-product-catalog-service` with Cargo's `service` feature. Set
 `RUSTOK_PRODUCT_VARIANT_REPLAY_TEST_BINARY` to the binary path and
 `RUSTOK_MIGRATION_SMOKE_ADMIN_URL` to a disposable PostgreSQL connection whose

@@ -17,7 +17,9 @@ use rustok_index::{
     SharedIndexSchemaRegistry, materialize_index_source_registry,
     materialize_postgres_index_sources, persist_index_source_refresh,
 };
-use rustok_product::{PRODUCT_INDEX_VARIANT_REFRESH_REQUESTED_EVENT_TYPE, ProductModule};
+use rustok_product::{
+    PRODUCT_INDEX_VARIANT_REFRESH_REQUESTED_EVENT_TYPE, PostgresProductVariantReplay, ProductModule,
+};
 use rustok_product_ports::grpc::{
     GrpcProductCatalogReadConnectionConfig, ProductCatalogGrpcBearerToken,
 };
@@ -25,7 +27,7 @@ use rustok_test_utils::{
     connect_postgres, create_postgres_database, drop_postgres_database_if_exists,
     postgres_database_url, unique_postgres_database_name,
 };
-use sea_orm::{ConnectionTrait, DbBackend, Statement};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 use sea_orm_migration::{MigrationTrait, SchemaManager};
 use tokio::{net::TcpListener, process::Command};
 
