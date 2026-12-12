@@ -10,7 +10,7 @@ use rustok_ui_leptos::{Button, ButtonVariant, Size};
 use crate::core::{
     MediaAdminBusyKey, MediaDetailLabels, MediaListCardLabels, MediaTranslationFormState,
     MediaUsageLabels, media_admin_context_error, media_detail_lines, media_has_next_page,
-    media_list_card_view_model, media_upload_success_state, media_usage_stat_cards,
+    media_list_card_view_model, media_page_needs_reset, media_upload_success_state, media_usage_stat_cards,
     page_count_label, selected_translation_form_state,
 };
 use crate::i18n::t;
@@ -219,6 +219,20 @@ pub fn MediaAdmin() -> impl IntoView {
                 && result.is_ok_and(|payload| media_has_next_page(loaded_page, 12, payload.total))
         })
     });
+    // Recover only from a successful read of the current request. Resetting
+    // to page one triggers a new owner read; errors and stale totals cannot
+    // redirect the current tenant or create a retry loop.
+    Effect::new(move |_| {
+        if busy_key.get().is_some() { return; }
+        if let Some((loaded, loaded_page, nonce, Ok(payload))) = library.get() {
+            if loaded.1 && loaded == scope.get() && loaded_page == page.get()
+                && nonce == refresh_nonce.get()
+                && media_page_needs_reset(loaded_page, 12, payload.total)
+            {
+                set_page.set(1);
+            }
+        }
+    });
     Effect::new(move |_| {
         let current = scope.get();
         let selected = selected_media_id.get();
@@ -386,7 +400,6 @@ pub fn MediaAdmin() -> impl IntoView {
                         set_selected_media_id.set(None);
                     }
                     set_page.set(1);
-                    set_refresh_nonce.update(|value| *value += 1);
                 }
                 Ok(false) => set_mutation_error.set(Some(t(
                     delete_ui_locale.as_deref(),
@@ -402,6 +415,9 @@ pub fn MediaAdmin() -> impl IntoView {
                     )
                 ))),
             }
+            // A failed response can follow a committed deletion. Refresh
+            // list, usage and detail on every outcome without replaying DELETE.
+            set_refresh_nonce.update(|value| *value += 1);
             set_busy_key.set(None);
         });
     };
@@ -461,8 +477,12 @@ pub fn MediaAdmin() -> impl IntoView {
                         <h2 class="text-lg font-semibold text-card-foreground">{assets_title.clone()}</h2>
                         <div class="flex items-center gap-2">
                             <Button variant=ButtonVariant::Outline size=Size::Sm
-                                disabled=move || page.get() <= 1
-                                on_click=Box::new(move || set_page.update(|value| *value = (*value - 1).max(1)))
+                                disabled=move || busy_key.get().is_some() || page.get() <= 1
+                                on_click=Box::new(move || {
+                                    if busy_key.get_untracked().is_none() {
+                                        set_page.update(|value| *value = (*value - 1).max(1));
+                                    }
+                                })
                             >
                                 {prev_label.clone()}
                             </Button>
@@ -470,9 +490,11 @@ pub fn MediaAdmin() -> impl IntoView {
                                 {move || page_count_label(&page_label_template, page.get())}
                             </span>
                             <Button variant=ButtonVariant::Outline size=Size::Sm
-                                disabled=move || !has_next.get()
+                                disabled=move || busy_key.get().is_some() || !has_next.get()
                                 on_click=Box::new(move || {
-                                    if has_next.get_untracked() { set_page.update(|value| *value = value.saturating_add(1)); }
+                                    if busy_key.get_untracked().is_none() && has_next.get_untracked() {
+                                        set_page.update(|value| *value = value.saturating_add(1));
+                                    }
                                 })
                             >
                                 {next_label.clone()}
@@ -484,6 +506,9 @@ pub fn MediaAdmin() -> impl IntoView {
                             library.get().and_then(|(loaded, loaded_page, nonce, result)| {
                                 if loaded != scope.get() || !loaded.1 || loaded_page != page.get()
                                     || nonce != refresh_nonce.get() { return None; }
+                                if result.as_ref().is_ok_and(|payload| media_page_needs_reset(loaded_page, 12, payload.total)) {
+                                    return None;
+                                }
                                 Some(match result {
                                 Ok(payload) => view! {
                                     <div class="space-y-3">
