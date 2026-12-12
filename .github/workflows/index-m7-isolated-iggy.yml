@@ -33,7 +33,7 @@ jobs:
           --features mod-product,mod-notifications
           --test product_index_refresh_redelivery_postgres_iggy
           --test event_bus_runtime_guard --no-run
-      - name: Run Product, ProductVariant and SalesChannel with the configured Events broker
+      - name: Run Product, ProductVariant and SalesChannel on the current Events schema
         shell: bash
         run: |
           set -euo pipefail

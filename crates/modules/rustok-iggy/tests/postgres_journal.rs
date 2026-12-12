@@ -29,6 +29,31 @@ use uuid::Uuid;
 type TestResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
 #[tokio::test]
+#[ignore = "requires PostgreSQL schema creation privileges"]
+async fn full_journal_schema_provisions_current_delivery_without_outbox() -> TestResult<()> {
+    let db = Database::connect(std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL")?).await?;
+    let tx = db.begin().await?;
+    let schema = format!("journal_full_{}", Uuid::new_v4().simple());
+    tx.execute_unprepared(&format!("CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}"))
+        .await?;
+    let manager = SchemaManager::new(&tx);
+    for migration in rustok_iggy::migrations::journal_migrations() {
+        migration.up(&manager).await?;
+    }
+    assert!(!manager.has_table("sys_events").await?);
+    for sql in [
+        "SELECT generation, broker_route FROM iggy_journal_checkpoint LIMIT 0",
+        "SELECT publication_hash, journal_generation, journal_route, journal_topic
+         FROM iggy_event_publications LIMIT 0",
+        "SELECT 1 FROM iggy_host_completion_evidence LIMIT 0",
+    ] {
+        tx.execute_unprepared(sql).await?;
+    }
+    tx.rollback().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn journal_writer_rejects_sqlite() -> TestResult<()> {
     let db = Database::connect("sqlite::memory:").await?;
     EventEvidenceMigration.up(&SchemaManager::new(&db)).await?;

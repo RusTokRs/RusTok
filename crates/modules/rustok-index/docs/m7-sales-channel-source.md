@@ -145,7 +145,12 @@ a skip. The SalesChannel test did not start: its test binary failed to compile
 because the broker-only relay fixture omitted `EventRuntime::iggy_consumer_runtime`.
 The fixture now explicitly has no Iggy consumer runtime, as required by that
 negative test. The isolated workflow builds both test binaries before starting
-services. Fresh live SalesChannel evidence remains open until the new run passes.
+services. The [follow-up run](https://github.com/RusTokRs/RusTok/actions/runs/48857361984/attempts/2)
+again passed Product/ProductVariant on the real broker, but SalesChannel stopped
+before delivery because its truncated fixture lacked the journal generation
+column. The server fixture and the production installer now use the same
+ordered Events journal migrations. Fresh live SalesChannel evidence remains
+open until the updated run passes.
 
 ## Explicitly open
 

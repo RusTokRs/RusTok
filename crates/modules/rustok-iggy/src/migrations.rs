@@ -1,6 +1,23 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::DbBackend;
 
+/// The PostgreSQL Events journal schema in installation order. Hosts must
+/// provision connector metadata separately and before this journal.
+pub fn journal_migrations() -> Vec<Box<dyn MigrationTrait>> {
+    vec![
+        Box::new(EventEvidenceMigration),
+        Box::new(JournalCheckpointMigration),
+        Box::new(JournalDrainMigration),
+        Box::new(JournalRetirementMigration),
+        Box::new(JournalRebindObservationMigration),
+        Box::new(JournalPublicationGenerationMigration),
+        Box::new(JournalClosedRebindMigration),
+        Box::new(JournalSuccessorReleaseMigration),
+        Box::new(JournalCompletionCompactionMigration),
+        Box::new(JournalCheckpointFinalityMigration),
+    ]
+}
+
 /// Publication and completion evidence for the standalone Iggy profile.
 pub struct EventEvidenceMigration;
 

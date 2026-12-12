@@ -881,32 +881,7 @@ mod composition {
         all.push(Box::new(
             m20261203_000004_create_outbox_consumer_completions::Migration,
         ));
-        all.push(Box::new(rustok_iggy::migrations::EventEvidenceMigration));
-        all.push(Box::new(
-            rustok_iggy::migrations::JournalCheckpointMigration,
-        ));
-        all.push(Box::new(rustok_iggy::migrations::JournalDrainMigration));
-        all.push(Box::new(
-            rustok_iggy::migrations::JournalRetirementMigration,
-        ));
-        all.push(Box::new(
-            rustok_iggy::migrations::JournalRebindObservationMigration,
-        ));
-        all.push(Box::new(
-            rustok_iggy::migrations::JournalPublicationGenerationMigration,
-        ));
-        all.push(Box::new(
-            rustok_iggy::migrations::JournalClosedRebindMigration,
-        ));
-        all.push(Box::new(
-            rustok_iggy::migrations::JournalSuccessorReleaseMigration,
-        ));
-        all.push(Box::new(
-            rustok_iggy::migrations::JournalCompletionCompactionMigration,
-        ));
-        all.push(Box::new(
-            rustok_iggy::migrations::JournalCheckpointFinalityMigration,
-        ));
+        all.extend(rustok_iggy::migrations::journal_migrations());
         if schema == InstallationSchema::Iggy {
             all.retain(|step| !IGGY_EXCLUDED_OUTBOX_STEPS.contains(&step.name()));
             all.push(Box::new(BindIggyInstallation));

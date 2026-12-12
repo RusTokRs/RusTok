@@ -494,10 +494,7 @@ async fn check_configured_iggy_profile(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     use rustok_iggy::{
         IggyTransport,
-        migrations::{
-            EventEvidenceMigration, JournalCheckpointMigration, JournalDrainMigration,
-            JournalRetirementMigration,
-        },
+        migrations::journal_migrations,
         postgres_journal::{PostgresEventJournal, PostgresJournalTransport},
         producer::event_topic,
     };
@@ -522,10 +519,9 @@ async fn check_configured_iggy_profile(
     for migration in rustok_iggy_connector::migrations::migrations() {
         migration.up(&schema).await?;
     }
-    EventEvidenceMigration.up(&schema).await?;
-    JournalCheckpointMigration.up(&schema).await?;
-    JournalDrainMigration.up(&schema).await?;
-    JournalRetirementMigration.up(&schema).await?;
+    for migration in journal_migrations() {
+        migration.up(&schema).await?;
+    }
     if reverse {
         SysEventsMigration.up(&schema).await?;
     } else {
