@@ -1927,6 +1927,15 @@ tests for long chains and context-sensitive cycles are present but unrun.
   re-admission of entries held before known failure. Epoch exhaustion fails
   closed. Focused failure-epoch and same-generation recovery regressions
   are authored, not executed.
+- Channel, RBAC, tenant routing and tenant locale invalidation listener
+  replacements retain aborted but unjoined tasks under their existing
+  runtime-local startup mutex. An initializer cancelled while joining a
+  retired listener leaves its unconsumed JoinHandles available to a
+  subsequent initializer or shutdown. The shutdown snapshot takes both
+  retired and current tasks, and the shared join helper removes a handle
+  only after consuming its result. This covers cancellation of replacement,
+  not hard process termination or an unresponsive task past the shutdown
+  grace. Three focused regression functions are authored, not executed.
 - The global Event DLQ physical duplicate-alert scanner and identifier-free
   telemetry companion share a shutdown-aware registration lock. Their
   `shared_contains` / `shared_insert` race could spawn duplicate tasks,
