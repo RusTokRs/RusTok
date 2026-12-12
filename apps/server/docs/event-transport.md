@@ -519,7 +519,8 @@ The manifest is a regular JSON file up to 1 MiB. It contains `old_route`,
 `target_route` (exact broker route fingerprints), `old_config` and
 `target_config` (the existing IggyConfig JSON objects),
 `old_required_groups` and `target_required_groups` (complete topic-to-group
-maps, excluding the implicit journal host group; empty group lists are invalid),
+maps, excluding the implicit journal host group; duplicate topic keys, duplicate
+group names within a topic and empty group lists are invalid),
 and `module_build_max_rows` (1..=4096). The byte limit is checked again on the
 actual file contents before JSON decoding. Both inventories must contain the canonical Forum Search and
 Module Build groups, plus the original Social Graph group on the old route
