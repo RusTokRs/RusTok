@@ -165,7 +165,7 @@ impl StorageArtifactBlobStore {
                 } else {
                     &self.storage
                 };
-                Self::read_verified_with(runtime, &assignment.payload_digest, &key).await
+                Self::read_verified_with(runtime, &assignment.payload_digest, &key, None).await
             }
             None if self.generation_authority.is_none() => {
                 self.read_verified_path(
@@ -184,13 +184,14 @@ impl StorageArtifactBlobStore {
         &self,
         digest: &str,
         generation: &BlobGeneration,
+        expected_size: Option<u64>,
     ) -> Result<Vec<u8>, ModuleInstallationError> {
         if self.generation_path(generation.id)? != generation.storage_key {
             return Err(ModuleInstallationError::Blob(
                 "noncanonical CAS generation key".into(),
             ));
         }
-        Self::read_verified_with(self.generation_runtime()?, digest, &generation.storage_key).await
+        Self::read_verified_with(self.generation_runtime()?, digest, &generation.storage_key, expected_size).await
     }
 
     async fn publish_generation_bytes(
@@ -217,26 +218,15 @@ impl StorageArtifactBlobStore {
                 .await
                 .map_err(Self::storage_error)?;
         }
-        let verified = self
-            .read_generation(&staged.digest, &reservation.generation)
+        self.read_generation(&staged.digest, &reservation.generation, Some(staged.size_bytes))
             .await?;
-        if verified.len() as u64 != staged.size_bytes {
-            return Err(ModuleInstallationError::Blob(
-                "CAS generation size mismatch".into(),
-            ));
-        }
         let active = authority
             .publish_blob_generation(staged, &reservation)
             .await?;
         if active != reservation.generation {
             // Another publisher won after this worker reserved its key.
             // Verify the actual winner, never substitute the losing bytes.
-            let verified = self.read_generation(&staged.digest, &active).await?;
-            if verified.len() as u64 != staged.size_bytes {
-                return Err(ModuleInstallationError::Blob(
-                    "CAS generation size mismatch".into(),
-                ));
-            }
+            self.read_generation(&staged.digest, &active, Some(staged.size_bytes)).await?;
         }
         if authority.active_blob_generation(&staged.digest).await? != Some(active) {
             return Err(ModuleInstallationError::Blob(
@@ -318,12 +308,7 @@ impl StorageArtifactBlobStore {
         key: &str,
         expected_size: u64,
     ) -> Result<(), ModuleInstallationError> {
-        let bytes = Self::read_verified_with(runtime, digest, key).await?;
-        if u64::try_from(bytes.len()).ok() != Some(expected_size) {
-            return Err(ModuleInstallationError::Blob(
-                "legacy CAS copy size mismatch".into(),
-            ));
-        }
+        Self::read_verified_with(runtime, digest, key, Some(expected_size)).await?;
         Ok(())
     }
 
@@ -569,13 +554,14 @@ impl StorageArtifactBlobStore {
         digest: &str,
         path: &str,
     ) -> Result<Vec<u8>, ModuleInstallationError> {
-        Self::read_verified_with(&self.storage, digest, path).await
+        Self::read_verified_with(&self.storage, digest, path, None).await
     }
 
     async fn read_verified_with(
         runtime: &StorageRuntime,
         digest: &str,
         path: &str,
+        expected_size: Option<u64>,
     ) -> Result<Vec<u8>, ModuleInstallationError> {
         let result = runtime
             .objects
@@ -587,9 +573,38 @@ impl StorageArtifactBlobStore {
                 }
                 error => Self::storage_error(error),
             })?;
-        let bytes = result.bytes().await.map_err(Self::storage_error)?;
+        let size = result.meta.size;
+        if expected_size.is_some_and(|expected| size != expected) {
+            return Err(ModuleInstallationError::Blob(
+                "artifact size does not match committed metadata".into(),
+            ));
+        }
+        let size = usize::try_from(size).map_err(|_| ModuleInstallationError::Blob(
+            "artifact size exceeds supported address range".into(),
+        ))?;
+        // Do not preallocate from provider-controlled metadata. Accumulate
+        // only received bytes, reject excess before extending, and return
+        // allocation failure as an error rather than panicking.
+        let mut stream = result.into_stream();
+        let mut bytes = Vec::new();
+        while let Some(chunk) = stream.try_next().await.map_err(Self::storage_error)? {
+            if bytes.len().checked_add(chunk.len()).is_none_or(|end| end > size) {
+                return Err(ModuleInstallationError::Blob(
+                    "artifact body exceeds declared size".into(),
+                ));
+            }
+            bytes.try_reserve(chunk.len()).map_err(|_| ModuleInstallationError::Blob(
+                "artifact body allocation failed".into(),
+            ))?;
+            bytes.extend_from_slice(&chunk);
+        }
+        if bytes.len() != size {
+            return Err(ModuleInstallationError::Blob(
+                "artifact body does not match declared size".into(),
+            ));
+        }
         Self::verify_bytes(digest, &bytes)?;
-        Ok(bytes.to_vec())
+        Ok(bytes)
     }
 
     async fn publish_verified(
@@ -677,7 +692,7 @@ impl ArtifactBlobStore for StorageArtifactBlobStore {
                 .active_blob_generation(digest)
                 .await?
                 .ok_or_else(|| ModuleInstallationError::BlobNotFound(digest.to_owned()))?;
-            let bytes = self.read_generation(digest, &generation).await?;
+            let bytes = self.read_generation(digest, &generation, None).await?;
             if authority.active_blob_generation(digest).await? != Some(generation) {
                 return Err(ModuleInstallationError::Blob(
                     "CAS active generation changed".into(),
@@ -744,21 +759,9 @@ impl DurableArtifactBlobStore for StorageArtifactBlobStore {
     async fn publish(&self, staged: &StagedArtifactBlob) -> Result<(), ModuleInstallationError> {
         self.require_writable()?;
         let stage_path = self.validated_stage_path(staged)?;
-        let bytes = self
-            .storage
-            .objects
-            .get(&Path::from(stage_path))
-            .await
-            .map_err(Self::storage_error)?
-            .bytes()
-            .await
-            .map_err(Self::storage_error)?;
-        if bytes.len() as u64 != staged.size_bytes {
-            return Err(ModuleInstallationError::Blob(
-                "staged artifact size does not match admission metadata".into(),
-            ));
-        }
-        Self::verify_bytes(&staged.digest, &bytes)?;
+        let bytes = Self::read_verified_with(
+            &self.storage, &staged.digest, stage_path, Some(staged.size_bytes),
+        ).await?;
         if let Some(authority) = &self.generation_authority {
             self.publish_generation_bytes(authority, staged, &bytes)
                 .await?;
@@ -970,6 +973,32 @@ mod tests {
             original
         );
         tokio::fs::remove_dir_all(directory).await.expect("cleanup");
+    }
+
+    #[tokio::test]
+    async fn staged_publication_rejects_provider_size_and_digest_drift() {
+        let store = StorageArtifactBlobStore::new(StorageRuntime::in_memory());
+        let payload = b"original";
+        let digest = sha256_digest(payload);
+        let staged = store.stage(&digest, "application/octet-stream", payload)
+            .await.unwrap();
+        let key = Path::from(staged.staging_object_key.as_deref().unwrap());
+        for corrupt in [
+            bytes::Bytes::from_static(b"longer than original"),
+            bytes::Bytes::from_static(b"short"),
+            bytes::Bytes::from_static(b"changed!"),
+        ] {
+            store.storage.objects.put(&key, corrupt.clone().into()).await.unwrap();
+            assert!(store.publish(&staged).await.is_err());
+            assert!(matches!(store.get_verified(&digest).await,
+                Err(ModuleInstallationError::BlobNotFound(_))));
+            assert_eq!(store.storage.objects.get(&key).await.unwrap().bytes().await.unwrap(), corrupt);
+        }
+        store.storage.objects.put(&key, bytes::Bytes::from_static(payload).into()).await.unwrap();
+        store.publish(&staged).await.unwrap();
+        assert_eq!(store.get_verified(&digest).await.unwrap(), payload);
+        assert!(matches!(store.storage.objects.head(&key).await,
+            Err(object_store::Error::NotFound { .. })));
     }
 
     #[tokio::test]

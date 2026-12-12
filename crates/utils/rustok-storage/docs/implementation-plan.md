@@ -358,3 +358,10 @@ owner's existing bounded snapshot/restore reader instead of collecting an
 unbounded provider response before integrity validation. The sandbox limit
 and public error contract are unchanged. No shared Storage CRUD facade is
 introduced. Source regression authored, unrun.
+
+CAS consumer review: one owner-local streamed verified reader replaces full
+response collection. Exact committed sizes constrain staged publication,
+generation publication verification and legacy copy readback. Digest-only
+reads still depend on provider-declared size, not an independent memory cap;
+configurable admission bounds are unchanged. Source regression authored,
+unrun. No additional Storage abstraction.

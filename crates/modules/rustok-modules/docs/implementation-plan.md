@@ -3907,3 +3907,17 @@ The exact digest is verified before returning bytes. Integrity failures keep
 the broker's ObjectIntegrity contract and never mutate owner metadata or
 repair storage. Source regression covers oversized, truncated and same-size
 changed provider objects, followed by a valid read; execution pending.
+
+### CAS read size integrity
+
+CAS publication and legacy-copy verification now use one streamed reader.
+Where staging or copy metadata supplies an exact committed size, reject
+provider size drift before buffering. Every read rejects excess/truncated
+bodies, uses fallible incremental allocation, and verifies SHA-256 before
+returning bytes. Ordinary digest-only and assignment reads still have no
+independently committed size and rely on response metadata for this bound;
+this is not an absolute memory cap. Admission limits remain configurable;
+no new global limit or public API is introduced. Failed staging verification
+preserves the staging object and never publishes a digest. Regression source
+covers size and same-size digest drift, preservation and successful retry;
+execution pending.
