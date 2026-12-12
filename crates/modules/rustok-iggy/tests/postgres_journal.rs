@@ -760,11 +760,21 @@ async fn check_journal_delivery(mut config: IggyConfig) -> TestResult<()> {
         assert_outbox_absent(&db).await?;
         let initial = position(&db, &slot).await?;
         let transport = Arc::new(PostgresJournalTransport::new(db.clone(), journal.clone())?);
-        let uninitialized = transport
+        match transport
             .open_publisher(replication.clone(), broker.clone())
-            .await;
-        assert!(matches!(uninitialized, Err(rustok_core::Error::Validation(message))
-            if message.contains("outside its initialized checkpoint")));
+            .await
+        {
+            Err(rustok_core::Error::Validation(message)) => {
+                assert_eq!(message, "Iggy publisher checkpoint missing");
+            }
+            Err(error) => return Err(format!("unexpected uninitialized publisher refusal: {error}").into()),
+            Ok(publisher) => {
+                publisher.shutdown().await?;
+                return Err("publisher admitted without an initialized checkpoint".into());
+            }
+        }
+        assert_slot_idle(&db, &slot).await?;
+        assert_eq!(position(&db, &slot).await?, initial);
         let journal_command = |command: &str| {
             let mut process = Command::new(env!("CARGO_BIN_EXE_rustok-iggy-journal"));
             process

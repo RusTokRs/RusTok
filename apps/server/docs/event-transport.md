@@ -805,8 +805,8 @@ This is lossless reduction of host rows and indexes, not expiry of publication
 identity. It deliberately retains owner-specific and neutral poison receipts,
 the replay floor, checkpoint, transition and retirement. Their lifetimes are
 not implied by host retirement. Physical disk reclamation follows ordinary
-PostgreSQL vacuum policy. PostgreSQL regressions and live end-to-end execution
-remain unverified.
+PostgreSQL vacuum policy. The scoped PostgreSQL compaction regression passed
+in run 48955068872; live end-to-end successor cutover remains unverified.
 
 ### Final cutover verification: publisher exclusion and checkpoint finality
 
@@ -828,7 +828,8 @@ These are additional SQL/runtime safeguards, not distributed admission for
 external broker operators. Initial schema/slot provisioning and every route
 transition still require stopped external participants. Existing raw SQL
 writers are outside the supported publication API and must not bypass it.
-No migration, compile or runtime test result is asserted for this change.
+The scoped CI results below cover the storage regressions, but do not prove
+the full live successor cutover.
 For release acceptance, execute the focused PostgreSQL regression sources
 against an isolated database with schema creation privileges (set
 `RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL`):
@@ -866,8 +867,9 @@ existing real PostgreSQL/Iggy journal and module delivery fixtures. The latter
 also checks a cursor admitted before a fixture retirement cannot receive,
 ACK or send to DLQ afterwards and its broker offset is unchanged. It uses
 only disposable runner-local services, pinned images and the exact source SHA.
-This workflow does not yet execute the complete multi-owner successor cutover;
-its run must finish successfully before claiming even the scoped evidence.
+This workflow does not yet execute the complete multi-owner successor cutover.
+Report only the individual scenarios that actually passed on a recorded SHA;
+a failed overall run is not a release acceptance result.
 
 The scoped CI run at `4885efd4d1172857395ef7c7f2cfc7ed90d4fbfd`
 compiled the three test targets and passed the Outbox metrics check and both
@@ -877,3 +879,16 @@ negative query is now isolated in a savepoint so an absent release relation
 does not abort the outer fixture. CI collects independent case results even
 when a case fails, while still failing the job overall. No complete cutover
 or subsequent test pass is asserted by this correction.
+
+The subsequent [CI run 48955068872](https://github.com/RusTokRs/RusTok/actions/runs/48955068872)
+at `16a338d3096bc18a7a481c0bafbd51e66764e94a` compiled all three targets and
+passed eight of nine scenarios: Outbox metrics, both historical UUID guards,
+closed rebind and lossless compaction, two-connection consumer exclusion,
+consumer publication scope, atomic retirement/profile rollback, and real Iggy
+module delivery, graceful shutdown and stale-cursor refusal. The real WAL
+publisher fixture stopped before initialization because it expected the older
+checkpoint-range diagnostic rather than the distinct missing-checkpoint
+diagnostic introduced by generation admission. The fixture now requires that
+specific refusal and verifies the slot remains idle and its WAL position is
+unchanged. A new run must establish the remaining publisher evidence; the
+full multi-owner transition is still unverified.
