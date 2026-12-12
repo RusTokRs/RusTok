@@ -1035,6 +1035,20 @@ async fn verify_up_invariants(db: &DatabaseConnection) -> TestResult {
         "a second default channel must be rejected by uq_channels_tenant_default, got: {message}"
     );
 
+    let message = expect_rejected(
+        db,
+        "UPDATE channels SET is_active = false WHERE id = $1",
+        vec![first.id.into()],
+    ).await;
+    assert!(message.contains("ck_channels_default_active"));
+    let message = expect_rejected(
+        db,
+        "INSERT INTO channels (id, tenant_id, slug, is_active, is_default)
+         VALUES ($1, $2, 'invalid-default', false, true)",
+        vec![Uuid::new_v4().into(), tenant.into()],
+    ).await;
+    assert!(message.contains("ck_channels_default_active"));
+
     // 2. A target must carry a tenant (the denormalized column is NOT NULL).
     let message = expect_rejected(
         db,
