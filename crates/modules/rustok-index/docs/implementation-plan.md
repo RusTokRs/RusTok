@@ -1262,8 +1262,14 @@ layout. Neither is a production capacity or latency claim. See the
       Index predicate before sorting, pagination and exact count. Membership
       changes invalidate the previous query cursor when they change the
       candidate set. Known empty is distinct from absent, deleted, foreign and
-      rule-based collections. No collection shadow schema or live route is
-      enabled; dynamic conditions require an owner evaluation contract.
+      unsupported rule-based collections. Commerce also evaluates version 1
+      dynamic collections: exact primary category and/or exact Product type
+      (AND when both are supplied). A change to the Product alone changes
+      the admitted membership; the broad run checks a changed count and
+      cursor refusal. Commerce validates rules on creation/replacement and
+      refuses unknown or malformed persisted rules. No collection shadow
+      schema or live route is enabled; no category subtree or arbitrary
+      expression semantics are implied.
 - [x] Filter the bounded embedded comparison by price, stock, category,
       channel, and seller before ordering, pagination and count. Product and
       Marketplace still supply the bounded category and seller selections.
