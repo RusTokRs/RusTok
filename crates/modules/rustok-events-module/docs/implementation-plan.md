@@ -277,12 +277,20 @@ historical tails become minimum offsets for future admission and settlement.
 Unknown owner groups and incomplete history refuse adoption. This records
 a new settled baseline; it does not prove an unrecorded original group ID.
 
-Next: integrate fresh enrollment before installer publication, then require
-the durable binding for every generation-1 startup after supported
-deployment adoption. Do not silently recreate a group. Generation-2 release
-evidence remains its own authority. Verify migration, restart, lost-group
-rejection and live multi-owner behavior; source regressions are authored
-but unrun.
+Initial subscription preparation now precedes the first publisher binding:
+the offline command seals pristine groups on an untouched unbound
+checkpoint; identical pre-binding retry rechecks the original operator,
+route and inventory. Events startup verifies the configured groups without
+joining them; the publisher checks the complete physical inventory before
+and after acquiring the slot and binds at the exact initial WAL floor.
+New first bindings cannot bypass this preparation.
+
+Next: wire explicit broker topology/group provisioning and the preparation
+boundary into the shared installer plan and adapters (which currently have
+no Iggy delivery-profile selection). Then enforce the durable binding for
+already bound generation-1 startup after supported adoption. Generation-2
+release evidence remains its own authority. Known live fixtures are updated
+but compile, migration, restart and live multi-owner evidence remain open.
 
 ## Host-global authority boundary
 
