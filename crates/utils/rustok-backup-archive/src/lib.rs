@@ -2,9 +2,11 @@
 
 mod capture;
 mod pack;
+mod restore_db;
 
 pub use capture::capture_quiesced;
 pub use pack::pack;
+pub use restore_db::{DatabaseRestore, restore_database};
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -60,6 +62,14 @@ pub fn verify(reader: impl Read) -> Result<Manifest> {
 /// The caller owns the returned directory. Existing files and live services
 /// are never changed. A failed verification does not retain staged files.
 pub fn stage_restore(reader: impl Read, private_parent: &Path) -> Result<PathBuf> {
+    let (directory, _) = stage_verified(reader, private_parent)?;
+    Ok(directory.keep())
+}
+
+fn stage_verified(
+    reader: impl Read,
+    private_parent: &Path,
+) -> Result<(tempfile::TempDir, Manifest)> {
     let directory = private_tempdir(private_parent, "rustok-restore-")
         .context("create private restore staging directory")?;
     fs::create_dir(directory.path().join("objects")).context("create Storage staging directory")?;
@@ -70,7 +80,7 @@ pub fn stage_restore(reader: impl Read, private_parent: &Path) -> Result<PathBuf
     serde_json::to_writer(&mut file, &manifest).context("write verified restore inventory")?;
     file.sync_all()
         .context("flush verified restore inventory")?;
-    Ok(directory.keep())
+    Ok((directory, manifest))
 }
 
 fn inspect(reader: impl Read, staging: Option<&Path>) -> Result<Manifest> {
@@ -188,7 +198,7 @@ fn check_entry<R: Read>(entry: &tar::Entry<'_, R>, name: &[u8]) -> Result<()> {
 
 fn private_tempdir(parent: &Path, prefix: &str) -> io::Result<tempfile::TempDir> {
     let mut builder = tempfile::Builder::new();
-    builder.prefix(prefix);
+    builder.prefix(prefix).rand_bytes(16);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

@@ -78,6 +78,35 @@ Staging is not an import: it does not execute SQL, change Storage, apply
 migrations, or use the source manifest to set the destination's deployment
 topology. Protect these files as production data and remove them after use.
 
+## Import PostgreSQL into a new database on an isolated instance
+
+```sh
+PGHOST=restore-lab PGDATABASE=postgres PGUSER=restore_operator \
+  cargo run -p rustok-backup-archive -- restore-db --isolated-target --trusted-archive \
+  ./platform-backup.tar ./private-restore-parent
+```
+
+Use a dedicated PostgreSQL instance that serves no live traffic, and a
+non-superuser restore role with `CREATEDB`. Provide a single explicit
+`PGHOST` and a plain maintenance database name in `PGDATABASE`. This
+initial import supports the same PostgreSQL major as the archive. The two
+flags acknowledge operator responsibilities; neither verifies network
+isolation nor authenticates an archive. **Only import a trusted dump**:
+database dumps can contain executable SQL; SHA-256 checks only integrity.
+
+The archive is fully verified before PostgreSQL is contacted. The tool
+creates a randomly named database from `template0`, grants no public
+connection access, and imports in one transaction without source owners or
+grants. It does not accept an existing destination database or use
+`pg_restore --create`/`--clean`. When import fails, it reports the new
+database for inspection or manual cleanup and does not drop it. On success,
+it prints the database name and private staging directory for the next step.
+
+This is not a full RusTok restore. No application or workers are started.
+Storage objects still need importing; target deployment settings, role
+grants, module compatibility and migrations must be handled before the
+target can serve traffic.
+
 ## Format 1
 
 Use an uncompressed tar of regular files, in this order:
@@ -114,4 +143,4 @@ point. A future restore must separately validate release/module compatibility
 and referenced objects before switching traffic, keep target deployment
 settings rather than source topology, and must never treat archive contents
 as credentials or instructions. Protect archives as production data. This
-utility does not perform unattended live capture, apply a restore to an installation, or expose admin actions.
+utility does not perform unattended live capture, activate an installation, or expose admin actions.

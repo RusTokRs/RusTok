@@ -26,6 +26,23 @@ fn main() -> Result<()> {
             writeln!(io::stdout().lock(), "{}", staged.display())?;
             return Ok(());
         }
+        [command, isolated, trusted, path, parent]
+            if command == "restore-db"
+                && isolated == "--isolated-target"
+                && trusted == "--trusted-archive" =>
+        {
+            let result = rustok_backup_archive::restore_database(
+                open_archive(Path::new(path))?,
+                Path::new(parent),
+            )?;
+            writeln!(
+                io::stdout().lock(),
+                "Database: {}\nStaging: {}",
+                result.database,
+                result.staging.display()
+            )?;
+            return Ok(());
+        }
         [command, staging, destination] if command == "pack" => (
             rustok_backup_archive::pack(Path::new(staging), Path::new(destination))?,
             "Archive written and verified",
@@ -42,7 +59,7 @@ fn main() -> Result<()> {
             )
         }
         _ => bail!(
-            "usage: rustok-backup-archive verify <archive.tar> | stage-restore <archive.tar> <private-parent> | pack <staging-dir> <archive.tar> | capture --writers-drained <storage-staging-dir> <archive.tar>"
+            "usage: rustok-backup-archive verify <archive.tar> | stage-restore <archive.tar> <private-parent> | restore-db --isolated-target --trusted-archive <archive.tar> <private-parent> | pack <staging-dir> <archive.tar> | capture --writers-drained <storage-staging-dir> <archive.tar>"
         ),
     };
     writeln!(
