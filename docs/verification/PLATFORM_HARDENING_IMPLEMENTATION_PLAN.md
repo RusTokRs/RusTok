@@ -477,6 +477,9 @@ structurally rather than through a broad text allowlist.
 - `HARD-302` Add bounded concurrency, backpressure, timeouts and cancellation to every worker and outbound integration lane.
 - `HARD-303` Add structured audit logs for authentication, authorization, tenant changes, privileged operations and configuration changes.
 - `HARD-304` Add backup, point-in-time recovery and restore verification runbooks with scheduled restore drills.
+  The [offline archive verifier](../../crates/utils/rustok-backup-archive/README.md)
+  checks the bytes of a PostgreSQL + Storage copy. Coordinated capture,
+  compatibility checks, restore and restore drills remain open.
 - `HARD-305` Add secret rotation, key rotation and emergency credential revocation runbooks.
 - `HARD-306` Add chaos and dependency degradation tests for PostgreSQL, Redis, search, event transport and storage.
 - `HARD-307` Add per-tenant quotas, rate limits, storage budgets and noisy-neighbor protection.
