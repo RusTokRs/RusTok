@@ -252,11 +252,13 @@ pub fn process_image(
         image = image.flipv();
     }
     if let Some(resize) = recipe.resize {
-        image = resize_rgba(image, resize)?;
+        image = resize_rgba(image, resize, limits)?;
     }
 
     let (width, height) = image.dimensions();
     validate_dimensions(width, height, limits)?;
+    // Every encoder materializes RGBA8, even for a grayscale or RGB source.
+    validate_rgba_bytes(width, height, limits)?;
     let bytes = encode_image(&image, recipe)?;
     if bytes.len() > limits.max_output_bytes {
         return Err(ImageProcessingError::OutputBytesLimit {
@@ -300,6 +302,15 @@ fn ensure_single_frame(
         ImageFormat::WebP => {
             let decoder = image::codecs::webp::WebPDecoder::new(Cursor::new(input))?;
             usize::from(decoder.has_animation()) + 1
+        }
+        ImageFormat::Png => {
+            let decoder = image::codecs::png::PngDecoder::new(Cursor::new(input))?;
+            if decoder.is_apng()? {
+                return Err(ImageProcessingError::InvalidRecipe(
+                    "animated PNG rendition input is not supported".to_string(),
+                ));
+            }
+            1
         }
         _ => 1,
     };
@@ -418,9 +429,9 @@ impl ImageWorker {
         timeout: Duration,
         limits: ImageProcessingLimits,
     ) -> Result<Self, ImageProcessingError> {
-        if max_concurrency == 0 {
+        if !(1..=Semaphore::MAX_PERMITS).contains(&max_concurrency) {
             return Err(ImageProcessingError::InvalidLimits(
-                "image worker concurrency must be greater than zero".to_string(),
+                "image worker concurrency is outside the semaphore capacity".to_string(),
             ));
         }
         if timeout.is_zero() {
@@ -477,13 +488,17 @@ impl ImageWorker {
 fn resize_rgba(
     image: DynamicImage,
     resize: ImageResize,
+    limits: ImageProcessingLimits,
 ) -> Result<DynamicImage, ImageProcessingError> {
-    let source = DynamicImage::ImageRgba8(image.to_rgba8());
     let (target_width, target_height) = if resize.cover {
         (resize.width, resize.height)
     } else {
-        contained_dimensions(source.width(), source.height(), resize.width, resize.height)
+        contained_dimensions(image.width(), image.height(), resize.width, resize.height)
     };
+    validate_rgba_bytes(image.width(), image.height(), limits)?;
+    validate_dimensions(target_width, target_height, limits)?;
+    validate_rgba_bytes(target_width, target_height, limits)?;
+    let source = DynamicImage::ImageRgba8(image.into_rgba8());
     let pixel_type = source
         .pixel_type()
         .ok_or(ImageProcessingError::UnsupportedPixelType)?;
@@ -541,6 +556,21 @@ fn validate_dimensions(
         });
     }
     Ok(())
+}
+
+fn validate_rgba_bytes(
+    width: u32,
+    height: u32,
+    limits: ImageProcessingLimits,
+) -> Result<(), ImageProcessingError> {
+    let bytes = u64::from(width)
+        .checked_mul(u64::from(height))
+        .and_then(|pixels| pixels.checked_mul(4))
+        .ok_or(ImageProcessingError::DecodedBytesLimit {
+            actual: u64::MAX,
+            max: limits.max_decoded_bytes,
+        })?;
+    validate_decoded_bytes(bytes, limits)
 }
 
 fn validate_decoded_bytes(
@@ -753,6 +783,58 @@ mod tests {
     }
 
     #[test]
+    fn animated_png_is_rejected_without_flattening() {
+        // Valid two-frame, 1x1 APNG; no new encoder dependency is needed.
+        let input = [
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82,
+            0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196,
+            137, 0, 0, 0, 8, 97, 99, 84, 76, 0, 0, 0, 2, 0, 0, 0,
+            0, 243, 141, 147, 112, 0, 0, 0, 26, 102, 99, 84, 76, 0, 0, 0,
+            0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 1, 0, 10, 0, 0, 90, 127, 48, 208, 0, 0, 0, 13, 73,
+            68, 65, 84, 120, 156, 99, 248, 207, 192, 240, 31, 0, 5, 0, 1, 255,
+            137, 153, 61, 29, 0, 0, 0, 26, 102, 99, 84, 76, 0, 0, 0, 1,
+            0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 1, 0, 10, 0, 0, 193, 12, 218, 4, 0, 0, 0, 17, 102, 100,
+            65, 84, 0, 0, 0, 2, 120, 156, 99, 96, 96, 248, 255, 31, 0, 3,
+            2, 1, 255, 245, 123, 165, 215, 0, 0, 0, 0, 73, 69, 78, 68, 174,
+            66, 96, 130,
+        ];
+        assert_eq!(inspect_image(&input, ImageProcessingLimits::default()).unwrap(), (1, 1));
+        assert!(matches!(
+            process_image(&input, &recipe(), ImageProcessingLimits::default()),
+            Err(ImageProcessingError::InvalidRecipe(message)) if message.contains("animated PNG")
+        ));
+    }
+
+    #[test]
+    fn rgba_conversion_and_resize_obey_the_decoded_buffer_budget() {
+        let mut grayscale = Cursor::new(Vec::new());
+        DynamicImage::ImageLuma8(ImageBuffer::from_pixel(2, 2, image::Luma([42])))
+            .write_to(&mut grayscale, ImageFormat::Png)
+            .unwrap();
+        let limits = ImageProcessingLimits {
+            max_decoded_bytes: 8,
+            ..ImageProcessingLimits::default()
+        };
+        let mut output_recipe = recipe();
+        output_recipe.resize = None;
+        assert!(matches!(
+            process_image(grayscale.get_ref(), &output_recipe, limits),
+            Err(ImageProcessingError::DecodedBytesLimit { actual: 16, max: 8 })
+        ));
+        let limits = ImageProcessingLimits {
+            max_decoded_bytes: 64,
+            ..ImageProcessingLimits::default()
+        };
+        output_recipe.resize = Some(ImageResize { width: 8, height: 8, cover: true });
+        assert!(matches!(
+            process_image(&png(2, 2), &output_recipe, limits),
+            Err(ImageProcessingError::DecodedBytesLimit { actual: 256, max: 64 })
+        ));
+    }
+
+    #[test]
     fn exif_orientation_is_normalized_before_recipe_transforms() {
         let jpeg = mozjpeg_rs::Encoder::progressive_balanced()
             .quality(100)
@@ -816,6 +898,10 @@ mod tests {
     fn worker_rejects_unbounded_configuration() {
         assert!(matches!(
             ImageWorker::new(0, Duration::from_secs(1), ImageProcessingLimits::default()),
+            Err(ImageProcessingError::InvalidLimits(_))
+        ));
+        assert!(matches!(
+            ImageWorker::new(Semaphore::MAX_PERMITS + 1, Duration::from_secs(1), ImageProcessingLimits::default()),
             Err(ImageProcessingError::InvalidLimits(_))
         ));
     }
