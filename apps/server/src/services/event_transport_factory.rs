@@ -328,8 +328,8 @@ fn publish_event_runtime(
     // The async initialization barrier is bounded during shutdown. Use the
     // same synchronous gate as the shutdown take for final publication, even
     // if that barrier expired. Never hold it during I/O or connector cleanup.
-    let registration = DirectWorkerRegistrationLock::ensure(ctx);
-    let _guard = registration
+    let publication_gate = DirectWorkerRegistrationLock::ensure(ctx);
+    let _guard = publication_gate
         .0
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
