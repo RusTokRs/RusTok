@@ -60,6 +60,19 @@ Ranked PostgreSQL search reads the total, items and facets in one read-only
 repeatable-read transaction. Equal scores and timestamps are ordered by the
 unique document key, including when a catalog sort is active.
 
+## Query and event delivery boundary
+
+Search queries, suggestions, ranking and facets use the Search-owned query
+ports and selected provider directly. They never publish an event or wait
+for broker delivery, an event cursor or an acknowledgement. Events carries
+committed source changes and scoped refresh requests to asynchronous ingestion
+only. Rebuild and repair read authoritative owner state, not transport history.
+Delivery lag affects projection freshness, not query admission by itself;
+live audience checks, tenant scope and required freshness still fail closed.
+This is not a guarantee of host availability during startup or cutover.
+
+The normative rule is the [owner-local operations ADR](../../../DECISIONS/2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md).
+
 ## Result navigation ownership
 
 `canonical_search_result_url` is the only application-route policy for Search
