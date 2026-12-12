@@ -26,6 +26,7 @@ mod invalidation_processor;
 mod key;
 mod key_generation;
 mod lease;
+mod local;
 pub mod module;
 mod negative;
 mod observability;
@@ -137,6 +138,7 @@ pub use tenant_generation_observability::{
     TenantGenerationListenerMetrics, format_tenant_generation_listener_prometheus_metrics,
     record_tenant_generation_listener_metrics,
 };
+pub use local::LocalCache;
 pub use typed::{TypedCacheLoadOptions, TypedCacheLoadResult};
 
 /// The host's cache service and deployment namespace, shared by module adapters.
