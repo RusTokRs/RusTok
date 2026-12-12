@@ -109,8 +109,13 @@ keys. Embedded fanout verifies the admitted topology even when primary
 publication is skipped on a committed checkpoint. An incompatible bound
 route is quarantined, not silently rewritten or resolved by ordinary DLQ replay.
 Broker credentials, message counts and offsets are not part of the fingerprint.
-Persistent consumer-group admission now checks the pinned topic before and
-after SDK initialization. The cursor checks the same observed incarnation
+Persistent consumer-group admission checks the pinned topic and the
+physical group ID around SDK initialization. An already observed group must
+retain its ID; an initially absent group is accepted only if the SDK opens
+a group that is subsequently observed with the expected name and partition
+count. This preserves the existing first-join contract and is not durable
+authority to recreate a previously used group. A refused cursor is closed;
+if cleanup fails, both diagnostics are returned. The cursor checks the same observed incarnation
 after polling a message, before exposing its bytes, and before committing
 its exact checkpoint. Any failed cursor observation permanently invalidates
 that cursor; an unexposed delivery cannot be skipped by retrying receive.
