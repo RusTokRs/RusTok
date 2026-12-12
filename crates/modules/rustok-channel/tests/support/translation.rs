@@ -464,6 +464,16 @@ pub async fn round_trip(
             .is_empty()
     );
 
+    owner.delete_resolution_policy_set(tenant, policy.id).await?;
+    let policy_deleted = provider.read_changes(
+        context(tenant, "policy-deleted"),
+        TranslationTargetChangesRequest { after: new_window.next_cursor, limit: 20 },
+    ).await?;
+    assert_eq!(policy_deleted.changes.len(), 1);
+    assert_eq!(policy_deleted.changes[0].lifecycle, TranslationResourceLifecycle::Deleted);
+    assert_eq!(policy_deleted.changes[0].identity.resource_id.as_str(), format!("2:{}", policy.id));
+    assert!(owner.get_resolution_policy_set_for_tenant(tenant, policy.id).await.is_err());
+
     // A corrupt journal must not be acknowledged by a later cursor. Delete
     // an interior position to exercise the same regression on both backends.
     let backend = db.get_database_backend();

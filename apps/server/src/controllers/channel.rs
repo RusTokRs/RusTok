@@ -730,6 +730,24 @@ async fn activate_resolution_policy_set(
     Ok(json_response(policy_set))
 }
 
+async fn delete_resolution_policy_set(
+    State(ctx): State<ServerRuntimeContext>,
+    CurrentTenant(tenant): CurrentTenant,
+    current: CurrentUser,
+    Extension(resolved_locale): Extension<rustok_api::ResolvedRequestLocale>,
+    site_locales: Option<Extension<rustok_api::SiteLocaleAdmission>>,
+    Path(policy_set_id): Path<Uuid>,
+) -> Result<Response> {
+    ensure_channel_manage_access(tenant.id, &current)?;
+    let service = ChannelService::new(ctx.db_clone())
+        .with_name_fallback_locale(channel_site_default(&site_locales))
+        .with_effective_locale(channel_write_locale(&resolved_locale)?);
+    let policy = service.delete_resolution_policy_set(tenant.id, policy_set_id)
+        .await.map_err(map_channel_error)?;
+    invalidate_channel_resolution_cache(&ctx, tenant.id).await;
+    Ok(json_response(policy))
+}
+
 async fn delete_resolution_rule(
     State(ctx): State<ServerRuntimeContext>,
     CurrentTenant(tenant): CurrentTenant,
@@ -928,7 +946,7 @@ pub fn router() -> crate::routes::ServerRouter {
         .route("/api/channels/policies", post(create_resolution_policy_set))
         .route(
             "/api/channels/policies/{policy_set_id}",
-            patch(rename_resolution_policy_set),
+            patch(rename_resolution_policy_set).delete(delete_resolution_policy_set),
         )
         .route(
             "/api/channels/policies/{policy_set_id}/activate",

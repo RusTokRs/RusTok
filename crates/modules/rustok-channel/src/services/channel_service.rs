@@ -2229,6 +2229,40 @@ impl ChannelService {
         Ok(response)
     }
 
+    /// Delete a retired policy set, never the currently active routing policy.
+    /// The lifecycle lock serializes activation, rule writes and removal.
+    #[instrument(skip(self), fields(tenant_id = %tenant_id, policy_set_id = %policy_set_id))]
+    pub async fn delete_resolution_policy_set(
+        &self,
+        tenant_id: Uuid,
+        policy_set_id: Uuid,
+    ) -> ChannelResult<ChannelResolutionPolicySetResponse> {
+        if tenant_id.is_nil() || policy_set_id.is_nil() {
+            return Err(ChannelError::NotFound(policy_set_id));
+        }
+        let txn = self.begin_lifecycle_tx(tenant_id).await?;
+        let policy = Self::load_policy_for_write(&txn, tenant_id, policy_set_id).await?;
+        if policy.is_active {
+            return Err(ChannelError::Conflict(
+                "Activate another policy set before deleting the active one".into(),
+            ));
+        }
+        let response = self.project_policy_set(&txn, policy).await?;
+        let deleted = channel_resolution_policy_set::Entity::delete_many()
+            .filter(channel_resolution_policy_set::Column::Id.eq(policy_set_id))
+            .filter(channel_resolution_policy_set::Column::TenantId.eq(tenant_id))
+            .filter(channel_resolution_policy_set::Column::IsActive.eq(false))
+            .exec(&txn)
+            .await?;
+        if deleted.rows_affected != 1 {
+            return Err(ChannelError::NotFound(policy_set_id));
+        }
+        // Rules and localized names cascade; inventory consumers need a tombstone.
+        translation_journal::record(&txn, tenant_id, NameKind::Policy, policy_set_id, None).await?;
+        txn.commit().await?;
+        Ok(response)
+    }
+
     pub async fn get_resolution_policy_set(
         &self,
         policy_set_id: Uuid,
@@ -4028,6 +4062,45 @@ mod tests {
         assert_eq!(listed[0].rules.len(), 1);
         assert_eq!(active_rules.len(), 1);
         assert_eq!(active_rules[0].policy_set_slug, "default");
+    }
+
+    #[tokio::test]
+    async fn deleting_policy_set_is_tenant_scoped_and_preserves_active_policy() {
+        let db = setup_channel_db().await;
+        let tenant = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        seed_tenant(&db, tenant, "tenant").await;
+        seed_tenant(&db, other, "other").await;
+        let service = ChannelService::new(db.clone());
+        let channel_id = create_channel(&service, tenant, "web").await;
+        let input = |slug: &str, is_active| CreateChannelResolutionPolicySetInput {
+            tenant_id: tenant,
+            slug: slug.into(),
+            name: slug.into(),
+            is_active,
+        };
+        let active = service.create_resolution_policy_set(input("active", true)).await.unwrap();
+        let retired = service.create_resolution_policy_set(input("retired", false)).await.unwrap();
+        let rule = service.create_resolution_rule(retired.id, CreateChannelResolutionRuleInput {
+            priority: 10,
+            is_active: true,
+            definition: ChannelResolutionRuleDefinition {
+                predicates: vec![ResolutionPredicate::HostSuffix("example.test".into())],
+                action: ResolutionAction::ResolveToChannel { channel_id },
+            },
+        }).await.unwrap();
+        let generation = crate::read_resolution_invalidation_generation(&db).await.unwrap();
+        assert!(matches!(service.delete_resolution_policy_set(other, retired.id).await,
+            Err(ChannelError::NotFound(id)) if id == retired.id));
+        assert!(matches!(service.delete_resolution_policy_set(tenant, active.id).await,
+            Err(ChannelError::Conflict(_))));
+        assert_eq!(crate::read_resolution_invalidation_generation(&db).await.unwrap(), generation);
+
+        assert_eq!(service.delete_resolution_policy_set(tenant, retired.id).await.unwrap().id, retired.id);
+        assert!(channel_resolution_policy_rule::Entity::find_by_id(rule.id).one(&db).await.unwrap().is_none());
+        assert!(matches!(service.delete_resolution_policy_set(tenant, retired.id).await,
+            Err(ChannelError::NotFound(id)) if id == retired.id));
+        assert!(service.get_resolution_policy_set_for_tenant(tenant, active.id).await.unwrap().is_active);
     }
 
     #[tokio::test]

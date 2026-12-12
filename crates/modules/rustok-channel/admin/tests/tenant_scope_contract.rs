@@ -13,7 +13,7 @@ fn every_channel_admin_permission_check_is_bound_to_the_resolved_tenant() {
         .count();
 
     assert_eq!(
-        scoped_calls, 19,
+        scoped_calls, 20,
         "all native channel admin endpoints must use the scoped guard"
     );
     assert_eq!(
@@ -33,7 +33,7 @@ fn tenant_equality_is_checked_before_permission_admission() {
         .find("fn ensure_manage_permission(")
         .expect("scoped permission helper must exist");
     let helper_end = SOURCE[helper_start..]
-        .find("\n}\n\n#[cfg(feature = \"ssr\")]\nfn parse_uuid")
+        .find("\n}\n\n#[cfg(feature = \"ssr\")]\nfn map_storage_error")
         .map(|offset| helper_start + offset)
         .expect("scoped permission helper must remain isolated");
     let helper = &SOURCE[helper_start..helper_end];

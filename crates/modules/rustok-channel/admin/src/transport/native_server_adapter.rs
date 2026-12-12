@@ -1437,6 +1437,37 @@ pub(super) async fn channel_activate_resolution_policy_set_native(
     }
 }
 
+#[server(prefix = "/api/fn", endpoint = "channel/delete-resolution-policy-set")]
+pub(super) async fn channel_delete_resolution_policy_set_native(
+    policy_set_id: String,
+) -> Result<ChannelResolutionPolicySetRecord, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use leptos::prelude::expect_context;
+        use rustok_api::{AuthContext, HostRuntimeContext, TenantContext};
+        use rustok_channel::ChannelService;
+
+        let runtime = expect_context::<HostRuntimeContext>();
+        let auth = leptos_axum::extract::<AuthContext>()
+            .await.map_err(ServerFnError::new)?;
+        let tenant = leptos_axum::extract::<TenantContext>()
+            .await.map_err(ServerFnError::new)?;
+        ensure_manage_permission(&auth, tenant.id)?;
+        let id = parse_uuid(&policy_set_id, "policy_set_id")?;
+        let service = with_channel_request_locale(ChannelService::new(runtime.db_clone())).await?;
+        let policy = service.delete_resolution_policy_set(tenant.id, id)
+            .await.map_err(map_owner_error)?;
+        Ok(map_policy_set_record(policy))
+    }
+    #[cfg(not(feature = "ssr"))]
+    {
+        let _ = policy_set_id;
+        Err(ServerFnError::new(
+            "channel/delete-resolution-policy-set requires the `ssr` feature",
+        ))
+    }
+}
+
 #[server(prefix = "/api/fn", endpoint = "channel/create-resolution-rule")]
 pub(super) async fn channel_create_resolution_rule_native(
     policy_set_id: String,

@@ -283,6 +283,20 @@ pub async fn activate_resolution_policy_set(
     .await
 }
 
+pub async fn delete_resolution_policy_set(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    policy_set_id: &str,
+) -> Result<crate::model::ChannelResolutionPolicySetRecord, ApiError> {
+    let path = format!("/api/channels/policies/{policy_set_id}");
+    dispatch(
+        "channel.admin.delete_resolution_policy_set",
+        || native_server_adapter::channel_delete_resolution_policy_set_native(policy_set_id.to_string()),
+        || rest_adapter::delete_json(&path, token, tenant_slug),
+    )
+    .await
+}
+
 pub async fn create_resolution_rule(
     token: Option<String>,
     tenant_slug: Option<String>,
