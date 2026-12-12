@@ -85,7 +85,11 @@ each serving or background owner must enforce that scope independently.
 - tenant admin native server-function transport consumes host-provided `rustok_api::HostRuntimeContext` for DB access and the shared owner-issued effective-policy reader; it must not import a host-wide `AppContext` or reconstruct availability from tenant rows. Availability
   and the source badge are read from the same owner-issued policy snapshot;
 - Redis/in-memory cache semantics and cross-instance invalidation belong to the host cache layer, but must remain synchronized with the module contract;
-- host provisioning/deprovisioning flows must call tenant cache invalidation hooks (`invalidate_tenant_cache_by_uuid/slug/host`) after create/update/deactivate/domain-change; without this, stale positive cache may live up to `TENANT_CACHE_TTL=300s`, and negative cache miss up to `TENANT_NEGATIVE_CACHE_TTL=60s`;
+- The [host operator lifecycle](../../../../docs/operations/tenant-runtime-profiles.md#company-lifecycle)
+  uses host authority, not the tenant admin surface. Creating a company
+  composes Tenant, Auth, RBAC and the owner outbox in one transaction.
+  Active-state changes publish the normal tenant event; serving replicas
+  reconcile their routing caches via the host generation pipeline.
 - Module enablement and static settings writes go through
   `ModuleLifecycleService` / `ModuleControlPlane`, which own policy checks,
   lifecycle revisions and receipts. `TenantService` exposes no low-level

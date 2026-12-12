@@ -15,4 +15,5 @@ pub mod metrics;
 pub mod oauth;
 pub mod oauth_metadata;
 pub mod swagger;
+pub(crate) mod tenant_operator;
 pub mod users;

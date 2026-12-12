@@ -95,6 +95,31 @@ settings:
       fallback_mode: default_tenant
 ```
 
+## Company lifecycle
+
+The host operator API is available in the `multi_tenant` profile. Initial administrator provisioning uses the Auth owner on PostgreSQL and SQLite. Use the
+existing host authority credential on a trusted operator connection; a
+company admin session or tenant role does not authorize this API. Do not put
+host credentials or initial passwords in browser bundles, URLs or logs.
+
+| Request | Host authority | Effect |
+| --- | --- | --- |
+| `GET /api/operator/tenants` | Read | List companies, including inactive ones; `page` and `per_page` are optional. |
+| `GET /api/operator/tenants/{id}` | Read | Inspect one company by UUID, whether active or inactive. |
+| `POST /api/operator/tenants` | Manage | Create a company with an initial tenant `Admin`. |
+| `PUT /api/operator/tenants/{id}/active` | Manage | Set `is_active` to pause or resume routing to an existing company. |
+
+Creation takes `name`, `slug`, optional `domain` (tenant routing only), and
+`admin` with `email`, `name`, and `password`. Set
+`admin.email_verified` only if the operator has verified the address
+independently. The tenant, initial languages, initial administrator, role and
+tenant creation event commit together. Creation is strict: a repeated slug or
+domain returns a conflict rather than replacing the account or resetting its
+password. If a result is lost, reconcile through the operator list before
+retrying. The API does not delete company data or manage Channel targets.
+Routing caches still follow the host's documented generation/invalidation
+contract across replicas.
+
 ## Observability
 
 Tenant resolution records the dedicated metric:

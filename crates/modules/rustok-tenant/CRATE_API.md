@@ -6,6 +6,9 @@
 ## Platform Capability Bindings
 - **Core Module Registration**: Exposes `TenantModule` implementing `RusToKModule` (slug `"tenant"`, kind `ModuleKind::Core`) and `MigrationSource`.
 - **Tenant Management**: Exposes `TenantService` for tenant creation, reads, metadata/active-state updates, routing identity, and module state inspection (no hard delete).
+  - `create_tenant_in_transaction` composes a fresh tenant, initial locales and
+    its lifecycle event into a caller-owned provisioning transaction. The caller
+    must roll back if any composed Auth/RBAC step fails.
 - **Port Capabilities**:
   - `TenantReadPort` (`tenant.read_projection.v1`): Transport-neutral read projections by tenant id, slug, or domain.
   - `TenantLocalePolicyPort`: Read-only revisioned locale policy for module consumers.

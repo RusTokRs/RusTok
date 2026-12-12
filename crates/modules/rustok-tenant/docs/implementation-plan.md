@@ -142,7 +142,15 @@ do not change the Tenant-owner count.
    identity, Iggy authenticated/resolved tenant secret ownership, overlap
    rotation, revocation and multi-replica parity pass on one reconciled SHA.
 
-8. **Keep ownership closed.** New runtime, admin, Translation, commerce or
+8. **Prove deployed company provisioning and isolation.** Use the
+   [host operator lifecycle](../../../../docs/operations/tenant-runtime-profiles.md#company-lifecycle)
+   to create two companies in one installation. Verify their Admin sessions can
+   only read and update their own data, tenant credentials cannot manage
+   companies, queued work only changes the target tenant, and a disabled
+   company does not block operations on the active one. The source-level
+   owner/outbox checks are not live/authenticated deployment evidence.
+
+9. **Keep ownership closed.** New runtime, admin, Translation, commerce or
    installer consumers must use the typed owner ports; direct `tenant_locales`
    access, first-active-tenant authority and low-level module-state writes are
    prohibited.

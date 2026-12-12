@@ -58,6 +58,28 @@ impl TenantService {
 
     #[instrument(skip(self, input), fields(slug = %input.slug))]
     pub async fn create_tenant(&self, input: CreateTenantInput) -> TenantResult<TenantResponse> {
+        let txn = self.db.begin().await?;
+        self.create_tenant_under(txn, &self.db, input).await
+    }
+
+    /// Create a fresh tenant, including its initial language policy and outbox
+    /// event, in a caller-owned transaction. The caller must roll back on any
+    /// error and owns the decision to commit the composed provisioning.
+    pub async fn create_tenant_in_transaction(
+        &self,
+        outer: &DatabaseTransaction,
+        input: CreateTenantInput,
+    ) -> TenantResult<TenantResponse> {
+        let savepoint = outer.begin().await?;
+        self.create_tenant_under(savepoint, outer, input).await
+    }
+
+    async fn create_tenant_under<C: ConnectionTrait>(
+        &self,
+        txn: DatabaseTransaction,
+        conflict_read: &C,
+        input: CreateTenantInput,
+    ) -> TenantResult<TenantResponse> {
         let slug = TenantIdentifierValidator::validate_slug(&input.slug)
             .map_err(|e| TenantError::Validation(e.to_string()))?;
         let name = input.name.trim().to_string();
@@ -83,7 +105,6 @@ impl TenantService {
         // Let the unique keys arbitrate creation. Starting with the INSERT
         // avoids upgrading a stale SQLite read snapshot and keeps slug/domain
         // conflict classification on the same committed-state path.
-        let txn = self.db.begin().await?;
         let now: sea_orm::prelude::DateTimeWithTimeZone = chrono::Utc::now().into();
         let id = generate_id();
         let active_model = TenantActiveModel {
@@ -106,19 +127,19 @@ impl TenantService {
                 if !is_unique_violation(&error) && !matches!(&error, DbErr::RecordNotInserted) {
                     return Err(error.into());
                 }
-                // Roll back before classifying the conflict against committed
-                // state. A matching slug takes precedence over its domain.
+                // Roll back the failed transaction or savepoint before
+                // inspecting the winner. Slug takes precedence over domain.
                 txn.rollback().await?;
                 if tenant::Entity::find()
                     .filter(tenant::Column::Slug.eq(&slug))
-                    .count(&self.db)
+                    .count(conflict_read)
                     .await?
                     > 0
                 {
                     return Err(TenantError::SlugAlreadyExists(slug));
                 }
                 if let Some(domain) = domain.as_deref() {
-                    ensure_domain_available(&self.db, domain, None).await?;
+                    ensure_domain_available(conflict_read, domain, None).await?;
                 }
                 return Err(error.into());
             }
