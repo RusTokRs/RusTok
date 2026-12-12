@@ -105,10 +105,11 @@ async fn persist_on(tx:&DatabaseTransaction,backend:SupportedBackend,prepared:Pr
     ->Result<(),ModuleInstallationError>
 {
     principal_purpose::visibility(tx,backend).await.map_err(store_error)?;
-    // Lock the purpose table before scanning, so the immutable inventory
-    // includes all concurrent prior registrations or fails closed.
+    // Freeze registrations AND retirements before scanning. Retirement
+    // does not write the purpose table, so locking only purposes is insufficient.
+    // NOWAIT makes an overlapping writer fail closed rather than deadlock.
     if backend==SupportedBackend::Postgres {
-        tx.execute_unprepared("LOCK TABLE module_artifact_storage_principal_purposes IN SHARE ROW EXCLUSIVE MODE NOWAIT")
+        tx.execute_unprepared("LOCK TABLE module_artifact_storage_principals, module_artifact_storage_principal_retirements, module_artifact_storage_principal_purposes IN SHARE ROW EXCLUSIVE MODE NOWAIT")
             .await.map_err(store_error)?;
         let row=tx.query_one_raw(Statement::from_string(backend.db_backend(),
             "SELECT row_security_active('module_artifact_storage_principal_history'::regclass) AS incomplete"))
@@ -178,6 +179,15 @@ impl ArtifactStorageCutoverService {
 pub(super) async fn require_allowed_on(tx:&DatabaseTransaction,backend:SupportedBackend,
     identity:&str,purpose:&str)->Result<(),DbErr>{
     if !crate::installation::valid_digest(identity) {return Err(DbErr::Custom("invalid role identity".into()));}
+    principal_purpose::visibility(tx,backend).await?;
+    if backend==SupportedBackend::Postgres {
+        let row=tx.query_one_raw(Statement::from_string(backend.db_backend(),
+            "SELECT row_security_active('module_artifact_storage_principal_history'::regclass) AS incomplete"))
+            .await?.ok_or_else(||DbErr::Custom("history visibility unavailable".into()))?;
+        if row.try_get::<bool>("","incomplete")? {
+            return Err(DbErr::Custom("history visibility incomplete".into()));
+        }
+    }
     let a=backend.placeholder(1);
     let b=backend.placeholder(2);
     let member=match backend {
@@ -188,7 +198,10 @@ pub(super) async fn require_allowed_on(tx:&DatabaseTransaction,backend:Supported
     if tx.query_one_raw(Statement::from_sql_and_values(backend.db_backend(),
         format!("SELECT 1 FROM module_artifact_storage_principal_history h
             JOIN module_artifact_storage_principal_purposes p ON p.identity_digest={a}
-            WHERE h.singleton=1 AND p.purpose={b} AND {member}"),
+            WHERE h.singleton=1 AND p.purpose={b} AND {member}
+            AND NOT EXISTS(SELECT 1 FROM module_artifact_storage_principals registered
+                JOIN module_artifact_storage_principal_retirements retired ON retired.principal_id=registered.principal_id
+                WHERE registered.identity_digest=p.identity_digest)"),
         vec![identity.to_owned().into(),purpose.to_owned().into()]
     )).await?.is_none(){
         return Err(DbErr::Custom("authenticated storage principal inventory does not permit dispatch".into()));
@@ -217,6 +230,11 @@ mod tests {
         let issuer=entry("B",RestoreIssuer,true);
         let cleanup=entry("C",RestoreCleanup,true);
         let old_issuer=entry("D",GenerationIssuer,false);
+        let generation=entry("E",Generation,true);
+        let generation_id=generation.identity_digest().unwrap();
+        db.execute_raw(Statement::from_sql_and_values(db.get_database_backend(),
+            "INSERT INTO module_artifact_storage_principals VALUES('generation',?,'generation')",
+            vec![generation_id.clone().into()])).await.unwrap();
         let legacy_id=legacy.identity_digest().unwrap();
         db.execute_raw(Statement::from_sql_and_values(db.get_database_backend(),
             "INSERT INTO module_artifact_storage_principals VALUES('legacy',?,'legacy')",vec![legacy_id.into()])).await.unwrap();
@@ -231,7 +249,7 @@ mod tests {
         assert!(principal_purpose::bind_restore_pair_on(&tx,backend,&cleanup_id,&issuer_id).await.is_err());
         tx.rollback().await.unwrap();
         let mut request=AwsStoragePrincipalHistory{evidence_id:Uuid::new_v4(),attestor_id:Uuid::new_v4(),
-            evidence_digest:format!("sha256:{}","a".repeat(64)),entries:vec![cleanup,issuer,old_issuer.clone()]};
+            evidence_digest:format!("sha256:{}","a".repeat(64)),entries:vec![cleanup,issuer,old_issuer.clone(),generation]};
         let tx=db.begin().await.unwrap();
         assert!(persist_on(&tx,backend,prepare(&request).unwrap()).await.is_err());
         tx.rollback().await.unwrap();
@@ -246,6 +264,13 @@ mod tests {
         persist_on(&tx,backend,prepare(&request).unwrap()).await.unwrap();
         request.entries.iter_mut().find(|e|e.role_id==old_issuer.role_id).unwrap().dispatch_allowed=true;
         assert!(persist_on(&tx,backend,prepare(&request).unwrap()).await.is_err());
+        tx.rollback().await.unwrap();
+        let tx=db.begin().await.unwrap();
+        require_allowed_on(&tx,backend,&generation_id,"generation").await.unwrap();
+        tx.commit().await.unwrap();
+        db.execute_unprepared("INSERT INTO module_artifact_storage_principal_retirements VALUES('generation')").await.unwrap();
+        let tx=db.begin().await.unwrap();
+        assert!(require_allowed_on(&tx,backend,&generation_id,"generation").await.is_err());
         tx.rollback().await.unwrap();
         assert!(db.execute_unprepared("DELETE FROM module_artifact_storage_principal_history").await.is_err());
     }

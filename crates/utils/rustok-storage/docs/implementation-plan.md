@@ -210,3 +210,10 @@ Noncanonical or conflicting historical records fail closed and require
 independent remediation. The generic credential provider entry is test-only;
 production uses the concrete AWS adapter. This inventory is not evidence of
 provider-side revocation or quiescence. No AWS policies are changed by import.
+Historical purpose claims can be reused by an exact later CAS registration;
+the mirror rejects different purposes without modifying the original claim.
+History import fences concurrent registration and retirement writers, and
+dispatch eligibility checks reject subsequently retired CAS identities and
+incomplete PostgreSQL row visibility. Rotation still requires authenticated
+append-only extension and dispatch/response fencing; a preflight check alone
+does not revoke an already admitted provider request.
