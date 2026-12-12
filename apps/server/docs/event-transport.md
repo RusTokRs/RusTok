@@ -49,8 +49,8 @@ if its selected broker route cannot initialize.
 The [standalone Iggy profile](../../../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md)
 is available in deployment configuration and Events for controlled activation.
 Its first activation needs an idle PostgreSQL slot, a durable initial checkpoint
-and an empty Iggy stream exclusively assigned to the journal. Subsequent startups
-verify the existing slot against the saved checkpoint. The **Outbox → Iggy**
+and a prepared immutable inventory on an empty, exclusively assigned Iggy
+stream. Subsequent startups verify the existing slot against the saved checkpoint. The **Outbox → Iggy**
 label remains visible only for a previously saved route during a controlled
 drain. See the
 [journal startup contract](../../../crates/modules/rustok-iggy/docs/README.md#postgresql-journal-startup).
@@ -372,10 +372,19 @@ old route's consumer obligations and run this preflight before initializing
 the new journal. Preserve the old rows and receipts for retention. Run
 [`rustok-iggy-journal initialize-checkpoint`](../../../crates/modules/rustok-iggy/docs/README.md#initialize-the-first-checkpoint)
 against the writer's primary while event writes are paused. The command
-prepares the PostgreSQL boundary. Host activation also requires the selected
-writer, publisher, and consumers to start together.
-The journal refuses new writes until the first publisher has verified and
-recorded the Iggy route.
+prepares the PostgreSQL boundary. Before starting the worker, provision
+the broker topology and all required groups, then run
+[`prepare-initial-subscriptions`](../../../crates/modules/rustok-iggy/docs/README.md#prepare-initial-subscriptions-before-publisher-startup).
+Include enabled Product Index, Forum Search and Social Graph workers where
+applicable, plus independently configured groups (including Module Build
+when deployed). The host uses the same owner inventory for first admission
+and reverse retirement. The first publisher refuses a missing or changed
+prepared inventory rather than joining/creating groups, and binds only
+while holding the verified replication slot at the untouched WAL floor.
+Preparation does not bind or admit new writes. Host activation still
+requires the selected writer, publisher and consumers to start together.
+Already bound unregistered installations still require a separate adoption
+rollout; this gate is mandatory for new first bindings only.
 
 ## Module-owned listeners
 
