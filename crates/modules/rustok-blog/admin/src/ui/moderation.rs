@@ -1,13 +1,13 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_ui_routing::use_route_query_value;
-use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
+use rustok_auth_ui::ui::leptos::hooks::{use_current_user, use_tenant, use_token};
 use rustok_ui_core::{AdminQueryKey, UiRouteContext};
 use rustok_ui_leptos::{Button, ButtonVariant, Size};
 
 use crate::core;
 use crate::i18n::t;
-use crate::model::{BlogModerationComment, BlogModerationCommentList, BlogModerationStatus};
+use crate::model::{BlogModerationComment, BlogModerationCommentList, BlogModerationOutcome, BlogModerationStatus};
 use crate::transport;
 
 const MODERATION_PAGE_SIZE: u64 = 20;
@@ -22,92 +22,154 @@ pub(crate) fn BlogModerationPanel() -> impl IntoView {
     let selected_post_query = use_route_query_value(AdminQueryKey::PostId.as_str());
     let token = use_token();
     let tenant = use_tenant();
+    let current_user = use_current_user();
+    let principal = Memo::new(move |_| core::EditorPrincipal {
+        actor_id: current_user.get().map(|user| user.id),
+        tenant: tenant.get(),
+    });
     let (refresh_nonce, set_refresh_nonce) = signal(0_u64);
     let (page, set_page) = signal(1_u64);
     let busy_request = RwSignal::new(None::<core::ModerationRequest>);
-    let (action_error, set_action_error) = signal(Option::<String>::None);
+    let pending_request = RwSignal::new(None::<core::ModerationRequest>);
+    let journal_scope = RwSignal::new(None::<(core::EditorPrincipal, String, core::creation::CreationScope)>);
+    let journal_epoch = RwSignal::new(uuid::Uuid::new_v4());
+    let journal_failed = RwSignal::new(false);
+    let moderation_rejected = RwSignal::new(None::<BlogModerationOutcome>);
 
     Effect::new(move |_| {
-        selected_post_query.track();
+        let selected = core::moderation_post_id(selected_post_query.get());
+        let owner = principal.get();
+        let epoch = uuid::Uuid::new_v4();
+        journal_epoch.set(epoch);
+        journal_scope.set(None);
+        pending_request.set(None);
+        busy_request.set(None);
+        journal_failed.set(false);
+        moderation_rejected.set(None);
         set_page.set(1);
-        set_action_error.set(None);
+        let Some(post_id) = selected else { return; };
+        let credential = token.get();
+        spawn_local(async move {
+            let result = transport::fetch_creation_scope(credential.clone(), owner.tenant.clone()).await;
+            if journal_epoch.try_get_untracked() != Some(epoch)
+                || principal.try_get_untracked().as_ref() != Some(&owner)
+                || token.try_get_untracked() != Some(credential.clone())
+                || core::moderation_post_id(selected_post_query.try_get_untracked().flatten()).as_deref() != Some(post_id.as_str())
+            { return; }
+            match result {
+                Ok(scope) if scope.matches_actor(owner.actor_id.as_deref()) => {
+                    let saved = transport::creation_journal::load_moderation(scope, &post_id).await;
+                    if journal_epoch.try_get_untracked() != Some(epoch)
+                        || principal.try_get_untracked().as_ref() != Some(&owner)
+                        || token.try_get_untracked() != Some(credential)
+                        || core::moderation_post_id(selected_post_query.try_get_untracked().flatten()).as_deref() != Some(post_id.as_str())
+                    { return; }
+                    match saved {
+                        Ok(saved) => {
+                            pending_request.set(saved);
+                            journal_scope.set(Some((owner, post_id, scope)));
+                        }
+                        Err(_) => journal_failed.set(true),
+                    }
+                }
+                _ => journal_failed.set(true),
+            }
+        });
     });
 
     // Resolved by the request: the page mounts inside the `Async` admin layout, so a
     // `LocalResource` here leaves the reader with the `Suspense` fallback.
+    let queue_key = Memo::new(move |_| core::ModerationQueueKey::new(
+        selected_post_query.get(), principal.get(), page.get(), refresh_nonce.get(),
+    ));
     let comments_resource = Resource::new(
-        move || {
-            (
-                selected_post_query.get(),
-                token.get(),
-                tenant.get(),
-                resource_locale.clone(),
-                page.get().max(1),
-                refresh_nonce.get(),
-            )
-        },
-        move |(post_id, token, tenant, locale, page, _generation)| async move {
-            let Some(post_id) = post_id
-                .map(|value| value.trim().to_string())
-                .filter(|value| !value.is_empty())
-            else {
-                return Ok::<Option<BlogModerationCommentList>, transport::ApiError>(None);
+        move || (queue_key.get(), token.get(), resource_locale.clone()),
+        move |(key, token, locale)| async move {
+            let Some(post_id) = key.post_id.clone() else {
+                return Ok::<Option<(core::ModerationQueueKey, BlogModerationCommentList)>, transport::ApiError>(None);
             };
-
             transport::fetch_moderation_comments(
                 token,
-                tenant,
+                key.tenant.clone(),
                 post_id,
                 locale,
-                page,
+                key.page,
                 MODERATION_PAGE_SIZE,
             )
             .await
-            .map(Some)
+            .map(|comments| Some((key, comments)))
         },
     );
+    Effect::new(move |_| {
+        if let Some(Ok(Some((key, comments)))) = comments_resource.get() {
+            if key == queue_key.get() {
+                let corrected = key.corrected_page(MODERATION_PAGE_SIZE, comments.total);
+                if corrected != key.page {
+                    set_page.set(corrected);
+                }
+            }
+        }
+    });
 
-    let moderate_comment = Callback::new(
-        move |(comment_id, status): (String, BlogModerationStatus)| {
-            if !core::ModerationRequest::can_start(busy_request.get_untracked().as_ref()) {
+    let submit = Callback::new(move |decision: Option<(String, String, BlogModerationStatus)>| {
+        if journal_failed.get_untracked() || !core::ModerationRequest::can_start(busy_request.get_untracked().as_ref()) { return; }
+        let Some((owner, post_id, scope)) = journal_scope.get_untracked() else { return; };
+        if principal.get_untracked() != owner
+            || core::moderation_post_id(selected_post_query.get_untracked()).as_deref() != Some(post_id.as_str())
+        { return; }
+        let pending = pending_request.get_untracked();
+        let retry = pending.is_some();
+        let request = match (pending, decision) {
+            (Some(request), None) => request,
+            (None, Some((comment_id, expected_revision, status))) => {
+                // Never start a new command from a queue belonging to an old
+                // post/principal/page or to the pre-acknowledgement generation.
+                let Some(Ok(Some((key, comments)))) = untrack(|| comments_resource.get()) else { return; };
+                if key != queue_key.get_untracked()
+                    || key.corrected_page(MODERATION_PAGE_SIZE, comments.total) != key.page
+                    || !comments.items.iter().any(|comment| comment.id == comment_id && comment.revision == expected_revision)
+                { return; }
+                core::ModerationRequest::new(Some(post_id), comment_id, expected_revision, status, action_locale.clone())
+            },
+            _ => return,
+        };
+        let credential = token.get_untracked();
+        let tenant = tenant.get_untracked();
+        let epoch = journal_epoch.get_untracked();
+        moderation_rejected.set(None);
+        // Fence synchronous clicks before the asynchronous IndexedDB admission.
+        busy_request.set(Some(request.clone()));
+        spawn_local(async move {
+            let is_current = || {
+                request.is_current_attempt(epoch, journal_epoch.try_get_untracked(), busy_request.try_get_untracked().flatten().as_ref())
+                    && principal.try_get_untracked().as_ref() == Some(&owner)
+                    && token.try_get_untracked() == Some(credential.clone())
+                    && request.targets_post(core::moderation_post_id(selected_post_query.try_get_untracked().flatten()).as_deref())
+            };
+            let admission = transport::creation_journal::retain_moderation(scope, &request, retry).await;
+            if !is_current() { return; }
+            if admission.is_err() {
+                journal_failed.set(true);
+                busy_request.set(None);
                 return;
             }
-            let request =
-                core::ModerationRequest::new(selected_post_query.get_untracked(), comment_id);
-            let token = token.get_untracked();
-            let tenant = tenant.get_untracked();
-            let locale = action_locale.clone();
-            let command_id = request.command_id();
-            set_action_error.set(None);
-            busy_request.set(Some(request.clone()));
-
-            spawn_local(async move {
-                let result = transport::moderate_comment(
-                    token,
-                    tenant,
-                    request.comment_id().to_string(),
-                    command_id,
-                    status,
-                    locale,
-                )
-                .await;
-
-                if request.is_current(busy_request.get_untracked().as_ref()) {
-                    // A result for the previous post must not refresh or report an
-                    // error in the newly selected post's moderation queue.
-                    if request.targets_post(selected_post_query.get_untracked().as_deref()) {
-                        match result {
-                            Ok(true) => set_refresh_nonce.update(|value| *value += 1),
-                            Ok(false) => set_action_error
-                                .set(Some("Comment moderation returned false".to_string())),
-                            Err(error) => set_action_error.set(Some(error.to_string())),
-                        }
-                    }
-                    busy_request.set(None);
-                }
-            });
-        },
-    );
+            pending_request.set(Some(request.clone()));
+            let result = transport::moderate_comment(credential.clone(), tenant, scope, request.comment_id().to_string(), request.command_id(), request.expected_revision().to_string(), request.status(), request.locale()).await;
+            let acknowledged = result.is_ok();
+            let rejected = result.ok().filter(|outcome| *outcome != BlogModerationOutcome::Applied);
+            if !is_current() { return; }
+            let cleanup_failed = acknowledged && transport::creation_journal::clear_moderation(scope, &request).await.is_err();
+            if !is_current() { return; }
+            if cleanup_failed { journal_failed.set(true); }
+            else if acknowledged {
+                pending_request.set(None);
+                moderation_rejected.set(rejected);
+                set_refresh_nonce.update(|value| *value += 1);
+            }
+            busy_request.set(None);
+        });
+    });
+    let moderate_comment = Callback::new(move |decision: (String, String, BlogModerationStatus)| submit.run(Some(decision)));
     let previous_page = Callback::new(move |_| {
         set_page.update(|value| *value = value.saturating_sub(1).max(1));
     });
@@ -135,11 +197,42 @@ pub(crate) fn BlogModerationPanel() -> impl IntoView {
                 </span>
             </div>
 
-            <Show when=move || action_error.get().is_some()>
-                <div class="mt-4 rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
-                    {move || action_error.get().unwrap_or_default()}
-                </div>
-            </Show>
+            {let locale = panel_locale.clone();
+                move || {
+                    if journal_failed.get() {
+                        Some(view! {
+                            <p role="alert" class="mt-4 text-sm text-destructive">
+                                {t(locale.as_deref(), "blog.moderation.journalError", "The moderation recovery record could not be accessed. Reload before continuing.")}
+                            </p>
+                        }.into_any())
+                    } else if pending_request.get().is_some() {
+                        let retry_label = t(locale.as_deref(), "blog.moderation.retry", "Retry moderation");
+                        Some(view! {
+                            <div role="status" class="mt-4 space-y-2">
+                                <p class="text-sm">
+                                    {t(locale.as_deref(), "blog.moderation.outcomeUnknown", "Moderation is not confirmed. Retry the same decision before making another.")}
+                                </p>
+                                <Button size=Size::Sm variant=ButtonVariant::Outline
+                                    disabled=busy_request.get().is_some() || journal_scope.get().is_none()
+                                    on_click=Box::new(move || submit.run(None))
+                                >
+                                    {retry_label}
+                                </Button>
+                            </div>
+                        }.into_any())
+                    } else if let Some(outcome) = moderation_rejected.get() {
+                        Some(view! {
+                            <p role="alert" class="mt-4 text-sm text-destructive">
+                                {if outcome == BlogModerationOutcome::StaleRevision {
+                                    t(locale.as_deref(), "blog.moderation.staleRevision", "The comment changed after review. Review the refreshed version before making a new decision.")
+                                } else {
+                                    t(locale.as_deref(), "blog.moderation.rejected", "The moderation decision was rejected. Review the refreshed comment before trying again.")
+                                }}
+                            </p>
+                        }.into_any())
+                    } else { None }
+                }
+            }
 
             <div class="mt-5">
                 <Suspense fallback=move || view! {
@@ -161,16 +254,21 @@ pub(crate) fn BlogModerationPanel() -> impl IntoView {
                                         )
                                     />
                                 }.into_any(),
-                                Ok(Some(comments)) => view! {
+                                Ok(Some((key, comments))) if key == queue_key.get()
+                                    && key.corrected_page(MODERATION_PAGE_SIZE, comments.total) == key.page => view! {
                                     <ModerationQueue
                                         comments
                                         page=page.get()
                                         per_page=MODERATION_PAGE_SIZE
                                         busy_request=busy_request.get()
+                                        actions_blocked=journal_scope.get().is_none() || journal_failed.get() || pending_request.get().is_some()
                                         on_moderate=moderate_comment
                                         on_previous=previous_page
                                         on_next=next_page
                                     />
+                                }.into_any(),
+                                Ok(Some(_)) => view! {
+                                    <p role="status" class="text-sm text-muted-foreground">{t(panel_locale.as_deref(), "blog.moderation.loading", "Loading moderation queue...")}</p>
                                 }.into_any(),
                                 Err(error) if transport::is_moderation_contract_unavailable(&error) => view! {
                                     <ModerationEmptyState
@@ -209,12 +307,13 @@ fn ModerationQueue(
     page: u64,
     per_page: u64,
     busy_request: Option<core::ModerationRequest>,
-    on_moderate: Callback<(String, BlogModerationStatus)>,
+    actions_blocked: bool,
+    on_moderate: Callback<(String, String, BlogModerationStatus)>,
     on_previous: Callback<()>,
     on_next: Callback<()>,
 ) -> impl IntoView {
     let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
-    let actions_disabled = busy_request.is_some();
+    let actions_disabled = actions_blocked || busy_request.is_some();
     if comments.items.is_empty() && comments.total == 0 {
         return view! {
             <ModerationEmptyState
@@ -289,12 +388,15 @@ fn ModerationCommentCard(
     comment: BlogModerationComment,
     is_busy: bool,
     actions_disabled: bool,
-    on_moderate: Callback<(String, BlogModerationStatus)>,
+    on_moderate: Callback<(String, String, BlogModerationStatus)>,
 ) -> impl IntoView {
     let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
     let approve_id = comment.id.clone();
     let spam_id = comment.id.clone();
     let trash_id = comment.id.clone();
+    let approve_revision = comment.revision.clone();
+    let spam_revision = comment.revision.clone();
+    let trash_revision = comment.revision.clone();
     let approve_label = t(locale.as_deref(), "blog.moderation.approve", "Approve");
     let spam_label = t(locale.as_deref(), "blog.moderation.spam", "Mark spam");
     let trash_label = t(locale.as_deref(), "blog.moderation.trash", "Move to trash");
@@ -326,21 +428,21 @@ fn ModerationCommentCard(
                 <Button
                     size=Size::Sm variant=ButtonVariant::Outline
                     disabled=actions_disabled
-                    on_click=Box::new(move || on_moderate.run((approve_id.clone(), BlogModerationStatus::Approved)))
+                    on_click=Box::new(move || on_moderate.run((approve_id.clone(), approve_revision.clone(), BlogModerationStatus::Approved)))
                 >
                     {approve_label}
                 </Button>
                 <Button
                     size=Size::Sm variant=ButtonVariant::Outline
                     disabled=actions_disabled
-                    on_click=Box::new(move || on_moderate.run((spam_id.clone(), BlogModerationStatus::Spam)))
+                    on_click=Box::new(move || on_moderate.run((spam_id.clone(), spam_revision.clone(), BlogModerationStatus::Spam)))
                 >
                     {spam_label}
                 </Button>
                 <Button
                     size=Size::Sm variant=ButtonVariant::Outline
                     disabled=actions_disabled
-                    on_click=Box::new(move || on_moderate.run((trash_id.clone(), BlogModerationStatus::Trash)))
+                    on_click=Box::new(move || on_moderate.run((trash_id.clone(), trash_revision.clone(), BlogModerationStatus::Trash)))
                 >
                     {trash_label}
                 </Button>

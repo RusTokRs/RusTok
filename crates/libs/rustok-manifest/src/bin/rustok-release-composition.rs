@@ -141,6 +141,171 @@ mod tests {
     }
 
     #[test]
+    fn release_can_omit_media_and_profiles_without_admitting_live_removal() {
+        let shipped =
+            rustok_manifest::parse_modules_manifest(include_str!("../../../../../modules.toml"))
+                .unwrap();
+        let cargo = include_str!("../../../../../apps/server/Cargo.toml");
+        let graph = native_build::ServerFeatureGraph::from_cargo_toml(cargo).unwrap();
+        let plan = |manifest: &rustok_manifest::ModulesManifest| {
+            let roots = server_features_with_connectors(
+                cargo,
+                |slug| manifest.modules.contains_key(slug),
+                manifest.modules.iter().filter_map(|(slug, spec)| {
+                    (spec.automatic_connector == Some(true)).then_some(slug.as_str())
+                }),
+            )
+            .unwrap();
+            graph.effective_module_slugs(&roots).unwrap()
+        };
+
+        let full = plan(&shipped);
+        for slug in ["media", "profiles", "forum", "ai_media_connector"] {
+            assert!(full.contains(slug));
+        }
+        assert!(!native_build::supports_native_membership_candidate("media"));
+        assert!(!native_build::supports_native_membership_candidate(
+            "profiles"
+        ));
+
+        let mut without_media = shipped.clone();
+        without_media.modules.remove("media");
+        assert!(validate_modules_manifest(&without_media).is_err());
+        // Declared hard dependents must be removed by explicit review.
+        for slug in ["profiles", "forum"] {
+            without_media.modules.remove(slug).unwrap();
+        }
+        let connectors = shipped
+            .modules
+            .iter()
+            .filter(|(_, spec)| spec.automatic_connector == Some(true))
+            .map(|(slug, spec)| (slug.clone(), spec.depends_on.clone().unwrap()))
+            .collect();
+        let installed = without_media.modules.keys().cloned().collect();
+        let delta = rustok_manifest::connectors::reconcile(&connectors, &installed).unwrap();
+        assert_eq!(delta.remove, ["ai_media_connector".to_owned()].into());
+        assert!(delta.add.is_empty());
+        without_media
+            .modules
+            .retain(|slug, _| !delta.remove.contains(slug));
+        if let Some(defaults) = without_media
+            .settings
+            .as_mut()
+            .and_then(|settings| settings.default_enabled.as_mut())
+        {
+            defaults.retain(|slug| without_media.modules.contains_key(slug));
+        }
+        validate_modules_manifest(&without_media).unwrap();
+        let reduced = plan(&without_media);
+        assert_eq!(
+            full.difference(&reduced)
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["ai_media_connector", "forum", "media", "profiles"]
+        );
+        assert!(reduced.contains("ai"));
+
+        // The choice of Profiles is independent when its Media owner stays.
+        let mut without_profiles = shipped;
+        without_profiles.modules.remove("profiles").unwrap();
+        validate_modules_manifest(&without_profiles).unwrap();
+        let reduced = plan(&without_profiles);
+        assert!(reduced.contains("media"));
+        assert!(reduced.contains("ai_media_connector"));
+        assert!(!reduced.contains("profiles"));
+    }
+
+    #[test]
+    fn release_omits_reviewed_order_dependents_and_connector_without_changing_other_roots() {
+        use std::collections::{BTreeMap, BTreeSet};
+
+        let shipped =
+            rustok_manifest::parse_modules_manifest(include_str!("../../../../../modules.toml"))
+                .unwrap();
+        let cargo = include_str!("../../../../../apps/server/Cargo.toml");
+        let graph = native_build::ServerFeatureGraph::from_cargo_toml(cargo).unwrap();
+        let connector_dependencies: BTreeMap<_, _> = shipped
+            .modules
+            .iter()
+            .filter(|(_, spec)| spec.automatic_connector == Some(true))
+            .map(|(slug, spec)| (slug.clone(), spec.depends_on.clone().unwrap()))
+            .collect();
+        let selected_modules = |manifest: &rustok_manifest::ModulesManifest| {
+            let roots = server_features_with_connectors(
+                cargo,
+                |slug| manifest.modules.contains_key(slug),
+                connector_dependencies
+                    .keys()
+                    .filter(|slug| manifest.modules.contains_key(*slug))
+                    .map(String::as_str),
+            )
+            .unwrap();
+            graph.effective_module_slugs(&roots).unwrap()
+        };
+
+        let full = selected_modules(&shipped);
+        let mut reduced = shipped.clone();
+        assert!(reduced.modules.remove("order").is_some());
+        assert!(validate_modules_manifest(&reduced).is_err());
+
+        // Ordinary dependents require explicit review; only the connector is
+        // automatically pruned.
+        let dependents = [
+            "commerce",
+            "marketplace",
+            "marketplace_allocation",
+            "marketplace_balance",
+            "marketplace_commission",
+            "marketplace_payout",
+        ];
+        for slug in dependents {
+            assert!(reduced.modules.remove(slug).is_some());
+        }
+        let installed = reduced.modules.keys().cloned().collect();
+        let delta =
+            rustok_manifest::connectors::reconcile(&connector_dependencies, &installed).unwrap();
+        assert_eq!(
+            delta.remove,
+            BTreeSet::from(["ai_order_connector".to_owned()])
+        );
+        assert!(delta.add.is_empty());
+        assert!(reduced.modules.remove("ai_order_connector").is_some());
+        if let Some(defaults) = reduced
+            .settings
+            .as_mut()
+            .and_then(|settings| settings.default_enabled.as_mut())
+        {
+            defaults.retain(|slug| reduced.modules.contains_key(slug));
+        }
+        validate_modules_manifest(&reduced).unwrap();
+
+        let selected = selected_modules(&reduced);
+        let expected: BTreeSet<_> = dependents
+            .into_iter()
+            .chain(["order", "ai_order_connector"])
+            .collect();
+        assert_eq!(
+            full.difference(&selected)
+                .map(String::as_str)
+                .collect::<BTreeSet<_>>(),
+            expected
+        );
+        assert!(selected.difference(&full).next().is_none());
+        for slug in [
+            "ai",
+            "ai_media_connector",
+            "product",
+            "marketplace_seller",
+            "marketplace_listing",
+        ] {
+            assert!(selected.contains(slug), "retained root {slug}");
+        }
+        for slug in expected {
+            assert!(!native_build::supports_native_membership_candidate(slug));
+        }
+    }
+
+    #[test]
     fn release_preserves_explicit_digital_key_membership_without_making_it_default() {
         let manifest =
             rustok_manifest::parse_modules_manifest(include_str!("../../../../../modules.toml"))

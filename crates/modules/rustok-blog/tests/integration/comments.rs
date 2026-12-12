@@ -109,6 +109,7 @@ async fn test_blog_comment_surface_policy_preserves_comment_data() -> TestResult
             comment.id,
             admin.clone(),
             ModerateCommentInput {
+                expected_revision: 1,
                 command_id: Uuid::new_v4(),
                 status: ModerateCommentStatus::Approved,
                 locale: Some("en".to_string()),
@@ -464,6 +465,7 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
             parent.id,
             admin.clone(),
             UpdateCommentInput {
+                expected_revision: 1,
                 command_id: Uuid::new_v4(),
                 locale: "en".to_string(),
                 content: Some(richtext("Parent updated")),
@@ -471,6 +473,27 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
         )
         .await?;
     assert_eq!(updated.content_text, "Parent updated");
+    assert_eq!(updated.revision.as_deref(), Some("2"));
+    // Both a stale content change and a stale no-op must conflict.
+    for content in [Some(richtext("Stale body")), None] {
+        let rejected = comment_service.update_comment(
+            tenant_id, parent.id, admin.clone(),
+            UpdateCommentInput {
+                command_id: Uuid::new_v4(),
+                expected_revision: 1,
+                locale: "en".into(),
+                content,
+            },
+        ).await.expect_err("stale update must not mutate");
+        assert_eq!(rustok_blog::error::BlogPublicError::from(rejected).status, 409);
+    }
+    let stale_delete = comment_service.delete_comment(
+        tenant_id, parent.id, admin.clone(), Uuid::new_v4(), 1,
+    ).await.expect_err("stale delete must not mutate");
+    assert_eq!(rustok_blog::error::BlogPublicError::from(stale_delete).status, 409);
+    let current = comment_service.get_comment(tenant_id, admin.clone(), parent.id, "en").await?;
+    assert_eq!(current.content_text, "Parent updated");
+    assert_eq!(current.revision.as_deref(), Some("2"));
 
     let forbidden = comment_service
         .update_comment(
@@ -478,6 +501,7 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
             parent.id,
             outsider.clone(),
             UpdateCommentInput {
+                expected_revision: 1,
                 command_id: Uuid::new_v4(),
                 locale: "en".to_string(),
                 content: Some(richtext("Should fail")),
@@ -496,6 +520,7 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
             Uuid::new_v4(),
             admin.clone(),
             UpdateCommentInput {
+                expected_revision: 1,
                 command_id: Uuid::new_v4(),
                 locale: "en".to_string(),
                 content: Some(richtext("missing")),
@@ -508,12 +533,108 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
         BlogError::CommentNotFound(_) | BlogError::Rich(_)
     ));
 
+    let child_edit = Uuid::new_v4();
+    let edited_child = comment_service.update_comment(
+        tenant_id, child.id, admin.clone(),
+        UpdateCommentInput {
+            expected_revision: 1,
+            command_id: child_edit,
+            locale: "fr".into(),
+            content: Some(richtext("Recovered edit")),
+        },
+    ).await?;
+    let child_moderation = Uuid::new_v4();
+    let moderated_child = comment_service.moderate_comment(
+        tenant_id, child.id, admin.clone(),
+        ModerateCommentInput {
+            expected_revision: 2,
+            command_id: child_moderation,
+            status: ModerateCommentStatus::Approved,
+            locale: Some("fr".into()),
+        },
+        Some("en"),
+    ).await?;
+    let delete_command = Uuid::new_v4();
     comment_service
-        .delete_comment(tenant_id, child.id, admin.clone(), Uuid::new_v4())
+        .delete_comment(tenant_id, child.id, admin.clone(), delete_command, 3)
         .await?;
+    // The live read now fails, but the owner receipt can acknowledge this
+    // exact deletion without a new mutation or counter change.
+    comment_service
+        .delete_comment(tenant_id, child.id, admin.clone(), delete_command, 3)
+        .await?;
+    assert!(comment_service
+        .delete_comment(tenant_id, child.id, admin.clone(), Uuid::new_v4(), 3)
+        .await.is_err());
+
+    let replayed_edit = comment_service.update_comment(
+        tenant_id, child.id, admin.clone(),
+        UpdateCommentInput {
+            expected_revision: 1,
+            command_id: child_edit,
+            locale: "fr".into(),
+            content: Some(richtext("Recovered edit")),
+        },
+    ).await?;
+    assert_eq!(replayed_edit.content_text, edited_child.content_text);
+    assert_eq!(replayed_edit.revision, edited_child.revision);
+    // A changed predecessor cannot reuse a committed command ID.
+    assert!(comment_service.update_comment(
+        tenant_id, child.id, admin.clone(),
+        UpdateCommentInput {
+            expected_revision: 2,
+            command_id: child_edit,
+            locale: "fr".into(),
+            content: Some(richtext("Recovered edit")),
+        },
+    ).await.is_err());
+    assert!(comment_service.delete_comment(
+        tenant_id, child.id, admin.clone(), delete_command, 4,
+    ).await.is_err());
+    let replayed_moderation = comment_service.moderate_comment(
+        tenant_id, child.id, admin.clone(),
+        ModerateCommentInput {
+            expected_revision: 2,
+            command_id: child_moderation,
+            status: ModerateCommentStatus::Approved,
+            locale: Some("fr".into()),
+        },
+        Some("en"),
+    ).await?;
+    assert_eq!(replayed_moderation.status, moderated_child.status);
+    assert!(comment_service.moderate_comment(
+        tenant_id, child.id, admin.clone(),
+        ModerateCommentInput {
+            expected_revision: 2,
+            command_id: child_moderation,
+            status: ModerateCommentStatus::Spam,
+            locale: Some("fr".into()),
+        },
+        Some("en"),
+    ).await.is_err());
+    let other_admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+    assert!(comment_service.delete_comment(tenant_id, child.id, other_admin, delete_command, 3).await.is_err());
+
+    // The exact receipt cannot acknowledge a different module target.
+    let provider = in_process_comments_thread_port(db.clone(), event_bus.clone());
+    let recovery_context = rustok_api::PortContext::new(
+        tenant_id.to_string(),
+        rustok_api::PortActor::user(admin.user_id.unwrap().to_string()),
+        "en",
+        format!("blog-comment:delete:{}", child.id),
+    )
+    .with_role("admin")
+    .with_claim("comments:delete")
+    .with_idempotency_key(format!("blog-comment:delete:{}:command:{delete_command}", child.id))
+    .with_deadline(std::time::Duration::from_secs(2));
+    let wrong_target = provider.recover_comment_command(
+        recovery_context, child.id, "page".into(),
+        rustok_comments::ports::CommentRecoveryCommand::Delete(Some(3)),
+    ).await.expect_err("recovery cannot acknowledge a foreign target");
+    assert_eq!(wrong_target.code, "comments.comment_not_found");
 
     let not_found_delete = comment_service
-        .delete_comment(tenant_id, Uuid::new_v4(), admin, Uuid::new_v4())
+        .delete_comment(tenant_id, Uuid::new_v4(), admin, Uuid::new_v4(), 1)
         .await
         .expect_err("must return not found on delete");
     assert!(matches!(
@@ -560,7 +681,7 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
     let event_types = drain_event_types(&mut receiver);
     assert!(event_types.iter().any(|et| et == "blog.post.created"));
     assert!(event_types.iter().any(|et| et == "comment.created"));
-    assert!(event_types.iter().any(|et| et == "comment.deleted"));
+    assert_eq!(event_types.iter().filter(|et| et.as_str() == "comment.deleted").count(), 1);
 
     Ok(())
 }
@@ -636,6 +757,7 @@ async fn test_moderate_comment_requires_comments_moderate_permission() -> TestRe
             comment.id,
             blog_manager,
             ModerateCommentInput {
+                expected_revision: 1,
                 command_id: Uuid::new_v4(),
                 status: ModerateCommentStatus::Approved,
                 locale: Some("en".to_string()),
@@ -651,13 +773,15 @@ async fn test_moderate_comment_requires_comments_moderate_permission() -> TestRe
         Some(Uuid::new_v4()),
         [Permission::COMMENTS_MODERATE],
     );
+    let command_id = Uuid::new_v4();
     let moderated = comment_service
         .moderate_comment(
             tenant_id,
             comment.id,
-            comment_moderator,
+            comment_moderator.clone(),
             ModerateCommentInput {
-                command_id: Uuid::new_v4(),
+                expected_revision: 1,
+                command_id,
                 status: ModerateCommentStatus::Approved,
                 locale: Some("en".to_string()),
             },
@@ -665,6 +789,70 @@ async fn test_moderate_comment_requires_comments_moderate_permission() -> TestRe
         )
         .await?;
     assert_eq!(moderated.status, "approved");
+
+    // A different moderator's stale decision must be rejected even for a no-op.
+    let competing_moderator = SecurityContext::from_permissions(
+        UserRole::Manager,
+        Some(Uuid::new_v4()),
+        [Permission::COMMENTS_MODERATE],
+    );
+    for status in [ModerateCommentStatus::Spam, ModerateCommentStatus::Approved] {
+        let stale_command_id = Uuid::new_v4();
+        for _ in 0..2 {
+            let result = comment_service.moderate_comment(
+                tenant_id,
+                comment.id,
+                competing_moderator.clone(),
+                ModerateCommentInput {
+                    expected_revision: 1,
+                    command_id: stale_command_id,
+                    status,
+                    locale: Some("en".into()),
+                },
+                Some("en"),
+            ).await;
+            assert!(matches!(result, Err(BlogError::ModerationRejected(_))));
+        }
+    }
+
+    // Exact replay by the original authenticated moderator succeeds.
+    let replay = comment_service
+        .moderate_comment(
+            tenant_id,
+            comment.id,
+            comment_moderator,
+            ModerateCommentInput {
+                expected_revision: 1,
+                command_id,
+                status: ModerateCommentStatus::Approved,
+                locale: Some("en".to_string()),
+            },
+            Some("en"),
+        )
+        .await?;
+    assert_eq!(replay.status, "approved");
+
+    // A second moderator cannot adopt the first moderator's receipt.
+    let other_moderator = SecurityContext::from_permissions(
+        UserRole::Manager,
+        Some(Uuid::new_v4()),
+        [Permission::COMMENTS_MODERATE],
+    );
+    assert!(comment_service
+        .moderate_comment(
+            tenant_id,
+            comment.id,
+            other_moderator,
+            ModerateCommentInput {
+                expected_revision: 1,
+                command_id,
+                status: ModerateCommentStatus::Approved,
+                locale: Some("en".to_string()),
+            },
+            Some("en"),
+        )
+        .await
+        .is_err());
 
     let without_grant = SecurityContext::from_permissions(
         UserRole::Manager,
@@ -677,6 +865,7 @@ async fn test_moderate_comment_requires_comments_moderate_permission() -> TestRe
             comment.id,
             without_grant,
             ModerateCommentInput {
+                expected_revision: 1,
                 command_id: Uuid::new_v4(),
                 status: ModerateCommentStatus::Spam,
                 locale: Some("en".to_string()),

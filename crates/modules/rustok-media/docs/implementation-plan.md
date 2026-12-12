@@ -18,6 +18,11 @@ The modular monolith uses those tables in the shared PostgreSQL deployment. Whol
 - Exact translation apply uses durable locale revisions and one transaction
   over the active asset plus ordered source/target rows. Stale source, stale
   target, unexpected target creation, and revision exhaustion fail closed.
+  Ordinary upserts, exact apply, deletion admission and missing-object reconciliation
+  share the owner asset write fence; SQLite acquires its write reservation before
+  reading. Reconciliation rechecks the blob state under the asset fence instead of
+  overwriting a newer lifecycle transition with a stale probe. Source regressions
+  are authored; PostgreSQL concurrency execution remains a maintainer gate.
 - `MediaTranslationTargetProvider` is registered by the server composition
   root as `media/asset`. It exposes bounded UUID cursor discovery, exact
   locale-only snapshots, stable field identities and hashes, permission floors,
@@ -44,18 +49,18 @@ The modular monolith uses those tables in the shared PostgreSQL deployment. Whol
   lifecycle transition, preventing false-current Translation projections.
 - Production inventory enablement still requires projection replay, cursor
   checkpoint recovery, and sustained multi-replica operational evidence.
-- Direct uploads write an object, then atomically persist one asset and one immutable ready blob. Ambiguous database outcomes preserve the object for reconciliation.
+- Original uploads and rendition results reserve a durable Media-owned object write intent before conditional create. A confirmed intent is consumed atomically with blob publication; compensation and expiry reconciliation compete for that intent, not an absent blob query. Confirmed writes abandoned for 15 minutes are fenced before cleanup. Ambiguous PUT outcomes remain recorded for operator recovery; no time-only deletion, historical orphan coverage or live-provider quiescence claim. Source regressions unrun.
 - Blob rows persist SHA-256, verified MIME, size, dimensions, timestamps, lifecycle state, retry count, and last error.
 - Delete requests persist tombstones before deleting objects. Successful deletion and `NotFound` complete tombstones; transient failures remain restart-safe work.
-- Reconciliation prioritizes delete-pending rows, rotates ready rows through persisted progress, isolates missing rendition results, expires upload sessions, and removes only eligible staging objects.
-- Presigned S3 sessions persist tenant/actor, expected type/size, staging key, expiry, and completion.
-- Immutable recipes normalize orientation and apply bounded transforms/encoders through a bounded worker.
+- Reconciliation rotates delete-pending and ready rows together by oldest persisted observation, fences result writes against the observed row revision, isolates missing rendition results, and rotates expired staging cleanup by last update. Both deletion paths require DELETE followed by HEAD NotFound. This is a point-in-time absence check, not a durable provider deletion or a fence against an already admitted signed PUT. Regression sources are unrun.
+- Presigned S3 sessions persist tenant/actor, expected type/size, staging key, expiry, and completion. Asset publication and completion commit atomically; expiry reconciliation fences publication before deleting staging. Cleanup waits until signed PUT expiry, including legacy early-cleanup markers, and preserves failed state and completion timestamps. Source regressions authored, provider runtime evidence pending.
+- Immutable recipes normalize orientation and apply bounded transforms/encoders through a bounded worker. Rendition admission and result publication take the asset write fence and require a ready active source. Processing validates the source body size and SHA-256; success and failure settlement require the exact per-attempt UUID; stale Processing can be reclaimed after five minutes. Unexpired Finalizing uploads can be reclaimed after 60 seconds, and retryable storage/database errors release only their exact claim. Both windows allow takeover rather than cancelling old workers. In-progress conflicts release retryable write-port receipts so a repeated idempotency key is not permanently poisoned. Ambiguous commit recovery verifies the attempt's own result blob before compensation. Source regressions authored, multi-replica runtime evidence pending.
 - Media descriptors classify URLs as direct-public, proxy-required, or not-addressable. `MediaItem.public_url` is never a storage object key: when a configured public base is absent, ready image assets use the Media-owned immutable public-image capability URL, while non-image assets expose no public URL until a Media-owned delivery capability exists.
 - `MediaPublicImageReadPort` returns one owner result containing the canonical `MediaItem` and the descriptor selected by Media delivery policy.
 - `MediaAssetReadPort::get_asset_reference_admission` publishes a bounded cross-module lifecycle fact: only `active + ready` assets are reference-admissible; delete-pending, deleted, failed, and not-ready states fail closed without exposing storage or delivery details.
 - `MediaAssetWritePort::retain_asset_reference` / `release_asset_reference` publish durable Media-owned reference holds. Database lifecycle guards make retained references deletion-safe; shared write idempotency protects retries.
 - `MediaPublicImageService` preserves direct-public descriptors, replaces storage-relative image paths with `/api/media/public/images/{id}/{active_blob_sha256}`, and drops opaque references.
-- The public image handler verifies tenant, active asset/blob, ready state, image MIME, checksum, object metadata size, and body size. It returns checksum ETag, one-year immutable cache semantics, content type/length, and `nosniff`.
+- The public image handler verifies tenant, active asset/blob, ready state, image MIME, checksum, object metadata size, body size, and actual body SHA-256. Same-size object corruption fails closed before immutable cache or conditional response handling. It returns checksum ETag, one-year immutable cache semantics, content type/length, and `nosniff`.
 - Invalid id/checksum/tenant/lifecycle/state/MIME combinations are indistinguishable as not found; storage/database/invariant failures return static unavailable messages while details remain in logs.
 - Profiles consumes this owner surface for GraphQL and native storefront avatar/banner presentation and independently revalidates tenant, uploader, and image MIME.
 - `rustok-media-ports` now carries `MediaPublicImageAsset` through `GetPublicImageAsset` with deadline propagation, exact typed owner errors, trusted authority, and explicit operation authorization. Image bytes remain outside gRPC.
@@ -165,3 +170,12 @@ These commands are maintainer-run and were not executed while publishing this sl
 6. Never add image bytes to generic gRPC DTOs; extracted deployments route the returned descriptor to Media-owned HTTP delivery.
 7. Do not claim production public-image remote parity until the extracted deployment owns a reachable public URL/byte endpoint with retained cache, authority, readiness, and rollback evidence.
 8. Keep FFA/FBA status and central registry evidence synchronized with UI or transport-boundary changes.
+
+### Historical object inventory (source implemented, execution pending)
+
+Media's read-only tenant inventory traverses both object and staging prefixes,
+compares exact owner metadata and journal identities, and samples unresolved PUT
+HEAD observations. It does not authorize deletion or claim a consistent cross-store
+snapshot. Sample limits bound returned data, not full traversal; provider listing
+and DB failures fail the command. Local physical staging and multipart inventory
+remain separate provider-specific work.

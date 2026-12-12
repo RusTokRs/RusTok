@@ -25,11 +25,7 @@ import {
   SelectTrigger,
   SelectValue
 } from '@/shared/ui/shadcn/select';
-import {
-  createUser,
-  loadUserCreationAccess,
-  loadUserCreationRoles
-} from '../api/creation';
+import { createUser, loadUserCreationRoles } from '../api/creation';
 import type { CreateUserInput, CreationStatus } from '../model/user-creation';
 import { parseUserDirectoryStatus } from '../model/user-status';
 
@@ -37,32 +33,17 @@ const DEFAULT_ROLE = 'default';
 
 export function UserCreationAction({
   scope,
+  canManage,
+  canList,
   onRefresh
 }: {
   scope: DashboardSessionScope;
+  canManage: boolean;
+  canList: boolean;
   onRefresh: () => void;
 }) {
   const t = useTranslations('users');
   const [open, setOpen] = useState(false);
-  const loadAccess = useCallback(() => loadUserCreationAccess(scope), [scope]);
-  const { result, reload } = useAdminQuery(loadAccess, {
-    retainResultOnReload: false
-  });
-
-  if (result.status === 'error') {
-    return (
-      <div className='flex items-center gap-2'>
-        <p role='status' className='text-muted-foreground text-sm'>
-          {t('create.accessUnavailable')}
-        </p>
-        <Button type='button' variant='outline' size='sm' onClick={reload}>
-          {t('refresh')}
-        </Button>
-      </div>
-    );
-  }
-  if (result.status !== 'ready' || !result.data.canCreate) return null;
-
   return (
     <div className='flex justify-end'>
       <Button type='button' onClick={() => setOpen(true)}>
@@ -71,7 +52,8 @@ export function UserCreationAction({
       {open && (
         <UserCreationDialog
           scope={scope}
-          canManage={result.data.canManage}
+          canManage={canManage}
+          canList={canList}
           onClose={() => setOpen(false)}
           onRefresh={onRefresh}
         />
@@ -109,11 +91,13 @@ function creationFailure(error: unknown): Failure {
 function UserCreationDialog({
   scope,
   canManage,
+  canList,
   onClose,
   onRefresh
 }: {
   scope: DashboardSessionScope;
   canManage: boolean;
+  canList: boolean;
   onClose: () => void;
   onRefresh: () => void;
 }) {
@@ -175,14 +159,14 @@ function UserCreationDialog({
       if (!mounted.current) return;
       onClose();
       toast.success(t('create.confirmed'));
-      onRefresh();
+      if (canList) onRefresh();
     });
   }
 
   function close() {
     if (pending.current) return;
     onClose();
-    if (unconfirmed) onRefresh();
+    if (unconfirmed && canList) onRefresh();
   }
 
   return (
@@ -318,7 +302,7 @@ function UserCreationDialog({
           {failure && (
             <p role='alert' className='text-destructive text-sm'>
               {failure.kind === 'unknown'
-                ? t('create.unconfirmed')
+                ? t(canList ? 'create.unconfirmed' : 'create.unconfirmedNoList')
                 : failure.kind === 'invalid'
                   ? t('create.invalid', { detail: failure.detail })
                   : t('create.rejected')}
@@ -331,7 +315,9 @@ function UserCreationDialog({
               disabled={submitting}
               onClick={close}
             >
-              {unconfirmed ? t('create.closeAndRefresh') : t('create.cancel')}
+              {unconfirmed
+                ? t(canList ? 'create.closeAndRefresh' : 'create.close')
+                : t('create.cancel')}
             </Button>
             {!unconfirmed && (
               <Button

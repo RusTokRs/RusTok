@@ -55,6 +55,8 @@ mod source_refresh_event_tests;
 mod source_replay_tests;
 
 pub use aggregate_ordering::AggregateOrderValidationError;
+#[cfg(test)]
+pub(crate) use aggregate_ordering::matching_child_predicates;
 pub use cursor::{CursorCodec, CursorCodecError, CursorValidationError, IndexCursor};
 pub use drift_candidate_confirmation::{
     IndexDriftCandidateConfirmationError, IndexDriftCandidateConfirmationFailure,

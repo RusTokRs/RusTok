@@ -11,10 +11,8 @@ export const metadata: Metadata = {
 
 export default async function UsersPage() {
   const session = await auth();
-  const role = session?.user?.role;
-  if (!role || role === 'CUSTOMER') {
-    redirect('/dashboard');
-  }
+  // The Auth owner decision gates UsersView for both navigation and direct URLs.
+  if (!session?.user?.id) redirect('/auth/sign-in');
 
   return (
     <PageContainer

@@ -13,6 +13,8 @@ head, deployment, activation, or rollback authority.
 - Define the build SeaORM model, status state machine, execution plans,
   runtime-mode intent, and executor reports.
 - Deduplicate successful builds by the complete immutable execution identity, including selected artifact identity, compiled profile, and runtime mode, rather than module manifest alone.
+- Reuse queued, running or completed native candidates by the same immutable
+  candidate identity, independently of the operator command receipt.
 - Build and execute Cargo/Trunk command specifications independently of the server host.
 - Execute queued build plans through explicit build-event ports.
 - Carry explicit Cargo feature selections into Cargo and Trunk invocations.

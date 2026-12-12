@@ -5,6 +5,12 @@
 `rustok-marketplace-commission` owns versioned commission rules and the immutable
 commission assessment produced for each marketplace allocation.
 
+## Build features
+
+The default `server` feature supplies the runtime and includes the historical
+schema. The installer selects only `migrations` to retain the journal without
+linking this owner's services. This is not live removal or data deletion.
+
 ## Boundary
 
 - Allocation state is consumed only through `MarketplaceAllocationReadPort`.

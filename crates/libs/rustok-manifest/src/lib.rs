@@ -77,9 +77,52 @@ pub fn load_module_package_manifest(path: impl AsRef<Path>) -> Result<ModulePack
         .map_err(|e| ManifestError::TomlParse(path_ref.display().to_string(), e))
 }
 
+/// Parse the package-owned deployment co-requisites, independently of the
+/// optional UI and provider metadata. The Modules owner validates topology
+/// and version requirements against the selected runtime registry.
+pub fn parse_package_corequisites(
+    raw: &str,
+) -> std::result::Result<std::collections::BTreeMap<String, String>, toml::de::Error> {
+    use serde::Deserialize;
+    use std::collections::BTreeMap;
+
+    #[derive(Deserialize)]
+    struct Package {
+        #[serde(default)]
+        co_requisites: BTreeMap<String, Requirement>,
+    }
+
+    #[derive(Deserialize)]
+    struct Requirement {
+        #[serde(default)]
+        version_req: String,
+    }
+
+    Ok(toml::from_str::<Package>(raw)?
+        .co_requisites
+        .into_iter()
+        .map(|(slug, spec)| {
+            let requirement = spec.version_req.trim();
+            (slug, if requirement.is_empty() { "*".into() } else { requirement.into() })
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn package_corequisites_share_normalized_version_requirements() {
+        let parsed = parse_package_corequisites(
+            "[co_requisites]\nproduct = { version_req = \" >=0.1.0 \" }\nmedia = {}",
+        )
+        .unwrap();
+        assert_eq!(parsed["product"], ">=0.1.0");
+        assert_eq!(parsed["media"], "*");
+        assert!(parse_package_corequisites("[co_requisites]\nproduct = 7").is_err());
+        assert!(parse_package_corequisites("[module]\nslug = \"blog\"").unwrap().is_empty());
+    }
 
     #[test]
     fn loads_and_validates_root_modules_toml() {

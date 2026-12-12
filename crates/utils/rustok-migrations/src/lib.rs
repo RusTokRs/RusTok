@@ -558,24 +558,36 @@ mod composition {
             super::ModuleMigrationSource::new(&rustok_pricing::PricingModule),
             super::ModuleMigrationSource::new(&rustok_inventory::InventoryModule),
             super::ModuleMigrationSource::new(&rustok_accounting::AccountingModule),
-            super::ModuleMigrationSource::new(&rustok_order::OrderModule),
+            super::ModuleMigrationSource::from_source(
+                rustok_order::migrations::MODULE_SLUG,
+                &rustok_order::migrations::OrderMigrationSource,
+            ),
             super::ModuleMigrationSource::new(&rustok_payment::PaymentModule),
             super::ModuleMigrationSource::new(&rustok_fulfillment::FulfillmentModule),
-            super::ModuleMigrationSource::new(&rustok_commerce::CommerceModule),
+            super::ModuleMigrationSource::from_source(
+                rustok_commerce::migrations::MODULE_SLUG,
+                &rustok_commerce::migrations::CommerceMigrationSource,
+            ),
             super::ModuleMigrationSource::new(&rustok_marketplace_seller::MarketplaceSellerModule),
             super::ModuleMigrationSource::new(
                 &rustok_marketplace_listing::MarketplaceListingModule,
             ),
-            super::ModuleMigrationSource::new(
-                &rustok_marketplace_allocation::MarketplaceAllocationModule,
+            super::ModuleMigrationSource::from_source(
+                rustok_marketplace_allocation::migrations::MODULE_SLUG,
+                &rustok_marketplace_allocation::migrations::MarketplaceAllocationMigrationSource,
             ),
-            super::ModuleMigrationSource::new(
-                &rustok_marketplace_commission::MarketplaceCommissionModule,
+            super::ModuleMigrationSource::from_source(
+                rustok_marketplace_commission::migrations::MODULE_SLUG,
+                &rustok_marketplace_commission::migrations::MarketplaceCommissionMigrationSource,
             ),
-            super::ModuleMigrationSource::new(
-                &rustok_marketplace_balance::MarketplaceBalanceModule,
+            super::ModuleMigrationSource::from_source(
+                rustok_marketplace_balance::migrations::MODULE_SLUG,
+                &rustok_marketplace_balance::migrations::MarketplaceBalanceMigrationSource,
             ),
-            super::ModuleMigrationSource::new(&rustok_marketplace_payout::MarketplacePayoutModule),
+            super::ModuleMigrationSource::from_source(
+                rustok_marketplace_payout::migrations::MODULE_SLUG,
+                &rustok_marketplace_payout::migrations::MarketplacePayoutMigrationSource,
+            ),
             super::ModuleMigrationSource::new(&rustok_moderation::ModerationModule),
             super::ModuleMigrationSource::new(&rustok_content::ContentModule),
             super::ModuleMigrationSource::from_source(
@@ -594,8 +606,14 @@ mod composition {
             super::ModuleMigrationSource::new(&rustok_search::SearchModule),
             super::ModuleMigrationSource::new(&rustok_taxonomy::TaxonomyModule),
             super::ModuleMigrationSource::new(&rustok_workflow::WorkflowModule),
-            super::ModuleMigrationSource::new(&rustok_media::MediaModule),
-            super::ModuleMigrationSource::new(&rustok_profiles::ProfilesModule),
+            super::ModuleMigrationSource::from_source(
+                rustok_media::migrations::MODULE_SLUG,
+                &rustok_media::migrations::MediaMigrationSource,
+            ),
+            super::ModuleMigrationSource::from_source(
+                rustok_profiles::migrations::MODULE_SLUG,
+                &rustok_profiles::migrations::ProfilesMigrationSource,
+            ),
             super::ModuleMigrationSource::new(&rustok_social_graph::SocialGraphModule),
             super::ModuleMigrationSource::new(&rustok_translation::TranslationModule),
             super::ModuleMigrationSource::from_source(
@@ -863,14 +881,7 @@ mod composition {
         all.push(Box::new(
             m20261203_000004_create_outbox_consumer_completions::Migration,
         ));
-        all.push(Box::new(rustok_iggy::migrations::EventEvidenceMigration));
-        all.push(Box::new(
-            rustok_iggy::migrations::JournalCheckpointMigration,
-        ));
-        all.push(Box::new(rustok_iggy::migrations::JournalDrainMigration));
-        all.push(Box::new(
-            rustok_iggy::migrations::JournalRetirementMigration,
-        ));
+        all.extend(rustok_iggy::migrations::journal_migrations());
         if schema == InstallationSchema::Iggy {
             all.retain(|step| !IGGY_EXCLUDED_OUTBOX_STEPS.contains(&step.name()));
             all.push(Box::new(BindIggyInstallation));
@@ -1227,6 +1238,65 @@ mod composition {
                     .iter()
                     .all(|entry| entry.after.is_empty() && entry.safety.is_none())
             );
+        }
+
+        #[test]
+        fn composed_media_and_profiles_schema_preserves_history_without_runtime() {
+            use super::super::MigrationOwner;
+
+            let media: &[(&str, &[&str])] = &[
+                (
+                    "m20260722_000001_create_media_lifecycle",
+                    &[
+                        "m20250101_000001_create_tenants",
+                        "m20250101_000002_create_users",
+                    ],
+                ),
+                ("m20260726_000002_add_media_translation_revision", &[]),
+                ("m20260727_000003_create_media_translation_changes", &[]),
+                ("m20260916_000004_add_media_owner_module", &[]),
+                ("m20260924_000005_add_media_asset_reference_holds", &[]),
+                ("m20261208_000006_order_media_translation_changes", &[]),
+            ];
+            let profiles: &[(&str, &[&str])] = &[
+                ("m20260326_000001_create_profiles_tables", &[]),
+                ("m20260330_000002_create_profile_tags", &[]),
+                (
+                    "m20260721_000009_expand_profile_locale_storage_columns",
+                    &[],
+                ),
+                (
+                    "m20260721_000010_move_profile_display_name_to_translations",
+                    &[],
+                ),
+                (
+                    "m20260813_000011_enforce_profile_tag_tenant_integrity",
+                    &["m20260711_000001_add_tenant_identity_key"],
+                ),
+            ];
+
+            let standard = Migrator::inventory().unwrap();
+            let mut inventories = vec![standard];
+            if cfg!(feature = "iggy-schema") {
+                inventories.push(super::InstallationSchema::Iggy.inventory().unwrap());
+            }
+            for inventory in inventories {
+                for (slug, history) in [("media", media), ("profiles", profiles)] {
+                    let owner = MigrationOwner::Module { slug: slug.into() };
+                    let actual: Vec<_> = inventory
+                        .entries()
+                        .iter()
+                        .filter(|entry| entry.owner == owner)
+                        .collect();
+                    assert_eq!(actual.len(), history.len());
+                    for (entry, &(name, after)) in actual.iter().zip(history) {
+                        assert_eq!(entry.migration, name);
+                        assert_eq!(entry.after, after);
+                        assert!(entry.safety.is_none());
+                        assert_eq!(entry.use_transaction, None);
+                    }
+                }
+            }
         }
 
         #[test]

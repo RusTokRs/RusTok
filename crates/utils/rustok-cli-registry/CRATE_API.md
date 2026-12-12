@@ -6,7 +6,7 @@
 
 Key responsibilities:
 - Aggregates boxed command provider instances (`SelectedDistributionRegistry`).
-- Constructs the full distribution registry from active runtime composition (`selected_distribution_registry`).
+- Constructs the full distribution registry from active runtime composition (`selected_distribution_registry`), enriching database-backed hosts with selected distribution policy admission while preserving supplied providers.
 - Gathers and deterministically sorts all registered command descriptors by namespace and name (`commands`).
 - Decouples individual module CLI extensions from monolithic runner dependencies.
 

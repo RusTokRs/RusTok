@@ -18,9 +18,11 @@ workspace = true
 [dependencies]
 async-trait.workspace = true
 hex.workspace = true
+rustok-build.workspace = true
 rustok-build-publication.workspace = true
 rustok-build-source.workspace = true
 rustok-distribution.workspace = true
+rustok-manifest.workspace = true
 rustok-module-build-transport.workspace = true
 rustok-modules.workspace = true
 rustok-runtime.workspace = true

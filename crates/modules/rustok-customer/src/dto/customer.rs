@@ -1,5 +1,5 @@
 use chrono::{DateTime, Utc};
-use rustok_profiles::ProfileSummary;
+use rustok_profiles_ports::{ProfileSummary, ProfileSummaryAudience, ProfileSummaryReader};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;
@@ -63,4 +63,10 @@ pub struct CustomerResponse {
 pub struct CustomerWithProfileResponse {
     pub customer: CustomerResponse,
     pub profile: Option<ProfileSummary>,
+}
+
+/// Optional Profiles owner capability and the request's trusted audience.
+pub struct ProfileEnrichment<'a> {
+    pub reader: &'a dyn ProfileSummaryReader,
+    pub audience: ProfileSummaryAudience,
 }

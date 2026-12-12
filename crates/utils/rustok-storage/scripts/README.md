@@ -82,7 +82,10 @@ exact reviewed predecessor, conflicting reserved statement IDs and unsafe
 preconditions; exact desired-policy replay does not issue another write.
 It checks the resulting policy and preconditions again. An error after
 policy submission means the outcome is unconfirmed; inspect using the
-same plan rather than automatically rolling back or rebuilding it.
+same plan rather than automatically rolling back or rebuilding it. The policy
+mutation explicitly disables AWS CLI automatic retries, regardless of profile
+or environment retry settings. Read-only absence responses must match both
+the expected AWS error code and the exact operation.
 AWS policy administrators (including the bucket owner's root) can still
 change the policy. Exclusive administration is an operator requirement,
 not a provider-side compare-and-swap or a durable administrator fence.
@@ -109,3 +112,122 @@ Regression sources authored; no tests or provider commands were executed.
 ### Owner-side offline AWS STS issuance
 
 The module owner implements a separate [AWS STS adapter](../../../modules/rustok-modules/src/storage_cutover/aws_sts.rs) through the durable credential broker. This script remains a bucket-policy operator tool, not an issuer. RoleId and trust observations from plan v2 must be independently reviewed for the exact generation target; the adapter accepts a canonical request digest and explicit temporary issuer session. It does not authenticate manifest membership or close other role-assumption paths. No serving composition is wired.
+
+## Local physical inventory (Linux, offline, read-only)
+
+The [local-storage-inventory.py](./local-storage-inventory.py) operator tool
+walks the exact configured Local root using descriptor-relative metadata and
+no-follow directory opens. It reports staging-shaped sibling files (the
+native adapter uses a numeric suffix after a hash sign), hard links, links,
+special files, unexpected names, writable subtrees and other-device entries.
+It reports logical and allocated bytes per directory entry, not unique disk
+blocks or reclaimable bytes; hard links can double-count allocation.
+
+```sh
+umask 077
+python3 local-storage-inventory.py --root /absolute/instance/storage --offline --limit 100 > /private/location/inventory.json
+```
+
+Confirm all writers are stopped, including workers and maintenance jobs;
+inspect mounts and prevent concurrent path changes. Use a trusted root and
+write the report outside it. The tool does not stop writers, inspect file
+contents, follow links, create the root or delete anything. It skips writable
+and other-device subtrees (reported explicitly); Linux same-device bind
+mounts are not detected, so verify mounts independently. A staging-shaped
+name is not evidence of abandonment. Do not delete from this report alone.
+Missing/changed entries, permission errors and excessive depth fail the scan.
+Samples are bounded, traversal is not; paths and inode evidence are private.
+The naming assumption is covered by the native subprocess restart regression
+and must be reviewed on adapter upgrades.
+
+Verification (maintainer-run, not executed for this change):
+
+```sh
+python3 -m unittest discover -s crates/utils/rustok-storage/scripts -p test_local_storage_inventory.py
+cargo test -p rustok-storage --test object_store_conformance local_process_restart_preserves_publication
+```
+
+## Local physical quarantine (Linux, exclusive offline maintenance)
+
+After inventory, independently review exact staging siblings against the
+installed adapter, owner metadata and a verified backup. Stop every writer,
+reader that can mutate, background job and privileged path/mount operator;
+verify mount topology including same-device bind mounts. Use an empty,
+operator-owned private quarantine directory outside storage, on the same
+filesystem. Never use a shared or live tree. Example with reviewed exact paths:
+
+```sh
+umask 077
+python3 local-storage-quarantine.py plan --root "$STORAGE" --quarantine "$QUARANTINE" \
+  --path 'media/objects/example.bin#1' --exclusive-offline > "$PRIVATE_DIR/plan.json"
+# Review plan contents and exact digest emitted on stderr before apply.
+python3 local-storage-quarantine.py apply --plan "$PRIVATE_DIR/plan.json" \
+  --confirm-plan-sha256 "$REVIEWED_PLAN_DIGEST" --exclusive-offline --backup-verified
+```
+
+The plan is read-only, limited to 1000 explicitly named single-link regular
+files and binds root/parent/file identity. Apply checks the exact plan bytes,
+preflights all entries, syncs the quarantine directory and its same-device
+ancestor chain, rechecks each file before moving, syncs its contents, creates
+a non-overwriting quarantine hard link, syncs quarantine, then removes only
+the source name and syncs its parent. It does not permanently delete bytes or
+free allocation until a separately reviewed retention/purge step. There is
+no automatic rollback: after any failure (including fsync failure), preserve
+both trees and the plan, inspect every path and inode, and resolve manually.
+A crash between link and unlink may leave both names; nonempty quarantine
+rejects replay. No conditional unlink by inode or mount fencing is supplied;
+operator flags acknowledge, but do not establish, external exclusivity and
+backup verification. Never infer abandonment from age or naming alone.
+
+Verification source (not run): `python3 -m unittest discover -s crates/utils/rustok-storage/scripts -p test_local_storage_quarantine.py`.
+
+## AWS S3 multipart maintenance (commercial AWS general-purpose buckets)
+
+`aws-s3-multipart-maintenance.py` provides read-only inventory and exact
+single-upload plan/inspect/apply. It uses AWS CLI v2, fixed AWS HTTPS region
+endpoint and expected bucket owner on every request. It is not a generic
+S3-compatible tool. Inventory requires an explicit owner-zone-scope prefix;
+service markers paginate uploads and parts, verifying echoed bucket/prefix or
+bucket/key/upload ID on every page (maximum 10,000 rows / 200 pages;
+exceeding either fails rather than silently truncating). Inventory includes
+current Lifecycle and versioning configuration for review, not coverage proof.
+
+```sh
+umask 077
+python3 aws-s3-multipart-maintenance.py --profile maintenance inventory \\
+  --bucket "$BUCKET" --owner "$ACCOUNT" --region "$REGION" --prefix "$OWNER_PREFIX" > "$PRIVATE_DIR/inventory.json"
+python3 aws-s3-multipart-maintenance.py --profile maintenance plan \\
+  --bucket "$BUCKET" --owner "$ACCOUNT" --region "$REGION" --prefix "$OWNER_PREFIX" \\
+  --key "$EXACT_KEY" --upload-id "$EXACT_UPLOAD_ID" > "$PRIVATE_DIR/plan.json"
+# Review the plan and digest, verify abandonment and external drain first.
+python3 aws-s3-multipart-maintenance.py --profile maintenance apply \\
+  --plan "$PRIVATE_DIR/plan.json" --confirm-plan-sha256 "$REVIEWED_PLAN_DIGEST" \\
+  --exclusive-drain --owner-approved-abandonment
+python3 aws-s3-multipart-maintenance.py --profile maintenance inspect \\
+  --plan "$PRIVATE_DIR/plan.json" --confirm-plan-sha256 "$REVIEWED_PLAN_DIGEST"
+```
+
+Apply rechecks the exact key/upload ID, initiation time, all listed parts,
+Lifecycle and versioning before a single abort request. It does not abort
+other uploads of the same key, delete completed objects/versions, or change
+bucket configuration. No CLI automatic retries. An uncertain or partial
+outcome requires inspect before any further action; never recreate a plan to
+blindly repeat an abort. Inspect checks both multipart listing and ListParts;
+NoSuchUpload is accepted only from the exact ListParts operation. AWS warns
+that concurrent part requests may finish after abort; observation of absence
+is not physical reclamation or external quiescence proof. Stop and fence all
+writers/credentials and in-flight requests, coordinate scheduled lifecycle
+work and privileged administration, and independently confirm that the owner
+no longer needs the selected upload before any mutation. Flags acknowledge,
+not establish, those requirements. Plans contain private keys and upload IDs.
+
+Review `AbortIncompleteMultipartUpload` rules for explicit prefixes and age
+appropriate to the longest supported upload/retry window. Tag-based filters
+are unsupported for this action. Do not replace existing Lifecycle rules
+or conflict with an active CAS cutover fence. Versioning is a separate review:
+noncurrent versions and delete markers are not incomplete multipart parts.
+Provider references: [AbortMultipartUpload](https://docs.aws.amazon.com/AmazonS3/latest/API/API_AbortMultipartUpload.html),
+[ListMultipartUploads](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListMultipartUploads.html),
+[Lifecycle examples](https://docs.aws.amazon.com/AmazonS3/latest/userguide/lifecycle-configuration-examples.html).
+
+Offline regression source (unrun): `python3 -m unittest discover -s crates/utils/rustok-storage/scripts -p test_aws_s3_multipart_maintenance.py`.

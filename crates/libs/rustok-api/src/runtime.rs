@@ -16,6 +16,8 @@ use async_trait::async_trait;
 ///
 /// This runtime-only seam accepts the caller-owned SeaORM transaction so a
 /// settings decision remains atomic with the domain mutation that consumes it.
+/// PostgreSQL writes must use READ COMMITTED; on contention retry the whole
+/// operation. Read-only callers use their existing transaction snapshot.
 #[async_trait]
 pub trait StaticModuleSettingsTransactionReader: Send + Sync {
     async fn settings_in_tx(

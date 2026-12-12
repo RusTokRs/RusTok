@@ -1,5 +1,14 @@
 # rustok-commerce
 
+## Build features
+
+The default `server` feature enables the Commerce runtime and its migrations.
+The global installer migrator selects only `migrations`; it does not select
+checkout orchestration or its Order runtime dependency. The
+`marketplace-financial` runtime feature still includes its six schema steps
+through `marketplace-financial-migrations`. Historical DDL and dependency
+ordering are shared by both build paths.
+
 ## Purpose
 
 `rustok-commerce` is the `Ecommerce` umbrella/root module for RusToK's commerce family.

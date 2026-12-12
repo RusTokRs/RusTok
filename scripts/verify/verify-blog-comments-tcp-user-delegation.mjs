@@ -186,7 +186,7 @@ sameSet(
 );
 sameSet(
   evidence.authority_paths?.delegated_user_operations ?? [],
-  ['create_comment', 'update_comment', 'delete_comment'],
+  ['create_comment', 'update_comment', 'set_comment_status', 'delete_comment'],
   'delegated user write path',
 );
 requireCondition(
@@ -432,15 +432,15 @@ hasAll(
     'comments_write_port_context(',
     'PortActor::user(',
     '.with_idempotency_key(',
-    '.with_deadline(std::time::Duration::from_secs(2))',
+    '.with_deadline(timeout)',
     'context = context.with_role(security.role.to_string());',
     'context = context.with_claim(permission.to_string());',
-    // Moderation path builds the write context with the SYSTEM security
-    // context; the match-arm form reflects the comment-service split.
-    'Some(moderator_id) => comments_write_port_context(\n                        tenant_id,\n                        &SecurityContext::system(),',
+    'let context = comments_write_port_context(\n            tenant_id,\n            &security,\n            locale,\n            "moderate",',
   ],
   'Blog authority context construction',
 );
+hasNone(blogContext, ['blog_moderator:'], 'Blog moderation must not synthesize actor claims');
+hasNone(delegation, ['if !operation.is_write() || operation == CommentsTcpOperation::SetCommentStatus', '|| operation == CommentsTcpOperation::SetCommentStatus'], 'user moderation delegation');
 
 hasAll(
   commentsPolicy,

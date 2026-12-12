@@ -82,6 +82,8 @@ for (const marker of [
   "MediaImagePublicUrlPolicy::ProxyRequired",
   "MediaImagePublicUrlPolicy::NotAddressable",
   "blob.checksum_sha256",
+  "Sha256::digest(&bytes)",
+  "media.public_image_body_checksum_mismatch",
   "BlobState::Ready",
   'blob.mime_type.starts_with("image/")',
   "context.require_policy(PortCallPolicy::read())",
@@ -226,6 +228,7 @@ for (const marker of [
   "cross-tenant capability must not expose the object",
   'direct.url.starts_with("/media/")',
   "non_image_without_public_base_has_no_public_url",
+  "public_image_rejects_same_size_corruption_and_recovers_after_restore",
 ]) {
   assertContains(mediaTest, marker, `${paths.mediaTest}: missing scenario ${marker}`);
 }

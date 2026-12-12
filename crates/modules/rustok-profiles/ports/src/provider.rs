@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use async_trait::async_trait;
 use uuid::Uuid;
 
-use crate::api::{ProfileSummary, ProfileSummaryAudience, ProfileSummaryReadResult};
+use crate::{ProfileSummary, ProfileSummaryAudience, ProfileSummaryReadResult};
 
 #[async_trait]
 pub trait ProfileSummaryReader: Send + Sync {

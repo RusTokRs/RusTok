@@ -78,7 +78,7 @@ requireMarkers('crates/modules/rustok-index/src/application/aggregate_ordering_t
   'registry(IndexValueType::Decimal)',
   'jsonb_build_object(\'type\', \'decimal\', \'value\', to_jsonb(((SELECT MAX(',
   ')::text)) END END AS \\"__order_0\\"',
-  'aggregate_cursor_and_uuid_modes_fail_closed',
+  'aggregate_uuid_mode_fails_closed',
 ]);
 
 const contractPath = 'crates/modules/rustok-index/contracts/m4-decimal-aggregate-order-wire.json';

@@ -404,7 +404,6 @@ async fn collect_readiness(
             ));
         }
         checks.push(email_backend_check(settings));
-        #[cfg(feature = "mod-media")]
         {
             let ctx = ctx.clone();
             pending.push(PendingReadinessCheck::guarded(
@@ -1792,6 +1791,36 @@ mod tests {
                 .await
                 .is_ok()
         );
+    }
+
+    #[tokio::test]
+    async fn storage_readiness_follows_host_mode_not_media_feature() {
+        use crate::common::settings::RuntimeHostMode;
+        use rustok_storage::StorageRuntime;
+
+        for (mode, expected) in [
+            (RuntimeHostMode::Api, true),
+            (RuntimeHostMode::RegistryOnly, false),
+        ] {
+            let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+            let mut settings = RustokSettings::default();
+            settings.runtime.host_mode = mode;
+            settings.features.search_indexing = false;
+            settings.rate_limit.enabled = false;
+            let ctx = ServerRuntimeContext::new(db, settings);
+            if expected {
+                ctx.shared_insert(StorageRuntime::in_memory());
+            }
+            let response = collect_readiness(ctx, ModuleRegistry::new()).await;
+            let storage = response.checks.iter().find(|check| check.name == "storage");
+            if expected {
+                let storage = storage.expect("runtime host must probe shared storage");
+                assert_eq!(storage.status, ReadinessStatus::Ok);
+                assert_eq!(storage.criticality, DependencyCriticality::NonCritical);
+            } else {
+                assert!(storage.is_none(), "registry-only host does not initialize storage");
+            }
+        }
     }
 
     #[tokio::test]

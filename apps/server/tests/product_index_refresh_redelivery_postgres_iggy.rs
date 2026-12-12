@@ -5,14 +5,10 @@ use std::{
     env,
     error::Error,
     io::{Error as IoError, ErrorKind},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::Arc,
     time::Duration,
 };
 
-use async_trait::async_trait;
 use rustok_core::{
     MigrationSource, ModuleRegistry,
     events::{EventTransport, TransactionalEventBus},
@@ -28,13 +24,12 @@ use rustok_iggy::{
 };
 use rustok_index::{
     EntityKey, EntityName, IndexModule, IndexMutation, IndexMutationAcknowledgeFailure,
-    IndexMutationEventAcknowledger, IndexReplayMutationOutcome, IndexSourceLoadRequest,
-    IndexSourceRefreshEventDelivery, IndexSourceRefreshEventProcessError,
-    IndexSourceRefreshEventWorker, LocaleKey, ModuleName, PostgresMutationStore,
-    PostgresSchemaRegistrationStore, SchemaRef, SchemaVersion, SharedIndexMutationEventRegistry,
-    SharedIndexSchemaRegistry, SharedIndexSourceRegistry,
+    IndexReplayMutationOutcome, IndexSourceLoadRequest, IndexSourceRefreshEventDelivery,
+    IndexSourceRefreshEventProcessError, IndexSourceRefreshEventProcessOutcome, LocaleKey,
+    ModuleName, PostgresMutationStore, PostgresSchemaRegistrationStore, SchemaRef, SchemaVersion,
+    SharedIndexMutationEventRegistry, SharedIndexSchemaRegistry, SharedIndexSourceRegistry,
     materialize_index_mutation_event_registry, materialize_index_source_registry,
-    materialize_postgres_index_sources,
+    materialize_postgres_index_sources, persist_index_source_refresh,
 };
 use rustok_outbox::{OutboxTransport, SysEvents, SysEventsMigration};
 use rustok_product::{
@@ -153,42 +148,6 @@ struct Runtime {
     sources: SharedIndexSourceRegistry,
     events: SharedIndexMutationEventRegistry,
     mutations: PostgresMutationStore,
-}
-
-#[derive(Clone)]
-struct BrokerAcknowledger {
-    group: Arc<ContractConsumer>,
-    fail_next: Arc<AtomicBool>,
-}
-
-impl BrokerAcknowledger {
-    fn new(group: Arc<ContractConsumer>, fail_first: bool) -> Self {
-        Self {
-            group,
-            fail_next: Arc::new(AtomicBool::new(fail_first)),
-        }
-    }
-}
-
-#[async_trait]
-impl IndexMutationEventAcknowledger for BrokerAcknowledger {
-    type Token = ContractEventDelivery;
-
-    async fn acknowledge(
-        &self,
-        token: &Self::Token,
-    ) -> Result<(), IndexMutationAcknowledgeFailure> {
-        let failure = || {
-            IndexMutationAcknowledgeFailure::retryable(ACK_FAILURE_CODE)
-                .expect("static evidence acknowledgement failure code is valid")
-        };
-        // Model interruption after the Index commit, before invoking the real broker ACK.
-        // The Events facade keeps the original broker token opaque.
-        if self.fail_next.swap(false, Ordering::SeqCst) {
-            return Err(failure());
-        }
-        self.group.acknowledge(token).await.map_err(|_| failure())
-    }
 }
 
 #[tokio::test]
@@ -475,19 +434,13 @@ async fn run_ack_failure_redelivery(
         let first_offset = required_offset(&first)?;
         let first_raw = first.raw_payload().to_vec();
 
-        let fail_once = BrokerAcknowledger::new(Arc::clone(&first_group), true);
-        let worker = IndexSourceRefreshEventWorker::new(runtime.mutations.clone(), fail_once);
-        let first_result = worker
-            .process(
-                runtime.schemas.registry(),
-                &runtime.sources,
-                &runtime.events,
-                delivery_from_consumed(&first, &runtime.events)?,
-            )
-            .await;
+        let first_result = process_broker_delivery(&runtime, &first_group, &first, true).await;
         if !matches!(
-            first_result,
-            Err(IndexSourceRefreshEventProcessError::Acknowledge(_))
+            first_result
+                .as_ref()
+                .err()
+                .and_then(|error| error.downcast_ref::<IndexSourceRefreshEventProcessError>()),
+            Some(IndexSourceRefreshEventProcessError::Acknowledge(_))
         ) {
             return Err(invalid_data(format!(
                 "injected post-persistence acknowledgement failure returned {first_result:?}"
@@ -511,7 +464,6 @@ async fn run_ack_failure_redelivery(
         )
         .await?;
 
-        drop(worker);
         first_group.shutdown().await?;
         drop(first_group);
         first_transport.shutdown().await?;
@@ -538,18 +490,8 @@ async fn run_ack_failure_redelivery(
             );
         }
 
-        let restarted_worker = IndexSourceRefreshEventWorker::new(
-            runtime.mutations.clone(),
-            BrokerAcknowledger::new(Arc::clone(&restarted_group), false),
-        );
-        let duplicate = restarted_worker
-            .process(
-                runtime.schemas.registry(),
-                &runtime.sources,
-                &runtime.events,
-                delivery_from_consumed(&redelivered, &runtime.events)?,
-            )
-            .await?;
+        let duplicate =
+            process_broker_delivery(&runtime, &restarted_group, &redelivered, false).await?;
         if duplicate.mutation_outcome() != IndexReplayMutationOutcome::Duplicate {
             return Err(invalid_data(format!(
                 "redelivered Product mutation was not durable-inbox Duplicate: {:?}",
@@ -573,14 +515,8 @@ async fn run_ack_failure_redelivery(
             )
             .into());
         }
-        let applied_variant = restarted_worker
-            .process(
-                runtime.schemas.registry(),
-                &runtime.sources,
-                &runtime.events,
-                delivery_from_consumed(&variant, &runtime.events)?,
-            )
-            .await?;
+        let applied_variant =
+            process_broker_delivery(&runtime, &restarted_group, &variant, false).await?;
         if applied_variant.mutation_outcome() != IndexReplayMutationOutcome::Applied {
             return Err(invalid_data(format!(
                 "ProductVariant refresh did not apply current owner state: {:?}",
@@ -641,21 +577,13 @@ async fn run_behind_source_redelivery(
         ensure_delivery_identity(&first, event_id)?;
         let first_offset = required_offset(&first)?;
         let first_raw = first.raw_payload().to_vec();
-        let worker = IndexSourceRefreshEventWorker::new(
-            runtime.mutations.clone(),
-            BrokerAcknowledger::new(Arc::clone(&first_group), false),
-        );
-        let result = worker
-            .process(
-                runtime.schemas.registry(),
-                &runtime.sources,
-                &runtime.events,
-                delivery_from_consumed(&first, &runtime.events)?,
-            )
-            .await;
+        let result = process_broker_delivery(&runtime, &first_group, &first, false).await;
         if !matches!(
-            result,
-            Err(IndexSourceRefreshEventProcessError::SourceVersionBehind { .. })
+            result
+                .as_ref()
+                .err()
+                .and_then(|error| error.downcast_ref::<IndexSourceRefreshEventProcessError>()),
+            Some(IndexSourceRefreshEventProcessError::SourceVersionBehind { .. })
         ) {
             return Err(invalid_data(format!(
                 "behind Product source did not fail closed before acknowledgement: {result:?}"
@@ -664,7 +592,6 @@ async fn run_behind_source_redelivery(
         }
         assert_inbox_absent(&database.mutation, PRODUCT_SOURCE, source.event_id()).await?;
 
-        drop(worker);
         first_group.shutdown().await?;
         drop(first_group);
         first_transport.shutdown().await?;
@@ -702,18 +629,8 @@ async fn run_behind_source_redelivery(
             .await?;
         let current = load_current_source_mutation(&runtime.sources, product_key()?).await?;
         assert!(current.source_version() < required_version);
-        let worker = IndexSourceRefreshEventWorker::new(
-            runtime.mutations.clone(),
-            BrokerAcknowledger::new(Arc::clone(&restarted_group), false),
-        );
-        let applied = worker
-            .process(
-                runtime.schemas.registry(),
-                &runtime.sources,
-                &runtime.events,
-                delivery_from_consumed(&redelivered, &runtime.events)?,
-            )
-            .await?;
+        let applied =
+            process_broker_delivery(&runtime, &restarted_group, &redelivered, false).await?;
         assert_eq!(
             applied.mutation_outcome(),
             IndexReplayMutationOutcome::Applied
@@ -721,7 +638,6 @@ async fn run_behind_source_redelivery(
         assert_eq!(applied.source_version(), current.source_version());
         assert_applied_inbox_once(&database.mutation, PRODUCT_SOURCE, current.event_id()).await?;
 
-        drop(worker);
         restarted_group.shutdown().await?;
         restarted_transport.shutdown().await?;
         Ok::<(), Box<dyn Error + Send + Sync>>(())
@@ -775,11 +691,44 @@ async fn load_current_source_mutation(
     Ok(mutations.remove(0))
 }
 
+async fn process_broker_delivery(
+    runtime: &Runtime,
+    group: &ContractConsumer,
+    consumed: &ContractEventDelivery,
+    interrupt_before_ack: bool,
+) -> TestResult<IndexSourceRefreshEventProcessOutcome> {
+    let delivery = delivery_from_consumed(consumed, &runtime.events)?;
+    let outcome = persist_index_source_refresh(
+        &runtime.mutations,
+        runtime.schemas.registry(),
+        &runtime.sources,
+        &runtime.events,
+        &delivery,
+    )
+    .await?;
+    // Like the host, keep the original opaque Events token outside persistence.
+    // Model interruption after the commit and before calling the broker ACK.
+    let failed_ack = || {
+        IndexSourceRefreshEventProcessError::Acknowledge(
+            IndexMutationAcknowledgeFailure::retryable(ACK_FAILURE_CODE)
+                .expect("static evidence acknowledgement failure code is valid"),
+        )
+    };
+    if interrupt_before_ack {
+        return Err(failed_ack().into());
+    }
+    group
+        .acknowledge(consumed)
+        .await
+        .map_err(|_| failed_ack())?;
+    Ok(outcome)
+}
+
 fn delivery_from_consumed(
     consumed: &ContractEventDelivery,
     events: &SharedIndexMutationEventRegistry,
-) -> TestResult<IndexSourceRefreshEventDelivery<ContractEventDelivery>> {
-    product_index_refresh_delivery_from_envelope(consumed.envelope(), consumed.clone(), |domain| {
+) -> TestResult<IndexSourceRefreshEventDelivery<()>> {
+    product_index_refresh_delivery_from_envelope(consumed.envelope(), (), |domain| {
         events.get(domain).map(|route| route.schema().clone())
     })?
     .ok_or_else(|| {
@@ -818,14 +767,15 @@ async fn open_evidence_consumer(
 ) -> TestResult<Arc<ContractConsumer>> {
     let (_stop, receiver) = tokio::sync::watch::channel(false);
     let runtime = IggyConsumerRuntime::new(Arc::clone(transport));
-    let consumer = runtime.open_contract_consumer(
-        PRODUCT_INDEX_REFRESH_CONSUMER_GROUP,
-        PRODUCT_INDEX_REFRESH_TOPIC,
-        &receiver,
-    )
-    .await
-    .map_err(|error| invalid_data(error.to_string()))?
-    .ok_or_else(|| invalid_data("Product refresh consumer did not open"))?;
+    let consumer = runtime
+        .open_contract_consumer(
+            PRODUCT_INDEX_REFRESH_CONSUMER_GROUP,
+            PRODUCT_INDEX_REFRESH_TOPIC,
+            &receiver,
+        )
+        .await
+        .map_err(|error| invalid_data(error.to_string()))?
+        .ok_or_else(|| invalid_data("Product refresh consumer did not open"))?;
     Ok(Arc::new(consumer))
 }
 

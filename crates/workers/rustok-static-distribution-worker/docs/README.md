@@ -142,16 +142,33 @@ and protected log references remain in the attempt directory until their owner
 retention policy permits collection; they are sufficient to reproduce the
 derived workspace.
 
-## Native candidate preparation
+## Native candidate preparation and server stage
 
-`materialize_native_candidate_workspace` is separate from the promoted-module
-launcher. Given the checked Modules owner input and the pinned job config, it
-validates the explicit native server target, materializes only the exact
-reviewed platform CAS archive, and writes the admitted manifest to a new file.
-The archive's ordinary `modules.toml` is left intact. The prep result includes
-the path and SHA-256 for the release builder; it neither runs Cargo nor sends
-anything to the signer. Native claim/expiry, the deployment host adapter,
-provenance binding, and release activation remain open.
+`materialize_native_candidate_workspace` takes checked Modules owner input
+and the pinned job configuration. It materializes only the exact reviewed
+platform CAS archive and stages the admitted manifest without replacing the
+archive's ordinary `modules.toml`. The worker rejects drift in the reviewed
+server Cargo roots, feature edges, profile or target, and records the digest
+of the archive's existing `Cargo.lock`. It does not regenerate that lock.
+
+`compile_native_candidate_server` requires the owner claim for that prepared
+input. It rechecks the manifest bytes, lock and server plan, then invokes the
+fixed, pinned `cargo build --locked --offline` for the explicit Linux release
+plan in a fresh attempt directory. Both promotion and native Cargo processes
+clear the worker environment and search only the job image’s fixed OS tool
+directories for the Linux linker. The candidate manifest path is provided
+only to that Cargo process. A plan with embedded Admin requires prepared HTML,
+CSS, JavaScript and Wasm in the workspace; this checks presence, not that the
+assets were built for the candidate. After compilation, the stage rechecks
+input bytes and returns a bounded executable and its digest, bound to the
+candidate, lock, target and toolchain. It never calls a signer or changes the
+queue or serving state.
+
+The existing promotion launcher does not call this native stage. Native
+orchestration still needs to make and renew the lease, build and attest the
+browser assets, run the release tests, publish the complete signed role bundle
+and hand it to Modules for admission. A native server build is not evidence
+that these later steps or a rollout happened.
 
 ## Verification
 

@@ -5,7 +5,10 @@
 
 ## Platform Capability Bindings
 - **Core Module Registration**: Exposes `TenantModule` implementing `RusToKModule` (slug `"tenant"`, kind `ModuleKind::Core`) and `MigrationSource`.
-- **Tenant Management**: Exposes `TenantService` for tenant CRUD, domain resolution, and module state inspection.
+- **Tenant Management**: Exposes `TenantService` for tenant creation, reads, metadata/active-state updates, routing identity, and module state inspection (no hard delete).
+  - `create_tenant_in_transaction` composes a fresh tenant, initial locales and
+    its lifecycle event into a caller-owned provisioning transaction. The caller
+    must roll back if any composed Auth/RBAC step fails.
 - **Port Capabilities**:
   - `TenantReadPort` (`tenant.read_projection.v1`): Transport-neutral read projections by tenant id, slug, or domain.
   - `TenantLocalePolicyPort`: Read-only revisioned locale policy for module consumers.
@@ -26,7 +29,9 @@
 - Public tenant DTOs/services from `services`.
 - `TenantService::list_active_tenant_ids_after(after: Option<Uuid>, limit: u64)`:
   returns a live, active-only UUID keyset page (limit clamped to 1..=100), ordered
-  ascending with an exclusive cursor. It does not authorize subsequent effects.
+  ascending by UUID value with an exclusive cursor, including across SQLite
+  TEXT and BLOB representations. The cursor does not require its tenant row
+  to remain present. It does not authorize subsequent effects.
 - `TenantModule` implements `RusToKModule` with `ModuleKind::Core`.
 
 ## Events
@@ -59,6 +64,10 @@
 
 ### Events / Outbox Side Effects
 - Every tenant, tenant-module, or locale-policy mutation that changes owner state must publish its lifecycle event in the same owner transaction before commit.
+- `TenantService::update_tenant` validates supplied fields and compares their
+  canonical values under the tenant write fence. An unchanged patch preserves
+  `updated_at` and emits no lifecycle event. Omitted domain preserves the claim;
+  supplied blank domain releases it when one exists.
 - Installer/bootstrap calls to `TenantService::ensure_tenant` use the same owner transaction and event contract as ordinary tenant creation.
 - Event payload and event-type format must remain backward-compatible for cross-module consumers.
 

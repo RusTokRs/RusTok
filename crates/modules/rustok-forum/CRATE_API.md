@@ -105,7 +105,7 @@ See [the decision](../../../DECISIONS/2026-10-17-forum-topic-feed-selection.md).
 - `ModerationService::*_with_audience_context(..., PortContext) -> ForumResult<()>` for reply status, topic pin/lock/status, and solution commands
 - `TaxonomyOwnerCategory`, Taxonomy-backed Category owner mutation adapters and Media owner-reference retention
 - `extract_forum_mention_candidates(document: &RichTextDocument, policy) -> ForumResult<ForumMentionCandidates>`
-- `resolve_forum_mentions(profiles, tenant_id, candidates, requested_locale, tenant_default_locale) -> ForumResult<ForumResolvedMentions>`
+- `resolve_forum_mentions(profiles: &dyn ProfileMentionReader, tenant_id, candidates, requested_locale, tenant_default_locale) -> ForumResult<ForumResolvedMentions>` uses the bounded Profiles mention port, not profile records.
 - `validate_forum_quote_references(source, references) -> ForumResult<Vec<ForumQuoteReference>>`
 - `diff_forum_mentions(previous, current) -> ForumResult<ForumMentionDiff>`
 - `ForumRevisionIdentity`, `ForumMentionRevisionProjection`, `ForumMentionEventCandidate`, `ForumQuoteReference`
@@ -339,6 +339,20 @@ remains mandatory in the canonical plan.
 - `FORUM_QUOTE_TARGET_UNAVAILABLE` safely covers missing, foreign-tenant or mismatched quoted revision identity without exposing target existence.
 - Run `node scripts/verify/verify-forum-mention-persistence.mjs` and `node scripts/verify/verify-forum-mention-integration.mjs` after changing this boundary.
 ### Mention events and relation owner read
+- The mention contract and import preparation share Profiles' public handle grammar.
+  The narrow lookup port returns only admitted tenant, user and handle identities.
+  The host publishes `SharedForumMentionReader` only when both Forum and Profiles
+  are selected. GraphQL, REST and native commands forward it; standalone and
+  import callers can bind the reader explicitly with `with_mention_reader`.
+  Plain content and moderator-audience mentions need no Profiles provider.
+  Writes containing individual mentions fail closed when the provider is absent.
+  The preflight resolves mentions through the deployment reader. At persistence,
+  Forum locks the source and passes its write transaction back to the Profiles
+  owner to recheck exact identity, active status and mention visibility. On
+  PostgreSQL the matching profile rows are share-locked in user-ID order until
+  the content, relation and events commit or roll back. SQLite uses the same
+  caller transaction, without a second pool connection.
+
 - `ForumMentionEvent` is a sealed `rustok-events` family with v1 `forum.mention.user_added` and `forum.mention.audience_added` contracts.
 - Event payloads contain the source kind/ID/relation revision/locale plus resolved user ID or typed audience; they contain no contact data, profile handle snapshot or rendered body.
 - Only `MentionRelationSyncResult.added_user_ids` and `added_audiences` are published. Identical replay, removed targets and unchanged targets emit nothing.
@@ -349,6 +363,30 @@ remains mandatory in the canonical plan.
 - Invalid or unavailable relation identity returns `FORUM_RELATION_REVISION_UNAVAILABLE` without disclosing cross-tenant existence.
 - No REST or GraphQL relation endpoint is added in FORUM-12C.
 - Run `node scripts/verify/verify-forum-mention-events.mjs` after changing this boundary.
+
+### Exact storefront topic audience reads
+
+For an anonymous storefront request, the owner checks the tenant's anonymous
+reading setting before loading the topic or its deletion state. Denial returns
+absence and settings failures stay typed. The same setting is checked again
+after hydration, including for the canonical target of a redirect. A positive
+setting is only a prerequisite: status, category, channel and richer audience
+checks still apply. Authenticated storefront and owner reads retain their
+existing admission rules.
+
+### GraphQL author presentation
+
+The GraphQL paths that already return author profiles use the deployment-selected
+`rustok-profiles-ports::ProfileSummaryReader`. Queries batch exact author IDs
+for the routed tenant and locale, using the request's host-bound Profiles
+audience. Detached requests without that audience use anonymous presentation.
+The provider decides visibility; Forum never substitutes raw account data.
+A missing provider or a denied summary leaves the nullable author field empty.
+A failing configured reader remains a typed error on read queries. On mutation
+responses the author summary is optional: a presentation failure is logged
+without obscuring the successful owner command. The GraphQL type and field
+names are unchanged.
+
 ### Historical quote content read
 - `ForumQuoteContentReadService` is the single Forum owner for exact historical quote-body resolution. It accepts a target kind/ID, relation revision ID and exact locale; transports never read snapshot tables directly.
 - `resolve_public_storefront_visible` enforces anonymous-read settings, open-topic status, route-channel visibility, inherited category/topic audience and publication proof.

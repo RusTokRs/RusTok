@@ -87,7 +87,24 @@ solution reconciliation uses the same topic visibility rule.
 - uses `rustok-taxonomy` as the canonical Category owner (identity, localized copy, hierarchy, routes and presentation);
 - uses `rustok-taxonomy` as a shared dictionary for tag identity;
 - uses the Media owner port for attachment reference retention/release; Forum does not read Media tables.
-- uses `rustok-profiles` for the author presentation contract;
+- Forum Search takes its optional `rustok-profiles-ports::ProfileSummaryReader` from
+  the distribution's runtime extensions. The selected Profiles owner decides what an
+  anonymous reader may see for the exact tenant, author and document locale. Topics
+  and replies omit author identity, handle and search terms when the provider is
+  absent or the author is not admitted; no raw account fields are used as a fallback.
+  With a configured provider, read failures and inconsistent author IDs fail
+  projection instead of replacing an indexed author with an empty result.
+  This changes projection composition, not account-redaction events or existing index
+  data. Rebuild affected indexes before serving a distribution that removed Profiles
+  if its indexes still contain previously projected author fields.
+- GraphQL author presentation also uses the same optional Profiles port, with
+  the request audience attached by the host. Mention resolution uses the
+  narrower Profiles mention port and import preparation uses the published
+  handle grammar. The host selects the reader for GraphQL, REST and native
+  commands; standalone import callers bind it explicitly. Text without
+  individual mentions does not require Profiles. The final identity and mention
+  admission check runs on the borrowed Forum write transaction; PostgreSQL holds
+  the admitted profile rows until settlement;
 - uses `rustok-channel` for visibility and SEO gating;
 - the canonical `use_reactions` engagement setting is persisted in static module
   settings and consumed through the tenant-module runtime API. Forum never imports
@@ -289,3 +306,13 @@ asset against deletion.
 - [forum-24f-topic-slug-rename-graphql-transport.md](./forum-24f-topic-slug-rename-graphql-transport.md) — source-ready owner note; runtime execution and admission remain maintainer-owned.
 
 Storefront topic and category route transports bind the trusted tenant, actor and channel pair before any route lookup, including anonymous and `GONE` decisions. The same envelope validator backs quote reads. A disabled routed channel returns absence in both GraphQL and native route reads; transport or context errors are not converted into successful decisions. Source regressions are authored, not executed.
+
+
+### Concurrent tenant settings edits
+
+PostgreSQL Forum mutations that consume module settings use READ COMMITTED.
+The Modules owner takes its shared slug gate before the settings query even
+when no tenant override exists. A concurrent settings mutation yields
+`modules.static_settings_busy` rather than admitting a write on defaults.
+Read-only localized quotes use their existing snapshot without row locking.
+SQLite transaction behavior is unchanged.

@@ -30,6 +30,11 @@ impl RusToKModule for AiOrderConnectorModule {
     fn dependencies(&self) -> &[&'static str] {
         &["ai", "order"]
     }
+
+    fn is_dependency_gated_connector(&self) -> bool {
+        true
+    }
+
     fn register_runtime_extensions(
         &self,
         extensions: &mut rustok_core::ModuleRuntimeExtensions,

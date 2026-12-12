@@ -42,22 +42,37 @@ impl MigrationSource for RbacModule {
             Box::new(crate::m20261201_000243_guard_static_parent_identity::Migration),
             Box::new(crate::m20261203_000006_fence_rbac_tenant_parent_cascades::Migration),
             Box::new(crate::m20261210_000002_refresh_rbac_parent_cascade_function::Migration),
+            Box::new(crate::m20261211_000001_create_role_assignment_history::Migration),
         ]
     }
 
     fn migration_dependencies(&self) -> Vec<MigrationDependencyDescriptor> {
-        vec![MigrationDependencyDescriptor::new(
-            crate::m20261210_000002_refresh_rbac_parent_cascade_function::NAME,
-            vec!["m20261203_000006_fence_rbac_tenant_parent_cascades"],
-        )]
+        vec![
+            MigrationDependencyDescriptor::new(
+                crate::m20261210_000002_refresh_rbac_parent_cascade_function::NAME,
+                vec!["m20261203_000006_fence_rbac_tenant_parent_cascades"],
+            ),
+            MigrationDependencyDescriptor::new(
+                crate::m20261211_000001_create_role_assignment_history::NAME,
+                vec![crate::m20261210_000002_refresh_rbac_parent_cascade_function::NAME],
+            ),
+        ]
     }
 
     fn migration_safety_metadata(&self) -> Vec<MigrationSafetyMetadata> {
-        vec![MigrationSafetyMetadata::new(
+        [
             crate::m20261210_000002_refresh_rbac_parent_cascade_function::NAME,
-            MigrationSafetyClass::MaintenanceOnly,
-            MigrationPhaseConstraint::MaintenanceWindow,
-        )]
+            crate::m20261211_000001_create_role_assignment_history::NAME,
+        ]
+        .into_iter()
+        .map(|name| {
+            MigrationSafetyMetadata::new(
+                name,
+                MigrationSafetyClass::MaintenanceOnly,
+                MigrationPhaseConstraint::MaintenanceWindow,
+            )
+        })
+        .collect()
     }
 }
 

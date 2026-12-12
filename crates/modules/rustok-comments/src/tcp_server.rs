@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use rustok_api::{PortActor, PortContext, PortError, PortErrorKind};
 use tokio::{net::TcpStream, time::timeout};
 
-use crate::ports::CommentsThreadPort;
+use crate::ports::{CommentRecoveryCommand, CommentsThreadPort};
 
 use crate::tcp_protocol::{
     DEFAULT_MAX_COMMENTS_FRAME_BYTES, read_frame, validate_frame_limit, write_frame,
@@ -24,17 +24,19 @@ pub enum CommentsTcpOperation {
     ListPublicCommentsForTarget,
     UpdateComment,
     SetCommentStatus,
+    SetThreadStatus,
     DeleteComment,
 }
 
 impl CommentsTcpOperation {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::CreateComment,
         Self::GetComment,
         Self::ListCommentsForTarget,
         Self::ListPublicCommentsForTarget,
         Self::UpdateComment,
         Self::SetCommentStatus,
+        Self::SetThreadStatus,
         Self::DeleteComment,
     ];
 
@@ -46,6 +48,7 @@ impl CommentsTcpOperation {
             Self::ListPublicCommentsForTarget => "list_public_comments_for_target",
             Self::UpdateComment => "update_comment",
             Self::SetCommentStatus => "set_comment_status",
+            Self::SetThreadStatus => "set_thread_status",
             Self::DeleteComment => "delete_comment",
         }
     }
@@ -56,6 +59,7 @@ impl CommentsTcpOperation {
             Self::CreateComment
                 | Self::UpdateComment
                 | Self::SetCommentStatus
+                | Self::SetThreadStatus
                 | Self::DeleteComment
         )
     }
@@ -70,7 +74,15 @@ impl CommentsTcpOperation {
             }
             CommentsThreadRequest::UpdateComment { .. } => Self::UpdateComment,
             CommentsThreadRequest::SetCommentStatus { .. } => Self::SetCommentStatus,
+            CommentsThreadRequest::SetThreadStatus { .. } => Self::SetThreadStatus,
             CommentsThreadRequest::DeleteComment { .. } => Self::DeleteComment,
+            // Recovery requires the same authority class as the original write;
+            // the signed complete request also binds the recovery-only shape.
+            CommentsThreadRequest::RecoverCommentCommand { command, .. } => match command {
+                CommentRecoveryCommand::Update(_) => Self::UpdateComment,
+                CommentRecoveryCommand::Moderate(_) => Self::SetCommentStatus,
+                CommentRecoveryCommand::Delete(_) => Self::DeleteComment,
+            },
         }
     }
 }
@@ -359,7 +371,9 @@ fn replace_request_context(request: &mut CommentsThreadRequest, trusted: PortCon
         | CommentsThreadRequest::ListPublicCommentsForTarget { context, .. }
         | CommentsThreadRequest::UpdateComment { context, .. }
         | CommentsThreadRequest::SetCommentStatus { context, .. }
-        | CommentsThreadRequest::DeleteComment { context, .. } => *context = trusted,
+        | CommentsThreadRequest::SetThreadStatus { context, .. }
+        | CommentsThreadRequest::DeleteComment { context, .. }
+        | CommentsThreadRequest::RecoverCommentCommand { context, .. } => *context = trusted,
     }
 }
 
@@ -422,13 +436,24 @@ async fn dispatch_request(
             .set_comment_status(context, comment_id, request)
             .await
             .map(|comment| CommentsThreadResponse::Comment(Box::new(comment))),
+        CommentsThreadRequest::SetThreadStatus {
+            context, thread_id, request,
+        } => provider
+            .set_thread_status(context, thread_id, request)
+            .await
+            .map(|thread| CommentsThreadResponse::Thread(Box::new(thread))),
         CommentsThreadRequest::DeleteComment {
             context,
             comment_id,
+            expected_revision,
         } => provider
-            .delete_comment(context, comment_id)
+            .delete_comment(context, comment_id, expected_revision)
             .await
             .map(|()| CommentsThreadResponse::Deleted),
+        CommentsThreadRequest::RecoverCommentCommand { context, comment_id, target_type, command } => provider
+            .recover_comment_command(context, comment_id, target_type, command)
+            .await
+            .map(CommentsThreadResponse::Recovered),
     }
 }
 
@@ -483,6 +508,7 @@ mod tests {
         assert!(CommentsTcpOperation::CreateComment.is_write());
         assert!(CommentsTcpOperation::UpdateComment.is_write());
         assert!(CommentsTcpOperation::SetCommentStatus.is_write());
+        assert!(CommentsTcpOperation::SetThreadStatus.is_write());
         assert!(CommentsTcpOperation::DeleteComment.is_write());
         assert!(!CommentsTcpOperation::GetComment.is_write());
         assert!(!CommentsTcpOperation::ListCommentsForTarget.is_write());

@@ -17,11 +17,11 @@ async-trait.workspace = true
 chrono.workspace = true
 rustok-api.workspace = true
 rustok-core.workspace = true
-rustok-marketplace-allocation = { path = "../rustok-marketplace-allocation" }
-rustok-marketplace-commission = { path = "../rustok-marketplace-commission" }
-rustok-marketplace-balance = { path = "../rustok-marketplace-balance" }
+rustok-marketplace-allocation = { workspace = true, features = ["server"] }
+rustok-marketplace-commission = { workspace = true, features = ["server"] }
+rustok-marketplace-balance = { workspace = true, features = ["server"] }
 rustok-marketplace-listing = { path = "../rustok-marketplace-listing" }
-rustok-marketplace-payout = { path = "../rustok-marketplace-payout" }
+rustok-marketplace-payout = { workspace = true, features = ["server"] }
 rustok-marketplace-seller.workspace = true
 serde.workspace = true
 sea-orm-migration.workspace = true

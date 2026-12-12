@@ -20,9 +20,13 @@ use crate::{
 
 const SOURCE: &str = "forum";
 const EVENT: &str = "forum.mention.user_added";
-const UNKNOWN: &str = "NOTIFICATION_EMAIL_OUTCOME_UNKNOWN";
-const REFUSED: &str = "NOTIFICATION_EMAIL_REFUSED";
+pub(crate) const UNKNOWN: &str = "NOTIFICATION_EMAIL_OUTCOME_UNKNOWN";
+pub(crate) const REFUSED: &str = "NOTIFICATION_EMAIL_REFUSED";
+const SAFE_RETRY: &str = "NOTIFICATION_EMAIL_NOT_ACCEPTED_RETRYABLE";
+const EXHAUSTED: &str = "NOTIFICATION_EMAIL_RETRY_EXHAUSTED";
+const CANCELLED: &str = "NOTIFICATION_EMAIL_ELIGIBILITY_CHANGED";
 const LEASE_SECONDS: i64 = 60;
+const MAX_ATTEMPTS: i32 = 5;
 
 /// Exact recipient information resolved by the host's trusted Auth, locale and storefront adapters.
 pub struct MentionEmailRecipient {
@@ -40,6 +44,8 @@ pub struct MentionEmailMessage {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MentionEmailOutcome {
     Accepted,
+    /// The channel has affirmative evidence that SMTP did not accept the message.
+    RetryableNotAccepted,
     Refused,
     Unknown,
 }
@@ -53,7 +59,9 @@ pub trait MentionEmailChannel: Send + Sync {
         recipient_id: Uuid,
     ) -> NotificationResult<Option<MentionEmailRecipient>>;
 
-    /// Sends the localized template with a bounded transport deadline. A lost response is `Unknown`.
+    /// Sends the localized template with a bounded transport deadline.
+    /// Only an explicit temporary SMTP refusal or a proven pre-send failure
+    /// may return `RetryableNotAccepted`; a lost response is `Unknown`.
     async fn send(&self, message: MentionEmailMessage) -> MentionEmailOutcome;
 }
 
@@ -61,6 +69,7 @@ pub trait MentionEmailChannel: Send + Sync {
 pub enum MentionEmailDispatch {
     Ineligible,
     InFlight,
+    RetryScheduled,
     Accepted,
     Refused,
     ReconciliationRequired,
@@ -104,18 +113,28 @@ impl MentionEmailDelivery {
             return Ok(MentionEmailDispatch::Ineligible);
         };
         let key = format!("forum-mention-email:{notification_id}");
-        if let Some(attempt) = self.attempt(tenant_id, &key).await? {
-            return self.existing_outcome(attempt).await;
+        let existing = self.attempt(tenant_id, &key).await?;
+        if let Some(attempt) = existing.as_ref() {
+            if !retryable_attempt(attempt)
+                || attempt.next_attempt_at.is_none_or(|at| at > Utc::now().fixed_offset())
+            {
+                return self.existing_outcome(attempt.clone()).await;
+            }
         }
         let Some(consent) = enrollment::Entity::find_by_id((tenant_id, item.recipient_id))
             .one(&self.db)
             .await?
         else {
-            return Ok(MentionEmailDispatch::Ineligible);
+            return self.cancel_retry(existing.as_ref()).await;
         };
         let Some(enrolled_at) = consent.enrolled_at else {
-            return Ok(MentionEmailDispatch::Ineligible);
+            return self.cancel_retry(existing.as_ref()).await;
         };
+        if existing.as_ref().is_some_and(|attempt| {
+            attempt.mention_email_enrollment_revision != Some(consent.revision)
+        }) {
+            return self.cancel_retry(existing.as_ref()).await;
+        }
         let source = self
             .sources
             .get_by_str(SOURCE)
@@ -138,12 +157,12 @@ impl MentionEmailDelivery {
                 crate::NotificationProviderError::InvalidEvent
                 | crate::NotificationProviderError::Rejected,
             ) => {
-                return Ok(MentionEmailDispatch::Ineligible);
+                return self.cancel_retry(existing.as_ref()).await;
             }
             Err(error) => return Err(error.into()),
         };
         if occurred_at <= enrolled_at.timestamp_micros() {
-            return Ok(MentionEmailDispatch::Ineligible);
+            return self.cancel_retry(existing.as_ref()).await;
         }
         if self
             .inbox
@@ -155,14 +174,15 @@ impl MentionEmailDelivery {
             .await?
             == NotificationInboxOpenDecision::Unavailable
         {
-            return Ok(MentionEmailDispatch::Ineligible);
+            return self.cancel_retry(existing.as_ref()).await;
         }
         let Some(recipient) = self.channel.recipient(tenant_id, item.recipient_id).await? else {
-            return Ok(MentionEmailDispatch::Ineligible);
+            return self.cancel_retry(existing.as_ref()).await;
         };
 
-        let delivery_id = Uuid::new_v4();
-        let fence = delivery_id.to_string();
+        let delivery_id = existing.as_ref().map_or_else(Uuid::new_v4, |row| row.id);
+        let attempt_count = existing.as_ref().map_or(1, |row| row.attempt_count + 1);
+        let fence = Uuid::new_v4().to_string();
         let txn = self.db.begin().await?;
         // This conditional write holds the exact consent row through attempt admission.
         let locked = enrollment::Entity::update_many()
@@ -178,38 +198,63 @@ impl MentionEmailDelivery {
             .await?;
         if locked.rows_affected == 0 {
             txn.rollback().await?;
-            return Ok(MentionEmailDispatch::Ineligible);
+            return self.cancel_retry(existing.as_ref()).await;
         }
         let now = Utc::now().fixed_offset();
         let expires_at = now + Duration::seconds(LEASE_SECONDS);
-        let insert = delivery_attempt::Entity::insert(delivery_attempt::ActiveModel {
-            id: Set(delivery_id),
-            tenant_id: Set(tenant_id),
-            notification_id: Set(notification_id),
-            recipient_id: Set(item.recipient_id),
-            channel: Set(NotificationChannel::Email),
-            status: Set(DeliveryStatus::Leased),
-            idempotency_key: Set(key.clone()),
-            attempt_count: Set(1),
-            lease_owner: Set(Some(fence.clone())),
-            lease_expires_at: Set(Some(expires_at)),
-            created_at: Set(now),
-            updated_at: Set(now),
-            ..Default::default()
-        })
-        .on_conflict(
-            sea_orm::sea_query::OnConflict::columns([
-                delivery_attempt::Column::TenantId,
-                delivery_attempt::Column::Channel,
-                delivery_attempt::Column::IdempotencyKey,
-            ])
-            .do_nothing()
-            .to_owned(),
-        )
-        .exec_without_returning(&txn)
-        .await?;
+        let written = if let Some(previous) = existing.as_ref() {
+            use delivery_attempt::Column;
+            delivery_attempt::Entity::update_many()
+                .filter(Column::TenantId.eq(tenant_id))
+                .filter(Column::Id.eq(delivery_id))
+                .filter(Column::Status.eq(DeliveryStatus::RetryableError))
+                .filter(Column::LastErrorCode.eq(SAFE_RETRY))
+                .filter(Column::AttemptCount.eq(previous.attempt_count))
+                .filter(Column::MentionEmailEnrollmentRevision.eq(consent.revision))
+                .filter(Column::NextAttemptAt.lte(now))
+                .set(delivery_attempt::ActiveModel {
+                    status: Set(DeliveryStatus::Leased),
+                    attempt_count: Set(attempt_count),
+                    next_attempt_at: Set(None),
+                    lease_owner: Set(Some(fence.clone())),
+                    lease_expires_at: Set(Some(expires_at)),
+                    updated_at: Set(now),
+                    ..Default::default()
+                })
+                .exec(&txn)
+                .await?
+                .rows_affected
+        } else {
+            delivery_attempt::Entity::insert(delivery_attempt::ActiveModel {
+                id: Set(delivery_id),
+                tenant_id: Set(tenant_id),
+                notification_id: Set(notification_id),
+                recipient_id: Set(item.recipient_id),
+                channel: Set(NotificationChannel::Email),
+                status: Set(DeliveryStatus::Leased),
+                idempotency_key: Set(key.clone()),
+                attempt_count: Set(1),
+                mention_email_enrollment_revision: Set(Some(consent.revision)),
+                lease_owner: Set(Some(fence.clone())),
+                lease_expires_at: Set(Some(expires_at)),
+                created_at: Set(now),
+                updated_at: Set(now),
+                ..Default::default()
+            })
+            .on_conflict(
+                sea_orm::sea_query::OnConflict::columns([
+                    delivery_attempt::Column::TenantId,
+                    delivery_attempt::Column::Channel,
+                    delivery_attempt::Column::IdempotencyKey,
+                ])
+                .do_nothing()
+                .to_owned(),
+            )
+            .exec_without_returning(&txn)
+            .await?
+        };
         txn.commit().await?;
-        if insert == 0 {
+        if written == 0 {
             let attempt = self
                 .attempt(tenant_id, &key)
                 .await?
@@ -217,25 +262,75 @@ impl MentionEmailDelivery {
             return self.existing_outcome(attempt).await;
         }
 
-        let outcome = if Utc::now().fixed_offset() >= expires_at {
-            MentionEmailOutcome::Unknown
+        // A timeout before polling the channel is known not to have sent.
+        // Once the channel is polled, a deadline expiry is ambiguous.
+        let remaining = (expires_at - Utc::now().fixed_offset())
+            .to_std()
+            .unwrap_or_default();
+        let outcome = if remaining.is_zero() {
+            MentionEmailOutcome::RetryableNotAccepted
         } else {
-            self.channel
-                .send(MentionEmailMessage {
+            match tokio::time::timeout(
+                remaining,
+                self.channel.send(MentionEmailMessage {
                     tenant_id,
                     delivery_id,
                     recipient,
-                })
-                .await
+                }),
+            )
+            .await
+            {
+                Ok(outcome) => outcome,
+                Err(_) => MentionEmailOutcome::Unknown,
+            }
         };
-        if !self.settle(tenant_id, delivery_id, &fence, outcome).await? {
-            return Ok(MentionEmailDispatch::ReconciliationRequired);
+        if let Some(result) = self
+            .settle(tenant_id, delivery_id, &fence, attempt_count, outcome)
+            .await?
+        {
+            return Ok(result);
         }
-        Ok(match outcome {
-            MentionEmailOutcome::Accepted => MentionEmailDispatch::Accepted,
-            MentionEmailOutcome::Refused => MentionEmailDispatch::Refused,
-            MentionEmailOutcome::Unknown => MentionEmailDispatch::ReconciliationRequired,
-        })
+        let current = self
+            .attempt(tenant_id, &key)
+            .await?
+            .ok_or(NotificationError::SourceIdentityConflict)?;
+        Ok(stored_outcome(&current))
+    }
+
+    /// Only an explicitly safe refusal can be cancelled before its next claim.
+    /// The old attempt identity is never used to overwrite a concurrent claim.
+    async fn cancel_retry(
+        &self,
+        existing: Option<&delivery_attempt::Model>,
+    ) -> NotificationResult<MentionEmailDispatch> {
+        let Some(attempt) = existing else {
+            return Ok(MentionEmailDispatch::Ineligible);
+        };
+        use delivery_attempt::Column;
+        let write = delivery_attempt::Entity::update_many()
+            .filter(Column::TenantId.eq(attempt.tenant_id))
+            .filter(Column::Id.eq(attempt.id))
+            .filter(Column::Status.eq(DeliveryStatus::RetryableError))
+            .filter(Column::LastErrorCode.eq(SAFE_RETRY))
+            .filter(Column::AttemptCount.eq(attempt.attempt_count))
+            .set(delivery_attempt::ActiveModel {
+                status: Set(DeliveryStatus::Cancelled),
+                next_attempt_at: Set(None),
+                last_error_code: Set(Some(CANCELLED.into())),
+                last_error_message: Set(None),
+                updated_at: Set(Utc::now().fixed_offset()),
+                ..Default::default()
+            })
+            .exec(&self.db)
+            .await?;
+        if write.rows_affected == 1 {
+            return Ok(MentionEmailDispatch::Ineligible);
+        }
+        let current = self
+            .attempt(attempt.tenant_id, &attempt.idempotency_key)
+            .await?
+            .ok_or(NotificationError::SourceIdentityConflict)?;
+        self.existing_outcome(current).await
     }
 
     async fn attempt(
@@ -265,16 +360,17 @@ impl MentionEmailDelivery {
             let fence = attempt
                 .lease_owner
                 .ok_or(NotificationError::SourceIdentityConflict)?;
-            if self
+            if let Some(result) = self
                 .settle(
                     attempt.tenant_id,
                     attempt.id,
                     &fence,
+                    attempt.attempt_count,
                     MentionEmailOutcome::Unknown,
                 )
                 .await?
             {
-                return Ok(MentionEmailDispatch::ReconciliationRequired);
+                return Ok(result);
             }
             let current = self
                 .attempt(attempt.tenant_id, &attempt.idempotency_key)
@@ -290,40 +386,71 @@ impl MentionEmailDelivery {
         tenant_id: Uuid,
         delivery_id: Uuid,
         fence: &str,
+        attempt_count: i32,
         outcome: MentionEmailOutcome,
-    ) -> NotificationResult<bool> {
+    ) -> NotificationResult<Option<MentionEmailDispatch>> {
         use delivery_attempt::Column;
 
         let now = Utc::now().fixed_offset();
-        let (status, code, sent_at) = match outcome {
-            MentionEmailOutcome::Accepted => (DeliveryStatus::Sent, None, Some(now)),
-            MentionEmailOutcome::Refused => (DeliveryStatus::PermanentError, Some(REFUSED), None),
-            MentionEmailOutcome::Unknown => (DeliveryStatus::PermanentError, Some(UNKNOWN), None),
+        let (status, code, sent_at, next_attempt_at, dispatch) = match outcome {
+            MentionEmailOutcome::Accepted => (
+                DeliveryStatus::Sent, None, Some(now), None, MentionEmailDispatch::Accepted,
+            ),
+            MentionEmailOutcome::RetryableNotAccepted if attempt_count < MAX_ATTEMPTS => (
+                DeliveryStatus::RetryableError,
+                Some(SAFE_RETRY),
+                None,
+                Some(now + Duration::seconds(30 * (1_i64 << (attempt_count - 1).clamp(0, 3)))),
+                MentionEmailDispatch::RetryScheduled,
+            ),
+            MentionEmailOutcome::RetryableNotAccepted => (
+                DeliveryStatus::PermanentError, Some(EXHAUSTED), None, None, MentionEmailDispatch::Refused,
+            ),
+            MentionEmailOutcome::Refused => (
+                DeliveryStatus::PermanentError, Some(REFUSED), None, None, MentionEmailDispatch::Refused,
+            ),
+            MentionEmailOutcome::Unknown => (
+                DeliveryStatus::PermanentError, Some(UNKNOWN), None, None, MentionEmailDispatch::ReconciliationRequired,
+            ),
         };
         let write = delivery_attempt::Entity::update_many()
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::Id.eq(delivery_id))
             .filter(Column::Status.eq(DeliveryStatus::Leased))
             .filter(Column::LeaseOwner.eq(fence))
-            .col_expr(Column::Status, Expr::value(status))
-            .col_expr(Column::LeaseOwner, Expr::value(None::<String>))
-            .col_expr(
-                Column::LeaseExpiresAt,
-                Expr::value(None::<chrono::DateTime<chrono::FixedOffset>>),
-            )
-            .col_expr(Column::LastErrorCode, Expr::value(code))
-            .col_expr(Column::SentAt, Expr::value(sent_at))
-            .col_expr(Column::UpdatedAt, Expr::value(now))
+            .filter(Column::AttemptCount.eq(attempt_count))
+            .set(delivery_attempt::ActiveModel {
+                status: Set(status),
+                lease_owner: Set(None),
+                lease_expires_at: Set(None),
+                next_attempt_at: Set(next_attempt_at),
+                last_error_code: Set(code.map(str::to_string)),
+                last_error_message: Set(None),
+                sent_at: Set(sent_at),
+                updated_at: Set(now),
+                ..Default::default()
+            })
             .exec(&self.db)
             .await?;
-        Ok(write.rows_affected == 1)
+        Ok((write.rows_affected == 1).then_some(dispatch))
     }
+}
+
+fn retryable_attempt(attempt: &delivery_attempt::Model) -> bool {
+    attempt.status == DeliveryStatus::RetryableError
+        && attempt.last_error_code.as_deref() == Some(SAFE_RETRY)
+        && (1..MAX_ATTEMPTS).contains(&attempt.attempt_count)
+        && attempt.mention_email_enrollment_revision.is_some_and(|revision| revision > 0)
+        && attempt.next_attempt_at.is_some()
 }
 
 fn stored_outcome(attempt: &delivery_attempt::Model) -> MentionEmailDispatch {
     match (attempt.status, attempt.last_error_code.as_deref()) {
         (DeliveryStatus::Sent, _) => MentionEmailDispatch::Accepted,
-        (DeliveryStatus::PermanentError, Some(REFUSED)) => MentionEmailDispatch::Refused,
+        (DeliveryStatus::Leased, _) => MentionEmailDispatch::InFlight,
+        (DeliveryStatus::RetryableError, _) if retryable_attempt(attempt) => MentionEmailDispatch::RetryScheduled,
+        (DeliveryStatus::Cancelled, _) => MentionEmailDispatch::Ineligible,
+        (DeliveryStatus::PermanentError, Some(REFUSED | EXHAUSTED)) => MentionEmailDispatch::Refused,
         _ => MentionEmailDispatch::ReconciliationRequired,
     }
 }

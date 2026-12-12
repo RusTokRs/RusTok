@@ -41,11 +41,11 @@ if (validation < 0 || emission < 0 || validation >= emission) {
 const sqlPath = 'crates/modules/rustok-index/src/application/postgres_query_sql.rs';
 const sql = requireMarkers(sqlPath, [
   'pub(super) fn compile_postgres_plan(',
-  'let mut many_relations = Vec::new();',
+  'let mut many_relations = Vec::with_capacity(plan.many_projections.len());',
   'for join in plan.outer_joins()',
   'if field.traverses_many {',
   'for (index, projection) in plan.many_projections.iter().enumerate()',
-  'let aggregate = compile_many_projection(plan, projection, index, &mut bindings)?;',
+  'let aggregate = compile_many_projection(plan, projection, index, bindings)?;',
   'CompiledManyRelationColumn',
   'fn compile_many_projection(',
   'WITH bounded_many AS MATERIALIZED',
@@ -59,11 +59,13 @@ const sql = requireMarkers(sqlPath, [
   '.ordinal ASC',
   'fn compile_many_exists(',
   'EXISTS ({wrapper}{expression})',
-  'compile_keyset(plan, cursor, &mut bindings)?',
+  'compile_keyset(plan, &order_keys, cursor, &mut bindings)?',
   'ASC NULLS LAST',
   'DESC NULLS FIRST',
   'SELECT COUNT(*)::bigint AS \\"__exact_count\\"',
   'bindings.finish()?',
+  'let base = compile_base(plan, &mut bindings, joins);',
+  'field.path.links().starts_with(&join.path)',
 ]);
 
 requireMarkers('crates/modules/rustok-index/src/application/postgres_value_sql.rs', [
@@ -76,8 +78,8 @@ requireMarkers('crates/modules/rustok-index/src/application/postgres_value_sql.r
   'IndexValueType::Timestamp => format!("(left({text}, -1) COLLATE \\"C\\")")',
 ]);
 
-const basePosition = sql.indexOf('let base = compile_base(plan, &mut bindings);');
-const projectionPosition = sql.indexOf('for (index, projection) in plan.many_projections.iter().enumerate()');
+const basePosition = sql.indexOf('let base = compile_base(plan, &mut bindings, plan.outer_joins());');
+const projectionPosition = sql.indexOf('compile_many_projections(plan, &mut select, &mut bindings)?');
 const filterPosition = sql.indexOf('predicates.push(compile_filter(plan, filter, &mut bindings)?);');
 const paginationPosition = sql.indexOf('let pagination = compile_pagination(&plan.pagination, &mut bindings)?;');
 if (

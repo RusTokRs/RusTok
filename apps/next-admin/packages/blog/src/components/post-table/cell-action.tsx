@@ -44,7 +44,24 @@ interface CellActionProps {
   onChanged: () => void;
 }
 
-export const CellAction: React.FC<CellActionProps> = ({ data, gqlOpts, onChanged }) => {
+// Table rows can be reused by React after a page, identity or locale change.
+// Keep confirmation dialogs and one-time preview secrets scoped to the record.
+export const CellAction: React.FC<CellActionProps> = (props) => (
+  <ScopedCellAction
+    key={JSON.stringify([
+      props.gqlOpts.expectedSessionId,
+      props.gqlOpts.tenantId,
+      props.gqlOpts.tenantSlug,
+      props.gqlOpts.locale,
+      props.data.id,
+      props.data.status,
+      props.data.effectiveLocale
+    ])}
+    {...props}
+  />
+);
+
+const ScopedCellAction: React.FC<CellActionProps> = ({ data, gqlOpts, onChanged }) => {
   const t = useTranslations('blog');
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState(false);
@@ -64,8 +81,10 @@ export const CellAction: React.FC<CellActionProps> = ({ data, gqlOpts, onChanged
   };
   const router = useRouter();
 
+  const canDelete = data.status === 'DRAFT' || data.status === 'ARCHIVED';
+
   const onDelete = async () => {
-    if (!beginAction()) return;
+    if (!canDelete || !beginAction()) return;
     try {
       await deletePost(data.id, gqlOpts);
       toast.success(t('table.deleted'));
@@ -210,11 +229,15 @@ export const CellAction: React.FC<CellActionProps> = ({ data, gqlOpts, onChanged
               {t('preview.title')}
             </DropdownMenuItem>
           )}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem disabled={loading} onClick={() => setOpen(true)}>
-            <IconTrash className='mr-2 h-4 w-4' />
-            {t('table.delete')}
-          </DropdownMenuItem>
+          {canDelete && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem disabled={loading} onClick={() => setOpen(true)}>
+                <IconTrash className='mr-2 h-4 w-4' />
+                {t('table.delete')}
+              </DropdownMenuItem>
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
     </>

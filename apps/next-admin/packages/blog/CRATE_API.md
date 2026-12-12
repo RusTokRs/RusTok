@@ -79,3 +79,19 @@ timezone. Pure status presentation lives in `model/presentation.ts`. Its Node
 regressions execute the actual async detail component with injected owner and
 host i18n ports, then inspect its returned React tree against real Fluent
 catalogs and formatter output; they do not certify DOM rendering or a browser.
+
+Moderation in Next retains one complete command per actor, tenant and post in
+session storage before dispatch. An ambiguous error or reload exposes an explicit
+retry of that frozen command; no new decision can replace it. Only an explicit
+true acknowledgement or owner-confirmed rejection metadata clears the exact
+record. Only the currently mounted journal instance may consume a terminal
+outcome; a retired instance leaves the retained command for explicit replay.
+New decisions also require the current queue object, invalidated synchronously
+on acknowledgement or page navigation. Storage errors block dispatch. Attempt-local errors and false or absent
+acknowledgements remain uncertain; recovery may require operator investigation. Browser execution
+remains open. The retained command includes the exact observed revision as a
+decimal string (not a JavaScript number); queue identity checks include that
+revision. The Comments owner performs CAS under its lock before a new mutation
+or status no-op. Leptos retains the same logical command across its native and
+GraphQL paths. Existing unresolved journals without a revision require operator
+reconciliation; do not manufacture a revision or replacement command.

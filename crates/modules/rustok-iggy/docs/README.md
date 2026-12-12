@@ -282,3 +282,147 @@ as poison; they require `PersistentContractConsumerGroup`. The legacy
 `receive` method is a compatibility projection and discards the typed
 failure from its return value, so poison-aware callers must use
 `receive_delivery` from the first read.
+
+### Exact offline rebind floor
+
+Global journal preflight requires the stopped replication slot's confirmed
+flush LSN to equal the durable admitted LSN, with the closed drain marker
+between the initial and confirmed positions. Same-route recovery may replay
+an admitted but unconfirmed interval; this is not safe across broker routes.
+The global check also rejects RLS-filtered publication, completion or journal
+visibility. The narrower owner-local drain observation is unchanged. No
+checkpoint rebind or durable replay floor installation is performed here.
+
+### Retained offline rebind observations
+
+The PostgreSQL-only journal observation migration adds immutable audit history
+for versioned global preflight evidence. Storage uses exact operator and
+payload readback on the caller's fenced transaction; an ID cannot be reused
+with different evidence. It deliberately has no foreign key to the mutable
+current checkpoint or drain: observations are historical, not an admission
+fence, and must not prevent cancelling an abandoned drain. No runtime path
+consumes these records as authority. They are not a durable replay floor.
+
+### First-generation publication settlement
+
+Global rebind preflight now requires exact single-generation host history:
+all global publication IDs have exactly one canonical host completion on the
+current route, every completion belongs to a publication, and no physical
+completion coordinate identifies multiple events. Other route/group history
+blocks the operation rather than being filtered away. The existing retained
+tail checks still apply. This is deliberately conservative because the current
+publication ledger contains no route or generation provenance. It neither
+infers the event topic from its opaque publication hash nor equates that hash
+with the completion's raw broker payload hash. A durable generation-aware
+replay/settlement floor and successor admission are prerequisites to actually
+changing the route. The standalone retirement path retains its existing
+contract. Source PostgreSQL regression authored, unrun.
+
+### Publication generation provenance
+
+The PostgreSQL publication-scope migration adds checkpoint generation (initially
+1) and immutable generation, route and canonical topic to every new publication
+reservation. The existing global event-ID primary key and semantic digest remain
+authoritative across all generations. Exact historical replays do not emit new
+WAL. Existing rows remain explicitly unscoped; no guessed backfill is applied.
+The insertion guard rejects missing/mismatched scope and the existing admission
+guard remains in force. Apply with writers stopped and upgrade all journal
+writers together: older binaries cannot create new unscoped reservations after
+the migration. Rollback is blocked once scoped publications exist or generation
+has advanced. Global first-rebind preflight additionally compares scoped
+publication topic and route with canonical host completions and rejects any
+checkpoint generation other than 1. This does not advance the generation,
+change the checkpoint route, install a replay floor or activate successors.
+
+Host module delivery verifies the semantic publication digest and exact active
+journal route/generation/topic before running effects. Historical unscoped
+rows are allowed only in generation 1. Raw broker payload digest remains a
+separate completion replay check. The completion transaction fences offline
+preflight before effects, and holds a shared admission row lock until commit.
+Generation advancement and checkpoint rebinding are not implemented here.
+
+### Closed first journal rebind
+
+The first closed transition atomically records the fresh global observation
+and exact drain/replay boundary, then changes the checkpoint route and
+generation from 1 to 2 without advancing LSNs. The admission foreign key
+keeps the old drain marker closed. Checkpoint updates in generation 2 and
+normal publisher/host consumer startup are refused pending a separate
+activation protocol. Publisher startup takes a transaction-bound checkpoint
+relation lock until replication has started. This is not a live migration:
+external broker and owner workers must remain stopped and no runtime is
+activated. A committed transition cannot be rolled back by migration.
+
+### Publisher delivery provenance and replay-floor guard
+
+The journal publisher captures its generation and initial replay boundary
+during fenced startup. Before sending each WAL event it verifies the active
+slot PID, route, generation, retained position and exact semantic publication
+identity under a checkpoint relation fence retained through broker send.
+Unscoped legacy publications are accepted only in generation 1. Transactions
+at or below the generation floor fail without sending; heartbeat and WAL
+feedback also require the captured generation and a slot at or above the
+floor. The generation 2 floor is defined by the immutable closed transition,
+not the original checkpoint initial LSN. Generation 2 startup remains
+disabled until the successor release protocol and owner startup are wired.
+The new per-event SQL read and transaction add overhead; this is intentional
+to enforce provenance before broker side effects.
+
+The first successor release records immutable authorization tied to the closed
+transition observation. The live drain marker can only be cleared once the
+release exists, and a deferred constraint requires both in one transaction.
+The historical floor remains fixed; generation 2 checkpoint updates are
+monotonic and cannot change route or slot identity. Publisher and consumers
+require the release, and the consumer group inventory is checked at startup.
+Further route transitions remain unsupported. Generation 2 retirement requires
+the Events-owned offline global settlement and Outbox transition. External
+deployment quiescence is still required.
+
+Generation 2 consumer startup reuses the existing initialized-boundary
+verification against its immutable pristine target boundary, before and
+after joining. Matching names alone do not establish group identity.
+No offset seeding or cursor rewind is performed; already advanced running
+groups may restart on the same admitted incarnation. Later destructive
+broker administration is outside this startup observation.
+
+### Same-route drain lifecycle after successor release
+
+A released successor can pause writes with begin-drain and reopen the exact
+new drain with cancel-drain. Both operations lock live admission before
+validating the checkpoint generation, bound slot and immutable release floor.
+The new boundary must be strictly above the historical replay floor. These
+operations do not change the broker route, owner admission epoch or replay
+floor. Further rebind and the ordinary single-generation retirement proof
+remain refused for generation 2; that proof is not reusable across routes.
+
+Two-generation host settlement is now available as a read-only maintenance
+check. Each publication must have one canonical host completion on its
+recorded route and topic; legacy unscoped rows belong only to the predecessor.
+Historical tails come from the retained closed transition and current tails
+from the stopped successor, whose group and partition incarnations must
+match the released inventory. Unknown, duplicate, missing or mismatched
+evidence is refused. Exact confirmed/admitted WAL equality is required above
+the original release floor. This diagnostic is not authority for generation 2
+retirement or completion deletion. Events uses its full global settlement
+transaction to call the Iggy-owned retirement primitive and persist Outbox;
+see the [server operator procedure](../../../../apps/server/docs/event-transport.md#atomic-retirement-of-the-released-successor-to-outbox). Runtime verification remains pending.
+
+### Retired host completion compaction
+
+After the released successor is permanently retired into Outbox, the Events
+operator can losslessly fold host completion rows into publication identities.
+The `iggy_host_completion_evidence` projection reconstructs both retained and
+transferred records. No publication identity, owner/neutral receipt or replay
+floor is removed. See the
+[server operator procedure](../../../../apps/server/docs/event-transport.md#safe-host-completion-compaction).
+Storage regression and live runtime verification remain pending.
+
+### Finality and cross-profile identities
+
+The checkpoint-finality migration freezes the retired checkpoint and prevents
+regression of its admitted WAL floor or replacement of its physical identity.
+Canonical journal publication rejects UUIDs reserved by historical Outbox
+identity storage when present; new standalone installations need no Outbox
+schema. Conversely, Outbox consults permanent Iggy UUIDs before publishing
+new work after retirement. These checks do not authorize live profile changes
+or replace external quiescence. Runtime verification remains pending.

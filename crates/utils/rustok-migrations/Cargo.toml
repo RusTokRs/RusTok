@@ -119,16 +119,16 @@ rustok-region = { workspace = true, optional = true }
 rustok-pricing = { workspace = true, optional = true }
 rustok-inventory = { workspace = true, optional = true }
 rustok-accounting = { workspace = true, optional = true }
-rustok-order = { workspace = true, optional = true }
+rustok-order = { workspace = true, optional = true, features = ["migrations"] }
 rustok-payment = { workspace = true, optional = true }
 rustok-fulfillment = { workspace = true, optional = true }
-rustok-commerce = { workspace = true, optional = true }
+rustok-commerce = { workspace = true, optional = true, features = ["migrations"] }
 rustok-marketplace-seller = { workspace = true, optional = true }
 rustok-marketplace-listing = { workspace = true, optional = true }
-rustok-marketplace-allocation = { workspace = true, optional = true }
-rustok-marketplace-commission = { workspace = true, optional = true }
-rustok-marketplace-balance = { workspace = true, optional = true }
-rustok-marketplace-payout = { workspace = true, optional = true }
+rustok-marketplace-allocation = { workspace = true, optional = true, features = ["migrations"] }
+rustok-marketplace-commission = { workspace = true, optional = true, features = ["migrations"] }
+rustok-marketplace-balance = { workspace = true, optional = true, features = ["migrations"] }
+rustok-marketplace-payout = { workspace = true, optional = true, features = ["migrations"] }
 rustok-moderation = { workspace = true, optional = true, features = ["server"] }
 rustok-content = { workspace = true, optional = true }
 rustok-digital-key = { workspace = true, optional = true, default-features = false }
@@ -142,8 +142,8 @@ rustok-index = { workspace = true, optional = true }
 rustok-search = { workspace = true, optional = true }
 rustok-taxonomy = { workspace = true, optional = true }
 rustok-workflow = { workspace = true, optional = true }
-rustok-media = { workspace = true, optional = true }
-rustok-profiles = { workspace = true, optional = true, features = ["server"] }
+rustok-media = { path = "../../modules/rustok-media", default-features = false, optional = true, features = ["migrations"] }
+rustok-profiles = { workspace = true, default-features = false, optional = true, features = ["migrations"] }
 rustok-social-graph = { workspace = true, optional = true }
 rustok-translation = { workspace = true, optional = true }
 rustok-ai = { workspace = true, optional = true, default-features = false, features = ["migrations"] }

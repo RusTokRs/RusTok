@@ -5,6 +5,8 @@ use rustok_api::{PortContext, PortError, PortErrorKind};
 use rustok_commerce_foundation::error::{CommerceError, CommerceResult};
 use rustok_core::events::TransactionalEventBus;
 
+mod base_price_refresh;
+mod base_price_sweep;
 pub mod commands;
 pub mod projections;
 pub mod queries;
@@ -13,7 +15,16 @@ pub mod scope;
 mod storefront_card_prices;
 pub mod types;
 
+pub use base_price_refresh::{
+    BasePriceRefreshConfiguration, DeletedBasePriceProof, PendingBasePriceRefresh,
+    PendingBasePriceRefreshPage,
+};
+pub use base_price_sweep::BasePriceSweepLease;
 pub(crate) use resolution::ResolutionError;
+pub use storefront_card_prices::{
+    StorefrontVariantBasePriceItem, StorefrontVariantBasePriceSnapshot,
+    VersionedStorefrontVariantBasePriceItem,
+};
 pub use types::*;
 
 pub struct PricingService {

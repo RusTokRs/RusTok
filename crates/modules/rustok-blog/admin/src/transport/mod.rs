@@ -12,7 +12,7 @@ use crate::core::BlogPostAdminSort;
 use crate::core::creation::CreationScope;
 use crate::model::{
     BlogCategoryDetail, BlogCategoryDraft, BlogCategoryOption, BlogCategoryUpdate,
-    BlogModerationCommentList, BlogModerationStatus, BlogPostDetail, BlogPostDraft, BlogPostList,
+    BlogModerationCommentList, BlogModerationOutcome, BlogModerationStatus, BlogPostDetail, BlogPostDraft, BlogPostList,
     BlogPostUpdate, BlogPreviewToken,
 };
 use rustok_ui_transport::{UiTransportError, UiTransportPath, execute_selected_transport};
@@ -120,16 +120,17 @@ pub(crate) async fn create_post(
 pub async fn update_post(
     token: Option<String>,
     tenant_slug: Option<String>,
+    scope: CreationScope,
     id: String,
     update: BlogPostUpdate,
-) -> Result<(), ApiError> {
+) -> Result<crate::model::BlogPostCreationOutcome, ApiError> {
     let native_id = id.clone();
     let native_update = update.clone();
     execute_selected_transport(
         "blog/admin/update-post",
         selected_transport_path(),
-        move || native_server_adapter::update_post(native_id, native_update),
-        move || graphql_adapter::update_post(token, tenant_slug, id, update),
+        move || native_server_adapter::update_post(scope, native_id, native_update),
+        move || graphql_adapter::update_post(token, tenant_slug, scope, id, update),
     )
     .await
 }
@@ -353,37 +354,46 @@ pub async fn fetch_moderation_comments(
     .await
 }
 
-pub async fn moderate_comment(
+pub(crate) async fn moderate_comment(
     token: Option<String>,
     tenant_slug: Option<String>,
+    scope: CreationScope,
     comment_id: String,
     command_id: String,
+    expected_revision: String,
     status: BlogModerationStatus,
     locale: Option<String>,
-) -> Result<bool, ApiError> {
+) -> Result<BlogModerationOutcome, ApiError> {
     let native_comment_id = comment_id.clone();
     let native_command_id = command_id.clone();
+    let native_expected_revision = expected_revision.clone();
     let native_locale = locale.clone();
     execute_selected_transport(
         "blog/admin/moderate-comment",
         selected_transport_path(),
         move || {
             native_server_adapter::moderate_comment(
+                scope,
                 native_comment_id,
                 native_command_id,
+                native_expected_revision,
                 status,
                 native_locale,
             )
         },
-        move || {
+        move || async move {
+            if graphql_adapter::fetch_creation_scope(token.clone(), tenant_slug.clone()).await? != scope {
+                return Err(rustok_graphql::GraphqlHttpError::Graphql("Blog moderation scope changed".into()));
+            }
             moderation_adapter::moderate_comment(
                 token,
                 tenant_slug,
                 comment_id,
                 command_id,
+                expected_revision,
                 status,
                 locale,
-            )
+            ).await
         },
     )
     .await

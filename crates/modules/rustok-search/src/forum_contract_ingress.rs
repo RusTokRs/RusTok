@@ -1,7 +1,7 @@
 use std::fmt;
 
 use chrono::Utc;
-use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, Statement};
 use uuid::Uuid;
 
 use rustok_events::{
@@ -79,6 +79,62 @@ impl ForumSearchContractIngress {
             inbox: ForumProjectionInbox::new(db.clone()),
             db,
         }
+    }
+
+    /// Offline SQL settlement component. Do not treat a broker ACK as
+    /// completion of the durable Search inbox. Reject even dead-lettered
+    /// rows until the owner explicitly reconciles them. The caller holds
+    /// this transaction while checking every Forum owner ledger head.
+    pub async fn lock_offline_owner_settlement_on(
+        txn: &DatabaseTransaction,
+    ) -> rustok_core::Result<i64> {
+        use rustok_core::Error;
+        if txn.get_database_backend() != DbBackend::Postgres {
+            return Err(Error::Validation("Offline Forum Search settlement requires PostgreSQL".into()));
+        }
+        let isolation = txn.query_one_raw(Statement::from_string(
+            DbBackend::Postgres, "SELECT current_setting('transaction_isolation') AS isolation".to_owned(),
+        )).await?.ok_or_else(|| Error::Validation("Transaction isolation unavailable".into()))?;
+        if isolation.try_get::<String>("", "isolation")? != "read committed" {
+            return Err(Error::Validation("Offline Forum Search settlement requires READ COMMITTED".into()));
+        }
+        txn.execute_unprepared(
+            "LOCK TABLE search_projection_inbox, search_projection_watermarks, search_projection_owner_checkpoints IN SHARE MODE NOWAIT",
+        ).await?;
+        if txn.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT 1 FROM search_projection_inbox WHERE source_module = 'forum' AND status NOT IN ('completed', 'skipped') LIMIT 1".to_owned(),
+        )).await?.is_some() {
+            return Err(Error::Validation("Forum Search inbox contains unresolved work".into()));
+        }
+        let row = txn.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT COUNT(*) AS total FROM search_projection_owner_checkpoints WHERE source_module = 'forum'".to_owned(),
+        )).await?.ok_or_else(|| Error::Validation("Forum Search checkpoint inventory unavailable".into()))?;
+        Ok(row.try_get("", "total")?)
+    }
+
+    /// Require the exact head, including event identity, not merely a
+    /// checkpoint at or beyond the requested revision.
+    pub async fn verify_offline_owner_head_on(
+        txn: &DatabaseTransaction,
+        tenant: Uuid,
+        revision: i64,
+        event: Uuid,
+    ) -> rustok_core::Result<()> {
+        use rustok_core::Error;
+        if txn.get_database_backend() != DbBackend::Postgres || tenant.is_nil() || event.is_nil() || revision <= 0 {
+            return Err(Error::Validation("Invalid offline Forum Search owner head".into()));
+        }
+        let row = txn.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT 1 FROM search_projection_owner_checkpoints WHERE tenant_id = $1 AND source_module = 'forum' AND owner_revision = $2 AND event_id = $3",
+            vec![tenant.into(), revision.into(), event.into()],
+        )).await?;
+        if row.is_none() {
+            return Err(Error::Validation("Forum Search checkpoint does not match the owner ledger head".into()));
+        }
+        Ok(())
     }
 
     pub fn supports_persistent_ingress(&self) -> bool {

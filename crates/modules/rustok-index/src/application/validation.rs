@@ -88,6 +88,10 @@ pub enum QueryValidationError {
         field: FieldName,
         operator: &'static str,
     },
+    #[error("scoped filter requires a many-cardinality link: {0}")]
+    ScopedFilterRequiresManyLink(LinkName),
+    #[error("field path {path:?} does not identify the current scope ending in {link}")]
+    ScopedFilterPath { link: LinkName, path: FieldPath },
     #[error("filter value does not match field {field} on schema {schema}")]
     InvalidFilterValue { schema: SchemaRef, field: FieldName },
     #[error("text-like filter pattern exceeds {maximum} UTF-8 bytes: {actual}")]
@@ -106,6 +110,7 @@ pub(super) struct ResolvedField<'a> {
     pub(super) schema: &'a SchemaRef,
     pub(super) field: &'a IndexField,
     pub(super) traverses_many: bool,
+    pub(super) last_many_hop: usize,
 }
 
 impl SchemaRegistry {
@@ -262,7 +267,7 @@ impl SchemaRegistry {
         }
 
         if let Some(filter) = &query.filter {
-            self.validate_filter(&query.schema, filter)?;
+            self.validate_filter(&query.schema, &query.schema, &[], filter)?;
         }
 
         for order in &query.order_by {
@@ -286,15 +291,26 @@ impl SchemaRegistry {
     fn validate_filter(
         &self,
         root: &SchemaRef,
+        current: &SchemaRef,
+        scope_path: &[LinkName],
         filter: &FilterExpr,
     ) -> Result<(), QueryValidationError> {
+        if let Some(link) = scope_path.last()
+            && let Some(path) = filter.leaf_path()
+            && path.links() != scope_path
+        {
+            return Err(QueryValidationError::ScopedFilterPath {
+                link: link.clone(),
+                path: path.clone(),
+            });
+        }
         match filter {
             FilterExpr::And(children) => {
                 if children.is_empty() {
                     return Err(QueryValidationError::EmptyLogicalFilter { operator: "and" });
                 }
                 for child in children {
-                    self.validate_filter(root, child)?;
+                    self.validate_filter(root, current, scope_path, child)?;
                 }
             }
             FilterExpr::Or(children) => {
@@ -302,26 +318,58 @@ impl SchemaRegistry {
                     return Err(QueryValidationError::EmptyLogicalFilter { operator: "or" });
                 }
                 for child in children {
-                    self.validate_filter(root, child)?;
+                    self.validate_filter(root, current, scope_path, child)?;
                 }
             }
-            FilterExpr::Not(child) => self.validate_filter(root, child)?,
+            FilterExpr::Not(child) => self.validate_filter(root, current, scope_path, child)?,
+            FilterExpr::AnyLinked { link, predicate } => {
+                let registered = self
+                    .get(current)
+                    .ok_or_else(|| SchemaRegistryError::SchemaNotFound(current.clone()))?;
+                let definition = registered
+                    .schema
+                    .links
+                    .iter()
+                    .find(|definition| definition.name == *link)
+                    .ok_or_else(|| QueryValidationError::UnknownLink {
+                        schema: current.clone(),
+                        link: link.clone(),
+                    })?;
+                if definition.cardinality != LinkCardinality::Many {
+                    return Err(QueryValidationError::ScopedFilterRequiresManyLink(
+                        link.clone(),
+                    ));
+                }
+                let mut child_path = scope_path.to_vec();
+                child_path.push(link.clone());
+                self.validate_filter(root, &definition.target_schema, &child_path, predicate)?;
+            }
             FilterExpr::Eq(path, value) | FilterExpr::Ne(path, value) => {
-                self.validate_scalar_filter(root, path, value, "equality", false)?;
+                self.validate_scalar_filter(
+                    root,
+                    path,
+                    std::slice::from_ref(value),
+                    "equality",
+                    false,
+                )?;
             }
             FilterExpr::In(path, values) => {
                 if values.is_empty() {
                     return Err(QueryValidationError::EmptyInFilter);
                 }
-                for value in values {
-                    self.validate_scalar_filter(root, path, value, "in", false)?;
-                }
+                self.validate_scalar_filter(root, path, values, "in", false)?;
             }
             FilterExpr::Gt(path, value)
             | FilterExpr::Gte(path, value)
             | FilterExpr::Lt(path, value)
             | FilterExpr::Lte(path, value) => {
-                self.validate_scalar_filter(root, path, value, "range", true)?;
+                self.validate_scalar_filter(
+                    root,
+                    path,
+                    std::slice::from_ref(value),
+                    "range",
+                    true,
+                )?;
             }
             FilterExpr::Contains(path, value) => {
                 let resolved = self.resolve_filterable_field(root, path)?;
@@ -370,7 +418,7 @@ impl SchemaRegistry {
         &self,
         root: &SchemaRef,
         path: &FieldPath,
-        value: &IndexValue,
+        values: &[IndexValue],
         operator: &'static str,
         require_ordered: bool,
     ) -> Result<(), QueryValidationError> {
@@ -389,8 +437,9 @@ impl SchemaRegistry {
                 operator,
             });
         }
-        if matches!(value, IndexValue::Null)
-            || !scalar_matches_type(value, resolved.field.value_type)
+        if values
+            .iter()
+            .any(|value| !scalar_matches_type(value, resolved.field.value_type))
         {
             return Err(QueryValidationError::InvalidFilterValue {
                 schema: resolved.schema.clone(),
@@ -424,9 +473,9 @@ impl SchemaRegistry {
         let mut registered = self
             .get(root)
             .ok_or_else(|| SchemaRegistryError::SchemaNotFound(root.clone()))?;
-        let mut traverses_many = false;
+        let mut last_many_hop = 0;
 
-        for link_name in path.links() {
+        for (index, link_name) in path.links().iter().enumerate() {
             let link = registered
                 .schema
                 .links
@@ -436,7 +485,9 @@ impl SchemaRegistry {
                     schema: registered.schema.reference.clone(),
                     link: link_name.clone(),
                 })?;
-            traverses_many |= link.cardinality == LinkCardinality::Many;
+            if link.cardinality == LinkCardinality::Many {
+                last_many_hop = index + 1;
+            }
             registered = self
                 .get(&link.target_schema)
                 .ok_or_else(|| SchemaRegistryError::SchemaNotFound(link.target_schema.clone()))?;
@@ -455,7 +506,8 @@ impl SchemaRegistry {
         Ok(ResolvedField {
             schema: &registered.schema.reference,
             field,
-            traverses_many,
+            traverses_many: last_many_hop > 0,
+            last_many_hop,
         })
     }
 }
@@ -715,6 +767,55 @@ mod tests {
         };
 
         assert!(registry.validate_query(&query).is_ok());
+    }
+
+    #[test]
+    fn linked_in_validates_every_operand_at_the_budget_boundary() {
+        let registry = registry();
+        let linked = FieldPath::linked(
+            [LinkName::new("sales_channel").unwrap()],
+            FieldName::new("id").unwrap(),
+        );
+        let mut query = IndexQuery {
+            scope: query_scope(),
+            schema: reference("product"),
+            fields: vec![FieldPath::new(FieldName::new("id").unwrap())],
+            filter: None,
+            order_by: Vec::new(),
+            pagination: Pagination::Cursor {
+                first: 20,
+                after: None,
+            },
+            include_exact_count: true,
+        };
+        let mut values: Vec<_> = (1..=1024)
+            .map(|id| IndexValue::Uuid(Uuid::from_u128(id)))
+            .collect();
+        query.filter = Some(FilterExpr::In(linked.clone(), values.clone()));
+        assert!(registry.plan_query(&query).is_ok());
+
+        values.push(IndexValue::Uuid(Uuid::new_v4()));
+        query.filter = Some(FilterExpr::In(linked.clone(), values.clone()));
+        assert_eq!(
+            registry.validate_query(&query),
+            Err(QueryValidationError::InvalidShape(
+                DomainError::TooManyFilterOperands
+            )),
+        );
+
+        values.truncate(1023);
+        for invalid in [IndexValue::Integer(7), IndexValue::Null] {
+            values.push(invalid);
+            query.filter = Some(FilterExpr::In(linked.clone(), values.clone()));
+            assert_eq!(
+                registry.validate_query(&query),
+                Err(QueryValidationError::InvalidFilterValue {
+                    schema: reference("sales_channel"),
+                    field: FieldName::new("id").unwrap(),
+                }),
+            );
+            values.pop();
+        }
     }
 
     #[test]

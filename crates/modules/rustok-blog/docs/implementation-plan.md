@@ -2277,3 +2277,130 @@ cargo test -p rustok-blog --lib persisted_pin_flag_and_timestamp_must_agree
 cargo test -p rustok-blog --lib
 cargo check -p rustok-blog
 ```
+
+### Moderation command recovery (2026-12-11)
+
+Next and Leptos admin retain the complete actor/tenant/post-scoped moderation
+request in IndexedDB before dispatch and expose explicit same-command retry even
+when a refreshed queue no longer contains the comment or the tab was closed.
+A strict read/write transaction compares the exact predecessor before inserting
+or deleting the slot. Two tabs cannot replace each other's commands; concurrent
+exact retries may reach the owner, whose durable receipt prevents duplicate
+mutation. A valid prior tab record is imported without allocating a new command
+ID; different records or storage failures block actions without discarding either
+command. Scope/credential/screen epochs are rechecked after asynchronous storage
+operations. Browser eviction, clearing site data and another browser profile
+remain outside local recovery guarantees. The API adapter no
+longer allocates command IDs. Positive acknowledgement clears only the exact
+journal predecessor. Regression source covers reload and scope isolation; no
+checks were executed. Leptos shares the persistent Rust browser adapter with
+Comments admin and verifies the expected principal on native and explicit-bearer
+GraphQL dispatch.
+Both clients expose explicit same-command retry. Rust regression source covers
+scope, target and serialization. Typed terminal rejection, moderation revision
+preconditions and browser verification remain open. TCP user attribution is
+implemented at source level below.
+
+Queue provenance is now checked against post, actor, tenant, page and refresh
+generation before Leptos renders or starts a new moderation decision. A page
+that became empty after concurrent removal is reloaded at the actual bounded
+page. Next clears old queue data during navigation/loading and rejects new
+commands outside the displayed page. The retained-command retry remains
+independent of queue membership. This is UI snapshot fencing, not owner-level
+optimistic concurrency; that precondition is still pending. The regression
+source is unrun.
+
+Blog now passes the real moderator and effective permission claims through the
+Comments port. The existing signed TCP user delegation accepts status changes;
+the complete request digest, principal replacement, deadline, replay nonce and
+owner authorization remain unchanged. Explicit system moderation retains its
+service bearer. Both fixed and reloadable TCP profiles use the same signer and
+verification implementation. The owner receipt binds the real user instead of
+the system actor, and the existing transactional status event uses that user ID.
+Pre-cutover system receipts have no trustworthy human attribution and must not
+be adopted by a different principal; unresolved commands need operator review.
+Regression sources cover signed authority, tampering, bearer rejection for a
+user request, nonce replay, fresh delegation for the same logical command and
+cross-moderator receipt rejection. No tests or compilation were executed.
+
+Both clients fence journal cleanup by the current screen attempt before any
+storage mutation. A late completion from a retired screen cannot erase the
+same command already loaded by a reopened screen (A → B → A). Next also
+invalidates the current queue object synchronously before a new decision can
+use a pre-acknowledgement or pre-navigation snapshot. A retired completion
+leaves the command for explicit owner replay. Regression sources are authored,
+not executed. Owner revision CAS remains pending.
+
+### Confirmed moderation rejection (2026-12-11)
+
+The Comments status-command port exposes `comments.moderation_stale_revision`
+for a confirmed stale revision and `comments.moderation_rejected` for other
+confirmed domain failures, only after the exact failed receipt is durably committed following confirmed
+rollback, or replayed under current authority. Failed finalization, admission
+conflicts, permission loss, preflight reads, infrastructure errors and false or
+missing acknowledgements remain uncertain. Blog maps the marker to
+`BlogError::ModerationRejected`; GraphQL retains its boolean success schema and
+uses the existing `extensions.outcome = rejected` contract. Native returns a typed
+applied/rejected/stale_revision outcome. Both admin clients clear only the exact retained
+predecessor on a confirmed terminal outcome and refresh the queue. A stale
+revision displays a distinct localized prompt to review the latest version;
+raw conflicts and uncertain errors never retire the journal. A
+regression covers failed receipt finalization with a stale lease, followed by
+confirmed failure and replay. No checks executed. Target preflight before
+receipt replay, expected revision, old system actor receipts and mounted
+browser acceptance remain open.
+
+### Read-only recovery after target loss (2026-12-11)
+
+Outbox exposes exact fingerprint receipt observation without admission or lease
+reclaim. Blog retains live target and post checks for new comment writes; if
+preflight fails, it asks the Comments owner for read-only recovery of the exact
+update, moderation or deletion command. The remote TCP recovery request uses
+the original write authority class and its complete signed request digest.
+Successful recovery checks the original target type and current effective
+authority. New deletion receipts retain the locked target and author identity
+with the terminal result; legacy null receipts require a surviving tombstone
+when target identity must be established. No new command can run through the
+recovery path. Missing, processing and released receipts do not prove success.
+Custom providers lacking recovery return unavailable; they must implement the
+new contract to recover after target loss. Old system-actor receipts remain
+untransferable. No tests were executed.
+
+### Blog moderation expected-revision admission (2026-12-11)
+
+Both Blog admin clients retain the exact owner revision with the original command
+ID, target, decision and locale. GraphQL uses decimal strings to preserve BIGINT
+precision. Native and REST forward the same positive revision; the Comments
+status request carries it through embedded and TCP providers and includes it in
+the durable receipt fingerprint. New requests compare the expected and locked
+current revision before even an unchanged-status acknowledgement. A stale
+decision is a non-retryable conflict, with terminal rejection exposed only after
+the failed receipt is committed. Exact terminal replay does not re-run CAS.
+The queue reads membership, status and body at one owner snapshot.
+
+Source changes do not establish runtime acceptance. Run the owner and Blog
+integration tests, both admin tests, GraphQL schema parity and mounted TCP
+moderation concurrency scenarios. The standalone Comments admin direct-service
+moderation uses the same CAS; previously retained commands without a revision
+must be reconciled before switching clients/providers together. Do not fabricate
+an expected revision for an old journal or retry it as a new command.
+
+### Comment edit/delete expected-revision admission (2026-12-11)
+
+Existing Blog REST update/delete commands require a positive observed revision,
+forward it through Comments and TCP, and bind it in the original receipt and
+read-only recovery fingerprint. The owner uses one thread-before-comment lock
+and real SQLite writer fence for update, moderation and delete; no-body and
+same-body updates must pass CAS as well. Single-comment reads return status,
+body and revision from one snapshot. Stale writes do not change state or emit
+events; exact successful replay remains independent of the live revision.
+The trusted system-only creation compensation after target loss retains its
+previous revision-independent receipt identity; user deletes may never omit
+the revision. Legacy unresolved user commands without a revision need operator
+reconciliation before deployment, not a guessed version.
+
+Regression sources cover stale edit/no-op/delete, owner revision preservation,
+receipt replay with changed predecessor rejection, and PostgreSQL moderation/
+delete contention. Both storefronts still expose creation only; edit/delete
+GraphQL/native UI capabilities are not added here. No tests or compilation
+executed. Runtime TCP/DB acceptance and mounted browser checks remain open.

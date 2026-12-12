@@ -314,25 +314,151 @@ Use the existing installer seed ports, owner-local services, stable synthetic id
   hard dependencies on Media and must be explicitly removed first, not
   cascaded. The Profiles Leptos storefront package now follows explicit
   Profiles membership instead of being selected by every `ssr` build. The
-  ordinary default storefront still includes Profiles. Server default roots
-  for Media and Profiles still block an exact Media-free release. Even with
-  those server roots manually excluded, Cargo retains the Media implementation
-  through Profiles brought in by Blog and Customer, and the composed
-  migration package. The Leptos admin picker used by Brand and Pages now links
-  only the Media admin capability contract; the embedded host supplies the
+  ordinary default storefront still includes Profiles. A reviewed native
+  release now selects the Media and Profiles server roots only when present
+  in its manifest; ordinary Cargo defaults remain unchanged. The migration
+  inventory still includes
+  the Media and Profiles owner packages, but only their `migrations` features.
+  Both keep their historical migrations even when neither runtime is selected.
+  Blog (including its Leptos storefront) and Customer now link only the
+  Profiles presentation contract.
+  Customer continues to serve the record without profile enrichment when the
+  host has no Profiles reader; Profiles still owns all visibility decisions.
+  The Leptos admin picker used by Brand and Pages now links only the Media
+  admin capability contract; the embedded host supplies the
   owner when selected. Native Media admin requests require effective tenant
   availability; the picker cannot access an unselected or disabled owner.
-  Separate the migration provider from runtime linkage without removing
-  historical migrations. Media remains outside live native membership
-  candidate admission.
+  The removal matrix distinguishes retained migration-only owner crates from
+  runtime and UI packages, and checks the whole dependent fixture. The shared
+  Media picker remains a UI package dependency of Pages and Brand, not a
+  Media runtime or a mounted library route. Forum now uses host-selected
+  Profiles ports for author projections, member cards and personal mentions.
+  Without a selected provider, author enrichment is absent and member cards
+  read no Forum statistics. Personal mentions fail closed; plain text and
+  moderator mentions do not require Profiles.
+  The strict Profiles-only removal matrix passes with Forum, Media, AI and
+  AI ↔ Media still selected. The server retains only the Profiles owner
+  migrations and the neutral contracts, not the Profiles runtime or
+  storefront package. At `ad0c1e637704d22ff2445482d88b7460cfa7876c`, a local
+  server executable built with the exact selector output from that snapshot,
+  including embedded Leptos SSR. Binary symbols confirmed the four retained
+  modules and Profiles migrations, with no Profiles runtime or storefront
+  symbols. The executable reached its CLI argument handler without starting
+  the host. This does not verify browser assets, a database-backed boot or
+  live membership admission. Media and Profiles still require lifecycle,
+  staged rollout and rollback evidence before live membership can be admitted.
 - AI ↔ Order uses the same automatic membership rule. It replaces the host's
   direct AI-to-checkout wiring with a factory for a read-only status reader.
   Shipped profiles default to enabling the connector with Order; the reader still
   requires effective owner and connector policy and Order read permission.
   Order projects only saved status fields, not the full order or buyer data.
+  The global installer migrator now selects migration-only features for
+  Order and Commerce. It keeps the Order journal and Commerce's historical
+  dependency ordering without linking their runtime services through the
+  installer. At `491f74dfeb0236ad34649303bcff2f7e9997a5f1`, the exported
+  Standard (794 steps) and Iggy (748 steps) plans were byte-identical before
+  and after the split. Native Leptos Admin selects the Order and Commerce
+  UI packages from their respective owners, with matching hydration and
+  embedded SSR edges. Native
+  Admin SSR and Wasm hydration both type-check with and without the two owners;
+  their generated routes and navigation follow the same selection. The
+  diagnostic server graph retains Admin while the historical Order and Commerce
+  packages are migration-only and AI ↔ Order is absent. Native Storefront now
+  selects Commerce checkout and its Cart, Fulfillment, Order and Payment
+  surfaces from Commerce membership. Product keeps its independent catalog
+  and shared client-side Cart types without enabling the Cart SSR adapter.
+  The global migrator now takes only historical schema from Marketplace
+  Allocation, Commission, Balance and Payout as well. Against
+  `6d312927795bb107ff6e268f46de7014c7333764`, the exported Standard (796)
+  and Iggy (750) plans match byte for byte; no numbered migration changed.
+  The native server build selector follows reviewed membership for Order,
+  Commerce, Marketplace and those four financial owners. A snapshot that omits Order must explicitly
+  omit its ordinary dependents; only AI ↔ Order is automatically pruned.
+  The strict Commerce, Marketplace and Order removal fixtures now slice the
+  effective Cargo graph. The Order fixture retains both Leptos hosts, Product,
+  Marketplace Seller and Listing, and AI ↔ Media. It retains the Order,
+  Commerce and four financial owners only as historical migrations. The
+  repository's release selector produced this exact feature set. At
+  `9673d3c6f5ad8134aade0bc11e187c3f2072a14c`, the selected native server built
+  and linked as a local Linux executable with both embedded Leptos host
+  features. The generated registries retain Product in both UIs and omit the
+  Order and Commerce UI packages. The ELF symbol table confirmed Product,
+  Forum, Media, Marketplace Seller and Listing, and the AI connectors for
+  Media, Blog and Product. It contained the six historical migration owners,
+  but no Order or Commerce runtime, removed Marketplace runtime, Order or
+  Commerce UI, or AI ↔ Order connector symbols. The AI Order advisory task
+  contracts remain in the AI build; they are not the Order owner connector.
+  The executable reached its argument handler without starting the host.
+  Browser assets, a database-backed boot, and live membership admission were
+  not verified.
 - AI ↔ Product follows the same automatic membership rule. It binds to the
   host-selected Product catalogue; matched read and write authority is
   required to save localized copy with a predecessor revision.
+
+- The four native AI connectors passed committed tenant enable/disable
+  verification on PostgreSQL 17.12. The integration test uses the real Modules
+  lifecycle writer and canonical Modules/Outbox migrations with fixture module
+  registrations. Owner changes affect connector availability without changing
+  its override or lifecycle revision. Explicit opt-out survives re-enabling the
+  owner; an enabled ordinary consumer still blocks owner disablement. This does
+  not verify HTTP entry points, full server startup, or deployment.
+  Run against a disposable PostgreSQL instance with
+  `RUSTOK_MODULES_TEST_DATABASE_URL` and a role allowed to create a database:
+  `cargo test -p rustok-modules --test policy_commit_guard_sqlite postgres_native_ai_connectors_follow_committed_owner_toggles -- --ignored --exact`.
+
+
+## Blog + Forum additive installation stage
+
+On PostgreSQL 17.12 at source base
+`76624afe2a0adbde4106f4fa9281415894d7ff12`, the real server composition service
+reviewed Blog and Forum against a seeded serving composition with AI already
+present. Content, Events and Taxonomy retained their existing identities. The
+candidate added only Blog, Forum and the derived AI ↔ Blog connector. Preview
+wrote no build; confirmation enqueued one build; an exact idempotency retry
+returned its existing ID; candidate export did not change the serving manifest
+or tenant defaults. The Cargo removal matrix independently verified the Blog and
+Forum slices.
+
+A diagnostic rerun with a fresh command ID, the same selection and the same
+unchanged serving base queued a second build while the first was pending. Exact
+retry safety alone was not deduplication of pending work across independent
+commands. The Build owner now serializes admission by exact candidate identity
+and reuses a queued, running, or completed candidate across separate command
+receipts. A new command may retry a failed or cancelled candidate. Existing
+duplicate rows are left intact.
+
+This stage uses the real owner and build queue with fixture registry descriptors
+and an isolated database. It does not verify an authenticated additive-preset
+endpoint, build or sign the candidate, admit a release, or perform an observed
+rollout. In particular, a queued candidate is not an installation.
+
+The signed rollout preflight still stops before deployment. The trusted worker
+materializes the exact admitted native candidate source and manifest and
+refuses a server plan that does not match the reviewed source's feature graph.
+A local before/after check with digest-verified snapshots confirmed that the
+release resolver selects the Blog and Forum packages for embedded storefront
+and admin hydration, adds the AI ↔ Blog connector to the server, and keeps
+Content, Events and Taxonomy in both server graphs. This checked Cargo
+dependency graphs, not output artifacts. The worker now has a separate
+unpublished native server stage: fixed locked and offline Cargo, the exact
+owner-claimed manifest, the archive's unchanged dependency lock, and a fresh
+output directory. A fixture exercises real Cargo linking with Blog, Forum and
+their connector feature roots. It is not a build of the full platform modules.
+The existing embedded Admin recipe now supports offline execution against a
+digest-pinned composition snapshot and immutable Cargo/npm locks. The
+preinstalled toolchain and dependency caches must already be available; the
+recipe cannot hydrate missing tools or packages in this mode. The promotion
+launcher is not the native orchestrator. Binding these assets to the trusted
+server build and signed role bundle, release admission and observed rollout
+remain open. The checked-in Installer adapter does not provide rollout;
+a separate supported controller for the isolated stand is not yet verified.
+Do not install an unsigned or unmatched binary as a shortcut.
+
+```sh
+# Set RUSTOK_PRESET_TEST_DATABASE_URL to a disposable PostgreSQL database first.
+cargo test -p rustok-server --no-default-features --test platform_composition_build_service \
+  postgres_blog_and_forum_preset_reuses_shared_dependencies_and_replays_build -- --ignored --exact
+```
 
 
 ## 7. Existing blockers to carry forward

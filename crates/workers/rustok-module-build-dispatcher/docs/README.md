@@ -6,7 +6,10 @@ external broker adapter and the owner-owned module build queue.
 consumer group on the dedicated `module-build` topic. It holds a persistent
 Iggy cursor across receive and acknowledgement, so `process_and_acknowledge`
 commits an offset only after remote worker delivery and owner result persistence
-succeed. Before it exposes a delivery, the adapter verifies every envelope
+succeed. A completed replay must validate the exact owner record and result
+digest. An active execution claim is not completion evidence; it leaves the
+offset uncommitted for redelivery after completion or lease expiry.
+Before it exposes a delivery, the adapter verifies every envelope
 identity, event type/schema version, and queued-event payload, then requires
 the payload tenant to equal the envelope tenant. A processing or acknowledgement failure leaves the offset uncommitted
 for redelivery.

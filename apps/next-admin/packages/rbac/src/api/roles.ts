@@ -51,8 +51,8 @@ export interface UpdateRoleInput {
 }
 
 export interface RoleMutationPayload {
-  success: boolean;
-  role?: RoleInfo | null;
+  success: true;
+  role: RoleInfo & { id: string };
 }
 
 export interface DeleteRolePayload {
@@ -107,6 +107,7 @@ query Roles {
 
 export const RBAC_OVERVIEW_QUERY = `
 query RbacOverview {
+  rbacRoleAssignmentHistoryAllowed
   rbacWriteCapabilities { manageRoleDefinitions assignUserRoles }
   roles { ${ROLE_FIELDS} }
   platformPermissions { ${PERMISSION_FIELDS} }
@@ -159,47 +160,114 @@ mutation AssignUserRole($input: AssignUserRoleInput!) {
 
 // ---------- API functions ----------
 
-interface RolesQueryResponse {
-  roles: RoleInfo[];
-}
-
 export interface RbacWriteCapabilities {
   manageRoleDefinitions: boolean;
   assignUserRoles: boolean;
 }
 
 export interface RbacOverview {
+  rbacRoleAssignmentHistoryAllowed: boolean;
   rbacWriteCapabilities: RbacWriteCapabilities;
   roles: RoleInfo[];
   platformPermissions: PlatformPermissionItem[];
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isNonBlank(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function readPermissionKeys(value: unknown): Set<string> | null {
+  if (!Array.isArray(value) || !value.every(isNonBlank)) return null;
+  const keys = new Set(value);
+  return keys.size === value.length ? keys : null;
+}
+
+function isPersistedRole(value: unknown): value is RoleInfo & { id: string } {
+  if (
+    !isRecord(value) ||
+    !isRoleId(value.id) ||
+    !isNonBlank(value.slug) ||
+    !isNonBlank(value.grantSnapshot) ||
+    !isNonBlank(value.metadataSnapshot) ||
+    typeof value.displayName !== 'string' ||
+    (value.description != null && typeof value.description !== 'string') ||
+    typeof value.isSystem !== 'boolean'
+  ) {
+    return false;
+  }
+  const grants = readPermissionKeys(value.permissions);
+  const inactive = readPermissionKeys(value.inactivePermissions);
+  return !!grants && !!inactive && [...inactive].every((key) => grants.has(key));
+}
+
+function isRoleCatalog(value: unknown): value is RoleInfo[] {
+  if (!Array.isArray(value)) return false;
+  const ids = new Set<string>();
+  const slugs = new Set<string>();
+  return value.every((role: unknown) => {
+    if (!isPersistedRole(role)) return false;
+    const id = role.id.toLowerCase();
+    if (ids.has(id) || slugs.has(role.slug)) return false;
+    ids.add(id);
+    slugs.add(role.slug);
+    return true;
+  });
+}
+
+function isPermissionCatalog(value: unknown): value is PlatformPermissionItem[] {
+  if (!Array.isArray(value)) return false;
+  const ids = new Set<string>();
+  return value.every((item: unknown) => {
+    if (
+      !isRecord(item) ||
+      !isNonBlank(item.id) ||
+      !isNonBlank(item.resource) ||
+      !isNonBlank(item.action) ||
+      (item.description != null && typeof item.description !== 'string') ||
+      (item.moduleSlug != null && !isNonBlank(item.moduleSlug)) ||
+      (item.moduleStatus !== 'core' && item.moduleStatus !== 'enabled' &&
+        item.moduleStatus !== 'disabled') ||
+      ids.has(item.id)
+    ) {
+      return false;
+    }
+    ids.add(item.id);
+    return true;
+  });
+}
+
 export async function loadRbacOverview(opts: GqlOpts = {}): Promise<RbacOverview> {
-  const data = await graphqlRequest<undefined, RbacOverview>(
+  const data = await graphqlRequest<undefined, unknown>(
     RBAC_OVERVIEW_QUERY,
     undefined,
     opts.token,
     opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
-  if (!Array.isArray(data.roles) || !Array.isArray(data.platformPermissions)) {
+  if (
+    !isRecord(data) ||
+    !isRoleCatalog(data.roles) ||
+    !isPermissionCatalog(data.platformPermissions) ||
+    typeof data.rbacRoleAssignmentHistoryAllowed !== 'boolean' ||
+    !isRecord(data.rbacWriteCapabilities) ||
+    typeof data.rbacWriteCapabilities.manageRoleDefinitions !== 'boolean' ||
+    typeof data.rbacWriteCapabilities.assignUserRoles !== 'boolean'
+  ) {
     throw new Error('Invalid RBAC overview');
   }
   return {
-    ...data,
+    roles: data.roles,
+    platformPermissions: data.platformPermissions,
+    rbacRoleAssignmentHistoryAllowed: data.rbacRoleAssignmentHistoryAllowed,
     rbacWriteCapabilities: {
-      manageRoleDefinitions: data.rbacWriteCapabilities?.manageRoleDefinitions === true,
-      assignUserRoles: data.rbacWriteCapabilities?.assignUserRoles === true
+      manageRoleDefinitions: data.rbacWriteCapabilities.manageRoleDefinitions,
+      assignUserRoles: data.rbacWriteCapabilities.assignUserRoles
     }
   };
-}
-
-interface CreateRoleResponse {
-  createRole: RoleMutationPayload;
-}
-
-interface UpdateRoleResponse {
-  updateRole: RoleMutationPayload;
 }
 
 interface DeleteRoleResponse {
@@ -222,32 +290,52 @@ export interface AssignableRole {
   displayName: string;
 }
 
+function isAssignableRoleList(value: unknown): value is AssignableRole[] {
+  if (!Array.isArray(value)) return false;
+  const ids = new Set<string>();
+  const slugs = new Set<string>();
+  return value.every((role: unknown) => {
+    if (
+      !isRecord(role) ||
+      !isRoleId(role.id) ||
+      !isNonBlank(role.slug) ||
+      role.slug !== role.slug.trim() ||
+      !isNonBlank(role.displayName)
+    ) {
+      return false;
+    }
+    const id = role.id.toLowerCase();
+    if (ids.has(id) || slugs.has(role.slug)) return false;
+    ids.add(id);
+    slugs.add(role.slug);
+    return true;
+  });
+}
+
 export async function listAssignableUserRoles(userId: string, opts: GqlOpts): Promise<AssignableRole[]> {
-  const { assignableUserRoles } = await graphqlRequest<
-    { userId: string },
-    { assignableUserRoles: AssignableRole[] }
-  >(
+  if (!isRoleId(userId)) throw new Error('User ID must be a non-nil UUID');
+  const data = await graphqlRequest<{ userId: string }, unknown>(
     ASSIGNABLE_USER_ROLES_QUERY,
     { userId },
     opts.token,
     opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
-  if (!Array.isArray(assignableUserRoles)) {
+  if (!isRecord(data) || !isAssignableRoleList(data.assignableUserRoles)) {
     throw new Error('Invalid assignment role choices');
   }
-  return assignableUserRoles;
+  return data.assignableUserRoles;
 }
 
 export async function listRoles(opts: GqlOpts = {}): Promise<RoleInfo[]> {
-  const data = await graphqlRequest<Record<string, never>, RolesQueryResponse>(
+  const data = await graphqlRequest<Record<string, never>, unknown>(
     ROLES_QUERY,
     {},
     opts.token,
     opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
-  if (!Array.isArray(data.roles)) {
+  if (!isRecord(data) || !isRoleCatalog(data.roles)) {
     throw new Error('Invalid tenant role catalog');
   }
   return data.roles;
@@ -277,20 +365,20 @@ export async function createRole(
   };
   const data = await graphqlRequest<
     { input: CreateRoleInput },
-    CreateRoleResponse
+    unknown
   >(CREATE_ROLE_MUTATION, { input: payload }, opts.token, opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
-  const receipt = data.createRole;
+  const receipt = isRecord(data) ? data.createRole : undefined;
   if (
-    receipt?.success !== true ||
-    receipt.role?.slug !== cleanSlug ||
-    !isRoleId(receipt.role.id) ||
-    !receipt.role.grantSnapshot ||
-    !receipt.role.metadataSnapshot
+    !isRecord(receipt) ||
+    receipt.success !== true ||
+    !isPersistedRole(receipt.role) ||
+    receipt.role.slug !== cleanSlug ||
+    receipt.role.isSystem !== false
   ) {
     throw new Error('Role creation was not confirmed for the requested slug');
   }
-  return receipt;
+  return { success: true, role: receipt.role };
 }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -348,15 +436,20 @@ export async function updateRole(
   };
   const data = await graphqlRequest<
     { input: UpdateRoleInput },
-    UpdateRoleResponse
+    unknown
   >(UPDATE_ROLE_MUTATION, { input: payload }, opts.token, opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
-  const receipt = data.updateRole;
-  if (receipt?.success !== true || receipt.role?.slug !== cleanSlug ||
-      typeof receipt.role.id !== 'string' || receipt.role.id.toLowerCase() !== roleId) {
+  const receipt = isRecord(data) ? data.updateRole : undefined;
+  if (
+    !isRecord(receipt) ||
+    receipt.success !== true ||
+    !isPersistedRole(receipt.role) ||
+    receipt.role.slug !== cleanSlug ||
+    receipt.role.id.toLowerCase() !== roleId
+  ) {
     throw new Error('Role update was not confirmed for the requested identity');
   }
-  return receipt;
+  return { success: true, role: receipt.role };
 }
 
 export interface DeleteRoleConfirmation {

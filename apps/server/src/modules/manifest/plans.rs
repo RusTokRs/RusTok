@@ -20,19 +20,18 @@ pub(super) fn server_feature_graph() -> &'static native_build::ServerFeatureGrap
     })
 }
 
-/// Preserve the unmanaged server baseline and let the caller add deployment surfaces.
-pub(super) fn server_baseline_features(manifest: &ModulesManifest) -> Vec<String> {
-    let mut features = server_feature_graph()
-        .select(|slug| manifest.modules.contains_key(slug))
-        .expect("rustok-server Cargo.toml must declare managed module features");
-    native_build::append_connector_features(
-        &mut features,
-        manifest.modules.iter().filter_map(|(slug, spec)| {
-            (spec.automatic_connector == Some(true)).then_some(slug.as_str())
-        }),
-    );
-    features.retain(|feature| !matches!(feature.as_str(), "embed-admin" | "embed-storefront"));
-    features
+/// Preserve the unmanaged baseline with the explicitly requested deployment surfaces.
+pub(super) fn server_composition_features(manifest: &ModulesManifest) -> Vec<String> {
+    server_feature_graph()
+        .composition_roots(
+            |slug| manifest.modules.contains_key(slug),
+            manifest.modules.iter().filter_map(|(slug, spec)| {
+                (spec.automatic_connector == Some(true)).then_some(slug.as_str())
+            }),
+            manifest.build.server.embed_admin,
+            manifest.build.server.embed_storefront,
+        )
+        .expect("rustok-server Cargo.toml must declare managed module features")
 }
 
 pub fn admin_frontend_build_plan(

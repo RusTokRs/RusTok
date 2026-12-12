@@ -229,8 +229,8 @@ pub use mentions::{
     ForumMentionAudience, ForumMentionCandidates, ForumMentionDiff, ForumMentionEventCandidate,
     ForumMentionEventTarget, ForumMentionPolicy, ForumMentionRevisionProjection,
     ForumQuoteReference, ForumResolvedMentions, ForumRevisionIdentity, ResolvedForumMention,
-    diff_forum_mentions, extract_forum_mention_candidates, resolve_forum_mentions,
-    validate_forum_quote_references,
+    SharedForumMentionReader, diff_forum_mentions, extract_forum_mention_candidates,
+    resolve_forum_mentions, validate_forum_quote_references,
 };
 #[cfg(feature = "server")]
 pub use moderation_report::{

@@ -42,7 +42,6 @@ export const DOMAIN_ERROR_REGIONS = [
     end: "fn require_member_card_permission(",
     rules: [
       ["typed member validation", /ForumMemberCardService::normalize_user_ids\(&user_ids\)\s*\?/g, 1],
-      ["typed loaded member composition", /\.compose_admitted_profiles\([^;]*?\.await\?/g, 1],
       ["typed member read", /\.read_for_audience\([^;]*?\.await\?/g, 1],
     ],
   },

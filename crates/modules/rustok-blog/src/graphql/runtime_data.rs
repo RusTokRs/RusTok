@@ -4,7 +4,7 @@ use async_graphql::Context;
 use rustok_api::{SharedStaticModuleSettingsReader, graphql::GraphqlRuntimeInputs};
 use rustok_channel_ports::ChannelPublicModuleReadPort;
 use rustok_comments::CommentsThreadPort;
-use rustok_profiles::ProfileSummaryReader;
+use rustok_profiles_ports::ProfileSummaryReader;
 use sea_orm::DatabaseConnection;
 
 use crate::ports::taxonomy::{

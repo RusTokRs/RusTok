@@ -6,6 +6,12 @@
 from marketplace commission assessments, append-only financial corrections, and
 seller balance bucket transfers.
 
+## Build features
+
+The default `server` feature supplies the runtime and includes the historical
+schema. The installer selects only `migrations` to retain the journal without
+linking this owner's services. This is not live removal or data deletion.
+
 ## Boundary
 
 - Commission state is consumed only through `MarketplaceCommissionReadPort`.

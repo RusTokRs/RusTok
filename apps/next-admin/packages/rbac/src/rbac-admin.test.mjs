@@ -37,6 +37,7 @@ const createApiModule = (mockGraphqlRequest) => {
       ASSIGN_USER_ROLE_MUTATION,
       listRoles,
       loadRbacOverview,
+      listAssignableUserRoles,
       createRole,
       updateRole,
       deleteRole,
@@ -46,6 +47,30 @@ const createApiModule = (mockGraphqlRequest) => {
   )(mockGraphqlRequest, exports);
   return exports;
 };
+
+// The presenter accepts the shared client's typed errors, not arbitrary Error objects.
+const mutationErrorSource = readFileSync(
+  new URL('./api/mutation-error.ts', import.meta.url),
+  'utf8'
+);
+const { roleMutationFailureDetail, GraphqlError, AdminGraphqlGatewayError } =
+  (() => {
+    class GraphqlError extends Error {}
+    class AdminGraphqlGatewayError extends GraphqlError {}
+    const exports = {};
+    compileFunction(
+      stripTypeScriptTypes(
+        mutationErrorSource
+          .replace(
+            "import { AdminGraphqlGatewayError, GraphqlError } from '@/lib/graphql';",
+            ''
+          )
+          .replace('export function', 'function')
+      ) + '\nexports.roleMutationFailureDetail = roleMutationFailureDetail;',
+      ['AdminGraphqlGatewayError', 'GraphqlError', 'exports']
+    )(AdminGraphqlGatewayError, GraphqlError, exports);
+    return { ...exports, GraphqlError, AdminGraphqlGatewayError };
+  })();
 
 // Load nav.ts by stripping type import
 const navSource = readFileSync(new URL('./nav.ts', import.meta.url), 'utf8');
@@ -59,6 +84,36 @@ compileFunction(`${cleanNavSource}\nnavModule.rbacNavItems = rbacNavItems;`, [
   'navModule'
 ])(navModule);
 const { rbacNavItems } = navModule;
+
+test('role dialogs show owner refusals but not private or unconfirmed errors', () => {
+  const marker = 'internal service detail';
+  const ownerError = (code, detail = marker, outcome) =>
+    Object.assign(new GraphqlError(detail), { code, outcome });
+  for (const code of [
+    'BAD_USER_INPUT',
+    'CONFLICT',
+    'NOT_FOUND',
+    'PERMISSION_DENIED'
+  ]) {
+    assert.equal(
+      roleMutationFailureDetail(ownerError(code, 'Reload the role')),
+      'Reload the role'
+    );
+  }
+  for (const hidden of [
+    new Error(marker),
+    ownerError('INTERNAL_ERROR'),
+    ownerError(undefined),
+    ownerError('CONFLICT', marker, 'unknown'),
+    ownerError('BAD_USER_INPUT', '  '),
+    Object.assign(new AdminGraphqlGatewayError(marker), {
+      code: 'BAD_USER_INPUT'
+    }),
+    { code: 'PERMISSION_DENIED', message: marker }
+  ]) {
+    assert.equal(roleMutationFailureDetail(hidden), null);
+  }
+});
 
 test('rbacNavItems specifies correct dashboard route, shortcut, and owner read capability', () => {
   assert.equal(rbacNavItems.length, 1);
@@ -102,6 +157,18 @@ test('GraphQL queries and mutations expose required RBAC schema types and operat
   );
 });
 
+const persistedRoleReceipt = (patch = {}) => ({
+  id: '11111111-1111-4111-8111-111111111111',
+  slug: 'editor',
+  displayName: 'Editor',
+  isSystem: false,
+  grantSnapshot: 'grant-snapshot',
+  metadataSnapshot: 'metadata-snapshot',
+  permissions: [],
+  inactivePermissions: [],
+  ...patch
+});
+
 test('createRole validates input bounds and rejects reserved system role slugs', async () => {
   let capturedVars = null;
   const api = createApiModule(async (query, vars) => {
@@ -109,14 +176,11 @@ test('createRole validates input bounds and rejects reserved system role slugs',
     return {
       createRole: {
         success: true,
-        role: {
-          id: '11111111-1111-4111-8111-111111111111',
-          grantSnapshot: 'created-grant-snapshot',
-          metadataSnapshot: 'created-metadata-snapshot',
+        role: persistedRoleReceipt({
           slug: vars.input.slug,
           displayName: vars.input.name,
           permissions: vars.input.permissions
-        }
+        })
       }
     };
   });
@@ -168,12 +232,7 @@ test('createRole validates input bounds and rejects reserved system role slugs',
 });
 
 test('createRole only accepts an owner receipt for a persisted role matching the requested slug', async () => {
-  const role = {
-    id: '11111111-1111-4111-8111-111111111111',
-    slug: 'editor',
-    grantSnapshot: 'grant-snapshot',
-    metadataSnapshot: 'metadata-snapshot'
-  };
+  const role = persistedRoleReceipt();
   for (const createRole of [
     null,
     { success: false, role },
@@ -182,7 +241,10 @@ test('createRole only accepts an owner receipt for a persisted role matching the
       { slug: 'another-role' },
       { id: '00000000-0000-0000-0000-000000000000' },
       { grantSnapshot: '' },
-      { metadataSnapshot: undefined }
+      { metadataSnapshot: undefined },
+      { permissions: ['users:read', 'users:read'] },
+      { inactivePermissions: undefined },
+      { isSystem: true }
     ].map(patch => ({ success: true, role: { ...role, ...patch } }))
   ]) {
     const api = createApiModule(async () => ({ createRole }));
@@ -191,6 +253,37 @@ test('createRole only accepts an owner receipt for a persisted role matching the
       /Role creation was not confirmed/
     );
   }
+});
+
+test('target-specific role choices preserve empty results and reject incoherent rows', async () => {
+  const userId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+  const role = { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', slug: 'editor', displayName: 'Editor' };
+  const opts = { tenantSlug: 'acme', tenantId: 'tenant', expectedSessionId: 'session' };
+  const read = (choices) => createApiModule(async (_query, variables, _token, tenant, scope) => {
+    assert.deepEqual(variables, { userId });
+    assert.equal(tenant, 'acme');
+    assert.deepEqual(scope, { tenantId: 'tenant', expectedSessionId: 'session' });
+    return { assignableUserRoles: choices };
+  }).listAssignableUserRoles(userId, opts);
+  assert.deepEqual(await read([]), []);
+  assert.deepEqual(await read([role]), [role]);
+
+  for (const malformed of [
+    null,
+    [null],
+    [{ ...role, id: '00000000-0000-0000-0000-000000000000' }],
+    [{ ...role, slug: ' editor' }],
+    [{ ...role, displayName: ' ' }],
+    [role, { ...role, id: role.id.toUpperCase(), slug: 'moderator' }],
+    [role, { ...role, id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' }]
+  ]) {
+    await assert.rejects(() => read(malformed), /Invalid assignment role choices/);
+  }
+  const api = createApiModule(async () => assert.fail('must not dispatch for a nil target'));
+  await assert.rejects(
+    () => api.listAssignableUserRoles('00000000-0000-0000-0000-000000000000', opts),
+    /User ID must be a non-nil UUID/
+  );
 });
 
 test('assignment catalog preserves an authoritative empty list and rejects malformed reads', async () => {
@@ -206,10 +299,15 @@ test('RBAC overview accepts an authoritative empty catalog without a second read
   const api = createApiModule(async (query) => {
     assert.equal(query, api.RBAC_OVERVIEW_QUERY);
     calls += 1;
-    return { roles: [], platformPermissions: [] };
+    return {
+      roles: [], platformPermissions: [],
+      rbacRoleAssignmentHistoryAllowed: false,
+      rbacWriteCapabilities: { manageRoleDefinitions: false, assignUserRoles: false }
+    };
   });
   assert.deepEqual(await api.loadRbacOverview(), {
     roles: [], platformPermissions: [],
+    rbacRoleAssignmentHistoryAllowed: false,
     rbacWriteCapabilities: { manageRoleDefinitions: false, assignUserRoles: false }
   });
   assert.equal(calls, 1);
@@ -221,11 +319,48 @@ test('RBAC overview does not infer assignment from role-definition management', 
   const api = createApiModule(async () => ({
     roles: [],
     platformPermissions: [],
-    rbacWriteCapabilities: { manageRoleDefinitions: true, assignUserRoles: 'true' }
+    rbacRoleAssignmentHistoryAllowed: false,
+    rbacWriteCapabilities: { manageRoleDefinitions: true, assignUserRoles: false }
   }));
   assert.deepEqual((await api.loadRbacOverview()).rbacWriteCapabilities, {
     manageRoleDefinitions: true, assignUserRoles: false
   });
+});
+
+test('RBAC overview rejects malformed role rows, permissions and write flags', async () => {
+  const role = {
+    id: '11111111-1111-4111-8111-111111111111',
+    slug: 'support',
+    displayName: 'Support',
+    isSystem: false,
+    grantSnapshot: 'grants',
+    metadataSnapshot: 'metadata',
+    permissions: ['users:read'],
+    inactivePermissions: []
+  };
+  const receipt = {
+    roles: [role],
+    platformPermissions: [{id: 'users:read', resource: 'users', action: 'read', moduleStatus: 'core'}],
+    rbacRoleAssignmentHistoryAllowed: false,
+    rbacWriteCapabilities: {manageRoleDefinitions: true, assignUserRoles: false}
+  };
+  const overview = (payload) => createApiModule(async () => payload).loadRbacOverview();
+  assert.deepEqual(await overview(receipt), receipt);
+  for (const override of [
+    {roles: [null]},
+    {roles: [{...role, id: '00000000-0000-0000-0000-000000000000'}]},
+    {roles: [{...role, grantSnapshot: ' '}]},
+    {roles: [{...role, inactivePermissions: undefined}]},
+    {roles: [{...role, inactivePermissions: ['settings:manage']}]},
+    {roles: [role, {...role, slug: 'moderator'}]},
+    {roles: [role, {...role, id: '22222222-2222-4222-8222-222222222222'}]},
+    {platformPermissions: [...receipt.platformPermissions, ...receipt.platformPermissions]},
+    {platformPermissions: [{...receipt.platformPermissions[0], moduleStatus: 'unknown'}]},
+    {rbacRoleAssignmentHistoryAllowed: undefined},
+    {rbacWriteCapabilities: {manageRoleDefinitions: true, assignUserRoles: 'true'}}
+  ]) {
+    await assert.rejects(() => overview({...receipt, ...override}), /Invalid RBAC overview/);
+  }
 });
 
 test('updateRole validates slug and preserves super_admin permission immutability', async () => {
@@ -235,7 +370,7 @@ test('updateRole validates slug and preserves super_admin permission immutabilit
     return {
       updateRole: {
         success: true,
-        role: { id: vars.input.roleId, slug: vars.input.slug, displayName: vars.input.name ?? '' }
+        role: persistedRoleReceipt({ id: vars.input.roleId, slug: vars.input.slug, displayName: vars.input.name ?? '' })
       }
     };
   });
@@ -279,7 +414,7 @@ test('updateRole rejects blank name and preserves explicit null description clea
     return {
       updateRole: {
         success: true,
-        role: { id: vars.input.roleId, slug: vars.input.slug, displayName: vars.input.name ?? '' }
+        role: persistedRoleReceipt({ id: vars.input.roleId, slug: vars.input.slug, displayName: vars.input.name ?? '' })
       }
     };
   });
@@ -318,7 +453,7 @@ test('updateRole rejects missing identity or a receipt for a different role', as
   let calls = 0;
   const api = createApiModule(async () => {
     calls += 1;
-    return { updateRole: { success: true, role: { slug: 'editor', id: '11111111-1111-4111-8111-111111111111' } } };
+    return { updateRole: { success: true, role: persistedRoleReceipt() } };
   });
   await assert.rejects(() => api.updateRole({ slug: 'editor', name: 'Updated' }), /Role ID must be/);
   assert.equal(calls, 0);
@@ -340,6 +475,23 @@ test('roles-page fails closed without hardcoded fallback permissions and permiss
   );
   assert.equal(assignDialogSource.includes("t('btn.cancel')"), false);
   assert.equal(assignDialogSource.includes("t('btn-cancel')"), true);
+});
+
+test('updateRole does not apply a matching identity without a complete owner receipt', async () => {
+  const role = persistedRoleReceipt();
+  const draft = { slug: role.slug, roleId: role.id, name: 'Updated', expectedMetadataSnapshot: 'opened' };
+  for (const patch of [
+    { grantSnapshot: ' ' },
+    { metadataSnapshot: undefined },
+    { inactivePermissions: ['users:manage'] },
+    { permissions: null },
+    { isSystem: undefined }
+  ]) {
+    const api = createApiModule(async () => ({
+      updateRole: { success: true, role: { ...role, ...patch } }
+    }));
+    await assert.rejects(() => api.updateRole(draft), /Role update was not confirmed/);
+  }
 });
 
 test('deleteRole binds the requested identity and protects super_admin', async () => {
@@ -546,7 +698,7 @@ test('RBAC navigation and direct route consume the owner read capability, not a 
   assert.doesNotMatch(route, /rustokToken|user\?\.role/);
   assert.match(provider, /rbacReadAllowed/);
   assert.match(page, /access.status !== 'allowed'/);
-  assert.match(page, /key=\{access.scope.key\}/);
+  assert.match(page, /key=\{JSON.stringify\(\[access.scope.key, initialHistoryUser\]\)\}/);
 });
 
 
@@ -556,7 +708,9 @@ test('RBAC overview and mutations carry the frozen browser tenant and session in
     calls.push(args);
     return {
       roles: [], platformPermissions: [],
-      createRole: { success: true, role: { slug: 'editor', id: '11111111-1111-4111-8111-111111111111', grantSnapshot: 'grant-snapshot', metadataSnapshot: 'metadata-snapshot' } }, updateRole: { success: true, role: { slug: 'editor', id: '11111111-1111-4111-8111-111111111111' } },
+      rbacRoleAssignmentHistoryAllowed: false,
+      rbacWriteCapabilities: { manageRoleDefinitions: true, assignUserRoles: true },
+      createRole: { success: true, role: persistedRoleReceipt() }, updateRole: { success: true, role: persistedRoleReceipt() },
       deleteRole: { success: true, slug: 'editor', roleId: '11111111-1111-4111-8111-111111111111' }, assignUserRole: {
         success: true, userId: '11111111-1111-4111-8111-111111111111', roleId: '11111111-1111-4111-8111-111111111111', role: 'editor'
       }
@@ -690,5 +844,19 @@ test('a fresh-only admin query does not expose choices from a previous read', as
       else delete globalThis[key];
     }
     dom.window.close();
+  }
+});
+
+test('definition dialogs block replay and refresh only the scoped read catalog', () => {
+  const view = readFileSync(new URL('./components/rbac-view.tsx', import.meta.url), 'utf8');
+  const refresh = view.split('function refreshCatalog()')[1].split('function handleUnconfirmed()')[0];
+  assert.match(refresh, /loadRbacOverview\(\{ token, tenantSlug, tenantId, expectedSessionId \}\)/);
+  assert.match(refresh, /if \(!recovery.mounted.current\) return/);
+  assert.doesNotMatch(refresh, /(createRole|updateRole|deleteRole|setSelectedRole|onAuthorityChanged)\(/);
+  assert.match(view, /function handleUnconfirmed\(\) \{\s*setDraftBlocked\(true\);\s*refreshCatalog\(\);/);
+  for (const name of ['create', 'edit', 'delete']) {
+    const dialog = readFileSync(new URL(`./components/${name}-role-dialog.tsx`, import.meta.url), 'utf8');
+    assert.match(dialog, /if \(pending.current \|\| writeBlocked/);
+    assert.match(dialog, /onUnconfirmed\(\)/);
   }
 });

@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rustok_content::normalize_locale_code;
-use rustok_profiles::ProfileService;
+use rustok_profiles_ports::normalize_profile_handle;
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -511,7 +511,7 @@ fn normalize_mention_bindings(
     let mut by_handle = BTreeMap::new();
     let mut user_ids = BTreeSet::new();
     for binding in bindings {
-        let handle = ProfileService::normalize_handle(&binding.handle).map_err(|_| {
+        let handle = normalize_profile_handle(&binding.handle).map_err(|_| {
             ForumImportRelationPreparationError::InvalidMentionHandle {
                 source: source.clone(),
                 handle: binding.handle.clone(),

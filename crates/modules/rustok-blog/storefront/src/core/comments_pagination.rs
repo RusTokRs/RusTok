@@ -20,7 +20,7 @@ pub fn comments_page_from_query(value: Option<String>) -> u64 {
 }
 
 pub fn comments_total_pages(total: u64) -> u64 {
-    total.div_ceil(COMMENTS_PAGE_SIZE).max(1)
+    total.div_ceil(COMMENTS_PAGE_SIZE).clamp(1, MAX_COMMENTS_PAGE)
 }
 
 pub fn bounded_comments_page(page: u64, total: u64) -> u64 {
@@ -53,6 +53,7 @@ mod tests {
         );
         assert_eq!(comments_total_pages(0), 1);
         assert_eq!(comments_total_pages(21), 2);
+        assert_eq!(comments_total_pages(u64::MAX), MAX_COMMENTS_PAGE);
         assert_eq!(bounded_comments_page(9, 21), 2);
     }
 

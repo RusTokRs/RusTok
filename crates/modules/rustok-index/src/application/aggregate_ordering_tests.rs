@@ -136,20 +136,7 @@ fn decimal_aggregate_uses_numeric_order_and_exact_string_wire() {
 }
 
 #[test]
-fn aggregate_cursor_and_uuid_modes_fail_closed() {
-    let integer = registry(IndexValueType::Integer);
-    let mut cursor_query = query(OrderDirection::MinAsc);
-    cursor_query.pagination = Pagination::Cursor {
-        first: 20,
-        after: None,
-    };
-    assert!(matches!(
-        integer.plan_query(&cursor_query),
-        Err(QueryPlanError::AggregateValidation(
-            AggregateOrderValidationError::AggregateRequiresOffsetPagination
-        ))
-    ));
-
+fn aggregate_uuid_mode_fails_closed() {
     let uuid = registry(IndexValueType::Uuid);
     assert!(matches!(
         uuid.plan_query(&query(OrderDirection::MaxAsc)),
@@ -166,11 +153,11 @@ fn forged_plans_remain_fail_closed() {
     let mut aggregate_cursor = registry.plan_query(&query(OrderDirection::MinAsc)).unwrap();
     aggregate_cursor.pagination = Pagination::Cursor {
         first: 20,
-        after: None,
+        after: Some("opaque-token".to_owned()),
     };
     assert!(matches!(
         aggregate_cursor.compile_postgres(),
-        Err(PostgresQueryCompileError::AggregateOrderingRequiresOffsetPagination)
+        Err(PostgresQueryCompileError::CursorContextRequired)
     ));
 
     let mut ambiguous = registry.plan_query(&query(OrderDirection::MinAsc)).unwrap();

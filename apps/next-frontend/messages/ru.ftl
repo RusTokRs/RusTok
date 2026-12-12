@@ -26,6 +26,7 @@ Blog-latest-title = Latest from the Blog
 Blog-latest-subtitle = Recent posts and updates
 Blog-comments-title = Комментарии и обсуждение
 Blog-comments-empty = Пока нет комментариев. Оставьте отзыв первым!
+Blog-comments-emptyPage = На этой странице нет комментариев. Вернитесь на предыдущую страницу, чтобы продолжить чтение.
 Blog-comments-unavailable = Комментарии временно недоступны. Статья доступна для чтения.
 Blog-comments-timeout = Истекло время ожидания комментариев.
 Blog-comments-unavailableCached = Комментарии временно недоступны. Сохранённый снимок скрыт, пока нельзя подтвердить его актуальность. Статья доступна для чтения.

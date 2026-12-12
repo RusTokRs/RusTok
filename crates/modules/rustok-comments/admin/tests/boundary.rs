@@ -90,15 +90,29 @@ fn comments_admin_uses_private_transport_facade_without_pre_ffa_api() {
 }
 
 #[test]
-fn comment_moderation_requires_the_host_transactional_event_writer() {
+fn comment_moderation_requires_the_host_owner_port() {
     let source = read_source("src/transport/native_server_adapter.rs");
     let (_, moderation) = source
         .split_once("async fn comments_set_comment_status_native(")
         .expect("moderation endpoint");
-    assert!(moderation.contains(".shared_get::<rustok_core::events::TransactionalEventBus>()"));
-    assert!(moderation.contains("CommentsService::with_event_bus("));
-    assert!(!moderation.contains("CommentsService::new("));
-    assert!(moderation.contains("Comments event writer unavailable"));
+    assert!(moderation.contains(".shared_get::<Arc<dyn CommentsThreadPort>>()"));
+    assert!(moderation.contains("provider.set_comment_status("));
+    assert!(moderation.contains(".with_idempotency_key("));
+    assert!(moderation.contains("MODERATION_REJECTED"));
+    assert!(!moderation.contains("CommentsService::"));
+    assert!(moderation.contains("Comments owner provider unavailable"));
+}
+
+#[test]
+fn thread_moderation_requires_the_host_owner_port() {
+    let source = read_source("src/transport/native_server_adapter.rs");
+    let (_, rest) = source.split_once("async fn comments_set_thread_status_native(").expect("thread endpoint");
+    let (moderation, _) = rest.split_once("async fn comments_set_comment_status_native(").expect("comment endpoint");
+    assert!(moderation.contains(".shared_get::<Arc<dyn CommentsThreadPort>>()"));
+    assert!(moderation.contains("provider.set_thread_status("));
+    assert!(moderation.contains(".with_idempotency_key("));
+    assert!(moderation.contains("MODERATION_STALE_REVISION"));
+    assert!(!moderation.contains("CommentsService::"));
 }
 
 #[test]

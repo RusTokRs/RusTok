@@ -89,15 +89,18 @@ impl ModuleNavAudience {
     }
 }
 
-pub(super) fn visible_shell_links(
-    enabled: &HashSet<String>,
-    admin: bool,
+pub(super) fn visible_shell_links<'a>(
+    enabled: &'a HashSet<String>,
+    audience: &'a ModuleNavAudience,
     authenticated: bool,
-) -> impl Iterator<Item = &'static ModuleShellLink> + '_ {
+) -> impl Iterator<Item = &'static ModuleShellLink> + 'a {
     module_shell_links().iter().filter(move |link| {
         enabled.contains(link.module_slug)
             && authenticated
-            && (link.section == ShellLinkSection::Account || admin)
+            && match link.nav_permissions_any {
+                Some(keys) => audience.can_see(Some(keys)),
+                None => link.section == ShellLinkSection::Account || audience.is_admin(),
+            }
     })
 }
 
@@ -146,20 +149,29 @@ mod tests {
     #[test]
     fn auth_shell_links_follow_enabled_and_visible_audience() {
         let enabled = HashSet::from(["auth".to_owned()]);
-        let paths = |modules: &HashSet<String>, admin, authenticated| {
-            super::visible_shell_links(modules, admin, authenticated)
+        let admin = super::ModuleNavAudience::new("admin", &[]);
+        let custom = super::ModuleNavAudience::new("customer", &["users:create".into()]);
+        let reader = super::ModuleNavAudience::new("custom", &["users:list".into()]);
+        let manager = super::ModuleNavAudience::new("manager", &["users:manage".into()]);
+        let paths = |modules: &HashSet<String>, audience, authenticated| {
+            super::visible_shell_links(modules, audience, authenticated)
                 .map(|link| link.href)
                 .collect::<Vec<_>>()
         };
 
-        assert!(paths(&HashSet::new(), true, true).is_empty());
-        assert!(paths(&enabled, true, false).is_empty());
-        assert_eq!(paths(&enabled, false, true), ["/profile", "/security"]);
+        assert!(paths(&HashSet::new(), &admin, true).is_empty());
+        assert!(paths(&enabled, &custom, false).is_empty());
         assert_eq!(
-            paths(&enabled, true, true),
-            ["/users", "/apps", "/profile", "/security"]
+            paths(&enabled, &admin, true),
+            ["/apps", "/profile", "/security"]
         );
-        let users = super::visible_shell_links(&enabled, true, true)
+        for audience in [&custom, &reader, &manager] {
+            assert_eq!(
+                paths(&enabled, audience, true),
+                ["/users", "/profile", "/security"]
+            );
+        }
+        let users = super::visible_shell_links(&enabled, &custom, true)
             .find(|link| link.href == "/users")
             .expect("owner declared Users");
         assert_eq!(

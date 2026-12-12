@@ -170,8 +170,7 @@ pub(crate) async fn acquire_artifact_activation_lock<C: ConnectionTrait>(
     // reacquisition is transaction-local. Raw fence births use the same
     // nonblocking gate, including tenant rows.
     if backend == SupportedBackend::Postgres {
-        acquire_postgres_activation_fence(connection, backend, scope_kind, &scope_tenant_key, slug)
-            .await?;
+        acquire_postgres_activation_fence(connection, scope_kind, &scope_tenant_key, slug).await?;
     }
     let sql = match backend {
         SupportedBackend::Postgres => {
@@ -233,17 +232,11 @@ pub(crate) async fn acquire_artifact_activation_lock<C: ConnectionTrait>(
 
 async fn acquire_postgres_activation_fence<C: ConnectionTrait>(
     connection: &C,
-    backend: SupportedBackend,
     scope_kind: &str,
     scope_tenant_key: &str,
     slug: &str,
 ) -> Result<(), ModuleInstallationError> {
-    connection
-        .execute_raw(Statement::from_sql_and_values(
-            backend.db_backend(),
-            "SELECT pg_advisory_xact_lock(hashtextextended('rustok:module-artifact-platform:' || CAST($1 AS TEXT), 0))",
-            vec![slug.into()],
-        ))
+    rustok_core::module::lock_postgres_module_slug_for_write(connection, slug)
         .await
         .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
     // Reserve the eventual UPSERT relation mode without waiting. A
@@ -258,7 +251,7 @@ async fn acquire_postgres_activation_fence<C: ConnectionTrait>(
         .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
     let visibility = connection
         .query_one_raw(Statement::from_string(
-            backend.db_backend(),
+            sea_orm::DbBackend::Postgres,
             "SELECT row_security_active('module_artifact_activation_locks'::regclass) AS restricted",
         ))
         .await
@@ -276,7 +269,7 @@ async fn acquire_postgres_activation_fence<C: ConnectionTrait>(
     }
     connection
         .query_one_raw(Statement::from_sql_and_values(
-            backend.db_backend(),
+            sea_orm::DbBackend::Postgres,
             "SELECT 1 AS present FROM module_artifact_activation_locks WHERE scope_kind = $1 AND scope_tenant_key = $2 AND slug = $3 FOR UPDATE NOWAIT",
             vec![scope_kind.into(), scope_tenant_key.to_owned().into(), slug.into()],
         ))

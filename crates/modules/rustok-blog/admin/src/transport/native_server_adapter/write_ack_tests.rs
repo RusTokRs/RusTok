@@ -158,8 +158,10 @@ async fn native_writes_acknowledge_write_only_actors_without_detail_read() {
     let mut writer = fixture.auth.clone();
     writer.permissions = vec![Permission::BLOG_POSTS_UPDATE];
     let update = super::BlogAdminUpdatePostNative {
+        scope: super::CreationScope { actor_id: writer.user_id, tenant_id: fixture.tenant.id },
         id: id.to_string(),
         update: serde_json::from_value(json!({
+            "commandId": uuid::Uuid::new_v4(),
             "version": before.version,
             "locale": "en",
             "title": "Write-only edit",
@@ -177,7 +179,38 @@ async fn native_writes_acknowledge_write_only_actors_without_detail_read() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{response}");
-    assert!(response.is_null(), "unit acknowledgement: {response}");
+    assert_eq!(response["Created"], json!(id.to_string()));
+    let (status, replay) = execute(
+        &fixture.host, &fixture.tenant, &writer,
+        super::BlogAdminUpdatePostNative::PATH, &update,
+    ).await;
+    assert_eq!(status, StatusCode::OK, "{replay}");
+    assert_eq!(replay, response);
+    let wrong_scope = json!({
+        "scope": {"actor_id": uuid::Uuid::new_v4(), "tenant_id": fixture.tenant.id},
+        "id": id.to_string(), "update": update.update,
+    });
+    let (status, _) = execute(
+        &fixture.host, &fixture.tenant, &writer,
+        super::BlogAdminUpdatePostNative::PATH, wrong_scope,
+    ).await;
+    assert_ne!(status, StatusCode::OK);
+    let stale = json!({
+        "scope": {"actor_id": writer.user_id, "tenant_id": fixture.tenant.id},
+        "id": id.to_string(),
+        "update": {"commandId": uuid::Uuid::new_v4(), "version": before.version, "locale": "en", "title": "Stale"},
+    });
+    let (status, rejected) = execute(
+        &fixture.host, &fixture.tenant, &writer,
+        super::BlogAdminUpdatePostNative::PATH, stale.clone(),
+    ).await;
+    assert_eq!(status, StatusCode::OK, "{rejected}");
+    assert!(rejected["Rejected"].as_str().is_some());
+    let (_, replay) = execute(
+        &fixture.host, &fixture.tenant, &writer,
+        super::BlogAdminUpdatePostNative::PATH, stale,
+    ).await;
+    assert_eq!(replay, rejected);
     let updated = service
         .get_post(fixture.tenant.id, admin.clone(), id, "en")
         .await

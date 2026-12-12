@@ -54,6 +54,42 @@ implementations remain outside the engine core.
   `ManyOrderAggregate`, `Pagination`
 - `DomainError`
 
+`FilterExpr::AnyLinked { link, predicate }` matches a root only if one live,
+admitted child of the named many-link satisfies the entire predicate. A nested
+`AnyLinked` resolves its link on the currently bound child, not on the root.
+Field paths are always root-qualified and must end at the active scope. For example,
+`AnyLinked(variants, And(variants.color == "red", variants.size == 42))` does
+not match a Product with red/41 and blue/42 variants. Ordinary `And` still
+allows its independent linked comparisons to match different children.
+An empty link never satisfies `AnyLinked`; `Not(AnyLinked(...))` negates
+existence. Projection keeps returning all admitted children, not only matches.
+Ordinary queries support nested scopes, exact totals, and existing root-ordered
+pagination. An explicit `MIN` or `MAX` order uses the terminal values from
+matching linked chains, for both offset and cursor pages. If its first link is
+scoped, every link on the order path must be bound by one mandatory positive
+scope (a direct scope or a conjunct under `And`) within its parent's scope.
+A missing, repeated, negated, or alternative scope on that chain is rejected.
+With no scope on the first link, the ordinary unscoped aggregate is unchanged.
+For roots that require current link targets, page and count verify every
+referenced hop, using each source version and each target's owner rule. An
+unavailable target rejects the root, even when another linked record matches
+the filter. Unreferenced paths do not participate. Changing any scoped predicate
+invalidates the query continuation fingerprint.
+
+The ordinary filter of a `LocalizedEntityQuery` supports `AnyLinked`, including
+nested scopes, on the deterministic admitted identity anchor. Its linked children
+are independent of the requested/fallback display rows and the root-only
+`any_locale_filter`. Page and exact count resolve the same scope and apply the
+same owner rules at each hop. A root's current-link availability policy also
+checks all referenced descendants on its anchor, not on the translated rows.
+Explicit linked `MIN` / `MAX` uses the same typed order key for sorting and
+cursor continuation on the fold, with the configured root identity tie-break.
+Projected paths that cross a many-link return nested rows for all admitted
+children of the anchor, not just children matching the filter. Their fields
+retain physical locale and schema nullability; they never use root display
+fallback. Unscoped linked predicates, plain linked ordering, and projections
+over only single-cardinality links remain unsupported.
+
 ### Application
 
 - `SchemaRegistry`, `RegisteredSchema`, `RegistrationOutcome`
@@ -90,6 +126,12 @@ implementations remain outside the engine core.
 - `materialize_postgres_index_query_runtime`
 - `IndexQueryRuntimeCompositionError`
 - `PostgresMutationStore`, `MutationDelivery`, `MutationApplyOutcome`, `MutationStorageError`
+- `lock_index_storage_identity` verifies an explicitly provisioned PostgreSQL
+  namespace UUID and locks it for the caller's mutation transaction. The
+  identity and resolved schema, inbox, entity and link tables must be in
+  the same selected schema; shadow or fallback tables are refused.
+- `PostgresSchemaRegistrationStore::register_in_mutation_transaction`
+  registers the tenant schema in that same transaction without committing it.
 - `PostgresMutationStore::apply_in_transaction(&DatabaseTransaction, ...)` joins
   owner effects and source acknowledgements without committing the caller's transaction
 - `PostgresMutationStore::has_terminal_delivery(&MutationDelivery)` verifies the exact
@@ -353,7 +395,14 @@ builders or DTOs.
 - `decode_postgres_query_page` re-plans and verifies the plan fingerprint, scalar/many metadata,
   tagged values, nested identity/value arity, uniqueness, page bounds, and optional exact count.
 - Cursor pages remove lookahead and produce a next scoped cursor from the last retained
-  entity/order tuple for ordinary ordering; aggregate cursor pages remain rejected.
+  entity/order tuple. For `MIN` / `MAX`, that tuple contains the derived order value, not
+  a child identity or first-row value. Ascending order places nulls last, descending
+  places them first, and root identity breaks ties. The scoped wire format is unchanged:
+  a changed order, filter, or referenced link path rejects the token, and raw v1
+  tokens cannot continue a page. Changing columns on an already referenced path
+  does not invalidate a token. Existing ordinary shallow tokens and localized
+  root-only tokens remain valid; older linked localized or multi-hop ordinary
+  queries restart if their cursor predates the link-path fingerprint.
 - Offset pages report `has_more` without a cursor.
 
 ## Errors / Failure Codes

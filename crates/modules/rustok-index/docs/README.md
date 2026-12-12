@@ -41,6 +41,10 @@ semantics are unchanged. Large sortable text values may prevent emitting a
 continuation and surface a typed codec error rather than an unusable token;
 production consumers should avoid ordering by unbounded text.
 
+For an `IN` filter, validation resolves the named field path once and checks every
+operand against that field's scalar type. The shared 1,024-operand limit and
+typed validation errors still apply.
+
 Targeted `IndexSourceLoadRequest` now also rejects nil entity ids for
 every requested key before any source call; schema-specific locale validation
 still belongs to the owner executor. Index CI enforces crate-scoped compilation

@@ -89,7 +89,7 @@ bounded exact-group state commands. Channel delivery remains a later workflow.
 
 ## Persistence
 
-The owner exposes nine ordered PostgreSQL/SQLite migrations:
+The owner exposes twelve ordered PostgreSQL/SQLite migrations:
 
 1. `m20260721_000010_create_notification_persistence`;
 2. `m20260722_000011_create_notification_source_inbox`;
@@ -99,7 +99,10 @@ The owner exposes nine ordered PostgreSQL/SQLite migrations:
 6. `m20260726_000015_populate_notification_group_keys`;
 7. `m20260726_000016_add_notification_group_summary_index`;
 8. `m20261204_000017_fix_notification_tenant_guard`;
-9. `m20261206_000018_create_mention_email_enrollment`.
+9. `m20261206_000018_create_mention_email_enrollment`;
+10. `m20261211_000019_create_fanout_cursor_history`;
+11. `m20261211_000020_bind_mention_email_enrollment`;
+12. `m20261211_000021_record_mention_email_reconciliation`.
 
 Accepted envelopes receive a durable receipt linked to the semantic source
 inbox row. Permanently invalid envelopes receive an owner-local quarantine row;
@@ -160,8 +163,9 @@ Before every source or job claim, the server calls
 `EffectiveModulePolicyService::is_enabled(..., "notifications")`. Disabled or
 unresolved tenant policy fails closed before any producer provider call. Disabled
 work receives a 300-second durable retry backoff; temporary policy lookup failure
-receives 30 seconds. Both paths increment attempt count, clear lease fields,
-persist stable error metadata, and remove the row from the bounded queue head.
+receives 30 seconds. Both paths preserve the execution attempt count, clear lease
+fields, persist stable error metadata, and remove the row from the bounded queue head.
+An already exhausted attempt budget is settled terminally, not deferred again.
 The host loop is default-off behind
 `RUSTOK_NOTIFICATIONS_FANOUT_WORKER_ENABLED`.
 
@@ -169,7 +173,21 @@ A producer may return a sparse page with zero recipients after scanning one
 bounded source page. Such a page must carry a cursor different from the claimed
 cursor. The owner persists that cursor under the same lease/CAS transition,
 creates no candidates, and keeps the job pending. Oversized pages and stalled
-cursors remain terminal provider failures.
+cursors remain terminal provider failures. A tenant/job-scoped cursor history
+records each advancing checkpoint in the same transaction as candidate writes;
+any previously committed cursor is rejected even across restarts. The migration
+seeds the current cursor of existing jobs; earlier checkpoints cannot be recovered.
+
+Source materialization and each fan-out checkpoint have ten admitted attempts.
+Admission charges the attempt before calling the provider; an expired claim is
+already charged. Successful page persistence resets the checkpoint budget.
+Retryable failures use exponential backoff from 30 seconds up to one hour.
+Exhaustion rejects source work or dead-letters the job with a stable exhaustion
+code; the original failure code is retained in the terminal diagnostic when known.
+Existing persisted attempt counts are retained. Moderation deferral currently
+shares the provider retry budget; a separate owner-issued deferral contract is
+still needed for arbitrarily long pending moderation. Operator replay of exhausted
+jobs and PostgreSQL runtime evidence remain open.
 
 Fanout creates only idempotent pending candidates—never final notifications or
 delivery attempts.
@@ -488,7 +506,10 @@ continue to succeed when the module is absent or disabled.
 - external channel delivery with delivery-time authorization. The storefront
   owner port can record and revoke consent for the
   [first email scenario](docs/implementation-plan.md#first-external-delivery-channel).
-  Client controls and the sending worker are pending;
+  The explicit owner dispatch command supports bounded safe retries under the
+  original enrollment generation; unknown outcomes never retry automatically.
+  Client controls, production worker composition and authenticated operator
+  reconciliation remain pending;
 - PostgreSQL cursor/lease contention evidence and worker health/lag metrics;
 - retention, quarantine replay/purge, and administrative repair.
 

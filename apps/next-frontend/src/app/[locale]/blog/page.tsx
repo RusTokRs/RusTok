@@ -23,6 +23,7 @@ import {
   fetchBlogTags,
   BlogListingView,
   type BlogPostSummary,
+  parseSearchPage,
 } from "@rustok/blog-frontend";
 
 interface BlogPageProps {
@@ -90,10 +91,7 @@ export default async function BlogListingPage({
   // A full-text query uses Search's exact count and offset pagination.
   // The ordinary Blog feed retains its pinned-post keyset cursor, since
   // Search relevance offsets and Blog publication cursors are not interchangeable.
-  const searchPage = Math.max(
-    1,
-    Math.min(100, Number.parseInt(typeof query.page === "string" ? query.page : "1", 10) || 1),
-  );
+  const searchPage = parseSearchPage(query.page);
   let posts: BlogPostSummary[] = [];
   let nextCursor: string | null = null;
   let searchTotal = 0;

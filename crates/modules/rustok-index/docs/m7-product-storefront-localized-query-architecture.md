@@ -68,13 +68,17 @@ No new joins, bind parameters, filters, schema revision or owner lookup are need
 
 ## PostgreSQL fold ordering
 
-The root-only localized compiler continues to use:
+The M7 Product comparison continues to use these localized aliases:
 
 - `t0` deterministic admitted identity anchor;
 - `t1` requested projection row;
 - `t2` fallback projection row;
 - `t3` any-locale predicate row;
 - `t4` lower-locale anti-duplicate candidate.
+
+M8 adds `AnyLinked` scopes on the generic fold's anchor (`t0`). This does not change
+the M7 Product adapter's owner predicates or Direct serving. Projection and any-locale
+search keep their separate aliases.
 
 Grouping/de-duplication occurs before ordering, lookahead, limit and exact count. Explicit `order_by` terms
 keep their own direction/null semantics. The final `t0.entity_id` tie-break uses
@@ -98,6 +102,15 @@ The localized compiler/decoder/runtime remains source-complete:
 - `%`, `_` and backslash escape use PostgreSQL `LIKE` semantics;
 - the reference engine mirrors those wildcard semantics.
 
+A PostgreSQL regression pauses page execution after its snapshot is taken,
+commits a deletion through the mutation store, then checks that the page
+and exact count both see the original row. A new request sees no row and a
+count of zero.
+
+When a page has no explicitly localized projection fields, it reads from the
+admitted identity anchor without joining the requested and fallback locale rows.
+The any-locale filter and the exact count keep the same matching rules.
+
 ### PostgreSQL statement limits
 
 The ordinary and localized query paths cap each page statement at 2,000 ms and
@@ -108,10 +121,24 @@ connection. PostgreSQL's zero setting means unlimited; it does not disable the
 Index cap. Changes are transaction-local. The PostgreSQL regression holds real
 locks on schema readiness and page storage, expects typed cancellation under a
 stricter session setting, and verifies both query paths recover after release.
+The request deadline also gates preparation: an already expired request
+does not validate or compile SQL. A preparation result that finishes after
+the deadline is discarded before database acquisition.
 The same deadline also covers opening the database snapshot: if the pool has
 no free connection before expiry, the request returns a typed budget error
 without running the page. A single-connection PostgreSQL regression holds the
 only checkout, verifies the timeout, then releases it and verifies recovery.
+The deadline also bounds snapshot configuration and the read-only commit.
+An expired page is discarded; a commit that completes at or after the deadline
+cannot make that page available. SQL phases retain their server-side timeouts.
+The request also bounds waiting for readiness, page rows and exact count;
+a delayed PostgreSQL reply cannot hold the caller past the deadline. The
+loopback regressions hold a real database lock and pause only server replies,
+then check typed timeouts for the page and exact-count phases and a successful
+retry after release. A stalled count never returns the already-read page as a
+partial success; with exact count disabled, the same request still reads the page.
+If no time remains for synchronous rollback, dropping the unfinished read-only
+transaction leaves rollback to the driver without replacing the original error.
 This is not new Storefront serving admission.
 
 ## Storefront adapter blockers discovered during recheck
@@ -155,6 +182,15 @@ Evidence must cover requested/fallback/third-locale cases, cross-locale search, 
 duplicate locale matches, exact count, repeated equal timestamps under both ascending and descending ID
 tie-breaks, cursor continuation, stale locale exclusion, readiness/admission failure, restart/replay,
 channel visibility, EAV predicates, search-bound/collation behavior and current Product routing key `4`.
+
+The Index PostgreSQL reference fixture now exercises a single-result cursor over
+equal timestamps in both identity directions. A stale requested row cannot mask
+a current fallback, a stale fallback cannot supply a title, and a stale match
+in a third locale cannot admit an otherwise current entity. Multiple current
+locale matches count once; every page retains the same exact count. Applying a
+fresh requested locale restores its precedence without changing identity or count.
+This tests the generic fold with a controlled admission predicate, not Product
+deployment parity or mounted serving.
 
 Linked folded paths remain separately blocked on explicit target-availability evidence.
 

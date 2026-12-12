@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use rustok_api::{
     ModuleEffectivePolicyDecisionView, ModuleEffectivePolicyDenialReasonView,
-    ModuleEffectivePolicyView, is_valid_module_slug, manifest_hash::canonical_json_bytes,
+    ModuleEffectivePolicySelectionSource, ModuleEffectivePolicyView, is_valid_module_slug,
+    manifest_hash::canonical_json_bytes,
 };
 use semver::Version;
 use serde::{Deserialize, Serialize};
@@ -1383,9 +1384,40 @@ impl ModuleEffectivePolicy {
 
 impl From<ModuleEffectivePolicyDecision> for ModuleEffectivePolicyDecisionView {
     fn from(decision: ModuleEffectivePolicyDecision) -> Self {
+        use ModuleEffectivePolicySelectionSource as Source;
+        let selection_source = if decision.facts.iter().any(|fact| {
+            matches!(
+                fact,
+                ModuleEffectivePolicyFact::Definition {
+                    module_kind: ModuleDefinitionKind::Core,
+                    ..
+                }
+            )
+        }) {
+            Source::CoreDefault
+        } else if decision
+            .facts
+            .iter()
+            .any(|fact| matches!(fact, ModuleEffectivePolicyFact::TenantOverride { .. }))
+        {
+            Source::TenantOverride
+        } else if decision.facts.iter().any(|fact| {
+            matches!(
+                fact,
+                ModuleEffectivePolicyFact::PlatformDefault { enabled: true }
+            )
+        }) {
+            Source::ManifestDefault
+        } else if decision.enabled {
+            Source::PolicyDependency
+        } else {
+            Source::Disabled
+        };
+
         Self {
             module_slug: decision.module_slug,
             enabled: decision.enabled,
+            selection_source,
             policy_revision: decision.policy_revision,
             denial_reasons: decision
                 .denial_reasons
@@ -1672,8 +1704,8 @@ fn valid_text(value: &str, max_chars: usize) -> bool {
 mod tests {
     use super::{
         ModuleEffectivePolicyChannelBinding, ModuleEffectivePolicyChannelInput,
-        ModuleEffectivePolicyCoRequisite, ModuleEffectivePolicyDenialReason,
-        ModuleEffectivePolicyError, ModuleEffectivePolicyFact,
+        ModuleEffectivePolicyCoRequisite, ModuleEffectivePolicyDecision,
+        ModuleEffectivePolicyDenialReason, ModuleEffectivePolicyError, ModuleEffectivePolicyFact,
         ModuleEffectivePolicyInstallationFact, ModuleEffectivePolicyMaintenanceInput,
         ModuleEffectivePolicyQuery, ModuleEffectivePolicyRuntimeInput,
         ModulePolicyRevisionApplyOutcome, ModulePolicyRevisionGate, ModulePolicyRevisionGateError,
@@ -1687,6 +1719,7 @@ mod tests {
         ModuleDefinitionKind, ModuleDefinitionSource, ModuleDependencyConstraint,
         ModuleInstallationScope, ModulesModule,
     };
+    use rustok_api::{ModuleEffectivePolicyDecisionView, ModuleEffectivePolicySelectionSource};
     use rustok_core::ModuleRegistry;
     use std::collections::HashSet;
     use uuid::Uuid;
@@ -1988,12 +2021,59 @@ mod tests {
                 .any(|fact| matches!(fact, ModuleEffectivePolicyFact::TenantOverride { .. }))
         );
 
+        assert_eq!(
+            ModuleEffectivePolicyDecisionView::from(core).selection_source,
+            ModuleEffectivePolicySelectionSource::CoreDefault
+        );
+
         let unknown = policy.decision("missing");
         assert!(!unknown.enabled);
         assert_eq!(
             unknown.denial_reasons,
             vec![ModuleEffectivePolicyDenialReason::UnknownModule]
         );
+    }
+
+    #[test]
+    fn browser_selection_source_comes_from_the_effective_decision_inputs() {
+        use ModuleEffectivePolicyFact as Fact;
+        use ModuleEffectivePolicySelectionSource as Source;
+        for (enabled, facts, expected) in [
+            (
+                false,
+                vec![
+                    Fact::PlatformDefault { enabled: true },
+                    Fact::TenantOverride { enabled: false },
+                ],
+                Source::TenantOverride,
+            ),
+            (
+                false,
+                vec![Fact::PlatformDefault { enabled: true }],
+                Source::ManifestDefault,
+            ),
+            (
+                true,
+                vec![Fact::PlatformDefault { enabled: false }],
+                Source::PolicyDependency,
+            ),
+            (
+                false,
+                vec![Fact::PlatformDefault { enabled: false }],
+                Source::Disabled,
+            ),
+        ] {
+            let view = ModuleEffectivePolicyDecisionView::from(ModuleEffectivePolicyDecision {
+                module_slug: "example".to_owned(),
+                enabled,
+                policy_revision: "test-revision".to_owned(),
+                facts,
+                denial_reasons: Vec::new(),
+            });
+            assert_eq!(view.selection_source, expected);
+            assert_eq!(view.enabled, enabled);
+            assert_eq!(view.policy_revision, "test-revision");
+        }
     }
 
     #[test]
@@ -2394,6 +2474,12 @@ mod tests {
                 fact,
                 ModuleEffectivePolicyFact::TenantOverride { enabled: true }
             )));
+            let view = ModuleEffectivePolicyDecisionView::from(decision);
+            assert!(!view.enabled);
+            assert_eq!(
+                view.selection_source,
+                ModuleEffectivePolicySelectionSource::TenantOverride
+            );
         }
 
         let yanked = ModuleEffectivePolicyQuery::new(

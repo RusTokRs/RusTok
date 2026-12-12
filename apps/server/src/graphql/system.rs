@@ -189,9 +189,8 @@ impl SystemQuery {
             overall = "unhealthy";
         }
 
-        #[cfg(feature = "mod-media")]
-        {
-            let runtime_ctx = ctx.data::<ServerRuntimeContext>()?;
+        let runtime_ctx = ctx.data::<ServerRuntimeContext>()?;
+        if !runtime_ctx.settings().runtime.is_registry_only() {
             let health =
                 crate::services::storage_health_probe::check_storage_backend(runtime_ctx).await;
             if health.is_err() && overall == "ok" {
@@ -381,7 +380,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "mod-media")]
     #[tokio::test]
     async fn system_health_reports_missing_storage_and_observes_live_runtime_registration() {
         use crate::common::settings::RustokSettings;

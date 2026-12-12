@@ -274,7 +274,11 @@ Blank explicit tenant headers fail instead of selecting another header or
 the development default. GraphQL WebSocket SingleTenant initialization
 loads only the configured default UUID and correlates the supplied slug as
 an assertion; multi-tenant self-resolving handshake behavior is unchanged.
-Focused regression sources are unrun.
+The shared HTTP/WebSocket resolver reuses positive or negative tenant cache
+entries only in a trusted generation with healthy invalidation. In known
+startup, shutdown or degraded states it reads the Tenant port directly,
+without a cache hit or fill. This does not remove the asynchronous delivery
+window while invalidation is healthy. Focused regression sources are unrun.
 
 ## Late worker readiness observation
 
@@ -310,6 +314,23 @@ GraphQL-owned cache workers. `registry_only` hosts do not compose the
 capability snapshot or GraphQL runtime. The shared worker inventory,
 readiness and runtime guardrails classify Flex/SEO cache tasks as required
 only for HTTP-serving profiles. Source regressions authored, not run.
+
+### Optional Pricing Index sweep (M8)
+
+Only a background-capable server built with Pricing can register the sweep.
+`RUSTOK_PRICE_INDEX_SWEEP_TENANTS_JSON` is a JSON array of tenant UUIDs
+(maximum 256); unset or `[]` leaves it off. An opted-in tenant also needs an
+installed Pricing sweep configuration with its exact Channel/currency set,
+the destination Index storage identity, and a due timestamp. Nothing here
+provisions the configuration or switches a storefront route.
+
+Use the existing `RUSTOK_WORKER_SERVICE_TOKENS_JSON` reference for the consumer
+`pricing_index_sweep`. The canonical worker Auth provider resolves a current
+tenant OAuth service credential for every page. The worker requires effective
+`products:read` and `modules:manage` and enabled Product, Pricing, and Index before
+delegating its narrow internal reads. It uses the selected Product owner,
+never an embedded fallback for a remote selection. Missing credentials,
+revocation, or an inactive module leave the work pending with backoff.
 
 ## Single-generation runtime bootstrap
 
@@ -590,7 +611,10 @@ Owner-transfer requests reject nil target identities before dry-run or mutation.
 ## Default SuperAdmin bootstrap identity and conflict recovery (2026-11-25)
 
 The configured email is normalized by the Auth owner before tenant provisioning
-and account lookup. A typed duplicate-email creation result is reconciled
+and account lookup. The configured tenant slug is validated and canonicalized
+before the first lookup and reused on the same Tenant owner read path on
+retry; changes in whitespace or case do not change the selected identity.
+A typed duplicate-email creation result is reconciled
 only by reading the exact tenant/email identity outside the failed creation
 transaction. Existing users retain their role, status, password and profile;
 other creation errors and conflicts without a matching identity remain errors.

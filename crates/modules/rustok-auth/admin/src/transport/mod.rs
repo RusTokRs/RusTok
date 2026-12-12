@@ -9,9 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use crate::model::{CreateOAuthAppInput, UpdateOAuthAppInput};
-use crate::model::{
-    USER_ADMIN_SCOPE_CHANGED, UserAdminScope, UserDetailsSnapshot, UserListSnapshot,
-};
+use crate::model::{USER_ADMIN_SCOPE_CHANGED, UserAdminScope, UserDetailsSnapshot};
 
 #[cfg(feature = "ssr")]
 pub(crate) const SIGN_IN_FORM: &str = "/api/fn/auth/sign-in-form";
@@ -237,10 +235,9 @@ pub const USERS_QUERY: &str = "query Users($pagination: PaginationInput, $filter
 pub const USERS_QUERY_HASH: &str =
     "ff1e132e28d2e1c804d8d5ade5966307e17685b9f4b39262d70ecaa4d49abb66";
 
-pub const USER_DETAILS_QUERY: &str =
-    "query User($id: UUID!) { user(id: $id) { id email name role status createdAt tenantName } }";
+pub const USER_DETAILS_QUERY: &str = "query User($id: UUID!) { rbacRoleAssignmentHistoryAllowed user(id: $id) { id email name role status createdAt tenantName } }";
 pub const USER_DETAILS_QUERY_HASH: &str =
-    "85f7f7ba212ab47e951fcf7dbb30bb918e66b88710574a576b0088877653f3b7";
+    "e7eb73b1e1e7002f6aa94692bdb89bc65497ab2acb8c70f002df6e66613ce086";
 
 pub const OAUTH_APPS_QUERY: &str = r#"
 query OAuthApps($limit: Int) {
@@ -390,7 +387,7 @@ pub async fn fetch_users(
     status: String,
     token: Option<String>,
     tenant_slug: Option<String>,
-) -> Result<UserListSnapshot, String> {
+) -> Result<GraphqlUsersResponse, String> {
     match selected_transport_path() {
         UiTransportPath::NativeServer => {
             native_server_adapter::list_users_native(page, limit, search, role, status)
@@ -398,16 +395,32 @@ pub async fn fetch_users(
                 .map_err(|err| err.to_string())
         }
         UiTransportPath::Graphql => {
-            let scope = graphql_admin_scope(token.as_deref(), tenant_slug.clone());
-            let response =
-                fetch_users_graphql(page, limit, search, role, status, token, tenant_slug)
-                    .await
-                    .map_err(|err| err.to_string())?;
-            Ok(UserListSnapshot {
-                users: response.users,
-                scope,
+            fetch_users_graphql(page, limit, search, role, status, token, tenant_slug)
+                .await
+                .map_err(|err| err.to_string())
+        }
+    }
+}
+
+/// Pin creation to the original browser credential without a directory read.
+/// None of these claims grants authority: the selected transport must
+/// independently authenticate and validate this tenant/session at the write.
+pub fn user_creation_scope(
+    token: Option<&str>,
+    tenant_slug: Option<String>,
+) -> Option<UserAdminScope> {
+    match selected_transport_path() {
+        UiTransportPath::NativeServer => {
+            let tenant_id = rustok_auth_ui::core::tenant_id_from_access_token(token?)?
+                .parse::<uuid::Uuid>()
+                .ok()
+                .filter(|id| !id.is_nil())?;
+            Some(UserAdminScope::Native {
+                tenant_id,
+                session_id: admin_bearer_session(token)?,
             })
         }
+        UiTransportPath::Graphql => graphql_admin_scope(token, tenant_slug),
     }
 }
 
@@ -456,6 +469,7 @@ pub async fn fetch_user(
             UserDetailsSnapshot {
                 user: response.user,
                 scope,
+                role_history_allowed: response.role_history_allowed,
             }
         }
     };
@@ -832,7 +846,9 @@ pub async fn fetch_user_role_choices(
     scope: UserAdminScope,
     target_user_id: Option<uuid::Uuid>,
 ) -> Result<Vec<crate::model::UserRoleChoice>, ApiError> {
-    match selected_transport_path() {
+    use crate::model::UserRoleChoice;
+    let path = selected_transport_path();
+    let choices = match path {
         UiTransportPath::NativeServer => {
             native_server_adapter::user_role_choices_native(scope, target_user_id)
                 .await
@@ -850,7 +866,15 @@ pub async fn fetch_user_role_choices(
             .map(|response| response.user_role_choices)
             .map_err(|error| ApiError::Graphql(error.to_string()))
         }
+    }?;
+    if !UserRoleChoice::valid_choices(&choices) {
+        let message = "Invalid user role choices".into();
+        return Err(match path {
+            UiTransportPath::NativeServer => ApiError::ServerFn(message),
+            UiTransportPath::Graphql => ApiError::Graphql(message),
+        });
     }
+    Ok(choices)
 }
 
 pub const UPDATE_USER_MUTATION: &str = r#"
@@ -982,11 +1006,57 @@ pub async fn delete_user_details(
     }
 }
 
+const INVITE_ROLE_CHOICES_QUERY: &str = r#"
+query InviteRoleChoices {
+    inviteRoleChoices { id slug displayName }
+}
+"#;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InviteRoleChoicesResponse {
+    invite_role_choices: Vec<crate::model::UserRoleChoice>,
+}
+
+pub async fn fetch_invite_role_choices(
+    scope: UserAdminScope,
+    token: Option<String>,
+    tenant: Option<String>,
+) -> Result<Vec<crate::model::UserRoleChoice>, ApiError> {
+    use crate::model::UserRoleChoice;
+    let path = selected_transport_path();
+    let choices = match path {
+        UiTransportPath::NativeServer => native_server_adapter::invite_role_choices_native(scope)
+            .await
+            .map_err(ApiError::from),
+        UiTransportPath::Graphql => {
+            require_graphql_admin_scope(&scope, token.as_deref(), tenant.as_deref())?;
+            request::<Value, InviteRoleChoicesResponse>(
+                INVITE_ROLE_CHOICES_QUERY,
+                serde_json::json!({}),
+                token,
+                tenant,
+            )
+            .await
+            .map(|response| response.invite_role_choices)
+            .map_err(|error| ApiError::Graphql(error.to_string()))
+        }
+    }?;
+    if !UserRoleChoice::valid_invite_choices(&choices) {
+        let message = "Invalid invitation role choices".into();
+        return Err(match path {
+            UiTransportPath::NativeServer => ApiError::ServerFn(message),
+            UiTransportPath::Graphql => ApiError::Graphql(message),
+        });
+    }
+    Ok(choices)
+}
+
 pub const ISSUE_USER_INVITE_MUTATION: &str = r#"
 mutation IssueUserInvite($input: IssueUserInviteInput!) {
     issueUserInvite(input: $input) {
         token
-        invite { id email role issuedBy expiresAt revokedAt createdAt }
+        invite { id email role issuedBy expiresAt revokedAt createdAt consumedAt status }
     }
 }
 "#;
@@ -994,15 +1064,22 @@ mutation IssueUserInvite($input: IssueUserInviteInput!) {
 pub const REVOKE_USER_INVITE_MUTATION: &str = r#"
 mutation RevokeUserInvite($id: UUID!) {
     revokeUserInvite(id: $id) {
-        id email role issuedBy expiresAt revokedAt createdAt
+        id email role issuedBy expiresAt revokedAt createdAt consumedAt status
     }
 }
 "#;
 
-pub const USER_INVITES_QUERY: &str = r#"
-query UserInvites($limit: Int) {
-    userInvites(limit: $limit) {
-        id email role issuedBy expiresAt revokedAt createdAt
+const USER_INVITE_LEDGER_QUERY: &str = r#"
+query UserInviteLedger(
+    $limit: Int, $status: UserInviteStatus, $after: UUID, $search: String,
+    $issuedFrom: NaiveDate, $issuedThrough: NaiveDate
+) {
+    userInviteLedger(
+        limit: $limit, status: $status, after: $after, search: $search,
+        issuedFrom: $issuedFrom, issuedThrough: $issuedThrough
+    ) {
+        items { id email role issuedBy expiresAt revokedAt createdAt consumedAt status }
+        nextAfter
     }
 }
 "#;
@@ -1030,14 +1107,18 @@ struct RevokeUserInviteResponse {
 }
 
 #[derive(serde::Serialize)]
-struct UserInvitesVariables {
-    limit: Option<i64>,
+struct InviteLedgerVariables {
+    limit: usize,
+    status: Option<crate::model::UserInviteStatus>,
+    after: Option<uuid::Uuid>,
+    #[serde(flatten)]
+    filters: crate::model::InviteLedgerFilters,
 }
 
 #[derive(serde::Deserialize)]
-struct UserInvitesResponse {
-    #[serde(rename = "userInvites")]
-    user_invites: Vec<crate::model::UserInvite>,
+struct InviteLedgerResponse {
+    #[serde(rename = "userInviteLedger")]
+    user_invite_ledger: crate::model::UserInviteLedgerPage,
 }
 
 async fn issue_user_invite_graphql(
@@ -1058,15 +1139,21 @@ async fn issue_user_invite_graphql(
 }
 
 pub async fn issue_user_invite(
+    scope: UserAdminScope,
     token: Option<String>,
     tenant: Option<String>,
     input: crate::model::IssueUserInviteInput,
 ) -> Result<crate::model::IssuedUserInvite, ApiError> {
     match selected_transport_path() {
-        UiTransportPath::NativeServer => native_server_adapter::issue_user_invite_native(input)
-            .await
-            .map_err(ApiError::from),
-        UiTransportPath::Graphql => issue_user_invite_graphql(token, tenant, input).await,
+        UiTransportPath::NativeServer => {
+            native_server_adapter::issue_user_invite_native(scope, input)
+                .await
+                .map_err(ApiError::from)
+        }
+        UiTransportPath::Graphql => {
+            require_graphql_admin_scope(&scope, token.as_deref(), tenant.as_deref())?;
+            issue_user_invite_graphql(token, tenant, input).await
+        }
     }
 }
 
@@ -1088,46 +1175,60 @@ async fn revoke_user_invite_graphql(
 }
 
 pub async fn revoke_user_invite(
+    scope: UserAdminScope,
     token: Option<String>,
     tenant: Option<String>,
     id: String,
 ) -> Result<crate::model::UserInvite, ApiError> {
     match selected_transport_path() {
-        UiTransportPath::NativeServer => native_server_adapter::revoke_user_invite_native(id)
-            .await
-            .map_err(ApiError::from),
-        UiTransportPath::Graphql => revoke_user_invite_graphql(token, tenant, id).await,
+        UiTransportPath::NativeServer => {
+            native_server_adapter::revoke_user_invite_native(scope, id)
+                .await
+                .map_err(ApiError::from)
+        }
+        UiTransportPath::Graphql => {
+            require_graphql_admin_scope(&scope, token.as_deref(), tenant.as_deref())?;
+            revoke_user_invite_graphql(token, tenant, id).await
+        }
     }
 }
 
-async fn fetch_user_invites_graphql(
+pub async fn fetch_invite_ledger(
+    scope: UserAdminScope,
     token: Option<String>,
     tenant: Option<String>,
-) -> Result<Vec<crate::model::UserInvite>, ApiError> {
-    let response = request::<UserInvitesVariables, UserInvitesResponse>(
-        USER_INVITES_QUERY,
-        UserInvitesVariables { limit: Some(100) },
-        token,
-        tenant,
-    )
-    .await
-    .map_err(|err| ApiError::Graphql(err.to_string()))?;
-
-    Ok(response.user_invites)
-}
-
-pub async fn fetch_user_invites(
-    token: Option<String>,
-    tenant: Option<String>,
-) -> Result<Vec<crate::model::UserInvite>, String> {
-    match selected_transport_path() {
-        UiTransportPath::NativeServer => native_server_adapter::list_user_invites_native(100)
+    status: Option<crate::model::UserInviteStatus>,
+    after: Option<uuid::Uuid>,
+    filters: crate::model::InviteLedgerFilters,
+) -> Result<crate::model::UserInviteLedgerPage, ApiError> {
+    let page = match selected_transport_path() {
+        UiTransportPath::NativeServer => {
+            native_server_adapter::user_invite_ledger_native(scope, status, after, filters)
+                .await
+                .map_err(ApiError::from)?
+        }
+        UiTransportPath::Graphql => {
+            require_graphql_admin_scope(&scope, token.as_deref(), tenant.as_deref())?;
+            request::<InviteLedgerVariables, InviteLedgerResponse>(
+                USER_INVITE_LEDGER_QUERY,
+                InviteLedgerVariables {
+                    limit: crate::model::INVITE_LEDGER_PAGE_SIZE,
+                    status,
+                    after,
+                    filters,
+                },
+                token,
+                tenant,
+            )
             .await
-            .map_err(|err| err.to_string()),
-        UiTransportPath::Graphql => fetch_user_invites_graphql(token, tenant)
-            .await
-            .map_err(|err| err.to_string()),
+            .map_err(|error| ApiError::Graphql(error.to_string()))?
+            .user_invite_ledger
+        }
+    };
+    if !page.matches_request(after, status) {
+        return Err(ApiError::Graphql("Invalid invitation ledger page".into()));
     }
+    Ok(page)
 }
 
 pub const CREATE_OAUTH_APP_MUTATION: &str = r#"

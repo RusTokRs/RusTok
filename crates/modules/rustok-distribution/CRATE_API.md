@@ -5,6 +5,7 @@
 ### Primary Public Functions
 
 - `build_registry`: Assembles compile-time selected module implementations into `ModuleRegistry`.
+- `attach_standalone_blog_admission` (`mod-blog`): Enriches an operational host with the transaction-bound Blog policy provider, preserving an existing provider and rejecting mismatched composition/package evidence on write.
 - `build_runtime_extensions`: Seeds runtime extensions from active modules and registers selected cross-module bridges.
 - `composition_identity`: Computes stable deterministic fingerprint (`hash`, `revision`, `modules`) of active distribution.
 - `generate_static_distribution`: Generates static distribution manifest and source files for reviewed promotions.

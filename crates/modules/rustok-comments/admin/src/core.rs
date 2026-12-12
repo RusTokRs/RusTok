@@ -27,6 +27,7 @@ pub(crate) enum CommentsAdminValidationError {
     EmptyCommentId,
     InvalidCommentId(String),
     NilCommentId,
+    InvalidRevision,
 }
 
 impl Display for CommentsAdminValidationError {
@@ -38,6 +39,7 @@ impl Display for CommentsAdminValidationError {
             Self::EmptyCommentId => write!(f, "comment_id must not be empty"),
             Self::InvalidCommentId(err) => write!(f, "invalid comment_id UUID: {err}"),
             Self::NilCommentId => write!(f, "comment_id must not be nil UUID"),
+            Self::InvalidRevision => write!(f, "expected revision must be positive"),
         }
     }
 }
@@ -120,15 +122,17 @@ impl CommentThreadDetailRequest {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct SetThreadStatusCommand {
     pub thread_id: String,
     pub status: CommentThreadStatus,
+    pub expected_revision: i64,
 }
 
 impl SetThreadStatusCommand {
-    pub(crate) fn new(thread_id: String, status: CommentThreadStatus) -> Self {
-        Self { thread_id, status }
+    pub(crate) fn new(thread_id: String, status: CommentThreadStatus, expected_revision: i64) -> Self {
+        Self { thread_id, status, expected_revision }
     }
 
     pub(crate) fn validate(&self) -> Result<Uuid, CommentsAdminValidationError> {
@@ -141,21 +145,27 @@ impl SetThreadStatusCommand {
         if parsed.is_nil() {
             return Err(CommentsAdminValidationError::NilThreadId);
         }
+        if self.expected_revision <= 0 {
+            return Err(CommentsAdminValidationError::InvalidRevision);
+        }
         Ok(parsed)
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct SetCommentStatusCommand {
     pub comment_id: String,
+    pub expected_revision: i64,
     pub status: CommentStatus,
     pub locale: String,
 }
 
 impl SetCommentStatusCommand {
-    pub(crate) fn new(comment_id: String, status: CommentStatus, locale: String) -> Self {
+    pub(crate) fn new(comment_id: String, expected_revision: i64, status: CommentStatus, locale: String) -> Self {
         Self {
             comment_id,
+            expected_revision,
             status,
             locale: locale.trim().to_string(),
         }
@@ -171,8 +181,130 @@ impl SetCommentStatusCommand {
         if parsed.is_nil() {
             return Err(CommentsAdminValidationError::NilCommentId);
         }
+        if self.expected_revision <= 0 {
+            return Err(CommentsAdminValidationError::InvalidRevision);
+        }
         Ok(parsed)
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ModerationScope {
+    pub tenant_id: Uuid,
+    pub actor_id: Uuid,
+}
+
+impl ModerationScope {
+    pub(crate) fn matches_actor(self, actor: Option<&str>) -> bool {
+        !self.tenant_id.is_nil() && !self.actor_id.is_nil()
+            && actor.and_then(|id| Uuid::parse_str(id).ok()) == Some(self.actor_id)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ModerationSession {
+    pub scope: ModerationScope,
+    pub fallback_locale: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RetainedModeration {
+    pub scope: ModerationScope,
+    pub command_id: Uuid,
+    pub command: ModerationCommand,
+    pub fallback_locale: String,
+}
+
+// The command shapes are disjoint and deny unknown fields. The existing
+// comment journal encoding remains the canonical comment variant.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub(crate) enum ModerationCommand {
+    Comment(SetCommentStatusCommand),
+    Thread(SetThreadStatusCommand),
+}
+
+impl ModerationCommand {
+    pub(crate) fn valid(&self) -> bool {
+        match self {
+            Self::Comment(command) => command.validate().is_ok() && !command.locale.trim().is_empty(),
+            Self::Thread(command) => command.validate().is_ok(),
+        }
+    }
+
+    pub(crate) fn busy_key(&self) -> String {
+        match self {
+            Self::Comment(command) => format_busy_key("comment", &command.comment_id),
+            Self::Thread(command) => format_busy_key("thread", &command.thread_id),
+        }
+    }
+
+    pub(crate) fn summary(&self) -> String {
+        match self {
+            Self::Comment(command) => format!("{} · {} · revision {}", command.comment_id, comment_status_label(command.status), command.expected_revision),
+            Self::Thread(command) => format!("{} · {} · revision {}", command.thread_id, thread_status_label(command.status), command.expected_revision),
+        }
+    }
+}
+
+pub(crate) enum ModerationDecision {
+    Comment(DetailKey, String, i64, CommentStatus),
+    Thread(CommentThreadStatus),
+}
+
+impl RetainedModeration {
+    pub(crate) fn new(session: ModerationSession, command: SetCommentStatusCommand) -> Self {
+        Self::from_command(session, ModerationCommand::Comment(command))
+    }
+
+    pub(crate) fn new_thread(session: ModerationSession, command: SetThreadStatusCommand) -> Self {
+        Self::from_command(session, ModerationCommand::Thread(command))
+    }
+
+    fn from_command(session: ModerationSession, command: ModerationCommand) -> Self {
+        Self {
+            scope: session.scope,
+            command_id: Uuid::new_v4(),
+            command,
+            fallback_locale: session.fallback_locale,
+        }
+    }
+
+    pub(crate) fn valid_for(&self, scope: ModerationScope) -> bool {
+        self.scope == scope
+            && !scope.tenant_id.is_nil()
+            && !scope.actor_id.is_nil()
+            && !self.command_id.is_nil()
+            && self.command.valid()
+            && !self.fallback_locale.trim().is_empty()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct DetailKey {
+    pub actor_id: Option<String>,
+    pub tenant: Option<String>,
+    pub thread_id: Option<String>,
+    pub locale: String,
+    pub generation: u64,
+}
+
+impl DetailKey {
+    pub(crate) fn admits(&self, live: &Self, detail: &CommentThreadDetail, comment_id: &str, revision: i64) -> bool {
+        self == live
+            && revision > 0
+            && self.thread_id.as_deref().and_then(|id| Uuid::parse_str(id).ok()) == Some(detail.thread.id)
+            && detail.comments.iter().any(|row| row.id.to_string() == comment_id && row.revision == Some(revision))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum ModerationOutcome {
+    Applied,
+    Rejected,
+    StaleRevision,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -219,6 +351,7 @@ impl CommentThreadDetailViewModel {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CommentRowViewModel {
     pub id: String,
+    pub revision: Option<i64>,
     pub author_id: String,
     pub created_at: String,
     pub body: RichTextView,
@@ -232,6 +365,7 @@ impl CommentRowViewModel {
     pub(crate) fn from_record(comment: &CommentRecord) -> Self {
         Self {
             id: comment.id.to_string(),
+            revision: comment.revision,
             author_id: comment.author_id.to_string(),
             created_at: comment.created_at.clone(),
             body: comment.body.clone(),
@@ -279,11 +413,6 @@ pub(crate) fn comment_status_label(status: CommentStatus) -> &'static str {
 
 pub(crate) fn format_busy_key(entity: &str, id: &str) -> String {
     format!("{entity}:{id}")
-}
-
-pub(crate) fn is_busy(busy_key: Option<&str>, entity: &str, id: &str) -> bool {
-    let expected = format_busy_key(entity, id);
-    busy_key == Some(&expected)
 }
 
 fn format_target_label(target_type: &str, target_id: &str) -> String {
@@ -411,6 +540,7 @@ mod tests {
     fn normalizes_comment_status_command_locale() {
         let command = SetCommentStatusCommand::new(
             "comment-1".to_string(),
+            1,
             CommentStatus::Spam,
             " en ".to_string(),
         );
@@ -501,16 +631,18 @@ mod tests {
     #[test]
     fn validates_set_thread_status_command() {
         let valid_id = Uuid::new_v4();
-        let cmd = SetThreadStatusCommand::new(valid_id.to_string(), CommentThreadStatus::Closed);
+        let cmd = SetThreadStatusCommand::new(valid_id.to_string(), CommentThreadStatus::Closed, 1);
         assert_eq!(cmd.validate().unwrap(), valid_id);
+        let invalid_revision = SetThreadStatusCommand::new(valid_id.to_string(), CommentThreadStatus::Closed, 0);
+        assert_eq!(invalid_revision.validate().unwrap_err(), CommentsAdminValidationError::InvalidRevision);
 
-        let empty = SetThreadStatusCommand::new("".to_string(), CommentThreadStatus::Open);
+        let empty = SetThreadStatusCommand::new("".to_string(), CommentThreadStatus::Open, 1);
         assert_eq!(
             empty.validate().unwrap_err(),
             CommentsAdminValidationError::EmptyThreadId
         );
 
-        let nil = SetThreadStatusCommand::new(Uuid::nil().to_string(), CommentThreadStatus::Open);
+        let nil = SetThreadStatusCommand::new(Uuid::nil().to_string(), CommentThreadStatus::Open, 1);
         assert_eq!(
             nil.validate().unwrap_err(),
             CommentsAdminValidationError::NilThreadId
@@ -522,6 +654,7 @@ mod tests {
         let valid_id = Uuid::new_v4();
         let cmd = SetCommentStatusCommand::new(
             valid_id.to_string(),
+            1,
             CommentStatus::Approved,
             "en".to_string(),
         );
@@ -529,6 +662,7 @@ mod tests {
 
         let empty = SetCommentStatusCommand::new(
             "  ".to_string(),
+            1,
             CommentStatus::Approved,
             "en".to_string(),
         );
@@ -539,6 +673,7 @@ mod tests {
 
         let nil = SetCommentStatusCommand::new(
             Uuid::nil().to_string(),
+            1,
             CommentStatus::Trash,
             "en".to_string(),
         );
@@ -549,13 +684,34 @@ mod tests {
     }
 
     #[test]
-    fn verifies_busy_key_formatting_and_predicate() {
-        let key = format_busy_key("thread", "123");
-        assert_eq!(key, "thread:123");
-        assert!(is_busy(Some("thread:123"), "thread", "123"));
-        assert!(!is_busy(Some("thread:456"), "thread", "123"));
-        assert!(!is_busy(Some("comment:123"), "thread", "123"));
-        assert!(!is_busy(None, "thread", "123"));
+    fn verifies_busy_key_formatting() {
+        assert_eq!(format_busy_key("thread", "123"), "thread:123");
+    }
+
+    #[test]
+    fn detail_admission_rejects_stale_generation_thread_actor_and_revision() {
+        let thread = thread_summary(Uuid::new_v4(), CommentThreadStatus::Open, 1);
+        let row = comment_record();
+        let id = row.id.to_string();
+        let key = DetailKey {
+            actor_id: Some(Uuid::new_v4().to_string()),
+            tenant: Some("tenant".into()),
+            thread_id: Some(thread.id.to_string()),
+            locale: "ru".into(),
+            generation: 4,
+        };
+        let detail = CommentThreadDetail { thread, comments: vec![row], total_comments: 1 };
+        assert!(key.admits(&key, &detail, &id, 1));
+        assert!(!key.admits(&key, &detail, &id, 2));
+        for live in [
+            DetailKey { generation: 5, ..key.clone() },
+            DetailKey { actor_id: Some(Uuid::new_v4().to_string()), ..key.clone() },
+            DetailKey { tenant: Some("other".into()), ..key.clone() },
+            DetailKey { thread_id: Some(Uuid::new_v4().to_string()), ..key.clone() },
+            DetailKey { locale: "en".into(), ..key.clone() },
+        ] {
+            assert!(!key.admits(&live, &detail, &id, 1));
+        }
     }
 
     #[test]
@@ -597,6 +753,7 @@ mod tests {
             target_type: "blog_post".to_string(),
             target_id,
             status,
+            status_revision: 1,
             comment_count,
             last_commented_at: Some("2026-06-07T00:00:00Z".to_string()),
             created_at: "2026-06-07T00:00:00Z".to_string(),
@@ -615,6 +772,7 @@ mod tests {
         .expect("test richtext");
         CommentRecord {
             id: Uuid::parse_str("33333333-3333-3333-3333-333333333333").unwrap(),
+            revision: Some(1),
             thread_id: Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap(),
             target_type: "blog_post".to_string(),
             target_id: Uuid::parse_str("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa").unwrap(),

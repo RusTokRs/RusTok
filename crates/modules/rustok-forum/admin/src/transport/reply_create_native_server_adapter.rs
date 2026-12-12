@@ -63,6 +63,7 @@ pub(super) async fn create_reply_native(
         };
         let reply = service
             .with_settings_providers(settings)
+            .with_mention_reader(host.shared_get::<rustok_forum::SharedForumMentionReader>())
             .create_with_audience_context(
                 tenant.id,
                 rustok_core::SecurityContext::from_permission_snapshot(

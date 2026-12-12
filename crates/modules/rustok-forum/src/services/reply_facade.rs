@@ -52,6 +52,11 @@ impl ReplyService {
         Self::with_optional_audience_facts(db, event_bus, Some(facts_port))
     }
 
+    pub fn with_mention_reader(mut self, reader: Option<crate::SharedForumMentionReader>) -> Self {
+        self.inner = self.inner.with_mention_reader(reader);
+        self
+    }
+
     pub fn with_settings_providers(mut self, settings: ForumSettingsProviders) -> Self {
         self.inner = self.inner.with_settings_providers(settings);
         self

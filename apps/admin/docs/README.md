@@ -17,7 +17,7 @@
 
 Local documentation for the Leptos admin host application. This file captures only the live host-level contract; detailed plans, UI catalogs, and rollout notes are kept in separate documents.
 
-## Optional AI UI composition
+## Optional native UI composition
 
 The AI admin package is optional and selected by `ui-ai`. SSR and hydration
 forward only weak dependency features; Blog's draft integration also uses
@@ -26,6 +26,15 @@ a weak edge. The manifest-driven registry already respects declared
 `ui-ai` only for Admin with AI membership, while embedded server SSR
 forwards it from `mod-ai`. This is UI isolation, not AI lifecycle admission
 or proof of a physically Core-only binary.
+
+Order and Commerce use separate `ui-order` and `ui-commerce` features, with
+weak forwarding for SSR and hydration. The shared feature planner selects
+each only for the matching Admin owner in the reviewed manifest. The embedded
+server forwards the same flags from `mod-order` and `mod-commerce` without
+selecting the Admin host itself. The Admin generator omits the corresponding
+routes, navigation and registrations when not compiled. Developer defaults,
+Trunk and cargo-leptos still include both packages. This does not change
+Next.js surfaces or native lifecycle admission.
 
 ## Purpose
 

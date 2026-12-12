@@ -17,7 +17,7 @@ impl MediaModule {
 #[async_trait]
 impl RusToKModule for MediaModule {
     fn slug(&self) -> &'static str {
-        "media"
+        crate::migrations::MODULE_SLUG
     }
 
     fn name(&self) -> &'static str {
@@ -54,11 +54,11 @@ impl RusToKModule for MediaModule {
 
 impl MigrationSource for MediaModule {
     fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
-        crate::migrations::migrations()
+        crate::migrations::MediaMigrationSource.migrations()
     }
 
     fn migration_dependencies(&self) -> Vec<MigrationDependencyDescriptor> {
-        crate::migrations::migration_dependencies()
+        crate::migrations::MediaMigrationSource.migration_dependencies()
     }
 }
 

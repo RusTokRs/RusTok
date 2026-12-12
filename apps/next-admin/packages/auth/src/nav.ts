@@ -1,5 +1,7 @@
 import type { NavItem } from '@/types';
 
+export const usersDirectoryCapability = 'auth.users.directory';
+
 export const authNavItems: NavItem[] = [
   {
     title: 'Access',
@@ -13,7 +15,7 @@ export const authNavItems: NavItem[] = [
         url: '/dashboard/users',
         i18nKey: 'users',
         shortcut: ['u', 'u'],
-        access: { role: 'manager' }
+        access: { capability: usersDirectoryCapability }
       }
     ]
   },

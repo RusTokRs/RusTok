@@ -30,12 +30,10 @@ for (const marker of [
   "async fn forum_member_cards(",
   "require_module_enabled(ctx, MODULE_SLUG).await?",
   "Permission::FORUM_TOPICS_READ",
-  "ForumMemberCardService::new(db.clone())",
+  "forum_graphql_runtime(ctx).member_card_service(db.clone())",
   "ForumMemberCardService::normalize_user_ids(&user_ids)",
-  "ctx.data_opt::<DataLoader<ProfileSummaryLoader>>()",
-  "ProfileSummaryLoaderKey {",
-  ".load_many(keys)",
-  ".compose_admitted_profiles(tenant.id, &requested_user_ids, profiles)",
+  ".data_opt::<ProfileSummaryAudience>()",
+  ".unwrap_or(ForumMemberCardAudience::Anonymous)",
   ".read_for_audience(",
 ]) need(query, marker, "FORUM-15B member-card resolver");
 
@@ -46,15 +44,15 @@ for (const marker of [
   "seen.insert(user_id)",
   "pub fn normalize_user_ids(user_ids: &[Uuid])",
   "pub async fn read_for_audience(",
-  "pub(crate) async fn compose_admitted_profiles(",
-  ".filter(|user_id| profiles.contains_key(user_id))",
+  "async fn compose_admitted_profiles(",
+  "profile.user_id == *user_id",
   "forum_user_stat::Entity::find()",
   "forum_user_stat::Column::TenantId.eq(tenant_id)",
   "forum_user_stat::Column::UserId.is_in(visible_user_ids.clone())",
 ]) need(owner, marker, "FORUM-15B member-card owner");
 
 // Only identities admitted by the Profiles owner may reach the Forum statistics read.
-const visibleFilterIndex = owner.indexOf(".filter(|user_id| profiles.contains_key(user_id))");
+const visibleFilterIndex = owner.indexOf("profile.user_id == *user_id");
 const statsIndex = owner.indexOf("forum_user_stat::Entity::find()");
 if (!(visibleFilterIndex >= 0 && statsIndex > visibleFilterIndex)) {
   failures.push("FORUM-15B privacy admission must precede Forum stats loading");
@@ -67,6 +65,8 @@ for (const marker of [
   "ProfilePrivacyService",
   "rustok_profiles::entities",
   "UserStatsService::new",
+  "DataLoader<ProfileSummaryLoader>",
+  ".compose_admitted_profiles(",
   ".get(tenant_id",
 ]) forbid(query, marker, "FORUM-15B must not broaden or bypass batch owner composition");
 

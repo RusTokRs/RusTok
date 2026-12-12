@@ -101,7 +101,8 @@ requireAll(
     "ContractDecodeFailureKind::SchemaValidation",
     "ConsumedContractDecodeFailure::new",
     "ConsumerPoisonIdentity::new",
-    ".with_broker_message_id(delivery_id)",
+    ".with_broker_message_id(identity.publication_id())",
+    "publishing_receipt.publication_id, publication_id",
     "ConsumerPoisonPublishClaim::Claimed",
     "ConsumerPoisonReceiptState::Publishing",
     "first_transport.move_to_dlq(first_entry).await?",
@@ -138,15 +139,22 @@ requireAll(
   [
     "Forum Search typed invalidation is semantic poison",
     "terminalize_semantic_poison",
-    "semantic_poison_descriptor",
     ".semantic_poison(stable_error_code, observed_attempts)",
-    "ConsumerPoisonIdentity::new",
-    "group.publish_poison(poison).await",
+    "group.neutral_event_identity(&consumed)",
+    "establish_neutral_poison_result(",
     "establish_poison_result",
     "acknowledge_event_with_receipt",
+    "group.acknowledge_neutral_event(",
+    "ConsumerPoisonReceiptState::Published | ConsumerPoisonReceiptState::Acknowledged",
   ],
   "server Forum Search semantic poison protocol",
 );
+
+const ownerEntry = worker.indexOf("async fn process_contract_event(");
+const poisonRecovery = worker.indexOf("lookup_poison_receipt(poison_receipts, &identity", ownerEntry);
+const ingressCall = worker.indexOf("ingress.ingest(consumed.envelope())", ownerEntry);
+assert.ok(ownerEntry >= 0 && poisonRecovery > ownerEntry && ingressCall > poisonRecovery,
+  "Forum Search must recover the durable poison decision before owner ingress");
 
 const deliveryBoundary = read("crates/modules/rustok-events-module/src/contract_consumer.rs");
 requireAll(
@@ -157,8 +165,10 @@ requireAll(
     "ConsumedContractDecodeFailure::new",
     "consumed.raw_payload().to_vec()",
     "self.source.to_dlq_entry(self.attempts)",
-    "entry.error = self.stable_error_code.to_owned()",
-    "self.transport.move_to_dlq(poison.entry()).await",
+    "entry.error = self.stable_error_code.clone()",
+    "self.transport.move_to_dlq(poison.entry(&self.consumer_group)).await",
+    "group.publish_poison(&poison).await",
+    "settle_neutral_poison_publication(store, identity, publisher, policy, stop).await?",
   ],
   "Events exact-byte semantic poison boundary",
 );

@@ -387,6 +387,11 @@ impl ModuleLifecycleService {
             },
         )?;
         let settings = validate_forum_module_settings(module_slug, settings)?;
+        #[cfg(feature = "mod-seo")]
+        if module_slug == "seo" {
+            rustok_seo::SeoSettingsService::decode_settings(settings.clone())
+                .map_err(|error| UpdateModuleSettingsError::Validation(error.to_string()))?;
+        }
 
         let state = writer
             .update_static_normalized_settings(ModuleLifecycleSettingsCommand {

@@ -108,6 +108,7 @@ pub use dedup_recovery_window_policy::{
     IggyDeduplicationConfiguration,
 };
 pub use dlq::{DlqEntry, DlqManager};
+pub use rustok_iggy_connector::consumer_poison_publication_id;
 #[cfg(feature = "iggy")]
 pub use dlq_duplicate_alert_observer::{
     IggyDlqDuplicateAlertMovingWindowConfig, IggyDlqDuplicateAlertObserver,
@@ -149,7 +150,7 @@ pub use position::{
 };
 pub use serialization::{EventSerializer, JsonSerializer, MessagePackSerializer};
 pub use topology::TopologyManager;
-pub use transport::{IggyCutoverBoundary, IggyTransport};
+pub use transport::{IggyCutoverBoundary, IggyDrainObserver, IggyTransport};
 
 /// Dedicated Iggy topic for immutable `module.build.queued` deliveries.
 pub const MODULE_BUILD_TOPIC: &str = "module-build";

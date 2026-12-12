@@ -42,17 +42,34 @@ pub(in crate::services) async fn begin_page_read_snapshot(
 }
 
 impl PageService {
-    /// Start a write transaction that serializes SQLite writers before their first read.
-    ///
-    /// PostgreSQL/MySQL use their normal transaction mode; callers lock existing page rows
-    /// through `find_page_for_update`. SQLite has no row-level lock, so `BEGIN IMMEDIATE`
-    /// acquires the write reservation before the first aggregate read. Every page-aggregate
-    /// writer that reads before mutating must use this helper; plain `db.begin()` is not
-    /// equivalent on SQLite.
+    /// Start a page write transaction. On SQLite, BEGIN IMMEDIATE reserves the
+    /// writer before the first aggregate read instead of upgrading a snapshot.
     pub(crate) async fn begin_page_write_transaction(&self) -> PagesResult<DatabaseTransaction> {
+        self.begin_page_write_with_postgres_isolation(None).await
+    }
+
+    /// A settings-gated write must see the current PostgreSQL settings after
+    /// acquiring the Modules gate even if it has already read the page or a
+    /// receipt. Do not inherit a deployment's stronger snapshot isolation.
+    pub(super) async fn begin_page_settings_write_transaction(
+        &self,
+    ) -> PagesResult<DatabaseTransaction> {
+        self.begin_page_write_with_postgres_isolation(Some(IsolationLevel::ReadCommitted))
+            .await
+    }
+
+    async fn begin_page_write_with_postgres_isolation(
+        &self,
+        isolation_level: Option<IsolationLevel>,
+    ) -> PagesResult<DatabaseTransaction> {
         Ok(self
             .db
             .begin_with_options(TransactionOptions {
+                isolation_level: if self.db.get_database_backend() == DbBackend::Postgres {
+                    isolation_level
+                } else {
+                    None
+                },
                 sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
                 ..Default::default()
             })

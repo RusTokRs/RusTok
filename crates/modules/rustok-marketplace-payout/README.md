@@ -5,6 +5,12 @@
 `rustok-marketplace-payout` owns seller payout scheduling and the exclusive
 assignment of seller-payable ledger entries to payout batches.
 
+## Build features
+
+The default `server` feature supplies the runtime and includes the historical
+schema. The installer selects only `migrations` to retain the journal without
+linking this owner's services. This is not live removal or data deletion.
+
 ## Boundary
 
 - Ledger state is consumed only through `MarketplaceLedgerReadPort`.

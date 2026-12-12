@@ -4,35 +4,45 @@ use uuid::Uuid;
 pub(crate) fn parse_optional_tenant_id(
     options: &serde_json::Map<String, serde_json::Value>,
 ) -> CliCoreResult<Option<Uuid>> {
-    let value = options
-        .get("tenant_id")
-        .or_else(|| options.get("tenant-id"));
-    let Some(val) = value else {
-        return Ok(None);
+    parse_optional_uuid(options, "tenant_id", "tenant-id")
+}
+
+// Normalized requests can also be constructed directly by CLI providers.
+// Never silently prefer one spelling when both select different identities.
+pub(crate) fn parse_optional_uuid(
+    options: &serde_json::Map<String, serde_json::Value>,
+    normalized: &str,
+    flag: &str,
+) -> CliCoreResult<Option<Uuid>> {
+    let parse = |value: &serde_json::Value| -> CliCoreResult<Uuid> {
+        let raw = value.as_str().ok_or_else(|| CliCoreError::InvalidInput {
+            message: format!("--{flag} must be a UUID string"),
+        })?;
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err(CliCoreError::InvalidInput {
+                message: format!("--{flag} cannot be empty"),
+            });
+        }
+        let id = Uuid::parse_str(trimmed).map_err(|_| CliCoreError::InvalidInput {
+            message: format!("--{flag} '{trimmed}' must be a valid UUID"),
+        })?;
+        if id.is_nil() {
+            return Err(CliCoreError::InvalidInput {
+                message: format!("--{flag} cannot be nil UUID"),
+            });
+        }
+        Ok(id)
     };
 
-    let str_val = val.as_str().ok_or_else(|| CliCoreError::InvalidInput {
-        message: "--tenant-id must be a UUID string".to_string(),
-    })?;
-
-    let trimmed = str_val.trim();
-    if trimmed.is_empty() {
-        return Err(CliCoreError::InvalidInput {
-            message: "--tenant-id cannot be empty".to_string(),
-        });
+    let canonical = options.get(normalized).map(&parse).transpose()?;
+    let alias = options.get(flag).map(parse).transpose()?;
+    match (canonical, alias) {
+        (Some(left), Some(right)) if left != right => Err(CliCoreError::InvalidInput {
+            message: format!("conflicting values for --{flag}"),
+        }),
+        (left, right) => Ok(left.or(right)),
     }
-
-    let parsed = Uuid::parse_str(trimmed).map_err(|_| CliCoreError::InvalidInput {
-        message: format!("--tenant-id '{trimmed}' must be a valid UUID"),
-    })?;
-
-    if parsed.is_nil() {
-        return Err(CliCoreError::InvalidInput {
-            message: "--tenant-id cannot be nil UUID".to_string(),
-        });
-    }
-
-    Ok(Some(parsed))
 }
 
 pub(crate) fn parse_limit(

@@ -160,4 +160,113 @@ async fn foreign_sku_and_untrusted_callers_never_read_prices() {
         .unwrap_err();
     assert_eq!(rejected.code, "pricing.variant_identity_invalid");
     assert_eq!(owner.lists.lock().unwrap().len(), 1);
+    let rejected = service
+        .read_storefront_variant_base_prices(
+            context(tenant).with_channel("web"),
+            vec![product_id],
+            "USD".to_owned(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(rejected.kind, PortErrorKind::Forbidden);
+    assert_eq!(owner.lists.lock().unwrap().len(), 1);
+    let rejected = service
+        .read_storefront_variant_base_prices(
+            call_context(tenant),
+            vec![product_id],
+            "USD".to_owned(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(rejected.code, "pricing.variant_identity_invalid");
+    assert_eq!(owner.lists.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn variant_base_prices_preserve_channel_currency_and_missing_skus() {
+    let db = database(true).await;
+    let tenant = Uuid::from_u128(1);
+    let product_id = Uuid::from_u128(2);
+    let [a, b, no_usd, free] = [3, 4, 5, 6].map(Uuid::from_u128);
+    let channel_id = storefront_channel(&db, tenant).await;
+    for (variant_id, currency_code, amount, channel_slug, scoped_region) in [
+        (a, "USD", 900, None, false),
+        (a, "USD", 1300, Some("web"), false),
+        (a, "USD", 300, Some("web"), true),
+        (b, "USD", 1200, None, false),
+        (b, "USD", 100, Some("elsewhere"), false),
+        (no_usd, "EUR", 50, None, false),
+        (free, "USD", 0, None, false),
+    ] {
+        crate::entities::price::ActiveModel {
+            id: Set(Uuid::new_v4()),
+            variant_id: Set(variant_id),
+            currency_code: Set(currency_code.to_owned()),
+            amount: Set(Decimal::new(amount, 2)),
+            compare_at_amount: Set(
+                (variant_id == a && amount == 1300).then(|| Decimal::new(2300, 2))
+            ),
+            channel_id: Set((channel_slug == Some("web")).then_some(channel_id)),
+            channel_slug: Set(channel_slug.map(str::to_owned)),
+            price_list_id: Set(None),
+            region_id: Set(scoped_region.then(|| Uuid::from_u128(17))),
+            min_quantity: Set(None),
+            max_quantity: Set(None),
+            legacy_amount: Set(None),
+            legacy_compare_at_amount: Set(None),
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+    }
+
+    let owner = Arc::new(SelectedProduct::new(
+        tenant,
+        product_id,
+        &[free, b, a, no_usd],
+        IdentityReply::Exact,
+    ));
+    let service =
+        PricingService::new(db, events()).with_product_catalog_read_runtime(owner.runtime(true));
+    let actual = service
+        .read_storefront_variant_base_prices(
+            call_context(tenant),
+            vec![product_id],
+            "usd".to_owned(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        actual
+            .iter()
+            .map(|item| (
+                item.product_id,
+                item.variant_id,
+                item.price.as_ref().map(|price| price.amount)
+            ))
+            .collect::<Vec<_>>(),
+        [
+            (product_id, a, Some(Decimal::new(1300, 2))),
+            (product_id, b, Some(Decimal::new(1200, 2))),
+            (product_id, no_usd, None),
+            (product_id, free, Some(Decimal::ZERO)),
+        ]
+    );
+    assert!(
+        actual
+            .iter()
+            .filter_map(|item| item.price.as_ref())
+            .all(|price| price.currency_code == "USD")
+    );
+    let matched = actual[0].price.as_ref().unwrap();
+    assert_eq!(matched.compare_at_amount, Some(Decimal::new(2300, 2)));
+    assert!(matched.on_sale);
+    assert_eq!(owner.lists.lock().unwrap().len(), 1);
+
+    let rejected = service
+        .read_storefront_variant_base_prices(call_context(tenant), vec![product_id], String::new())
+        .await
+        .unwrap_err();
+    assert_eq!(rejected.code, "pricing.storefront_card_currency_invalid");
+    assert_eq!(owner.lists.lock().unwrap().len(), 1);
 }

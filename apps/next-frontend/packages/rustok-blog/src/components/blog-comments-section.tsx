@@ -101,6 +101,7 @@ export function BlogCommentsSection({
       {canShowComments && (
         <ThreadedCommentsList
           items={comments.items}
+          totalItems={comments.total}
           locale={locale}
           onReply={canReply ? handleReply : undefined}
         />

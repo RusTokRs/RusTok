@@ -44,6 +44,10 @@ Module listener dispatch and durable completion receipts belong to
 cursor adapter. The host activates the Iggy profile and owns worker lifecycle.
 See the [Events delivery decision](../../../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md).
 
+Retired successor host-completion compaction is source-wired and lossless;
+owner and neutral poison receipts remain untouched. PostgreSQL and live
+multi-owner runtime verification remain pending.
+
 ## Docs
 
 - [CRATE_API.md](CRATE_API.md)

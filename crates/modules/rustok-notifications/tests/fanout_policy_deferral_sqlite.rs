@@ -60,7 +60,7 @@ async fn tenant_policy_deferral_removes_disabled_work_from_bounded_head() {
         deferred_row.status,
         NotificationSourceInboxStatus::RetryableError
     );
-    assert_eq!(deferred_row.attempt_count, 1);
+    assert_eq!(deferred_row.attempt_count, 0);
     assert!(deferred_row.next_attempt_at.is_some());
     assert_eq!(
         deferred_row.last_error_code.as_deref(),

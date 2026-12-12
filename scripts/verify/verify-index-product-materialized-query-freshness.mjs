@@ -33,13 +33,16 @@ const admission = requireMarkers(admissionPath, [
   'MissingEntityRelation',
   'InvalidEntityAlias',
   'EntityAnchorMissing',
-  'compiled.exact_count.as_mut()',
+  'EntityAnchorCountMismatch',
+  'repeated_entity_alias_requires_one_anchor_per_relation',
+  'compiled.rewrite_sql_atomically(|sql| apply_to_sql(sql, self, None))',
+  'failed_owner_admission_preserves_compiled_sql',
   'entity_aliases(sql)?',
   'alias.strip_prefix("mp")',
   '.strip_prefix("mx_t")',
   '.strip_prefix("mo_t")',
   'let anchor = format!("{alias_q}.is_deleted = FALSE")',
-  '*sql = sql.replace(&anchor, &replacement)',
+  'sql.match_indices(&anchor)',
 ]);
 forbidMarkers(admissionPath, admission, [
   'PostgresQueryRootAdmission',
@@ -59,9 +62,12 @@ const catalog = requireMarkers(catalogPath, [
   'pub fn register_postgres_index_query_admission(',
   'pub fn register_postgres_index_query_link_target_availability(',
   'pub(crate) fn ensure_runtime_schema(',
-  'pub(crate) fn apply_link_target_availability(',
-  'fn rebuild_owner_composite(',
-  'fn referenced_first_hop_links(query: &IndexQuery)',
+  'pub(crate) fn apply_query_admissions(',
+  'let owner = self.entity_admission_for_query(&query.schema);',
+  'admission.apply(compiled)?;',
+  'fn insert_with_owner_composite(',
+  'rejected_owner_registration_keeps_the_catalog_unchanged_and_can_retry',
+  'fn referenced_link_targets(',
   '.referenced_paths()',
   '{link}.source_version = {root}.source_version',
   '{target}.is_deleted = FALSE',
@@ -80,19 +86,12 @@ const port = requireMarkers(portPath, [
   'admissions: PostgresIndexQueryAdmissionCatalog',
   'pub fn with_admissions(',
   'let mut compiled = page_query.compiled().clone()',
-  '.apply_link_target_availability(query, compiled, &self.registry)',
-  'self.admissions.get(&query.schema)',
-  '.admission()',
-  '.apply(compiled)',
+  '.apply_query_admissions(query, compiled, &self.registry)',
   'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY',
   'verify_persisted_schemas(transaction, tenant_id, required_schemas, None).await',
   'compiled.exact_count.as_ref()',
 ]);
-const availabilityOffset = port.indexOf('.apply_link_target_availability(query, compiled, &self.registry)');
-const ownerOffset = port.indexOf('if let Some(descriptor) = self.admissions.get(&query.schema)');
-if (availabilityOffset < 0 || ownerOffset < 0 || availabilityOffset >= ownerOffset) {
-  fail(`${portPath} must apply link availability before owner entity admission`);
-}
+
 forbidMarkers(portPath, port, ['tokio::spawn', 'IndexMutation::']);
 
 requireMarkers('crates/modules/rustok-index/src/infrastructure/postgres/query_runtime.rs', [

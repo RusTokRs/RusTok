@@ -137,12 +137,7 @@ async fn commit_profile_change(
             }
             return Err(EventDeliverySettingsError::ReverseCutoverRequired);
         }
-        IggyCutover::verify_standalone_drain_in_tx(&txn)
-            .await
-            .map_err(reverse_error)?;
-        IggyCutover::verify_local_resume(&txn)
-            .await
-            .map_err(reverse_error)?;
+        verify_outbox_resume_on(&txn).await.map_err(reverse_error)?;
         transport
             .retire_in_transaction(&txn, proof, actor_id)
             .await
@@ -156,6 +151,41 @@ async fn commit_profile_change(
         return Err(EventDeliverySettingsError::ReverseCutoverRequired);
     }
 
+    persist_profile_on(&txn, profile, actor_id).await?;
+    txn.commit().await?;
+    Ok(())
+}
+
+/// Hold the canonical profile fence for an offline mutation. A competing
+/// profile writer or diagnostic must finish before retirement can proceed.
+pub(crate) async fn lock_offline_profile_on(
+    txn: &sea_orm::DatabaseTransaction,
+) -> rustok_core::Result<()> {
+    let row = txn.query_one_raw(sea_orm::Statement::from_string(
+        DbBackend::Postgres,
+        "SELECT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended('rustok.events.profile', 0)) AS locked",
+    )).await?.ok_or_else(|| rustok_core::Error::Validation("Events profile fence unavailable".into()))?;
+    if !row.try_get::<bool>("", "locked")? {
+        return Err(rustok_core::Error::Validation("Concurrent Events profile change".into()));
+    }
+    txn.execute_unprepared("LOCK TABLE event_delivery_settings IN SHARE ROW EXCLUSIVE MODE NOWAIT").await?;
+    Ok(())
+}
+
+pub(crate) async fn verify_outbox_resume_on(
+    txn: &sea_orm::DatabaseTransaction,
+) -> rustok_core::Result<()> {
+    IggyCutover::verify_standalone_drain_in_tx(txn).await?;
+    IggyCutover::verify_local_resume_in_tx(txn).await
+}
+
+/// Write and read back the owner profile in the caller's transaction.
+/// Only the Events transition paths may call this after admission.
+pub(crate) async fn persist_profile_on(
+    txn: &sea_orm::DatabaseTransaction,
+    profile: EventDeliveryProfile,
+    actor_id: Uuid,
+) -> Result<(), EventDeliverySettingsError> {
     let now: chrono::DateTime<chrono::FixedOffset> = chrono::Utc::now().into();
     Entity::insert(event_delivery_settings::ActiveModel {
         id: Set(SINGLETON_ID),
@@ -173,9 +203,9 @@ async fn commit_profile_change(
             ])
             .to_owned(),
     )
-    .exec_without_returning(&txn)
+    .exec_without_returning(txn)
     .await?;
-    let saved = Entity::find_by_id(SINGLETON_ID).one(&txn).await?;
+    let saved = Entity::find_by_id(SINGLETON_ID).one(txn).await?;
     if !saved.is_some_and(|row| row.profile == profile.as_str() && row.updated_by == Some(actor_id))
     {
         return Err(sea_orm::DbErr::Custom(
@@ -183,8 +213,38 @@ async fn commit_profile_change(
         )
         .into());
     }
-    txn.commit().await?;
     Ok(())
+}
+
+/// Offline, bounded host evidence compaction. The retired journal may have
+/// been decommissioned; the immutable transition and retirement remain.
+pub async fn compact_retired_journal_completions(
+    db: &DatabaseConnection,
+    observation_id: Uuid,
+    max_rows: u32,
+) -> rustok_core::Result<u64> {
+    use rustok_core::Error;
+    if db.get_database_backend() != DbBackend::Postgres
+        || observation_id.is_nil() || !(1..=4096).contains(&max_rows)
+    {
+        return Err(Error::Validation("Invalid journal compaction scope".into()));
+    }
+    let txn = db.begin().await?;
+    let result = async {
+        txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
+        txn.execute_unprepared("SET LOCAL row_security = off").await?;
+        lock_offline_profile_on(&txn).await?;
+        // Require an explicit persisted profile; absence must not default to Outbox.
+        let profile = Entity::find_by_id(SINGLETON_ID).one(&txn).await?;
+        if !profile.is_some_and(|row| row.profile == EventDeliveryProfile::Outbox.as_str()) {
+            return Err(Error::Validation("Journal compaction requires persisted Outbox profile".into()));
+        }
+        PostgresJournalTransport::compact_retired_completions_on(&txn, observation_id, max_rows).await
+    }.await;
+    match result {
+        Ok(count) => { txn.commit().await?; Ok(count) }
+        Err(error) => { txn.rollback().await?; Err(error) }
+    }
 }
 
 fn reverse_error(error: impl std::fmt::Display) -> EventDeliverySettingsError {
@@ -221,6 +281,74 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Storage-level regression: use the real journal retirement migration,
+    /// then inject a suppressed profile write. This is not live broker proof.
+    #[tokio::test]
+    #[ignore = "requires PostgreSQL schema creation privileges"]
+    async fn retirement_and_profile_write_rollback_together()
+        -> Result<(), Box<dyn std::error::Error + Send + Sync>>
+    {
+        use rustok_iggy::migrations::{
+            EventEvidenceMigration, JournalDrainMigration, JournalRetirementMigration,
+        };
+        use sea_orm::{Database, Statement};
+        use sea_orm_migration::{MigrationTrait, SchemaManager};
+
+        let db = Database::connect(std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL")?).await?;
+        let fixture = db.begin().await?;
+        let schema = format!("events_retirement_{}", Uuid::new_v4().simple());
+        fixture.execute_unprepared(&format!(
+            "CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}"
+        )).await?;
+        let manager = SchemaManager::new(&fixture);
+        EventEvidenceMigration.up(&manager).await?;
+        JournalDrainMigration.up(&manager).await?;
+        JournalRetirementMigration.up(&manager).await?;
+        fixture.execute_unprepared(
+            "CREATE TABLE event_delivery_settings (
+                id integer PRIMARY KEY, profile text NOT NULL, updated_by uuid,
+                created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL
+             );
+             INSERT INTO event_delivery_settings VALUES (1, 'iggy', NULL, now(), now());
+             UPDATE iggy_journal_admission SET drain_lsn = '0/20' WHERE singleton;
+             CREATE FUNCTION suppress_profile_write() RETURNS trigger
+             LANGUAGE plpgsql AS $body$ BEGIN RETURN NULL; END; $body$;
+             CREATE TRIGGER suppress_profile_write BEFORE UPDATE ON event_delivery_settings
+             FOR EACH ROW EXECUTE FUNCTION suppress_profile_write();",
+        ).await?;
+
+        let actor = Uuid::new_v4();
+        // Fixture-only insertion; production must first prove global settlement.
+        let retirement = || Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO iggy_journal_retirement (drain_lsn, route, actor, consumer_boundaries)
+             VALUES ('0/20', repeat('a', 64), $1, '[]'::jsonb)",
+            [actor.into()],
+        );
+        let attempt = fixture.begin().await?;
+        attempt.execute_raw(retirement()).await?;
+        assert!(persist_profile_on(&attempt, EventDeliveryProfile::Outbox, actor).await.is_err());
+        attempt.rollback().await?;
+        assert!(!PostgresEventJournal::is_retired(&fixture).await?);
+        assert_eq!(
+            desired_profile(&fixture, EventDeliveryProfile::Outbox).await.map_err(|error| error.to_string())?,
+            EventDeliveryProfile::Iggy,
+        );
+
+        fixture.execute_unprepared("DROP TRIGGER suppress_profile_write ON event_delivery_settings").await?;
+        let attempt = fixture.begin().await?;
+        attempt.execute_raw(retirement()).await?;
+        persist_profile_on(&attempt, EventDeliveryProfile::Outbox, actor)
+            .await.map_err(|error| error.to_string())?;
+        attempt.commit().await?;
+        assert!(PostgresEventJournal::is_retired(&fixture).await?);
+        let saved = Entity::find_by_id(SINGLETON_ID).one(&fixture).await?.ok_or("profile missing")?;
+        assert_eq!(saved.profile, "outbox");
+        assert_eq!(saved.updated_by, Some(actor));
+        fixture.rollback().await?;
+        Ok(())
+    }
 
     #[tokio::test]
     async fn commit_authority_rejects_legacy_profile_before_database_access() {

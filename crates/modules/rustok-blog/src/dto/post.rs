@@ -88,6 +88,15 @@ pub struct UpdatePostInput {
     pub scheduled_at: Patch<DateTime<Utc>>,
 }
 
+/// REST command envelope. The owner patch remains the immutable receipt
+/// request, shared with the native and GraphQL transports.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct UpdatePostCommand {
+    pub command_id: Uuid,
+    #[serde(flatten)]
+    pub input: UpdatePostInput,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PostResponse {
     pub id: Uuid,

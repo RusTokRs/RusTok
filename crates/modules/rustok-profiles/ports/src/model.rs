@@ -11,6 +11,17 @@ pub enum ProfileSummaryVisibility {
     Private,
 }
 
+impl ProfileSummaryVisibility {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Public => "public",
+            Self::Authenticated => "authenticated",
+            Self::FollowersOnly => "followers_only",
+            Self::Private => "private",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProfileSummaryAudience {
     Anonymous,

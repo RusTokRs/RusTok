@@ -163,13 +163,61 @@ pub struct CreateUserInput {
 #[derive(InputObject, Debug, Clone)]
 pub struct IssueUserInviteInput {
     pub email: String,
-    /// Built-in role name (e.g. `admin`) or a tenant-defined custom
-    /// role slug; validated by the user-administration provider.
+    /// Legacy slug-only invocation. New clients should send roleTarget instead.
     pub role: Option<String>,
+    /// Exact UUID and canonical slug from inviteRoleChoices. Omit both fields for Customer.
+    pub role_target: Option<UserRoleTargetInput>,
+}
+
+#[derive(Enum, Debug, Clone, Copy, PartialEq, Eq)]
+#[graphql(name = "UserInviteStatus")]
+pub enum GqlUserInviteStatus {
+    Issued,
+    Used,
+    Expired,
+    Revoked,
+}
+
+impl From<rustok_auth::UserInviteStatus> for GqlUserInviteStatus {
+    fn from(status: rustok_auth::UserInviteStatus) -> Self {
+        match status {
+            rustok_auth::UserInviteStatus::Issued => Self::Issued,
+            rustok_auth::UserInviteStatus::Used => Self::Used,
+            rustok_auth::UserInviteStatus::Expired => Self::Expired,
+            rustok_auth::UserInviteStatus::Revoked => Self::Revoked,
+        }
+    }
+}
+
+impl From<GqlUserInviteStatus> for rustok_auth::UserInviteStatus {
+    fn from(status: GqlUserInviteStatus) -> Self {
+        match status {
+            GqlUserInviteStatus::Issued => Self::Issued,
+            GqlUserInviteStatus::Used => Self::Used,
+            GqlUserInviteStatus::Expired => Self::Expired,
+            GqlUserInviteStatus::Revoked => Self::Revoked,
+        }
+    }
+}
+
+#[derive(SimpleObject, Debug, Clone)]
+pub struct UserInviteLedgerPage {
+    pub items: Vec<UserInvite>,
+    pub next_after: Option<Uuid>,
+}
+
+impl From<rustok_auth::UserInviteLedgerPage> for UserInviteLedgerPage {
+    fn from(page: rustok_auth::UserInviteLedgerPage) -> Self {
+        Self {
+            items: page.items.into_iter().map(UserInvite::from).collect(),
+            next_after: page.next_after,
+        }
+    }
 }
 
 #[derive(SimpleObject, Debug, Clone)]
 pub struct UserInvite {
+    pub status: GqlUserInviteStatus,
     pub id: Uuid,
     pub email: String,
     pub role: String,
@@ -177,11 +225,13 @@ pub struct UserInvite {
     pub expires_at: String,
     pub revoked_at: Option<String>,
     pub created_at: String,
+    pub consumed_at: Option<String>,
 }
 
 impl From<rustok_auth::UserInviteRecord> for UserInvite {
     fn from(record: rustok_auth::UserInviteRecord) -> Self {
         Self {
+            status: record.status.into(),
             id: record.id,
             email: record.email,
             role: record.role,
@@ -189,6 +239,7 @@ impl From<rustok_auth::UserInviteRecord> for UserInvite {
             expires_at: record.expires_at.to_rfc3339(),
             revoked_at: record.revoked_at.map(|value| value.to_rfc3339()),
             created_at: record.created_at.to_rfc3339(),
+            consumed_at: record.consumed_at.map(|value| value.to_rfc3339()),
         }
     }
 }
@@ -206,6 +257,16 @@ pub struct UserRoleChoice {
     pub id: uuid::Uuid,
     pub slug: String,
     pub display_name: String,
+}
+
+impl From<rustok_auth::UserRoleChoice> for UserRoleChoice {
+    fn from(role: rustok_auth::UserRoleChoice) -> Self {
+        Self {
+            id: role.id,
+            slug: role.slug,
+            display_name: role.display_name,
+        }
+    }
 }
 
 #[derive(InputObject, Debug, Clone)]

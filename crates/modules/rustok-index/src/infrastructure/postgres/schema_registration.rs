@@ -87,6 +87,19 @@ impl PostgresSchemaRegistrationStore {
         finish_transaction(transaction, result).await
     }
 
+    /// Register the schema within a caller-owned PostgreSQL mutation
+    /// transaction, so its destination and all writes share a connection.
+    pub async fn register_in_mutation_transaction(
+        &self,
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+        schema: &IndexSchema,
+    ) -> Result<PersistedSchemaRegistrationOutcome, SchemaRegistrationError> {
+        let (fingerprint, schema_json) = registration_contract(tenant_id, schema)?;
+        self.register_in_transaction(transaction, tenant_id, schema, fingerprint, &schema_json)
+            .await
+    }
+
     /// Registers exactly one new/current schema contract for an identity and atomically retires every
     /// lower active persisted routing key for the same tenant/module/entity.
     ///

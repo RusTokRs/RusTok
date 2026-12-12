@@ -15,12 +15,14 @@ use sea_orm::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::entities::{fanout_item, fanout_job, source_inbox};
+use crate::entities::{fanout_cursor, fanout_item, fanout_job, source_inbox};
 use crate::error::{NotificationError, NotificationResult};
 use crate::model::{FanoutItemStatus, NotificationJobStatus, NotificationSourceInboxStatus};
 
 const DEFAULT_LEASE_SECONDS: i64 = 60;
 const RETRY_DELAY_SECONDS: i64 = 30;
+const MAX_RETRY_DELAY_SECONDS: i64 = 3600;
+pub(crate) const MAX_FANOUT_ATTEMPTS: i32 = 10;
 const MAX_WORKER_ID_BYTES: usize = 191;
 const MAX_DESCRIPTOR_BYTES: usize = 16 * 1024;
 const MAX_ERROR_CODE_BYTES: usize = 100;
@@ -330,7 +332,7 @@ impl NotificationFanoutService {
                 .await;
         }
         // A provider may scan a bounded page whose source candidates are all filtered out.
-        // The advancing cursor is the progress proof; a repeated cursor remains rejected.
+        // A repeated cursor is rejected here or by the durable history in the page transaction.
         if next_cursor.is_some() && next_cursor == claimed.audience_cursor {
             return self
                 .fail_job(&claimed, worker_id, NotificationError::CursorDidNotAdvance)
@@ -397,41 +399,43 @@ impl NotificationFanoutService {
         }
 
         let timestamp = now();
+        let exhausted = current.attempt_count >= MAX_FANOUT_ATTEMPTS;
+        let exhaustion = NotificationError::RetryBudgetExhausted;
         let result = source_inbox::Entity::update_many()
             .set(source_inbox::ActiveModel {
-                status: Set(NotificationSourceInboxStatus::Processing),
-                lease_owner: Set(Some(worker_id.to_string())),
-                lease_expires_at: Set(Some(timestamp + Duration::seconds(DEFAULT_LEASE_SECONDS))),
+                status: Set(if exhausted {
+                    NotificationSourceInboxStatus::Rejected
+                } else {
+                    NotificationSourceInboxStatus::Processing
+                }),
+                attempt_count: Set(if exhausted {
+                    current.attempt_count
+                } else {
+                    current.attempt_count + 1
+                }),
+                lease_owner: Set((!exhausted).then(|| worker_id.to_string())),
+                lease_expires_at: Set(
+                    (!exhausted).then_some(timestamp + Duration::seconds(DEFAULT_LEASE_SECONDS)),
+                ),
                 next_attempt_at: Set(None),
-                completed_at: Set(None),
+                completed_at: Set(exhausted.then_some(timestamp)),
+                last_error_code: Set(if exhausted {
+                    Some(exhaustion.stable_code().to_string())
+                } else {
+                    current.last_error_code.clone()
+                }),
+                last_error_message: Set(if exhausted {
+                    Some(exhaustion.to_string())
+                } else {
+                    current.last_error_message.clone()
+                }),
                 updated_at: Set(timestamp),
                 ..Default::default()
             })
             .filter(source_inbox::Column::Id.eq(inbox_id))
-            .filter(
-                Condition::any()
-                    .add(source_inbox::Column::Status.eq(NotificationSourceInboxStatus::Pending))
-                    .add(
-                        Condition::all()
-                            .add(
-                                source_inbox::Column::Status
-                                    .eq(NotificationSourceInboxStatus::RetryableError),
-                            )
-                            .add(
-                                Condition::any()
-                                    .add(source_inbox::Column::NextAttemptAt.is_null())
-                                    .add(source_inbox::Column::NextAttemptAt.lte(timestamp)),
-                            ),
-                    )
-                    .add(
-                        Condition::all()
-                            .add(
-                                source_inbox::Column::Status
-                                    .eq(NotificationSourceInboxStatus::Processing),
-                            )
-                            .add(source_inbox::Column::LeaseExpiresAt.lt(timestamp)),
-                    ),
-            )
+            .filter(source_inbox::Column::AttemptCount.eq(current.attempt_count))
+            .filter(source_inbox::Column::UpdatedAt.eq(current.updated_at))
+            .filter(claimable_source_condition(timestamp))
             .exec(&self.db)
             .await?;
         if result.rows_affected == 0 {
@@ -443,6 +447,9 @@ impl NotificationFanoutService {
                 return Ok(current);
             }
             return Err(NotificationError::LeaseUnavailable);
+        }
+        if exhausted {
+            return Err(exhaustion);
         }
         let claimed = source_inbox::Entity::find_by_id(inbox_id)
             .one(&self.db)
@@ -463,6 +470,9 @@ impl NotificationFanoutService {
         error: NotificationError,
     ) -> NotificationResult<T> {
         self.finish_inbox_error(inbox, worker_id, &error).await?;
+        if error.is_retryable() && inbox.attempt_count >= MAX_FANOUT_ATTEMPTS {
+            return Err(NotificationError::RetryBudgetExhausted);
+        }
         Err(error)
     }
 
@@ -509,7 +519,8 @@ impl NotificationFanoutService {
         worker_id: &str,
         error: &NotificationError,
     ) -> NotificationResult<()> {
-        let retryable = error.is_retryable();
+        let exhausted = error.is_retryable() && inbox.attempt_count >= MAX_FANOUT_ATTEMPTS;
+        let retryable = error.is_retryable() && !exhausted;
         let timestamp = now();
         let result = source_inbox::Entity::update_many()
             .set(source_inbox::ActiveModel {
@@ -518,17 +529,21 @@ impl NotificationFanoutService {
                 } else {
                     NotificationSourceInboxStatus::Rejected
                 }),
-                attempt_count: Set(inbox.attempt_count.saturating_add(1)),
                 next_attempt_at: Set(
-                    retryable.then_some(timestamp + Duration::seconds(RETRY_DELAY_SECONDS))
+                    retryable.then(|| timestamp + retry_delay(inbox.attempt_count)),
                 ),
                 lease_owner: Set(None),
                 lease_expires_at: Set(None),
-                last_error_code: Set(Some(truncate(error.stable_code(), MAX_ERROR_CODE_BYTES))),
-                last_error_message: Set(Some(truncate(
-                    &error.to_string(),
-                    MAX_ERROR_MESSAGE_BYTES,
-                ))),
+                last_error_code: Set(Some(if exhausted {
+                    NotificationError::RetryBudgetExhausted.stable_code().to_string()
+                } else {
+                    truncate(error.stable_code(), MAX_ERROR_CODE_BYTES)
+                })),
+                last_error_message: Set(Some(if exhausted {
+                    format!("retry budget exhausted; last failure: {}", error.stable_code())
+                } else {
+                    truncate(&error.to_string(), MAX_ERROR_MESSAGE_BYTES)
+                })),
                 completed_at: Set((!retryable).then_some(timestamp)),
                 updated_at: Set(timestamp),
                 ..Default::default()
@@ -624,38 +639,43 @@ impl NotificationFanoutService {
             return Ok(existing);
         }
         let timestamp = now();
+        let exhausted = existing.attempt_count >= MAX_FANOUT_ATTEMPTS;
+        let exhaustion = NotificationError::RetryBudgetExhausted;
         let result = fanout_job::Entity::update_many()
             .set(fanout_job::ActiveModel {
-                status: Set(NotificationJobStatus::Leased),
-                lease_owner: Set(Some(worker_id.to_string())),
-                lease_expires_at: Set(Some(timestamp + Duration::seconds(DEFAULT_LEASE_SECONDS))),
+                status: Set(if exhausted {
+                    NotificationJobStatus::DeadLetter
+                } else {
+                    NotificationJobStatus::Leased
+                }),
+                attempt_count: Set(if exhausted {
+                    existing.attempt_count
+                } else {
+                    existing.attempt_count + 1
+                }),
+                lease_owner: Set((!exhausted).then(|| worker_id.to_string())),
+                lease_expires_at: Set(
+                    (!exhausted).then_some(timestamp + Duration::seconds(DEFAULT_LEASE_SECONDS)),
+                ),
                 next_attempt_at: Set(None),
                 completed_at: Set(None),
+                last_error_code: Set(if exhausted {
+                    Some(exhaustion.stable_code().to_string())
+                } else {
+                    existing.last_error_code.clone()
+                }),
+                last_error_message: Set(if exhausted {
+                    Some(exhaustion.to_string())
+                } else {
+                    existing.last_error_message.clone()
+                }),
                 updated_at: Set(timestamp),
                 ..Default::default()
             })
             .filter(fanout_job::Column::Id.eq(job_id))
-            .filter(
-                Condition::any()
-                    .add(fanout_job::Column::Status.eq(NotificationJobStatus::Pending))
-                    .add(
-                        Condition::all()
-                            .add(
-                                fanout_job::Column::Status
-                                    .eq(NotificationJobStatus::RetryableError),
-                            )
-                            .add(
-                                Condition::any()
-                                    .add(fanout_job::Column::NextAttemptAt.is_null())
-                                    .add(fanout_job::Column::NextAttemptAt.lte(timestamp)),
-                            ),
-                    )
-                    .add(
-                        Condition::all()
-                            .add(fanout_job::Column::Status.eq(NotificationJobStatus::Leased))
-                            .add(fanout_job::Column::LeaseExpiresAt.lt(timestamp)),
-                    ),
-            )
+            .filter(fanout_job::Column::AttemptCount.eq(existing.attempt_count))
+            .filter(fanout_job::Column::UpdatedAt.eq(existing.updated_at))
+            .filter(claimable_job_condition(timestamp))
             .exec(&self.db)
             .await?;
         if result.rows_affected == 0 {
@@ -667,6 +687,9 @@ impl NotificationFanoutService {
                 return Ok(current);
             }
             return Err(NotificationError::LeaseUnavailable);
+        }
+        if exhausted {
+            return Err(exhaustion);
         }
         let claimed = fanout_job::Entity::find_by_id(job_id)
             .one(&self.db)
@@ -702,6 +725,31 @@ impl NotificationFanoutService {
             .await?
             .ok_or(NotificationError::InvalidEvent)?;
         ensure_job_lease(&current, worker_id)?;
+
+        // Claim the next cursor in the same transaction as candidates and the
+        // fenced checkpoint. A repeated opaque token is a cycle, even after restart.
+        if let Some(cursor) = next_cursor.as_ref() {
+            let inserted = fanout_cursor::Entity::insert(fanout_cursor::ActiveModel {
+                tenant_id: Set(current.tenant_id),
+                fanout_job_id: Set(current.id),
+                cursor: Set(cursor.clone()),
+            })
+            .on_conflict(
+                OnConflict::columns([
+                    fanout_cursor::Column::TenantId,
+                    fanout_cursor::Column::FanoutJobId,
+                    fanout_cursor::Column::Cursor,
+                ])
+                .do_nothing()
+                .to_owned(),
+            )
+            .exec_without_returning(&txn)
+            .await?;
+            if inserted == 0 {
+                txn.rollback().await?;
+                return Err(NotificationError::CursorDidNotAdvance);
+            }
+        }
 
         let mut inserted_items = 0usize;
         for candidate in recipients {
@@ -743,6 +791,7 @@ impl NotificationFanoutService {
         let result = fanout_job::Entity::update_many()
             .set(fanout_job::ActiveModel {
                 audience_cursor: Set(next_cursor),
+                attempt_count: Set(0),
                 status: Set(if complete {
                     NotificationJobStatus::Completed
                 } else {
@@ -779,6 +828,9 @@ impl NotificationFanoutService {
         error: NotificationError,
     ) -> NotificationResult<T> {
         self.finish_job_error(job, worker_id, &error).await?;
+        if error.is_retryable() && job.attempt_count >= MAX_FANOUT_ATTEMPTS {
+            return Err(NotificationError::RetryBudgetExhausted);
+        }
         Err(error)
     }
 
@@ -788,7 +840,8 @@ impl NotificationFanoutService {
         worker_id: &str,
         error: &NotificationError,
     ) -> NotificationResult<()> {
-        let retryable = error.is_retryable();
+        let exhausted = error.is_retryable() && job.attempt_count >= MAX_FANOUT_ATTEMPTS;
+        let retryable = error.is_retryable() && !exhausted;
         let timestamp = now();
         let result = fanout_job::Entity::update_many()
             .set(fanout_job::ActiveModel {
@@ -797,17 +850,21 @@ impl NotificationFanoutService {
                 } else {
                     NotificationJobStatus::DeadLetter
                 }),
-                attempt_count: Set(job.attempt_count.saturating_add(1)),
                 next_attempt_at: Set(
-                    retryable.then_some(timestamp + Duration::seconds(RETRY_DELAY_SECONDS))
+                    retryable.then(|| timestamp + retry_delay(job.attempt_count)),
                 ),
                 lease_owner: Set(None),
                 lease_expires_at: Set(None),
-                last_error_code: Set(Some(truncate(error.stable_code(), MAX_ERROR_CODE_BYTES))),
-                last_error_message: Set(Some(truncate(
-                    &error.to_string(),
-                    MAX_ERROR_MESSAGE_BYTES,
-                ))),
+                last_error_code: Set(Some(if exhausted {
+                    NotificationError::RetryBudgetExhausted.stable_code().to_string()
+                } else {
+                    truncate(error.stable_code(), MAX_ERROR_CODE_BYTES)
+                })),
+                last_error_message: Set(Some(if exhausted {
+                    format!("retry budget exhausted; last failure: {}", error.stable_code())
+                } else {
+                    truncate(&error.to_string(), MAX_ERROR_MESSAGE_BYTES)
+                })),
                 completed_at: Set(None),
                 updated_at: Set(timestamp),
                 ..Default::default()
@@ -823,6 +880,49 @@ impl NotificationFanoutService {
         }
         Ok(())
     }
+}
+
+pub(crate) fn claimable_source_condition(timestamp: DateTime<FixedOffset>) -> Condition {
+    Condition::any()
+        .add(source_inbox::Column::Status.eq(NotificationSourceInboxStatus::Pending))
+        .add(
+            Condition::all()
+                .add(source_inbox::Column::Status.eq(NotificationSourceInboxStatus::RetryableError))
+                .add(
+                    Condition::any()
+                        .add(source_inbox::Column::NextAttemptAt.is_null())
+                        .add(source_inbox::Column::NextAttemptAt.lte(timestamp)),
+                ),
+        )
+        .add(
+            Condition::all()
+                .add(source_inbox::Column::Status.eq(NotificationSourceInboxStatus::Processing))
+                .add(source_inbox::Column::LeaseExpiresAt.lte(timestamp)),
+        )
+}
+
+pub(crate) fn claimable_job_condition(timestamp: DateTime<FixedOffset>) -> Condition {
+    Condition::any()
+        .add(fanout_job::Column::Status.eq(NotificationJobStatus::Pending))
+        .add(
+            Condition::all()
+                .add(fanout_job::Column::Status.eq(NotificationJobStatus::RetryableError))
+                .add(
+                    Condition::any()
+                        .add(fanout_job::Column::NextAttemptAt.is_null())
+                        .add(fanout_job::Column::NextAttemptAt.lte(timestamp)),
+                ),
+        )
+        .add(
+            Condition::all()
+                .add(fanout_job::Column::Status.eq(NotificationJobStatus::Leased))
+                .add(fanout_job::Column::LeaseExpiresAt.lte(timestamp)),
+        )
+}
+
+fn retry_delay(attempt_count: i32) -> Duration {
+    let exponent = attempt_count.saturating_sub(1).clamp(0, 7);
+    Duration::seconds((RETRY_DELAY_SECONDS * (1_i64 << exponent)).min(MAX_RETRY_DELAY_SECONDS))
 }
 
 fn validate_source_event(event: &NotificationSourceEventRef) -> NotificationResult<()> {

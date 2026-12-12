@@ -19,7 +19,7 @@ chrono.workspace = true
 rustok-api.workspace = true
 rustok-core.workspace = true
 rustok-events.workspace = true
-rustok-events-module = { workspace = true, optional = true, features = ["iggy-worker"] }
+rustok-events-module = { workspace = true, optional = true, features = ["iggy-worker", "profile-read"] }
 rustok-index = { workspace = true, optional = true }
 rustok-outbox = { workspace = true, optional = true }
 sea-orm.workspace = true
@@ -43,6 +43,11 @@ iggy.workspace = true
 rustok-iggy.workspace = true
 rustok-iggy-connector = { workspace = true, features = ["migrations"] }
 rustok-outbox.workspace = true
+
+[[bin]]
+name = "rustok-social-graph-source-route"
+path = "src/bin/source_route.rs"
+required-features = ["index-consumer"]
 
 [lints]
 workspace = true

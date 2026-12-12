@@ -494,10 +494,7 @@ async fn check_configured_iggy_profile(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     use rustok_iggy::{
         IggyTransport,
-        migrations::{
-            EventEvidenceMigration, JournalCheckpointMigration, JournalDrainMigration,
-            JournalRetirementMigration,
-        },
+        migrations::journal_migrations,
         postgres_journal::{PostgresEventJournal, PostgresJournalTransport},
         producer::event_topic,
     };
@@ -510,7 +507,7 @@ async fn check_configured_iggy_profile(
         EventDeliverySettingsError, EventDeliverySettingsService,
     };
     use rustok_server::services::iggy_module_delivery_worker::{
-        IggyJournalPublisherHandle, IggyModuleDeliveryWorkerHandle,
+        IggyJournalPublisherConfig, IggyJournalPublisherHandle, IggyModuleDeliveryWorkerHandle,
     };
     use sea_orm::{ConnectionTrait, DbBackend, Statement};
 
@@ -522,10 +519,9 @@ async fn check_configured_iggy_profile(
     for migration in rustok_iggy_connector::migrations::migrations() {
         migration.up(&schema).await?;
     }
-    EventEvidenceMigration.up(&schema).await?;
-    JournalCheckpointMigration.up(&schema).await?;
-    JournalDrainMigration.up(&schema).await?;
-    JournalRetirementMigration.up(&schema).await?;
+    for migration in journal_migrations() {
+        migration.up(&schema).await?;
+    }
     if reverse {
         SysEventsMigration.up(&schema).await?;
     } else {
@@ -703,9 +699,12 @@ async fn check_configured_iggy_profile(
             .unwrap_or(false)
         );
         assert!(!ctx.shared_contains::<OutboxRelayWorkerHandle>());
+        // Observe the actual journal worker's broker; Events no longer publishes a
+        // standalone transport handle in the server context.
         let broker = ctx
-            .shared_get::<Arc<IggyTransport>>()
-            .ok_or("configured Iggy connector")?;
+            .shared_get::<IggyJournalPublisherConfig>()
+            .ok_or("configured Iggy journal publisher")?
+            .broker;
 
         let id = event.id;
         let topic = event_topic(event.event.event_type());
@@ -792,6 +791,15 @@ async fn check_configured_iggy_profile(
                 name: "Iggy SalesChannel".into(),
                 settings: None,
             }).await?;
+            // Creating the first channel also promotes it to the tenant's
+            // default. That owner's write advances the revision before publishing.
+            let owner = db.query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT index_revision, is_default FROM channels WHERE tenant_id = $1 AND id = $2",
+                [tenant_id.into(), channel.id.into()],
+            )).await?.ok_or("SalesChannel owner row missing")?;
+            let owner_revision: i64 = owner.try_get("", "index_revision")?;
+            assert!(owner.try_get::<bool>("", "is_default")? && owner_revision > 1);
             let refresh_topic = event_topic(rustok_events::SALES_CHANNEL_INDEX_REFRESH_EVENT_TYPE);
             let receipt = Statement::from_sql_and_values(
                 DbBackend::Postgres,
@@ -803,16 +811,20 @@ async fn check_configured_iggy_profile(
             );
             let indexed = Statement::from_sql_and_values(
                 DbBackend::Postgres,
-                "SELECT 1 FROM index_entities WHERE tenant_id = $1 AND entity_id = $2
+                "SELECT CAST(source_version AS BIGINT) AS revision, is_deleted
+                 FROM index_entities WHERE tenant_id = $1 AND entity_id = $2
                  AND module_name = 'rustok-channel' AND entity_name = 'sales_channel'
-                 AND schema_version = 1 AND locale_key = '' AND source_version = 1 AND NOT is_deleted",
+                 AND schema_version = 1 AND locale_key = ''",
                 [tenant_id.into(), channel.id.into()],
             );
             tokio::time::timeout(Duration::from_secs(10), async {
                 loop {
                     if let Some(row) = db.query_one_raw(receipt.clone()).await? {
-                        assert!(db.query_one_raw(indexed.clone()).await?.is_some(),
-                            "module delivery completed before the SalesChannel Index mutation");
+                        let index_row = db.query_one_raw(indexed.clone()).await?
+                            .ok_or("module delivery completed before the SalesChannel Index mutation")?;
+                        assert_eq!(index_row.try_get::<i64>("", "revision")?, owner_revision,
+                            "SalesChannel completion must cover the committed owner revision");
+                        assert!(!index_row.try_get::<bool>("", "is_deleted")?);
                         let group: String = row.try_get("", "consumer_group")?;
                         let partition = u32::try_from(row.try_get::<i64>("", "partition")?)?;
                         let offset = u64::try_from(row.try_get::<i64>("", "first_offset")?)?;
@@ -1408,6 +1420,7 @@ async fn broker_only_relay_waits_for_its_module_delivery_runtime() {
     ctx.shared_insert(Arc::new(EventRuntime {
         delivery_profile: EventDeliveryProfile::OutboxIggy,
         iggy_mode: Some(rustok_iggy::IggyMode::External),
+        iggy_consumer_runtime: None,
         transport: Arc::new(OutboxTransport::new(db.clone())),
         listener_bus: EventBus::new(),
         relay_config: Some(RelayRuntimeConfig {

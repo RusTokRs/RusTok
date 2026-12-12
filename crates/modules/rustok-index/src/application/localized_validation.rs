@@ -3,22 +3,29 @@ use std::collections::BTreeSet;
 use thiserror::Error;
 
 use crate::domain::{
-    FieldCardinality, FieldPath, LocaleMode, LocalizedEntityQuery, OrderDirection, SchemaRef,
+    FieldCardinality, FieldPath, FilterExpr, LocaleMode, LocalizedEntityQuery, OrderDirection,
+    SchemaRef,
 };
 
-use super::{QueryValidationError, SchemaRegistry, SchemaRegistryError};
+use super::{
+    AggregateOrderValidationError, QueryValidationError, SchemaRegistry, SchemaRegistryError,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum LocalizedEntityQueryValidationError {
     #[error(transparent)]
     Query(#[from] QueryValidationError),
     #[error(transparent)]
+    Aggregate(#[from] AggregateOrderValidationError),
+    #[error(transparent)]
     Registry(#[from] SchemaRegistryError),
     #[error("localized entity fold requires a locale-required root schema: {0}")]
     LocaleRequiredSchema(SchemaRef),
     #[error("localized entity identity tie-break supports only asc or desc")]
     InvalidIdentityOrderDirection,
-    #[error("localized entity fold compiler currently accepts root-only query paths: {0:?}")]
+    #[error(
+        "localized entity fold requires scoped filters, many-link projections or aggregate order for linked paths: {0:?}"
+    )]
     LinkedPathPending(FieldPath),
     #[error("any-locale identity predicate must reference root fields only: {0:?}")]
     AnyLocaleLinkedPath(FieldPath),
@@ -63,13 +70,45 @@ impl SchemaRegistry {
             ));
         }
 
-        self.validate_query(&query.query)?;
+        self.validate_query_with_aggregate_ordering(&query.query)
+            .map_err(|error| -> LocalizedEntityQueryValidationError {
+                match error {
+                    AggregateOrderValidationError::Query(error) => error.into(),
+                    AggregateOrderValidationError::Registry(error) => error.into(),
+                    error => error.into(),
+                }
+            })?;
+
+        for path in query
+            .query
+            .fields
+            .iter()
+            .filter(|path| !path.links().is_empty())
+        {
+            if !self
+                .resolve_field(&query.query.schema, path)?
+                .traverses_many
+            {
+                return Err(LocalizedEntityQueryValidationError::LinkedPathPending(
+                    path.clone(),
+                ));
+            }
+        }
 
         if let Some(path) = query
             .query
-            .referenced_paths()
-            .into_iter()
+            .order_by
+            .iter()
+            .filter(|order| order.direction.aggregate().is_none())
+            .map(|order| &order.field)
             .find(|path| !path.links().is_empty())
+            .or_else(|| {
+                query
+                    .query
+                    .filter
+                    .as_ref()
+                    .and_then(unsupported_anchor_filter_path)
+            })
         {
             return Err(LocalizedEntityQueryValidationError::LinkedPathPending(
                 path.clone(),
@@ -89,6 +128,7 @@ impl SchemaRegistry {
         if let Some(filter) = &query.any_locale_filter {
             let mut probe = query.query.clone();
             probe.filter = Some(filter.clone());
+            probe.order_by.clear();
             self.validate_query(&probe)?;
         }
 
@@ -157,6 +197,19 @@ impl SchemaRegistry {
         }
 
         Ok(())
+    }
+}
+
+// Ordinary validation already checks the full chain and each scoped leaf.
+// Only explicit scopes are supported for linked filtering on the anchor.
+fn unsupported_anchor_filter_path(filter: &FilterExpr) -> Option<&FieldPath> {
+    match filter {
+        FilterExpr::And(children) | FilterExpr::Or(children) => {
+            children.iter().find_map(unsupported_anchor_filter_path)
+        }
+        FilterExpr::Not(child) => unsupported_anchor_filter_path(child),
+        FilterExpr::AnyLinked { .. } => None,
+        leaf => leaf.leaf_path().filter(|path| !path.links().is_empty()),
     }
 }
 

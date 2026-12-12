@@ -38,27 +38,32 @@ const postgres = requireMarkers('crates/modules/rustok-index/src/infrastructure/
   'fn admitted_localized_page_query(',
   'self.apply_admissions(&query.query, page_query.compiled_mut())?;',
   'fn apply_admissions(',
-  '.apply_link_target_availability(query, compiled, &self.registry)',
-  'descriptor.admission().apply(compiled)',
+  '.apply_query_admissions(query, compiled, &self.registry)',
   'async fn configure_snapshot_and_verify(',
   'READ_ONLY_SNAPSHOT_SQL',
   'verify_persisted_schemas(transaction, tenant_id, required_schemas, None).await',
   'async fn execute_localized_in_transaction(',
   'self.run_localized_query(query, Some(deadline)).await',
-  'cap_statement_timeout(transaction, remaining, stage).await?;',
+  'cap_statement_timeout(transaction, remaining, stage)',
   'LEAST(COALESCE(NULLIF(setting::bigint, 0), $1::bigint), $1::bigint)',
   'if remaining_ms == 0',
-  'let page_rows = execute_page_rows(transaction, compiled).await?;',
+  'let page_rows = execute_page_rows(transaction, compiled, page_size).await?;',
   'execute_exact_count(transaction, count).await?',
   '.decode_postgres_localized_query_page(query, page_query, page_rows, exact_count_row)',
   'async fn execute_localized_query(',
+  'wait_before(deadline, "prepare localized query", async {',
   'let required_schemas = required_schema_contracts(&self.registry, &query.query)?;',
   '.compile_postgres_localized_page_query(&query)?;',
   'let page_query = self.admitted_localized_page_query(&query, page_query)?;',
   'begin localized query snapshot',
-  'tokio::time::timeout_at(deadline.into(), self.db.begin())',
-  'Self::finish_transaction(transaction, result).await',
+  'execute_storage_before(Some(deadline), stage, self.db.begin())',
+  'execute_storage_before(Some(deadline), STAGE, transaction.commit())',
+  'tokio::time::timeout_at(deadline, operation)',
+  'Self::finish_transaction(transaction, result, deadline).await',
 ]);
+if (!/wait_before\(\s*deadline,\s*"page",\s*execute_page_rows\(transaction, compiled, page_size\),?\s*\)/.test(postgres)) {
+  fail('localized page reads must honor the request deadline');
+}
 for (const [cap, phase] of [['PAGE', 'page'], ['COUNT', 'exact count']]) {
   const deadlineCall = new RegExp(`set_remaining_statement_timeout\\(\\s*transaction,\\s*deadline,\\s*${cap}_STATEMENT_TIMEOUT_MS,\\s*"${phase}",?\\s*\\)`);
   if (!deadlineCall.test(postgres)) fail(`localized ${phase} must honor the request deadline`);
@@ -66,10 +71,11 @@ for (const [cap, phase] of [['PAGE', 'page'], ['COUNT', 'exact count']]) {
 if (!/Self::configure_snapshot_and_verify\(\s*transaction,\s*query\.query\.scope\.tenant_id,\s*required_schemas,?\s*\)\s*\.await\?;/.test(postgres)) {
   fail('localized queries must verify persisted schemas in the request tenant snapshot');
 }
+const preparePosition = postgres.indexOf('wait_before(deadline, "prepare localized query", async {');
 const admissionPosition = postgres.indexOf('let page_query = self.admitted_localized_page_query(&query, page_query)?;');
 const beginPosition = postgres.indexOf('begin localized query snapshot');
-if (admissionPosition < 0 || beginPosition < 0 || admissionPosition > beginPosition) {
-  fail('localized owner admission must be prepared before the storage transaction begins');
+if (preparePosition < 0 || admissionPosition <= preparePosition || beginPosition <= admissionPosition) {
+  fail('localized owner admission must honor the preparation deadline before storage begins');
 }
 
 requireMarkers('crates/modules/rustok-index/docs/m7-product-storefront-localized-query-architecture.md', [

@@ -3,7 +3,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "host-runtime")]
-use std::future::Future;
+use std::{collections::BTreeSet, future::Future};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -311,6 +311,15 @@ where
     if !report.passed() {
         return Err(InstallExecutionError::new("installer preflight failed"));
     }
+    // Resolve read-only prerequisites before laying out the instance or
+    // touching the database. A missing secret is correctable input, not
+    // evidence that an installation needs recovery.
+    let session_id = options.session_id.unwrap_or_else(Uuid::new_v4);
+    if session_id.is_nil() {
+        return Err(InstallExecutionError::new(
+            "installer session ID must not be nil",
+        ));
+    }
     let invocation_dir = std::env::current_dir().map_err(|error| {
         InstallExecutionError::new(format!(
             "failed to resolve installer invocation directory: {error}"
@@ -318,16 +327,26 @@ where
     })?;
     let layout = crate::InstanceLayout::resolve(plan.placement.clone(), invocation_dir)
         .map_err(|error| InstallExecutionError::new(error.to_string()))?;
-    let layout_preparation = crate::prepare_instance_layout(&layout)
-        .map_err(|error| InstallExecutionError::requiring_recovery(error.to_string()))?;
-    let session_id = options.session_id.unwrap_or_else(Uuid::new_v4);
-    if session_id.is_nil() {
-        return Err(InstallExecutionError::new(
-            "installer session ID must not be nil",
-        ));
-    }
     let database_url = crate::resolve_local_secret_value(&plan.database.url, "database URL")
         .map_err(|error| InstallExecutionError::new(error.to_string()))?;
+    let password = crate::resolve_local_secret_value(&plan.admin.password, "admin password")
+        .map_err(|error| InstallExecutionError::new(error.to_string()))?;
+    for (name, value) in [
+        ("database.url", database_url.as_str()),
+        ("admin.password", password.as_str()),
+    ] {
+        if let Some(issue) =
+            crate::preflight::check_install_secret_value(name, value, plan.environment)
+            && issue.severity == crate::PreflightSeverity::Error
+        {
+            return Err(InstallExecutionError::new(format!(
+                "{}: {}",
+                issue.code, issue.message
+            )));
+        }
+    }
+    let layout_preparation = crate::prepare_instance_layout(&layout)
+        .map_err(|error| InstallExecutionError::requiring_recovery(error.to_string()))?;
     let database = ports
         .prepare_database(&plan, &database_url, &options)
         .await
@@ -530,19 +549,6 @@ where
         ports.set_state(&database.runtime, &session, InstallState::SeedApplied),
     )
     .await?;
-    let password = match crate::resolve_local_secret_value(&plan.admin.password, "admin password") {
-        Ok(pw) => pw,
-        Err(error) => {
-            return Err(persist_failure_state(
-                ports,
-                &database.runtime,
-                &session,
-                InstallState::RecoveryRequired,
-                InstallExecutionError::new(error.to_string()),
-            )
-            .await);
-        }
-    };
     let admin_outcome = match ports
         .provision_admin(&database.runtime, &plan, seed_outcome.tenant_id, &password)
         .await
@@ -612,7 +618,17 @@ where
     let verify_outcome = match ports
         .verify_installation(&database.runtime, &plan, seed_outcome.tenant_id)
         .await
-    {
+        .and_then(|outcome| {
+            if outcome.tenant_id != seed_outcome.tenant_id
+                || outcome.admin_user_id != admin_outcome.user_id
+            {
+                return Err(InstallExecutionError::new(
+                    "installer verification returned a different tenant or administrator identity",
+                ));
+            }
+            verify_seed_module_selection(&seed_outcome, &outcome)?;
+            Ok(outcome)
+        }) {
         Ok(outcome) => outcome,
         Err(error) => {
             return Err(persist_failure_state(
@@ -773,6 +789,53 @@ where
     let receipt = InstallReceipt::success(session.id.to_string(), step, snapshot, diagnostics)
         .map_err(|error| InstallExecutionError::new(error.to_string()))?;
     ports.record_receipt(runtime, session, &receipt).await
+}
+
+#[cfg(feature = "host-runtime")]
+fn verify_seed_module_selection(
+    seed: &InstallSeedOutcome,
+    verified: &InstallVerificationOutcome,
+) -> Result<(), InstallExecutionError> {
+    // The seed outcome already contains the normalized selection (including
+    // profile defaults and disable precedence). Modules outside that
+    // selection may be enabled by the composition or an existing tenant.
+    let observed = verified
+        .enabled_modules
+        .iter()
+        .map(String::as_str)
+        .collect::<BTreeSet<_>>();
+    let missing = seed
+        .enabled_modules
+        .iter()
+        .map(String::as_str)
+        .filter(|slug| !observed.contains(slug))
+        .collect::<BTreeSet<_>>();
+    let unexpected = seed
+        .disabled_modules
+        .iter()
+        .map(String::as_str)
+        .filter(|slug| observed.contains(slug))
+        .collect::<BTreeSet<_>>();
+    let mut differences = Vec::new();
+    if !missing.is_empty() {
+        differences.push(format!(
+            "expected enabled but unavailable: {}",
+            missing.into_iter().collect::<Vec<_>>().join(", ")
+        ));
+    }
+    if !unexpected.is_empty() {
+        differences.push(format!(
+            "expected disabled but enabled: {}",
+            unexpected.into_iter().collect::<Vec<_>>().join(", ")
+        ));
+    }
+    if differences.is_empty() {
+        return Ok(());
+    }
+    Err(InstallExecutionError::new(format!(
+        "installer effective module verification disagrees with the seed selection ({})",
+        differences.join("; ")
+    )))
 }
 
 #[derive(Debug, Error)]

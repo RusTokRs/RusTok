@@ -41,6 +41,8 @@ mod email_admin_settings;
 pub mod event_bus;
 pub mod event_delivery_control_adapter;
 pub mod event_delivery_settings_service;
+#[cfg(all(feature = "mod-forum", feature = "mod-social_graph"))]
+pub mod journal_rebind_preflight;
 pub mod event_dlq_duplicate_alert_observability;
 pub mod event_dlq_duplicate_alert_observer;
 #[cfg(feature = "mod-forum")]
@@ -749,7 +751,6 @@ pub mod social_graph_index_worker;
 pub mod static_module_registry;
 pub(crate) mod static_module_settings_admin;
 pub mod stop_handle;
-#[cfg(feature = "mod-media")]
 pub mod storage_health_probe;
 pub mod tenant_cache_generation;
 pub mod tenant_cache_generation_status;
@@ -759,6 +760,8 @@ pub mod topic_field_service;
 pub mod user_admin_guard;
 pub mod user_field_service;
 mod worker_service_context;
+#[cfg(feature = "mod-pricing")]
+mod pricing_index_sweep;
 
 pub mod field_definition_cache;
 pub mod field_definition_event;

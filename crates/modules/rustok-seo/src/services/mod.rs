@@ -49,8 +49,9 @@ use rustok_seo_targets::{
 };
 
 pub use applications::{
-    SeoApplicationServices, SeoBulkService, SeoMetadataService, SeoOperationsService,
-    SeoRedirectService, SeoRoutingService, SeoSettingsService, SeoSitemapService,
+    SeoApplicationServices, SeoBulkService, SeoDefaultsAdminWriter, SeoMetadataService,
+    SeoOperationsService, SeoRedirectService, SeoRoutingService, SeoSettingsService,
+    SeoSitemapService, SharedSeoDefaultsAdminWriter,
 };
 
 const MODULE_SLUG: &str = "seo";
@@ -322,9 +323,7 @@ impl SeoService {
             return Ok(SeoModuleSettings::default());
         };
 
-        Ok(Self::normalize_settings(parse_persisted_settings(
-            snapshot.settings,
-        )?))
+        SeoSettingsService::decode_settings(snapshot.settings)
     }
 
     async fn static_settings_snapshot(
@@ -572,6 +571,7 @@ fn parse_persisted_settings(value: serde_json::Value) -> SeoResult<SeoModuleSett
 
 fn validate_persisted_settings(settings: &SeoModuleSettings) -> SeoResult<()> {
     if let Some(locale) = settings.x_default_locale.as_deref()
+        && !locale.is_empty()
         && normalize_locale_tag(locale).is_none()
     {
         return Err(SeoError::configuration(format!(
@@ -724,6 +724,54 @@ mod settings_tests {
 
         assert_eq!(settings.default_robots, vec!["index", "follow"]);
         assert!(!settings.sitemap_enabled);
+    }
+
+    #[test]
+    fn admin_defaults_preserve_other_settings_and_match_manifest_shape() {
+        let mut current = serde_json::to_value(SeoModuleSettings {
+            organization_name: Some("Existing organization".into()),
+            submodule_redirects_enabled: false,
+            ..SeoModuleSettings::default()
+        })
+        .unwrap();
+        current["crawl_delay"] = json!(null); // legacy optional representation
+        let patch = SeoSettingsService::apply_admin_defaults(
+            current,
+            SeoModuleSettings {
+                sitemap_enabled: false,
+                template_defaults: crate::SeoTemplateRuleSet {
+                    title: Some("New title".into()),
+                    ..Default::default()
+                },
+                ..SeoModuleSettings::default()
+            },
+        )
+        .unwrap();
+
+        assert_eq!(patch["submodule_redirects_enabled"], false);
+        assert_eq!(patch["organization_name"], "Existing organization");
+        assert_eq!(patch["sitemap_enabled"], false);
+        assert_eq!(patch["template_defaults"], json!({"title":"New title"}));
+        assert!(!patch.as_object().unwrap().contains_key("crawl_delay"));
+        assert_eq!(patch["x_default_locale"], "");
+        let decoded = SeoSettingsService::decode_settings(patch).unwrap();
+        assert_eq!(decoded.x_default_locale, None);
+        assert_eq!(
+            decoded.organization_name.as_deref(),
+            Some("Existing organization")
+        );
+    }
+
+    #[test]
+    fn admin_defaults_reject_invalid_locale_before_saving() {
+        let result = SeoSettingsService::apply_admin_defaults(
+            json!({}),
+            SeoModuleSettings {
+                x_default_locale: Some("not a locale".into()),
+                ..SeoModuleSettings::default()
+            },
+        );
+        assert!(result.is_err());
     }
 
     #[test]

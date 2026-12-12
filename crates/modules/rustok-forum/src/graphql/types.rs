@@ -1,6 +1,6 @@
 use async_graphql::{InputObject, SimpleObject};
 use rustok_api::{RichTextDocument, RichTextView};
-use rustok_profiles::graphql::GqlProfileSummary;
+use rustok_profiles_ports::GqlProfileSummary;
 use serde_json::Value;
 use uuid::Uuid;
 

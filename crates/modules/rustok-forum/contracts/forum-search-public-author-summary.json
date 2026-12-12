@@ -25,6 +25,9 @@
   "verifier": "scripts/verify/verify-forum-search-public-author-summary.mjs",
   "projection_boundary": {
     "anonymous_profiles_presentation_is_authoritative": true,
+    "profiles_reader_is_selected_through_runtime_extensions": true,
+    "no_reader_projects_null_author": true,
+    "inconsistent_summary_identity_is_a_projection_error": true,
     "forum_does_not_copy_profile_privacy_policy": true,
     "missing_or_denied_profile_projects_null_author": true,
     "profile_owner_failure_is_retryable_not_empty": true,

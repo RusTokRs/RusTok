@@ -563,9 +563,14 @@ mod tests {
                 storefront_build: None,
             },
         };
-        let (build, _) = BuildService::request_candidate_on_connection(db, request, binding)
+        let tx = crate::backend::begin_fenced_transaction(db).await.unwrap();
+        SeaOrmModuleCompositionService::lock_active_snapshot_in_transaction(&tx)
             .await
             .unwrap();
+        let (build, _) = BuildService::request_candidate_on_connection(&tx, request, binding)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
         let input = BuildService::new(db.clone())
             .read_candidate_release_input(build.id)
             .await

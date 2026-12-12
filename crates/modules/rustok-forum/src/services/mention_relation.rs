@@ -6,17 +6,14 @@ use crate::error::{ForumError, ForumResult};
 use crate::mentions::{
     FORUM_MAX_QUOTE_REFERENCES_PER_REVISION, ForumContentTarget, ForumContentTargetKind,
     ForumMentionAudience, ForumMentionPolicy, ForumQuoteReference, ForumResolvedMentions,
-    ForumRevisionIdentity, extract_forum_mention_candidates, resolve_forum_mentions,
+    ForumRevisionIdentity, extract_forum_mention_candidates, resolve_forum_mentions_with_reader,
     validate_forum_quote_references,
 };
 use chrono::Utc;
-use rustok_api::{
-    Action, PLATFORM_FALLBACK_LOCALE, PortContext, Resource, RichTextDocument, normalize_locale_tag,
-};
+use rustok_api::{Action, PortContext, Resource, RichTextDocument, normalize_locale_tag};
 use rustok_core::events::TransactionalEventBus;
 use rustok_core::{PermissionScope, SecurityContext};
 use rustok_events::ForumMentionEvent;
-use rustok_profiles::{ProfileService, ProfilesReader};
 use sea_orm::{
     ActiveModelTrait,
     ActiveValue::{NotSet, Set},
@@ -206,7 +203,7 @@ fn validate_import_relation_source(
 
 pub(crate) struct MentionRelationService {
     db: DatabaseConnection,
-    profiles: Arc<dyn ProfilesReader>,
+    profiles: Option<crate::SharedForumMentionReader>,
     event_bus: Option<TransactionalEventBus>,
 }
 
@@ -280,22 +277,33 @@ impl MentionRelationSyncResult {
 impl MentionRelationService {
     pub(crate) fn new(db: DatabaseConnection, event_bus: Option<TransactionalEventBus>) -> Self {
         Self {
-            profiles: Arc::new(ProfileService::new(db.clone())),
+            profiles: None,
             db,
             event_bus,
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_profiles(db: DatabaseConnection, profiles: Arc<dyn ProfilesReader>) -> Self {
-        Self {
-            db,
-            profiles,
-            event_bus: None,
-        }
+    pub(crate) fn with_mention_reader(
+        mut self,
+        reader: Option<crate::SharedForumMentionReader>,
+    ) -> Self {
+        self.profiles = reader;
+        self
     }
 
-    async fn revalidate_resolved(&self, prepared: &PreparedMentionRelations) -> ForumResult<()> {
+    #[cfg(test)]
+    pub(crate) fn with_profiles(
+        db: DatabaseConnection,
+        profiles: crate::SharedForumMentionReader,
+    ) -> Self {
+        Self::new(db, None).with_mention_reader(Some(profiles))
+    }
+
+    async fn revalidate_resolved(
+        &self,
+        txn: &DatabaseTransaction,
+        prepared: &PreparedMentionRelations,
+    ) -> ForumResult<()> {
         if prepared.resolved.users().is_empty() {
             return Ok(());
         }
@@ -307,42 +315,26 @@ impl MentionRelationService {
             .collect::<Vec<_>>();
         let fresh = self
             .profiles
-            .find_profile_records_by_handles(
-                prepared.tenant_id,
-                &handles,
-                Some(prepared.locale.as_str()),
-                Some(PLATFORM_FALLBACK_LOCALE),
-            )
+            .as_deref()
+            .ok_or_else(crate::mentions::mention_reader_unavailable)?
+            .find_mention_targets_in_tx(txn, prepared.tenant_id, &handles)
             .await
             .map_err(|_| ForumError::MentionTargetUnavailable)?;
         if fresh.len() != prepared.resolved.users().len() {
             return Err(ForumError::MentionTargetUnavailable);
         }
-        let mut expected: std::collections::BTreeMap<String, Uuid> = prepared
-            .resolved
-            .users()
-            .iter()
-            .map(|m| (m.handle().to_ascii_lowercase(), m.user_id()))
-            .collect();
-        for (handle_key, record) in fresh {
-            let key = handle_key.to_ascii_lowercase();
-            let Some(expected_id) = expected.remove(&key) else {
-                return Err(ForumError::MentionTargetUnavailable);
-            };
-            if record.user_id != expected_id {
-                return Err(ForumError::MentionTargetUnavailable);
+        for expected in prepared.resolved.users() {
+            let target = fresh
+                .get(expected.handle())
+                .ok_or_else(ForumError::mention_target_unavailable)?;
+            crate::mentions::validate_resolved_profile(
+                prepared.tenant_id,
+                expected.handle(),
+                target,
+            )?;
+            if target.user_id != expected.user_id() {
+                return Err(ForumError::mention_target_unavailable());
             }
-            if record.status != rustok_profiles::ProfileStatus::Active {
-                return Err(ForumError::MentionTargetUnavailable);
-            }
-            if record.visibility != rustok_profiles::ProfileVisibility::Public
-                && record.visibility != rustok_profiles::ProfileVisibility::Authenticated
-            {
-                return Err(ForumError::MentionTargetUnavailable);
-            }
-        }
-        if !expected.is_empty() {
-            return Err(ForumError::MentionTargetUnavailable);
         }
         Ok(())
     }
@@ -372,8 +364,10 @@ impl MentionRelationService {
             ..ForumMentionPolicy::default()
         };
         let candidates = extract_forum_mention_candidates(document, policy)?;
-        let resolved = resolve_forum_mentions(
-            self.profiles.as_ref(),
+        let resolved = resolve_forum_mentions_with_reader(
+            self.profiles
+                .as_deref()
+                .map(|reader| reader as &dyn rustok_profiles_ports::ProfileMentionReader),
             tenant_id,
             candidates,
             Some(&locale),
@@ -417,10 +411,9 @@ impl MentionRelationService {
     ) -> ForumResult<MentionRelationSyncResult> {
         lock_source_in_tx(txn, prepared.tenant_id, prepared.target).await?;
         ensure_prepared_matches_source_in_tx(txn, &prepared).await?;
-        // Re-validate resolved handles inside the write transaction window so a
-        // profile that became blocked/private/deleted between prepare and persist
-        // does not create a stale mention.
-        self.revalidate_resolved(&prepared).await?;
+        // Source rows are fenced first; the Profiles owner reads and holds
+        // the admitted identities on this transaction before any relation write.
+        self.revalidate_resolved(txn, &prepared).await?;
         let latest =
             latest_revision_in_tx(txn, prepared.tenant_id, prepared.target, &prepared.locale)
                 .await?;

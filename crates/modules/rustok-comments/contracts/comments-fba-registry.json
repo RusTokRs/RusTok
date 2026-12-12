@@ -24,6 +24,7 @@
         "list_public_comments_for_target",
         "update_comment",
         "set_comment_status",
+        "set_thread_status",
         "delete_comment"
       ],
       "context": "rustok_api::ports::PortContext",
@@ -34,6 +35,7 @@
         "create_comment",
         "update_comment",
         "set_comment_status",
+        "set_thread_status",
         "delete_comment"
       ],
       "read_operations": [
@@ -220,6 +222,18 @@
           "context_deadline_preserved",
           "write_idempotency_required",
           "idempotency_principal_bound"
+        ],
+        "runtime_evidence": "pending"
+      },
+      {
+        "operation": "set_thread_status",
+        "assertions": [
+          "typed_port_error_mapping",
+          "context_deadline_preserved",
+          "write_idempotency_required",
+          "idempotency_principal_bound",
+          "expected_revision_admission",
+          "atomic_receipt_completion"
         ],
         "runtime_evidence": "pending"
       },

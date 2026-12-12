@@ -48,6 +48,28 @@ impl MediaCommandProvider {
         Ok(config)
     }
 
+    async fn inventory(&self, request: CommandRequest) -> CliCoreResult<CommandOutcome> {
+        let (tenant_id, limit) = parse_inventory_options(&request)?;
+        let host = self.runtime.require_host().map_err(|error| CliCoreError::CommandFailed {
+            message: format!("media inventory requires a database runtime: {error}"),
+        })?;
+        let storage = StorageRuntime::from_config(&self.storage_config()?).await
+            .map_err(|error| CliCoreError::CommandFailed {
+                message: format!("failed to initialize media storage: {error}"),
+            })?;
+        let service = rustok_media::MediaService::new(db_clone(host), storage);
+        let report = service.inventory_storage(tenant_id, limit).await
+            .map_err(|error| CliCoreError::CommandFailed {
+                message: format!("media inventory failed: {error}"),
+            })?;
+        let data = serde_json::to_value(report).map_err(|error| CliCoreError::CommandFailed {
+            message: format!("failed to encode media inventory: {error}"),
+        })?;
+        Ok(CommandOutcome::success(format!(
+            "Read-only Media inventory for tenant {tenant_id}; findings are not deletion authority"
+        )).with_data(data))
+    }
+
     async fn reconcile(&self, request: CommandRequest) -> CliCoreResult<CommandOutcome> {
         let options = parse_reconcile_options(&request)?;
         let host = self
@@ -82,6 +104,9 @@ impl MediaCommandProvider {
                 "healthy": report.healthy,
                 "missing_marked": report.missing_marked,
                 "deletions_completed": report.deletions_completed,
+                "upload_sessions_inspected": report.upload_sessions_inspected,
+                "upload_sessions_expired": report.upload_sessions_expired,
+                "staging_objects_deleted": report.staging_objects_deleted,
                 "retry_later": report.retry_later,
             })),
         )
@@ -91,16 +116,20 @@ impl MediaCommandProvider {
 #[async_trait::async_trait]
 impl CommandProvider for MediaCommandProvider {
     fn commands(&self) -> Vec<CommandDescriptor> {
-        vec![CommandDescriptor::new(
-            "media",
-            "reconcile",
-            "Reconcile Media-owned blob lifecycle with object storage",
-        )]
+        vec![
+            CommandDescriptor::new(
+                "media", "reconcile", "Reconcile Media-owned blob lifecycle with object storage",
+            ),
+            CommandDescriptor::new(
+                "media", "inventory", "Read-only inventory of tenant Media objects and unconfirmed PUTs",
+            ).with_dry_run(),
+        ]
     }
 
     async fn execute(&self, request: CommandRequest) -> CliCoreResult<CommandOutcome> {
         match (request.namespace.as_str(), request.name.as_str()) {
             ("media", "reconcile") => self.reconcile(request).await,
+            ("media", "inventory") => self.inventory(request).await,
             _ => Err(CliCoreError::UnknownCommand {
                 namespace: request.namespace,
                 name: request.name,
@@ -137,6 +166,18 @@ pub fn parse_reconcile_options(request: &CommandRequest) -> CliCoreResult<Reconc
     let limit = parse_reconcile_limit(options)?;
 
     Ok(ReconcileOptions { tenant_id, limit })
+}
+
+fn parse_inventory_options(request: &CommandRequest) -> CliCoreResult<(Uuid, u64)> {
+    let options = request.args.get("options")
+        .and_then(serde_json::Value::as_object)
+        .ok_or_else(|| CliCoreError::InvalidInput {
+            message: "media inventory expects normalized command options".to_string(),
+        })?;
+    let tenant = parse_optional_tenant_id(options)?.ok_or_else(|| CliCoreError::InvalidInput {
+        message: "media inventory requires --tenant-id".to_string(),
+    })?;
+    Ok((tenant, parse_reconcile_limit(options)?))
 }
 
 fn parse_optional_tenant_id(
@@ -227,10 +268,25 @@ mod tests {
         let provider = command_provider(&runtime);
         let commands = provider.commands();
 
-        assert_eq!(commands.len(), 1);
+        assert_eq!(commands.len(), 2);
         assert_eq!(commands[0].namespace, "media");
         assert_eq!(commands[0].name, "reconcile");
         assert!(!commands[0].supports_dry_run);
+        assert_eq!(commands[1].namespace, "media");
+        assert_eq!(commands[1].name, "inventory");
+        assert!(commands[1].supports_dry_run);
+    }
+
+    #[test]
+    fn inventory_requires_explicit_tenant_and_accepts_read_only_dry_run() {
+        let request = |options| CommandRequest::new(
+            "media", "inventory", serde_json::json!({"options": options}), true,
+        );
+        assert!(parse_inventory_options(&request(serde_json::json!({}))).is_err());
+        let tenant = Uuid::new_v4();
+        assert_eq!(parse_inventory_options(&request(serde_json::json!({
+            "tenant-id": tenant.to_string(), "limit": 3
+        }))).unwrap(), (tenant, 3));
     }
 
     #[test]

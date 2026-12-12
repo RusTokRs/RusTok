@@ -9,6 +9,7 @@ import { orderThreadedComments } from '../utils/comments-order';
 
 interface ThreadedCommentsProps {
   items: BlogPublicComment[];
+  totalItems?: number;
   locale?: string;
   onReply?: (parentCommentId: string) => void;
 }
@@ -23,6 +24,7 @@ function depthMarginClass(depth: number): string {
 
 export function ThreadedCommentsList({
   items,
+  totalItems = items.length,
   locale,
   onReply
 }: ThreadedCommentsProps) {
@@ -33,7 +35,7 @@ export function ThreadedCommentsList({
   if (items.length === 0) {
     return (
       <div className='rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground'>
-        {t('comments.empty')}
+        {t(totalItems > 0 ? 'comments.emptyPage' : 'comments.empty')}
       </div>
     );
   }

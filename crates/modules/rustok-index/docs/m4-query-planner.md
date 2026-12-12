@@ -2,6 +2,10 @@
 
 Date: 2026-07-30
 
+M4 snapshot: the offset-only limit below describes this historical slice.
+[The M8 increment](implementation-plan.md#m8-after-acceptance--preserve-combinations-and-test-other-strategies)
+now also supports scoped aggregate cursors for ordinary queries.
+
 This note actualizes the live `rustok-index` implementation plan after rechecking the
 M3 storage boundary and the M4 query slices merged into `main`.
 
@@ -116,16 +120,24 @@ from `N` to `N + 1`. `decode_postgres_query_page` re-plans and verifies:
 - non-nil and non-duplicate complete nested identity chains;
 - optional exact count.
 
-The lookahead row is removed. Ordinary cursor pages derive the next scoped cursor from the last
-retained root/order tuple; offset pages report `has_more` without creating a cursor. Aggregate
-cursor continuation remains rejected until a separate cursor identity and reference/evidence
-contract is implemented.
+The PostgreSQL executor uses the lookahead row only to detect continuation. It
+does not decode or charge its projections to the current page's response budget.
+The same limits apply if that item is requested on the next page. Ordinary cursor
+pages derive the next scoped cursor from the last retained root/order tuple. Offset
+pages report `has_more` without creating a cursor. Aggregate cursor continuation
+remains rejected until a separate cursor identity and reference/evidence contract
+is implemented.
 
 `PostgresIndexQueryPort` is the Index-owned execution boundary. It verifies exact active
 persisted schema contracts for the query tenant, converts every `PostgresBindValue`
 variant, executes page and optional count in one read-only repeatable-read PostgreSQL
 transaction, maps only compiler-declared aliases, and delegates semantic validation and
 cursor creation to the strict decoder.
+
+The count statement keeps only outer joins used by its filters. Filters through
+many links keep their own correlated subqueries. Dropping joins used only for
+projection or ordering does not remove query-wide schema verification or the
+linked-target availability predicate on the count.
 
 ## Retained snapshots
 

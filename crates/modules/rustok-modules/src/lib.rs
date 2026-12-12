@@ -8,6 +8,7 @@ mod contract_tests;
 mod artifact;
 mod artifact_capability_router;
 mod artifact_cas;
+mod collection_absence;
 mod artifact_node_reconciliation;
 mod artifact_schema;
 mod artifact_settings;
@@ -30,6 +31,7 @@ pub mod data_copier;
 pub mod data_object_migration;
 pub mod data_post_purge_recovery;
 mod data_snapshot;
+mod data_snapshot_scan;
 pub mod data_snapshot_intents;
 pub mod data_snapshot_readiness;
 pub mod data_upgrade;
@@ -328,15 +330,18 @@ pub use binding_idempotency::{
     artifact_binding_request_digest,
 };
 pub use build::{
-    MODULE_BUILD_COMPONENT_TARGET, MODULE_BUILD_PROTOCOL_VERSION, MODULE_BUILD_RUNTIME_ABI,
+    MODULE_BUILD_COMPONENT_TARGET, MODULE_BUILD_CONSUMER_GROUP, MODULE_BUILD_PROTOCOL_VERSION,
+    MODULE_BUILD_RUNTIME_ABI,
     MODULE_BUILD_SANDBOX_SCENARIO_PATH, MODULE_BUILD_WIT_VERSION, MODULE_BUILD_WIT_WORLD,
     ModuleBuildAuthoring, ModuleBuildClaimedRequest, ModuleBuildCompletedResult,
     ModuleBuildComponentInterface, ModuleBuildDependencyPolicy, ModuleBuildDiagnostic,
     ModuleBuildDiagnosticStage, ModuleBuildEvidence, ModuleBuildExecutionClaim,
     ModuleBuildFailureCode, ModuleBuildLimits, ModuleBuildMetrics, ModuleBuildNetworkPolicy,
-    ModuleBuildNextAction, ModuleBuildOutcome, ModuleBuildProtocolError,
+    ModuleBuildNextAction, ModuleBuildObligation, ModuleBuildObligationState, ModuleBuildOutcome,
+    ModuleBuildProtocolError,
     ModuleBuildPublicationReceipt, ModuleBuildRequest, ModuleBuildResult, ModuleBuildResultReader,
-    ModuleBuildResultRecord, ModuleBuildScenario, ModuleBuildSignatureAuthority, ModuleBuildSource,
+    ModuleBuildResultRecord, ModuleBuildScenario, ModuleBuildSettlementError,
+    ModuleBuildSignatureAuthority, ModuleBuildSource,
     ModuleBuildSubmission, ModuleBuildToolchain, ModuleBuildValidationOutcome,
     ModuleBuildValidationProfile, ModuleBuildValidationResult, ModuleBuildWitContract,
     ModuleBuildWorker, ModuleBuildWorkerReadiness, SeaOrmModuleBuildService,
@@ -397,7 +402,8 @@ pub use data::{
     validate_artifact_data_key, validate_artifact_data_prefix,
 };
 pub use data_snapshot::{
-    ArtifactDataRestoreRequest, ArtifactDataRestoreResult, ArtifactDataSnapshot,
+    ArtifactDataRestoreCancelRequest, ArtifactDataRestoreCancellation, ArtifactDataRestoreRequest,
+    ArtifactDataRestoreResult, ArtifactDataSnapshot,
     ArtifactDataSnapshotAuthorizer, ArtifactDataSnapshotCollectionAuthorizer,
     ArtifactDataSnapshotCollectionCandidate, ArtifactDataSnapshotCollectionPolicy,
     ArtifactDataSnapshotCollectionRequest, ArtifactDataSnapshotCollectionResult,

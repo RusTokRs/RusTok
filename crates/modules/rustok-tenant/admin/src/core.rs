@@ -1,4 +1,7 @@
-use crate::model::{TenantAdminBootstrap, TenantAdminModule};
+use crate::model::{
+    ReplaceSiteLanguagesInput, SiteLanguage, SiteLanguagePolicy, SiteLanguageScope,
+    TenantAdminBootstrap, TenantAdminModule,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TenantAdminShellCopy {
@@ -132,10 +135,249 @@ pub fn load_bootstrap_error_message(
     format!("{}: {error}", copy.load_bootstrap)
 }
 
+pub enum SiteLanguageEdit {
+    MakeDefault(String),
+    Toggle(String),
+    Rename {
+        locale: String,
+        name: String,
+        native_name: String,
+    },
+    Add {
+        locale: String,
+        name: String,
+        native_name: String,
+    },
+}
+
+impl SiteLanguagePolicy {
+    fn prepare(&self, edit: SiteLanguageEdit) -> Option<ReplaceSiteLanguagesInput> {
+        if !self.can_manage {
+            return None;
+        }
+        let mut languages = self.languages.clone();
+        match edit {
+            SiteLanguageEdit::MakeDefault(locale) => {
+                if !languages
+                    .iter()
+                    .any(|entry| entry.locale == locale && entry.is_enabled && !entry.is_default)
+                {
+                    return None;
+                }
+                for entry in &mut languages {
+                    entry.is_default = entry.locale == locale;
+                }
+            }
+            SiteLanguageEdit::Toggle(locale) => {
+                let entry = languages
+                    .iter_mut()
+                    .find(|entry| entry.locale == locale && !entry.is_default)?;
+                entry.is_enabled = !entry.is_enabled;
+                if !entry.is_enabled {
+                    for entry in &mut languages {
+                        if entry.fallback_locale.as_deref() == Some(locale.as_str()) {
+                            entry.fallback_locale = None;
+                        }
+                    }
+                }
+            }
+            SiteLanguageEdit::Rename {
+                locale,
+                name,
+                native_name,
+            } => {
+                let entry = languages.iter_mut().find(|entry| entry.locale == locale)?;
+                entry.name = name.trim().to_string();
+                entry.native_name = native_name.trim().to_string();
+            }
+            SiteLanguageEdit::Add {
+                locale,
+                name,
+                native_name,
+            } => languages.push(SiteLanguage {
+                locale: locale.trim().to_string(),
+                name: name.trim().to_string(),
+                native_name: native_name.trim().to_string(),
+                is_default: false,
+                is_enabled: true,
+                fallback_locale: None,
+            }),
+        }
+        Some(ReplaceSiteLanguagesInput {
+            scope: self.scope,
+            expected_revision: self.revision,
+            idempotency_key: uuid::Uuid::new_v4(),
+            languages,
+        })
+    }
+}
+
+#[derive(Debug, Default)]
+pub enum SiteLanguageSave {
+    #[default]
+    Idle,
+    Sending(ReplaceSiteLanguagesInput),
+    Unconfirmed(ReplaceSiteLanguagesInput),
+}
+
+impl SiteLanguageSave {
+    pub fn start(
+        &mut self,
+        snapshot: &SiteLanguagePolicy,
+        edit: SiteLanguageEdit,
+    ) -> Option<ReplaceSiteLanguagesInput> {
+        if !matches!(self, Self::Idle) {
+            return None;
+        }
+        let command = snapshot.prepare(edit)?;
+        *self = Self::Sending(command.clone());
+        Some(command)
+    }
+
+    pub fn is_unconfirmed(&self, scope: SiteLanguageScope) -> bool {
+        matches!(self, Self::Unconfirmed(command) if scope == command.scope)
+    }
+
+    pub fn retry(&mut self, scope: SiteLanguageScope) -> Option<ReplaceSiteLanguagesInput> {
+        if let Self::Unconfirmed(command) = self
+            && scope == command.scope
+        {
+            let command = command.clone();
+            *self = Self::Sending(command.clone());
+            return Some(command);
+        }
+        None
+    }
+
+    pub fn discard(&mut self, scope: SiteLanguageScope) -> bool {
+        if !self.is_unconfirmed(scope) {
+            return false;
+        }
+        *self = Self::Idle;
+        true
+    }
+
+    pub fn retain_for(&mut self, scope: SiteLanguageScope, can_manage: bool) {
+        if let Self::Sending(command) | Self::Unconfirmed(command) = self
+            && (!can_manage || scope != command.scope)
+        {
+            *self = Self::Idle;
+        }
+    }
+
+    pub fn finish(&mut self, key: uuid::Uuid, definitive: bool) -> Option<SiteLanguageScope> {
+        if let Self::Sending(command) = self
+            && command.idempotency_key == key
+        {
+            let scope = command.scope;
+            *self = if definitive {
+                Self::Idle
+            } else {
+                Self::Unconfirmed(command.clone())
+            };
+            return Some(scope);
+        }
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::{TenantAdminBootstrap, TenantAdminModule, TenantAdminTenant};
+
+    fn language_policy() -> SiteLanguagePolicy {
+        SiteLanguagePolicy {
+            scope: SiteLanguageScope {
+                tenant_id: uuid::Uuid::new_v4(),
+                actor_id: uuid::Uuid::new_v4(),
+                session_id: uuid::Uuid::new_v4(),
+            },
+            revision: 7,
+            can_manage: true,
+            languages: vec![SiteLanguage {
+                locale: "en".into(),
+                name: "English".into(),
+                native_name: "English".into(),
+                is_default: true,
+                is_enabled: true,
+                fallback_locale: None,
+            }],
+        }
+    }
+
+    fn add_french() -> SiteLanguageEdit {
+        SiteLanguageEdit::Add {
+            locale: " fr ".into(),
+            name: " French ".into(),
+            native_name: " Français ".into(),
+        }
+    }
+
+    #[test]
+    fn unconfirmed_site_language_save_retries_the_exact_command() {
+        let mut policy = language_policy();
+        let mut save = SiteLanguageSave::default();
+        let original = save.start(&policy, add_french()).unwrap();
+        assert!(save.retry(policy.scope).is_none());
+        assert_eq!(
+            save.finish(original.idempotency_key, false),
+            Some(policy.scope)
+        );
+
+        // A verified read or same-session refresh can see the committed Add
+        // and a higher revision without changing the command being retried.
+        policy.revision += 1;
+        policy.languages = original.languages.clone();
+        save.retain_for(policy.scope, policy.can_manage);
+        assert!(save.start(&policy, add_french()).is_none());
+        assert_eq!(save.retry(policy.scope), Some(original.clone()));
+        assert_eq!(
+            save.finish(original.idempotency_key, true),
+            Some(policy.scope)
+        );
+        assert!(save.retry(policy.scope).is_none());
+    }
+
+    #[test]
+    fn language_save_scope_changes_and_definitive_replies_retire_attempts() {
+        let policy = language_policy();
+        let mut save = SiteLanguageSave::default();
+        let first = save.start(&policy, add_french()).unwrap();
+        save.finish(first.idempotency_key, false);
+        for different_scope in [
+            SiteLanguageScope {
+                tenant_id: uuid::Uuid::new_v4(),
+                ..policy.scope
+            },
+            SiteLanguageScope {
+                actor_id: uuid::Uuid::new_v4(),
+                ..policy.scope
+            },
+            SiteLanguageScope {
+                session_id: uuid::Uuid::new_v4(),
+                ..policy.scope
+            },
+        ] {
+            assert!(save.retry(different_scope).is_none());
+        }
+        save.retain_for(policy.scope, false);
+        assert!(!save.is_unconfirmed(policy.scope));
+
+        let second = save.start(&policy, add_french()).unwrap();
+        assert_ne!(first.idempotency_key, second.idempotency_key);
+        assert_eq!(save.finish(first.idempotency_key, true), None);
+        assert_eq!(
+            save.finish(second.idempotency_key, true),
+            Some(policy.scope)
+        );
+        assert!(save.retry(policy.scope).is_none());
+
+        let third = save.start(&policy, add_french()).unwrap();
+        save.finish(third.idempotency_key, false);
+        assert!(save.discard(policy.scope));
+        assert!(save.retry(policy.scope).is_none());
+    }
 
     #[test]
     fn shell_copy_constructs_properly() {
@@ -167,7 +409,7 @@ mod tests {
                 created_at: "2026-01-01T00:00:00Z".to_string(),
                 updated_at: "2026-01-02T00:00:00Z".to_string(),
             },
-            modules: vec![],
+            modules: None,
         };
 
         let cards = info_cards(&bootstrap_active, card_copy);
@@ -195,7 +437,7 @@ mod tests {
                 created_at: "2026-01-01T00:00:00Z".to_string(),
                 updated_at: "2026-01-02T00:00:00Z".to_string(),
             },
-            modules: vec![],
+            modules: None,
         };
 
         let cards2 = info_cards(&bootstrap_inactive, card_copy2);

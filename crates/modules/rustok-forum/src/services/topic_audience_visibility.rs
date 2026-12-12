@@ -312,7 +312,13 @@ impl ForumTopicAudienceVisibilityService {
         viewer: &ForumTopicAudienceViewer,
     ) -> ForumResult<Option<TopicReadAdmission>> {
         self.validate_viewer_context(tenant_id, viewer)?;
-        // Read identity before the floor/channel check so a later move cannot
+        if scope.is_some()
+            && !viewer.is_authenticated()
+            && !self.settings.anonymous_reading_allowed(tenant_id).await?
+        {
+            return Ok(None);
+        }
+        // Read identity before the category/channel check so a later move cannot
         // pair a new category policy with the previous category's admission.
         let topic = match find_topic(&self.db, tenant_id, topic_id).await {
             Ok(topic) => topic,
@@ -327,10 +333,7 @@ impl ForumTopicAudienceVisibilityService {
         let visibility = ForumTopicVisibilityService::new(self.db.clone())
             .with_taxonomy_port(self.taxonomy_port.clone());
         let visible = if let Some(scope) = scope {
-            if topic.status != TopicStatus::Open
-                || (!viewer.is_authenticated()
-                    && !self.settings.anonymous_reading_allowed(tenant_id).await?)
-            {
+            if topic.status != TopicStatus::Open {
                 return Ok(None);
             }
             visibility

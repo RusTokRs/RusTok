@@ -290,18 +290,18 @@ fn customer_service(
 }
 
 #[cfg(feature = "ssr")]
-fn profile_service(
-    runtime_ctx: &rustok_api::HostRuntimeContext,
+fn profile_audience(
     auth: &rustok_api::AuthContext,
-) -> rustok_profiles::ProfilePresentationService {
-    let audience = if auth.is_service_principal() {
-        rustok_profiles::ProfileAccessAudience::TrustedService { actor_id: None }
+) -> rustok_profiles_ports::ProfileSummaryAudience {
+    use rustok_profiles_ports::ProfileSummaryAudience;
+
+    if auth.is_service_principal() {
+        ProfileSummaryAudience::TrustedService { actor_id: None }
     } else {
-        rustok_profiles::ProfileAccessAudience::Authenticated {
+        ProfileSummaryAudience::Authenticated {
             actor_id: auth.user_id,
         }
-    };
-    rustok_profiles::ProfilePresentationService::for_audience(runtime_ctx.db_clone(), audience)
+    }
 }
 
 #[cfg(feature = "ssr")]
@@ -371,12 +371,12 @@ fn map_customer_record(value: rustok_customer::CustomerResponse) -> CustomerReco
 }
 
 #[cfg(feature = "ssr")]
-fn map_profile(value: rustok_profiles::ProfileSummary) -> CustomerProfileRecord {
+fn map_profile(value: rustok_profiles_ports::ProfileSummary) -> CustomerProfileRecord {
     CustomerProfileRecord {
         handle: value.handle,
         display_name: value.display_name,
         preferred_locale: value.preferred_locale,
-        visibility: value.visibility.to_string(),
+        visibility: value.visibility.as_str().to_string(),
         tags: value.tags,
     }
 }
@@ -384,18 +384,26 @@ fn map_profile(value: rustok_profiles::ProfileSummary) -> CustomerProfileRecord 
 #[cfg(feature = "ssr")]
 async fn load_customer_detail(
     customer_service: &rustok_customer::CustomerService,
-    profile_service: &rustok_profiles::ProfilePresentationService,
+    runtime_ctx: &rustok_api::HostRuntimeContext,
     tenant: &rustok_api::TenantContext,
-    actor_id: uuid::Uuid,
+    auth: &rustok_api::AuthContext,
     customer_id: uuid::Uuid,
     requested_locale: Option<&str>,
     request_context: Option<&rustok_api::RequestContext>,
     correlation_id: &str,
     owner_operation: &'static str,
 ) -> Result<CustomerDetail, ServerFnError> {
+    let reader =
+        runtime_ctx.shared_get::<std::sync::Arc<dyn rustok_profiles_ports::ProfileSummaryReader>>();
+    let enrichment = reader
+        .as_deref()
+        .map(|reader| rustok_customer::dto::ProfileEnrichment {
+            reader,
+            audience: profile_audience(auth),
+        });
     let detail = customer_service
         .get_customer_with_profile(
-            profile_service,
+            enrichment,
             tenant.id,
             customer_id,
             requested_locale,
@@ -408,7 +416,7 @@ async fn load_customer_detail(
                 owner_operation,
                 correlation_id,
                 tenant.id,
-                actor_id,
+                auth.user_id,
                 Some(customer_id),
                 request_context,
             )
@@ -561,13 +569,12 @@ async fn customer_detail_native(customer_id: String) -> Result<CustomerDetail, S
 
         let customer_id = parse_uuid(&customer_id, "customer_id")?;
         let customer_service = customer_service(&runtime_ctx);
-        let profile_service = profile_service(&runtime_ctx, &auth);
 
         load_customer_detail(
             &customer_service,
-            &profile_service,
+            &runtime_ctx,
             &tenant,
-            auth.user_id,
+            &auth,
             customer_id,
             Some(tenant.default_locale.as_str()),
             request_context.as_ref(),
@@ -617,7 +624,6 @@ async fn customer_create_native(payload: CustomerDraft) -> Result<CustomerDetail
             .unwrap_or(tenant.default_locale.as_str())
             .to_string();
         let customer_service = customer_service(&runtime_ctx);
-        let profile_service = profile_service(&runtime_ctx, &auth);
         let created = customer_service
             .create_customer(
                 tenant.id,
@@ -646,9 +652,9 @@ async fn customer_create_native(payload: CustomerDraft) -> Result<CustomerDetail
 
         load_customer_detail(
             &customer_service,
-            &profile_service,
+            &runtime_ctx,
             &tenant,
-            auth.user_id,
+            &auth,
             created.id,
             Some(requested_locale.as_str()),
             request_context.as_ref(),
@@ -705,7 +711,6 @@ async fn customer_update_native(
             }
         };
         let customer_service = customer_service(&runtime_ctx);
-        let profile_service = profile_service(&runtime_ctx, &auth);
         customer_service
             .update_customer(
                 tenant.id,
@@ -734,9 +739,9 @@ async fn customer_update_native(
 
         load_customer_detail(
             &customer_service,
-            &profile_service,
+            &runtime_ctx,
             &tenant,
-            auth.user_id,
+            &auth,
             customer_id,
             Some(locale.as_str()),
             request_context.as_ref(),

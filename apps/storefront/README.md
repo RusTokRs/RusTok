@@ -35,6 +35,17 @@ it, the generated storefront has no Profiles registration. Live native
 membership changes still require a candidate build and activation boundary;
 selecting compile features does not change the serving composition.
 
+Native Commerce checkout and its Cart, Fulfillment, Order and Payment
+surfaces select together through `ui-commerce`. These surfaces already
+require Commerce admission; selecting one of their backend owners independently
+does not mount a checkout route. The default storefront keeps all five.
+Without Commerce, Product retains the catalog and its read-only Cart
+presentation types, not Cart's native server registrations or the Commerce
+runtime. Cart declares native functions only for its own SSR or browser
+hydration build, even if the host has globally enabled Leptos SSR.
+The Product buyer asset feature still requires the native Commerce
+surfaces so its Wasm client and server functions stay paired.
+
 The SSR module UI generator reads the build job’s `RUSTOK_MODULES_MANIFEST`
 when supplied, or workspace `modules.toml` for ordinary builds. The snapshot
 selects generated UI registrations; corresponding managed Cargo features must

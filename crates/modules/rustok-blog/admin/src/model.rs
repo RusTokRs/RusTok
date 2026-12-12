@@ -215,6 +215,7 @@ pub struct BlogModerationCommentList {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct BlogModerationComment {
     pub id: String,
+    pub revision: String,
     #[serde(rename = "effectiveLocale")]
     pub effective_locale: String,
     #[serde(rename = "authorId")]
@@ -234,6 +235,15 @@ pub enum BlogModerationStatus {
     Approved,
     Spam,
     Trash,
+}
+
+/// Only owner-confirmed outcomes are represented here. Transport errors remain errors.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BlogModerationOutcome {
+    Applied,
+    Rejected,
+    StaleRevision,
 }
 
 impl BlogModerationStatus {
@@ -281,8 +291,9 @@ pub enum BlogPostCreationOutcome {
 /// A prepared edit, distinct from a creation draft. Omitted fields preserve owner
 /// state; nullable fields retain the canonical Keep / Set / Clear contract.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BlogPostUpdate {
+    pub command_id: uuid::Uuid,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locale: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

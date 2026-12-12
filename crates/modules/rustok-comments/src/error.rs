@@ -24,6 +24,9 @@ pub enum CommentsError {
         target_id: Uuid,
     },
 
+    #[error("Comment revision conflict: expected {expected}, current {actual}")]
+    StaleRevision { expected: i64, actual: i64 },
+
     #[error("Forbidden: {0}")]
     Forbidden(String),
 
@@ -40,7 +43,7 @@ impl CommentsError {
             CommentsError::EventPublication(_) => "unavailable",
             CommentsError::CommentNotFound(_) => "not_found",
             CommentsError::CommentThreadNotFound { .. } => "not_found",
-            CommentsError::CommentThreadClosed { .. } => "conflict",
+            CommentsError::CommentThreadClosed { .. } | CommentsError::StaleRevision { .. } => "conflict",
             CommentsError::Forbidden(_) => "forbidden",
             CommentsError::Validation(_) => "validation",
         }
@@ -52,7 +55,7 @@ impl CommentsError {
             CommentsError::EventPublication(_) => "error",
             CommentsError::CommentNotFound(_) => "warning",
             CommentsError::CommentThreadNotFound { .. } => "warning",
-            CommentsError::CommentThreadClosed { .. } => "warning",
+            CommentsError::CommentThreadClosed { .. } | CommentsError::StaleRevision { .. } => "warning",
             CommentsError::Forbidden(_) => "warning",
             CommentsError::Validation(_) => "warning",
         }
@@ -79,6 +82,7 @@ impl From<CommentsError> for rustok_core::Error {
             } => rustok_core::Error::Validation(format!(
                 "Comment thread is closed for target {target_type}:{target_id}"
             )),
+            CommentsError::StaleRevision { expected, actual } => rustok_core::Error::Validation(format!("Comment revision conflict: expected {expected}, current {actual}")),
             CommentsError::Forbidden(msg) => rustok_core::Error::Forbidden(msg),
             CommentsError::Validation(msg) => rustok_core::Error::Validation(msg),
         }

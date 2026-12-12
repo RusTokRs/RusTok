@@ -14,6 +14,10 @@ use super::{
     LocalizedIndexCursor, PlannedField, PostgresBindValue, PostgresQueryCompileError,
     QueryPlanError, QueryPlanFingerprint, QueryValidationError, SchemaRegistry,
     postgres_compiler::quote_identifier,
+    postgres_query_sql::{
+        compile_filter, compile_many_projections, compile_order_keys, conjunction,
+        cursor_field_predicates, order_terms,
+    },
 };
 
 use super::postgres_value_sql::{
@@ -114,6 +118,7 @@ impl SchemaRegistry {
             Some(filter) => {
                 let mut probe = query.query.clone();
                 probe.filter = Some(filter.clone());
+                probe.order_by.clear();
                 Some(self.plan_query(&probe)?)
             }
             None => None,
@@ -147,7 +152,11 @@ fn compile_localized_page(
 ) -> Result<CompiledPostgresLocalizedPageQuery, PostgresQueryCompileError> {
     let requested_page_size = page_size(&plan.pagination);
     let mut bindings = Bindings::default();
-    let base = compile_base(query, plan, &mut bindings, Some(requested_locale))?;
+    // Requested and fallback rows provide copy only for explicit localized
+    // projections. The anchor and any-locale filter remain independent.
+    let projection_locale =
+        (!query.localized_projection_fields.is_empty()).then_some(requested_locale);
+    let base = compile_base(query, plan, &mut bindings, projection_locale)?;
     let mut select = vec![format!(
         "{}.entity_id AS {}",
         quote_identifier(ROOT_ALIAS),
@@ -159,6 +168,9 @@ fn compile_localized_page(
     }];
 
     for (index, field) in plan.projection.iter().enumerate() {
+        if field.traverses_many {
+            continue;
+        }
         let raw = if query.is_localized_projection_path(&field.path) {
             localized_projection_sql(query, field)
         } else {
@@ -176,12 +188,13 @@ fn compile_localized_page(
         });
     }
 
-    for (index, order) in plan.order_by.iter().enumerate() {
-        let sql = field_sql_for_alias(&order.field, ROOT_ALIAS);
+    let many_relations = compile_many_projections(plan, &mut select, &mut bindings)?;
+    let order_keys = compile_order_keys(plan, &mut bindings)?;
+    for (index, (order, key)) in plan.order_by.iter().zip(&order_keys).enumerate() {
         let output_alias = format!("__order_{index}");
         select.push(format!(
             "{} AS {}",
-            bound_projected_value(&sql.raw),
+            bound_projected_value(&key.raw),
             quote_identifier(&output_alias)
         ));
         columns.push(CompiledQueryColumn::OrderValue {
@@ -192,12 +205,7 @@ fn compile_localized_page(
 
     let mut predicates = base.predicates;
     if let Some(filter) = &plan.filter {
-        predicates.push(compile_filter_for_alias(
-            plan,
-            filter,
-            ROOT_ALIAS,
-            &mut bindings,
-        )?);
+        predicates.push(compile_filter(plan, filter, &mut bindings)?);
     }
     if let (Some(filter), Some(any_plan)) = (&query.any_locale_filter, any_locale_plan) {
         predicates.push(compile_any_locale_exists(
@@ -208,10 +216,16 @@ fn compile_localized_page(
         )?);
     }
     if let Some(cursor) = cursor {
-        predicates.push(compile_keyset(query, plan, cursor, &mut bindings)?);
+        predicates.push(compile_keyset(
+            query,
+            plan,
+            &order_keys,
+            cursor,
+            &mut bindings,
+        )?);
     }
 
-    let order = compile_order(query, plan)?;
+    let order = compile_order(query, plan, &order_keys);
     let pagination = compile_pagination_with_lookahead(&plan.pagination, &mut bindings)?;
     let sql = format!(
         "SELECT {} {} WHERE {} {order} {pagination}",
@@ -231,7 +245,7 @@ fn compile_localized_page(
             sql,
             binds: bindings.finish()?,
             columns,
-            many_relations: Vec::new(),
+            many_relations,
             exact_count,
             plan_fingerprint: ordinary_plan_fingerprint,
         },
@@ -372,6 +386,7 @@ fn compile_filter_for_alias(
     bindings: &mut Bindings,
 ) -> Result<String, PostgresQueryCompileError> {
     match filter {
+        FilterExpr::AnyLinked { .. } => Err(PostgresQueryCompileError::InvalidScopedFilter),
         FilterExpr::And(children) => compile_logical(plan, children, alias, "AND", bindings),
         FilterExpr::Or(children) => compile_logical(plan, children, alias, "OR", bindings),
         FilterExpr::Not(child) => Ok(format!(
@@ -464,16 +479,21 @@ fn field_sql_for_path(
 fn compile_keyset(
     query: &LocalizedEntityQuery,
     plan: &ExecutableQueryPlan,
+    order_keys: &[FieldSql],
     cursor: &LocalizedIndexCursor,
     bindings: &mut Bindings,
 ) -> Result<String, PostgresQueryCompileError> {
     let mut equalities = Vec::new();
     let mut disjuncts = Vec::new();
-    for (order, cursor_value) in plan.order_by.iter().zip(&cursor.order_values) {
-        let sql = field_sql_for_alias(&order.field, ROOT_ALIAS);
+    for ((order, key), cursor_value) in plan
+        .order_by
+        .iter()
+        .zip(order_keys)
+        .zip(&cursor.order_values)
+    {
         let (equal, after) = cursor_field_predicates(
             &order.field.path,
-            &sql,
+            key,
             order.direction.base_direction(),
             cursor_value,
             bindings,
@@ -493,66 +513,12 @@ fn compile_keyset(
     Ok(format!("({})", disjuncts.join(" OR ")))
 }
 
-fn cursor_field_predicates(
-    path: &FieldPath,
-    sql: &FieldSql,
-    direction: OrderDirection,
-    cursor_value: &IndexValue,
-    bindings: &mut Bindings,
-) -> Result<(String, String), PostgresQueryCompileError> {
-    let non_null = format!("NOT ({})", sql.null_predicate);
-    if matches!(cursor_value, IndexValue::Null) {
-        // INVARIANT: cursor predicates receive a normalized direction
-        let after = match direction {
-            OrderDirection::Asc => "FALSE".to_owned(),
-            OrderDirection::Desc => non_null.clone(),
-            _ => "FALSE".to_owned(),
-        };
-        return Ok((format!("({})", sql.null_predicate), after));
-    }
-
-    let value = bindings.push(scalar_bind(path, cursor_value)?);
-    let equal = format!("({non_null} AND {} = {value})", sql.scalar);
-    // INVARIANT: cursor predicates receive a normalized direction
-    let after = match direction {
-        OrderDirection::Asc => format!(
-            "(({}) OR ({non_null} AND {} > {value}))",
-            sql.null_predicate, sql.scalar
-        ),
-        OrderDirection::Desc => {
-            format!("({non_null} AND {} < {value})", sql.scalar)
-        }
-        _ => format!(
-            "(({}) OR ({non_null} AND {} > {value}))",
-            sql.null_predicate, sql.scalar
-        ),
-    };
-    Ok((equal, after))
-}
-
-fn conjunction(prefix: &[String], final_predicate: &str) -> String {
-    let mut predicates = prefix.to_vec();
-    predicates.push(final_predicate.to_owned());
-    format!("({})", predicates.join(" AND "))
-}
-
 fn compile_order(
     query: &LocalizedEntityQuery,
     plan: &ExecutableQueryPlan,
-) -> Result<String, PostgresQueryCompileError> {
-    let mut terms = plan
-        .order_by
-        .iter()
-        .map(|order| {
-            let sql = field_sql_for_alias(&order.field, ROOT_ALIAS);
-            // INVARIANT: validated root-only localized ordering has no aggregate mode
-            Ok(match order.direction.base_direction() {
-                OrderDirection::Asc => format!("{} ASC NULLS LAST", sql.scalar),
-                OrderDirection::Desc => format!("{} DESC NULLS FIRST", sql.scalar),
-                _ => format!("{} ASC NULLS LAST", sql.scalar),
-            })
-        })
-        .collect::<Result<Vec<_>, PostgresQueryCompileError>>()?;
+    order_keys: &[FieldSql],
+) -> String {
+    let mut terms = order_terms(plan, order_keys);
     // INVARIANT: validated localized identity order is asc or desc
     let identity_direction = match query.identity_order_direction {
         OrderDirection::Asc => "ASC",
@@ -563,7 +529,7 @@ fn compile_order(
         "{}.entity_id {identity_direction}",
         quote_identifier(ROOT_ALIAS)
     ));
-    Ok(format!("ORDER BY {}", terms.join(", ")))
+    format!("ORDER BY {}", terms.join(", "))
 }
 
 fn compile_pagination_with_lookahead(
@@ -594,12 +560,7 @@ fn compile_exact_count(
     let base = compile_base(query, plan, &mut bindings, None)?;
     let mut predicates = base.predicates;
     if let Some(filter) = &plan.filter {
-        predicates.push(compile_filter_for_alias(
-            plan,
-            filter,
-            ROOT_ALIAS,
-            &mut bindings,
-        )?);
+        predicates.push(compile_filter(plan, filter, &mut bindings)?);
     }
     if let (Some(filter), Some(any_plan)) = (&query.any_locale_filter, any_locale_plan) {
         predicates.push(compile_any_locale_exists(
@@ -743,6 +704,35 @@ mod tests {
         assert!(count.sql.contains("index_entities AS \"t4\""));
         assert!(count.sql.contains(" LIKE "));
         assert!(!count.sql.contains("index_entities AS \"t1\""));
+    }
+
+    #[test]
+    fn anchor_only_page_omits_projection_locale_joins() {
+        let schema = schema();
+        let mut registry = SchemaRegistry::new();
+        registry.register(schema.clone()).unwrap();
+        let with_projection = query(&schema);
+        let mut anchor_only = with_projection.clone();
+        anchor_only.localized_projection_fields.clear();
+        let compiled = registry
+            .compile_postgres_localized_page_query(&anchor_only)
+            .unwrap();
+        let with_projection = registry
+            .compile_postgres_localized_page_query(&with_projection)
+            .unwrap();
+        let page = compiled.compiled();
+        assert!(
+            !page.sql.contains("LEFT JOIN index_entities"),
+            "{}",
+            page.sql
+        );
+        assert!(page.sql.contains(r#"index_entities AS "t3""#));
+        assert!(page.sql.contains(r#"index_entities AS "t4""#));
+        assert_eq!(
+            page.binds.as_slice(),
+            &with_projection.compiled().binds[2..]
+        );
+        assert_eq!(page.exact_count, with_projection.compiled().exact_count);
     }
 
     #[test]

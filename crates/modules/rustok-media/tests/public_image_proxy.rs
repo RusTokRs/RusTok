@@ -292,6 +292,43 @@ async fn missing_public_base_image_gets_owner_capability_url_and_immutable_body(
 }
 
 #[tokio::test]
+async fn public_image_rejects_same_size_corruption_and_recovers_after_restore() {
+    let (database, storage, directory, tenant_id) = setup().await;
+    let original = png_bytes();
+    let item = MediaService::new(database.clone(), storage.clone())
+        .upload(UploadInput {
+            tenant_id,
+            uploaded_by: None,
+            original_name: "immutable.png".into(),
+            content_type: "image/png".into(),
+            data: original.clone(),
+            owner_module: None,
+        })
+        .await
+        .expect("image upload should succeed");
+    let checksum = item.public_url.rsplit('/').next().unwrap();
+    let object_path = directory.path().join(&item.storage_path);
+    let mut corrupt = original.to_vec();
+    corrupt[0] ^= 1;
+    std::fs::write(&object_path, &corrupt).expect("simulate same-size object corruption");
+
+    let service = MediaPublicImageService::new(database, storage);
+    let error = service
+        .read_public_image(tenant_id, item.id, checksum)
+        .await
+        .expect_err("same-size corruption must not receive the original immutable ETag");
+    assert_eq!(error.kind, PortErrorKind::InvariantViolation);
+
+    std::fs::write(&object_path, &original).expect("restore exact immutable bytes");
+    let body = service
+        .read_public_image(tenant_id, item.id, checksum)
+        .await
+        .expect("restored bytes should resolve");
+    assert_eq!(body.bytes, original);
+    assert_eq!(body.etag(), format!("\"sha256-{checksum}\""));
+}
+
+#[tokio::test]
 async fn public_image_pages_filter_before_counting_and_offset() {
     let (database, storage, _directory, tenant_id) = setup().await;
     let other_tenant = Uuid::new_v4();

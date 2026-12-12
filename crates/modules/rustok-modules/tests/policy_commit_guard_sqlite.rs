@@ -41,7 +41,7 @@ impl RusToKModule for NotificationsTestModule {
     }
 }
 
-struct ConnectorTestModule(&'static str, &'static [&'static str]);
+struct ConnectorTestModule(&'static str, Vec<&'static str>);
 
 impl MigrationSource for ConnectorTestModule {
     fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
@@ -77,32 +77,44 @@ impl RusToKModule for ConnectorTestModule {
     }
 
     fn dependencies(&self) -> &[&'static str] {
-        self.1
+        &self.1
     }
 
     fn is_dependency_gated_connector(&self) -> bool {
-        self.0 == "ai_media_connector"
+        self.1.len() == 2 && self.1.contains(&"ai")
     }
 }
 
 #[tokio::test]
-async fn ai_media_connector_follows_owner_toggles_and_preserves_opt_out() {
+async fn native_ai_connectors_follow_owner_toggles_and_preserve_opt_out() {
+    let db = setup().await;
+    for (owner, connector) in [
+        ("media", "ai_media_connector"),
+        ("blog", "ai_blog_connector"),
+        ("product", "ai_product_connector"),
+        ("order", "ai_order_connector"),
+    ] {
+        assert_native_ai_connector_lifecycle(&db, owner, connector).await;
+    }
+}
+
+async fn assert_native_ai_connector_lifecycle(
+    db: &DatabaseConnection,
+    owner: &'static str,
+    connector: &'static str,
+) {
     use rustok_modules::{
         ModuleDefinitionCatalog, ModuleToggleValidationError, validate_module_toggle,
     };
 
-    let db = setup().await;
     let registry_without_ai = || {
         ModuleRegistry::new()
-            .register(ConnectorTestModule("media", &[]))
-            .register(ConnectorTestModule("ai_media_connector", &["ai", "media"]))
+            .register(ConnectorTestModule(owner, vec![]))
+            .register(ConnectorTestModule(connector, vec!["ai", owner]))
     };
     let registry = registry_without_ai()
-        .register(ConnectorTestModule("ai", &[]))
-        .register(ConnectorTestModule(
-            "image_consumer",
-            &["ai_media_connector"],
-        ));
+        .register(ConnectorTestModule("ai", vec![]))
+        .register(ConnectorTestModule("connector_consumer", vec![connector]));
     let catalog = ModuleDefinitionCatalog::from_static_registry(&registry).unwrap();
     let no_ai = registry_without_ai();
     let consumer = SeaOrmModulePolicyRevisionConsumer::new(db.clone());
@@ -118,6 +130,8 @@ async fn ai_media_connector_follows_owner_toggles_and_preserves_opt_out() {
             .iter()
             .map(|value| value.as_str().unwrap().to_owned())
             .collect::<Vec<_>>();
+        let owner_default = defaults.iter().any(|slug| slug == owner);
+        assert!(defaults.iter().any(|slug| slug == connector), "{connector}");
         let tenant_id = Uuid::new_v4();
         let tx = db.begin().await.unwrap();
         tx.execute_raw(Statement::from_sql_and_values(
@@ -128,64 +142,53 @@ async fn ai_media_connector_follows_owner_toggles_and_preserves_opt_out() {
         .await
         .unwrap();
 
-        for (step, overrides, active_registry, media_enabled, connector_enabled) in [
-            ("initial", &[][..], &registry, false, false),
+        for (step, overrides, active_registry, owner_enabled, connector_enabled) in [
+            ("initial", &[][..], &registry, owner_default, owner_default),
+            ("enable owner", &[(owner, true)][..], &registry, true, true),
             (
-                "enable Media",
-                &[("media", true)][..],
-                &registry,
-                true,
-                true,
-            ),
-            (
-                "disable Media",
-                &[("media", false)][..],
+                "disable owner",
+                &[(owner, false)][..],
                 &registry,
                 false,
                 false,
             ),
             (
-                "re-enable Media",
-                &[("media", true)][..],
+                "re-enable owner",
+                &[(owner, true)][..],
                 &registry,
                 true,
                 true,
             ),
             (
                 "consumer enabled",
-                &[("image_consumer", true)][..],
+                &[("connector_consumer", true)][..],
                 &registry,
                 true,
                 true,
             ),
             (
                 "manual opt-out",
-                &[("ai_media_connector", false)][..],
+                &[("connector_consumer", false), (connector, false)][..],
                 &registry,
                 true,
                 false,
             ),
-            (
-                "owner off",
-                &[("media", false)][..],
-                &registry,
-                false,
-                false,
-            ),
+            ("owner off", &[(owner, false)][..], &registry, false, false),
             (
                 "owner on after opt-out",
-                &[("media", true)][..],
+                &[(owner, true)][..],
                 &registry,
                 true,
                 false,
             ),
             (
-                "AI absent",
-                &[("ai_media_connector", true)][..],
-                &no_ai,
+                "manual opt-in",
+                &[(connector, true)][..],
+                &registry,
                 true,
-                false,
+                true,
             ),
+            ("AI absent", &[][..], &no_ai, true, false),
         ] {
             for (slug, enabled) in overrides {
                 tx.execute_raw(Statement::from_sql_and_values(
@@ -207,24 +210,20 @@ async fn ai_media_connector_follows_owner_toggles_and_preserves_opt_out() {
                 )
                 .await
                 .unwrap();
-            assert_eq!(policy.contains("media"), media_enabled, "{step}");
+            assert_eq!(policy.contains(owner), owner_enabled, "{connector}: {step}");
             assert_eq!(
-                policy.contains("ai_media_connector"),
+                policy.contains(connector),
                 connector_enabled,
-                "{step}"
+                "{connector}: {step}"
             );
-            if matches!(step, "enable Media" | "consumer enabled") {
-                let result = validate_module_toggle(
-                    &catalog,
-                    &policy.into_enabled_modules(),
-                    "media",
-                    false,
-                );
+            if matches!(step, "enable owner" | "consumer enabled") {
+                let result =
+                    validate_module_toggle(&catalog, &policy.into_enabled_modules(), owner, false);
                 if step == "consumer enabled" {
                     assert_eq!(
                         result,
                         Err(ModuleToggleValidationError::HasDependents(vec![
-                            "image_consumer".to_owned()
+                            "connector_consumer".to_owned()
                         ]))
                     );
                 } else {
@@ -234,6 +233,193 @@ async fn ai_media_connector_follows_owner_toggles_and_preserves_opt_out() {
         }
         tx.commit().await.unwrap();
     }
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL via RUSTOK_MODULES_TEST_DATABASE_URL"]
+async fn postgres_native_ai_connectors_follow_committed_owner_toggles() {
+    use rustok_modules::{
+        ModuleCommandContext, ModuleLifecycleDbWriterError, ModuleLifecycleExecutionError,
+        ModuleLifecycleToggleCommand, ModuleToggleValidationError,
+    };
+    use sea_orm_migration::SchemaManager;
+
+    let url = std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL")
+        .expect("a disposable PostgreSQL database is required");
+    let mut test_url = url::Url::parse(&url).unwrap();
+    let admin = Database::connect(&url).await.unwrap();
+    assert_eq!(admin.get_database_backend(), DbBackend::Postgres);
+
+    // Production settings triggers set their search path to public. Run the
+    // actual migrations in a new database instead of replacing those triggers.
+    let database_name = format!("connector_lifecycle_{}", Uuid::new_v4().simple());
+    admin
+        .execute_unprepared(&format!(
+            "CREATE DATABASE {database_name} TEMPLATE template0 ENCODING 'UTF8'"
+        ))
+        .await
+        .unwrap();
+    test_url.set_path(&format!("/{database_name}"));
+    let mut options = ConnectOptions::new(test_url.to_string());
+    options
+        .max_connections(1)
+        .min_connections(1)
+        .sqlx_logging(false);
+    let db = Database::connect(options).await.unwrap();
+    let connected_database: String = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT current_database() AS name",
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "name")
+        .unwrap();
+    assert_eq!(connected_database, database_name);
+    db.execute_unprepared("SET search_path TO public")
+        .await
+        .unwrap();
+    db.execute_unprepared(
+        "CREATE TABLE tenants (id UUID PRIMARY KEY);
+         CREATE VIEW tenant_identity_keys AS SELECT id FROM tenants;
+         CREATE TABLE platform_state (id TEXT PRIMARY KEY, revision BIGINT NOT NULL);",
+    )
+    .await
+    .unwrap();
+    let migration_tx = db.begin().await.unwrap();
+    let manager = SchemaManager::new(&migration_tx);
+    rustok_outbox::SysEventsMigration
+        .up(&manager)
+        .await
+        .unwrap();
+    for migration in ModulesModule.migrations() {
+        migration
+            .up(&manager)
+            .await
+            .unwrap_or_else(|error| panic!("migration {}: {error}", migration.name()));
+    }
+
+    migration_tx.commit().await.unwrap();
+
+    for (owner, connector) in [
+        ("media", "ai_media_connector"),
+        ("blog", "ai_blog_connector"),
+        ("product", "ai_product_connector"),
+        ("order", "ai_order_connector"),
+    ] {
+        let tenant_id = Uuid::new_v4();
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO tenants (id) VALUES ($1)",
+            [tenant_id.into()],
+        ))
+        .await
+        .unwrap();
+        let registry = ModuleRegistry::new()
+            .register(ConnectorTestModule("ai", vec![]))
+            .register(ConnectorTestModule(owner, vec![]))
+            .register(ConnectorTestModule(connector, vec!["ai", owner]))
+            .register(ConnectorTestModule("connector_consumer", vec![connector]));
+        let writer =
+            ModuleLifecycleDbWriter::new(db.clone(), &registry, vec![connector.to_owned()]);
+        let actor_id = Uuid::new_v4();
+
+        let toggle = |slug: &'static str, enabled| {
+            let writer = &writer;
+            async move {
+                let snapshot = writer
+                    .static_lifecycle_snapshot(tenant_id, slug)
+                    .await
+                    .unwrap();
+                let command_id = Uuid::new_v4();
+                writer
+                    .toggle(ModuleLifecycleToggleCommand {
+                        tenant_id,
+                        module_slug: slug.to_owned(),
+                        enabled,
+                        context: ModuleCommandContext {
+                            actor_id,
+                            tenant_id: Some(tenant_id),
+                            trace_id: format!("test:connector-lifecycle:{command_id}"),
+                            correlation_id: command_id,
+                            idempotency_key: command_id,
+                        },
+                        expected_revision: snapshot.revision,
+                    })
+                    .await
+            }
+        };
+
+        let mut connector_revision = 0;
+        for (slug, enabled, connector_effective, connector_override) in [
+            (owner, true, true, None),
+            (owner, false, false, None),
+            (owner, true, true, None),
+            (connector, false, false, Some(false)),
+            (owner, false, false, Some(false)),
+            (owner, true, false, Some(false)),
+            (connector, true, true, Some(true)),
+            ("connector_consumer", true, true, Some(true)),
+        ] {
+            toggle(slug, enabled)
+                .await
+                .unwrap_or_else(|error| panic!("{connector}: toggle {slug} to {enabled}: {error}"));
+            if slug == connector {
+                connector_revision += 1;
+            }
+            assert_eq!(
+                writer
+                    .static_lifecycle_snapshot(tenant_id, connector)
+                    .await
+                    .unwrap()
+                    .revision,
+                connector_revision,
+                "{connector}: only explicit connector commands advance its lifecycle revision"
+            );
+            assert_eq!(
+                writer
+                    .effective_policy(tenant_id)
+                    .await
+                    .unwrap()
+                    .contains(connector),
+                connector_effective,
+                "{connector}: toggle {slug} to {enabled}"
+            );
+            assert_eq!(
+                writer
+                    .tenant_override_enabled(tenant_id, connector)
+                    .await
+                    .unwrap(),
+                connector_override,
+                "{connector}: derived state must not rewrite tenant override"
+            );
+        }
+        assert!(
+            matches!(
+                toggle(owner, false).await,
+                Err(ModuleLifecycleDbWriterError::Lifecycle(
+                    ModuleLifecycleExecutionError::Validation(
+                        ModuleToggleValidationError::HasDependents(dependents)
+                    )
+                )) if dependents == ["connector_consumer"]
+            ),
+            "{connector}: an ordinary dependent must still block owner disablement"
+        );
+        assert!(
+            writer
+                .effective_policy(tenant_id)
+                .await
+                .unwrap()
+                .contains(connector)
+        );
+    }
+
+    db.close().await.unwrap();
+    admin
+        .execute_unprepared(&format!("DROP DATABASE {database_name}"))
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

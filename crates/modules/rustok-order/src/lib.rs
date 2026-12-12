@@ -16,30 +16,50 @@
 
 #![deny(clippy::float_arithmetic)]
 
+#[cfg(feature = "server")]
 mod admin_command;
+#[cfg(feature = "server")]
 pub mod analytics;
+#[cfg(feature = "server")]
 mod checkout_compensation;
+#[cfg(feature = "server")]
 mod checkout_compensation_local_context;
+#[cfg(feature = "server")]
 pub mod checkout_order_recovery;
 #[path = "checkout_owner_context.rs"]
+#[cfg(feature = "server")]
 mod checkout_owner_context_impl;
+#[cfg(feature = "server")]
 mod checkout_payment_settlement;
+#[cfg(feature = "server")]
 mod command_receipts;
+#[cfg(feature = "server")]
 pub mod dto;
+#[cfg(feature = "server")]
 pub mod entities;
+#[cfg(feature = "server")]
 pub mod error;
+#[cfg(feature = "migrations")]
 pub mod migrations;
+#[cfg(feature = "server")]
 pub mod module;
+#[cfg(feature = "server")]
 mod order_line_inventory;
+#[cfg(feature = "server")]
 mod order_read;
+#[cfg(feature = "server")]
 pub mod ports;
+#[cfg(feature = "server")]
 mod post_order_command;
+#[cfg(feature = "server")]
 pub mod services;
+#[cfg(feature = "server")]
 pub mod status;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "server"))]
 mod contract_tests;
 
+#[cfg(feature = "server")]
 pub mod checkout_owner_context {
     pub use crate::checkout_compensation_local_context::{
         InProcessCheckoutOrderCompensationPort, in_process_checkout_order_compensation_port,
@@ -50,29 +70,37 @@ pub mod checkout_owner_context {
     };
 }
 
+#[cfg(feature = "server")]
 pub use admin_command::{
     CancelOrderRequest, DeliverOrderRequest, InProcessOrderAdminCommandPort, MarkOrderPaidRequest,
     OrderAdminCommandPort, OrderAdminCommandRuntime, ShipOrderRequest,
     in_process_order_admin_command_port,
 };
+#[cfg(feature = "server")]
 pub use analytics::{OrderStatsSnapshot, load_order_stats_snapshot};
+#[cfg(feature = "server")]
 pub use checkout_compensation::{
     CheckoutOrderCompensationPort, CheckoutOrderCompensationRequest,
     CheckoutOrderCompensationSnapshot,
 };
+#[cfg(feature = "server")]
 pub use checkout_compensation_local_context::{
     InProcessCheckoutOrderCompensationPort, in_process_checkout_order_compensation_port,
 };
+#[cfg(feature = "server")]
 pub use checkout_order_recovery::{
     CheckoutOrderRecoveryAdapter, ReadCheckoutOrderProjectionRequest,
     RecoverExistingCheckoutOrderRequest, in_process_checkout_order_recovery_adapter,
 };
+#[cfg(feature = "server")]
 pub use checkout_owner_context_impl::{
     InProcessCheckoutOrderPaymentSettlementPort, in_process_checkout_order_payment_settlement_port,
 };
+#[cfg(feature = "server")]
 pub use checkout_payment_settlement::{
     CheckoutOrderPaymentSettlementPort, SettleCheckoutOrderPaymentRequest,
 };
+#[cfg(feature = "server")]
 pub use dto::{
     ApplyOrderChangeInput, CancelOrderChangeInput, CancelOrderInput, CancelOrderReturnInput,
     CompleteOrderReturnInput, CreateOrderAdjustmentInput, CreateOrderChangeInput, CreateOrderInput,
@@ -82,9 +110,13 @@ pub use dto::{
     OrderLineFulfillmentRequirement, OrderLineItemResponse, OrderResponse, OrderReturnItemResponse,
     OrderReturnResponse, OrderTaxLineResponse, ShipOrderInput,
 };
+#[cfg(feature = "server")]
 pub use entities::order as order_entity;
+#[cfg(feature = "server")]
 pub use error::{OrderError, OrderResult};
+#[cfg(feature = "server")]
 pub use module::OrderModule;
+#[cfg(feature = "server")]
 pub use order_read::{
     InProcessOrderReadPort, ListOrderChangeProjectionsRequest, ListOrderProjectionsRequest,
     ListOrderReturnProjectionsRequest, MAX_ORDER_LINE_INVENTORY_BINDINGS,
@@ -93,6 +125,7 @@ pub use order_read::{
     ReadOrderChangeProjectionRequest, ReadOrderLineInventoryBindingsRequest,
     ReadOrderProjectionRequest, ReadOrderReturnProjectionRequest, in_process_order_read_port,
 };
+#[cfg(feature = "server")]
 pub use ports::{
     BindCheckoutOrderIdentityRequest, CheckoutCompletionPort, CheckoutCompletionSnapshot,
     CheckoutOrderIdentityPort, CheckoutOrderIdentitySnapshot, CheckoutResultByOperationRequest,
@@ -102,14 +135,17 @@ pub use ports::{
     ReadCheckoutOrderIdentityByOperationRequest, in_process_checkout_completion_port,
     in_process_checkout_order_identity_port,
 };
+#[cfg(feature = "server")]
 pub use post_order_command::{
     ApplyOrderChangeRequest, CancelOrderChangeRequest, CancelOrderReturnRequest,
     CompleteOrderReturnRequest, CreateOrderChangeRequest, CreateOrderReturnRequest,
     InProcessOrderPostOrderCommandPort, OrderPostOrderCommandPort, OrderPostOrderCommandRuntime,
     in_process_order_post_order_command_port,
 };
+#[cfg(feature = "server")]
 pub use services::{
     CreateCheckoutOrderIdentityInput, OrderCheckoutIdentityError, OrderCheckoutIdentityJournal,
     OrderCheckoutIdentityResult, OrderService, RecordOrderCheckoutIdentity,
 };
+#[cfg(feature = "server")]
 pub use status::{OrderChangeStatusKind, OrderReturnStatusKind, OrderStatusKind};

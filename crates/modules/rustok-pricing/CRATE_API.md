@@ -30,6 +30,36 @@
   catalog caller, checks the active tenant Channel and all SKU identities, and
   returns one ordered optional price per Product. Exact decimal gRPC is opt-in;
   quotation and write ports are not exposed by this service.
+- The embedded `PricingService::read_storefront_variant_base_prices` is the
+  non-serving input for Index M8. It accepts the same trusted read context and
+  Product batch with one explicit currency, and returns one
+  `StorefrontVariantBasePriceItem` per owner-verified Variant, sorted by Product
+  and Variant ID. Each entry carries an exact base price or explicit absence.
+  It applies the existing storefront card channel policy for each SKU, without
+  collapsing variants to a Product minimum. It does not include price lists,
+  quantity/region rules, or act as a quote, a persisted Index projection, or
+  a new gRPC operation. The separate
+  `PricingService::read_versioned_storefront_variant_base_prices` returns
+  `VersionedStorefrontVariantBasePriceItem` with the same price/absence and a
+  positive Pricing-owned SKU revision from one read-only PostgreSQL snapshot.
+  Missing counters default to 1; missing storage fails the read. The ordinary
+  card and unversioned Variant APIs do not require this migration.
+  `PricingService::read_storefront_variant_base_price_snapshot` also retains
+  the admitted tenant, canonical Channel ID and slug, and normalized currency,
+  even for an absent price. A reader cannot replace the scope or rows of that
+  snapshot before passing it to the non-serving Index adapter.
+  The embedded reconciler can intersect that snapshot with pending Pricing work,
+  and complete the exact revisions only after all configured Index contexts
+  commit. The admitted scope set must exactly match preprovisioned PostgreSQL
+  configuration and Index storage identity; completion fences both. These
+  methods do not expose global SKU enumeration, a transport port,
+  a new claim or an event contract. The embedded discoverer pages the
+  selected Product Variant replay owner, verifies the tenant and cursor,
+  then intersects only those identities with pending Pricing revisions.
+  Its results are work hints, not mutation authority. The deletion path
+  reloads exact Product tombstones and proves the absence of all Pricing
+  base rows at the pending revision. That proof can be attached to an owner-
+  admitted snapshot for the same tenant and explicit Channel/currency scope.
 - `PricingWritePort` operations: `upsert_variant_price`, `set_price_list_scope`,
   `apply_variant_discount`, `set_price_list_percentage_rule`.
 

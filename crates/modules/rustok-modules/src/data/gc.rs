@@ -119,16 +119,15 @@ impl SeaOrmArtifactDataObjectGcService {
             // lock. Only now may the sweep cross the external storage
             // boundary; uncertainty leaves the durable claim for lease-based
             // retry instead of rolling back an already-deleted object.
-            match self
-                .storage
-                .objects
-                .delete(&Path::from(candidate.storage_key.as_str()))
-                .await
-            {
+            let path = Path::from(candidate.storage_key.as_str());
+            match self.storage.objects.delete(&path).await {
                 Ok(()) => {}
                 Err(object_store::Error::NotFound { .. }) if permanent_identity => {}
                 Err(error) => return Err(storage_error(error)),
             }
+            crate::collection_absence::confirm_absence(&self.storage, &path)
+                .await
+                .map_err(storage_error)?;
 
             self.complete_candidate(tenant_id, &candidate, claimed_revision)
                 .await?;

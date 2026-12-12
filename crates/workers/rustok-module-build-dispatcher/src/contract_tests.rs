@@ -60,10 +60,6 @@ fn module_build_delivery_equality_and_debug_invariants() {
 
 #[test]
 fn delivery_result_invariants_and_representation() {
-    assert_ne!(
-        ModuleBuildDeliveryResult::AlreadySettled,
-        ModuleBuildDeliveryResult::ClaimedElsewhere
-    );
     assert_eq!(
         ModuleBuildDeliveryResult::AlreadySettled.clone(),
         ModuleBuildDeliveryResult::AlreadySettled

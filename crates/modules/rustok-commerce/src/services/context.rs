@@ -82,28 +82,25 @@ impl StoreContextService {
         tenant_id: Uuid,
         input: ResolveStoreContextInput,
     ) -> StoreContextResult<StoreContextResponse> {
-        let (default_locale, mut available_locales) =
+        let (default_locale, available_locales) =
             self.load_tenant_locale_context(tenant_id).await?;
-        if available_locales.is_empty() {
-            available_locales.push(default_locale.clone());
-        }
-        if !available_locales.contains(&default_locale) {
-            available_locales.insert(0, default_locale.clone());
-        }
 
-        let requested_locale = input.locale.as_deref().map(normalize_locale).transpose()?;
-        let locale = requested_locale
-            .as_ref()
-            .filter(|locale| available_locales.iter().any(|item| item == *locale))
-            .cloned()
+        let admitted_locale = input
+            .locale
+            .as_deref()
+            .map(normalize_locale)
+            .transpose()?
+            .filter(|locale| available_locales.contains(locale));
+        let locale = admitted_locale
+            .clone()
             .unwrap_or_else(|| default_locale.clone());
 
         let region = self
             .resolve_region(
                 tenant_id,
                 &input,
-                requested_locale.as_deref(),
-                Some(&default_locale),
+                admitted_locale.as_deref(),
+                &default_locale,
             )
             .await?;
         let currency_code = match (input.currency_code.as_deref(), region.as_ref()) {
@@ -136,8 +133,8 @@ impl StoreContextService {
         &self,
         tenant_id: Uuid,
         input: &ResolveStoreContextInput,
-        requested_locale: Option<&str>,
-        tenant_default_locale: Option<&str>,
+        admitted_locale: Option<&str>,
+        tenant_default_locale: &str,
     ) -> StoreContextResult<Option<RegionResponse>> {
         let selector = if let Some(region_id) = input.region_id {
             RegionReadSelector::Id(region_id)
@@ -146,16 +143,19 @@ impl StoreContextService {
         } else {
             return Ok(None);
         };
-        let locale = requested_locale.or(tenant_default_locale).unwrap_or("und");
-        let context = store_context_port_context(tenant_id, locale, "region");
+        let context = store_context_port_context(
+            tenant_id,
+            admitted_locale.unwrap_or(tenant_default_locale),
+            "region",
+        );
         let projection = self
             .region_read_port
             .read_region(
                 context,
                 RegionReadRequest {
                     selector,
-                    requested_locale: requested_locale.map(str::to_string),
-                    tenant_default_locale: tenant_default_locale.map(str::to_string),
+                    requested_locale: admitted_locale.map(str::to_string),
+                    tenant_default_locale: Some(tenant_default_locale.to_string()),
                 },
             )
             .await
@@ -204,22 +204,51 @@ impl StoreContextService {
             )
             .await
             .map_err(|error| map_tenant_port_error(tenant_id, error))?;
+        if tenant.id != tenant_id {
+            return Err(StoreContextError::TenantBoundary {
+                code: "tenant.read_identity_mismatch".to_string(),
+                message: "tenant owner returned a different tenant".to_string(),
+            });
+        }
+        if !tenant.is_active {
+            return Err(StoreContextError::TenantNotFound(tenant_id));
+        }
+        // The admission projection may predate a concurrent locale commit.
+        // Its default is not authority for the revisioned policy response.
         let policy = self
             .tenant_locale_policy_port
             .read_locale_policy(store_context_port_context(
                 tenant_id,
-                tenant.default_locale.as_str(),
+                PLATFORM_FALLBACK_LOCALE,
                 "locale-policy",
             ))
             .await
             .map_err(|error| map_tenant_port_error(tenant_id, error))?;
-        let default_locale = policy.default_locale.into_inner();
-        if tenant.default_locale != default_locale {
+        if policy.tenant_id != tenant_id {
             return Err(StoreContextError::TenantBoundary {
-                code: "tenant.locale_policy_default_mismatch".to_string(),
-                message: "tenant default locale does not match the owner locale policy".to_string(),
+                code: "tenant.locale_policy_identity_mismatch".to_string(),
+                message: "tenant locale policy belongs to a different tenant".to_string(),
             });
         }
+        // Preserve the owner's legacy zero-revision projection with no rows,
+        // but never manufacture an enabled default for a populated policy.
+        if policy.revision == 0 && policy.locales.is_empty() {
+            let default_locale = policy.default_locale.into_inner();
+            return Ok((default_locale.clone(), vec![default_locale]));
+        }
+        let mut defaults = policy.locales.iter().filter(|locale| locale.is_default);
+        if policy.revision < 0
+            || !defaults
+                .next()
+                .is_some_and(|locale| locale.is_enabled && locale.locale == policy.default_locale)
+            || defaults.next().is_some()
+        {
+            return Err(StoreContextError::TenantBoundary {
+                code: "tenant.locale_policy_invalid_default".to_string(),
+                message: "tenant locale policy has no unique enabled default".to_string(),
+            });
+        }
+        let default_locale = policy.default_locale.into_inner();
         let available_locales = policy
             .locales
             .into_iter()

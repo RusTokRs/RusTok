@@ -32,8 +32,9 @@
 - module-scoped media management: `owner_module` tracking, filtering with `list_by_module`, and cascading cleanup with `purge_module_media` on module deactivation/uninstallation;
 - module-owned admin UI package `rustok-media-admin`;
 - observability signals for upload, delete, rendition, upload sessions, reconciliation, and storage health;
-- owner-local lifecycle persistence and restart-safe reconciliation;
-- immutable image renditions with bounded processing;
+- owner-local lifecycle persistence and restart-safe reconciliation; presigned completion commits with asset publication, expired-session cleanup takes the same session fence and waits for signed PUT expiry before removing staging; blob and session reconciliation rotate retries through persisted timestamps, and cleanup records absence only after a HEAD returns NotFound;
+- immutable image renditions with bounded processing, source body integrity checks, asset-fenced admission/publication, and exact processing-attempt settlement;
+- owner-local `media_object_write_intents` records before immutable original/rendition PUT; publication consumes the written intent in the same transaction as blob metadata. Confirmed unpublished writes become cleanup-eligible after 15 minutes or explicit compensation; cleanup fences publication before deleting and confirming absence. Reconciliation counts these candidates and removals in its existing inspected/deletions_completed totals. Unknown PUT outcomes are never reclaimed by time alone.
 - the `media/asset` translation-target provider, including exact-locale
   aggregate coverage and a tenant-scoped change cursor;
 - Local and env-gated S3-compatible lifecycle integration sources.
@@ -62,7 +63,7 @@ remains the only owner of storage truth.
 4. Absolute/root-relative public URLs remain unchanged.
 5. Storage-relative image paths are replaced inside Media with a capability URL containing the asset id and active blob SHA-256. Consumers do not see or reconstruct the object key.
 6. Opaque or non-image references return no descriptor.
-7. The capability GET repeats tenant, lifecycle, image MIME, checksum, and object-size validation before reading bytes.
+7. The capability GET repeats tenant, lifecycle, image MIME, checksum, and object-size validation, then verifies the SHA-256 of the actual body before returning bytes. Same-size corruption is an invariant failure and cannot receive immutable cache headers or a conditional 304 response. Public image reads, staged upload finalization and rendition source reads use one Media-owned exact-length stream collector: the registered size (or staging GET size) must be positive and at most 50 MiB, the GET range must cover the entire object, and any excess chunk is rejected before copying it into the owner buffer. A short stream is rejected before serving or processing. Provider-level chunk allocation and concurrent requests remain separate resource bounds.
 8. Invalid id, checksum, tenant, lifecycle, state, or MIME combinations are exposed uniformly as not found. Storage/database failures use static unavailable responses and retain details only in logs.
 9. The URL is immutable for one active blob and carries one-year immutable cache semantics. A new active blob receives a different checksum URL; a deleted/failed asset no longer resolves.
 
@@ -86,6 +87,9 @@ session, and a confirmed deletion triggers a fresh list and usage read.
   active assets, counts only exact target-row values, and brackets the
   aggregate with its owner cursor. Translation writes, translated-asset
   deletion, and active-asset failure all append cursor evidence transactionally.
+  Ordinary and exact locale writers, deletion admission and missing-object
+  reconciliation serialize on the tenant-scoped asset before reading mutable
+  state. A stale missing-object probe cannot overwrite a newer tombstone.
   PostgreSQL assigns journal positions at commit under a tenant-local head;
   SQLite serializes writers. The migration backfills retained history. Roll
   out the migration before switching Media readers, and drain old inventory
@@ -134,3 +138,71 @@ port receipt in a separate database transaction.
 privacy-preserving 404/internal-error status and static message policy. No status inference,
 new retry loop, alternate image lookup or exposure of owner diagnostics is introduced.
 This is a metadata-only source change, not new mounted/remote execution evidence.
+
+## Unconfirmed object-write recovery
+
+The journal's `writing` rows mean that the storage write may still be in flight,
+may have failed, or may have completed before the database acknowledgement.
+They deliberately remain outside automatic deletion. Inventory them through the
+Media owner's database, not a global bucket scan:
+
+```sql
+SELECT id, tenant_id, object_key, created_at, updated_at
+FROM media_object_write_intents WHERE state = 'writing'
+ORDER BY updated_at, id;
+```
+
+Escalate old rows to an operator. Before any manual disposition, stop all Media
+writers, fence provider requests and credentials, protect backups, verify the
+exact key against Media blob metadata, and establish that no in-flight PUT can
+still complete. The journal is not safe to discard or blindly change to written.
+Historical orphan objects predating the migration are not automatically covered.
+Confirmed-write cleanup assumes no further PUT is dispatched for an intent
+after its successful acknowledgement; provider-side delayed request/retry
+behavior and durable deletion after power loss remain separate evidence gates.
+Deploy the migration before starting new writers and drain old writers before
+claiming complete coverage. Do not downgrade with unresolved intents. Live
+multi-replica, provider quiescence and power-loss verification remain open.
+
+## Recovery of interrupted processing attempts
+
+The nullable `attempt_id` columns in upload sessions and renditions identify
+one claim, independent of database timestamp precision. Finalization may be
+reclaimed after 60 seconds, provided the upload has not expired. Rendition
+processing may be reclaimed after five minutes. These are soft takeover
+windows, not worker cancellation or provider quiescence: the older worker may
+continue I/O, but its UUID cannot publish or settle a replacement. Object-write
+intents protect separately keyed output. Retryable staging/storage/DB failures
+release the exact upload claim to Pending; content validation stays terminal.
+Recovery is request-driven; there is no autonomous rendition re-encoder.
+The write port marks in-progress conflicts retryable and releases the owner
+operation receipt, so the same idempotency key can resume the exact request.
+Expired sessions remain terminal conflicts.
+Drain older binaries before enabling this protocol, and before rollback; old
+writers do not enforce the new attempt fence. Apply the schema migration first.
+
+## Read-only historical object inventory
+
+Use the Media command provider's `media inventory --tenant-id <uuid> --limit 100`
+(with or without `--dry-run`). Tenant is mandatory. The command traverses
+both Media object and staging prefixes, including pre-module historical keys,
+using batches of 100 metadata rows. The limit (1–1000) bounds samples for each
+finding and unresolved PUT samples, not the total number of listed objects.
+Counts and listed byte totals describe observed objects, not a cross-store
+snapshot or total physical disk use. Identity matches at a different key are
+reported as metadata conflicts. Noncanonical unknown PUT keys are redacted
+from samples. The sample order
+is provider-dependent. The command returns an error on list or database failure
+rather than reporting a partial scan as complete. Unknown PUT HEAD errors are
+reported per sample. No object or metadata is modified by inventory itself.
+Normal runtime initialization may provision the configured Local root.
+
+Untracked candidates, visible deleted blobs or cleaned staging keys, metadata
+conflicts, and size mismatches require operator review. The inventory does not
+verify body checksums, inspect hidden Local temporary files, list incomplete S3
+multipart uploads or scan other namespaces. A live publication or deletion may
+change observations during the scan. Do not use the output as a deletion manifest:
+quiesce/fence all writers and provider requests, verify ownership and backups,
+and recheck exact metadata and storage before manual disposition. HEAD NotFound
+for a writing intent never proves that a delayed PUT cannot complete. Inventory
+output contains private storage keys and is for trusted operators only.

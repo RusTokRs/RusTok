@@ -3,7 +3,9 @@
 pub mod host;
 
 use async_trait::async_trait;
-use rustok_events::{DomainEvent, EventEnvelope, ValidateEvent};
+use rustok_events::{ContractEventEnvelope, DomainEvent, EventEnvelope, ValidateEvent};
+use rustok_iggy::postgres_journal::{PostgresEventJournal, PostgresJournalTransport};
+use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 use rustok_iggy::{ConsumedEvent, IggyTransport, MODULE_BUILD_TOPIC, PersistentConsumerGroup};
 use rustok_modules::{
     ModuleBuildProtocolError, ModuleBuildResultRecord, ModuleBuildWorker, SeaOrmModuleBuildService,
@@ -14,8 +16,7 @@ use uuid::Uuid;
 
 pub use host::{ModuleBuildDispatcherConfig, run_dispatcher};
 
-/// Dedicated external consumer group for immutable module-build queue events.
-pub const MODULE_BUILD_CONSUMER_GROUP: &str = "rustok-module-build-dispatcher";
+pub use rustok_modules::MODULE_BUILD_CONSUMER_GROUP;
 
 /// Broker message already filtered to `module.build.queued`. The broker adapter
 /// owns decoding and offset/ack-token handling; the owner delivery component
@@ -46,6 +47,32 @@ pub struct IggyModuleBuildDeliverySource {
     _transport: Arc<IggyTransport>,
     consumer: PersistentConsumerGroup,
     pending: Mutex<Option<(Uuid, ConsumedEvent)>>,
+    journal: Option<JournalDeliveryScope>,
+}
+
+struct JournalDeliveryScope {
+    db: DatabaseConnection,
+    route: String,
+    generation: i64,
+}
+
+impl JournalDeliveryScope {
+    async fn verify(&self, envelope: &EventEnvelope) -> Result<(), String> {
+        let envelope = ContractEventEnvelope::from_root_envelope(envelope.clone())
+            .map_err(|error| error.to_string())?;
+        let txn = self.db.begin().await.map_err(|error| error.to_string())?;
+        txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+            .await.map_err(|error| error.to_string())?;
+        match PostgresJournalTransport::verify_consumer_publication_on(
+            &txn, &self.route, self.generation, &envelope,
+        ).await {
+            Ok(()) => txn.commit().await.map_err(|error| error.to_string()),
+            Err(error) => {
+                txn.rollback().await.map_err(|rollback| rollback.to_string())?;
+                Err(error.to_string())
+            }
+        }
+    }
 }
 
 impl std::fmt::Debug for IggyModuleBuildDeliverySource {
@@ -61,14 +88,58 @@ impl IggyModuleBuildDeliverySource {
     /// Iggy transport. The configured broker topology must provision the
     /// `module-build` topic before the dispatcher starts.
     pub async fn open(transport: Arc<IggyTransport>) -> Result<Self, String> {
+        Self::open_with_scope(transport, None).await
+    }
+
+    /// Production entry point. A standalone journal is authoritative even
+    /// when this independent process has its own broker configuration.
+    /// Historical Outbox-backed delivery retains its existing adapter.
+    pub async fn open_for_database(
+        db: DatabaseConnection,
+        transport: Arc<IggyTransport>,
+    ) -> Result<Self, String> {
+        let journal = if PostgresEventJournal::from_bound_checkpoint(&db)
+            .await.map_err(|error| error.to_string())?.is_some()
+        {
+            let route = transport.admitted_route_fingerprint().to_owned();
+            let generation = PostgresJournalTransport::verify_consumer_group_route(
+                &db, &transport, MODULE_BUILD_CONSUMER_GROUP, MODULE_BUILD_TOPIC,
+            ).await.map_err(|error| error.to_string())?;
+            Some(JournalDeliveryScope { db, route, generation })
+        } else {
+            None
+        };
+        Self::open_with_scope(transport, journal).await
+    }
+
+    async fn open_with_scope(
+        transport: Arc<IggyTransport>,
+        journal: Option<JournalDeliveryScope>,
+    ) -> Result<Self, String> {
         let consumer = transport
             .open_persistent_consumer_group(MODULE_BUILD_CONSUMER_GROUP, MODULE_BUILD_TOPIC)
             .await
             .map_err(|error| error.to_string())?;
+        if let Some(scope) = &journal {
+            let checked = PostgresJournalTransport::verify_consumer_group_route(
+                &scope.db, &transport, MODULE_BUILD_CONSUMER_GROUP, MODULE_BUILD_TOPIC,
+            ).await.map_err(|error| error.to_string()).and_then(|actual| {
+                if actual == scope.generation { Ok(()) } else {
+                    Err("Iggy dispatcher generation changed while joining".to_owned())
+                }
+            });
+            if let Err(error) = checked {
+                if let Err(cleanup) = consumer.shutdown().await {
+                    return Err(format!("{error}; failed to close refused dispatcher cursor: {cleanup}"));
+                }
+                return Err(error);
+            }
+        }
         Ok(Self {
             _transport: transport,
             consumer,
             pending: Mutex::new(None),
+            journal,
         })
     }
 
@@ -100,6 +171,9 @@ impl IggyModuleBuildDeliverySource {
             return Ok(None);
         };
         let delivery = parse_build_delivery(&consumed.envelope)?;
+        if let Some(journal) = &self.journal {
+            journal.verify(&consumed.envelope).await?;
+        }
         *pending = Some((delivery.delivery_id, consumed));
         Ok(Some(delivery))
     }
@@ -166,6 +240,9 @@ impl ModuleBuildDeliverySource for IggyModuleBuildDeliverySource {
             return Err("module-build delivery acknowledgement does not match the outstanding broker message"
                 .to_string());
         }
+        if let Some(journal) = &self.journal {
+            journal.verify(&consumed.envelope).await?;
+        }
         self.consumer
             .acknowledge(consumed)
             .await
@@ -176,15 +253,12 @@ impl ModuleBuildDeliverySource for IggyModuleBuildDeliverySource {
 }
 
 /// Result of one delivery attempt. A terminal result may already have been
-/// persisted when a broker redelivers an older queue notification. A duplicate
-/// notification may also encounter the durable claim held by another
-/// dispatcher; acknowledging that duplicate is safe because only the claim
-/// owner may make the terminal transition.
+/// persisted when a broker redelivers an older queue notification. A live
+/// claim is not terminal settlement and must leave the delivery unacknowledged.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModuleBuildDeliveryResult {
     Persisted(ModuleBuildResultRecord),
     AlreadySettled,
-    ClaimedElsewhere,
 }
 
 /// Coordinates an external broker delivery with the owner-side queue/result
@@ -221,7 +295,13 @@ where
             .await
         {
             Ok(record) => Ok(ModuleBuildDeliveryResult::Persisted(record)),
-            Err(error) => map_delivery_error(error),
+            Err(error) => {
+                let outcome = map_delivery_error(error)?;
+                self.service
+                    .load_completed(delivery.tenant_id, delivery.request_id)
+                    .await?;
+                Ok(outcome)
+            }
         }
     }
 
@@ -244,16 +324,14 @@ where
     }
 }
 
-/// Maps terminal and live-claim replay errors to safe broker acknowledgements.
-/// All other owner errors must remain visible so the broker can redeliver.
+/// Only a terminal-state indication is eligible for replay verification.
+/// A live claim must remain an error so the broker can redeliver after
+/// completion or lease expiry.
 fn map_delivery_error(
     error: ModuleBuildProtocolError,
 ) -> Result<ModuleBuildDeliveryResult, ModuleBuildProtocolError> {
     match error {
         ModuleBuildProtocolError::NotQueued => Ok(ModuleBuildDeliveryResult::AlreadySettled),
-        ModuleBuildProtocolError::ExecutionInProgress => {
-            Ok(ModuleBuildDeliveryResult::ClaimedElsewhere)
-        }
         error => Err(error),
     }
 }
@@ -306,10 +384,10 @@ mod tests {
     }
 
     #[test]
-    fn live_execution_claim_is_acknowledged_without_a_second_build() {
+    fn live_execution_claim_remains_unacknowledged() {
         assert_eq!(
             map_delivery_error(ModuleBuildProtocolError::ExecutionInProgress),
-            Ok(ModuleBuildDeliveryResult::ClaimedElsewhere)
+            Err(ModuleBuildProtocolError::ExecutionInProgress)
         );
         assert_eq!(
             map_delivery_error(ModuleBuildProtocolError::NotQueued),

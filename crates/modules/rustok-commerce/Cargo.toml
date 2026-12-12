@@ -14,8 +14,60 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-default = []
+default = ["server"]
+migrations = [
+    "dep:async-trait",
+    "dep:flex",
+    "dep:rustok-core",
+    "dep:sea-orm",
+    "dep:sea-orm-migration",
+    "dep:uuid",
+]
+server = [
+    "migrations",
+    "dep:anyhow",
+    "dep:async-graphql",
+    "dep:rustok-events",
+    "dep:rustok-outbox-storage",
+    "dep:rustok-translation-targets",
+    "dep:rustok-commerce-foundation",
+    "dep:rustok-cart",
+    "dep:rustok-cart-ports",
+    "dep:rustok-customer",
+    "dep:rustok-product",
+    "dep:rustok-product-relations",
+    "dep:rustok-brand",
+    "dep:rustok-media-ports",
+    "dep:rustok-product-bundles",
+    "dep:rustok-region",
+    "dep:rustok-pricing",
+    "dep:rustok-inventory",
+    "dep:rustok-order",
+    "dep:rustok-payment",
+    "dep:rustok-fulfillment",
+    "dep:rustok-tenant",
+    "dep:axum",
+    "dep:rust_decimal",
+    "dep:chrono",
+    "dep:rustok-web",
+    "dep:rustok-api",
+    "dep:rustok-channel",
+    "dep:rustok-telemetry",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:sha2",
+    "dep:hex",
+    "dep:thiserror",
+    "dep:futures-util",
+    "dep:tokio",
+    "dep:tracing",
+    "dep:utoipa",
+    "dep:validator",
+]
+marketplace-financial-migrations = ["migrations"]
 marketplace-financial = [
+    "server",
+    "marketplace-financial-migrations",
     "dep:rustok-marketplace",
     "dep:rustok-marketplace-allocation",
     "dep:rustok-marketplace-commission",
@@ -26,54 +78,54 @@ marketplace-financial = [
 workspace = true
 
 [dependencies]
-anyhow.workspace = true
-async-graphql = { workspace = true, features = ["decimal"] }
-rustok-core.workspace = true
-rustok-events.workspace = true
-rustok-outbox-storage.workspace = true
-rustok-translation-targets.workspace = true
-rustok-commerce-foundation.workspace = true
-rustok-cart.workspace = true
-rustok-cart-ports.workspace = true
-rustok-customer.workspace = true
-rustok-product.workspace = true
-rustok-product-relations.workspace = true
-rustok-brand.workspace = true
-rustok-media-ports.workspace = true
-rustok-product-bundles.workspace = true
-rustok-region.workspace = true
-rustok-pricing.workspace = true
-rustok-inventory.workspace = true
-rustok-order.workspace = true
-rustok-payment.workspace = true
-rustok-fulfillment.workspace = true
-rustok-tenant.workspace = true
+anyhow = { workspace = true, optional = true }
+async-graphql = { workspace = true, features = ["decimal"], optional = true }
+rustok-core = { workspace = true, optional = true }
+rustok-events = { workspace = true, optional = true }
+rustok-outbox-storage = { workspace = true, optional = true }
+rustok-translation-targets = { workspace = true, optional = true }
+rustok-commerce-foundation = { workspace = true, optional = true }
+rustok-cart = { workspace = true, optional = true }
+rustok-cart-ports = { workspace = true, optional = true }
+rustok-customer = { workspace = true, optional = true }
+rustok-product = { workspace = true, optional = true }
+rustok-product-relations = { workspace = true, optional = true }
+rustok-brand = { workspace = true, optional = true }
+rustok-media-ports = { workspace = true, optional = true }
+rustok-product-bundles = { workspace = true, optional = true }
+rustok-region = { workspace = true, optional = true }
+rustok-pricing = { workspace = true, optional = true }
+rustok-inventory = { workspace = true, optional = true }
+rustok-order = { workspace = true, optional = true, features = ["server"] }
+rustok-payment = { workspace = true, optional = true }
+rustok-fulfillment = { workspace = true, optional = true }
+rustok-tenant = { workspace = true, optional = true }
 rustok-marketplace = { path = "../rustok-marketplace", optional = true }
-rustok-marketplace-allocation = { path = "../rustok-marketplace-allocation", optional = true }
-rustok-marketplace-commission = { path = "../rustok-marketplace-commission", optional = true }
-rustok-marketplace-balance = { path = "../rustok-marketplace-balance", optional = true }
-flex.workspace = true
-async-trait.workspace = true
-axum.workspace = true
-rust_decimal.workspace = true
-sea-orm.workspace = true
-sea-orm-migration.workspace = true
-chrono.workspace = true
-rustok-web.workspace = true
-rustok-api = { workspace = true, features = ["server"] }
-rustok-channel.workspace = true
-rustok-telemetry.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-sha2.workspace = true
-hex.workspace = true
-thiserror.workspace = true
-futures-util.workspace = true
-tokio.workspace = true
-tracing.workspace = true
-utoipa = { workspace = true, features = ["uuid", "chrono", "decimal"] }
-uuid.workspace = true
-validator.workspace = true
+rustok-marketplace-allocation = { workspace = true, optional = true, features = ["server"] }
+rustok-marketplace-commission = { workspace = true, optional = true, features = ["server"] }
+rustok-marketplace-balance = { workspace = true, optional = true, features = ["server"] }
+flex = { workspace = true, optional = true }
+async-trait = { workspace = true, optional = true }
+axum = { workspace = true, optional = true }
+rust_decimal = { workspace = true, optional = true }
+sea-orm = { workspace = true, optional = true }
+sea-orm-migration = { workspace = true, optional = true }
+chrono = { workspace = true, optional = true }
+rustok-web = { workspace = true, optional = true }
+rustok-api = { workspace = true, features = ["server"], optional = true }
+rustok-channel = { workspace = true, optional = true }
+rustok-telemetry = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+hex = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
+futures-util = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
+utoipa = { workspace = true, features = ["uuid", "chrono", "decimal"], optional = true }
+uuid = { workspace = true, optional = true }
+validator = { workspace = true, optional = true }
 
 [dev-dependencies]
 flex-ports.workspace = true
@@ -86,6 +138,7 @@ rust_decimal_macros = "1.36"
 rustok-taxonomy.workspace = true
 sea-orm-migration.workspace = true
 rustok-product-ports = { workspace = true, features = ["grpc-client", "grpc-server"] }
+tokio.workspace = true
 tokio-stream = { version = "0.1", features = ["net"] }
 tonic.workspace = true
 
@@ -96,10 +149,12 @@ tonic.workspace = true
 [[test]]
 name = "catalog_service_test"
 path = "tests/catalog_service_test.rs"
+required-features = ["server"]
 
 [[test]]
 name = "checkout_fulfillment_label_boundary_test"
 path = "tests/checkout_fulfillment_label_boundary_test.rs"
+required-features = ["server"]
 
 [[test]]
 name = "checkout_marketplace_economics_checkpoint"
@@ -109,34 +164,42 @@ required-features = ["marketplace-financial"]
 [[test]]
 name = "checkout_service_test"
 path = "tests/checkout_service_test/main.rs"
+required-features = ["server"]
 
 [[test]]
 name = "context_service_test"
 path = "tests/context_service_test.rs"
+required-features = ["server"]
 
 [[test]]
 name = "contract_surface"
 path = "tests/contract_surface.rs"
+required-features = ["server"]
 
 [[test]]
 name = "fulfillment_read_port_failure_contract"
 path = "tests/fulfillment_read_port_failure_contract.rs"
+required-features = ["server"]
 
 [[test]]
 name = "graphql_runtime_parity_test"
 path = "tests/graphql_runtime_parity_test/main.rs"
+required-features = ["server"]
 
 [[test]]
 name = "graphql_surface_regression"
 path = "tests/graphql_surface_regression.rs"
+required-features = ["server"]
 
 [[test]]
 name = "integration"
 path = "tests/integration.rs"
+required-features = ["server"]
 
 [[test]]
 name = "inventory_service_test"
 path = "tests/inventory_service_test.rs"
+required-features = ["server"]
 
 [[test]]
 name = "marketplace_reversal_recovery_source"
@@ -146,43 +209,54 @@ required-features = ["marketplace-financial"]
 [[test]]
 name = "module"
 path = "tests/module.rs"
+required-features = ["server"]
 
 [[test]]
 name = "order_inventory_reservation_test"
 path = "tests/order_inventory_reservation_test.rs"
+required-features = ["server"]
 
 [[test]]
 name = "order_cancellation_test"
 path = "tests/order_cancellation_test.rs"
+required-features = ["server"]
 
 [[test]]
 name = "order_returns_bridge_test"
 path = "tests/order_returns_bridge_test.rs"
+required-features = ["server"]
 
 [[test]]
 name = "payment_service_test"
 path = "tests/payment_service_test.rs"
+required-features = ["server"]
 
 [[test]]
 name = "pricing_service_test"
 path = "tests/pricing_service_test/main.rs"
+required-features = ["server"]
 
 [[test]]
 name = "product_event_index_integration_test"
 path = "tests/product_event_index_integration_test.rs"
+required-features = ["server"]
 
 [[test]]
 name = "product_remote_consumer_behavior"
 path = "tests/product_remote_consumer_behavior.rs"
+required-features = ["server"]
 
 [[test]]
 name = "product_taxonomy_tags"
 path = "tests/product_taxonomy_tags.rs"
+required-features = ["server"]
 
 [[test]]
 name = "routes_contract_test"
 path = "tests/routes_contract_test.rs"
+required-features = ["server"]
 
 [[test]]
 name = "storefront_returns_graphql_test"
 path = "tests/storefront_returns_graphql_test.rs"
+required-features = ["server"]

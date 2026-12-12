@@ -102,7 +102,7 @@ impl PageService {
         )?;
 
         let response_locale = body.locale.clone();
-        let txn = self.begin_page_write_transaction().await?;
+        let txn = self.begin_page_settings_write_transaction().await?;
         let locked_page = self.find_page_for_update(&txn, tenant_id, page_id).await?;
         enforce_owned_scope(
             &security,
@@ -337,7 +337,7 @@ impl PageService {
 
         // Match save_document's writer admission: SQLite must reserve the writer before
         // reading the revision, while PostgreSQL/MySQL take the page row lock.
-        let txn = self.begin_page_write_transaction().await?;
+        let txn = self.begin_page_settings_write_transaction().await?;
         let locked_page = self.find_page_for_update(&txn, tenant_id, page_id).await?;
         enforce_owned_scope(
             &security,

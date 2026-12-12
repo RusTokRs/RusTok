@@ -27,6 +27,12 @@ cargo run -p rustok-media --bin rustok-media-service --features service
 
 For production deployments, TLS certificates (`RUSTOK_MEDIA_SERVICE_TLS_CERT_PATH` and `RUSTOK_MEDIA_SERVICE_TLS_KEY_PATH`) must be supplied; non-loopback plaintext bindings are rejected.
 
+## Build features
+
+The default `server` feature includes the runtime and historical schema.
+The global migrator selects only `migrations` without default features.
+The same owner, DDL, journal entries and dependencies are used in both modes.
+
 ## Responsibilities
 
 - Provide the shared media domain service and SeaORM entities for uploads and localized metadata with normalized locale/text translation inputs.
@@ -56,7 +62,7 @@ For production deployments, TLS certificates (`RUSTOK_MEDIA_SERVICE_TLS_CERT_PAT
 - Expose a bounded `MediaAssetReferenceListPage` owner-read operation for deterministic consumer-reference reconciliation; results are tenant-scoped and keyed by stable reference identity, without exposing Media storage details.
 - Publish `MediaAssetWritePort` / `media.asset_write.v1` for upload preparation/completion, deletion, translations, and tenant-scoped reconciliation. Binary bodies never enter generic write-port DTOs.
 - Publish `MediaPublicImageReadPort` for public presentation through the embedded owner and implemented remote descriptor adapter. It returns the canonical `MediaItem` plus a Media-issued descriptor: direct-public URLs remain unchanged, storage-relative image paths become immutable capability URLs, and opaque references remain unavailable.
-- Serve capability URLs at `/api/media/public/images/{id}/{checksum_sha256}`. The handler verifies tenant, active asset/blob, ready state, image MIME, active-blob SHA-256, and object size before returning bytes with immutable cache headers and ETag.
+- Serve capability URLs at `/api/media/public/images/{id}/{checksum_sha256}`. The handler verifies tenant, active asset/blob, ready state, image MIME, active-blob SHA-256, object size, and the actual body SHA-256 before returning bytes with immutable cache headers and ETag.
 
 ## Interactions
 
@@ -105,7 +111,9 @@ For production deployments, TLS certificates (`RUSTOK_MEDIA_SERVICE_TLS_CERT_PAT
   become `None`, and translation lists are returned in locale order.
 - `apply_exact_translation` locks the asset and ordered source/target locale
   rows in one owner transaction, checks both expected revisions, and advances
-  only the exact target revision.
+  only the exact target revision. Ordinary upserts, deletion admission, and
+  missing-object reconciliation use the same asset write fence; stale probes
+  cannot overwrite a newer blob lifecycle state.
 - Provider apply admits a `media`-scoped shared receipt before the owner write,
   then commits its result with the Media mutation and change evidence in the
   same transaction; the generic ledger never owns Media lifecycle semantics.
@@ -117,7 +125,8 @@ For production deployments, TLS certificates (`RUSTOK_MEDIA_SERVICE_TLS_CERT_PAT
 - Aggregate progress counts only exact target-row values for source-eligible
   active assets. It brackets count queries with the owner cursor and retries a
   changing observation instead of returning internally inconsistent facts.
-- Reconciliation prioritizes delete tombstones, rotates ready blobs through persisted progress, and preserves owner-local lifecycle evidence. Missing rendition output is isolated from a healthy source asset.
+- Reconciliation rotates delete-pending and ready blobs together by oldest persisted observation, even at limit one, and preserves owner-local lifecycle evidence. Results are conditional on the exact observed row; physical deletion requires a follow-up HEAD returning NotFound. Missing rendition output is isolated from a healthy source asset.
+- Originals and renditions persist a Media-owned write intent before conditional object creation. Publication consumes the confirmed intent atomically with blob metadata; abandoned confirmed writes are fenced and reclaimed by reconciliation. Unknown PUT outcomes retain evidence for offline recovery.
 - Upload-session reconciliation removes completed or expired staging objects and preserves retryable failures. Repeating finalization returns the asset already bound to the session.
 - Public-image capability URLs bind the stable asset id to the active blob checksum. Changing the active blob changes the URL; deleting or failing the asset/blob makes the old URL unavailable.
 - The public image handler returns `Cache-Control: public, max-age=31536000, immutable`, a checksum ETag, `nosniff`, and the owner MIME/length. It never exposes storage keys in the URL or an error body.
@@ -158,3 +167,14 @@ The optional AI Media Connector calls the embedded owner's
 object reconciliation as ordinary uploads. The asset, blob and initial
 translation/evidence commit in one Media DB transaction. Media has no AI
 dependency. The separate-process Media upload contract is unchanged.
+
+Upload finalization and rendition processing use per-attempt UUID fences. A
+fresh in-progress claim is not displaced; an unexpired upload can be reclaimed
+after 60 seconds and a rendition after five minutes. Retryable storage/DB
+failures release only the matching upload claim; validation failures remain
+terminal. A replaced attempt cannot publish or settle its successor.
+
+The owner CLI `media inventory --tenant-id <uuid> --limit <sample-count>` is
+read-only. It lists tenant object/staging prefixes, classifies exact metadata
+matches and untracked candidates, and reports unconfirmed PUT observations.
+The limit caps samples per finding (and unknown PUT samples), not traversal.

@@ -36,6 +36,7 @@ icon = "users"
 label = "Users"
 label_key = "users.title"
 detail_label_key = "users.detail.title"
+nav_permissions_any = ["users:list", "users:create"]
 
 [[provides.admin_ui.shell_links]]
 section = "management"

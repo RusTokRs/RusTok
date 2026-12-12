@@ -45,6 +45,7 @@ pub use plan::{
 #[cfg(not(feature = "host-runtime"))]
 pub use plan::{InstallDistributionRole, InstallDistributionRoleArtifact};
 pub use preflight::{
+    DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE, DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE,
     PreflightIssue, PreflightReport, PreflightSeverity, evaluate_preflight,
     evaluate_preflight_with_deployment,
 };
@@ -95,9 +96,8 @@ pub use secrets::{
 #[cfg(feature = "seed-runtime")]
 pub use seed::{
     SeedContentError, SeedContentOutcome, SeedContentPort, SeedContentRequest, SeedExecutionError,
-    SeedExecutionOutcome, SeedExecutionRequest, SeedIdentityPort, SeedModulePort,
-    SeedPrincipalPort, SeedRolePort, SeedTenant, SeedTenantPort, SeedTenantRequest, SeedUser,
-    SeedUserRequest, execute_seed_profile,
+    SeedExecutionOutcome, SeedExecutionRequest, SeedModulePort, SeedPrincipalPort, SeedTenant,
+    SeedTenantPort, SeedTenantRequest, SeedUser, SeedUserRequest, execute_seed_profile,
 };
 pub use state::{InstallState, InstallStep, ParseInstallStateError, StateTransitionError};
 

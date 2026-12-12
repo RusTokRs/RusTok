@@ -246,8 +246,7 @@ export async function BlogPostDetailView({
                   locale={locale}
                 />
 
-                {canRenderBlogComments(comments.availability) &&
-                  comments.total > 20 && (
+                {canRenderBlogComments(comments.availability) && (
                     <CommentsPagination
                       currentPage={commentsPage}
                       totalItems={comments.total}

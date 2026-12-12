@@ -1,4 +1,6 @@
 import { cache } from "react";
+import { boundCommentsPage } from '../utils/comments-pagination';
+import { boundSearchPage, mapIndexedBlogPost, type IndexedBlogPost } from '../utils/search';
 import type { storefrontGraphql } from "@/shared/lib/graphql";
 import type { RichTextDocument, RichTextView } from "@rustok/richtext";
 
@@ -39,15 +41,6 @@ export interface BlogSearchPage {
   pageSize: number;
 }
 
-type IndexedBlogPost = {
-  id: string;
-  entityType: string;
-  sourceModule: string;
-  title: string;
-  locale: string | null;
-  payload: string;
-};
-
 /**
  * Search owns full-text ranking and offset pagination. Blog owns the live
  * publication/channel gate and the projected presentation fields. Never
@@ -64,8 +57,8 @@ export async function searchPublishedPosts(
   categoryId?: string,
   tag?: string,
 ): Promise<BlogSearchPage> {
-  const safePageSize = Math.max(1, Math.min(50, Math.trunc(pageSize)));
-  const safePage = Math.max(1, Math.min(100, Math.trunc(page)));
+  const safePageSize = Number.isFinite(pageSize) ? Math.max(1, Math.min(50, Math.trunc(pageSize))) : 9;
+  const safePage = boundSearchPage(page);
   const input = {
     query,
     locale,
@@ -94,45 +87,7 @@ export async function searchPublishedPosts(
   if (response.errors?.length || !response.data) {
     throw new Error(response.errors?.[0]?.message ?? "Blog Search payload is missing");
   }
-  const items = response.data.storefrontSearch.items.map((item): BlogPostSummary => {
-    if (item.sourceModule !== "blog" || item.entityType !== "blog_post") {
-      throw new Error("Blog Search returned a document from another source");
-    }
-    let payload: Record<string, unknown>;
-    try {
-      payload = JSON.parse(item.payload) as Record<string, unknown>;
-    } catch {
-      throw new Error("Blog Search returned an invalid document payload");
-    }
-    const str = (value: unknown): string | null =>
-      typeof value === "string" ? value : null;
-    const slug = str(payload.slug);
-    if (!slug) {
-      throw new Error("Blog Search returned a post without its canonical slug");
-    }
-    const authorId = str(payload.author_id);
-    // The public Profiles owner already decides whether author_name may
-    // be projected into Search. Render only that approved label, never
-    // resolve private Profiles data directly from a search result.
-    const authorName = str(payload.author_name);
-    return {
-      id: item.id,
-      title: item.title,
-      slug,
-      excerpt: str(payload.excerpt),
-      featuredImageUrl: str(payload.featured_image_url),
-      authorId,
-      categoryId: str(payload.category_id),
-      categoryName: str(payload.category_name),
-      tags: Array.isArray(payload.tags)
-        ? payload.tags.filter((value): value is string => typeof value === "string")
-        : [],
-      publishedAt: str(payload.published_at),
-      authorProfile: authorId && authorName
-        ? { userId: authorId, handle: "", displayName: authorName, tags: [], avatarMediaId: null }
-        : null,
-    };
-  });
+  const items = response.data.storefrontSearch.items.map(mapIndexedBlogPost);
   return {
     items,
     total: response.data.storefrontSearch.total,
@@ -350,7 +305,7 @@ export async function fetchPublishedPost(
     tenantSlug,
     slug,
     locale,
-    commentsPage,
+    boundCommentsPage(commentsPage),
     commentsPerPage,
   );
 }

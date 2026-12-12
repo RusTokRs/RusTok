@@ -34,7 +34,7 @@
 
 ## Durable port idempotency
 
-All write operations exposed through CommentsThreadPort use a durable owner-operation receipt. The receipt remains scoped to the tenant, Comments owner, operation and caller idempotency key, and its request identity additionally includes the authenticated PortContext.actor plus the exact request payload. A terminal replay therefore cannot cross users or service actors inside the same tenant, while retries from the same principal replay the original committed result. Only non-retryable domain failures become terminal error receipts. For retryable failures (including temporary unavailability and an uncertain commit), the Comments port uses Outbox's lease- and status-fenced `release_retryable` command: a command can be retried with the original key, and no already-completed receipt may be removed.
+All write operations exposed through CommentsThreadPort use a durable owner-operation receipt. The receipt remains scoped to the tenant, Comments owner, operation and caller idempotency key, and its request identity additionally includes the authenticated PortContext.actor plus the exact request payload. A terminal replay therefore cannot cross users or service actors inside the same tenant, while retries from the same principal replay the original committed result. Every port mutation fences the active receipt lease inside its transaction before owner-row writes. Only a domain failure with a confirmed rollback may become a terminal error receipt. Receipt completion errors remain retryable; an unconfirmed rollback leaves the lease fenced for recovery. Moderation checks current authority before replay. User moderation through Blog and TCP retains the authenticated user and permission ceiling; signed delegation covers status changes and the owner records that actor in the receipt and transactional event. System moderation remains an explicit service-authority path. For retryable failures (including temporary unavailability and an uncertain commit), the Comments port uses Outbox's lease- and status-fenced `release_retryable` command: a command can be retried with the original key, and no already-completed receipt may be removed.
 
 ## Public read consistency
 
@@ -59,8 +59,7 @@ reconstructed history.
 The native admin moderation endpoint requires the host-composed transactional
 writer; missing writer fails before mutation. The low-level transactional
 create/delete commands own publication when configured, rather than depending
-on their response wrappers. Delete acquires the tenant thread lock before the
-live comment lock and reads the event identity from the locked owner state.
+on their response wrappers. Delete and moderation acquire the tenant thread lock before the live comment lock and read the event identity from locked owner state. Moderation takes a real thread write fence on SQLite as well as PostgreSQL, including identical-status requests.
 
 Publication uses only the host-selected Events capability
 (`rustok_core::events::TransactionalEventBus`), not an Outbox-specific
@@ -71,8 +70,24 @@ receipt lifecycle cutover.
 
 ## Known Limitations / Pending Implementation
 
-The revision remains owner-local metadata; Blog does not consume it as a
-cross-module causal frontier. The four existing lifecycle events are
+The revision is Comments-owned; Blog consumes it only as a moderation command
+precondition, never as a cross-module causal frontier. The moderation queue
+reads comment status, revision and localized body from one read snapshot. The
+status/update ports and reviewed delete require the exact expected revision
+and compare it under the common thread-before-comment lock before even a no-op.
+Single-comment detail reads now also use one snapshot. Only trusted system
+compensation may omit the delete revision; its existing receipt fingerprint is
+preserved. Receipt replay bypasses fresh CAS;
+revision conflicts do not publish lifecycle events. The standalone Comments
+admin uses the selected durable owner port for comment status changes; legacy
+successful receipts may omit the revision, never fabricate one. Thread open/close
+uses the host-selected durable owner port in the standalone admin. The owner port now supports actor-bound thread receipts by exact thread ID, including signed user TCP calls. Both selectors acquire a
+tenant-qualified SQL writer fence and require the reviewed positive
+`status_revision` before admitting a transition or no-op. The revision starts
+at 1 and advances only on real open/close transitions; counter refreshes do not
+advance it. This protects against stale decisions on the same thread, including
+ABA. Exact terminal receipt replay bypasses fresh CAS and returns the original summary. The admin retains the exact reviewed thread ID and command before dispatch in the shared per-principal IndexedDB journal. Stop old status writers before applying the forward migration;
+downgrade and mixed old/new status writers are unsupported. The four existing lifecycle events are
 invalidation signals only. Blog re-reads the authoritative approved,
 non-deleted count through `CommentsThreadPort` and uses its own per-post
 projection revision to fence concurrent reads. No second state event or
@@ -151,3 +166,18 @@ remains distinct from tenant lifecycle independence.
 - [Public Contract Reference (CRATE_API.md)](./CRATE_API.md)
 - [Module Architecture Contract](./docs/README.md)
 
+
+The status-command port emits `comments.moderation_stale_revision` for a stale
+revision and `comments.moderation_rejected` for other deterministic failures,
+only for a confirmed failed receipt (committed after rollback, or replayed under current
+moderation authority). Admission errors, permission loss, timeouts, failed
+receipt finalization and unconfirmed rollback are not this terminal proof.
+The original typed domain failure remains stored in the receipt.
+
+Comment command recovery is a read-only receipt observation authenticated with
+its original write authority. It compares the exact request fingerprint and
+expected target type, and checks current permissions. New deletion receipts
+persist target and author identity in the owner transaction; a legacy null
+receipt needs a surviving tombstone for scoped recovery. The signed remote
+request binds the recovery shape and original operation. Unfinished receipts
+never authorize a new mutation on this path.

@@ -3,8 +3,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::model::{
-    CreateOAuthAppInput, GraphqlUser, OAuthApp, UpdateOAuthAppInput, UserAdminScope,
-    UserDetailsSnapshot, UserListSnapshot,
+    CreateOAuthAppInput, GraphqlUser, GraphqlUsersResponse, OAuthApp, UpdateOAuthAppInput,
+    UserAdminScope, UserDetailsSnapshot,
 };
 
 #[cfg(feature = "ssr")]
@@ -119,7 +119,7 @@ pub async fn list_users_native(
     search: String,
     role: String,
     status: String,
-) -> Result<UserListSnapshot, ServerFnError> {
+) -> Result<GraphqlUsersResponse, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
         use base64::{Engine, engine::general_purpose::STANDARD};
@@ -292,11 +292,7 @@ pub async fn list_users_native(
             })
             .collect::<Result<Vec<_>, ServerFnError>>()?;
 
-        Ok(UserListSnapshot {
-            scope: (!auth.session_id.is_nil()).then_some(UserAdminScope::Native {
-                tenant_id: tenant.id,
-                session_id: auth.session_id,
-            }),
+        Ok(GraphqlUsersResponse {
             users: GraphqlUsersConnection {
                 edges,
                 page_info: GraphqlPageInfo { total_count },
@@ -427,8 +423,17 @@ pub async fn user_details_native(id: String) -> Result<UserDetailsSnapshot, Serv
             None => None,
         };
 
+        // A UI hint only; the RBAC reader still checks its own live session
+        // and tenant authority before and after every page read.
+        let role_history_allowed = !auth.user_id.is_nil()
+            && !auth.session_id.is_nil()
+            && rustok_rbac::has_role_assignment_history_permission(&auth.permissions)
+            && leptos_axum::extract::<rustok_api::AuthPrincipalContext>()
+                .await
+                .is_ok_and(|principal| principal.kind.is_direct_user());
         Ok(UserDetailsSnapshot {
             user,
+            role_history_allowed,
             scope: (!auth.session_id.is_nil()).then_some(UserAdminScope::Native {
                 tenant_id: tenant.id,
                 session_id: auth.session_id,
@@ -459,7 +464,14 @@ fn user_from_mutation_record(record: rustok_auth::UserMutationRecord) -> Graphql
 
 #[cfg(feature = "ssr")]
 fn invite_from_record(record: rustok_auth::UserInviteRecord) -> crate::model::UserInvite {
+    use crate::model::UserInviteStatus;
     crate::model::UserInvite {
+        status: match record.status {
+            rustok_auth::UserInviteStatus::Issued => UserInviteStatus::Issued,
+            rustok_auth::UserInviteStatus::Used => UserInviteStatus::Used,
+            rustok_auth::UserInviteStatus::Expired => UserInviteStatus::Expired,
+            rustok_auth::UserInviteStatus::Revoked => UserInviteStatus::Revoked,
+        },
         id: record.id.to_string(),
         email: record.email,
         role: record.role,
@@ -467,6 +479,7 @@ fn invite_from_record(record: rustok_auth::UserInviteRecord) -> crate::model::Us
         expires_at: record.expires_at.to_rfc3339(),
         revoked_at: record.revoked_at.map(|at| at.to_rfc3339()),
         created_at: record.created_at.to_rfc3339(),
+        consumed_at: record.consumed_at.map(|at| at.to_rfc3339()),
     }
 }
 
@@ -514,7 +527,7 @@ async fn extract_auth_admin_tenant()
 
 #[cfg(feature = "ssr")]
 async fn user_mutation_context(
-    expected_scope: Option<&UserAdminScope>,
+    expected_scope: &UserAdminScope,
 ) -> Result<
     (
         rustok_auth::AuthAdminMutationContext,
@@ -525,8 +538,7 @@ async fn user_mutation_context(
     use leptos::prelude::expect_context;
 
     let (auth, tenant_context) = extract_auth_admin_tenant().await?;
-    if expected_scope.is_some_and(|scope| !scope.matches_native(tenant_context.id, auth.session_id))
-    {
+    if !expected_scope.matches_native(tenant_context.id, auth.session_id) {
         return Err(server_error(USER_ADMIN_SCOPE_CHANGED));
     }
     let locale = leptos_axum::extract::<rustok_api::RequestContext>()
@@ -557,7 +569,7 @@ pub async fn create_user_native(
 ) -> Result<Option<GraphqlUser>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (context, runtime) = user_mutation_context(Some(&scope)).await?;
+        let (context, runtime) = user_mutation_context(&scope).await?;
         runtime
             .port()
             .create_user(
@@ -595,7 +607,7 @@ pub async fn user_role_choices_native(
 ) -> Result<Vec<crate::model::UserRoleChoice>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (context, runtime) = user_mutation_context(Some(&scope)).await?;
+        let (context, runtime) = user_mutation_context(&scope).await?;
         runtime
             .port()
             .list_user_role_choices(&context, target_user_id)
@@ -628,6 +640,45 @@ pub async fn user_role_choices_native(
     }
 }
 
+#[server(prefix = "/api/fn", endpoint = "admin/invite-role-choices")]
+pub async fn invite_role_choices_native(
+    scope: UserAdminScope,
+) -> Result<Vec<crate::model::UserRoleChoice>, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        let (context, runtime) = user_mutation_context(&scope).await?;
+        runtime
+            .port()
+            .list_invite_role_choices(&context)
+            .await
+            .map(|roles| {
+                roles
+                    .into_iter()
+                    .map(|role| crate::model::UserRoleChoice {
+                        id: role.id,
+                        slug: role.slug,
+                        display_name: role.display_name,
+                    })
+                    .collect()
+            })
+            .map_err(|error| {
+                if matches!(error, rustok_auth::AuthAdminMutationError::Internal(_)) {
+                    tracing::error!(%error, "Invitation role choices lookup failed");
+                    server_error("Invitation role choices are temporarily unavailable")
+                } else {
+                    server_error(error.to_string())
+                }
+            })
+    }
+    #[cfg(not(feature = "ssr"))]
+    {
+        let _ = scope;
+        Err(ServerFnError::new(
+            "admin/invite-role-choices requires the `ssr` feature",
+        ))
+    }
+}
+
 #[server(prefix = "/api/fn", endpoint = "admin/update-user")]
 pub async fn update_user_native(
     scope: UserAdminScope,
@@ -640,7 +691,7 @@ pub async fn update_user_native(
         if id.is_nil() {
             return Err(server_error("user id must not be nil"));
         }
-        let (context, runtime) = user_mutation_context(Some(&scope)).await?;
+        let (context, runtime) = user_mutation_context(&scope).await?;
         runtime
             .port()
             .update_user(
@@ -680,7 +731,7 @@ pub async fn delete_user_native(scope: UserAdminScope, id: String) -> Result<boo
         if id.is_nil() {
             return Err(server_error("user id must not be nil"));
         }
-        let (context, runtime) = user_mutation_context(Some(&scope)).await?;
+        let (context, runtime) = user_mutation_context(&scope).await?;
         runtime
             .port()
             .delete_user(&context, id)
@@ -704,18 +755,23 @@ pub struct SuccessPayload {
 
 #[server(prefix = "/api/fn", endpoint = "admin/issue-user-invite")]
 pub async fn issue_user_invite_native(
+    scope: UserAdminScope,
     input: crate::model::IssueUserInviteInput,
 ) -> Result<crate::model::IssuedUserInvite, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (context, runtime) = user_mutation_context(None).await?;
+        let (context, runtime) = user_mutation_context(&scope).await?;
         runtime
             .port()
             .issue_user_invite(
                 &context,
                 rustok_auth::IssueUserInviteCommand {
                     email: input.email,
-                    role: input.role,
+                    role: None,
+                    role_target: input.role_target.map(|target| rustok_auth::UserRoleTarget {
+                        id: target.id,
+                        slug: target.slug,
+                    }),
                 },
             )
             .await
@@ -727,7 +783,7 @@ pub async fn issue_user_invite_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = input;
+        let _ = (scope, input);
         Err(ServerFnError::new(
             "admin/issue-user-invite requires the `ssr` feature",
         ))
@@ -736,6 +792,7 @@ pub async fn issue_user_invite_native(
 
 #[server(prefix = "/api/fn", endpoint = "admin/revoke-user-invite")]
 pub async fn revoke_user_invite_native(
+    scope: UserAdminScope,
     id: String,
 ) -> Result<crate::model::UserInvite, ServerFnError> {
     #[cfg(feature = "ssr")]
@@ -744,7 +801,7 @@ pub async fn revoke_user_invite_native(
         if id.is_nil() {
             return Err(server_error("invite id must not be nil"));
         }
-        let (context, runtime) = user_mutation_context(None).await?;
+        let (context, runtime) = user_mutation_context(&scope).await?;
         runtime
             .port()
             .revoke_user_invite(&context, id)
@@ -754,32 +811,54 @@ pub async fn revoke_user_invite_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = id;
+        let _ = (scope, id);
         Err(ServerFnError::new(
             "admin/revoke-user-invite requires the `ssr` feature",
         ))
     }
 }
 
-#[server(prefix = "/api/fn", endpoint = "admin/list-user-invites")]
-pub async fn list_user_invites_native(
-    limit: i64,
-) -> Result<Vec<crate::model::UserInvite>, ServerFnError> {
+#[server(prefix = "/api/fn", endpoint = "admin/user-invite-ledger", input = leptos::server_fn::codec::Json)]
+pub async fn user_invite_ledger_native(
+    scope: UserAdminScope,
+    status: Option<crate::model::UserInviteStatus>,
+    after: Option<uuid::Uuid>,
+    filters: crate::model::InviteLedgerFilters,
+) -> Result<crate::model::UserInviteLedgerPage, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (context, runtime) = user_mutation_context(None).await?;
+        use crate::model::UserInviteStatus;
+        let (context, runtime) = user_mutation_context(&scope).await?;
         runtime
             .port()
-            .list_user_invites(&context, limit.clamp(1, 100) as u64)
+            .list_user_invites(
+                &context,
+                rustok_auth::UserInviteLedgerQuery {
+                    limit: crate::model::INVITE_LEDGER_PAGE_SIZE as u64,
+                    status: status.map(|status| match status {
+                        UserInviteStatus::Issued => rustok_auth::UserInviteStatus::Issued,
+                        UserInviteStatus::Used => rustok_auth::UserInviteStatus::Used,
+                        UserInviteStatus::Expired => rustok_auth::UserInviteStatus::Expired,
+                        UserInviteStatus::Revoked => rustok_auth::UserInviteStatus::Revoked,
+                    }),
+                    after,
+                    search: filters.search,
+                    issued_from: filters.issued_from,
+                    issued_through: filters.issued_through,
+                },
+            )
             .await
-            .map(|records| records.into_iter().map(invite_from_record).collect())
+            .map(|page| crate::model::UserInviteLedgerPage {
+                items: page.items.into_iter().map(invite_from_record).collect(),
+                next_after: page.next_after,
+            })
             .map_err(|error| server_error(error.to_string()))
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = limit;
+        let _ = (scope, status, after, filters);
         Err(ServerFnError::new(
-            "admin/list-user-invites requires the `ssr` feature",
+            "admin/user-invite-ledger requires the `ssr` feature",
         ))
     }
 }

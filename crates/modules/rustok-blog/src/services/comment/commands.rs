@@ -177,7 +177,7 @@ impl CommentService {
             tenant_id,
             timeout,
             self.require_comments_thread_port()?
-                .delete_comment(context, comment_id),
+                .delete_comment(context, comment_id, None),
         )
         .await?;
         Ok(())
@@ -201,26 +201,9 @@ impl CommentService {
             return Err(BlogError::validation("Command ID must not be nil"));
         }
         enforce_scope(&security, Resource::Comments, Action::Update)?;
-        let timeout = self.comments_port_timeout(tenant_id).await;
-        let context = comments_read_port_context(
-            tenant_id,
-            &SecurityContext::system(),
-            input.locale.as_str(),
-            comment_id,
-            timeout,
-        )?;
-        let existing = call_comments_port(
-            tenant_id,
-            timeout,
-            self.require_comments_thread_port()?
-                .get_comment(context, comment_id, None),
-        )
-        .await?;
-        let post_id = Self::ensure_blog_target(&existing)?;
-        self.ensure_post_exists(tenant_id, post_id).await?;
-
         let locale = input.locale.clone();
         let domain_input = ApiUpdateCommentInput {
+            expected_revision: input.expected_revision,
             locale: locale.clone(),
             body: input.content,
         };
@@ -235,6 +218,13 @@ impl CommentService {
             input.command_id,
             timeout,
         )?;
+        if let Err(error) = self.check_comment_write_target(tenant_id, comment_id, &locale, None, timeout).await {
+            return match self.recover_comment_write(tenant_id, timeout, context, comment_id, CommentRecoveryCommand::Update(domain_input)).await? {
+                CommentRecoveryOutcome::Comment(record) => Self::map_comment_record(*record),
+                CommentRecoveryOutcome::NotTerminal => Err(error),
+                CommentRecoveryOutcome::Deleted => Err(BlogError::invariant("Unexpected Comments update recovery outcome")),
+            };
+        }
         let record = call_comments_port(
             tenant_id,
             timeout,
@@ -278,62 +268,34 @@ impl CommentService {
             .unwrap_or(PLATFORM_FALLBACK_LOCALE);
 
         let timeout = self.comments_port_timeout(tenant_id).await;
-        let context = comments_read_port_context(
+        // Preserve the authenticated principal and its effective permission ceiling.
+        // Comments authorizes this actor again, binds the receipt to it, and
+        // publishes the status-change event with its user identity.
+        let context = comments_write_port_context(
             tenant_id,
-            &SecurityContext::system(),
+            &security,
             locale,
+            "moderate",
             comment_id,
+            input.command_id,
             timeout,
         )?;
-        let existing = call_comments_port(
-            tenant_id,
-            timeout,
-            self.require_comments_thread_port()?.get_comment(
-                context,
-                comment_id,
-                fallback_locale.map(str::to_owned),
-            ),
-        )
-        .await?;
-        let post_id = Self::ensure_blog_target(&existing)?;
-        self.ensure_post_exists(tenant_id, post_id).await?;
-
-        let timeout = self.comments_port_timeout(tenant_id).await;
-        let context = match security.user_id {
-            // The write crosses into the Comments owner under system delegation
-            // (Blog already enforced `comments:moderate` above), but the human
-            // moderator must stay attributable in the audit trail.
-            Some(moderator_id) => comments_write_port_context(
-                tenant_id,
-                &SecurityContext::system(),
-                locale,
-                "moderate",
-                comment_id,
-                input.command_id,
-                timeout,
-            )?
-            .with_claim(format!("blog_moderator:{moderator_id}")),
-            None => comments_write_port_context(
-                tenant_id,
-                &SecurityContext::system(),
-                locale,
-                "moderate",
-                comment_id,
-                input.command_id,
-                timeout,
-            )?,
+        let request = ApiSetCommentStatusRequest {
+            expected_revision: input.expected_revision,
+            status: input.status.into(),
+            fallback_locale: fallback_locale.map(str::to_owned),
         };
+        if let Err(error) = self.check_comment_write_target(tenant_id, comment_id, locale, fallback_locale, timeout).await {
+            return match self.recover_comment_write(tenant_id, timeout, context, comment_id, CommentRecoveryCommand::Moderate(request)).await? {
+                CommentRecoveryOutcome::Comment(record) => Self::map_comment_record(*record),
+                CommentRecoveryOutcome::NotTerminal => Err(error),
+                CommentRecoveryOutcome::Deleted => Err(BlogError::invariant("Unexpected Comments moderation recovery outcome")),
+            };
+        }
         let record = call_comments_port(
             tenant_id,
             timeout,
-            self.require_comments_thread_port()?.set_comment_status(
-                context,
-                comment_id,
-                ApiSetCommentStatusRequest {
-                    status: input.status.into(),
-                    fallback_locale: fallback_locale.map(str::to_owned),
-                },
-            ),
+            self.require_comments_thread_port()?.set_comment_status(context, comment_id, request),
         )
         .await?;
         Self::map_comment_record(record)
@@ -346,6 +308,7 @@ impl CommentService {
         comment_id: Uuid,
         security: SecurityContext,
         command_id: Uuid,
+        expected_revision: i64,
     ) -> BlogResult<()> {
         if tenant_id.is_nil() {
             return Err(BlogError::validation("Tenant ID must not be nil"));
@@ -357,24 +320,9 @@ impl CommentService {
             return Err(BlogError::validation("Command ID must not be nil"));
         }
         enforce_scope(&security, Resource::Comments, Action::Delete)?;
-        let timeout = self.comments_port_timeout(tenant_id).await;
-        let context = comments_read_port_context(
-            tenant_id,
-            &SecurityContext::system(),
-            PLATFORM_FALLBACK_LOCALE,
-            comment_id,
-            timeout,
-        )?;
-        let existing = call_comments_port(
-            tenant_id,
-            timeout,
-            self.require_comments_thread_port()?
-                .get_comment(context, comment_id, None),
-        )
-        .await?;
-        let post_id = Self::ensure_blog_target(&existing)?;
-        self.ensure_post_exists(tenant_id, post_id).await?;
-
+        if expected_revision <= 0 {
+            return Err(BlogError::validation("Expected comment revision must be positive"));
+        }
         let timeout = self.comments_port_timeout(tenant_id).await;
         let context = comments_write_port_context(
             tenant_id,
@@ -385,14 +333,58 @@ impl CommentService {
             command_id,
             timeout,
         )?;
+        if let Err(error) = self.check_comment_write_target(tenant_id, comment_id, PLATFORM_FALLBACK_LOCALE, None, timeout).await {
+            return match self.recover_comment_write(tenant_id, timeout, context, comment_id, CommentRecoveryCommand::Delete(Some(expected_revision))).await? {
+                CommentRecoveryOutcome::Deleted => Ok(()),
+                CommentRecoveryOutcome::NotTerminal => Err(error),
+                CommentRecoveryOutcome::Comment(_) => Err(BlogError::invariant("Unexpected Comments deletion recovery outcome")),
+            };
+        }
         call_comments_port(
             tenant_id,
             timeout,
             self.require_comments_thread_port()?
-                .delete_comment(context, comment_id),
+                .delete_comment(context, comment_id, Some(expected_revision)),
         )
         .await?;
 
         Ok(())
+    }
+
+    async fn check_comment_write_target(
+        &self,
+        tenant_id: Uuid,
+        comment_id: Uuid,
+        locale: &str,
+        fallback_locale: Option<&str>,
+        timeout: Duration,
+    ) -> BlogResult<()> {
+        let context = comments_read_port_context(
+            tenant_id, &SecurityContext::system(), locale, comment_id, timeout,
+        )?;
+        let existing = call_comments_port(
+            tenant_id, timeout,
+            self.require_comments_thread_port()?.get_comment(context, comment_id, fallback_locale.map(str::to_owned)),
+        ).await?;
+        let post_id = Self::ensure_blog_target(&existing)?;
+        self.ensure_post_exists(tenant_id, post_id).await
+    }
+
+    /// Recovery is read-only even when the target disappeared. Never execute
+    /// a fresh Comments mutation after Blog's live target check failed.
+    async fn recover_comment_write(
+        &self,
+        tenant_id: Uuid,
+        timeout: Duration,
+        context: PortContext,
+        comment_id: Uuid,
+        command: CommentRecoveryCommand,
+    ) -> BlogResult<CommentRecoveryOutcome> {
+        call_comments_port(
+            tenant_id, timeout,
+            self.require_comments_thread_port()?.recover_comment_command(
+                context, comment_id, TARGET_TYPE_BLOG_POST.to_string(), command,
+            ),
+        ).await
     }
 }

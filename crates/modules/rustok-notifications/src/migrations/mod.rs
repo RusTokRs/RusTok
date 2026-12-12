@@ -7,6 +7,9 @@ mod m20260726_000015_populate_notification_group_keys;
 mod m20260726_000016_add_notification_group_summary_index;
 mod m20261204_000017_fix_notification_tenant_guard;
 mod m20261206_000018_create_mention_email_enrollment;
+mod m20261211_000019_create_fanout_cursor_history;
+mod m20261211_000020_bind_mention_email_enrollment;
+mod m20261211_000021_record_mention_email_reconciliation;
 
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::MigrationTrait;
@@ -22,6 +25,9 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20260726_000016_add_notification_group_summary_index::Migration),
         Box::new(m20261204_000017_fix_notification_tenant_guard::Migration),
         Box::new(m20261206_000018_create_mention_email_enrollment::Migration),
+        Box::new(m20261211_000019_create_fanout_cursor_history::Migration),
+        Box::new(m20261211_000020_bind_mention_email_enrollment::Migration),
+        Box::new(m20261211_000021_record_mention_email_reconciliation::Migration),
     ]
 }
 
@@ -62,6 +68,18 @@ pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
         MigrationDependencyDescriptor::new(
             "m20261206_000018_create_mention_email_enrollment",
             vec!["m20261204_000017_fix_notification_tenant_guard"],
+        ),
+        MigrationDependencyDescriptor::new(
+            "m20261211_000019_create_fanout_cursor_history",
+            vec!["m20261206_000018_create_mention_email_enrollment"],
+        ),
+        MigrationDependencyDescriptor::new(
+            "m20261211_000020_bind_mention_email_enrollment",
+            vec!["m20261211_000019_create_fanout_cursor_history"],
+        ),
+        MigrationDependencyDescriptor::new(
+            "m20261211_000021_record_mention_email_reconciliation",
+            vec!["m20261211_000020_bind_mention_email_enrollment"],
         ),
     ]
 }

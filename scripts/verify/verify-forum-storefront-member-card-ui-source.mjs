@@ -101,7 +101,7 @@ for (const marker of [
 ]) need(graphql, marker, "FORUM-15E GraphQL transport baseline");
 for (const marker of [
   "Permission::FORUM_TOPICS_READ",
-  "ForumMemberCardService::new(db.clone())",
+  "ForumMemberCardService::from_host(&runtime_ctx)",
 ]) need(native, marker, "FORUM-15E native transport baseline");
 
 if (failures.length > 0) {

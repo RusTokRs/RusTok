@@ -102,3 +102,13 @@ pub fn ConfirmDialog() -> impl IntoView {
 Use `Textarea render_value=true` to include an escaped initial value in a
 server-rendered form that must submit without hydration. It preserves leading
 blank lines and defaults to off.
+
+## Retained browser commands
+
+`retained_journal` provides a browser-only IndexedDB compare/exchange adapter for
+small, actor-scoped command records. Module transports own the key and typed
+encoding. Reads migrate an exact validated sessionStorage predecessor once;
+conflicting records fail closed. Writes and deletion resolve only after the
+read/write transaction commits. It never stores credentials or sends commands.
+Identical requests may still be retried concurrently; the owner receipt is the
+mutation authority. Unavailable storage rejects writes rather than falling back.

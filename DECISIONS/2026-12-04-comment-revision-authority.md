@@ -2,7 +2,7 @@
 
 - Date: 2026-12-04
 - Decision status: Accepted
-- Amended: 2026-12-04
+- Amended: 2026-12-11
 - Implementation status: In progress
 - Owners: rustok-comments / rustok-blog
 - Extends: [Comments-to-Blog reply count projection](./2026-07-16-comments-blog-event-projection.md)
@@ -23,8 +23,34 @@ owner port can already provide and require a wire-schema/digest cutover.
 Comments owns a positive, durable per-comment revision on its comment row.
 Create initializes it to 1; each committed body change, moderation transition
 or soft deletion advances it exactly once under the owner mutation lock.
-Identical body/status requests are no-ops. This revision remains owner-local
-metadata; Blog does not consume it as a cross-module causal frontier.
+Identical body/status requests are no-ops only after applicable preconditions
+are satisfied. Comments publishes the observed owner revision with moderation
+queue items. Blog echoes this value as an exact command precondition, not as a
+cross-module causal frontier. Read status, revision and localized body within
+one owner database snapshot. For every reviewed status, body update or delete
+command, compare its positive expected revision with the current revision after
+acquiring the thread and live comment locks, before any mutation or no-op admission.
+The trusted system-only compensation for an already created comment whose Blog
+target policy disappeared is not a reviewed decision and retains its original
+revision-independent delete receipt identity. A user or delegated user cannot
+omit the expected revision. A mismatch is a typed conflict and makes no
+state/event change. The expected revision participates in receipt identity;
+terminal exact replay observes the existing receipt without re-executing CAS.
+Only a confirmed failed moderation receipt exposes the terminal
+`comments.moderation_stale_revision` code for revision conflicts; other
+confirmed domain failures use `comments.moderation_rejected`. Attempt-local
+conflicts and authorization failures are not terminal receipt evidence.
+Browser-facing GraphQL transports use a decimal string to preserve BIGINT
+precision. The standalone Comments admin uses the selected durable owner port with the same
+required precondition. Legacy successful receipts may omit revision; live reads always
+provide it.
+
+Thread open/close has an independent positive `comment_threads.status_revision`.
+Creation initializes it to 1; only a real thread status transition advances it.
+Counter/position maintenance does not invalidate a reviewed status decision.
+Both current owner selectors compare the expected status revision under the
+tenant-qualified writer fence, before even a no-op. The native admin echoes the
+reviewed thread revision. The owner port now supports exact durable replay bound to the authenticated actor and reviewed thread ID; the status transition and receipt completion commit together. Remote user commands use signed delegation. Native admin dispatch and retained retry now use the selected port and the same per-principal IndexedDB journal as comment moderation. Blog and Comments moderation use atomic browser compare/exchange, preserving exact prior command identities and rejecting different predecessors; browser storage is a recovery aid, not the authority for mutation or receipt identity. Stop old status writers before the forward migration.
 
 Existing CommentCreated, CommentUpdated, CommentStatusChanged and CommentDeleted
 events are invalidation signals for Blog's derived public count, not visibility
@@ -84,7 +110,8 @@ private Comments tables.
 ## Non-goals
 
 No global event sequence, shared cross-owner database transaction, synchronous
-Blog write dependency, new event schema or public editor CAS contract is introduced.
+Blog write dependency, new event schema or new mounted public editor is introduced.
+The existing Blog REST edit/delete commands require CAS.
 
 ## Data, transaction, and concurrency boundary
 
@@ -183,11 +210,11 @@ end-to-end acceptance is claimed.
 
 ## Consequences
 
-The Comments owner remains the single state authority. Its internal revision
-is distinct from thread position and Blog's post projection generation, but is
-not exposed by the current Comments DTO/port contract and is not consumed by
-Blog. Audit for any other owner-local consumer; if none exists, remove this
-unused state in a forward migration rather than retaining it for a superseded
-event design. The Blog consumer cutover and fail-closed degraded-read policy are implemented;
+The Comments owner remains the single state authority. Its revision is distinct
+from thread position and Blog's post projection generation. It is exposed for
+moderation and edit/delete admission through the read/command contract, never for event ordering.
+Coordinate clients and provider deployment: old unresolved user write receipts
+and journals without an expected revision must be reconciled, not replayed as
+new decisions with fabricated versions. No new event schema is introduced. The Blog consumer cutover and fail-closed degraded-read policy are implemented;
 the decision remains in progress until the command has been run for every tenant
 and PostgreSQL acceptance is complete.

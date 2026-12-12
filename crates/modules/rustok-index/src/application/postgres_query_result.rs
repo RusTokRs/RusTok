@@ -398,7 +398,9 @@ fn expected_columns(plan: &ExecutableQueryPlan) -> Vec<CompiledQueryColumn> {
     columns
 }
 
-fn expected_many_relations(plan: &ExecutableQueryPlan) -> Vec<CompiledManyRelationColumn> {
+pub(super) fn expected_many_relations(
+    plan: &ExecutableQueryPlan,
+) -> Vec<CompiledManyRelationColumn> {
     plan.many_projections
         .iter()
         .enumerate()
@@ -516,11 +518,7 @@ fn decode_row(
             }
         }
     }
-    let nested_relations = compiled
-        .many_relations
-        .iter()
-        .map(|column| decode_nested_relation(row, &column.output_alias, &column.projection))
-        .collect::<Result<Vec<_>, _>>()?;
+    let nested_relations = decode_nested_relations(compiled, row)?;
 
     Ok(DecodedRow {
         item: IndexQueryItem {
@@ -601,6 +599,17 @@ fn decode_target_identity(
         )
     };
     Ok((entity_id, locale))
+}
+
+pub(super) fn decode_nested_relations(
+    compiled: &CompiledPostgresQuery,
+    row: &CompiledPostgresRow,
+) -> Result<Vec<IndexNestedRelationProjection>, PostgresQueryDecodeError> {
+    compiled
+        .many_relations
+        .iter()
+        .map(|column| decode_nested_relation(row, &column.output_alias, &column.projection))
+        .collect::<Result<Vec<_>, _>>()
 }
 
 fn decode_nested_relation(

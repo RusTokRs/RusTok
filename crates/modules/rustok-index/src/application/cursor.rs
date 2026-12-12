@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
@@ -7,11 +9,13 @@ use crate::domain::MAX_QUERY_CURSOR_BYTES;
 use uuid::Uuid;
 
 use crate::domain::{
-    FieldPath, FilterExpr, IndexQuery, IndexValue, IndexValueType, LocaleKey, OrderExpr,
+    FieldPath, FilterExpr, IndexQuery, IndexValue, IndexValueType, LinkName, LocaleKey, OrderExpr,
     SchemaFingerprint, SchemaRef,
 };
 
-use super::{QueryValidationError, SchemaRegistry, SchemaRegistryError};
+use super::{
+    AggregateOrderValidationError, QueryValidationError, SchemaRegistry, SchemaRegistryError,
+};
 
 const CURSOR_VERSION: u8 = 1;
 const SCOPED_CURSOR_VERSION: u8 = 2;
@@ -21,7 +25,7 @@ const CHECKSUM_LEN: usize = 16;
 ///
 /// Tenant, schema, locale, order values, and entity identity remain explicit.
 /// Production continuation tokens must be encoded with `encode_for_query`, which
-/// adds a separate filter/order query fingerprint around this payload.
+/// adds a query fingerprint covering filter, order, and referenced link paths.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IndexCursor {
     pub tenant_id: Uuid,
@@ -45,6 +49,7 @@ struct CursorQueryIdentity<'a> {
     locale: &'a Option<LocaleKey>,
     filter: &'a Option<FilterExpr>,
     order_by: &'a [OrderExpr],
+    root_links: BTreeSet<&'a LinkName>,
 }
 
 #[derive(Debug, Error)]
@@ -71,6 +76,8 @@ pub enum CursorValidationError {
     #[error(transparent)]
     Query(#[from] QueryValidationError),
     #[error(transparent)]
+    Aggregate(#[from] AggregateOrderValidationError),
+    #[error(transparent)]
     Registry(#[from] SchemaRegistryError),
     #[error("cursor tenant does not match query tenant")]
     TenantMismatch,
@@ -80,7 +87,7 @@ pub enum CursorValidationError {
     SchemaFingerprintMismatch,
     #[error("cursor locale does not match query locale")]
     LocaleMismatch,
-    #[error("cursor query fingerprint does not match filter/order semantics")]
+    #[error("cursor query fingerprint does not match filters, order, or referenced link paths")]
     QueryFingerprintMismatch,
     #[error("cursor contains {actual} order values but query defines {expected} order expressions")]
     OrderArityMismatch { expected: usize, actual: usize },
@@ -114,13 +121,13 @@ impl CursorCodec {
         decode_payload(encoded, CURSOR_VERSION)
     }
 
-    /// Encode a production continuation token bound to filter and order semantics.
+    /// Encode a production continuation token bound to filter, order, and referenced link paths.
     pub fn encode_for_query(
         cursor: &IndexCursor,
         query: &IndexQuery,
         registry: &SchemaRegistry,
     ) -> Result<String, CursorValidationError> {
-        validate_cursor(cursor, query, registry)?;
+        validate_scoped_cursor(cursor, query, registry)?;
         let envelope = ScopedCursorEnvelope {
             query_fingerprint: query_fingerprint(query)?,
             cursor: cursor.clone(),
@@ -138,6 +145,7 @@ impl CursorCodec {
         registry: &SchemaRegistry,
     ) -> Result<IndexCursor, CursorValidationError> {
         let cursor = Self::decode(encoded)?;
+        registry.validate_query(query)?;
         validate_cursor(&cursor, query, registry)?;
         Ok(cursor)
     }
@@ -149,10 +157,11 @@ impl CursorCodec {
         registry: &SchemaRegistry,
     ) -> Result<IndexCursor, CursorValidationError> {
         let envelope: ScopedCursorEnvelope = decode_payload(encoded, SCOPED_CURSOR_VERSION)?;
+        query.validate_shape().map_err(QueryValidationError::from)?;
         if envelope.query_fingerprint != query_fingerprint(query)? {
             return Err(CursorValidationError::QueryFingerprintMismatch);
         }
-        validate_cursor(&envelope.cursor, query, registry)?;
+        validate_scoped_cursor(&envelope.cursor, query, registry)?;
         Ok(envelope.cursor)
     }
 }
@@ -212,13 +221,61 @@ fn query_fingerprint(query: &IndexQuery) -> Result<[u8; 32], CursorCodecError> {
         locale: &query.scope.locale,
         filter: &query.filter,
         order_by: &query.order_by,
+        // A projection-only link can affect root membership under availability
+        // admission. Bind the link set, not the selected columns on each link.
+        root_links: query
+            .referenced_paths()
+            .into_iter()
+            .filter_map(|path| path.links().first())
+            .collect(),
     };
     let bytes = postcard::to_stdvec(&identity)?;
     let mut hasher = Sha256::new();
-    hasher.update(b"rustok-index-cursor-query-v1");
+    hasher.update(b"rustok-index-cursor-query-v2");
     hasher.update((bytes.len() as u64).to_be_bytes());
     hasher.update(bytes);
+    // Preserve shallow tokens while extending the identity for governed deep links.
+    hash_referenced_link_paths(&mut hasher, query, 2)?;
     Ok(hasher.finalize().into())
+}
+
+// Projection-only paths affect membership under current-target admission,
+// even when neither the filter nor the order refers to that relation.
+pub(super) fn hash_referenced_link_paths(
+    hasher: &mut Sha256,
+    query: &IndexQuery,
+    minimum_depth: usize,
+) -> Result<(), postcard::Error> {
+    let paths = query
+        .referenced_paths()
+        .into_iter()
+        .map(FieldPath::links)
+        .filter(|path| path.len() >= minimum_depth)
+        .collect::<BTreeSet<_>>();
+    if !paths.is_empty() {
+        let bytes = postcard::to_stdvec(&paths)?;
+        hasher.update(b"rustok-index-cursor-link-paths-v1");
+        hasher.update((bytes.len() as u64).to_be_bytes());
+        hasher.update(bytes);
+    }
+    Ok(())
+}
+
+fn validate_scoped_cursor(
+    cursor: &IndexCursor,
+    query: &IndexQuery,
+    registry: &SchemaRegistry,
+) -> Result<(), CursorValidationError> {
+    if query
+        .order_by
+        .iter()
+        .any(|order| order.direction.aggregate().is_some())
+    {
+        registry.validate_query_with_aggregate_ordering(query)?;
+    } else {
+        registry.validate_query(query)?;
+    }
+    validate_cursor(cursor, query, registry)
 }
 
 fn validate_cursor(
@@ -226,7 +283,6 @@ fn validate_cursor(
     query: &IndexQuery,
     registry: &SchemaRegistry,
 ) -> Result<(), CursorValidationError> {
-    registry.validate_query(query)?;
     if cursor.tenant_id != query.scope.tenant_id {
         return Err(CursorValidationError::TenantMismatch);
     }

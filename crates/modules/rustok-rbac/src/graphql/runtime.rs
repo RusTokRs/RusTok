@@ -12,6 +12,7 @@ pub enum RbacGraphqlRoleWriteError {
     #[error("role assignment conflict: {0}")]
     Conflict(String),
     #[error("role assignment failed: {0}")]
+    /// Server-side diagnostic. The public GraphQL adapter must redact it.
     Internal(String),
 }
 
@@ -34,6 +35,20 @@ pub trait RbacGraphqlRoleWriter: Send + Sync {
     ) -> Result<Vec<RbacAssignableRole>, RbacGraphqlRoleWriteError> {
         Err(RbacGraphqlRoleWriteError::Internal(
             "RBAC host must implement assignment role choices".to_string(),
+        ))
+    }
+
+    /// Read-only history in the same verified control-plane session.
+    async fn list_role_assignment_history(
+        &self,
+        _tenant_id: Uuid,
+        _actor_id: Uuid,
+        _session_id: Uuid,
+        _filters: crate::RoleAssignmentHistoryFilters,
+        _after: Option<String>,
+    ) -> Result<crate::RoleAssignmentHistoryPage, RbacGraphqlRoleWriteError> {
+        Err(RbacGraphqlRoleWriteError::Internal(
+            "RBAC role history is unavailable".into(),
         ))
     }
 

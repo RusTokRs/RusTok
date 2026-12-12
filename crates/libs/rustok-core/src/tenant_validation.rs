@@ -207,13 +207,14 @@ impl TenantIdentifierValidator {
     /// * `raw` - The raw hostname to validate
     ///
     /// # Returns
-    /// * `Ok(String)` - The sanitized hostname (trimmed and lowercased)
+    /// * `Ok(String)` - The canonical ASCII hostname (lowercase without the DNS root dot)
     /// * `Err(TenantValidationError)` - If validation fails
     ///
     /// # Security
     /// - Trims whitespace
-    /// - Converts to lowercase
-    /// - Validates length (max 253 characters per RFC 1035)
+    /// - Removes at most one final DNS root dot
+    /// - Folds ASCII case only; international names must be supplied as A-labels
+    /// - Validates length (max 253 characters excluding the root dot)
     /// - Ensures only valid hostname characters
     /// - Validates domain labels
     ///
@@ -226,12 +227,11 @@ impl TenantIdentifierValidator {
     /// assert!(TenantIdentifierValidator::validate_host("invalid host").is_err());
     /// ```
     pub fn validate_host(raw: &str) -> Result<String, TenantValidationError> {
-        let sanitized = raw.trim().to_lowercase();
-
-        // Check for empty
-        if sanitized.is_empty() {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
             return Err(TenantValidationError::Empty);
         }
+        let sanitized = trimmed.strip_suffix('.').unwrap_or(trimmed);
 
         // Check maximum length (RFC 1035)
         if sanitized.len() > 253 {
@@ -260,7 +260,7 @@ impl TenantIdentifierValidator {
             }
         }
 
-        Ok(sanitized)
+        Ok(sanitized.to_ascii_lowercase())
     }
 
     /// Validates any tenant identifier by auto-detecting the type
@@ -432,7 +432,7 @@ mod tests {
     #[test]
     fn test_validate_host_normalization() {
         assert_eq!(
-            TenantIdentifierValidator::validate_host("  Example.COM  "),
+            TenantIdentifierValidator::validate_host("  Example.COM.  "),
             Ok("example.com".to_string())
         );
     }
@@ -442,13 +442,24 @@ mod tests {
         assert!(TenantIdentifierValidator::validate_host("").is_err());
         assert!(TenantIdentifierValidator::validate_host("invalid host").is_err());
         assert!(TenantIdentifierValidator::validate_host("example..com").is_err());
+        assert!(TenantIdentifierValidator::validate_host("example.com..").is_err());
+        assert!(TenantIdentifierValidator::validate_host(".").is_err());
+        assert!(TenantIdentifierValidator::validate_host("example.com .").is_err());
+        assert!(TenantIdentifierValidator::validate_host("example.com:443").is_err());
+        assert!(TenantIdentifierValidator::validate_host("K.example").is_err());
         assert!(TenantIdentifierValidator::validate_host("-example.com").is_err());
         assert!(TenantIdentifierValidator::validate_host("example-.com").is_err());
     }
 
     #[test]
     fn test_validate_host_too_long() {
-        let long = format!("{}.com", "a".repeat(250));
+        let max = format!("{0}.{0}.{0}.{1}", "a".repeat(63), "b".repeat(61));
+        assert_eq!(max.len(), 253);
+        assert_eq!(
+            TenantIdentifierValidator::validate_host(&format!("{max}.")),
+            Ok(max.clone())
+        );
+        let long = format!("{max}b.");
         assert!(matches!(
             TenantIdentifierValidator::validate_host(&long),
             Err(TenantValidationError::HostnameTooLong)

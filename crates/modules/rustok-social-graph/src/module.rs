@@ -115,10 +115,10 @@ mod tests {
         assert_eq!(module.kind(), ModuleKind::Optional);
         assert_eq!(module.health().await, HealthStatus::Healthy);
         #[cfg(feature = "index")]
-        assert_eq!(module.dependencies(), &["index", "outbox"]);
+        assert_eq!(module.dependencies(), &["index", "events"]);
         #[cfg(not(feature = "index"))]
-        assert_eq!(module.dependencies(), &["outbox"]);
-        assert_eq!(module.migrations().len(), 4);
-        assert_eq!(module.migration_dependencies().len(), 4);
+        assert_eq!(module.dependencies(), &["events"]);
+        assert_eq!(module.migrations().len(), 12);
+        assert_eq!(module.migration_dependencies().len(), 12);
     }
 }

@@ -81,6 +81,7 @@ sameSet(
     'ListPublicCommentsForTarget',
     'UpdateComment',
     'SetCommentStatus',
+    'SetThreadStatus',
     'DeleteComment',
   ],
   'transport operations',

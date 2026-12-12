@@ -1,10 +1,12 @@
 import { graphqlRequest } from '@/lib/graphql';
 import type { GqlOpts } from './posts';
+import { isDurablePostRejection } from '../model/creation-journal';
 
 export type BlogModerationStatus = 'APPROVED' | 'SPAM' | 'TRASH';
 
 export interface BlogModerationComment {
   id: string;
+  revision: string;
   effectiveLocale: string;
   authorId: string | null;
   contentPreview: string;
@@ -23,15 +25,15 @@ query BlogModerationComments($postId: UUID!, $locale: String, $page: Int!, $perP
   post(id: $postId, locale: $locale) {
     moderationComments(locale: $locale, page: $page, perPage: $perPage) {
       total
-      items { id effectiveLocale authorId contentPreview status parentCommentId createdAt }
+      items { id revision effectiveLocale authorId contentPreview status parentCommentId createdAt }
     }
   }
 }
 `;
 
 const MODERATE_COMMENT_MUTATION = `
-mutation ModerateBlogComment($id: UUID!, $commandId: UUID!, $status: BlogCommentModerationStatus!, $locale: String) {
-  moderateComment(id: $id, commandId: $commandId, status: $status, locale: $locale)
+mutation ModerateBlogComment($id: UUID!, $commandId: UUID!, $expectedRevision: String!, $status: BlogCommentModerationStatus!, $locale: String) {
+  moderateComment(id: $id, commandId: $commandId, expectedRevision: $expectedRevision, status: $status, locale: $locale)
 }
 `;
 
@@ -62,29 +64,47 @@ export async function listBlogModerationComments(
   return response.post.moderationComments;
 }
 
+export interface ModerationInput {
+  id: string;
+  commandId: string;
+  expectedRevision: string;
+  status: BlogModerationStatus;
+  locale: string;
+}
+
+export type ModerationOutcome = 'applied' | 'rejected' | 'stale_revision';
+
 export async function moderateBlogComment(
-  id: string,
-  status: BlogModerationStatus,
-  locale: string,
+  input: ModerationInput,
   opts: GqlOpts
-): Promise<void> {
-  const commandId = crypto.randomUUID();
-  const response = await graphqlRequest<
-    {
-      id: string;
-      commandId: string;
-      status: BlogModerationStatus;
-      locale: string;
-    },
-    { moderateComment: boolean }
-  >(
-    MODERATE_COMMENT_MUTATION,
-    { id, commandId, status, locale },
-    undefined,
-    opts.tenantSlug,
-    { expectedSessionId: opts.expectedSessionId, locale: opts.locale }
-  );
-  if (!response.moderateComment) {
-    throw new Error('Blog comment moderation was rejected by the owner');
+): Promise<ModerationOutcome> {
+  try {
+    const response = await graphqlRequest<
+      {
+        id: string;
+        commandId: string;
+        expectedRevision: string;
+        status: BlogModerationStatus;
+        locale: string;
+      },
+      { moderateComment: boolean }
+    >(
+      MODERATE_COMMENT_MUTATION,
+      input,
+      undefined,
+      opts.tenantSlug,
+      { expectedSessionId: opts.expectedSessionId, locale: opts.locale }
+    );
+    if (response.moderateComment !== true) {
+      throw new Error('Blog comment moderation outcome is unknown');
+    }
+    return 'applied';
+  } catch (error) {
+    if (isDurablePostRejection(error)) {
+      if (typeof error === 'object' && error !== null && 'code' in error &&
+          error.code === 'comments.moderation_stale_revision') return 'stale_revision';
+      return 'rejected';
+    }
+    throw error;
   }
 }

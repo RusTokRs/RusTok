@@ -30,15 +30,16 @@
 - `comments.revision` persists the positive owner mutation revision. Create,
   changed body/status and soft deletion update it transactionally; the
   [revision authority decision](../../../../DECISIONS/2026-12-04-comment-revision-authority.md)
-  keeps this revision owner-local; Blog consumes lifecycle events only as
-  invalidation hints and does not use this field as a causal frontier;
+  keeps this revision Comments-owned; Blog echoes it only as a moderation
+  precondition, and consumes lifecycle events only as invalidation hints,
+  never using this field as a causal frontier;
 - `rustok-blog` uses `CommentsThreadPort` for live public reads and writes. Its
   projection consumes lifecycle events as invalidation hints and re-reads
   the authoritative public count; persisted-count reconciliation and
   PostgreSQL acceptance remain pending;
 - the in-process `CommentsThreadPort` source profile is retained as
   `source_verified_no_compile` by
-  `scripts/verify/verify-comments-port-boundary.mjs`; all seven operations, shared
+  `scripts/verify/verify-comments-port-boundary.mjs`; all eight inventoried operations, shared
   read/write policy, typed errors, richtext, and approved-only public reads are
   locked while the remote adapter and runtime evidence remain pending;
 - shared rich-text/body-format and locale fallback contract are aligned with `rustok-content`;
@@ -73,7 +74,7 @@ publication serving stays available. See the canonical state matrix in
 ## Module-owned admin UI and transport rule
 
 - `rustok-comments-admin` is mounted in Leptos Admin as a module-owned UI at `/modules/comments`.
-- The internal data-layer for the moderation surface is built through `admin/src/transport/mod.rs` facade and `admin/src/transport/native_server_adapter.rs` native `#[server]` calls over `CommentsService`.
+- The internal data-layer for the moderation surface is built through `admin/src/transport/mod.rs` facade and `admin/src/transport/native_server_adapter.rs` native `#[server]` calls: thread reads use `CommentsService`; both comment and thread moderation use the host-selected `CommentsThreadPort` and its durable operation receipts. The IndexedDB journal retains the exact tenant/actor-scoped decision across reload, thread navigation and tab closure while origin storage survives. Atomic predecessor comparison prevents cross-tab replacement; the durable server receipt remains authoritative.
 - The native admin transport consumes host-provided `rustok_api::HostRuntimeContext` for DB access and must not depend on a host-wide `AppContext`.
 - Selected-thread and locale route/query policy belongs to `admin/src/core.rs` and uses shared `UiRouteQueryUpdate`; the Leptos adapter only applies the ready host writer update.
 - Fast boundary guardrail: `npm run verify:comments:admin-boundary` checks the FFA split and documented native-only transport exception.
@@ -91,8 +92,7 @@ The CommentsThreadPort write contract is durable and principal-bound. Comments a
 - the normal create-path only allows `pending|approved`;
 - `spam|trash` are considered moderation statuses and require `comments:moderate`
   or `comments:manage`;
-- thread status changes are made through the service-level
-  `set_thread_status_for_target`, not by direct DB write from the transport layer.
+- Thread status commands use the owner writer fence and reviewed status revision. The durable port uses exact thread identity and the shared owner receipt; the standalone admin uses the selected owner port and retains the exact command in its IndexedDB journal.
 
 ## Observability
 

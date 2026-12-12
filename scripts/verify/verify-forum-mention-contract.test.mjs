@@ -25,9 +25,11 @@ RichTextDocument;
 RichTextNode;
 document: &RichTextDocument;
 collect_document_mentions();
-ProfileService::normalize_handle();
-ProfilesReader;
-ProfileVisibility::Public | ProfileVisibility::Authenticated;
+normalize_profile_handle();
+ProfileMentionReader;
+find_mention_targets();
+profile.tenant_id != tenant_id;
+profile.handle != requested_handle;
 ForumRevisionIdentity;
 impl ForumQuoteReference {}
 pub fn new(target: ForumContentTarget, revision_id: i64) {}
@@ -124,7 +126,7 @@ test("mention verifier rejects synchronous notification delivery", () => {
 test("mention verifier rejects profile internals", () => {
   withFixture({ profilePersistence: true }, (result) => {
     assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /public ProfilesReader boundary/);
+    assert.match(result.stderr, /public ProfileMentionReader boundary/);
   });
 });
 

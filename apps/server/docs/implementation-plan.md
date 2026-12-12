@@ -3734,3 +3734,35 @@ requires reconnecting sockets.
   `IggyConsumerRuntime`, matching the production Events capability.
 - No schema or migration change was needed. Tests are intentionally left for
   the repository owner to run.
+
+## Server audit continuation — Social Graph semantic DLQ claim fencing (2026-12-11)
+
+The decoded Social Graph semantic DLQ receipt was the remaining exception to
+the connector's ambiguous-send policy: it released `publishing` after any
+transport error and allowed an expired claim to be acquired by another
+publisher. The deterministic broker message ID is only supplemental
+deduplication; the Iggy deduplication window is deployment-owned, bounded,
+and may be disabled or expire.
+
+The owner receipt now admits claims only from `reserved`. An active
+`publishing` receipt remains `Busy`; an expired one returns
+`ReconciliationRequired` without changing its original publisher identity.
+The semantic receipt store no longer exposes claim release. Poison construction
+is completed before reservation so a deterministic validation error cannot
+strand a claim.
+
+When the Events callback confirms the physical send but the durable receipt or
+Outbox retention transaction fails, the consumer reports a distinct
+publication-confirmed outcome. The worker then retries only owner receipt /
+Outbox settlement with the original publisher token. It never invokes the
+physical send again. An ambiguous send remains unacknowledged and requires
+operator reconciliation after lease expiry.
+
+SQLite regression coverage now verifies that an expired semantic claim cannot
+be acquired or settled by a replacement publisher, while the original
+publisher can still record its confirmed terminal result. The documented
+command remains
+`cargo test -p rustok-social-graph --features index-consumer index_dlq_receipt::tests -- --nocapture`.
+No compile, formatting, SQLite, PostgreSQL, or broker tests were run here;
+maintainer verification remains pending.
+

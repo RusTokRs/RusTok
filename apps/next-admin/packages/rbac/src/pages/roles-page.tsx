@@ -1,19 +1,22 @@
 'use client';
 
 import * as React from 'react';
+import { useSearchParams } from 'next/navigation';
 import { useTranslations } from '@rustok/next-fluent/client';
 import { useIsModuleEnabled } from '@/shared/hooks/use-enabled-modules';
 import { useRbacReadAccess } from '@/shared/lib/rbac-read-access';
+import { roleHistoryUserFromQuery } from '@/shared/lib/rbac-history-route';
 import { Alert, AlertDescription, AlertTitle } from '@/shared/ui/shadcn/alert';
 import { Button } from '@/shared/ui/shadcn/button';
 import { DataTableSkeleton } from '@/widgets/data-table';
 import { loadRbacOverview, type RbacOverview } from '../api/roles';
 import { RbacView } from '../components/rbac-view';
 
-function OverviewLoader({ tenantSlug, tenantId, expectedSessionId, onAuthorityChanged }: {
+function OverviewLoader({ tenantSlug, tenantId, expectedSessionId, initialHistoryUser, onAuthorityChanged }: {
   tenantSlug: string;
   tenantId: string;
   expectedSessionId: string;
+  initialHistoryUser: string | null;
   onAuthorityChanged: () => void;
 }) {
   const t = useTranslations('rbac');
@@ -42,6 +45,8 @@ function OverviewLoader({ tenantSlug, tenantId, expectedSessionId, onAuthorityCh
   return <RbacView roles={result.data.roles}
     platformPermissions={result.data.platformPermissions}
     writeCapabilities={result.data.rbacWriteCapabilities}
+    historyAllowed={result.data.rbacRoleAssignmentHistoryAllowed}
+    initialHistoryUser={initialHistoryUser}
     onAuthorityChanged={onAuthorityChanged}
     tenantSlug={tenantSlug} tenantId={tenantId} expectedSessionId={expectedSessionId} />;
 }
@@ -50,6 +55,7 @@ export default function RolesPage() {
   const t = useTranslations('rbac');
   const access = useRbacReadAccess();
   const moduleEnabled = useIsModuleEnabled('rbac');
+  const initialHistoryUser = roleHistoryUserFromQuery(useSearchParams());
   if (access.status === 'pending') return <DataTableSkeleton columnCount={3} rowCount={4} />;
   if (access.status !== 'allowed' || !access.scope || !moduleEnabled) return (
     <Alert variant='destructive'>
@@ -58,7 +64,8 @@ export default function RolesPage() {
       <Button variant='outline' onClick={access.retry}>{t('btn-retry')}</Button>
     </Alert>
   );
-  return <OverviewLoader key={access.scope.key}
+  return <OverviewLoader key={JSON.stringify([access.scope.key, initialHistoryUser])}
+    initialHistoryUser={initialHistoryUser}
     tenantSlug={access.scope.tenantSlug} tenantId={access.scope.tenantId}
     expectedSessionId={access.scope.sessionId} onAuthorityChanged={access.retry} />;
 }

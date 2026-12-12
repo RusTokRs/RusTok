@@ -147,6 +147,7 @@ export interface CreatePostInput {
 }
 
 export interface UpdatePostInput {
+  commandId: string;
   locale?: string;
   title?: string;
   content?: RichTextDocument;

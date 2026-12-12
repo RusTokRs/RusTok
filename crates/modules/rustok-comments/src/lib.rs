@@ -61,7 +61,7 @@ pub mod tcp_transport_reload;
 pub use dto::{
     CommentListItem, CommentRecord, CommentStatus, CommentThreadDetail, CommentThreadStatus,
     CommentThreadSummary, CreateCommentInput, GetThreadDetailFilter, ListCommentsFilter,
-    ListThreadsFilter, SetCommentStatusRequest, UpdateCommentInput,
+    ListThreadsFilter, SetCommentStatusRequest, SetThreadStatusRequest, UpdateCommentInput,
 };
 #[cfg(feature = "server")]
 pub use entities::{comment, comment_body, comment_thread, comment_thread_identity_lock};

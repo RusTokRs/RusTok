@@ -1157,6 +1157,16 @@ impl JwtRuntimeSupervisor {
     }
 }
 
+/// The offline journal operator uses the same relay policy configuration as
+/// the serving host; it must never bind an invented default relay policy.
+#[cfg(all(feature = "mod-forum", feature = "mod-social_graph"))]
+pub(crate) async fn load_offline_outbox_relay_config() -> Result<rustok_outbox::RelayConfig> {
+    let config = load_config().await?;
+    let settings = RustokSettings::from_settings(&Some(config.settings))
+        .map_err(|error| Error::BadRequest(format!("Invalid rustok settings: {error}")))?;
+    Ok(crate::services::event_transport_factory::outbox_relay_config(&settings))
+}
+
 async fn load_config() -> Result<HostConfig> {
     let environment = crate::common::settings::resolve_environment_name()
         .map_err(|err| Error::BadRequest(err.to_string()))?;

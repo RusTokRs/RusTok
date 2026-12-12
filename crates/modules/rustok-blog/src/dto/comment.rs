@@ -15,6 +15,8 @@ pub struct CreateCommentInput {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, ToSchema)]
 pub struct UpdateCommentInput {
+    /// Positive owner revision from the reviewed comment.
+    pub expected_revision: i64,
     /// Stable identity of this logical update command. Reuse across retries.
     pub command_id: Uuid,
     pub locale: String,
@@ -41,6 +43,8 @@ impl From<ModerateCommentStatus> for rustok_comments::CommentStatus {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ModerateCommentInput {
+    /// Positive revision of the comment shown to the moderator.
+    pub expected_revision: i64,
     /// Stable identity of this logical moderation command. Reuse across retries.
     pub command_id: Uuid,
     pub status: ModerateCommentStatus,
@@ -80,6 +84,15 @@ pub(crate) fn bounded_comment_page(page: u64, per_page: u64) -> (u64, u64) {
     (page.max(1), per_page.clamp(1, MAX_COMMENTS_PER_PAGE))
 }
 
+/// Public Blog clients share a bounded offset window. Moderation retains its
+/// independent list contract so moderators can reach the entire queue.
+pub(crate) const MAX_PUBLIC_COMMENTS_PAGE: u64 = 10_000;
+
+pub(crate) fn bounded_public_comment_page(page: u64, per_page: u64) -> (u64, u64) {
+    let (page, per_page) = bounded_comment_page(page, per_page);
+    (page.min(MAX_PUBLIC_COMMENTS_PAGE), per_page)
+}
+
 fn default_page() -> u64 {
     1
 }
@@ -91,6 +104,8 @@ fn default_per_page() -> u64 {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CommentResponse {
     pub id: Uuid,
+    /// Exact decimal owner revision; absent only for legacy receipt responses.
+    pub revision: Option<String>,
     pub requested_locale: String,
     pub locale: String,
     pub effective_locale: String,
@@ -107,6 +122,7 @@ pub struct CommentResponse {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CommentListItem {
     pub id: Uuid,
+    pub revision: i64,
     pub locale: String,
     pub effective_locale: String,
     pub post_id: Uuid,
@@ -135,6 +151,7 @@ mod tests {
         .expect("test richtext");
         CommentResponse {
             id: Uuid::new_v4(),
+            revision: Some("9007199254740993".into()),
             requested_locale: "en".into(),
             locale: "en".into(),
             effective_locale: "en".into(),
@@ -183,8 +200,18 @@ mod tests {
     }
 
     #[test]
+    fn public_comment_offsets_are_bounded_without_truncating_moderation() {
+        use super::{MAX_COMMENTS_PER_PAGE, MAX_PUBLIC_COMMENTS_PAGE, bounded_comment_page, bounded_public_comment_page};
+
+        assert_eq!(bounded_public_comment_page(0, 0), (1, 1));
+        assert_eq!(bounded_public_comment_page(u64::MAX, u64::MAX), (MAX_PUBLIC_COMMENTS_PAGE, MAX_COMMENTS_PER_PAGE));
+        assert_eq!(bounded_comment_page(MAX_PUBLIC_COMMENTS_PAGE + 1, 20), (MAX_PUBLIC_COMMENTS_PAGE + 1, 20));
+    }
+
+    #[test]
     fn moderate_comment_input_serde_snake_case_status() {
         let payload = ModerateCommentInput {
+            expected_revision: 42,
             command_id: Uuid::new_v4(),
             status: ModerateCommentStatus::Approved,
             locale: Some("en".to_string()),
@@ -192,6 +219,7 @@ mod tests {
 
         let value = serde_json::to_value(payload).expect("serialize moderation payload");
         assert_eq!(value["status"], "approved");
+        assert_eq!(value["expected_revision"], 42);
         assert_eq!(value["locale"], "en");
     }
 }

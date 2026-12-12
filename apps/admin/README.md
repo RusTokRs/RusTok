@@ -20,17 +20,33 @@
 
 ## Build composition
 
-Default builds select Blog, Forum, Forms and AI UI through explicit
-`ui-*` features. Without default features, `ssr`, `csr` and `hydrate`
+Default builds select Blog, Forum, Forms, AI, Order and Commerce UI through
+explicit `ui-*` features. Without default features, `ssr`, `csr` and `hydrate`
 do not select these packages on their own. AI uses `ui-ai`; Blog's optional
 draft integration uses a weak AI feature edge and cannot activate AI.
 Embedded server SSR selects AI UI only with `mod-ai`; manifest-driven
 standalone/hydration plans select it only with AI membership. Developer
-default Trunk and cargo-leptos profiles retain AI UI. This does not yet
-remove other optional backend/UI dependencies from a Core-only build.
+default Trunk and cargo-leptos profiles retain AI, Order and Commerce UI.
+`ui-order` and `ui-commerce` follow independent reviewed module membership
+in native Admin plans. Embedded SSR forwards them from `mod-order` and
+`mod-commerce` only when Admin is also selected; render-mode features do not
+force either package. This does not admit live membership changes or prove
+physical Core-only composition.
 Blog and Forum Install/Uninstall queue candidates from their target snapshots.
 Build progress does not change the Installed list or the serving menu. A successful
 build is not activation; the running platform keeps its previous selection.
+
+For an isolated release build, run `scripts/build/build-embedded-admin.sh
+--offline --tool-root <preinstalled-trunk-root> --target-dir <fresh-target>`
+with an explicit `RUSTOK_MODULES_MANIFEST` and its lowercase
+`RUSTOK_MODULES_MANIFEST_SHA256`. This uses the same manifest resolver as the
+release recipe, stages a digest-checked snapshot, requires the installed
+`wasm32-unknown-unknown` standard library, and runs Cargo, npm and Trunk in
+offline mode. Provision Trunk 0.21.14, matching wasm-bindgen and wasm-opt,
+Node/npm and the dependency caches in the build image before execution. A
+cache miss is a build failure, not permission to fetch. Both dependency locks
+must remain unchanged. This builds the Admin browser output; it does not
+sign, publish, or activate a release.
 
 The platform Install/Uninstall controls request a dependency preview before
 confirmation. The read-only GraphQL query uses the same operator authorization
@@ -77,3 +93,11 @@ The SSR Auth refresh envelope and transition ownership are documented in
 [the host session contract](./docs/README.md#ssr-auth-cookie-transition-ownership).
 Native cookie cutover requires old session revocation and fresh sign-in;
 mounted browser and replica tests remain pending.
+
+### Users navigation
+
+The Auth manifest declares the Users shell audience with
+`nav_permissions_any = ["users:list", "users:create"]`. The Leptos shell and
+route use the verified Auth permission projection; the server still
+authorizes each read and write. A create-only operator does not receive the
+directory list. Other management links keep their existing admission rules.

@@ -4,6 +4,7 @@ use rustok_ui_core::UiRouteContext;
 
 #[component]
 pub fn AuthAdmin() -> impl IntoView {
+    let users_access = super::users::use_user_directory_access();
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let locale_stored = StoredValue::new(route_context.locale);
     let t_local = move |key: &str, fallback: &str| {
@@ -32,6 +33,7 @@ pub fn AuthAdmin() -> impl IntoView {
             </header>
 
             <div class="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+                <Show when=move || users_access.get().can_open()>
                 <a href="/users" class="group block rounded-2xl border bg-card p-5 shadow-sm transition-all hover:border-indigo-500/50 hover:shadow-md">
                     <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 transition-colors group-hover:bg-indigo-100">
                         <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -48,6 +50,7 @@ pub fn AuthAdmin() -> impl IntoView {
                         {t_local("authAdmin.usersAction", "Open Workspace ->")}
                     </div>
                 </a>
+                </Show>
 
                 <a href="/apps" class="group block rounded-2xl border bg-card p-5 shadow-sm transition-all hover:border-indigo-500/50 hover:shadow-md">
                     <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 transition-colors group-hover:bg-indigo-100">

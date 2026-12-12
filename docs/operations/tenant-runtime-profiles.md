@@ -6,21 +6,27 @@
 
 ## Profiles
 
-| Profile | Tenant source | `tenant.enabled` compatibility value | Production |
+| Profile | Tenant source | `tenant.enabled` if supplied | Production |
 | --- | --- | --- | --- |
 | `multi_tenant` | Request-derived through the configured resolution mode | `true` | Allowed |
 | `single_tenant` | `tenant.default_id` | `false` | Allowed |
 | `development` | Request-derived; optional default-tenant fallback | `true` | Forbidden |
 
-`tenant.enabled` remains temporarily as a compatibility field. Startup validation rejects any disagreement between it and `tenant.profile`; runtime behavior is selected by the profile, not by the boolean.
+Omit `tenant.enabled` in new configurations. Older configurations may supply it as an assertion: startup rejects any disagreement with `tenant.profile`. The profile alone selects runtime behavior.
 
 ## Resolution modes
 
 Request-derived profiles use the typed `tenant.resolution` value:
 
 - `header`: resolve from `tenant.header_name`, with the compatibility `X-Tenant-Slug` assertion supported.
-- `host` and `domain`: resolve from the validated effective host.
+- `host`: resolve from the validated effective host. Existing `domain` configuration is accepted as an alias and normalizes to `host` (including its metric label).
 - `subdomain`: select the most specific (longest matching) explicitly configured `tenant.base_domains` entry, independent of list order, then extract exactly one tenant label. An exact configured base is never a tenant, even when nested under another configured base. Reject nested labels without falling back to a less-specific base.
+
+Host routing and configured base domains use lowercase ASCII names and
+accept one final DNS root dot. Configured entries must be hostnames, not
+URLs or host:port authorities; blank and malformed entries are rejected.
+The trusted HTTP authority may include a port, which is separated before
+hostname validation.
 
 Unknown modes fail configuration deserialization. There is no catch-all runtime fallback.
 
@@ -38,12 +44,28 @@ Production rejects the entire `development` profile, even when fallback is disab
 
 ### Production multi-tenant
 
+Use one stable workspace subdomain per tenant as the baseline for a shared
+installation. The hostname selects a tenant, not a user or a role. Auth/RBAC
+and each data owner still enforce tenant access. Channel selects a delivery
+surface only after Tenant selection; creating a Channel web target does not
+register an additional Tenant hostname.
+
 ```yaml
 settings:
   rustok:
     tenant:
       profile: multi_tenant
-      enabled: true
+      resolution: subdomain
+      base_domains: [workspaces.example.com]
+```
+
+For API deployments selecting the tenant explicitly, use the header mode:
+
+```yaml
+settings:
+  rustok:
+    tenant:
+      profile: multi_tenant
       resolution: header
       header_name: X-Tenant-ID
       fallback_mode: disabled
@@ -56,7 +78,6 @@ settings:
   rustok:
     tenant:
       profile: single_tenant
-      enabled: false
       default_id: 00000000-0000-0000-0000-000000000001
       fallback_mode: disabled
 ```
@@ -68,12 +89,64 @@ settings:
   rustok:
     tenant:
       profile: development
-      enabled: true
       resolution: header
       header_name: X-Tenant-ID
       default_id: 00000000-0000-0000-0000-000000000001
       fallback_mode: default_tenant
 ```
+
+## Company lifecycle
+
+The host operator API is available in the `multi_tenant` profile. Initial administrator provisioning uses the Auth owner on PostgreSQL and SQLite. Use the
+existing host authority credential on a trusted operator connection; a
+company admin session or tenant role does not authorize this API. Do not put
+host credentials or initial passwords in browser bundles, URLs or logs.
+
+| Request | Host authority | Effect |
+| --- | --- | --- |
+| `GET /api/operator/tenants` | Read | List companies, including inactive ones; `page` and `per_page` are optional. |
+| `GET /api/operator/tenants/{id}` | Read | Inspect one company by UUID, whether active or inactive. |
+| `POST /api/operator/tenants` | Manage | Create a company with an initial tenant `Admin`. |
+| `PUT /api/operator/tenants/{id}/active` | Manage | Set `is_active` to pause or resume routing to an existing company. |
+
+Creation takes `name`, `slug`, optional `domain` (tenant routing only), and
+`admin` with `email`, `name`, and `password`. Set
+`admin.email_verified` only if the operator has verified the address
+independently. The tenant, initial languages, initial administrator, role and
+tenant creation event commit together. Creation is strict: a repeated slug or
+domain returns a conflict rather than replacing the account or resetting its
+password. If a result is lost, reconcile through the operator list before
+retrying. The API does not delete company data or manage Channel targets.
+Routing caches still follow the host's documented generation/invalidation
+contract across replicas.
+
+### Two-company runtime smoke
+
+The [Tenant Isolation Smoke workflow](../../.github/workflows/tenant-isolation-smoke.yml)
+runs this scenario on its throwaway PostgreSQL database and loopback Rust host,
+with a generated per-run operator credential. To run it manually, use a
+**disposable** loopback host with `profile: multi_tenant` and
+`resolution: header` using `X-Tenant-ID` or `X-Tenant-Slug`.
+Configure a dedicated, test-only host Manage
+credential through `RUSTOK_HOST_AUTHORITY_CREDENTIALS`. Supply the matching
+temporary token to Playwright as `RUSTOK_BROWSER_HOST_OPERATOR_TOKEN` through
+your test environment, not in the command or in version control.
+
+From `apps/next-admin`:
+
+```bash
+RUSTOK_BROWSER_MUTATIONS=1 RUSTOK_BROWSER_MULTI_TENANT=1 \
+  npx --no-install playwright test --config playwright.rust-hosts.config.ts \
+  tests/rust-hosts/tenant-company-isolation.spec.ts
+```
+
+Use `RUSTOK_BROWSER_BASE_URL` if the test host is not on the default loopback
+port. The scenario creates two companies with the same admin email and
+independent credentials. It checks each authenticated directory, host authority
+separation, session revocation, and company suspension/resumption while the
+other company stays usable. It leaves fixture rows in the disposable database.
+Discard that database and the test credential afterward. This check does not
+replace separate worker or multi-replica cache coverage.
 
 ## Observability
 

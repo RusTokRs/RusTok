@@ -12,6 +12,8 @@ import { Input } from '@/shared/ui/shadcn/input';
 import { Label } from '@/shared/ui/shadcn/label';
 import { graphqlRequest } from '@/shared/api/graphql';
 import { useRbacReadAccess } from '@/shared/lib/rbac-read-access';
+import { roleHistoryHref } from '@/shared/lib/rbac-history-route';
+import { useIsModuleEnabled } from '@/shared/hooks/use-enabled-modules';
 import { useDashboardSessionScope, type DashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
@@ -50,6 +52,8 @@ function UserDetailSession({ userId, scope }: { userId: string; scope: Dashboard
   const t = useTranslations('users');
   const access = useRbacReadAccess();
   const canAssignUserRoles = access.canAssignUserRoles && access.scope?.key === scope.key;
+  const rbacEnabled = useIsModuleEnabled('rbac');
+  const canReadRoleHistory = rbacEnabled && access.canReadRoleHistory && access.scope?.key === scope.key;
   const { tenantSlug, tenantId, sessionId } = scope;
   const opts = useMemo(
     () => ({ tenantSlug, tenantId, expectedSessionId: sessionId }),
@@ -147,6 +151,7 @@ function UserDetailSession({ userId, scope }: { userId: string; scope: Dashboard
       <p className='text-muted-foreground text-sm'>{t('detail.loading')}</p>
     );
   if (!user) return <p className='text-sm text-red-600'>{t('detail.empty')}</p>;
+  const historyHref = canReadRoleHistory && user.id === userId.toLowerCase() ? roleHistoryHref(user.id) : null;
 
   return (
     <div className='space-y-4'>
@@ -162,6 +167,11 @@ function UserDetailSession({ userId, scope }: { userId: string; scope: Dashboard
             {canAssignUserRoles && (
               <Button size='sm' variant='outline' onClick={() => setRoleDialogOpen(true)} disabled={isSaving || roleDialogOpen}>
                 {t('action.change.role')}
+              </Button>
+            )}
+            {historyHref && !isSaving && !roleDialogOpen && (
+              <Button variant='outline' size='sm' asChild>
+                <Link href={historyHref} prefetch={false}>{t('detail.roleHistory')}</Link>
               </Button>
             )}
             {user.status !== 'INACTIVE' && (

@@ -10,7 +10,7 @@
 - Request structures:
   - `CommentThreadsRequest`: Thread list query filters (`page`, `per_page`, `target_type`, `thread_status`, `comment_status`).
   - `CommentThreadDetailRequest`: Thread detail query filters (`thread_id`, `locale`, `page`, `per_page`).
-  - `SetThreadStatusCommand`: Thread status command (`thread_id`, `status: CommentThreadStatus`).
+  - `SetThreadStatusCommand`: Thread status command (`thread_id`, `status: CommentThreadStatus`, `expected_revision`).
   - `SetCommentStatusCommand`: Comment status command (`comment_id`, `status: CommentStatus`, `locale`).
 - View models:
   - `CommentThreadListItemViewModel`: Formatted thread list row projection (`id`, `target_label`, `status_label`, `comment_count`).
@@ -24,11 +24,11 @@
 - `CommentsAdminTransportError`: Typed transport error wrapping `ServerFn(String)`.
 - `CommentThreadsPayload`: Paginated thread payload (`items: Vec<CommentThreadSummary>`, `total: u64`).
 - `CommentsAdminTransportPath`: Active transport path indicator (`NativeServer`).
-- Native server adapter executing moderation actions against `rustok_comments::CommentsService`.
+- Native server adapter executes both comment and thread status commands through the host-selected `CommentsThreadPort`; thread reads use `CommentsService`.
 
 ## Platform Capability Bindings
 - Fluid Frontend Architecture (FFA) administration package for `rustok-comments`.
-- Native server functions integration via `HostRuntimeContext`. Comment moderation requires its shared `TransactionalEventBus` and uses `CommentsService::with_event_bus`; no eventless fallback is allowed.
+- Native server functions integration via `HostRuntimeContext`. Comment moderation requires the shared `Arc<dyn CommentsThreadPort>`; no direct-service fallback is allowed.
 - Rich-text comment content rendering via `rustok_ui_leptos::RichTextHtml`.
 - Internationalization via `rustok-ui-i18n`.
 
@@ -42,11 +42,11 @@
 - `CommentsAdmin`: Entrypoint moderation view component.
 - `CommentThreadsRequest`: Validated pagination and filter bounds (`DEFAULT_PAGE_SIZE = 20`, `MAX_PAGE_SIZE = 100`).
 - `CommentThreadDetailRequest`: Validated thread ID and locale bounds.
-- `SetThreadStatusCommand`: Validated non-nil thread UUID and target status.
-- `SetCommentStatusCommand`: Validated non-nil comment UUID, status, and locale.
+- `SetThreadStatusCommand`: Validated non-nil thread UUID, target status and positive expected revision.
+- `SetCommentStatusCommand`: Validated non-nil comment UUID, positive expected revision, status, and locale. `RetainedModeration` additionally binds a non-nil command UUID, tenant/actor scope and fallback locale.
 
 ### Domain Invariants
-- Moderation operations preserve audit integrity and tenant isolation.
+- Moderation operations bind authenticated tenant/actor to the exact retained command and preserve audit integrity. IndexedDB storage is per tenant/actor and browser origin; exact predecessor admission and deletion are atomic, retries retain the original command ID, expected revision, status and locale. Only owner success or confirmed `comments.moderation_rejected` / `comments.moderation_stale_revision` clears the journal. Attempt-local errors remain unresolved. Stale detail keys and late replies cannot dispatch or clear a newer attempt.
 - Zero business logic inside UI view layer; pure state mapping in `core`.
 - Comment content sanitized and rendered via typed rich text projections (`RichTextView`).
 - Native-only comments admin transport exception documented and strictly preserved.
@@ -54,7 +54,7 @@
 - Nil and invalid UUIDs rejected before server function dispatch.
 
 ### Events / Outbox Side Effects
-- Updates comment moderation status and persists moderation audit trail via `CommentsService`.
+- Comment moderation delegates lifecycle mutation and durable receipts to the Comments owner port. Thread-status commands use the same owner receipts and retained decision journal; they do not publish comment lifecycle events.
 
 ### Errors / Failure Codes
 - `CommentsAdminValidationError`:

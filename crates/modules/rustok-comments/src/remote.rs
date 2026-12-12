@@ -7,9 +7,9 @@ use uuid::Uuid;
 
 use crate::dto::{
     CommentListItem, CommentRecord, CreateCommentInput, ListCommentsFilter,
-    SetCommentStatusRequest, UpdateCommentInput,
+    CommentThreadSummary, SetCommentStatusRequest, SetThreadStatusRequest, UpdateCommentInput,
 };
-use crate::ports::CommentsThreadPort;
+use crate::ports::{CommentRecoveryCommand, CommentRecoveryOutcome, CommentsThreadPort};
 
 /// Transport-neutral wire request for a remote `CommentsThreadPort` provider.
 ///
@@ -53,9 +53,21 @@ pub enum CommentsThreadRequest {
         comment_id: Uuid,
         request: SetCommentStatusRequest,
     },
+    SetThreadStatus {
+        context: PortContext,
+        thread_id: Uuid,
+        request: SetThreadStatusRequest,
+    },
     DeleteComment {
         context: PortContext,
         comment_id: Uuid,
+        expected_revision: Option<i64>,
+    },
+    RecoverCommentCommand {
+        context: PortContext,
+        comment_id: Uuid,
+        target_type: String,
+        command: CommentRecoveryCommand,
     },
 }
 
@@ -69,7 +81,9 @@ impl CommentsThreadRequest {
             | Self::ListPublicCommentsForTarget { context, .. }
             | Self::UpdateComment { context, .. }
             | Self::SetCommentStatus { context, .. }
-            | Self::DeleteComment { context, .. } => context,
+            | Self::SetThreadStatus { context, .. }
+            | Self::DeleteComment { context, .. }
+            | Self::RecoverCommentCommand { context, .. } => context,
         }
     }
 }
@@ -79,11 +93,13 @@ impl CommentsThreadRequest {
 #[serde(tag = "result", content = "payload", rename_all = "snake_case")]
 pub enum CommentsThreadResponse {
     Comment(Box<CommentRecord>),
+    Thread(Box<CommentThreadSummary>),
     CommentsPage {
         items: Vec<CommentListItem>,
         total: u64,
     },
     Deleted,
+    Recovered(CommentRecoveryOutcome),
 }
 
 /// Stable provider reply envelope used by concrete remote transports.
@@ -252,10 +268,42 @@ impl CommentsThreadPort for RemoteCommentsThreadPort {
         )
     }
 
+    async fn recover_comment_command(
+        &self,
+        context: PortContext,
+        comment_id: Uuid,
+        target_type: String,
+        command: CommentRecoveryCommand,
+    ) -> Result<CommentRecoveryOutcome, PortError> {
+        context.require_policy(PortCallPolicy::write())?;
+        match self.transport.execute(CommentsThreadRequest::RecoverCommentCommand {
+            context, comment_id, target_type, command,
+        }).await? {
+            CommentsThreadResponse::Recovered(outcome) => Ok(outcome),
+            response => Err(response_mismatch("recover_comment_command", &response)),
+        }
+    }
+
+    async fn set_thread_status(
+        &self,
+        context: PortContext,
+        thread_id: Uuid,
+        request: SetThreadStatusRequest,
+    ) -> Result<CommentThreadSummary, PortError> {
+        context.require_policy(PortCallPolicy::write())?;
+        match self.transport.execute(CommentsThreadRequest::SetThreadStatus {
+            context, thread_id, request,
+        }).await? {
+            CommentsThreadResponse::Thread(thread) => Ok(*thread),
+            response => Err(response_mismatch("set_thread_status", &response)),
+        }
+    }
+
     async fn delete_comment(
         &self,
         context: PortContext,
         comment_id: Uuid,
+        expected_revision: Option<i64>,
     ) -> Result<(), PortError> {
         context.require_policy(PortCallPolicy::write())?;
         match self
@@ -263,6 +311,7 @@ impl CommentsThreadPort for RemoteCommentsThreadPort {
             .execute(CommentsThreadRequest::DeleteComment {
                 context,
                 comment_id,
+                expected_revision,
             })
             .await?
         {

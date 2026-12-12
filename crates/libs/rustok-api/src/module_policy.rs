@@ -34,10 +34,36 @@ pub struct ModuleEffectivePolicyDecisionView {
     #[serde(rename = "moduleSlug")]
     pub module_slug: String,
     pub enabled: bool,
+    /// Why this module was selected (or left unselected) in the same snapshot.
+    #[serde(rename = "selectionSource")]
+    pub selection_source: ModuleEffectivePolicySelectionSource,
     #[serde(rename = "policyRevision")]
     pub policy_revision: String,
     #[serde(rename = "denialReasons")]
     pub denial_reasons: Vec<ModuleEffectivePolicyDenialReasonView>,
+}
+
+/// Public classification of the owner's effective-policy inputs, without raw facts.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum ModuleEffectivePolicySelectionSource {
+    CoreDefault,
+    TenantOverride,
+    ManifestDefault,
+    PolicyDependency,
+    Disabled,
+}
+
+impl ModuleEffectivePolicySelectionSource {
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::CoreDefault => "core-default",
+            Self::TenantOverride => "tenant-override",
+            Self::ManifestDefault => "manifest-default",
+            Self::PolicyDependency => "policy-dependency",
+            Self::Disabled => "disabled",
+        }
+    }
 }
 
 /// Stable, redacted explanation for why a module is unavailable.
@@ -143,12 +169,13 @@ mod tests {
     };
 
     #[test]
-    fn policy_view_uses_the_graphql_field_contract() {
+    fn policy_view_serializes_owner_selection_source() {
         let view = ModuleEffectivePolicyView {
             policy_revision: "sha256:policy".to_string(),
             decisions: vec![ModuleEffectivePolicyDecisionView {
                 module_slug: "product".to_string(),
                 enabled: false,
+                selection_source: super::ModuleEffectivePolicySelectionSource::ManifestDefault,
                 policy_revision: "sha256:policy".to_string(),
                 denial_reasons: vec![
                     ModuleEffectivePolicyDenialReasonView::CoRequisiteUnavailable {
@@ -161,6 +188,11 @@ mod tests {
         let encoded = serde_json::to_value(&view).expect("policy view serializes");
         assert_eq!(encoded["policyRevision"], "sha256:policy");
         assert_eq!(encoded["decisions"][0]["moduleSlug"], "product");
+        assert!(encoded["decisions"][0].get("facts").is_none());
+        assert_eq!(
+            encoded["decisions"][0]["selectionSource"],
+            "manifest-default"
+        );
         assert_eq!(
             encoded["decisions"][0]["denialReasons"][0]["kind"],
             "co_requisite_unavailable"

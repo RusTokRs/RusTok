@@ -97,8 +97,8 @@ mod tests {
         assert_eq!(module.kind(), ModuleKind::Optional);
         assert!(module.dependencies().is_empty());
         assert_eq!(module.health().await, HealthStatus::Healthy);
-        assert_eq!(module.migrations().len(), 9);
-        assert_eq!(module.migration_dependencies().len(), 9);
+        assert_eq!(module.migrations().len(), 12);
+        assert_eq!(module.migration_dependencies().len(), 12);
 
         let mut extensions = ModuleRuntimeExtensions::default();
         module

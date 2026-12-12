@@ -1,29 +1,35 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use sea_orm::sea_query::{Expr, Query};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
-    DbBackend, DbErr, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set,
-    TransactionTrait,
+    AccessMode, ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection,
+    DatabaseTransaction, DbBackend, DbErr, EntityTrait, FromQueryResult, IsolationLevel, Iterable,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select, Set, Statement, TransactionTrait,
+    Value,
 };
 use sha2::{Digest, Sha256};
 use tracing::instrument;
 use uuid::Uuid;
 
-use rustok_core::{events::TransactionalEventBus, generate_id};
+use rustok_core::{
+    events::TransactionalEventBus, generate_id, tenant_validation::TenantIdentifierValidator,
+};
 use rustok_events::DomainEvent;
 
 use crate::dto::{CreateTenantInput, TenantModuleResponse, TenantResponse, UpdateTenantInput};
 use crate::entities::tenant::{self, ActiveModel as TenantActiveModel};
 use crate::entities::tenant_locale::{self, ActiveModel as TenantLocaleActiveModel};
-use crate::entities::tenant_locale_policy_receipt::{
-    self, ActiveModel as TenantLocalePolicyReceiptActiveModel,
-};
+use crate::entities::tenant_locale_policy_receipt;
 use crate::entities::tenant_module;
 use crate::error::TenantError;
 use crate::ports::{
     ReplaceTenantLocalePolicyRequest, TenantLocalePolicyEntry, TenantLocalePolicyProjection,
 };
 use crate::settings_schema::validate_tenant_settings;
+
+// 11 bind parameters per locale: 64 rows remain below even the older
+// SQLite limit of 999 parameters per statement.
+const LOCALE_POLICY_INSERT_BATCH_ROWS: usize = 64;
 
 pub type TenantResult<T> = Result<T, TenantError>;
 
@@ -33,6 +39,10 @@ pub struct TenantService {
 }
 
 impl TenantService {
+    pub(crate) fn read_connection(&self) -> &DatabaseConnection {
+        &self.db
+    }
+
     /// For readers that do not need to publish tenant events.
     pub fn new(db: DatabaseConnection) -> Self {
         Self { db, events: None }
@@ -48,9 +58,30 @@ impl TenantService {
 
     #[instrument(skip(self, input), fields(slug = %input.slug))]
     pub async fn create_tenant(&self, input: CreateTenantInput) -> TenantResult<TenantResponse> {
-        let slug =
-            rustok_core::tenant_validation::TenantIdentifierValidator::validate_slug(&input.slug)
-                .map_err(|e| TenantError::Validation(e.to_string()))?;
+        let txn = self.db.begin().await?;
+        self.create_tenant_under(txn, &self.db, input).await
+    }
+
+    /// Create a fresh tenant, including its initial language policy and outbox
+    /// event, in a caller-owned transaction. The caller must roll back on any
+    /// error and owns the decision to commit the composed provisioning.
+    pub async fn create_tenant_in_transaction(
+        &self,
+        outer: &DatabaseTransaction,
+        input: CreateTenantInput,
+    ) -> TenantResult<TenantResponse> {
+        let savepoint = outer.begin().await?;
+        self.create_tenant_under(savepoint, outer, input).await
+    }
+
+    async fn create_tenant_under<C: ConnectionTrait>(
+        &self,
+        txn: DatabaseTransaction,
+        conflict_read: &C,
+        input: CreateTenantInput,
+    ) -> TenantResult<TenantResponse> {
+        let slug = TenantIdentifierValidator::validate_slug(&input.slug)
+            .map_err(|e| TenantError::Validation(e.to_string()))?;
         let name = input.name.trim().to_string();
         if name.is_empty() {
             return Err(TenantError::Validation(
@@ -62,41 +93,18 @@ impl TenantService {
                 "tenant name cannot exceed 255 characters".to_string(),
             ));
         }
-        let domain = match input.domain {
-            Some(raw) => {
-                let trimmed = raw.trim();
-                if trimmed.is_empty() {
-                    None
-                } else {
-                    let valid =
-                        rustok_core::tenant_validation::TenantIdentifierValidator::validate_host(
-                            trimmed,
-                        )
-                        .map_err(|e| TenantError::Validation(e.to_string()))?;
-                    Some(valid)
-                }
-            }
-            None => None,
-        };
+        let domain = input
+            .domain
+            .as_deref()
+            .map(optional_domain)
+            .transpose()?
+            .flatten();
 
         tracing::debug!(slug = %slug, name = %name, ?domain, "creating tenant");
 
-        let txn = self.db.begin().await?;
-        if let Some(_existing) = tenant::Entity::find()
-            .filter(tenant::Column::Slug.eq(&slug))
-            .one(&txn)
-            .await?
-        {
-            return Err(TenantError::SlugAlreadyExists(slug));
-        }
-        // `tenants.domain` carries a unique key, and host-based resolution depends
-        // on it being unambiguous. Probing here keeps a collision a named conflict
-        // rather than a raw constraint violation, and keeps the error independent
-        // of whichever backend produced it.
-        if let Some(domain) = domain.as_deref() {
-            ensure_domain_available(&txn, domain, None).await?;
-        }
-
+        // Let the unique keys arbitrate creation. Starting with the INSERT
+        // avoids upgrading a stale SQLite read snapshot and keeps slug/domain
+        // conflict classification on the same committed-state path.
         let now: sea_orm::prelude::DateTimeWithTimeZone = chrono::Utc::now().into();
         let id = generate_id();
         let active_model = TenantActiveModel {
@@ -119,21 +127,19 @@ impl TenantService {
                 if !is_unique_violation(&error) && !matches!(&error, DbErr::RecordNotInserted) {
                     return Err(error.into());
                 }
-                // The probes above run in this transaction, so a concurrent
-                // creator can still win the unique index between probe and
-                // insert. Re-read outside the failed insert transaction and
-                // return the canonical conflict rather than a generic DB error.
-                drop(txn);
+                // Roll back the failed transaction or savepoint before
+                // inspecting the winner. Slug takes precedence over domain.
+                txn.rollback().await?;
                 if tenant::Entity::find()
                     .filter(tenant::Column::Slug.eq(&slug))
-                    .one(&self.db)
+                    .count(conflict_read)
                     .await?
-                    .is_some()
+                    > 0
                 {
                     return Err(TenantError::SlugAlreadyExists(slug));
                 }
                 if let Some(domain) = domain.as_deref() {
-                    ensure_domain_available(&self.db, domain, None).await?;
+                    ensure_domain_available(conflict_read, domain, None).await?;
                 }
                 return Err(error.into());
             }
@@ -177,61 +183,103 @@ impl TenantService {
     /// Bootstrap and installer flows need idempotent tenant provisioning, while
     /// ordinary tenant creation must continue to reject duplicate slugs through
     /// [`Self::create_tenant`]. Keeping both operations in the tenant owner
-    /// avoids host-side copies of the tenant persistence policy.
+    /// avoids host-side copies of the tenant persistence policy. A supplied
+    /// nonblank domain asserts identity on reuse; the display name is not an
+    /// identity claim and neither field is changed on reuse.
     #[instrument(skip(self, input), fields(slug = %input.slug))]
     pub async fn ensure_tenant(
         &self,
         input: CreateTenantInput,
     ) -> TenantResult<(TenantResponse, bool)> {
         let slug = input.slug.trim().to_string();
-        let slug = rustok_core::tenant_validation::TenantIdentifierValidator::validate_slug(&slug)
+        let slug = TenantIdentifierValidator::validate_slug(&slug)
             .map_err(|e| TenantError::Validation(e.to_string()))?;
+        let domain = input
+            .domain
+            .as_deref()
+            .map(optional_domain)
+            .transpose()?
+            .flatten();
         tracing::debug!(slug = %slug, "ensuring tenant");
 
-        if let Some(existing) = tenant::Entity::find()
-            .filter(tenant::Column::Slug.eq(&slug))
-            .one(&self.db)
-            .await?
-        {
-            return Ok((to_tenant_response(existing), false));
+        match self.get_tenant_by_slug(&slug).await {
+            Ok(existing) => return reuse_provisioned_tenant(existing, domain.as_deref()),
+            Err(TenantError::NotFound) => {}
+            Err(error) => return Err(error),
         }
 
         let name = input.name.trim().to_string();
-        let domain = input.domain;
 
         match self
             .create_tenant(CreateTenantInput {
                 name,
                 slug: slug.clone(),
-                domain,
+                domain: domain.clone(),
             })
             .await
         {
             Ok(tenant) => Ok((tenant, true)),
-            Err(error) => match self.get_tenant_by_slug(&slug).await {
-                Ok(existing) => Ok((existing, false)),
-                Err(_) => Err(error),
-            },
+            Err(error @ TenantError::SlugAlreadyExists(_)) => {
+                match self.get_tenant_by_slug(&slug).await {
+                    Ok(existing) => reuse_provisioned_tenant(existing, domain.as_deref()),
+                    Err(TenantError::NotFound) => Err(error),
+                    Err(read_error) => Err(read_error),
+                }
+            }
+            Err(error) => Err(error),
         }
     }
 
     #[instrument(skip(self), fields(tenant_id = %tenant_id))]
     pub async fn get_tenant(&self, tenant_id: Uuid) -> TenantResult<TenantResponse> {
+        Self::get_tenant_on(&self.db, tenant_id).await
+    }
+
+    pub(crate) async fn get_tenant_on(
+        db: &impl ConnectionTrait,
+        tenant_id: Uuid,
+    ) -> TenantResult<TenantResponse> {
         if tenant_id.is_nil() {
             return Err(TenantError::Validation(
                 "tenant id cannot be nil UUID".to_string(),
             ));
         }
         tracing::debug!(tenant_id = %tenant_id, "getting tenant by id");
-        let model = tenant::Entity::find_by_id(tenant_id)
-            .one(&self.db)
-            .await?
-            .ok_or(TenantError::NotFound)?;
-        Ok(to_tenant_response(model))
+        let backend = db.get_database_backend();
+        let query = tenant_metadata_query(backend);
+        let model = if backend == DbBackend::Sqlite {
+            // Use the existing case-insensitive identity index without
+            // normalizing the persisted key or changing any FK comparison.
+            let mut models = query
+                .filter(Expr::cust_with_values(
+                    "id COLLATE NOCASE IN (?, ?, ?)",
+                    sqlite_tenant_uuid_values(tenant_id),
+                ))
+                .limit(2)
+                .all(db)
+                .await?;
+            if models.len() > 1 {
+                return Err(DbErr::Type("ambiguous persisted tenant UUID".into()).into());
+            }
+            models.pop()
+        } else {
+            query
+                .filter(tenant::Column::Id.eq(tenant_id))
+                .one(db)
+                .await?
+        };
+        model.map(to_tenant_response).ok_or(TenantError::NotFound)
     }
 
     #[instrument(skip(self), fields(slug = %slug))]
     pub async fn get_tenant_by_slug(&self, slug: &str) -> TenantResult<TenantResponse> {
+        Self::get_tenant_by_slug_on(&self.db, slug).await
+    }
+
+    pub(crate) async fn get_tenant_by_slug_on(
+        db: &impl ConnectionTrait,
+        slug: &str,
+    ) -> TenantResult<TenantResponse> {
         // Slugs are stored canonicalized (trimmed, lowercased) by the write
         // boundary, so the read boundary canonicalizes identically; otherwise
         // a caller passing raw route input would miss an existing tenant.
@@ -240,9 +288,9 @@ impl TenantService {
             return Err(TenantError::NotFound);
         }
         tracing::debug!(slug = %slug, "getting tenant by slug");
-        let model = tenant::Entity::find()
+        let model = tenant_metadata_query(db.get_database_backend())
             .filter(tenant::Column::Slug.eq(slug))
-            .one(&self.db)
+            .one(db)
             .await?
             .ok_or(TenantError::NotFound)?;
         Ok(to_tenant_response(model))
@@ -250,18 +298,18 @@ impl TenantService {
 
     #[instrument(skip(self), fields(domain = %domain))]
     pub async fn get_tenant_by_domain(&self, domain: &str) -> TenantResult<TenantResponse> {
-        // Domains are stored canonicalized (trimmed, lowercased, no trailing
-        // dot) by the write boundary and by host resolution, so canonicalize
-        // identically here instead of exact-matching raw caller input.
-        let domain = domain.trim().strip_suffix('.').unwrap_or(domain.trim());
-        let domain = domain.to_lowercase();
-        if domain.is_empty() {
-            return Err(TenantError::NotFound);
-        }
+        Self::get_tenant_by_domain_on(&self.db, domain).await
+    }
+
+    pub(crate) async fn get_tenant_by_domain_on(
+        db: &impl ConnectionTrait,
+        domain: &str,
+    ) -> TenantResult<TenantResponse> {
+        let domain = optional_domain(domain)?.ok_or(TenantError::NotFound)?;
         tracing::debug!(domain = %domain, "getting tenant by domain");
-        let model = tenant::Entity::find()
+        let model = tenant_metadata_query(db.get_database_backend())
             .filter(tenant::Column::Domain.eq(domain))
-            .one(&self.db)
+            .one(db)
             .await?
             .ok_or(TenantError::NotFound)?;
         Ok(to_tenant_response(model))
@@ -270,15 +318,20 @@ impl TenantService {
     #[instrument(skip(self))]
     pub async fn first_active_tenant(&self) -> TenantResult<TenantResponse> {
         tracing::debug!("fetching first active tenant");
-        tenant::Entity::find()
+        tenant_metadata_query(self.db.get_database_backend())
             .filter(tenant::Column::IsActive.eq(true))
             .order_by_asc(tenant::Column::CreatedAt)
+            .order_by_asc(tenant::Column::Id)
             .one(&self.db)
             .await?
             .map(to_tenant_response)
             .ok_or(TenantError::NotFound)
     }
 
+    /// Applies a validated patch against the locked tenant snapshot.
+    ///
+    /// If the requested fields already have their canonical values, return
+    /// that snapshot without changing its timestamp or publishing an event.
     #[instrument(skip(self, input), fields(tenant_id = %tenant_id))]
     pub async fn update_tenant(
         &self,
@@ -293,14 +346,12 @@ impl TenantService {
         tracing::debug!(tenant_id = %tenant_id, "updating tenant");
         let txn = self.db.begin().await?;
 
-        let existing = tenant::Entity::find_by_id(tenant_id)
-            .one(&txn)
-            .await?
-            .ok_or(TenantError::NotFound)?;
+        let LockedTenant {
+            model: existing,
+            key,
+        } = lock_tenant_for_owner_write(&txn, tenant_id).await?;
 
-        let now = chrono::Utc::now().into();
-        let mut active: tenant::ActiveModel = existing.into();
-        if let Some(name) = input.name {
+        let name = if let Some(name) = input.name {
             let name = name.trim().to_string();
             if name.is_empty() {
                 return Err(TenantError::Validation(
@@ -312,39 +363,53 @@ impl TenantService {
                     "tenant name cannot exceed 255 characters".to_string(),
                 ));
             }
+            (name != existing.name).then_some(name)
+        } else {
+            None
+        };
+        // Outer None means keep the field; Some(None) releases the domain.
+        let domain = input
+            .domain
+            .as_deref()
+            .map(optional_domain)
+            .transpose()?
+            .filter(|domain| domain != &existing.domain);
+        let requested_domain = domain.as_ref().and_then(|value| value.as_deref());
+        if let Some(domain) = requested_domain {
+            // Keep an existing claim on this row, but reject a claim owned by another tenant.
+            ensure_domain_available(&txn, domain, Some(&key)).await?;
+        }
+        let is_active = input.is_active.filter(|value| *value != existing.is_active);
+        let settings = if let Some(settings) = input.settings {
+            validate_tenant_settings(&settings)?;
+            (settings != existing.settings).then_some(settings)
+        } else {
+            None
+        };
+
+        if name.is_none() && domain.is_none() && is_active.is_none() && settings.is_none() {
+            // Release the fence without writing a timestamp or event.
+            txn.rollback().await?;
+            return Ok(to_tenant_response(existing));
+        }
+
+        let mut active: tenant::ActiveModel = existing.into();
+        if let Some(name) = name {
             active.name = Set(name);
         }
-        let mut requested_domain: Option<String> = None;
-        if let Some(domain) = input.domain {
-            let trimmed = domain.trim();
-            if trimmed.is_empty() {
-                active.domain = Set(None);
-            } else {
-                let valid =
-                    rustok_core::tenant_validation::TenantIdentifierValidator::validate_host(
-                        trimmed,
-                    )
-                    .map_err(|e| TenantError::Validation(e.to_string()))?;
-                // Moving a tenant onto another tenant's domain would make
-                // host-based resolution ambiguous, so the same uniqueness rule
-                // that guards creation applies here, ignoring this tenant's own
-                // current row.
-                ensure_domain_available(&txn, &valid, Some(tenant_id)).await?;
-                requested_domain = Some(valid.clone());
-                active.domain = Set(Some(valid));
-            }
+        if let Some(domain) = &domain {
+            active.domain = Set(domain.clone());
         }
-        if let Some(is_active) = input.is_active {
+        if let Some(is_active) = is_active {
             active.is_active = Set(is_active);
         }
-        if let Some(settings) = input.settings {
-            validate_tenant_settings(&settings)?;
+        if let Some(settings) = settings {
             active.settings = Set(settings);
         }
-        active.updated_at = Set(now);
+        active.updated_at = Set(chrono::Utc::now().into());
 
-        let model = match active.update(&txn).await {
-            Ok(model) => model,
+        match update_locked_tenant(&txn, &key, active).await {
+            Ok(()) => {}
             Err(error) => {
                 if !is_unique_violation(&error) {
                     return Err(error.into());
@@ -353,13 +418,19 @@ impl TenantService {
                 // domain between the probe above and this update. Name the
                 // conflict via a fresh probe instead of leaking the raw
                 // constraint violation.
-                drop(txn);
-                if let Some(domain) = requested_domain.as_deref() {
-                    ensure_domain_available(&self.db, domain, Some(tenant_id)).await?;
+                txn.rollback().await?;
+                if let Some(domain) = requested_domain {
+                    ensure_domain_available(&self.db, domain, Some(&key)).await?;
                 }
                 return Err(error.into());
             }
-        };
+        }
+
+        let model = tenant_metadata_query(txn.get_database_backend())
+            .filter(tenant::Column::Id.eq(key))
+            .one(&txn)
+            .await?
+            .ok_or(DbErr::RecordNotUpdated)?;
 
         self.publish_event_in_tx(&txn, tenant_id, DomainEvent::TenantUpdated { tenant_id })
             .await?;
@@ -369,29 +440,18 @@ impl TenantService {
         Ok(to_tenant_response(model))
     }
 
+    /// The total and rows refer to the same database snapshot for each call.
+    /// Separate offset pages are still separate observations.
     #[instrument(skip(self))]
     pub async fn list_tenants(
         &self,
         page: u64,
         per_page: u64,
     ) -> TenantResult<(Vec<TenantResponse>, u64)> {
-        let per_page = per_page.clamp(1, 100);
-        let page = page.max(1);
-        tracing::debug!(page, per_page, "listing tenants");
-        // Deterministic ordering is required for page walks: without it the
-        // backend may return rows in any order, so concurrent inserts (or a
-        // different plan) can shift rows across page boundaries and a caller
-        // iterating pages can skip a tenant entirely. `id` is the unique
-        // tie-breaker for identical timestamps, matching the ordering other
-        // paginated list endpoints in this workspace use.
-        let paginator = tenant::Entity::find()
-            .order_by_asc(tenant::Column::CreatedAt)
-            .order_by_asc(tenant::Column::Id)
-            .paginate(&self.db, per_page);
-        let total = paginator.num_items().await?;
-        let models = paginator.fetch_page(page.saturating_sub(1)).await?;
-        let items = models.into_iter().map(to_tenant_response).collect();
-        Ok((items, total))
+        let snapshot = begin_tenant_list_snapshot(&self.db).await?;
+        let result = tenant_list_page_on(&snapshot, page, per_page).await?;
+        snapshot.commit().await?;
+        Ok(result)
     }
 
     /// Bounded keyset projection for host-owned background enumeration.
@@ -405,6 +465,27 @@ impl TenantService {
         after: Option<Uuid>,
         limit: u64,
     ) -> TenantResult<Vec<Uuid>> {
+        let limit = limit.clamp(1, 100);
+        if self.db.get_database_backend() == DbBackend::Sqlite {
+            // SQLite orders TEXT before BLOB. A UUID bound by SeaORM is a
+            // BLOB, so comparing raw IDs would skip text IDs on later pages.
+            let rows = self
+                .db
+                .query_all_raw(crate::sqlite_active_tenant_cursor::page_statement(
+                    after, limit,
+                ))
+                .await?;
+            return rows
+                .into_iter()
+                .map(|row| {
+                    let key: String = row.try_get("", "cursor_key")?;
+                    Uuid::try_parse(&key).map_err(|_| {
+                        DbErr::Type("invalid persisted tenant UUID cursor key".into()).into()
+                    })
+                })
+                .collect();
+        }
+
         let mut query = tenant::Entity::find()
             .filter(tenant::Column::IsActive.eq(true))
             .order_by_asc(tenant::Column::Id);
@@ -414,7 +495,7 @@ impl TenantService {
         Ok(query
             .select_only()
             .column(tenant::Column::Id)
-            .limit(limit.clamp(1, 100))
+            .limit(limit)
             .into_tuple::<Uuid>()
             .all(&self.db)
             .await?)
@@ -431,16 +512,17 @@ impl TenantService {
             ));
         }
         tracing::debug!(tenant_id = %tenant_id, "listing tenant modules");
-        tenant::Entity::find_by_id(tenant_id)
-            .one(&self.db)
-            .await?
-            .ok_or(TenantError::NotFound)?;
-
-        let modules = tenant_module::Entity::find()
-            .filter(tenant_module::Column::TenantId.eq(tenant_id))
+        self.get_tenant(tenant_id).await?;
+        let modules = tenant_module_projection_query(self.db.get_database_backend(), tenant_id)
+            .order_by_asc(tenant_module::Column::ModuleSlug)
             .all(&self.db)
             .await?;
-
+        if modules
+            .windows(2)
+            .any(|pair| pair[0].module_slug == pair[1].module_slug)
+        {
+            return Err(DbErr::Type("ambiguous persisted tenant module settings".into()).into());
+        }
         Ok(modules.into_iter().map(to_module_response).collect())
     }
 
@@ -463,20 +545,15 @@ impl TenantService {
             return Ok(None);
         }
         tracing::debug!(tenant_id = %tenant_id, module_slug = %module_slug, "finding tenant module");
-        tenant_module::Entity::find()
-            .filter(tenant_module::Column::TenantId.eq(tenant_id))
-            .filter(tenant_module::Column::ModuleSlug.eq(module_slug))
-            .one(&self.db)
-            .await
-            .map(|module| module.map(to_module_response))
-            .map_err(Into::into)
+        read_tenant_module_projection(&self.db, tenant_id, module_slug).await
     }
 
-    /// Returns one tenant module configuration while holding a shared row lock
-    /// for the caller's transaction.
+    /// Returns one tenant module configuration for a consumer write transaction.
     ///
-    /// Owner modules use this boundary when a tenant-module capability must
-    /// remain stable for the duration of a cross-module write transaction.
+    /// PostgreSQL shares the Modules slug gate, including when no override
+    /// exists. The caller must use READ COMMITTED and retry the whole write on
+    /// contention; acquiring the gate cannot wait behind an owner writer.
+    /// SQLite callers must already hold a writer reservation.
     #[instrument(skip(txn), fields(tenant_id = %tenant_id, module_slug = %module_slug))]
     pub async fn find_tenant_module_locked_in_tx(
         txn: &DatabaseTransaction,
@@ -501,8 +578,18 @@ impl TenantService {
                 .filter(tenant_module::Column::ModuleSlug.eq(module_slug))
         };
         let module = match txn.get_database_backend() {
-            DbBackend::Sqlite => query().one(txn).await?,
-            DbBackend::Postgres | DbBackend::MySql => query().lock_shared().one(txn).await?,
+            DbBackend::Sqlite => {
+                return read_tenant_module_projection(txn, tenant_id, module_slug).await;
+            }
+            DbBackend::Postgres => {
+                if !rustok_core::module::try_lock_postgres_module_slug_for_read(txn, module_slug)
+                    .await?
+                {
+                    return Err(TenantError::ModuleSettingsBusy);
+                }
+                query().lock_shared().one(txn).await?
+            }
+            DbBackend::MySql => query().lock_shared().one(txn).await?,
             backend => {
                 return Err(DbErr::Custom(format!(
                     "tenant module locking is unsupported for {backend:?}"
@@ -511,42 +598,6 @@ impl TenantService {
             }
         };
         Ok(module.map(to_module_response))
-    }
-
-    #[instrument(skip(self, settings), fields(tenant_id = %tenant_id, module_slug = %module_slug))]
-    pub async fn update_tenant_module_settings(
-        &self,
-        tenant_id: Uuid,
-        module_slug: &str,
-        settings: serde_json::Value,
-    ) -> TenantResult<TenantModuleResponse> {
-        if tenant_id.is_nil() {
-            return Err(TenantError::Validation(
-                "tenant id cannot be nil UUID".to_string(),
-            ));
-        }
-        let module_slug = module_slug.trim();
-        if module_slug.is_empty() {
-            return Err(TenantError::Validation(
-                "Module slug cannot be empty".to_string(),
-            ));
-        }
-        validate_tenant_settings(&settings)?;
-        let Some(model) = tenant_module::Entity::find()
-            .filter(tenant_module::Column::TenantId.eq(tenant_id))
-            .filter(tenant_module::Column::ModuleSlug.eq(module_slug))
-            .one(&self.db)
-            .await?
-        else {
-            return Err(TenantError::NotFound);
-        };
-
-        let now = chrono::Utc::now();
-        let mut active: tenant_module::ActiveModel = model.into();
-        active.settings = Set(settings);
-        active.updated_at = Set(now.into());
-        let updated = active.update(&self.db).await?;
-        Ok(to_module_response(updated))
     }
 
     #[instrument(skip(self), fields(tenant_id = %tenant_id))]
@@ -560,18 +611,27 @@ impl TenantService {
             ));
         }
         tracing::debug!(tenant_id = %tenant_id, "reading tenant locale policy");
-        let tenant = tenant::Entity::find_by_id(tenant_id)
-            .one(&self.db)
-            .await?
-            .ok_or(TenantError::NotFound)?;
-        let locales = tenant_locale::Entity::find()
-            .filter(tenant_locale::Column::TenantId.eq(tenant_id))
-            .order_by_desc(tenant_locale::Column::IsDefault)
-            .order_by_asc(tenant_locale::Column::Locale)
+        // One statement: a concurrent replacement must not pair the old
+        // tenant default with the new locale rows (or the reverse).
+        if self.db.get_database_backend() == DbBackend::Sqlite {
+            return read_sqlite_locale_policy(&self.db, tenant_id).await;
+        }
+        let (tenant, locales) = tenant::Entity::find_by_id(tenant_id)
+            .find_with_related(tenant_locale::Entity)
             .all(&self.db)
-            .await?;
+            .await?
+            .into_iter()
+            .next()
+            .ok_or(TenantError::NotFound)?;
 
-        locale_policy_projection(&tenant, locales)
+        locale_policy_projection(
+            tenant.id,
+            &tenant.default_locale,
+            locales
+                .into_iter()
+                .map(StoredLocalePolicyRow::from)
+                .collect(),
+        )
     }
 
     #[instrument(skip(self, request), fields(tenant_id = %tenant_id, idempotency_key = %idempotency_key))]
@@ -602,39 +662,54 @@ impl TenantService {
         let request = canonicalize_locale_policy_request(request)?;
         let request_hash = locale_policy_request_hash(&request)?;
         let txn = self.db.begin().await?;
+        // Serialize before checking the receipt or revision. Identical
+        // concurrent calls see the winner's receipt in this transaction.
+        let LockedTenant { model: tenant, key } =
+            lock_tenant_for_owner_write(&txn, tenant_id).await?;
 
-        if let Some(receipt) = tenant_locale_policy_receipt::Entity::find_by_id((
-            tenant_id,
-            idempotency_key.to_string(),
-        ))
-        .one(&txn)
-        .await?
+        if let Some((stored_hash, response)) = tenant_locale_policy_receipt::Entity::find()
+            .select_only()
+            .columns([
+                tenant_locale_policy_receipt::Column::RequestHash,
+                tenant_locale_policy_receipt::Column::Response,
+            ])
+            .filter(tenant_locale_policy_receipt::Column::TenantId.eq(key.clone()))
+            .filter(tenant_locale_policy_receipt::Column::IdempotencyKey.eq(idempotency_key))
+            .into_tuple::<(String, serde_json::Value)>()
+            .one(&txn)
+            .await?
         {
-            if receipt.request_hash != request_hash {
+            if stored_hash != request_hash {
                 return Err(TenantError::LocalePolicyIdempotencyConflict);
             }
-            return serde_json::from_value(receipt.response).map_err(|error| {
+            let projection = serde_json::from_value(response).map_err(|error| {
                 TenantError::LocalePolicyInvariant(format!(
                     "stored idempotency receipt is invalid: {error}"
                 ))
-            });
+            })?;
+            validate_locale_policy_receipt(tenant_id, &request, &projection)?;
+            txn.commit().await?;
+            return Ok(projection);
         }
 
-        let tenant = tenant::Entity::find_by_id(tenant_id)
-            .lock_exclusive()
-            .one(&txn)
-            .await?
-            .ok_or(TenantError::NotFound)?;
         let existing = tenant_locale::Entity::find()
-            .filter(tenant_locale::Column::TenantId.eq(tenant_id))
+            .select_only()
+            .columns([
+                tenant_locale::Column::Locale,
+                tenant_locale::Column::Name,
+                tenant_locale::Column::NativeName,
+                tenant_locale::Column::IsDefault,
+                tenant_locale::Column::IsEnabled,
+                tenant_locale::Column::FallbackLocale,
+                tenant_locale::Column::PolicyRevision,
+            ])
+            .filter(tenant_locale::Column::TenantId.eq(key.clone()))
             .order_by_asc(tenant_locale::Column::Locale)
+            .into_model::<StoredLocalePolicyRow>()
             .all(&txn)
             .await?;
-        let actual_revision = existing
-            .iter()
-            .map(|locale| locale.policy_revision)
-            .max()
-            .unwrap_or(0);
+        let actual_revision =
+            locale_policy_revision(existing.iter().map(|row| row.policy_revision))?;
         if actual_revision != request.expected_revision {
             return Err(TenantError::LocalePolicyConflict {
                 expected: request.expected_revision,
@@ -671,59 +746,96 @@ impl TenantService {
             .collect::<BTreeSet<_>>();
 
         tenant_locale::Entity::delete_many()
-            .filter(tenant_locale::Column::TenantId.eq(tenant_id))
+            .filter(tenant_locale::Column::TenantId.eq(key.clone()))
             .exec(&txn)
             .await?;
 
         let now: sea_orm::prelude::DateTimeWithTimeZone = chrono::Utc::now().into();
-        let locale_models = request
-            .locales
-            .iter()
-            .map(|locale| TenantLocaleActiveModel {
-                id: Set(generate_id()),
-                tenant_id: Set(tenant_id),
-                locale: Set(locale.locale.as_str().to_string()),
-                name: Set(locale.name.clone()),
-                native_name: Set(locale.native_name.clone()),
-                is_default: Set(locale.is_default),
-                is_enabled: Set(locale.is_enabled),
-                fallback_locale: Set(locale
-                    .fallback_locale
-                    .as_ref()
-                    .map(|fallback| fallback.as_str().to_string())),
-                policy_revision: Set(next_revision),
-                created_at: Set(now),
-                updated_at: Set(now),
-            })
-            .collect::<Vec<_>>();
-        tenant_locale::Entity::insert_many(locale_models)
-            .exec(&txn)
-            .await?;
+        let backend = txn.get_database_backend();
+        // Bound each statement without splitting the transaction, revision,
+        // receipt or events across batches.
+        for batch in request.locales.chunks(LOCALE_POLICY_INSERT_BATCH_ROWS) {
+            let mut insert_locales = Query::insert();
+            insert_locales.into_table(tenant_locale::Entity).columns([
+                tenant_locale::Column::Id,
+                tenant_locale::Column::TenantId,
+                tenant_locale::Column::Locale,
+                tenant_locale::Column::Name,
+                tenant_locale::Column::NativeName,
+                tenant_locale::Column::IsDefault,
+                tenant_locale::Column::IsEnabled,
+                tenant_locale::Column::FallbackLocale,
+                tenant_locale::Column::PolicyRevision,
+                tenant_locale::Column::CreatedAt,
+                tenant_locale::Column::UpdatedAt,
+            ]);
+            for locale in batch {
+                insert_locales
+                    .values(
+                        [
+                            generate_id().into(),
+                            key.clone(),
+                            locale.locale.as_str().into(),
+                            locale.name.as_str().into(),
+                            locale.native_name.as_str().into(),
+                            locale.is_default.into(),
+                            locale.is_enabled.into(),
+                            locale
+                                .fallback_locale
+                                .as_ref()
+                                .map(|fallback| fallback.as_str())
+                                .into(),
+                            next_revision.into(),
+                            now.into(),
+                            now.into(),
+                        ]
+                        .map(Expr::val),
+                    )
+                    .map_err(|error| DbErr::Custom(error.to_string()))?;
+            }
+            txn.execute_raw(backend.build(&insert_locales)).await?;
+        }
 
         let mut active_tenant: tenant::ActiveModel = tenant.into();
         active_tenant.default_locale = Set(default_locale.as_str().to_string());
         active_tenant.updated_at = Set(now);
-        active_tenant.update(&txn).await?;
+        update_locked_tenant(&txn, &key, active_tenant).await?;
 
+        let mut locales = request.locales;
+        order_locale_policy_entries(&mut locales);
         let projection = TenantLocalePolicyProjection {
             tenant_id,
             revision: next_revision,
             default_locale,
-            locales: request.locales.clone(),
+            locales,
         };
-        TenantLocalePolicyReceiptActiveModel {
-            tenant_id: Set(tenant_id),
-            idempotency_key: Set(idempotency_key.to_string()),
-            request_hash: Set(request_hash),
-            response: Set(serde_json::to_value(&projection).map_err(|error| {
-                TenantError::LocalePolicyInvariant(format!(
-                    "failed to serialize locale policy receipt: {error}"
-                ))
-            })?),
-            created_at: Set(now),
-        }
-        .insert(&txn)
-        .await?;
+        let response = serde_json::to_value(&projection).map_err(|error| {
+            TenantError::LocalePolicyInvariant(format!(
+                "failed to serialize locale policy receipt: {error}"
+            ))
+        })?;
+        let mut insert_receipt = Query::insert();
+        insert_receipt
+            .into_table(tenant_locale_policy_receipt::Entity)
+            .columns([
+                tenant_locale_policy_receipt::Column::TenantId,
+                tenant_locale_policy_receipt::Column::IdempotencyKey,
+                tenant_locale_policy_receipt::Column::RequestHash,
+                tenant_locale_policy_receipt::Column::Response,
+                tenant_locale_policy_receipt::Column::CreatedAt,
+            ])
+            .values(
+                [
+                    key,
+                    idempotency_key.into(),
+                    request_hash.into(),
+                    response.into(),
+                    now.into(),
+                ]
+                .map(Expr::val),
+            )
+            .map_err(|error| DbErr::Custom(error.to_string()))?;
+        txn.execute_raw(backend.build(&insert_receipt)).await?;
 
         self.publish_event_in_tx(&txn, tenant_id, DomainEvent::TenantUpdated { tenant_id })
             .await?;
@@ -770,6 +882,216 @@ impl TenantService {
     }
 }
 
+async fn begin_tenant_list_snapshot(db: &DatabaseConnection) -> TenantResult<DatabaseTransaction> {
+    let snapshot = match db.get_database_backend() {
+        DbBackend::Postgres | DbBackend::MySql => {
+            db.begin_with_config(
+                Some(IsolationLevel::RepeatableRead),
+                Some(AccessMode::ReadOnly),
+            )
+            .await?
+        }
+        DbBackend::Sqlite => db.begin().await?,
+        backend => {
+            return Err(DbErr::Custom(format!(
+                "tenant list snapshots are unsupported for {backend:?}"
+            ))
+            .into());
+        }
+    };
+    Ok(snapshot)
+}
+
+fn ordered_tenant_list(backend: DbBackend) -> Select<tenant::Entity> {
+    // The UUID tie-breaker is unique even when timestamps are identical.
+    tenant_metadata_query(backend)
+        .order_by_asc(tenant::Column::CreatedAt)
+        .order_by_asc(tenant::Column::Id)
+}
+
+async fn tenant_list_page_on(
+    snapshot: &DatabaseTransaction,
+    page: u64,
+    per_page: u64,
+) -> TenantResult<(Vec<TenantResponse>, u64)> {
+    let per_page = per_page.clamp(1, 100);
+    let page_index = page.max(1) - 1;
+    let paginator =
+        ordered_tenant_list(snapshot.get_database_backend()).paginate(snapshot, per_page);
+    let total = paginator.num_items().await?;
+    // SeaORM multiplies the page index by the page size for OFFSET.
+    // An out-of-range page needs no query and must not overflow or wrap.
+    if page_index >= total.div_ceil(per_page) {
+        return Ok((Vec::new(), total));
+    }
+    let models = paginator.fetch_page(page_index).await?;
+    Ok((models.into_iter().map(to_tenant_response).collect(), total))
+}
+
+/// Read-only persisted override projection, not an admission or effective
+/// policy decision. Match all supported encodings of the caller's typed
+/// tenant ID, but never pick an arbitrary row if both encodings are present.
+fn tenant_module_projection_query(
+    backend: DbBackend,
+    tenant_id: Uuid,
+) -> Select<tenant_module::Entity> {
+    let query = tenant_module::Entity::find();
+    if backend != DbBackend::Sqlite {
+        return query.filter(tenant_module::Column::TenantId.eq(tenant_id));
+    }
+    use tenant_module::Column;
+    // Decode identifier columns to the shape expected by SQLx without
+    // rewriting either stored UUID. The index applies to the raw tenant key.
+    let normalized_id = crate::sqlite_active_tenant_cursor::UUID_KEY;
+    query
+        .filter(Expr::cust_with_values(
+            "tenant_id COLLATE NOCASE IN (?, ?, ?)",
+            sqlite_tenant_uuid_values(tenant_id),
+        ))
+        .select_only()
+        .columns(Column::iter().filter(|column| !matches!(column, Column::Id | Column::TenantId)))
+        .column_as(
+            Expr::cust(format!(
+                "CASE WHEN typeof(id) = 'blob' THEN id ELSE unhex({normalized_id}) END"
+            )),
+            "id",
+        )
+        .column_as(Expr::val(tenant_id), "tenant_id")
+}
+
+async fn read_tenant_module_projection(
+    db: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    module_slug: &str,
+) -> TenantResult<Option<TenantModuleResponse>> {
+    let mut rows = tenant_module_projection_query(db.get_database_backend(), tenant_id)
+        .filter(tenant_module::Column::ModuleSlug.eq(module_slug))
+        .limit(2)
+        .all(db)
+        .await?;
+    if rows.len() > 1 {
+        return Err(DbErr::Type("ambiguous persisted tenant module settings".into()).into());
+    }
+    Ok(rows.pop().map(to_module_response))
+}
+
+/// Tenant metadata reads expose a typed UUID independently of how SQLite
+/// stores it. Do not use this query to construct an ActiveModel for writes:
+/// the original storage class is part of the database foreign key.
+fn tenant_metadata_query(backend: DbBackend) -> Select<tenant::Entity> {
+    let query = tenant::Entity::find();
+    if backend != DbBackend::Sqlite {
+        return query;
+    }
+    let normalized_uuid = crate::sqlite_active_tenant_cursor::UUID_KEY;
+    query
+        .select_only()
+        .columns(tenant::Column::iter().filter(|column| !matches!(column, tenant::Column::Id)))
+        .column_as(
+            Expr::cust(format!(
+                "CASE WHEN typeof(id) = 'blob' THEN id ELSE unhex({normalized_uuid}) END"
+            )),
+            "id",
+        )
+}
+
+struct LockedTenant {
+    model: tenant::Model,
+    /// Exact database key: a SQLite text-backed tenant and its children must
+    /// keep using the original spelling and storage class.
+    key: Value,
+}
+
+async fn update_locked_tenant(
+    txn: &DatabaseTransaction,
+    key: &Value,
+    active: tenant::ActiveModel,
+) -> Result<(), DbErr> {
+    let result = tenant::Entity::update_many()
+        .set(active)
+        .filter(tenant::Column::Id.eq(key.clone()))
+        .exec(txn)
+        .await?;
+    if result.rows_affected != 1 {
+        return Err(DbErr::RecordNotUpdated);
+    }
+    Ok(())
+}
+
+/// Serialize Tenant owner writes on the canonical parent before reading state.
+async fn lock_tenant_for_owner_write(
+    txn: &DatabaseTransaction,
+    tenant_id: Uuid,
+) -> TenantResult<LockedTenant> {
+    let backend = txn.get_database_backend();
+    let (key, model) = match backend {
+        DbBackend::Sqlite => {
+            // Enter a write transaction before selecting identity. No row is
+            // updated, so this fence fires no triggers and writes no timestamp.
+            txn.execute_unprepared("UPDATE tenants SET updated_at = updated_at WHERE 0")
+                .await?;
+            let mut matches = txn
+                .query_all_raw(Statement::from_sql_and_values(
+                    DbBackend::Sqlite,
+                    "SELECT CASE WHEN typeof(id) = 'text' THEN id END AS text_key
+                 FROM tenants WHERE id COLLATE NOCASE IN (?1, ?2, ?3) LIMIT 2",
+                    sqlite_tenant_uuid_values(tenant_id),
+                ))
+                .await?;
+            if matches.len() > 1 {
+                return Err(DbErr::Type("ambiguous persisted tenant UUID".into()).into());
+            }
+            let row = matches.pop().ok_or(TenantError::NotFound)?;
+            let text_key: Option<String> = row.try_get("", "text_key")?;
+            let key = text_key.map_or_else(|| tenant_id.into(), Value::from);
+            let model = tenant_metadata_query(backend)
+                .filter(tenant::Column::Id.eq(key.clone()))
+                .one(txn)
+                .await?;
+            (key, model)
+        }
+        DbBackend::Postgres | DbBackend::MySql => (
+            tenant_id.into(),
+            tenant::Entity::find_by_id(tenant_id)
+                .lock_exclusive()
+                .one(txn)
+                .await?,
+        ),
+        _ => {
+            return Err(
+                DbErr::Custom(format!("unsupported tenant write fence: {backend:?}")).into(),
+            );
+        }
+    };
+    Ok(LockedTenant {
+        model: model.ok_or(TenantError::NotFound)?,
+        key,
+    })
+}
+
+/// Apply the same identity check to an existing row and a concurrent winner.
+fn reuse_provisioned_tenant(
+    existing: TenantResponse,
+    expected_domain: Option<&str>,
+) -> TenantResult<(TenantResponse, bool)> {
+    if let Some(domain) = expected_domain
+        && existing.domain.as_deref() != Some(domain)
+    {
+        return Err(TenantError::ProvisioningDomainMismatch(existing.slug));
+    }
+    Ok((existing, false))
+}
+
+/// Blank input means no domain; all nonblank identifiers share the routing grammar.
+fn optional_domain(raw: &str) -> TenantResult<Option<String>> {
+    if raw.trim().is_empty() {
+        return Ok(None);
+    }
+    TenantIdentifierValidator::validate_host(raw)
+        .map(Some)
+        .map_err(|error| TenantError::Validation(error.to_string()))
+}
+
 /// Backend-portable unique-constraint detection using SeaORM's SQLSTATE discriminator.
 fn is_unique_violation(error: &sea_orm::DbErr) -> bool {
     matches!(
@@ -788,16 +1110,16 @@ fn is_unique_violation(error: &sea_orm::DbErr) -> bool {
 async fn ensure_domain_available<C>(
     db: &C,
     domain: &str,
-    ignore_tenant_id: Option<Uuid>,
+    ignore_tenant_id: Option<&Value>,
 ) -> TenantResult<()>
 where
     C: sea_orm::ConnectionTrait,
 {
     let mut query = tenant::Entity::find().filter(tenant::Column::Domain.eq(domain));
     if let Some(tenant_id) = ignore_tenant_id {
-        query = query.filter(tenant::Column::Id.ne(tenant_id));
+        query = query.filter(tenant::Column::Id.ne(tenant_id.clone()));
     }
-    if query.one(db).await?.is_some() {
+    if query.count(db).await? > 0 {
         return Err(TenantError::DomainAlreadyExists(domain.to_string()));
     }
     Ok(())
@@ -888,10 +1210,14 @@ fn validate_locale_policy_entries(entries: &[TenantLocalePolicyEntry]) -> Tenant
         }
     }
 
+    let mut verified = BTreeSet::new();
     for entry in entries {
         let mut visited = BTreeSet::new();
         let mut cursor = Some(entry.locale.as_str());
         while let Some(locale) = cursor {
+            if verified.contains(locale) {
+                break;
+            }
             if !visited.insert(locale) {
                 return Err(TenantError::InvalidLocalePolicy(format!(
                     "fallback cycle detected at locale {locale}"
@@ -902,6 +1228,7 @@ fn validate_locale_policy_entries(entries: &[TenantLocalePolicyEntry]) -> Tenant
                 .and_then(|candidate| candidate.fallback_locale.as_ref())
                 .map(|fallback| fallback.as_str());
         }
+        verified.extend(visited);
     }
 
     Ok(())
@@ -914,20 +1241,148 @@ fn locale_policy_request_hash(request: &ReplaceTenantLocalePolicyRequest) -> Ten
     Ok(hex::encode(Sha256::digest(encoded)))
 }
 
-fn locale_policy_projection(
-    tenant: &tenant::Model,
-    locales: Vec<tenant_locale::Model>,
+/// Verify durable replay evidence against the command it claims to answer,
+/// not against today's policy: a later revision must not invalidate a retry.
+fn validate_locale_policy_receipt(
+    tenant_id: Uuid,
+    request: &ReplaceTenantLocalePolicyRequest,
+    projection: &TenantLocalePolicyProjection,
+) -> TenantResult<()> {
+    let mut stored_entries = projection.locales.iter().collect::<Vec<_>>();
+    // Earlier receipts did not necessarily order the default locale first.
+    // Compare canonical entries without changing the recorded response.
+    stored_entries.sort_unstable_by(|left, right| left.locale.cmp(&right.locale));
+
+    if projection.tenant_id != tenant_id
+        || request.expected_revision.checked_add(1) != Some(projection.revision)
+        || !request
+            .locales
+            .iter()
+            .any(|entry| entry.is_default && entry.locale == projection.default_locale)
+        || !stored_entries.into_iter().eq(request.locales.iter())
+    {
+        return Err(TenantError::LocalePolicyInvariant(
+            "stored idempotency receipt does not match the tenant locale command".to_string(),
+        ));
+    }
+
+    Ok(())
+}
+
+fn locale_policy_revision(mut revisions: impl Iterator<Item = i64>) -> TenantResult<i64> {
+    let revision = revisions.next().unwrap_or(0);
+    if revision < 0 || revisions.any(|value| value != revision) {
+        return Err(TenantError::LocalePolicyInvariant(
+            "stored tenant locales must share a single nonnegative revision".to_string(),
+        ));
+    }
+    Ok(revision)
+}
+
+fn order_locale_policy_entries(entries: &mut [TenantLocalePolicyEntry]) {
+    entries.sort_by(|left, right| {
+        right
+            .is_default
+            .cmp(&left.is_default)
+            .then_with(|| left.locale.cmp(&right.locale))
+    });
+}
+
+#[derive(FromQueryResult)]
+struct StoredLocalePolicyRow {
+    locale: String,
+    name: String,
+    native_name: String,
+    is_default: bool,
+    is_enabled: bool,
+    fallback_locale: Option<String>,
+    policy_revision: i64,
+}
+
+impl From<tenant_locale::Model> for StoredLocalePolicyRow {
+    fn from(row: tenant_locale::Model) -> Self {
+        Self {
+            locale: row.locale,
+            name: row.name,
+            native_name: row.native_name,
+            is_default: row.is_default,
+            is_enabled: row.is_enabled,
+            fallback_locale: row.fallback_locale,
+            policy_revision: row.policy_revision,
+        }
+    }
+}
+
+fn sqlite_tenant_uuid_values(tenant_id: Uuid) -> [sea_orm::Value; 3] {
+    [
+        tenant_id.into(),
+        tenant_id.hyphenated().to_string().into(),
+        tenant_id.simple().to_string().into(),
+    ]
+}
+
+async fn read_sqlite_locale_policy(
+    db: &impl ConnectionTrait,
+    tenant_id: Uuid,
 ) -> TenantResult<TenantLocalePolicyProjection> {
-    let default_locale =
-        rustok_api::TenantLocale::new(&tenant.default_locale).map_err(|error| {
-            TenantError::LocalePolicyInvariant(format!("tenant default locale is invalid: {error}"))
-        })?;
-    let revision = locales
-        .iter()
-        .map(|locale| locale.policy_revision)
-        .max()
-        .unwrap_or(0);
-    let entries = locales
+    // Resolve supported UUID encodings only at the parent boundary. Match
+    // children by the parent's exact stored foreign key, not its logical UUID.
+    // The singleton facts row distinguishes absent/ambiguous parents from a
+    // valid tenant whose locale rows have not been seeded.
+    let rows = db
+        .query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "WITH matched AS (
+                SELECT id, default_locale FROM tenants
+                WHERE id COLLATE NOCASE IN (?1, ?2, ?3) LIMIT 2
+             ), facts AS (SELECT COUNT(*) AS parent_count FROM matched)
+             SELECT facts.parent_count, parent.default_locale, child.locale, child.name,
+                    child.native_name, child.is_default, child.is_enabled,
+                    child.fallback_locale, child.policy_revision
+             FROM facts
+             LEFT JOIN matched AS parent ON facts.parent_count = 1
+             LEFT JOIN tenant_locales AS child ON child.tenant_id = parent.id",
+            sqlite_tenant_uuid_values(tenant_id),
+        ))
+        .await?;
+    let first = rows
+        .first()
+        .ok_or_else(|| DbErr::Type("tenant locale query did not return parent facts".into()))?;
+    match first.try_get::<i64>("", "parent_count")? {
+        0 => return Err(TenantError::NotFound),
+        1 => {}
+        _ => return Err(DbErr::Type("ambiguous persisted tenant UUID".into()).into()),
+    }
+    let default_locale: String = first.try_get("", "default_locale")?;
+    let mut locales = Vec::new();
+    for row in rows {
+        // A NULL revision is the empty side of the LEFT JOIN; the schema
+        // requires a non-NULL revision for every persisted locale.
+        if let Some(policy_revision) = row.try_get::<Option<i64>>("", "policy_revision")? {
+            locales.push(StoredLocalePolicyRow {
+                locale: row.try_get("", "locale")?,
+                name: row.try_get("", "name")?,
+                native_name: row.try_get("", "native_name")?,
+                is_default: row.try_get("", "is_default")?,
+                is_enabled: row.try_get("", "is_enabled")?,
+                fallback_locale: row.try_get("", "fallback_locale")?,
+                policy_revision,
+            });
+        }
+    }
+    locale_policy_projection(tenant_id, &default_locale, locales)
+}
+
+fn locale_policy_projection(
+    tenant_id: Uuid,
+    default_locale: &str,
+    locales: Vec<StoredLocalePolicyRow>,
+) -> TenantResult<TenantLocalePolicyProjection> {
+    let default_locale = rustok_api::TenantLocale::new(default_locale).map_err(|error| {
+        TenantError::LocalePolicyInvariant(format!("tenant default locale is invalid: {error}"))
+    })?;
+    let revision = locale_policy_revision(locales.iter().map(|row| row.policy_revision))?;
+    let mut entries = locales
         .into_iter()
         .map(|locale| {
             Ok(TenantLocalePolicyEntry {
@@ -972,8 +1427,9 @@ fn locale_policy_projection(
         }
     }
 
+    order_locale_policy_entries(&mut entries);
     Ok(TenantLocalePolicyProjection {
-        tenant_id: tenant.id,
+        tenant_id,
         revision,
         default_locale,
         locales: entries,
@@ -1008,7 +1464,6 @@ fn to_module_response(m: tenant_module::Model) -> TenantModuleResponse {
 mod tests {
     use super::*;
     use sea_orm::{ActiveModelTrait, ConnectionTrait, Database};
-    use serde_json::json;
 
     #[test]
     fn tenant_list_query_orders_by_timestamp_then_unique_id() {
@@ -1017,10 +1472,7 @@ mod tests {
         // A page walk is only stable when the ordering is total. Without the
         // unique tie-breaker two tenants created in the same instant could swap
         // positions between page requests.
-        let statement = tenant::Entity::find()
-            .order_by_asc(tenant::Column::CreatedAt)
-            .order_by_asc(tenant::Column::Id)
-            .build(DbBackend::Sqlite);
+        let statement = ordered_tenant_list(DbBackend::Sqlite).build(DbBackend::Sqlite);
         let sql = statement.to_string();
         let order_by = sql.split("ORDER BY").nth(1).expect("query has ordering");
         let timestamp_position = order_by.find("created_at").expect("timestamp order");
@@ -1034,100 +1486,57 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn update_tenant_module_settings_validation_and_lifecycle() {
-        let db = Database::connect("sqlite::memory:")
+    async fn tenant_list_page_and_total_stay_on_one_snapshot_after_a_concurrent_commit() {
+        let path = std::env::temp_dir().join(format!("tenant-list-{}.sqlite", Uuid::new_v4()));
+        let url = format!("sqlite://{}?mode=rwc", path.display());
+        let reader = Database::connect(&url).await.unwrap();
+        reader
+            .execute_unprepared("PRAGMA journal_mode = WAL")
             .await
-            .expect("sqlite in-memory db");
-
-        db.execute_unprepared(
-            r#"
-            CREATE TABLE tenants (
-                id TEXT PRIMARY KEY NOT NULL,
-                name TEXT NOT NULL,
-                slug TEXT UNIQUE NOT NULL,
-                domain TEXT,
-                default_locale TEXT NOT NULL DEFAULT 'en',
-                settings JSON NOT NULL DEFAULT '{}',
-                is_active BOOLEAN NOT NULL DEFAULT 1,
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            .unwrap();
+        reader.execute_unprepared(
+            "CREATE TABLE tenants (
+                id BLOB PRIMARY KEY NOT NULL, name TEXT NOT NULL, slug TEXT NOT NULL UNIQUE,
+                domain TEXT, settings TEXT NOT NULL DEFAULT '{}', default_locale TEXT NOT NULL DEFAULT 'en',
+                is_active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-            );
-            CREATE TABLE tenant_modules (
-                id TEXT PRIMARY KEY NOT NULL,
-                tenant_id TEXT NOT NULL,
-                module_slug TEXT NOT NULL,
-                enabled BOOLEAN,
-                settings JSON NOT NULL DEFAULT '{}',
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                UNIQUE (tenant_id, module_slug)
-            );
-            "#,
-        )
-        .await
-        .expect("create test tables");
+             );
+             INSERT INTO tenants (id, name, slug) VALUES
+             (x'00000000000000000000000000000001', 'Original', 'original')",
+        ).await.unwrap();
 
-        let service = TenantService::new(db.clone());
-        let tenant_id = Uuid::new_v4();
-
-        // 1. Validation error on empty slug
-        let res = service
-            .update_tenant_module_settings(tenant_id, "  ", json!({"key": "value"}))
-            .await;
-        assert!(matches!(res, Err(TenantError::Validation(_))));
-
-        // 2. NotFound error when module does not exist
-        let res = service
-            .update_tenant_module_settings(tenant_id, "seo", json!({"key": "value"}))
-            .await;
-        assert!(matches!(res, Err(TenantError::NotFound)));
-
-        // 3. Seed module and update settings
-        let now = chrono::Utc::now();
-        tenant_module::ActiveModel {
-            id: Set(Uuid::new_v4()),
-            tenant_id: Set(tenant_id),
-            module_slug: Set("seo".to_string()),
-            enabled: Set(Some(true)),
-            settings: Set(json!({"initial": true})),
-            created_at: Set(now.into()),
-            updated_at: Set(now.into()),
-        }
-        .insert(&db)
-        .await
-        .expect("seed module");
-
-        let updated = service
-            .update_tenant_module_settings(tenant_id, "seo", json!({"updated": true}))
+        let snapshot = begin_tenant_list_snapshot(&reader).await.unwrap();
+        // Establish the reader's snapshot before committing the other
+        // connection's mutation. WAL allows that commit without a sleep or
+        // a race against scheduling.
+        assert_eq!(tenant::Entity::find().count(&snapshot).await.unwrap(), 1);
+        let writer = Database::connect(&url).await.unwrap();
+        writer
+            .execute_unprepared(
+                "INSERT INTO tenants (id, name, slug) VALUES
+             (x'00000000000000000000000000000002', 'Added', 'added')",
+            )
             .await
-            .expect("update module settings");
+            .unwrap();
 
-        assert_eq!(updated.module_slug, "seo");
-        assert_eq!(updated.settings, json!({"updated": true}));
+        let (original, total) = tenant_list_page_on(&snapshot, 1, 1).await.unwrap();
+        assert_eq!(total, 1);
+        assert_eq!(original.len(), 1);
+        assert_eq!(original[0].slug, "original");
+        let (absent, total) = tenant_list_page_on(&snapshot, 2, 1).await.unwrap();
+        assert!(absent.is_empty());
+        assert_eq!(total, 1);
+        snapshot.commit().await.unwrap();
 
-        let found = service
-            .find_tenant_module(tenant_id, "seo")
-            .await
-            .expect("find module")
-            .expect("module exists");
-        assert_eq!(found.settings, json!({"updated": true}));
-
-        // 4. Nil UUID rejected
-        let nil_err = service
-            .update_tenant_module_settings(Uuid::nil(), "seo", json!({"updated": true}))
-            .await
-            .expect_err("nil UUID must be rejected");
-        assert!(matches!(nil_err, TenantError::Validation(_)));
-
-        // 5. Invalid settings schema rejected (non-object)
-        let invalid_schema_err = service
-            .update_tenant_module_settings(tenant_id, "seo", json!(["invalid_array"]))
-            .await
-            .expect_err("non-object settings must be rejected");
-        assert!(matches!(
-            invalid_schema_err,
-            TenantError::InvalidSettingsSchema(_)
-        ));
+        let service = TenantService::new(reader.clone());
+        let (added, total) = service.list_tenants(2, 1).await.unwrap();
+        assert_eq!(total, 2);
+        assert_eq!(added.len(), 1);
+        assert_eq!(added[0].slug, "added");
+        drop(service);
+        reader.close().await.unwrap();
+        writer.close().await.unwrap();
+        std::fs::remove_file(path).unwrap();
     }
 
     #[tokio::test]

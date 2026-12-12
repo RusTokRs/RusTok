@@ -18,7 +18,11 @@ the schema created by `rustok-migrations`.
 - Claim installer sessions once and fail closed while an unreconciled session
   (including `recovery_required`) remains; lease expiry alone does not release
   global admission.
-- Persist and read redacted, idempotent step receipts.
+- Persist and read redacted step receipts. Within an attempt, each step has one
+  immutable receipt. The current fenced owner can replay matching evidence,
+  including after the attempt is terminal, without changing timestamps or
+  appending another row. Conflicting evidence and ambiguous existing receipts
+  fail closed.
 - Prepare PostgreSQL/SQLite targets and apply the composed platform migrator.
 - Compose tenant, identity, RBAC, and module lifecycle writers for typed seed
   profiles and administrator provisioning without duplicating them in HTTP or
@@ -38,9 +42,14 @@ the schema created by `rustok-migrations`.
   settings schemas; this blocks installations requiring new module enables until
   release-bound schema composition is implemented. Disable and exact replay
   do not require a new schema.
-- Provide a complete standalone SeaORM apply adapter that verifies the tenant,
+- Provide the standalone SeaORM stage adapters for tenant,
   administrator, and effective module set from the installer seed defaults and
-  persisted tenant overrides.
+  persisted tenant overrides. The shared executor checks the selected seed
+  enable/disable outcomes against that observed policy before finalizing.
+  The standalone projection still uses seed defaults; it does not certify
+  the serving host's active-composition policy.
+  The standalone host does not advertise rollout, so the full apply
+  workflow cannot currently reach that verifier.
 - Keep SeaORM and database concerns outside the neutral `rustok-installer`
   contracts and outside HTTP hosts.
 
@@ -84,3 +93,21 @@ cargo test --locked -p rustok-installer-persistence --test postgres_base_distrib
 - `apps/server` and `rustok-installer-cli` compose this adapter with their
   selected `rustok-distribution` registry and must not duplicate its database
   mappings or bootstrap writers.
+
+
+Installer seeding refuses an already inactive tenant before applying channel
+or seed changes. Final verification requires an active tenant; the shared
+executor also checks the verified tenant/admin IDs against the identities
+returned by seed and admin provisioning before writing a successful receipt.
+
+Both installer transports check the slug and active tenant together with its
+administrator's active Auth identity, system SuperAdmin membership, and
+required persisted grants on one database read snapshot. This reports drift
+without repairing it or preventing later state changes. Effective module
+policy is read separately.
+
+Installer bootstrap assigns SuperAdmin only to an account created during the
+same transaction. An existing active SuperAdmin can be reused after
+verification without changing credentials or grants. If an ordinary account
+already owns the configured email, choose an unused installer email or
+complete an explicit RBAC recovery separately; seeding never upgrades it.

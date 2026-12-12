@@ -14910,7 +14910,7 @@ dependencies = [
  "rustok-modules",
  "rustok-outbox",
  "rustok-outbox-storage",
- "rustok-profiles",
+ "rustok-profiles-ports",
  "rustok-reactions",
  "rustok-runtime",
  "rustok-seo-targets",
@@ -15019,7 +15019,7 @@ dependencies = [
  "rustok-comments-storefront-support",
  "rustok-core",
  "rustok-graphql",
- "rustok-profiles",
+ "rustok-profiles-ports",
  "rustok-reactions-storefront",
  "rustok-search-storefront",
  "rustok-tenant",
@@ -15522,6 +15522,7 @@ dependencies = [
  "rustok-blog-cli",
  "rustok-cli-core",
  "rustok-cli-platform",
+ "rustok-distribution",
  "rustok-installer-cli",
  "rustok-media-cli",
  "rustok-modules-cli",
@@ -15561,6 +15562,7 @@ version = "0.1.0"
 dependencies = [
  "leptos",
  "leptos-ui-routing",
+ "leptos-use",
  "leptos_axum",
  "rustok-api",
  "rustok-auth-ui",
@@ -15835,6 +15837,7 @@ dependencies = [
  "rustok-core",
  "rustok-outbox",
  "rustok-profiles",
+ "rustok-profiles-ports",
  "rustok-test-utils",
  "sea-orm",
  "sea-orm-migration",
@@ -15860,7 +15863,7 @@ dependencies = [
  "rustok-customer",
  "rustok-grid",
  "rustok-grid-leptos",
- "rustok-profiles",
+ "rustok-profiles-ports",
  "rustok-ui-core",
  "rustok-ui-i18n",
  "serde",
@@ -16036,6 +16039,7 @@ dependencies = [
  "rustok-groups",
  "rustok-index",
  "rustok-inventory",
+ "rustok-manifest",
  "rustok-marketplace",
  "rustok-marketplace-allocation",
  "rustok-marketplace-balance",
@@ -16217,6 +16221,7 @@ dependencies = [
  "rustok-core",
  "rustok-events",
  "rustok-iggy",
+ "rustok-iggy-connector",
  "rustok-outbox",
  "rustok-outbox-storage",
  "rustok-runtime",
@@ -16366,7 +16371,7 @@ dependencies = [
  "rustok-notifications",
  "rustok-outbox",
  "rustok-outbox-storage",
- "rustok-profiles",
+ "rustok-profiles-ports",
  "rustok-reactions",
  "rustok-seo-targets",
  "rustok-storage",
@@ -18390,6 +18395,7 @@ dependencies = [
  "rustok-events",
  "rustok-media",
  "rustok-outbox",
+ "rustok-profiles-ports",
  "rustok-social-graph",
  "rustok-storage",
  "rustok-taxonomy",
@@ -18420,6 +18426,18 @@ dependencies = [
  "rustok-runtime",
  "rustok-tenant",
  "serde_json",
+ "uuid",
+]
+
+[[package]]
+name = "rustok-profiles-ports"
+version = "0.1.0"
+dependencies = [
+ "async-graphql",
+ "async-trait",
+ "sea-orm",
+ "serde",
+ "thiserror 2.0.21",
  "uuid",
 ]
 
@@ -18476,7 +18494,9 @@ name = "rustok-rbac-admin"
 version = "0.1.0"
 dependencies = [
  "async-graphql",
+ "chrono",
  "leptos",
+ "leptos-ui-routing",
  "leptos_axum",
  "rustok-api",
  "rustok-auth-ui",
@@ -18717,7 +18737,7 @@ dependencies = [
  "rustok-events",
  "rustok-forum",
  "rustok-outbox",
- "rustok-profiles",
+ "rustok-profiles-ports",
  "rustok-taxonomy",
  "rustok-telemetry",
  "sea-orm",
@@ -18883,7 +18903,6 @@ name = "rustok-seo-admin"
 version = "0.1.0"
 dependencies = [
  "async-graphql",
- "chrono",
  "leptos",
  "leptos-ui-routing",
  "leptos_axum",
@@ -18891,10 +18910,8 @@ dependencies = [
  "rustok-core",
  "rustok-seo",
  "rustok-seo-targets",
- "rustok-tenant",
  "rustok-ui-core",
  "rustok-ui-i18n",
- "sea-orm",
  "serde",
  "serde_json",
  "tokio",
@@ -19179,9 +19196,11 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "hex",
+ "rustok-build",
  "rustok-build-publication",
  "rustok-build-source",
  "rustok-distribution",
+ "rustok-manifest",
  "rustok-module-build-transport",
  "rustok-modules",
  "rustok-runtime",
@@ -19435,14 +19454,11 @@ dependencies = [
  "rustok-api",
  "rustok-auth-ui",
  "rustok-core",
- "rustok-modules",
  "rustok-tenant",
  "rustok-ui-core",
  "rustok-ui-i18n",
  "rustok-ui-leptos",
- "sea-orm",
  "serde",
- "serde_json",
  "tracing",
  "uuid",
 ]
@@ -19629,6 +19645,7 @@ dependencies = [
  "serde",
  "serde_json",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
 ]
 

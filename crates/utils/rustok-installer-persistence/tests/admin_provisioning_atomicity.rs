@@ -206,6 +206,169 @@ async fn successful_provisioning_commits_identity_and_role_together() {
 }
 
 #[tokio::test]
+async fn installation_verifies_the_persisted_admin_role_not_just_the_email() {
+    use rustok_installer_persistence::verify_installer_identity;
+
+    let db = setup_test_db_with_migrations::<Migrator>().await;
+    let tenant_id = Uuid::new_v4();
+    insert_tenant(&db, tenant_id).await;
+    let registry = ModuleRegistry::new();
+    let ports = SeaOrmInstallerBootstrapPorts::new(db.clone(), &registry, Vec::new());
+    let email = "installer-admin@example.test";
+    let existing = ports
+        .ensure_seed_principal(
+            SeedUserRequest {
+                tenant_id,
+                email: email.into(),
+                name: "Customer".into(),
+                password: "strong-test-password-12345".into(),
+            },
+            UserRole::Customer,
+        )
+        .await
+        .unwrap();
+
+    let error = verify_installer_identity(&db, &test_plan(email), tenant_id)
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("expected system SuperAdmin role")
+    );
+
+    for status in ["inactive", "active"] {
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE users SET status = ?1 WHERE tenant_id = ?2 AND id = ?3",
+            [status.into(), tenant_id.into(), existing.id.into()],
+        ))
+        .await
+        .unwrap();
+        if status == "inactive" {
+            let error = verify_installer_identity(&db, &test_plan(email), tenant_id)
+                .await
+                .unwrap_err();
+            assert!(error.to_string().contains("missing or inactive"));
+        }
+    }
+
+    let error = ports
+        .provision_admin(&test_plan(email), tenant_id, "strong-test-password-12345")
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("cannot grant SuperAdmin to an existing account")
+    );
+
+    let seed_error = ports
+        .ensure_seed_principal(
+            SeedUserRequest {
+                tenant_id,
+                email: email.into(),
+                name: "Existing user".into(),
+                password: "strong-test-password-12345".into(),
+            },
+            UserRole::SuperAdmin,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        seed_error
+            .to_string()
+            .contains("cannot grant SuperAdmin to an existing account")
+    );
+    assert!(
+        rustok_rbac::has_system_role_membership_on(
+            &db,
+            tenant_id,
+            existing.id,
+            &UserRole::Customer,
+        )
+        .await
+        .unwrap()
+    );
+    assert!(
+        !rustok_rbac::has_system_role_membership_on(
+            &db,
+            tenant_id,
+            existing.id,
+            &UserRole::SuperAdmin,
+        )
+        .await
+        .unwrap()
+    );
+
+    let fresh_email = "fresh-installer-admin@example.test";
+    let plan = test_plan(fresh_email);
+    let admin = ports
+        .provision_admin(&plan, tenant_id, "strong-test-password-12345")
+        .await
+        .unwrap();
+    assert!(admin.created);
+    let error = verify_installer_identity(&db, &plan, Uuid::new_v4())
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("resolved to unexpected tenant"));
+    let retry = ports
+        .provision_admin(&plan, tenant_id, "unused replacement password")
+        .await
+        .unwrap();
+    assert!(!retry.created);
+    assert_eq!(retry.user_id, admin.user_id);
+    assert_eq!(
+        verify_installer_identity(&db, &plan, tenant_id)
+            .await
+            .unwrap()
+            .1,
+        admin.user_id
+    );
+}
+
+#[tokio::test]
+async fn installation_refuses_to_seed_or_verify_an_inactive_tenant() {
+    use rustok_installer::InstallVerificationPort;
+    use rustok_installer_persistence::SeaOrmInstallerApplyPorts;
+
+    let db = setup_test_db_with_migrations::<Migrator>().await;
+    let tenant_id = Uuid::new_v4();
+    insert_tenant(&db, tenant_id).await;
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "UPDATE tenants SET is_active = FALSE WHERE id = ?1",
+        [tenant_id.into()],
+    ))
+    .await
+    .unwrap();
+
+    let registry = ModuleRegistry::new().register(rustok_channel::ChannelModule);
+    let seed = SeaOrmInstallerBootstrapPorts::new(db.clone(), &registry, Vec::new());
+    let plan = test_plan("admin@example.test");
+    let error = seed
+        .apply_seed_profile(&plan, "installer")
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("is inactive"));
+    let channels = rustok_channel::ChannelService::new(db.clone());
+    assert!(
+        channels
+            .get_default_channel(tenant_id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    let verifier = SeaOrmInstallerApplyPorts::new(&registry);
+    let error = verifier
+        .verify_installation(&db, &plan, tenant_id)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("is inactive"));
+}
+
+#[tokio::test]
 async fn installation_without_demo_provisions_one_initial_channel_and_preserves_existing_choices() {
     let db = setup_test_db_with_migrations::<Migrator>().await;
     let registry = ModuleRegistry::new().register(rustok_channel::ChannelModule);

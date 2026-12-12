@@ -575,6 +575,14 @@ incident trace still requires owner execution evidence.
 - [x] Keep custom-role and arbitrary permission mutation ownership in the RBAC GraphQL owner resolvers.
 - [x] Route native operator management through the same owner resolvers and host authority handles without parallel writes.
 - [ ] Identify idempotent, non-authoritative event consumers.
+- [x] Record exact before/after role identities, tenant, actor, target and
+  verified transition time in the same transaction as an operator replacement.
+  The [history ADR](../../../../DECISIONS/2026-12-11-rbac-role-assignment-history.md)
+  defines capture and tenant lifecycle.
+- [x] Wire the same direct-session history read to Next Admin and Leptos,
+  with both `logs:list` and `users:manage` and tenant-bound keyset pagination.
+  Do not infer older assignments from effective role labels or generic updates.
+- [ ] Verify live history transport and PostgreSQL rollout and contention.
 - [ ] Complete incident and live negative transport evidence.
 
 ### P2 — deferred hard delete and promotion

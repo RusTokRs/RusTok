@@ -18,6 +18,10 @@ GraphQL, and server actions must perform their own access checks.
 
 ## Data Sources
 
+- Users requires an affirmative `auth.users.directory` decision from one
+  scoped Auth observation. A list or creation grant allows the page; only a
+  list grant loads the directory. The sidebar, command palette, quick action,
+  and direct page entry use the same observation, not a role label.
 - Legacy role-filtered routes use `session.user.role`. RBAC inspection instead uses the owner-issued `rbacReadAllowed` decision via the browser GraphQL BFF, keyed to the current session/tenant and route observation.
 - The same dashboard observation carries the owner’s separate `assignUserRoles` hint for the Users table and profile. A read hint, a role name, or an absent assignment hint cannot enable role assignment. The owner still authorizes each mutation.
 - The shared assignment dialog reads the owner’s role choices for the exact
@@ -31,6 +35,40 @@ GraphQL, and server actions must perform their own access checks.
   must not appear in RusTok's public navigation.
 
 The dashboard shell loads module availability through the same-origin browser BFF, not the removed Auth.js bearer projection. Explicit expected-session IDs constrain these requests; changing session or refreshing the dashboard invalidates the previous observation. A missing or failed policy never mounts the restricted shell.
+
+## Role assignment history
+
+The Roles workspace shows a read-only history tab only for a direct session
+with both `logs:list` and `users:manage`. The shared grid requests one page
+from `rbacRoleAssignmentHistory` in the original tenant/session. It shows
+the recorded actor and target IDs, UTC time and exact previous/new roles.
+Optional exact UUIDs filter the recorded target and the author of the change,
+including deleted accounts. The optional inclusive UTC date bounds combine
+with both UUID filters. Applying or clearing changed filters resets pagination; refresh
+restarts the applied filters from their newest page. The filters are not
+written to the page URL. **Role history** in a user profile is an explicit
+handoff to `/dashboard/roles?history_user_id=<uuid>`. The UUID only seeds the
+initial filter and opens the history tab if the owner admits that session.
+It carries no permission, date range, or page cursor. No current name or
+role lookup is used to reinterpret records.
+
+The assignment dialog accepts an empty role-choice response for the selected
+user. A malformed or duplicate choice rejects the entire response; the
+dialog only enables assignment from a valid, current list.
+
+Role dialogs display details only for recognized GraphQL owner refusals.
+Internal, gateway and uncertain failures prompt the operator to check current
+role state instead of implying that the write was rolled back.
+Create and edit receipts must match the target and include a valid persisted
+identity, both edit snapshots and coherent grant lists before updating the
+table. Creation must return a custom role.
+If a create, edit or delete has no matching receipt, the role catalog is
+reread in the same session and tenant without resubmitting. The open form
+keeps its draft for review but cannot write again; a new form uses the fresh
+catalog. If the read fails, retry the read before opening another role form.
+An empty, valid catalog is accepted. Malformed role identities or snapshots,
+duplicate rows, incoherent inactive grants, and incomplete capability flags
+are read failures and do not unlock a form.
 
 ## Filtering
 
@@ -79,25 +117,8 @@ A host-owned platform screen is added to `coreNavItems` only when it is genuinel
 a host shell responsibility. A module-owned screen must register from the package/module
 entrypoint via `registerAdminModule()`.
 
-Example host-owned item:
-
-```ts
-{
-  title: 'Access',
-  url: '#',
-  i18nKey: 'access',
-  group: 'management',
-  icon: 'users',
-  items: [
-    {
-      title: 'Users',
-      url: '/dashboard/users',
-      i18nKey: 'users',
-      access: { role: 'manager' }
-    }
-  ]
-}
-```
+The Auth package registers Users with `access.capability: 'auth.users.directory'`.
+The host does not register a second Users link.
 
 Example module-owned item should live in the module package:
 

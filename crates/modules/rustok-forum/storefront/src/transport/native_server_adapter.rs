@@ -471,7 +471,7 @@ async fn storefront_forum_native(
         let member_cards = if member_card_user_ids.is_empty() {
             Vec::new()
         } else {
-            ForumMemberCardService::new(db.clone())
+            ForumMemberCardService::from_host(&runtime_ctx)
                 .read_for_audience(
                     tenant.id,
                     storefront_member_card_audience(auth.as_ref()),

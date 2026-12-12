@@ -19,13 +19,14 @@ This crate has no UI or cross-module business port.
 ## Runtime contract
 
 - `StorageRuntime.objects`: `Arc<dyn object_store::ObjectStore>` used directly.
-- `StorageRuntime.signer`: optional native GET/PUT presigner.
+- `StorageRuntime.signer`: optional native GET/PUT presigner; non-empty keys and validity from one second through seven days are required. The provider may impose shorter validity.
 - `StorageRuntime.kind`: diagnostics only; never persisted as domain state.
-- `StorageConfig`: Local by default; S3 support is a Cargo feature.
+- `StorageConfig`: Local by default; S3 support is a Cargo feature. No runtime implicitly advertises direct public URLs. Explicitly configured delivery bases format owner-approved object-zone paths only; staging and private origin access remain separate concerns.
 - Local base directories are caller placement. The portable installer target
   supplies `<instance-root>/storage`; `rustok-storage` persists no host path in
   object keys or domain state.
-- Local mode cleans empty directories and exposes explicit `fsync` policy.
+- Local mode cleans empty directories and exposes explicit `fsync` policy. Both constructors validate the real root, reject filesystem roots and Unix group/world-writable roots, and create new Unix roots with owner-only permissions. When fsync is enabled on Unix, every initialization syncs the canonical root and its same-device ancestor chain bottom-up, including retry after a provisioning sync failure. Mount topology remains host-owned and all visited directories need read/sync access. Async initialization is offloaded to the blocking pool. Descendant path confinement remains a host isolation requirement; the native adapter follows symlinks. No portable `PutMode::Update` support is claimed.
+- Runtime initialization rejects malformed public delivery bases before filesystem or S3 setup, and rejects incomplete explicit S3 credential configuration. Public URLs are emitted only for URL-safe key segments. Source regression tests are authored; current-revision runtime verification remains open.
 - `put_options` emits no attributes for Local and `Content-Type` for S3.
 - Credentials come from host configuration and never enter keys, rows, traces,
   metrics, or logs.
@@ -40,7 +41,7 @@ namespace/objects/{tenants/{id}|platform}/sha256/{aa}/{bb}/{digest}
 ```
 
 Identity and time are supplied by the owner. Namespaces/extensions are
-controlled lowercase ASCII. No mutable filename, title, locale, backend name,
+controlled lowercase ASCII; Windows reserved device names and dates outside the four-digit Gregorian year range are rejected. No mutable filename, title, locale, backend name,
 or layout version enters a key. Database indexes, not storage folders, serve
 domain queries.
 
@@ -53,7 +54,7 @@ domain queries.
    owners to chronological or digest keys. Durable staging keys also use the
    chronological policy.
 4. Added Local and env-gated S3-compatible conformance for conditional create,
-   read, prefix listing, multipart abort, delete, and GET/PUT signing.
+   read, prefix listing, multipart abort, delete, and GET/PUT signing. Expanded source coverage for concurrent create winners, immutable read snapshots, neighboring prefix isolation, multipart completion, range reads and failure cleanup. Local also exercises fsync enabled. A subprocess restart regression covers abandoned first writes and overwrites with both fsync settings. These sources are unrun; power-loss and live-provider evidence are separate gates.
 5. Added live Media Local/S3 lifecycle evidence and production health/recovery
    guidance.
 
@@ -82,3 +83,22 @@ policy, conservative lifecycle/replication preconditions and exact readback.
 It remains opt-in; production IAM role isolation, admin fencing, complete
 target inventory, S3-compatible/local equivalents and live provider tests
 remain open. See [operator procedure](../scripts/README.md#aws-s3-cas-credential-fence-maintenance-only).
+
+## Physical recovery evidence (source only)
+
+The Linux offline inventory script reports staging-shaped files and link,
+permission and device anomalies without following symlinks or deleting files.
+The subprocess regression pins the native staging suffix against actual
+abandoned multipart uploads. Tests remain maintainer-run; safe physical
+scavenging, mounted-path isolation and S3 multipart management remain open.
+
+Offline Local quarantine is implemented as an explicit operator plan/apply
+procedure, with identity preflight, non-overwriting links and directory sync.
+It requires external writer/mount fencing and verified backups. No scheduled
+scavenger or permanent deletion is provided. Execution evidence is pending.
+
+AWS general-purpose multipart inventory and exact single-upload plan/apply/
+inspect are implemented in source, with service-marker pagination, part and
+configuration drift checks, and no automatic mutation retries. Lifecycle and
+versioning are observed only. No live AWS verification or generic compatible
+provider administration is claimed.

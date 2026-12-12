@@ -1,10 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {
-  isConfirmedCreation,
-  readCreationAccess,
-  readCreationRoles
-} from './user-creation';
+import { isConfirmedCreation, readUserDirectoryAccess } from './user-creation';
+import { readUserRoleChoices } from './user-role-choice';
 
 const actorId = '11111111-1111-4111-8111-111111111111';
 const newUserId = '22222222-2222-4222-8222-222222222222';
@@ -14,30 +11,30 @@ const role = {
   displayName: 'Content Editor'
 };
 
-test('a create-only operator can request an active Customer without management access', () => {
-  assert.deepEqual(
-    readCreationAccess({ id: actorId, create: true, manage: false }, actorId),
-    { canCreate: true, canManage: false }
-  );
-  assert.deepEqual(
-    readCreationAccess({ id: actorId, create: false, manage: true }, actorId),
-    { canCreate: true, canManage: true }
-  );
-  assert.deepEqual(
-    readCreationAccess({ id: actorId, create: false, manage: false }, actorId),
-    { canCreate: false, canManage: false }
-  );
-  assert.throws(() =>
-    readCreationAccess({ id: newUserId, create: true, manage: true }, actorId)
-  );
-  assert.throws(() =>
-    readCreationAccess({ id: actorId, create: 'true', manage: false }, actorId)
-  );
+test('directory decisions separate listing, creation and management', () => {
+  for (const [list, create, manage, canCreate] of [
+    [false, true, false, true],
+    [true, false, false, false],
+    [true, false, true, true],
+    [false, false, false, false]
+  ]) {
+    assert.deepEqual(
+      readUserDirectoryAccess({ id: actorId, list, create, manage }, actorId),
+      { canList: list, canCreate, canManage: manage }
+    );
+  }
+  for (const invalid of [
+    { id: newUserId, list: true, create: true, manage: true },
+    { id: actorId, list: 'true', create: true, manage: true },
+    { id: actorId, create: true, manage: false }
+  ]) {
+    assert.throws(() => readUserDirectoryAccess(invalid, actorId));
+  }
 });
 
 test('creation role choices preserve the owner identity and reject ambiguous catalogs', () => {
-  assert.deepEqual(readCreationRoles([]), []);
-  assert.deepEqual(readCreationRoles([role]), [role]);
+  assert.deepEqual(readUserRoleChoices([]), []);
+  assert.deepEqual(readUserRoleChoices([role]), [role]);
   for (const value of [
     null,
     [role, { ...role, slug: 'translator' }],
@@ -45,7 +42,7 @@ test('creation role choices preserve the owner identity and reject ambiguous cat
     [{ ...role, id: '00000000-0000-0000-0000-000000000000' }],
     [{ ...role, slug: ' CONTENT_EDITOR ' }]
   ]) {
-    assert.throws(() => readCreationRoles(value));
+    assert.throws(() => readUserRoleChoices(value));
   }
 });
 

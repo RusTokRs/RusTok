@@ -1,16 +1,17 @@
-import { graphqlRequest } from '@/shared/api/graphql';
 import type { DashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import {
   type CreateUserInput,
   isConfirmedCreation,
-  readCreationAccess,
-  readCreationRoles
+  readUserDirectoryAccess
 } from '../model/user-creation';
+import { readUserRoleChoices } from '../model/user-role-choice';
+import { requestInUsersScope } from './session-scope';
 
-const CREATION_ACCESS = `
-query UserCreationAccess {
+const USER_DIRECTORY_ACCESS = `
+query UserDirectoryAccess {
   me {
     id
+    list: can(action: "users:list")
     create: can(action: "users:create")
     manage: can(action: "users:manage")
   }
@@ -26,41 +27,27 @@ mutation CreateUser($input: CreateUserInput!) {
   createUser(input: $input) { id email role status }
 }`;
 
-function scopedRequest<V, T>(
-  scope: DashboardSessionScope,
-  document: string,
-  variables?: V
-) {
-  return graphqlRequest<V, T>(
-    document,
-    variables,
-    undefined,
-    scope.tenantSlug,
-    { tenantId: scope.tenantId, expectedSessionId: scope.sessionId }
-  );
-}
-
-export async function loadUserCreationAccess(scope: DashboardSessionScope) {
-  const { me } = await scopedRequest<undefined, { me?: unknown }>(
+export async function loadUserDirectoryAccess(scope: DashboardSessionScope) {
+  const { me } = await requestInUsersScope<undefined, { me?: unknown }>(
     scope,
-    CREATION_ACCESS
+    USER_DIRECTORY_ACCESS
   );
-  return readCreationAccess(me, scope.actorId);
+  return readUserDirectoryAccess(me, scope.actorId);
 }
 
 export async function loadUserCreationRoles(scope: DashboardSessionScope) {
-  const { userRoleChoices } = await scopedRequest<
+  const { userRoleChoices } = await requestInUsersScope<
     undefined,
     { userRoleChoices?: unknown }
   >(scope, CREATION_ROLES);
-  return readCreationRoles(userRoleChoices);
+  return readUserRoleChoices(userRoleChoices);
 }
 
 export async function createUser(
   scope: DashboardSessionScope,
   input: CreateUserInput
 ) {
-  const { createUser } = await scopedRequest<
+  const { createUser } = await requestInUsersScope<
     { input: CreateUserInput },
     { createUser?: unknown }
   >(scope, CREATE_USER, { input });

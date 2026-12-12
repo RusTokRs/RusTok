@@ -146,6 +146,8 @@ mod tests {
             delivery_profile: profile,
             #[cfg(feature = "iggy-worker")]
             iggy_mode: None,
+            #[cfg(feature = "iggy-worker")]
+            iggy_consumer_runtime: None,
             transport: Arc::new(transport),
             listener_bus: MemoryTransport::with_capacity(8).event_bus(),
             relay_config: None,

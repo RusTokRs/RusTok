@@ -197,9 +197,22 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   failure resolution are committed together.
 - `ModuleMarketplaceCatalog` and `ModuleGovernanceLifecycleSnapshot` expose
   transport-neutral marketplace and governance reads.
+  `SeaOrmModuleGovernanceService::stage_publish_artifact_bytes` is the shared
+  upload staging entrypoint: owner-issued key, create-only unattached slot,
+  bounded byte verification on every attempt, read-only attached replay.
 - `ModuleBuildResultReader`, `ModuleAuthoringBuildCommand`, and
   `ModuleAuthoringPublishCommand` bind authoring and publication to immutable
   build evidence.
+- `SeaOrmModuleBuildService::inspect_global_obligations` is a trusted, bounded
+  all-tenant diagnostic. It rejects incomplete visibility or row-budget
+  overflow, classifies each immutable record and claim at statement time, and
+  returns no execution token. It grants no settlement or checkpoint authority.
+- `SeaOrmModuleBuildService::verify_global_settlement_in_tx` is the trusted
+  transaction-bound owner check. It excludes concurrent queue writers and
+  row-locking readers on PostgreSQL, refuses stale or filtered visibility,
+  and rejects every nonterminal or invalid obligation. SQLite reserves the
+  writer. The caller must retain the same transaction through commit and
+  roll back on any error; this grants no independent checkpoint authority.
 - `SeaOrmModuleStaticDistributionRolloutService`,
   `SeaOrmModuleArtifactSecurityService`, `SeaOrmArtifactSecretUseService`,
   `SeaOrmArtifactDataSnapshotService`, `SeaOrmModulePromotionService`, and
@@ -406,3 +419,31 @@ restart evidence remains open. See the [Inventory packet](../rustok-inventory/co
   returns the same lease without extending it; after expiry only a fresh
   request can claim. Claim history is append-only. This is not a completion
   receipt or authority to sign, publish, or activate.
+
+### Transaction-bound serving static policy
+
+`SeaOrmModulePolicyRevisionConsumer::lock_active_static_policy_in_transaction`
+locks the verified active composition before the canonical `module.lifecycle`
+cursor, then resolves effective policy on the caller's transaction. The host
+adapts the locked manifest into registry-specific defaults and package
+co-requisites. Earlier tenant/identity fences and the final mutation/outbox
+commit remain the caller's responsibility.
+
+- Collection completion for Modules-owned CAS and artifact-data/snapshot GC
+  requires observed HEAD NotFound after accepted DELETE; visibility or probe
+  failure leaves the claim unresolved. This is not a physical deletion proof.
+  Snapshot collection and copy-intent reconciliation maintain separate
+  tenant-local, revision-checked live scan checkpoints across calls. A
+  checkpoint has no destructive authority; existing holds and claims still
+  govern admission. Short pages wrap and retained/error rows are revisited.
+
+Registry publish-artifact download snapshots require the exact canonical
+checksum-derived object key and a bounded recorded size; inconsistent or
+incomplete locators are not returned. The trusted host receives the recorded
+size and checksum for delivery verification, not through public status DTOs.
+
+- `SeaOrmArtifactDataSnapshotService::cancel_restore_before_copy` cancels a
+  standalone restore only when no copy intent has ever been reserved for the
+  exact operation. It returns an immutable cancellation receipt, requires
+  the explicit transaction-local `authorize_cancel_restore_on` port (default
+  deny), and never deletes bytes or cancels a post-purge recovery.

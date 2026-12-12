@@ -20,40 +20,38 @@ impl StorageRuntime {
         }
     }
 
-    /// Asynchronously creates a local file system storage runtime using non-blocking directory creation.
+    /// Initialize the local backend off the async executor's worker threads.
     pub async fn local_async(config: &LocalStorageConfig) -> object_store::Result<Self> {
-        let base_dir = PathBuf::from(&config.base_dir);
-        tokio::fs::create_dir_all(&base_dir)
+        let (base_dir, public_base_url) = validate_local_config(config)?;
+        let fsync = config.fsync;
+        tokio::task::spawn_blocking(move || Self::build_local(base_dir, fsync, public_base_url))
             .await
             .map_err(|source| object_store::Error::Generic {
                 store: "LocalFileSystem",
                 source: Box::new(source),
-            })?;
-        Self::build_local(base_dir, config)
+            })?
     }
 
     /// Synchronously creates a local file system storage runtime for bootstrap environments.
     pub fn local(config: &LocalStorageConfig) -> object_store::Result<Self> {
-        let base_dir = PathBuf::from(&config.base_dir);
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .create(&base_dir)
-            .map_err(|source| object_store::Error::Generic {
-                store: "LocalFileSystem",
-                source: Box::new(source),
-            })?;
-        Self::build_local(base_dir, config)
+        let (base_dir, public_base_url) = validate_local_config(config)?;
+        Self::build_local(base_dir, config.fsync, public_base_url)
     }
 
-    fn build_local(base_dir: PathBuf, config: &LocalStorageConfig) -> object_store::Result<Self> {
+    fn build_local(
+        base_dir: PathBuf,
+        fsync: bool,
+        public_base_url: Option<String>,
+    ) -> object_store::Result<Self> {
+        let base_dir = prepare_local_root(&base_dir, fsync)?;
         let store = LocalFileSystem::new_with_prefix(&base_dir)?
             .with_automatic_cleanup(true)
-            .with_fsync(config.fsync);
+            .with_fsync(fsync);
         Ok(Self {
             objects: Arc::new(store),
             signer: None,
             kind: StorageKind::Local,
-            public_base_url: normalize_public_base_url(Some(&config.base_url)),
+            public_base_url,
         })
     }
 
@@ -63,7 +61,7 @@ impl StorageRuntime {
             objects: Arc::new(object_store::memory::InMemory::new()),
             signer: None,
             kind: StorageKind::Local,
-            public_base_url: normalize_public_base_url(Some("/media")),
+            public_base_url: None,
         }
     }
 
@@ -76,6 +74,8 @@ impl StorageRuntime {
     fn s3(config: &S3StorageConfig) -> object_store::Result<Self> {
         use object_store::aws::AmazonS3Builder;
 
+        let public_base_url = normalize_public_base_url(config.public_base_url.as_deref())?;
+        validate_s3_config(config)?;
         let mut builder = AmazonS3Builder::from_env()
             .with_bucket_name(config.bucket.trim())
             .with_allow_http(config.allow_http)
@@ -100,14 +100,28 @@ impl StorageRuntime {
             objects: Arc::new(store.clone()),
             signer: Some(Arc::new(store)),
             kind: StorageKind::S3,
-            public_base_url: normalize_public_base_url(config.public_base_url.as_deref()),
+            public_base_url,
         })
     }
 
+    /// Formats a direct URL for an owner-approved object, if a delivery
+    /// base is explicitly configured. This is not an authorization check:
+    /// the owner and the serving origin must independently enforce access.
+    /// Staging and noncanonical paths have no direct public URL.
     pub fn public_url(&self, path: &object_store::path::Path) -> Option<String> {
+        let key = path.as_ref();
+        let mut segments = key.split('/');
+        let namespace = segments.next()?;
+        if !safe_url_segment(namespace)
+            || segments.next() != Some("objects")
+            || segments.clone().count() < 2
+            || !segments.all(safe_url_segment)
+        {
+            return None;
+        }
         self.public_base_url
             .as_ref()
-            .map(|base| format!("{base}/{path}"))
+            .map(|base| format!("{base}/{key}"))
     }
 
     /// Builds backend-compatible write metadata without wrapping the object operation.
@@ -133,6 +147,7 @@ impl StorageRuntime {
         path: &object_store::path::Path,
         expires_in: std::time::Duration,
     ) -> object_store::Result<Option<String>> {
+        validate_signing_request(path, expires_in)?;
         let Some(signer) = &self.signer else {
             return Ok(None);
         };
@@ -147,6 +162,7 @@ impl StorageRuntime {
         path: &object_store::path::Path,
         expires_in: std::time::Duration,
     ) -> object_store::Result<Option<String>> {
+        validate_signing_request(path, expires_in)?;
         let Some(signer) = &self.signer else {
             return Ok(None);
         };
@@ -157,12 +173,219 @@ impl StorageRuntime {
     }
 }
 
+fn validate_signing_request(
+    path: &object_store::path::Path,
+    expires_in: std::time::Duration,
+) -> object_store::Result<()> {
+    if path.as_ref().is_empty() {
+        return Err(config_error("signed URL requires a non-empty object key"));
+    }
+    // S3 SigV4 uses integer seconds and has a seven-day upper bound.
+    if expires_in < std::time::Duration::from_secs(1)
+        || expires_in > std::time::Duration::from_secs(7 * 24 * 60 * 60)
+    {
+        return Err(config_error("signed URL validity must be between one second and seven days"));
+    }
+    Ok(())
+}
+
 fn non_empty(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|value| !value.is_empty())
 }
 
-fn normalize_public_base_url(value: Option<&str>) -> Option<String> {
-    non_empty(value).map(|value| value.trim_end_matches('/').to_string())
+fn config_error(message: &'static str) -> object_store::Error {
+    object_store::Error::Generic {
+        store: "StorageRuntime",
+        source: Box::new(std::io::Error::new(std::io::ErrorKind::InvalidInput, message)),
+    }
+}
+
+fn safe_url_segment(value: &str) -> bool {
+    !value.is_empty()
+        && value != "."
+        && value != ".."
+        && value.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~')
+        })
+}
+
+fn normalize_public_base_url(value: Option<&str>) -> object_store::Result<Option<String>> {
+    let Some(value) = non_empty(value) else {
+        return Ok(None);
+    };
+    let invalid = || config_error("public storage base must be an HTTP(S) URL or a root-relative path without credentials, query or fragment");
+    if value.chars().any(|ch| ch.is_whitespace() || ch.is_control())
+        || value.contains(['\\', '?', '#'])
+    {
+        return Err(invalid());
+    }
+    let path = if value.starts_with('/') {
+        if value.starts_with("//") {
+            return Err(invalid());
+        }
+        value
+    } else {
+        let authority_and_path = value
+            .strip_prefix("https://")
+            .or_else(|| value.strip_prefix("http://"))
+            .ok_or_else(invalid)?;
+        let (authority, path) = authority_and_path
+            .split_once('/')
+            .unwrap_or((authority_and_path, ""));
+        let parsed = reqwest::Url::parse(value).map_err(|_| invalid())?;
+        if authority.is_empty()
+            || authority.contains('@')
+            || parsed.host_str().is_none()
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+            || parsed.query().is_some()
+            || parsed.fragment().is_some()
+        {
+            return Err(invalid());
+        }
+        path
+    };
+    let path = path.trim_matches('/');
+    if !path.is_empty() && !path.split('/').all(safe_url_segment) {
+        return Err(invalid());
+    }
+    Ok(Some(value.trim_end_matches('/').to_string()))
+}
+
+// The native LocalFileSystem follows descendant symlinks. This is a
+// bootstrap check of the configured root, NOT a per-operation confinement
+// mechanism. The host must protect its entire tree and ancestors.
+fn prepare_local_root(base_dir: &std::path::Path, fsync: bool) -> object_store::Result<PathBuf> {
+    use std::fs;
+    // Strip trailing separators / dot components so lstat examines the
+    // configured final entry instead of following a directory symlink.
+    let base_dir: PathBuf = base_dir.components().collect();
+    let io_error = |source: std::io::Error| object_store::Error::Generic {
+        store: "LocalFileSystem",
+        source: Box::new(source),
+    };
+    #[cfg(not(unix))]
+    let _ = fsync;
+    match fs::symlink_metadata(&base_dir) {
+        Ok(metadata) => validate_local_root_metadata(&metadata)?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let mut builder = fs::DirBuilder::new();
+            builder.recursive(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            builder.create(&base_dir).map_err(io_error)?;
+        }
+        Err(error) => return Err(io_error(error)),
+    }
+    validate_local_root_metadata(&fs::symlink_metadata(&base_dir).map_err(io_error)?)?;
+    let canonical = fs::canonicalize(&base_dir).map_err(io_error)?;
+    if canonical.parent().is_none() {
+        return Err(config_error("local storage must not use a filesystem root"));
+    }
+    // Repeat the complete same-device chain even when mkdir succeeded on
+    // an earlier failed startup. Existing directories are not proof that
+    // their parent entries were synced before a crash.
+    #[cfg(unix)]
+    if fsync {
+        sync_local_root_chain(&canonical, |_, directory| directory.sync_all()).map_err(io_error)?;
+    }
+    Ok(canonical)
+}
+
+#[cfg(unix)]
+fn sync_local_root_chain(
+    canonical: &std::path::Path,
+    mut sync: impl FnMut(&std::path::Path, &std::fs::File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    use std::{fs, os::unix::fs::MetadataExt};
+
+    let device = fs::metadata(canonical)?.dev();
+    for path in canonical.ancestors() {
+        // The mount topology is host-owned. Do not sync unrelated ancestor
+        // filesystems; include the root of this device when it is reachable.
+        if fs::metadata(path)?.dev() != device {
+            break;
+        }
+        let directory = fs::File::open(path)?;
+        let metadata = directory.metadata()?;
+        if !metadata.is_dir() || metadata.dev() != device {
+            return Err(std::io::Error::other("local storage ancestor changed during initialization"));
+        }
+        sync(path, &directory)?;
+    }
+    Ok(())
+}
+
+fn validate_local_root_metadata(metadata: &std::fs::Metadata) -> object_store::Result<()> {
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err(config_error("local storage root must be a real directory, not a symlink"));
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(config_error("local storage root must not be a reparse point"));
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o022 != 0 {
+            return Err(config_error("local storage root must not be group- or world-writable"));
+        }
+    }
+    Ok(())
+}
+
+fn validate_local_config(
+    config: &LocalStorageConfig,
+) -> object_store::Result<(PathBuf, Option<String>)> {
+    if config.base_dir.trim().is_empty() {
+        return Err(config_error("local storage base directory must not be empty"));
+    }
+    Ok((
+        PathBuf::from(&config.base_dir),
+        normalize_public_base_url(Some(&config.base_url))?,
+    ))
+}
+
+#[cfg(feature = "s3")]
+fn validate_s3_config(config: &S3StorageConfig) -> object_store::Result<()> {
+    if config.bucket.trim().is_empty() {
+        return Err(config_error("S3 bucket must not be empty"));
+    }
+    for value in [
+        config.access_key_id.as_deref(),
+        config.secret_access_key.as_deref(),
+        config.session_token.as_deref(),
+    ] {
+        if value.is_some_and(|value| value.trim().is_empty()) {
+            return Err(config_error("explicit S3 credentials must not be empty"));
+        }
+    }
+    if config.access_key_id.is_some() != config.secret_access_key.is_some()
+        || (config.session_token.is_some() && config.access_key_id.is_none())
+    {
+        return Err(config_error("explicit S3 credentials require an access key and secret key together"));
+    }
+    if let Some(endpoint) = non_empty(config.endpoint_url.as_deref()) {
+        let parsed = reqwest::Url::parse(endpoint)
+            .map_err(|_| config_error("invalid S3 endpoint URL"))?;
+        if parsed.host_str().is_none()
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+            || parsed.query().is_some()
+            || parsed.fragment().is_some()
+            || !(parsed.scheme() == "https" || (config.allow_http && parsed.scheme() == "http"))
+        {
+            return Err(config_error("S3 endpoint requires HTTP(S) without credentials, query or fragment; HTTP requires allow_http"));
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]
@@ -223,27 +446,34 @@ impl StorageConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct LocalStorageConfig {
     pub base_dir: String,
-    #[serde(default = "default_local_base_url")]
+    #[serde(default)]
     pub base_url: String,
     #[serde(default)]
     pub fsync: bool,
+}
+
+impl std::fmt::Debug for LocalStorageConfig {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("LocalStorageConfig")
+            .field("base_dir", &self.base_dir)
+            .field("base_url_configured", &!self.base_url.trim().is_empty())
+            .field("fsync", &self.fsync)
+            .finish()
+    }
 }
 
 impl Default for LocalStorageConfig {
     fn default() -> Self {
         Self {
             base_dir: "storage".to_string(),
-            base_url: default_local_base_url(),
+            base_url: String::new(),
             fsync: false,
         }
     }
-}
-
-fn default_local_base_url() -> String {
-    "/media".to_string()
 }
 
 #[derive(Clone, Serialize, Deserialize, Default)]
@@ -297,6 +527,34 @@ impl std::fmt::Debug for S3StorageConfig {
 #[cfg(test)]
 mod tests {
     use super::S3StorageConfig;
+
+    #[cfg(unix)]
+    #[test]
+    fn local_root_sync_retries_existing_directory_chain_after_failure() {
+        let temporary = tempfile::tempdir().unwrap();
+        let parent = temporary.path().join("new");
+        let root = parent.join("storage");
+        std::fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let parent = parent.canonicalize().unwrap();
+        let mut first = Vec::new();
+        let error = super::sync_local_root_chain(&root, |path, _| {
+            first.push(path.to_path_buf());
+            if path == parent.as_path() {
+                return Err(std::io::Error::other("injected ancestor sync failure"));
+            }
+            Ok(())
+        }).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::Other);
+        assert_eq!(first, vec![root.clone(), parent.clone()]);
+        let mut retry = Vec::new();
+        super::sync_local_root_chain(&root, |path, _| {
+            retry.push(path.to_path_buf());
+            Ok(())
+        }).unwrap();
+        assert!(retry.starts_with(&first));
+        assert!(retry.contains(&temporary.path().canonicalize().unwrap()));
+    }
 
     #[test]
     fn s3_debug_redacts_credential_bearing_urls_and_keys() {

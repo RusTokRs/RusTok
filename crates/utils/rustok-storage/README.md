@@ -13,7 +13,7 @@ without hiding the external library behind a RusToK CRUD facade.
 - `Arc<dyn object_store::ObjectStore>` and optional `Signer` composition;
 - chronological and SHA-256 key construction;
 - opaque tenant/owner/instance namespace keys for isolated mutable storage;
-- public delivery-base and backend-kind diagnostics.
+- opt-in public delivery-base and backend-kind diagnostics; no implicit direct public URL.
 
 ## Interactions
 
@@ -38,3 +38,6 @@ AWS bucket; it is not part of the serving runtime or complete provider proof.
 
 See [module documentation](./docs/README.md) and the
 [implementation plan](./docs/implementation-plan.md).
+
+The [Linux offline physical inventory](./scripts/README.md#local-physical-inventory-linux-offline-read-only)
+reports native staging files and filesystem anomalies without deleting files.

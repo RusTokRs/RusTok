@@ -5,7 +5,7 @@ use rustok_seo::SeoBulkApplyMode;
 #[cfg(feature = "ssr")]
 use rustok_seo::SeoTargetCapabilityKind;
 #[cfg(feature = "ssr")]
-use rustok_seo::{SeoApplicationServices, SeoSettingsService};
+use rustok_seo::{SeoApplicationServices, SharedSeoDefaultsAdminWriter};
 use rustok_seo::{
     SeoBulkApplyInput, SeoBulkExportInput, SeoBulkImportInput, SeoBulkJobRecord, SeoBulkJobStatus,
     SeoBulkListInput, SeoBulkPage, SeoBulkSelectionInput, SeoBulkSelectionPreviewRecord,
@@ -17,14 +17,7 @@ use rustok_seo::{
 #[cfg(feature = "ssr")]
 use rustok_core::ModuleRuntimeExtensions;
 #[cfg(feature = "ssr")]
-use rustok_tenant::TenantService;
-#[cfg(feature = "ssr")]
-use sea_orm::DatabaseConnection;
-#[cfg(feature = "ssr")]
-use sea_orm::prelude::Uuid;
-
-#[cfg(feature = "ssr")]
-const MODULE_SLUG: &str = "seo";
+use uuid::Uuid;
 
 #[cfg(feature = "ssr")]
 fn require_permission(
@@ -53,53 +46,6 @@ fn map_seo_error(err: rustok_seo::SeoError) -> ServerFnError {
             ServerFnError::new("Internal database error")
         }
     }
-}
-
-#[cfg(feature = "ssr")]
-async fn persist_seo_settings(
-    db: &DatabaseConnection,
-    tenant_id: Uuid,
-    input: SeoModuleSettings,
-) -> Result<SeoModuleSettings, ServerFnError> {
-    let tenant_service = TenantService::new(db.clone());
-    let Some(model) = tenant_service
-        .find_tenant_module(tenant_id, MODULE_SLUG)
-        .await
-        .map_err(|err| ServerFnError::new(err.to_string()))?
-    else {
-        return Err(ServerFnError::new(
-            "Module `seo` must be configured for this tenant before saving defaults",
-        ));
-    };
-
-    let mut current: SeoModuleSettings = if model.settings.is_null() {
-        SeoModuleSettings::default()
-    } else {
-        serde_json::from_value(model.settings.clone()).map_err(|err| {
-            tracing::error!(%err, "Failed to deserialize stored SEO settings");
-            ServerFnError::new(format!("Invalid stored SEO settings: {err}"))
-        })?
-    };
-    current.default_robots = input.default_robots;
-    current.sitemap_enabled = input.sitemap_enabled;
-    current.allowed_redirect_hosts = input.allowed_redirect_hosts;
-    current.allowed_canonical_hosts = input.allowed_canonical_hosts;
-    current.x_default_locale = input.x_default_locale;
-    current.template_defaults = input.template_defaults;
-    current.template_overrides = input.template_overrides;
-
-    let settings = SeoSettingsService::normalize_settings(current);
-    let settings_val = serde_json::to_value(&settings).map_err(|err| {
-        tracing::error!(%err, "Failed to serialize SEO settings");
-        ServerFnError::new("Failed to serialize SEO settings")
-    })?;
-
-    tenant_service
-        .update_tenant_module_settings(tenant_id, MODULE_SLUG, settings_val)
-        .await
-        .map_err(|err| ServerFnError::new(err.to_string()))?;
-
-    Ok(settings)
 }
 
 #[cfg(feature = "ssr")]
@@ -297,21 +243,26 @@ pub(super) async fn seo_save_settings_native(
         use rustok_api::HostRuntimeContext;
 
         let runtime_ctx = expect_context::<HostRuntimeContext>();
-        let (service, auth, tenant) = seo_service_from_context().await?;
+        let auth = leptos_axum::extract::<rustok_api::AuthContext>()
+            .await
+            .map_err(|_| ServerFnError::new("SEO settings access denied"))?;
+        let tenant = leptos_axum::extract::<rustok_api::TenantContext>()
+            .await
+            .map_err(|_| ServerFnError::new("SEO settings access denied"))?;
         require_permission(
             &auth,
             &[rustok_api::Permission::SEO_UPDATE],
             "seo:update required",
         )?;
 
-        let db = runtime_ctx.db_clone();
-        persist_seo_settings(&db, tenant.id, input).await?;
-
-        service
-            .settings()
-            .load_settings(tenant.id)
+        let writer = runtime_ctx
+            .shared_get::<SharedSeoDefaultsAdminWriter>()
+            .ok_or_else(|| ServerFnError::new("SEO settings are unavailable"))?;
+        writer
+            .0
+            .save_defaults(&tenant, &auth, input)
             .await
-            .map_err(map_seo_error)
+            .map_err(|error| ServerFnError::new(error.message))
     }
     #[cfg(not(feature = "ssr"))]
     {
@@ -693,73 +644,10 @@ pub(super) async fn seo_index_repair_replay_native(
 
 #[cfg(all(test, feature = "ssr"))]
 mod tests {
-    use super::{MODULE_SLUG, persist_seo_settings, require_permission};
-    use rustok_api::AuthContext;
-    use rustok_api::Permission;
-    use rustok_seo::{SeoIndexRepairReplayInput, SeoModuleSettings};
-    use sea_orm::prelude::Uuid;
-    use sea_orm::{
-        ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
-    };
-    use serde_json::json;
-
-    async fn test_db() -> DatabaseConnection {
-        let db_url = format!(
-            "sqlite:file:seo_admin_api_{}?mode=memory&cache=shared",
-            Uuid::new_v4()
-        );
-        let mut opts = ConnectOptions::new(db_url);
-        opts.max_connections(5)
-            .min_connections(1)
-            .sqlx_logging(false);
-        Database::connect(opts)
-            .await
-            .expect("failed to connect seo admin sqlite db")
-    }
-
-    async fn seed_tenant_modules_table(db: &DatabaseConnection) {
-        db.execute_raw(Statement::from_string(
-            DbBackend::Sqlite,
-            "CREATE TABLE tenant_modules (
-                id TEXT PRIMARY KEY,
-                tenant_id TEXT NOT NULL,
-                module_slug TEXT NOT NULL,
-                enabled INTEGER NOT NULL,
-                settings TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            )"
-            .to_string(),
-        ))
-        .await
-        .expect("create tenant_modules table");
-    }
-
-    async fn insert_tenant_module(
-        db: &DatabaseConnection,
-        tenant_id: Uuid,
-        enabled: bool,
-        settings: serde_json::Value,
-    ) {
-        let now = chrono::Utc::now();
-        let settings_json = serde_json::to_string(&settings).expect("serialize settings");
-        db.execute_raw(Statement::from_sql_and_values(
-            DbBackend::Sqlite,
-            "INSERT INTO tenant_modules (id, tenant_id, module_slug, enabled, settings, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?)",
-            [
-                Uuid::new_v4().into(),
-                tenant_id.into(),
-                MODULE_SLUG.into(),
-                enabled.into(),
-                settings_json.into(),
-                now.into(),
-                now.into(),
-            ],
-        ))
-        .await
-        .expect("insert tenant module");
-    }
+    use super::require_permission;
+    use rustok_api::{AuthContext, Permission};
+    use rustok_seo::SeoIndexRepairReplayInput;
+    use uuid::Uuid;
 
     fn auth_with_permissions(permissions: Vec<Permission>) -> AuthContext {
         AuthContext {
@@ -794,109 +682,6 @@ mod tests {
                 .to_string()
                 .contains("seo:update required"),
             "missing permission error should mention seo:update required"
-        );
-    }
-
-    #[tokio::test]
-    async fn persist_seo_settings_rejects_missing_module_row() {
-        let db = test_db().await;
-        seed_tenant_modules_table(&db).await;
-
-        let result = persist_seo_settings(&db, Uuid::new_v4(), SeoModuleSettings::default()).await;
-
-        assert!(
-            result
-                .expect_err("missing seo module row should fail")
-                .to_string()
-                .contains("Module `seo` must be enabled for this tenant before saving defaults"),
-            "missing module row error should mention enabled seo module requirement"
-        );
-    }
-
-    #[tokio::test]
-    async fn persist_seo_settings_persists_disabled_module_row() {
-        let db = test_db().await;
-        seed_tenant_modules_table(&db).await;
-        let tenant_id = Uuid::new_v4();
-        insert_tenant_module(&db, tenant_id, false, json!({})).await;
-
-        let result = persist_seo_settings(&db, tenant_id, SeoModuleSettings::default()).await;
-        assert!(
-            result.is_ok(),
-            "dormant settings save should succeed for disabled module"
-        );
-    }
-
-    #[tokio::test]
-    async fn persist_seo_settings_stores_normalized_payload() {
-        let db = test_db().await;
-        seed_tenant_modules_table(&db).await;
-        let tenant_id = Uuid::new_v4();
-        insert_tenant_module(&db, tenant_id, true, json!({})).await;
-
-        let stored = persist_seo_settings(
-            &db,
-            tenant_id,
-            SeoModuleSettings {
-                default_robots: vec![
-                    " Index ".to_string(),
-                    "FOLLOW".to_string(),
-                    "index".to_string(),
-                ],
-                sitemap_enabled: false,
-                allowed_redirect_hosts: vec![
-                    " Example.com ".to_string(),
-                    "cdn.example.com".to_string(),
-                    "example.com".to_string(),
-                ],
-                allowed_canonical_hosts: vec![
-                    " Blog.Example.com ".to_string(),
-                    "blog.example.com".to_string(),
-                ],
-                x_default_locale: Some(" EN-us ".to_string()),
-                ..SeoModuleSettings::default()
-            },
-        )
-        .await
-        .expect("save normalized settings");
-
-        assert_eq!(stored.default_robots, vec!["index", "follow"]);
-        assert!(!stored.sitemap_enabled);
-        assert_eq!(
-            stored.allowed_redirect_hosts,
-            vec!["example.com", "cdn.example.com"]
-        );
-        assert_eq!(stored.allowed_canonical_hosts, vec!["blog.example.com"]);
-        assert_eq!(stored.x_default_locale.as_deref(), Some("en-US"));
-
-        let persisted_row = db
-            .query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Sqlite,
-                "SELECT settings FROM tenant_modules WHERE tenant_id = ? AND module_slug = ?",
-                [tenant_id.into(), MODULE_SLUG.into()],
-            ))
-            .await
-            .expect("load tenant module row")
-            .expect("seo module row");
-        let persisted_settings_raw: String = persisted_row
-            .try_get("", "settings")
-            .expect("read settings column");
-        let persisted_settings = serde_json::from_str::<SeoModuleSettings>(&persisted_settings_raw)
-            .expect("deserialize persisted settings");
-
-        assert_eq!(persisted_settings.default_robots, vec!["index", "follow"]);
-        assert!(!persisted_settings.sitemap_enabled);
-        assert_eq!(
-            persisted_settings.allowed_redirect_hosts,
-            vec!["example.com", "cdn.example.com"]
-        );
-        assert_eq!(
-            persisted_settings.allowed_canonical_hosts,
-            vec!["blog.example.com"]
-        );
-        assert_eq!(
-            persisted_settings.x_default_locale.as_deref(),
-            Some("en-US")
         );
     }
 

@@ -13,6 +13,7 @@ import {
 import { Input } from '@/shared/ui/shadcn/input';
 import { Button } from '@/shared/ui/shadcn/button';
 import { toast } from 'sonner';
+import { roleMutationFailureDetail } from '../api/mutation-error';
 import { useAdminSubmission } from '@/shared/hooks/use-admin-submission';
 import {
   createRole,
@@ -24,6 +25,9 @@ import { PermissionMatrix } from './permission-matrix';
 interface CreateRoleDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onUnconfirmed: () => void;
+  writeBlocked: boolean;
+  draftBlocked: boolean;
   platformPermissions: PlatformPermissionItem[];
   onCreated?: (role: RoleInfo) => void;
   token?: string | null;
@@ -35,6 +39,9 @@ interface CreateRoleDialogProps {
 export function CreateRoleDialog({
   open,
   onOpenChange,
+  onUnconfirmed,
+  writeBlocked,
+  draftBlocked,
   platformPermissions,
   onCreated,
   token,
@@ -86,7 +93,7 @@ export function CreateRoleDialog({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (pending.current) return;
+    if (pending.current || writeBlocked) return;
     const cleanName = name.trim();
     const cleanSlug = slug.trim().toLowerCase();
 
@@ -118,18 +125,16 @@ export function CreateRoleDialog({
         );
 
         if (!mounted.current) return;
-        if (result.success && result.role) {
-          toast.success(t('toast-create-success'));
-          onCreated?.(result.role);
-          resetForm();
-          onOpenChange(false);
-        } else {
-          toast.error(t('toast-error'));
-        }
+        toast.success(t('toast-create-success'));
+        onCreated?.(result.role);
+        resetForm();
+        onOpenChange(false);
       } catch (err: unknown) {
         if (!mounted.current) return;
-        const message = err instanceof Error ? err.message : t('toast-error');
-        toast.error(message);
+        onUnconfirmed();
+        toast.error(
+          roleMutationFailureDetail(err) ?? t('mutation-unconfirmed')
+        );
       }
     });
   };
@@ -213,6 +218,7 @@ export function CreateRoleDialog({
             />
           </div>
 
+          {draftBlocked && <p role='status' className='text-sm'>{t('reopen-draft')}</p>}
           <DialogFooter className='border-t pt-3'>
             <Button
               type='button'
@@ -227,7 +233,7 @@ export function CreateRoleDialog({
             >
               {t('btn-cancel')}
             </Button>
-            <Button type='submit' disabled={submitting} className='text-xs'>
+            <Button type='submit' disabled={submitting || writeBlocked} className='text-xs'>
               {submitting ? t('btn-saving') : t('btn-create')}
             </Button>
           </DialogFooter>

@@ -17,44 +17,79 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-default = []
-s3 = ["rustok-storage/s3"]
-service = ["dep:tonic", "rustok-media-ports/grpc-server"]
+default = ["server"]
+migrations = ["dep:async-trait", "dep:rustok-core", "dep:sea-orm-migration"]
+server = [
+    "migrations",
+    "dep:rustok-media-ports",
+    "dep:url",
+    "dep:anyhow",
+    "dep:async-graphql",
+    "dep:rustok-outbox-storage",
+    "dep:rustok-storage",
+    "dep:object_store",
+    "dep:image",
+    "dep:fast_image_resize",
+    "dep:mozjpeg-rs",
+    "dep:oxipng",
+    "dep:webp",
+    "dep:sha2",
+    "dep:hex",
+    "dep:axum",
+    "dep:bytes",
+    "dep:chrono",
+    "dep:rustok-api",
+    "dep:rustok-translation-targets",
+    "dep:rustok-telemetry",
+    "dep:rustok-web",
+    "dep:sea-orm",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:thiserror",
+    "dep:tokio",
+    "dep:tokio-stream",
+    "dep:tracing",
+    "dep:uuid",
+    "dep:mime_guess",
+]
+s3 = ["server", "rustok-storage/s3"]
+service = ["server", "dep:tonic", "rustok-media-ports/grpc-server"]
 
 [dependencies]
-rustok-media-ports.workspace = true
+rustok-media-ports = { workspace = true, optional = true }
 tonic = { workspace = true, optional = true, features = ["tls-ring"] }
-url.workspace = true
-anyhow.workspace = true
-async-graphql.workspace = true
-rustok-core.workspace = true
-rustok-outbox-storage.workspace = true
-rustok-storage.workspace = true
-object_store.workspace = true
-image.workspace = true
-fast_image_resize.workspace = true
-mozjpeg-rs.workspace = true
-oxipng.workspace = true
-webp.workspace = true
-sha2.workspace = true
-hex.workspace = true
-async-trait.workspace = true
-axum.workspace = true
-bytes = "1.0"
-chrono.workspace = true
-rustok-api = { workspace = true, features = ["server"] }
-rustok-translation-targets.workspace = true
-rustok-telemetry.workspace = true
-rustok-web.workspace = true
-sea-orm.workspace = true
-sea-orm-migration.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-thiserror.workspace = true
-tokio.workspace = true
-tracing.workspace = true
-uuid.workspace = true
-mime_guess = "2.0"
+url = { workspace = true, optional = true }
+anyhow = { workspace = true, optional = true }
+async-graphql = { workspace = true, optional = true }
+rustok-core = { workspace = true, optional = true }
+rustok-outbox-storage = { workspace = true, optional = true }
+rustok-storage = { workspace = true, optional = true }
+object_store = { workspace = true, optional = true }
+image = { workspace = true, optional = true }
+fast_image_resize = { workspace = true, optional = true }
+mozjpeg-rs = { workspace = true, optional = true }
+oxipng = { workspace = true, optional = true }
+webp = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+hex = { workspace = true, optional = true }
+async-trait = { workspace = true, optional = true }
+axum = { workspace = true, optional = true }
+bytes = { version = "1.0", optional = true }
+chrono = { workspace = true, optional = true }
+rustok-api = { workspace = true, features = ["server"], optional = true }
+rustok-translation-targets = { workspace = true, optional = true }
+rustok-telemetry = { workspace = true, optional = true }
+rustok-web = { workspace = true, optional = true }
+sea-orm = { workspace = true, optional = true }
+sea-orm-migration = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+tokio-stream = { version = "0.1", optional = true }
+tracing = { workspace = true, optional = true }
+uuid = { workspace = true, optional = true }
+mime_guess = { version = "2.0", optional = true }
 
 [dev-dependencies]
 rustok-test-utils.workspace = true

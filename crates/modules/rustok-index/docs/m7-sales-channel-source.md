@@ -128,13 +128,48 @@ passed on isolated PostgreSQL 16.13 and Iggy 0.10.0 on 2026-12-07, without an Ou
 table. The scoped server and Leptos SSR build checks also passed. These runs verify the
 local paths, not deployment admission.
 
+The Outbox packet also starts with the runtime registered but the tenant schema
+missing in PostgreSQL. The listener's first writes fail without any Index rows
+or inbox receipts. Both original events stay pending with a retry scheduled;
+after schema registration a new relay instance delivers the same events once
+and acknowledges them only after Index has persisted both revisions.
+It also queues a rename and deletion for one Channel before the next relay run.
+Both original event IDs are acknowledged, but the Index inbox grows by only one
+mutation: the latest tombstone. The earlier rename cannot restore a live row.
+
+### Fresh isolated replay check
+
+The [2026-12-11 PostgreSQL 16.16 / Iggy 0.10.0 run](https://github.com/RusTokRs/RusTok/actions/runs/48821309200)
+passed `product_refresh_redelivery_uses_real_postgres_and_iggy_adapters` without
+a skip. The SalesChannel test did not start: its test binary failed to compile
+because the broker-only relay fixture omitted `EventRuntime::iggy_consumer_runtime`.
+The fixture now explicitly has no Iggy consumer runtime, as required by that
+negative test. The isolated workflow builds both test binaries before starting
+services. The [follow-up run](https://github.com/RusTokRs/RusTok/actions/runs/48857361984/attempts/2)
+again passed Product/ProductVariant on the real broker, but SalesChannel stopped
+before delivery because its truncated fixture lacked the journal generation
+column. The server fixture and the production installer now use the same
+ordered Events journal migrations. The [next run](https://github.com/RusTokRs/RusTok/actions/runs/48955069028)
+reached the SalesChannel completion assertion, but the old fixture assumed
+revision 1. The first Channel is promoted to the default before its create
+event, advancing the owner revision. The fixture now compares the actual
+committed owner revision and live Index row before accepting the broker
+offset. The [2026-12-12 isolated rerun](https://github.com/RusTokRs/RusTok/actions/runs/48957058792)
+on commit `d1965df` passed both the Product/ProductVariant redelivery and the
+SalesChannel configured-Iggy test, without skips, on PostgreSQL 16.16 and
+Iggy 0.10.0. SalesChannel reached the exact committed owner revision before
+the broker offset was accepted. This closes the isolated M7 Events gate,
+not deployment admission or a storefront cutover.
+
 ## Explicitly open
 
 - deployment-specific SalesChannel delivery admission and production enablement;
 - tombstone retention and purge admission after every relevant consumer checkpoint is newer;
 - persisted per-tenant schema application;
 - owner snapshot/high-watermark semantics beyond bounded multi-pass reconciliation;
-- durable Product/ProductVariant to SalesChannel relations and revision semantics;
+- any future variant-level channel eligibility, only if an owner exposes that
+  specific operation; [M7 channel visibility is Product-owned](m7-product-sales-channel-convergence.md)
+  and does not synthesize a ProductVariant-to-SalesChannel link;
 - Channel target, binding, and resolution-policy schemas;
 - authoritative Storefront/Admin/Search consumer cutover;
 - retry/backoff/dead-letter scheduling and graceful host task ownership;
@@ -147,5 +182,18 @@ replay/evidence admission is complete.
 
 ## Validation ownership
 
-Formatting, Cargo checks/tests, JavaScript guards, PostgreSQL execution, and CI are
-maintainer-run. The implementation agent did not execute them.
+The linked Outbox run is isolated integration evidence. Deployment profile
+verification and release admission remain maintainer-run.
+
+The [2026-12-11 isolated CI run](https://github.com/RusTokRs/RusTok/actions/runs/48839756196)
+compiled both test targets and passed real Product/ProductVariant redelivery.
+The SalesChannel test stopped before its delivery assertions: it still looked
+for the previously shared raw transport rather than the configured journal
+publisher's broker. The fixture now reads offsets from that publisher's actual
+broker without exposing a new transport handle. The later passing CI run is
+recorded above.
+
+The fixture correction [compiled in CI](https://github.com/RusTokRs/RusTok/actions/runs/48857361984).
+The run stopped before either live test because Docker Hub authentication timed
+out while fetching the pinned Iggy image. The same failed job was rerun without
+changing the broker version or admitting SalesChannel on unverified evidence.

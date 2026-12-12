@@ -15,6 +15,7 @@ import { BookOpen, Newspaper, Rss, Search } from 'lucide-react';
 import type { BlogPostSummary } from '../api/posts';
 import { PostCard } from './post-card';
 import { BlogPagination } from './blog-pagination';
+import { canAdvanceSearchPage } from '../utils/search';
 
 export interface BlogListingViewProps {
   locale: string;
@@ -301,7 +302,7 @@ export async function BlogListingView({
                 <span className="text-sm text-muted-foreground">
                   {t('listing.searchResults', { searchPage: searchPage, searchTotal: searchTotal })}
                 </span>
-                {searchPage * pageSize < searchTotal && (
+                {canAdvanceSearchPage(searchPage, pageSize, searchTotal) && (
                   <Link
                     href={searchPageHref(searchPage + 1)}
                     className="rounded-full border px-4 py-2 text-sm"

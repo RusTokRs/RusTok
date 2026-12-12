@@ -12,8 +12,14 @@ Leptos admin UI package for the `rustok-tenant` module.
 - Exposes the tenancy overview used by `apps/admin`.
 - Keeps tenant-specific runtime visibility inside the module package.
 - Participates in the manifest-driven admin UI composition path through `rustok-module.toml`.
-- Uses authenticated native Leptos server functions for the bootstrap and site language settings.
-- Reads the site-wide Tenant locale policy and allows Tenant managers to add, rename, enable, disable, and choose a default language. A rename changes the labels, not the locale code. Hiding a locale does not remove any content translations. This does not depend on the optional Translation workspace.
+- Uses authenticated native Leptos server functions for the overview and tenant language settings.
+- Reads the shared Tenant locale policy and allows Tenant managers to add, rename, enable, disable, and choose a default language. A rename changes the labels, not the locale code. Hiding a locale does not remove any content translations. This does not depend on the optional Translation workspace.
+- If a save cannot be confirmed, the panel blocks new edits until the operator
+  retries the exact outstanding command or reloads to check the current policy.
+  In-page retry preserves the original payload, expected revision and key. It
+  requires the same verified tenant, user and server session and never runs
+  automatically. Definitive validation/conflict responses release the attempt
+  and refresh the view; a successful retry also refreshes the current policy.
 
 ## Entry Points
 
@@ -23,7 +29,11 @@ Leptos admin UI package for the `rustok-tenant` module.
 
 - Consumed by `apps/admin` via manifest-driven `build.rs` code generation.
 - Mounted by the Leptos admin host under `/modules/tenant`.
-- Reads tenant state and module enablement directly from the server runtime instead of going through GraphQL.
+- The native module list reads availability and its source badge from one
+  owner-resolved policy snapshot, without separately querying tenant overrides
+  or the active module manifest. It requires separate Modules read authority;
+  a reader without it still sees the current Tenant overview. This page is not
+  a cross-company operator console.
 
 ## Documentation
 

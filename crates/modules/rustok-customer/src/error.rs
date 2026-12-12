@@ -17,7 +17,7 @@ pub enum CustomerError {
     #[error("customer already linked to user {0}")]
     DuplicateUserLink(Uuid),
     #[error(transparent)]
-    Profile(#[from] rustok_profiles::ProfileError),
+    Profile(#[from] rustok_profiles_ports::ProfileSummaryReadError),
     #[error(transparent)]
     Database(#[from] DbErr),
 }

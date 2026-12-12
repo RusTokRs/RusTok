@@ -79,6 +79,7 @@ async fn assert_displayed_title_filter_pages(db: DatabaseConnection) {
                 tenant_id,
                 id,
                 admin.clone(),
+                uuid::Uuid::new_v4(),
                 filter_translation_input("ru", ru, post.version),
             )
             .await
@@ -166,6 +167,7 @@ async fn assert_final_title_filter_locale(db: DatabaseConnection) {
             tenant_id,
             id,
             admin.clone(),
+            uuid::Uuid::new_v4(),
             filter_translation_input("en-US", "Displayed fallback", post.version),
         )
         .await

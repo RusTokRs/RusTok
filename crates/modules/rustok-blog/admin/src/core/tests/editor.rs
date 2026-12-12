@@ -110,8 +110,8 @@ fn fallback_editor_global_edit_emits_no_localized_fields() {
         panic!("update expected");
     };
     assert_eq!(
-        serde_json::to_value(update).unwrap(),
-        serde_json::json!({"version":8,"categoryId":"next-category"})
+        serde_json::to_value(&update).unwrap(),
+        serde_json::json!({"commandId": update.command_id, "version":8,"categoryId":"next-category"})
     );
 }
 #[test]
@@ -155,12 +155,13 @@ fn update_serialization_preserves_nullable_keep_clear_and_set() {
     draft.seo_title = Some("Next SEO".into());
     let update = build_post_update(&draft, &post);
     assert_eq!(
-        serde_json::to_value(update).unwrap(),
-        serde_json::json!({"version":8,"locale":"en","excerpt":null,"seoTitle":"Next SEO"})
+        serde_json::to_value(&update).unwrap(),
+        serde_json::json!({"commandId": update.command_id, "version":8,"locale":"en","excerpt":null,"seoTitle":"Next SEO"})
     );
+    let unchanged = build_post_update(&editor_draft(&post), &post);
     assert_eq!(
-        serde_json::to_value(build_post_update(&editor_draft(&post), &post)).unwrap(),
-        serde_json::json!({"version":8})
+        serde_json::to_value(&unchanged).unwrap(),
+        serde_json::json!({"commandId": unchanged.command_id, "version":8})
     );
 }
 #[test]
@@ -354,4 +355,25 @@ fn category_route_clear_fails_for_existing_copy_but_missing_target_may_generate_
     };
     assert_eq!(update.name.as_deref(), Some("Target name"));
     assert!(update.slug.is_none());
+}
+
+#[test]
+fn retained_edit_binds_exact_patch_to_tenant_actor_and_post() {
+    use crate::core::creation::{CreationScope, JournalError, PendingEdit, decode_edit, encode_edit};
+    let post = editor_post();
+    let mut draft = editor_draft(&post);
+    draft.excerpt.clear();
+    let edit = PendingEdit {
+        post_id: uuid::Uuid::new_v4(),
+        requested_locale: draft.locale.clone(),
+        update: build_post_update(&draft, &post),
+    };
+    let scope = CreationScope { actor_id: uuid::Uuid::new_v4(), tenant_id: uuid::Uuid::new_v4() };
+    let raw = encode_edit(scope, &edit).unwrap();
+    assert_eq!(decode_edit(scope, edit.post_id, &raw).unwrap(), edit);
+    assert_eq!(decode_edit(scope, uuid::Uuid::new_v4(), &raw), Err(JournalError::Changed));
+    assert_eq!(decode_edit(CreationScope { actor_id: uuid::Uuid::new_v4(), ..scope }, edit.post_id, &raw), Err(JournalError::Changed));
+    let mut invalid = edit;
+    invalid.update.version = 0;
+    assert_eq!(encode_edit(scope, &invalid), Err(JournalError::Invalid));
 }

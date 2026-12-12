@@ -35,20 +35,20 @@ for (const marker of [
   "pub struct ForumMemberCardService",
   "pub fn normalize_user_ids(user_ids: &[Uuid])",
   "pub async fn read_for_audience(",
-  "pub(crate) async fn compose_admitted_profiles(",
-  "ProfilePresentationService::for_audience(",
+  "async fn compose_admitted_profiles(",
+  "runtime.shared_get::<Arc<dyn ProfileSummaryReader>>()",
   ".find_profile_summaries(",
-  "profiles.contains_key(user_id)",
+  "profile.user_id == *user_id",
   "forum_user_stat::Entity::find()",
   "forum_user_stat::Column::TenantId.eq(tenant_id)",
   "forum_user_stat::Column::UserId.is_in(visible_user_ids.clone())",
   "stats.remove(&user_id).unwrap_or_default()",
   "error.code()",
-  "error.is_retryable()",
+  "ProfileSummaryReadError::Unavailable",
 ]) need(owner, marker, "FORUM-15C owner service");
 
 const presentationIndex = owner.indexOf(".find_profile_summaries(");
-const visibleIndex = owner.indexOf("profiles.contains_key(user_id)");
+const visibleIndex = owner.indexOf("profile.user_id == *user_id");
 const statsIndex = owner.indexOf("forum_user_stat::Entity::find()");
 if (!(presentationIndex >= 0 && visibleIndex > presentationIndex && statsIndex > visibleIndex)) {
   failures.push("FORUM-15C Profiles admission must precede Forum statistics access");
@@ -60,6 +60,8 @@ for (const marker of [
   "pub async fn compose_admitted_profiles(",
   "pub fn compose_admitted_profiles(",
   "ProfileService::new(",
+  "ProfilePresentationService::for_audience(",
+  "pub(crate) async fn compose_admitted_profiles(",
   "rustok_profiles::entities",
   "SocialGraphService::new",
   "PROFILES_PRESENTATION_FAILED",

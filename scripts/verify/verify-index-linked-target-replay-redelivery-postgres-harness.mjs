@@ -27,6 +27,9 @@ const harnessPath = 'crates/modules/rustok-distribution/tests/product_linked_tar
 const harness = requireMarkers(harnessPath, [
   '#![cfg(feature = "mod-product")]',
   'replay_checkpoint_failure_duplicate_retry_and_late_stale_target_keep_graph_authoritative',
+  'source_refresh_ack_failure_preserves_mutation_and_original_event_identity',
+  'has_terminal_delivery(&canonical)',
+  'IndexSourceRefreshEventProcessError::Acknowledge(error)',
   'IndexReplayWorker::new(',
   'IndexReplayPageRequest::new(TENANT_ID, variant_schema_ref()?, 32)',
   'FailOnceCheckpointStore::new()',

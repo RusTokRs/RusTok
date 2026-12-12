@@ -11,7 +11,10 @@ use crate::domain::{
     OrderDirection, OrderExpr, SchemaFingerprint, SchemaRef,
 };
 
-use super::{LocalizedEntityQueryValidationError, SchemaRegistry, SchemaRegistryError};
+use super::{
+    LocalizedEntityQueryValidationError, SchemaRegistry, SchemaRegistryError,
+    cursor::hash_referenced_link_paths,
+};
 
 const LOCALIZED_SCOPED_CURSOR_VERSION: u8 = 3;
 const CHECKSUM_LEN: usize = 16;
@@ -211,6 +214,7 @@ fn query_fingerprint(query: &LocalizedEntityQuery) -> Result<[u8; 32], Localized
     hasher.update(b"rustok-index-localized-cursor-query-v1");
     hasher.update((bytes.len() as u64).to_be_bytes());
     hasher.update(bytes);
+    hash_referenced_link_paths(&mut hasher, &query.query, 1)?;
     Ok(hasher.finalize().into())
 }
 

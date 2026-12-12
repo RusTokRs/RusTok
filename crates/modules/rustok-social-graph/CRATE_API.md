@@ -197,6 +197,44 @@ Feature `index-consumer` adds optional persistent Iggy consumption on top of `in
 - `SocialGraphIndexConsumerPreparation::into_consumer` creates a processor
   containing only the projector, owner DLQ receipt store and publisher identity.
   It does not retain `ContractConsumer`, a cursor, or an Iggy connection.
+- For broker deliveries the physical source fence also covers Index admission;
+  the owner records the positive physical completion in the same transaction
+  (coordinates, owner identity, SHA-256). Both poison claims reject it.
+- `bind_physical_source_route` pins the canonical consumer group's physical
+  namespace to the verified Events route before preparation/cursor startup.
+  A different route, closed admission or existing unbound physical history
+  is rejected. Returns the admitted generation.
+- `physical_route_admission`, `change_physical_route_admission` and
+  `check_physical_source_admission` expose the append-only admission gate.
+  Generation zero/even is open, odd is paused. Changes require the exact
+  current generation and route, record an operator label and advance once;
+  resume does not authorize an earlier worker. Admission is checked before
+  and after opening and polling the cursor. Already admitted work may settle;
+  pause does not establish broker drain or global quiescence.
+- `verify_paused_receipt_drain_on` checks the exact paused generation and
+  owner/neutral receipt settlement under transaction-local write exclusion.
+  `verify_paused_receipt_drain` optionally includes the canonical global
+  Outbox drain in that transaction. Neither operation changes receipts or
+  proves standalone journal/broker drain; the caller owns quiescence.
+- `record_coordinated_drain_observation` observes the broker via the existing
+  Events offline observer, then rechecks the exact paused generation, physical receipt
+  coordinates and source-specific Outbox/WAL settlement under SQL locks.
+  Records immutable evidence for that pause with synchronous commit enabled.
+  `current_drain_observation` exposes only the still-current pause's evidence.
+  These are offline historical observations, not transition authority or a
+  replay floor. The CLI supports record/show/revalidate; revalidation repeats
+  all checks and requires exact existing evidence, with no insertion.
+  Actual transition must still revalidate at its own commit boundary.
+- `adopt_legacy_physical_route` is the offline owner maintenance operation,
+  exposed by the `rustok-social-graph-source-route` binary. It records the
+  independently attested historical route, operator label and evidence SHA-256
+  atomically. It rejects a different existing binding, non-identical retries,
+  fresh namespaces and concurrent SQL receipt writers. It cannot verify broker
+  provenance or global quiescence itself and never changes offsets or receipts.
+- `prepare_raw_projection_acknowledgement` verifies the exact positive physical
+  result and prepares any Outbox retention obligation without decoding or
+  applying a mutation. The host excludes neutral poison and invokes Events ACK.
+  A conflicting result or digest fails closed; no DLQ publication is performed.
 - The Index inbox/projection and exact tenant/type/payload-verified Outbox ACK
   commit in one caller-owned SQL transaction through
   `PostgresMutationStore::apply_in_transaction`.
@@ -373,3 +411,49 @@ authorize privacy from projection, receipt, broker, or lag state.
   - bounded `iggy.contract.decode_invalid` and `iggy.contract.schema_invalid`
   - bounded `iggy.consumer_position.*` observation families
 
+
+The physical cursor group is carried by the prepared consumer and exposed via
+`physical_group()` for the host cursor. The stable logical Outbox obligation
+is `SOCIAL_GRAPH_INDEX_OUTBOX_CONSUMER_KEY`, distinct from physical identity.
+Standalone production startup uses `prepare_admitted_standalone` to resolve
+the committed namespace, bind that exact group and carry its admission
+generation into preparation and cursor startup. It never falls back to the
+original group after retirement. The selected successor still refuses intake
+until the global release protocol is installed. Historical Outbox startup
+retains the original logical group.
+
+- `select_physical_successor` repeats old-route drain revalidation and
+  records a fresh group plus intended target fingerprint in the same SQL
+  transaction. `current_successor_selection` returns only the current
+  pause's reservation. The operator CLI exposes select/show-successor.
+  Matching retries are idempotent; resume invalidates eligibility without
+  deleting history. Ordinary bind/adopt refuse reserved names. No broker
+  group creation, target admission, or active route switching occurs yet.
+
+- `admit_successor_target` independently observes the reserved target's
+  pristine topic and idle group, then revalidates predecessor drain and
+  stores its exact boundary under the same SQL locks. All partition offsets
+  must be absent; a nonempty target is refused. `current_successor_target_admission`
+  exposes evidence for the still-current pause. Operator CLI: admit-target
+  and show-target. No broker mutation or runtime activation occurs.
+
+- `commit_closed_namespace_transition` implements an irreversible SQL-only
+  handover to a successor bound at paused generation 1 after matching both
+  stored broker observations and old source settlement. The previous group
+  is retired and cannot resume. `selected_physical_group` and CLI status
+  inspect the selected namespace, not intake authority. Source release and
+  runtime activation are missing; do not invoke the handover in production.
+  The commit operation is intentionally not exposed in CLI yet.
+
+- `PhysicalSuccessorSelection` implements the Events
+  `OfflineOwnerRouteSettlement` preflight port. It rechecks the exact still
+  paused predecessor generation, owner receipt tails, durable reservation
+  and both saved broker boundaries on the caller's transaction. A selected
+  target with any SQL binding or receipt history is refused. This adapter
+  does not authorize publisher rebinding or commit the owner transition.
+
+The first standalone journal successor is admitted only if its committed
+transition, exact route, global immutable release, selected owner group and
+open owner generation 2 agree. Global release appends the owner admission
+epoch in the same transaction as journal release. Ordinary owner pause/resume
+still refuses successor groups. Further successor epochs are not supported.

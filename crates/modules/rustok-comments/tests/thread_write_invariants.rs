@@ -45,6 +45,7 @@ fn new_thread(tenant_id: Uuid, thread_id: Uuid, target_id: Uuid) -> comment_thre
         target_type: Set("blog_post".to_string()),
         target_id: Set(target_id),
         status: Set(CommentThreadStatus::Open),
+        status_revision: Set(1),
         comment_count: Set(0),
         last_commented_at: Set(None),
         created_at: Set(now.into()),
@@ -206,6 +207,110 @@ async fn status_only_thread_update_preserves_comment_count() {
 
     assert_eq!(updated.status, CommentThreadStatus::Closed);
     assert_eq!(updated.comment_count, 1);
+}
+
+#[tokio::test]
+async fn thread_status_commands_preserve_noop_timestamp_and_tenant_scope() {
+    use rustok_comments::{CommentsError, CommentsService};
+    use rustok_core::{SecurityContext, UserRole};
+
+    let db = setup_sqlite_database().await;
+    let service = CommentsService::new(db.clone());
+    let tenant_id = Uuid::new_v4();
+    let foreign_tenant_id = Uuid::new_v4();
+    let thread_id = Uuid::new_v4();
+    let target_id = Uuid::new_v4();
+    let actor = || SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+
+    new_thread(tenant_id, thread_id, target_id)
+        .insert(&db)
+        .await
+        .expect("thread should insert");
+    insert_comment_and_refresh_count(&db, tenant_id, thread_id, 1)
+        .await
+        .expect("comment should insert");
+
+    let closed = service
+        .set_thread_status(tenant_id, actor(), thread_id, CommentThreadStatus::Closed, 1)
+        .await
+        .expect("close should succeed");
+    assert_eq!(closed.status, CommentThreadStatus::Closed);
+    assert_eq!(closed.comment_count, 1);
+
+    service
+        .set_thread_status_for_target(
+            tenant_id, actor(), "blog_post", target_id, CommentThreadStatus::Closed, 2,
+        )
+        .await
+        .expect("repeated close should succeed");
+    let same = service
+        .set_thread_status(tenant_id, actor(), thread_id, CommentThreadStatus::Closed, 2)
+        .await
+        .expect("repeated close by ID should succeed");
+    assert_eq!(same.updated_at, closed.updated_at);
+    assert_eq!(same.comment_count, 1);
+
+    let foreign = service
+        .set_thread_status(foreign_tenant_id, actor(), thread_id, CommentThreadStatus::Open, 2)
+        .await;
+    assert!(matches!(foreign, Err(CommentsError::CommentThreadNotFound { .. })));
+    let foreign_target = service
+        .set_thread_status_for_target(
+            foreign_tenant_id, actor(), "blog_post", target_id, CommentThreadStatus::Open, 2,
+        )
+        .await;
+    assert!(matches!(foreign_target, Err(CommentsError::CommentThreadNotFound { .. })));
+
+    let persisted = comment_thread::Entity::find_by_id(thread_id)
+        .one(&db)
+        .await
+        .expect("lookup should succeed")
+        .expect("thread should exist");
+    assert_eq!(persisted.status, CommentThreadStatus::Closed);
+
+    service
+        .set_thread_status_for_target(
+            tenant_id, actor(), "blog_post", target_id, CommentThreadStatus::Open, 2,
+        )
+        .await
+        .expect("reopen should succeed");
+    let opened = service
+        .set_thread_status(tenant_id, actor(), thread_id, CommentThreadStatus::Open, 3)
+        .await
+        .expect("repeated open should succeed");
+    assert_eq!(opened.status, CommentThreadStatus::Open);
+    assert_eq!(opened.comment_count, 1);
+    assert_eq!(closed.status_revision, 2);
+    assert_eq!(same.status_revision, 2);
+    assert_eq!(opened.status_revision, 3);
+
+    // Reject a delayed close after the thread has returned to open (ABA).
+    let stale = service
+        .set_thread_status(tenant_id, actor(), thread_id, CommentThreadStatus::Closed, 1)
+        .await;
+    assert!(matches!(stale, Err(CommentsError::StaleRevision { expected: 1, actual: 3 })));
+    let stale_noop = service
+        .set_thread_status_for_target(
+            tenant_id, actor(), "blog_post", target_id, CommentThreadStatus::Open, 2,
+        )
+        .await;
+    assert!(matches!(stale_noop, Err(CommentsError::StaleRevision { expected: 2, actual: 3 })));
+    let invalid = service
+        .set_thread_status(tenant_id, actor(), thread_id, CommentThreadStatus::Closed, 0)
+        .await;
+    assert!(matches!(invalid, Err(CommentsError::Validation(_))));
+
+    insert_comment_and_refresh_count(&db, tenant_id, thread_id, 2)
+        .await
+        .expect("counter refresh should not change the status revision");
+    let after = comment_thread::Entity::find_by_id(thread_id)
+        .one(&db)
+        .await
+        .expect("lookup should succeed")
+        .expect("thread should exist");
+    assert_eq!(after.status, CommentThreadStatus::Open);
+    assert_eq!(after.status_revision, 3);
+    assert_eq!(after.comment_count, 2);
 }
 
 #[tokio::test]
@@ -399,4 +504,73 @@ fn sanitize_identifier(value: &str) -> String {
     } else {
         normalized.to_string()
     }
+}
+
+// Moderation is an owner command, not a direct ActiveModel status change.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn postgres_concurrent_moderation_and_delete_serialize_owner_revision() -> TestResult<()> {
+    use rustok_comments::{CommentsService, CreateCommentInput, CommentsError};
+    use rustok_core::SecurityContext;
+
+    let Some(test_db) = PostgresCommentsTestDb::setup("moderate_delete").await? else {
+        return Ok(());
+    };
+    let tenant = Uuid::new_v4();
+    let actor = SecurityContext::new(rustok_core::UserRole::Admin, Some(Uuid::new_v4()));
+    let a = CommentsService::new(test_db.db_a.clone());
+    let b = CommentsService::new(test_db.db_b.clone());
+    let created = a.create_comment(tenant, actor.clone(), CreateCommentInput {
+        target_type: "blog_post".into(),
+        target_id: Uuid::new_v4(),
+        locale: "en".into(),
+        body: rustok_api::RichTextDocument::single_paragraph("Moderate concurrently"),
+        parent_comment_id: None,
+        status: CommentStatus::Pending,
+    }).await?;
+    let id = created.id;
+    let (first, second) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(
+            a.set_comment_status(tenant, actor.clone(), id, CommentStatus::Approved, 1, "en", None),
+            b.set_comment_status(tenant, actor.clone(), id, CommentStatus::Approved, 1, "en", None),
+        )
+    }).await?;
+    assert!(matches!(
+        (first, second),
+        (Ok(_), Err(CommentsError::StaleRevision { expected: 1, actual: 2 }))
+            | (Err(CommentsError::StaleRevision { expected: 1, actual: 2 }), Ok(_))
+    ));
+    let approved = comment::Entity::find_by_id(id).one(&test_db.db_a).await?.unwrap();
+    assert_eq!(approved.status, CommentStatus::Approved);
+    assert_eq!(approved.revision, 2, "identical concurrent moderation advances once");
+
+    let (moderated, deleted) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(
+            a.set_comment_status(tenant, actor.clone(), id, CommentStatus::Spam, 2, "en", None),
+            b.delete_comment(tenant, actor.clone(), id, Some(2)),
+        )
+    }).await?;
+    // If moderation wins, delete sees a stale revision and must be retried
+    // only after a fresh decision; if delete wins, moderation sees no live row.
+    if matches!(&deleted, Err(CommentsError::StaleRevision { expected: 2, actual: 3 })) {
+        b.delete_comment(tenant, actor.clone(), id, Some(3)).await?;
+    } else {
+        deleted?;
+    }
+    let final_row = comment::Entity::find_by_id(id).one(&test_db.db_a).await?.unwrap();
+    assert!(final_row.deleted_at.is_some());
+    match moderated {
+        Ok(_) => {
+            assert_eq!(final_row.status, CommentStatus::Spam);
+            assert_eq!(final_row.revision, 4);
+        }
+        Err(CommentsError::CommentNotFound(missing)) => {
+            assert_eq!(missing, id);
+            assert_eq!(final_row.status, CommentStatus::Approved);
+            assert_eq!(final_row.revision, 3);
+        }
+        Err(error) => return Err(error.into()),
+    }
+    let thread = comment_thread::Entity::find_by_id(final_row.thread_id).one(&test_db.db_a).await?.unwrap();
+    assert_eq!(thread.comment_count, 0);
+    test_db.cleanup().await
 }

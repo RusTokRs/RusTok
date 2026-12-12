@@ -350,13 +350,19 @@ pub(super) fn BlogPostsTable(
                         } else {
                             ().into_any()
                         }}
-                        <Button
-                            size=Size::Sm variant=ButtonVariant::Destructive
-                            disabled=row.is_busy
-                            on_click=Box::new(move || on_delete.run(post_id_delete.clone()))
-                        >
-                            {row.delete_label.clone()}
-                        </Button>
+                        {if !row.is_published {
+                            view! {
+                                <Button
+                                    size=Size::Sm variant=ButtonVariant::Destructive
+                                    disabled=row.is_busy
+                                    on_click=Box::new(move || on_delete.run(post_id_delete.clone()))
+                                >
+                                    {row.delete_label.clone()}
+                                </Button>
+                            }.into_any()
+                        } else {
+                            ().into_any()
+                        }}
                     </div>
                 }.into_any(),
                 _ => ().into_any(),

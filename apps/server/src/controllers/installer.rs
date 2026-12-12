@@ -7,10 +7,12 @@ use axum::{
 use chrono::{DateTime, Utc};
 use futures_util::FutureExt;
 use rustok_installer::{
-    DEFAULT_INSTALL_LOCK_TTL_SECS, InstallApplyOptions, InstallApplyOutput, InstallComposition,
-    InstallDistributionBinding, InstallExecutor, InstallPlan, MAX_INSTALL_LOCK_TTL_SECS,
-    bind_instance_placement, build_install_lock_owner, evaluate_preflight_with_deployment,
-    is_valid_install_lock_ttl_secs, load_base_distribution_receipt, redact_install_plan,
+    DEFAULT_INSTALL_LOCK_TTL_SECS, DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE,
+    DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE, InstallApplyOptions, InstallApplyOutput,
+    InstallComposition, InstallDistributionBinding, InstallExecutor, InstallPlan,
+    MAX_INSTALL_LOCK_TTL_SECS, bind_instance_placement, build_install_lock_owner,
+    evaluate_preflight_with_deployment, is_valid_install_lock_ttl_secs,
+    load_base_distribution_receipt, redact_install_plan,
 };
 use rustok_installer_persistence::{
     HTTP_INSTALL_JOB_RECOVERY_REQUIRED_MESSAGE, InstallHttpJobModel, InstallStepReceiptItem,
@@ -28,6 +30,7 @@ use uuid::Uuid;
 
 use crate::common::is_production_security_mode;
 use crate::error::{Error, Result, http_error};
+use crate::installer_deployment::distribution_deployment_available;
 use crate::installer_execution::ServerInstallExecutor;
 use crate::services::server_runtime_context::ServerRuntimeContext;
 
@@ -274,7 +277,7 @@ async fn preflight(
     require_setup_token(&headers)?;
     ensure_setup_not_completed(&ctx).await?;
     let plan = bind_host_install_plan(&ctx, plan).await?;
-    let report = evaluate_preflight_with_deployment(&plan, false);
+    let report = evaluate_preflight_with_deployment(&plan, distribution_deployment_available());
     Ok(Json(InstallPreflightResponse {
         passed: report.passed(),
         report,
@@ -713,6 +716,19 @@ fn validate_http_lock_ttl_secs(requested: Option<i64>) -> Result<i64> {
     Ok(ttl_secs)
 }
 
+fn require_installer_deployment(available: bool) -> Result<()> {
+    if !available {
+        return Err(http_error(
+            HttpError::service_unavailable(
+                DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE,
+                DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE,
+            )
+            .with_retryable(false),
+        ));
+    }
+    Ok(())
+}
+
 async fn apply(
     headers: HeaderMap,
     State(ctx): State<ServerRuntimeContext>,
@@ -732,6 +748,10 @@ async fn apply(
             "An installation job is already running",
         )));
     }
+
+    // Do not persist a job or bind a target release when the owner-controlled
+    // rollout cannot run. The executor also enforces this as defense in depth.
+    require_installer_deployment(distribution_deployment_available())?;
 
     let persistence = InstallerPersistenceService::new(ctx.db_clone());
     reconcile_stale_installer_jobs(&persistence).await?;
@@ -1296,6 +1316,23 @@ mod tests {
     use super::*;
     use chrono::Utc;
     use uuid::Uuid;
+
+    #[tokio::test]
+    async fn unavailable_rollout_is_a_stable_http_service_unavailable_error() {
+        use axum::response::IntoResponse;
+
+        let error = require_installer_deployment(false).expect_err("rollout unavailable");
+        let response = error.into_response();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = axum::body::to_bytes(response.into_body(), 16 * 1024)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["code"], DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE);
+        assert_eq!(body["message"], DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE);
+        assert_eq!(body["retryable"], false);
+        assert!(require_installer_deployment(true).is_ok());
+    }
 
     async fn installer_job_test_db() -> sea_orm::DatabaseConnection {
         use sea_orm::{ConnectionTrait, Database};

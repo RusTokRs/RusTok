@@ -1452,7 +1452,7 @@ Source inspection is not execution evidence.
 
 ### Compile/tests
 
-- [ ] `cargo check -p rustok-commerce --lib --no-default-features`
+- [ ] `cargo check -p rustok-commerce --lib --no-default-features --features server`
 - [ ] `cargo check -p rustok-commerce --lib --features marketplace-financial`
 - [ ] `cargo test -p rustok-commerce --test checkout_marketplace_economics_checkpoint`
 - [ ] `cargo check -p rustok-order --all-features`

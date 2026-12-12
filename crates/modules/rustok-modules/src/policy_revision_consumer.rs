@@ -161,6 +161,44 @@ impl SeaOrmModulePolicyRevisionConsumer {
         Ok((policy, state))
     }
 
+    /// Resolve current serving composition and static lifecycle policy under
+    /// their canonical locks, on the caller's transaction. Hosts adapt the
+    /// verified owner manifest to their compiled registry and package metadata;
+    /// they must not reload the active composition or read tenant overrides.
+    /// Acquire any earlier tenant/identity fences before this call.
+    pub async fn lock_active_static_policy_in_transaction<T>(
+        &self,
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+        registry: &ModuleRegistry,
+        resolve_inputs: impl FnOnce(
+            crate::ModuleCompositionSnapshot,
+        ) -> Result<
+            (T, Vec<String>, Vec<crate::ModuleEffectivePolicyCoRequisite>),
+            ModuleLifecycleDbWriterError,
+        >,
+    ) -> Result<
+        (T, ModuleEffectivePolicy, ModulePolicyRevisionCursorState),
+        ModuleLifecycleDbWriterError,
+    > {
+        let snapshot =
+            crate::SeaOrmModuleCompositionService::lock_active_snapshot_in_transaction(transaction)
+                .await
+                .map_err(|error| ModuleLifecycleDbWriterError::Configuration(error.to_string()))?;
+        let (context, defaults, corequisites) = resolve_inputs(snapshot)?;
+        let (policy, state) = self
+            .lock_and_resolve_static_policy_state_in_transaction(
+                transaction,
+                tenant_id,
+                "module.lifecycle",
+                registry,
+                defaults,
+                corequisites,
+            )
+            .await?;
+        Ok((context, policy, state))
+    }
+
     /// Applies a predecessor-bound transition on an owner-open transaction.
     ///
     /// Owner state mutation, outbox append, and cursor advancement can therefore

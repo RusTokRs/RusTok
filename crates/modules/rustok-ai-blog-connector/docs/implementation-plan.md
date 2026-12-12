@@ -11,7 +11,9 @@ generated content enter the published or scheduled corpus automatically.
   and invokes the Blog owner for Rich Text and writes.
 - Tests cover tenant/actor/permission and policy rejection, an idempotent
   create receipt, localized updates, and rejection of stale, scheduled and
-  published targets. The AI handler test uses a mock provider.
+  published targets. Source regressions also cover editorial edit receipt
+  replay, command rebinding, nil identity and later revision mismatch.
+  These added checks have not been executed. The AI handler test uses a mock provider.
 - FFA: no UI change. FBA: embedded owner binding, no remote write protocol.
 
 ## Release and Data Rollback Readiness

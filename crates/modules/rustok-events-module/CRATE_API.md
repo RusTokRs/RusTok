@@ -214,3 +214,79 @@ unavailable admitted queue reports an unknown (`NaN`) backlog, not zero.
 ### Errors / Failure Codes
 - Lifecycle errors propagated via `rustok_core::Result`.
 
+
+### Global offline journal preflight
+
+The offline observer composes exact owner checks, neutral receipts and journal
+settlement under one SQL transaction. Before committing the read-only
+observation it re-observes both complete broker group inventories (bounded to
+30 seconds under the fences), requires exact equality, then rechecks the
+stopped slot and unchanged WAL boundary. Filtered profile visibility is not
+admissible. This is still point-in-time evidence: external brokers and slots
+are not reserved by SQL relation locks, and deployment quiescence is mandatory.
+
+### Generation-bound journal host consumption
+
+The standalone host consumer captures the active checkpoint generation before
+joining its group, then checks the exact journal publication identity, route,
+generation and canonical topic before effects or completion replay. Legacy
+unscoped publication rows are accepted only in generation 1 and only with the
+same semantic identity hash. The durable completion transaction reserves a
+write-compatible completion relation lock before owner effects, excluding
+offline global settlement, and shares the admission row fence with writers.
+A closed admission still permits drain. Consumer roles need the privileges
+for the admission row share lock and complete evidence visibility. No broker
+ACK is sent on verification failure. Future transitions must acquire the
+exclusive admission fence; the broker ACK remains outside the SQL commit.
+
+The closed journal handover invokes each owner's explicit `commit_closed_on`
+under the same fences after final broker observation. Unimplemented owner
+handover refuses the transaction. Owner mutation, global observation and
+checkpoint change commit or roll back together. Global maintenance runs
+with transaction-local `row_security = off` to reject incomplete visibility.
+This contract binds closed state only, not runtime activation.
+
+Closed successor verification uses a distinct owner port `verify_closed_on`
+and refuses missing implementations. It checks the committed transition
+rather than treating an already retired predecessor as a fresh source.
+The check remains diagnostic; successor activation is not implemented.
+
+The operator-only first successor release reuses closed-state verification
+and invokes every owner's `release_closed_on` in the same transaction before
+opening journal write admission. Standalone contract cursor startup uses a
+database-bound runtime and checks the released route and exact topic/group
+inventory. Historical Outbox-backed cursors are unchanged. Runtime integration
+verification remains required before production use.
+
+The released-successor owner diagnostic uses `verify_released_on` with
+sealed predecessor and pristine target boundaries and the current drained
+target. Missing implementations fail closed. Owner fences precede the host
+settlement check and remain held through final broker/WAL re-observation.
+The result expressly does not attest global neutral receipt settlement or
+authorize retirement.
+
+`verify_successor_global_settlement` adds complete neutral receipt settlement
+after owner verification and before profile/journal settlement under the same
+transaction. Reused group names are exclusively current-generation receipt
+scope, relying on the no-history target-group rule verified at release.
+Old-only group coordinates are checked against sealed predecessor tails.
+The result is read-only and explicitly does not authorize retirement.
+
+`OfflineContractDrainObserver::retire_successor_to_outbox` reruns the same
+global settlement under one PostgreSQL transaction, with explicit transition
+and operator IDs and the configured Outbox relay policy. The immutable
+retirement receipt and owner profile write/readback commit together. The
+ordinary single-generation profile-save path cannot retire generation 2.
+External quiescence remains mandatory, and runtime verification is pending.
+
+`compact_retired_journal_completions` is a bounded offline operation requiring
+persisted Outbox, the profile fence and the exact released transition ID. It
+delegates lossless host evidence transfer to Iggy; no owner or neutral receipt
+retention policy changes. It is not an active-generation cleanup operation.
+
+Journal-backed `ContractConsumer` pins the admitted generation for its cursor.
+Normal ACK, decode failure ACK and DLQ sends reacquire a short SQL maintenance
+fence. Host delivery commits completion before reacquiring it for broker ACK.
+No SQL transaction is held across idle polling or caller-owned effect preparation.
+External broker administration and legacy Outbox/Iggy still require the
+existing deployment quiescence contract.

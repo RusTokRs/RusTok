@@ -14,6 +14,7 @@ use rustok_comments::{
     SetCommentStatusRequest as ApiSetCommentStatusRequest,
     UpdateCommentInput as ApiUpdateCommentInput,
 };
+use rustok_comments::ports::{CommentRecoveryCommand, CommentRecoveryOutcome};
 use rustok_core::{PermissionScope, SecurityActorKind, SecurityContext};
 use std::{future::Future, sync::Arc, time::Duration};
 
@@ -24,7 +25,7 @@ use crate::domain::comment_policy::{
 };
 use crate::dto::{
     CommentListItem, CommentResponse, CreateCommentInput, ListCommentsFilter, ModerateCommentInput,
-    UpdateCommentInput, bounded_comment_page,
+    UpdateCommentInput, bounded_comment_page, bounded_public_comment_page,
 };
 use crate::entities::{blog_post, blog_post_channel_visibility};
 use crate::error::{BlogError, BlogResult};
@@ -317,7 +318,15 @@ impl CommentService {
             .locale
             .clone()
             .unwrap_or_else(|| PLATFORM_FALLBACK_LOCALE.to_string());
-        let (page, per_page) = bounded_comment_page(filter.page, filter.per_page);
+        let (page, per_page) = if owner_read {
+            let (page, per_page) = bounded_comment_page(filter.page, filter.per_page);
+            if (page - 1).checked_mul(per_page).is_none_or(|offset| offset > i64::MAX as u64) {
+                return Err(BlogError::validation("Comment page offset exceeds the database range"));
+            }
+            (page, per_page)
+        } else {
+            bounded_public_comment_page(filter.page, filter.per_page)
+        };
         let domain_filter = ApiListCommentsFilter {
             locale: locale.clone(),
             page,
@@ -492,6 +501,7 @@ impl CommentService {
         let effective_locale = record.effective_locale.clone();
         Ok(CommentResponse {
             id: record.id,
+            revision: record.revision.map(|value| value.to_string()),
             requested_locale: requested_locale.clone(),
             locale: requested_locale,
             effective_locale,
@@ -509,6 +519,7 @@ impl CommentService {
     fn map_comment_list_item(item: ApiCommentListItem) -> CommentListItem {
         CommentListItem {
             id: item.id,
+            revision: item.revision,
             locale: item.requested_locale,
             effective_locale: item.effective_locale,
             post_id: item.target_id,
@@ -713,9 +724,40 @@ fn comments_port_error_to_blog_error(error: PortError) -> BlogError {
         PortErrorKind::Timeout => rustok_core::error::ErrorKind::Timeout,
         PortErrorKind::InvariantViolation => rustok_core::error::ErrorKind::Internal,
     };
-    BlogError::Rich(Box::new(
+    let rejected = !error.retryable && matches!(error.code.as_str(),
+        rustok_comments::ports::MODERATION_REJECTED | rustok_comments::ports::MODERATION_STALE_REVISION);
+    let mapped = BlogError::Rich(Box::new(
         rustok_core::error::RichError::new(kind, error.message).with_error_code(error.code),
-    ))
+    ));
+    if rejected {
+        BlogError::ModerationRejected(Box::new(crate::error::BlogPublicError::from(mapped)))
+    } else {
+        mapped
+    }
+}
+
+#[cfg(test)]
+mod moderation_outcome_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_confirmed_owner_rejection_code_is_terminal() {
+        let ordinary = PortError::conflict("outbox.operation_receipt_conflict", "identity conflict");
+        assert!(!matches!(comments_port_error_to_blog_error(ordinary), BlogError::ModerationRejected(_)));
+        let permission = PortError::forbidden("comments.forbidden", "permission denied");
+        assert!(!matches!(comments_port_error_to_blog_error(permission), BlogError::ModerationRejected(_)));
+        let marker = PortError::conflict(rustok_comments::ports::MODERATION_REJECTED, "confirmed rejection");
+        assert!(matches!(comments_port_error_to_blog_error(marker.clone()), BlogError::ModerationRejected(_)));
+        assert!(!matches!(comments_port_error_to_blog_error(marker.with_retryable(true)), BlogError::ModerationRejected(_)));
+        let raw_stale = PortError::conflict("comments.stale_revision", "unconfirmed");
+        assert!(!matches!(comments_port_error_to_blog_error(raw_stale), BlogError::ModerationRejected(_)));
+        let stale = PortError::conflict(rustok_comments::ports::MODERATION_STALE_REVISION, "confirmed stale revision");
+        match comments_port_error_to_blog_error(stale.clone()) {
+            BlogError::ModerationRejected(public) => assert_eq!(public.code, rustok_comments::ports::MODERATION_STALE_REVISION),
+            other => panic!("expected confirmed stale revision, got {other:?}"),
+        }
+        assert!(!matches!(comments_port_error_to_blog_error(stale.with_retryable(true)), BlogError::ModerationRejected(_)));
+    }
 }
 
 #[cfg(test)]

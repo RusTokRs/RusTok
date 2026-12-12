@@ -20,6 +20,8 @@ mod replay_runtime;
 mod schema_lease;
 mod schema_readiness;
 mod schema_registration;
+mod storage_identity;
+pub use storage_identity::{IndexStorageIdentityError, lock_index_storage_identity};
 mod secondary_index;
 mod secondary_index_runtime;
 mod source_factory;

@@ -1,7 +1,8 @@
 # Implementation plan for `rustok-index`
 
-The active materialized read work is [M7](#m7---first-vertical-slice), with outstanding
-M5/M6 delivery and recovery evidence. [Query Graph delivery](#query-graph-delivery)
+The active materialized read work is M8. The isolated live Events gate for
+[M7](#m7---first-vertical-slice) passed; deployment admission and outstanding
+M5/M6 delivery and recovery evidence remain separate. [Query Graph delivery](#query-graph-delivery)
 starts with a single Direct Product list binding. The
 [accepted ADR](../../../../DECISIONS/2026-12-03-index-query-graph.md) governs future
 strategy qualification; no second strategy is admitted for this operation.
@@ -93,7 +94,8 @@ pull requests record checks and PostgreSQL runs that were not executed.
 ## Current state
 
 - Rewrite status: `in_progress`
-- Current milestone: `M7 - Product/ProductVariant/SalesChannel bounded replay graph (live sources, Product/ProductVariant/SalesChannel tombstones, and bounded reconciliation source-complete; incremental events, persisted readiness, durable Product-to-Channel relations, consumer cutover, and retained evidence open)`
+- Current milestone: `M8 - scoped relations and commerce inputs`. The isolated M7
+  Events gate passed; persisted deployment readiness and consumer cutover remain open.
 - FFA status: `in_progress`
 - FBA status: `in_progress`
 - M0 code reset: `complete`
@@ -306,7 +308,7 @@ cost and deployment readiness require separate evidence.
 | Dependencies | Direct Cargo dependents in this checkout are Server, Distribution, Social Graph, migrations, Index admin and benchmarks, including optional edges. Keep Product, Pricing, Inventory and other owner implementations out of Index core. Inspect generated bindings as well as manifest edges. |
 | Product entry | [Leptos native](../../rustok-product/storefront/src/transport/catalog_list_native.rs) and [Commerce GraphQL](../../rustok-commerce/src/graphql/product_catalog.rs) reach [ProductCatalogReadPort](../../rustok-product/ports/src/ports.rs). [Leptos headless](../../rustok-product/storefront/src/transport/graphql_adapter.rs) and [Next storefront](../../../../apps/next-frontend/packages/rustok-product/src/api/products.ts) use GraphQL. Facets have a separate operation. |
 | Parity gap | [Product](../../rustok-product/src/services/catalog/queries.rs) expands the live Taxonomy subtree and treats missing categories as empty. The [shadow adapter](../../rustok-distribution/src/product_index/storefront_shadow.rs) now consumes the owner-resolved whole subtree. Its [executor](../../rustok-distribution/src/product_index/storefront_shadow_executor.rs) compares identities, count and next-page presence, with separate PostgreSQL assertions for supported card fields and tag hydration. These helpers are [test-only](../../rustok-distribution/src/product_index/mod.rs). |
-| Query limits | [Many-link SQL](../src/application/postgres_query_sql.rs) evaluates atomic predicates independently. [Localized validation](../src/application/localized_validation.rs) rejects linked paths. [Aggregate ordering](../src/application/aggregate_ordering.rs) rejects cursor continuation. A localized, price-sorted variant query needs all three issues resolved or a narrower admitted shape. |
+| Query limits | [Many-link SQL](../src/application/postgres_query_sql.rs) evaluates atomic predicates independently. [Localized validation](../src/application/localized_validation.rs) admits explicit anchor scopes and linked aggregates, including [aggregate cursor continuation](../src/application/aggregate_ordering.rs). A localized, price-sorted variant query still needs owner-published effective prices and comparison evidence. |
 | Other consumers | [Social Graph](../../rustok-social-graph/src/index_privacy_shadow.rs) compares privacy reads while returning the owner decision. The [localized bridge](../../rustok-distribution/src/localized_record_index/mod.rs) activates on registration, including [scaffolded owners](../../../../xtask/src/scaffold/backend.rs). Its [remote reader](../../rustok-distribution/src/localized_record_index/public_reader.rs) rechecks candidates and tracks inspected positions. Preserve its continuation semantics. |
 
 ### Preparation under the current decision
@@ -492,11 +494,45 @@ needed for Direct.
       negation, empty children, nulls, duplicate links and hidden targets. For red/41
       and blue/42 the scoped red/42 query returns zero. Add red/42 and expect one
       product. A cheaper unmatched variant cannot determine its matching minimum price.
+      Ordinary queries support `FilterExpr::AnyLinked` on a declared many-link
+      of the current entity, including nested scopes. They preserve independent
+      `And`, match page and exact-count semantics, and keep projections
+      unfiltered by the match. Explicit `MIN`/`MAX` uses values from the
+      matching chain when every hop through the final many-link has one mandatory
+      positive scope. A trailing single link cannot choose a competing child and
+      needs no additional existential scope. The PostgreSQL fixture covers split matches, nested negation,
+      cursor/count, aggregate order that excludes unmatched values at both
+      levels, and a tombstoned grandchild. For governed roots, a stale target
+      anywhere on a referenced chain excludes the root before page/count.
+      Unreferenced links do not affect the result. Storefront stays Direct;
+      the M7 Events gate was verified separately.
 - [ ] **Integrate locale and pagination.** Prove one identity per product across
       translations and links, requested/fallback display versus any-locale title match,
       wildcard and collation equivalence, exact decimal/null order and stable ties.
-      Add aggregate keyset continuation only with reference and PostgreSQL parity.
-      Until then reject that combination. Test old tokens and scope changes explicitly.
+      Ordinary aggregate queries now use scoped keyset continuation. PostgreSQL
+      and the independent reference agree through exact Decimal keys, nulls,
+      stable ties, and a scoped aggregate that excludes non-matching children.
+      Raw tokens, a changed aggregate, and a changed scope cannot continue a page.
+      The localized fold accepts nested scopes on the admitted identity anchor,
+      independently of display locale and root-only any-locale match.
+      PostgreSQL covers a French row that cannot supply links to the English
+      anchor, requested versus fallback display, hidden second-hop targets,
+      and cursor/count parity. A governed two-hop query excludes a product
+      with a stale second-hop sibling even when its filter still matches, and
+      restores it once the sibling becomes current. Localized `MIN`/`MAX`
+      uses the same matching chain and typed key for ordering and pagination,
+      independent of display and search locale. PostgreSQL covers exact Decimal,
+      nulls, equal keys, and the configured descending identity tie-break.
+      Many-link projections return all admitted linked rows from the anchor,
+      enforce the same projection budget, and leave root totals unchanged.
+      Query cursors bind the full referenced relation paths so adding a deeper
+      projection cannot skip products under the current-link policy. Plain
+      linked ordering, single-link-only projection, and any-locale linked
+      predicates still fail closed. The
+      [real-owner PostgreSQL regression](m7-product-materialized-query-freshness.md#m8-localized-scope-on-the-current-owner-graph)
+      runs the combined localized query through the composed query-only Product,
+      Variant, and SalesChannel runtime before and after source refresh. It proves
+      SKU-based scope/order mechanics, not effective price or storefront parity.
 - [ ] **Publish commerce inputs selectively.** Start from Product, Variant and
       Channel. Add effective display prices, sellable availability, category membership,
       brand or selected Flex attributes only as the operation needs them. Owners
@@ -505,6 +541,67 @@ needed for Direct.
       [axis invalidation decision](../../../../DECISIONS/2026-09-18-unified-variant-axis-architecture.md)
       and [Inventory delivery contract](../../rustok-distribution/docs/inventory-index.md).
       Keep final quoting, reservations and payment with the corresponding owners.
+      Pricing now exposes a bounded embedded read for one channel and one
+      explicit currency, returning each owner-verified Variant's storefront base
+      price or its absence before Product-level reduction. The
+      [frozen-price PostgreSQL harness](m7-product-materialized-query-freshness.md#m8-frozen-base-price-comparison)
+      verifies ordering and continuation with these actual Pricing amounts.
+      Its isolated schema is not a production Price projection. PostgreSQL
+      now keeps a separate Pricing-owned base-price revision, including after
+      deletion of the last row. The embedded Pricing read returns an optional
+      price and that revision from one PostgreSQL snapshot. The harness tests
+      a Pricing commit between the amount and revision reads. Pricing retains
+      one pending refresh per changed SKU and advances its checkpoint only
+      after exact-revision completion; a racing writer or cascade cannot clear
+      newer work. The explicit non-serving adapter applies the admitted
+      batch as versioned upserts or tombstones for the exact price scope.
+      For one explicit Product page and complete fixed scope set, the
+      bounded reconciler completes the exact Pricing version only after every
+      projection commits. Pricing requires the full set of preprovisioned
+      scopes and fences completion against configuration replacement.
+      The embedded discovery page intersects pending prices with the selected
+      Product owner's tenant-scoped Variant scan, retaining deletion hints
+      without claiming mutation authority. An explicit one-page runner fences
+      live refresh to the discovered SKU, parent and price revision. It applies
+      deletions only after a fresh Product tombstone and Pricing absence check,
+      and preserves continuation across empty work pages. Each write transaction
+      requires the configured Index storage identity and schema before registering
+      or mutating. A host can explicitly register the bounded Pricing sweep
+      with the canonical ModuleWork scheduler; Pricing retains the cursor,
+      leases and retry backoff. Server composition honors an explicit tenant
+      allowlist and fresh worker authority; defaults remain off.
+      An explicit same-schema PostgreSQL comparison can govern Price rows
+      against a live tenant Variant, the current Pricing revision, and the
+      active Channel's ID and slug. A disposable Product -> Variant -> Price
+      graph compares scoped minimum-price ordering and cursor values with
+      Pricing before and after price writes. Stale links are not confirmed
+      absence; zero remains a price and proven absence sorts last when
+      included. Distribution now derives scoped link observations from the
+      same owner snapshot as the Price mutations, retaining Pricing revisions
+      for both present and absent amounts. A non-serving PostgreSQL fence
+      can verify and share-lock the active Channel, current Product/Variant
+      ownership and tracked Pricing revisions in the caller's transaction.
+      Untracked baseline revisions are refused by the fence. An explicit
+      Pricing operation can initialize untouched SKUs at revision 1 without
+      overwriting newer work. The fence still requires a scoped tombstone.
+      The same transaction can require the configured Index destination
+      and hold each exact terminal receipt plus its matching current entity
+      or tombstone. Embedded Price queries and the link fence reject owner
+      tables resolved outside the selected PostgreSQL schema. Graph
+      publication, completeness and deployment evidence remain pending.
+      An explicit same-schema preparation can now commit baselines, Price
+      rows and exact receipts atomically. An explicit non-serving writer
+      acquires that fence again and publishes one Variant/Channel/currency
+      membership with one Price target or confirmed absence. It does not
+      modify Product/Variant records or register a hosted query strategy.
+      A separate opt-in read rule checks the exact current Price row and
+      matching edge, or a current scoped tombstone and no edge. A missing
+      edge or tombstone is not absence and never enters the count. A bounded
+      Product fixture now sorts through those actual stored scope and Price
+      rows, exercising minimum price, cursor and count before and after
+      refresh. The fixture anchors are not published Product membership.
+      Contextual price-list, regional, quantity and time-window rules are not
+      admitted.
 - [ ] **Qualify SQL join for a shared database.** Use a concrete Product/Channel
       selection as the first comparison if owner contracts expose all needed predicates.
       Distribution binds owner-published projections and parameter values. Prove a
@@ -804,9 +901,9 @@ calling the strict decoder. Authentication and transport policy remain caller-ow
 Many-link ordering is admitted only through caller-explicit `min_asc`, `min_desc`,
 `max_asc`, and `max_desc`. Integer, string, timestamp, and Decimal terminals retain
 typed PostgreSQL aggregation and ordering; Decimal encodes only the hidden aggregate
-order value through the exact tagged string wire. UUID aggregate ordering, implicit
-first-row semantics, and aggregate cursor continuation remain fail closed. Aggregate
-ordering is bounded-offset-only and does not change root cardinality or exact count.
+order value through the exact tagged string wire. UUID aggregate ordering and implicit
+first-row semantics remain fail closed. The M8 increment adds scoped cursor continuation
+alongside bounded offset; neither changes root cardinality or exact count.
 
 Source-owned schema publication, shared query-runtime composition, retained plan/SQL
 snapshots, and the first default-off Social Graph privacy parity shadow are source
@@ -910,14 +1007,28 @@ Use the [first parity regression](#preparation-under-the-current-decision) and
 - [x] Add Product-to-ProductVariant v2 links and bounded graph projection fields.
 - [x] Add ProductVariant and SalesChannel hard-delete tombstones.
 - [ ] Add source-versioned Product, ProductVariant, and SalesChannel incremental event acknowledgement.
-- [ ] Add durable Product/ProductVariant-to-SalesChannel relations with owner revision semantics.
-- [ ] Support tenant, locale, status, projection, link filters, sorting, and cursor
-      pagination across the complete Product/Variant/Channel slice.
+- [x] Prove durable Product-to-SalesChannel membership and revision convergence on
+      the isolated PostgreSQL profile, including a [channel visibility change while
+      querying a Variant SKU](m7-product-materialized-query-freshness.md#filterordercountruntime-equivalence-packet).
+      Product owns the visibility relation; ProductVariant and SalesChannel are
+      sibling links of the Product root. Do not synthesize a Variant-to-Channel
+      link from Product visibility, price, or inventory. Any future variant-level
+      eligibility needs a named owner contract and operation.
+- [x] Qualify bounded non-serving reads on the isolated PostgreSQL profile: scoped
+      Product identity, status and localized projection; one-hop Variant and
+      SalesChannel filters/projections; exact totals; cursor pagination with
+      root scalar order and offset pagination with linked aggregate order.
+      See the [linked query packet](m7-product-materialized-query-freshness.md#filterordercountruntime-equivalence-packet)
+      and [Storefront operation parity](m7-product-storefront-parity-gate.md).
+      Do not infer support for same-child predicates, governed multi-hop
+      traversal, aggregate cursors, or all Storefront request shapes.
 - [x] Qualify the single Direct Query Graph binding on a disposable instance of
       the selected PostgreSQL 16 / C.UTF-8 / standalone gRPC profile. The [bounded
       Direct run](m7-product-storefront-parity-gate.md#selected-direct-profile--isolated-run-passed)
       does not admit materialized serving or authorize a production rollout.
-- [ ] Prove no source-module filtering fan-out.
+- [x] Prove no per-source filtering calls for the isolated PostgreSQL
+      Product/Variant/SalesChannel materialized graph through a
+      [query-only runtime](m7-product-materialized-query-freshness.md#filterordercountruntime-equivalence-packet).
 
 The current [Product schema promotion](m7-product-current-schema-promotion.md) uses
 Product routing key 4. Earlier keys describe historical evidence. Follow the
@@ -931,9 +1042,15 @@ deletes, and live/tombstone coexistence fails closed.
 Product and Channel crates own normalized storage, revisions, and tombstones without
 depending on Index. `rustok-distribution` owns the selected generic bridges. Index owns
 schema/source/runtime contracts, reconciliation, and mutation persistence. Runtime
-capability presence does not establish persisted schema readiness. Incremental event
-delivery and relation convergence still need end-to-end evidence before consumer
-cutover. Local PostgreSQL 16.13 coverage now includes the retained relation
+capability presence does not establish persisted schema readiness. The
+[2026-12-12 isolated Iggy run](https://github.com/RusTokRs/RusTok/actions/runs/48957058792)
+closed the M7 development Events gate on `d1965df`. Product and ProductVariant
+redelivered after a durable Index write and before acknowledgement;
+SalesChannel reached its committed owner revision before the acknowledgement
+observation. Both named tests passed without skips against PostgreSQL 16.16
+and Iggy 0.10.0. Storefront remains Direct; deploying a materialized candidate
+still needs separate release admission. Historical local PostgreSQL 16.13
+coverage includes the retained relation
 convergence, delete/recreate, linked target availability and checkpoint retry,
 locale absence and key4 promotion packets. The
 [isolated PostgreSQL 16.14 rerun](m7-product-sales-channel-convergence.md#isolated-postgresql-1614-execution)

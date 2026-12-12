@@ -3,6 +3,23 @@ use sea_orm::DbErr;
 use thiserror::Error;
 use uuid::Uuid;
 
+pub const PAGE_MODULE_SETTINGS_BUSY: &str = "PAGE_MODULE_SETTINGS_BUSY";
+
+impl From<rustok_tenant::TenantError> for PagesError {
+    fn from(error: rustok_tenant::TenantError) -> Self {
+        match error {
+            rustok_tenant::TenantError::ModuleSettingsBusy => Self::Rich(Box::new(
+                RichError::new(
+                    ErrorKind::Conflict,
+                    "Page Builder settings are changing. Retry the operation.",
+                )
+                .with_error_code(PAGE_MODULE_SETTINGS_BUSY),
+            )),
+            error => Self::Tenant(error),
+        }
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum PagesError {
     #[error("Database error: {0}")]
@@ -84,7 +101,7 @@ pub enum PagesError {
     Content(#[from] rustok_content::ContentError),
 
     #[error("Tenant contract error: {0}")]
-    Tenant(#[from] rustok_tenant::TenantError),
+    Tenant(rustok_tenant::TenantError),
 
     #[error("Rich error: {0}")]
     Rich(#[from] Box<RichError>),
@@ -411,6 +428,14 @@ mod tests {
         let error: RichError = PagesError::page_not_found(Uuid::new_v4()).into();
         assert_eq!(error.kind, ErrorKind::NotFound);
         assert_eq!(error.error_code.as_deref(), Some("PAGE_NOT_FOUND"));
+    }
+
+    #[test]
+    fn settings_contention_maps_to_a_retryable_conflict() {
+        let error: RichError =
+            PagesError::from(rustok_tenant::TenantError::ModuleSettingsBusy).into();
+        assert_eq!(error.kind, ErrorKind::Conflict);
+        assert_eq!(error.error_code.as_deref(), Some(PAGE_MODULE_SETTINGS_BUSY));
     }
 
     #[test]

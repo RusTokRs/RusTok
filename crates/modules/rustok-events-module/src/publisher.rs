@@ -69,29 +69,30 @@ where
     }
 
     let schema = SchemaManager::new(db);
-    if schema.has_table("iggy_journal_retirement").await?
-        && db
-            .query_one_raw(Statement::from_string(
-                DbBackend::Postgres,
-                "SELECT 1 FROM iggy_journal_retirement WHERE singleton",
-            ))
-            .await?
-            .is_some()
-    {
-        return Ok(());
+    if schema.has_table("iggy_journal_retirement").await? {
+        let row = db.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT NOT pg_catalog.row_security_active('iggy_journal_retirement'::regclass) AS visible,
+                    EXISTS (SELECT 1 FROM iggy_journal_retirement WHERE singleton) AS retired",
+        )).await?.ok_or_else(|| Error::Validation("Iggy retirement visibility unavailable".into()))?;
+        if !row.try_get::<bool>("", "visible")? {
+            return Err(Error::Validation("Iggy retirement requires complete visibility".into()));
+        }
+        if row.try_get::<bool>("", "retired")? {
+            return Ok(());
+        }
     }
-    if schema.has_table("iggy_journal_checkpoint").await?
-        && db
-            .query_one_raw(Statement::from_string(
-                DbBackend::Postgres,
-                "SELECT 1 FROM iggy_journal_checkpoint WHERE singleton",
-            ))
-            .await?
-            .is_some()
-    {
-        return Err(Error::Validation(
-            "Events has an initialized Iggy journal; this build does not include Iggy".into(),
-        ));
+    if schema.has_table("iggy_journal_checkpoint").await? {
+        let row = db.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT NOT pg_catalog.row_security_active('iggy_journal_checkpoint'::regclass) AS visible,
+                    EXISTS (SELECT 1 FROM iggy_journal_checkpoint WHERE singleton) AS initialized",
+        )).await?.ok_or_else(|| Error::Validation("Iggy checkpoint visibility unavailable".into()))?;
+        if !row.try_get::<bool>("", "visible")? || row.try_get::<bool>("", "initialized")? {
+            return Err(Error::Validation(
+                "Events has an initialized or incompletely visible Iggy journal; this build does not include Iggy".into(),
+            ));
+        }
     }
     Ok(())
 }

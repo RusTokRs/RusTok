@@ -75,6 +75,8 @@ pub struct CreateCommentInput {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UpdateCommentInput {
+    /// Exact observed owner revision, including for a no-op update.
+    pub expected_revision: i64,
     pub locale: String,
     pub body: Option<RichTextDocument>,
 }
@@ -88,8 +90,17 @@ pub struct ListCommentsFilter {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SetCommentStatusRequest {
+    /// Exact revision observed before deciding; included in the receipt identity.
+    pub expected_revision: i64,
     pub status: CommentStatus,
     pub fallback_locale: Option<String>,
+}
+
+/// A reviewed open/close decision for one immutable thread identity.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SetThreadStatusRequest {
+    pub expected_revision: i64,
+    pub status: CommentThreadStatus,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -113,6 +124,9 @@ pub struct GetThreadDetailFilter {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CommentRecord {
     pub id: Uuid,
+    /// Absent only in legacy stored command receipts; live reads always supply it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<i64>,
     pub thread_id: Uuid,
     pub target_type: String,
     pub target_id: Uuid,
@@ -131,6 +145,7 @@ pub struct CommentRecord {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CommentListItem {
     pub id: Uuid,
+    pub revision: i64,
     pub thread_id: Uuid,
     pub target_type: String,
     pub target_id: Uuid,
@@ -151,6 +166,8 @@ pub struct CommentThreadSummary {
     pub target_type: String,
     pub target_id: Uuid,
     pub status: CommentThreadStatus,
+    /// Positive owner revision of the open/closed state, independent of counters.
+    pub status_revision: i64,
     pub comment_count: i32,
     pub last_commented_at: Option<String>,
     pub created_at: String,

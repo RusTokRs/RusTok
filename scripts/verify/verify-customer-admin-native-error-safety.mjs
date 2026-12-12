@@ -156,8 +156,8 @@ for (const forbidden of [
 for (const preserved of [
   'Permission denied: {message}',
   'Invalid {field_name}',
-  "ProfileAccessAudience::TrustedService",
-  "ProfileAccessAudience::Authenticated",
+  "ProfileSummaryAudience::TrustedService",
+  "ProfileSummaryAudience::Authenticated",
   "get_customer_with_profile",
   "ListCustomersInput",
   "CreateCustomerInput",
@@ -170,7 +170,7 @@ for (const marker of [
   "CustomerByUserNotFound(Uuid)",
   "DuplicateEmail(String)",
   "DuplicateUserLink(Uuid)",
-  "Profile(#[from] rustok_profiles::ProfileError)",
+  "Profile(#[from] rustok_profiles_ports::ProfileSummaryReadError)",
   "Database(#[from] DbErr)",
 ]) requireText(ownerError, marker, `${paths.ownerError}: typed owner variant`);
 

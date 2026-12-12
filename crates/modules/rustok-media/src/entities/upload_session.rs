@@ -13,6 +13,7 @@ pub struct Model {
     pub expected_mime_type: String,
     pub expected_size: Option<i64>,
     pub state: String,
+    pub attempt_id: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
     pub expires_at: DateTimeWithTimeZone,

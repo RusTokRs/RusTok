@@ -34,6 +34,7 @@ const files = {
     "apps/server/src/services/auth_admin_mutation_provider/user_admin.rs",
   continuity:
     "apps/server/src/services/auth_admin_mutation_provider/super_admin_guard.rs",
+  settlement: "apps/server/src/services/auth_lifecycle/recovery.rs",
   graphql: "apps/server/src/graphql/rbac_runtime.rs",
   machine: "crates/modules/rustok-rbac/contracts/rbac-owner-role-mutation-contract.json",
   docs: "crates/modules/rustok-rbac/docs/owner-role-mutation-contract.md",
@@ -105,7 +106,8 @@ for (const marker of [
   "actor_role.can_assign_role(requested_role)",
   "actor_role.can_manage_role(target_role)",
   "facts.remaining_active_super_admins == 0",
-  "facts.assignment_is_exact && facts.target_role == facts.requested_role",
+  "if facts.assignment_is_exact {",
+  "exact_assignment_is_noop_even_when_grants_imply_a_higher_rank",
   "RbacRoleMutationChange::AssignmentRepaired",
   "RbacRoleMutationChange::RoleReplaced",
   "pub fn integration_event",
@@ -118,6 +120,16 @@ for (const marker of [
   "RbacRoleMutationPolicyError",
   "plan_user_role_mutation",
 ]) requireText(sources.ownerLib, marker, `${files.ownerLib}: public owner boundary`);
+
+const commitUpdate = 'commit_auth_transaction(tx, "update_user").await';
+const settlementStart = sources.settlement.indexOf("pub(crate) async fn commit_auth_transaction(");
+const settlementEnd = sources.settlement.indexOf("pub(super) fn unconfirmed_auth_commit(", settlementStart);
+if (settlementStart < 0 || settlementEnd <= settlementStart) {
+  failures.push(`${files.settlement}: commit settlement body could not be isolated`);
+}
+const settlement = sources.settlement.slice(settlementStart, settlementEnd);
+requireText(settlement, 'tx.commit()', `${files.settlement}: commit transaction`);
+requireText(settlement, 'unconfirmed_auth_commit(operation, error)', `${files.settlement}: unconfirmed outcome mapping`);
 
 const updateUserStart = sources.adapter.indexOf("async fn update_user(");
 const deleteUserStart = sources.adapter.indexOf("async fn delete_user(");
@@ -134,7 +146,7 @@ for (const marker of [
   "reserve_rbac_invalidation_generation(&tx)",
   ".integration_event(generation)",
   ".publish_contract_in_tx(",
-  "tx.commit()",
+  commitUpdate,
   "publish_committed_user_invalidation",
   "durable RBAC role mutation event is unavailable",
 ]) requireText(updateUser, marker, `${files.adapter}: composed mutation path`);
@@ -152,13 +164,25 @@ requireBefore(
 );
 requireBefore(
   updateUser,
+  "RoleAssignmentHistoryCapture::load_on(",
+  "RbacService::replace_user_role_in_transaction",
+  `${files.adapter}: capture before membership write`,
+);
+requireBefore(
+  updateUser,
+  ".append(destination.id, &final_role, generation, occurred_at)",
   ".publish_contract_in_tx(",
-  "tx.commit()",
+  `${files.adapter}: history before outbox`,
+);
+requireBefore(
+  updateUser,
+  ".publish_contract_in_tx(",
+  commitUpdate,
   `${files.adapter}: outbox before commit`,
 );
 requireBefore(
   updateUser,
-  "tx.commit()",
+  commitUpdate,
   "publish_committed_user_invalidation",
   `${files.adapter}: commit before cache fan-out`,
 );
@@ -253,7 +277,8 @@ for (const marker of [
 
 for (const marker of [
   "### P1 \u2014 operator parity and lifecycle",
-  "- [ ] Define custom-role and arbitrary permission mutation ownership.",
+  "- [x] Keep custom-role and arbitrary permission mutation ownership in the RBAC GraphQL owner resolvers.",
+  "- [x] Wire the same direct-session history read to Next Admin and Leptos,",
   "- [ ] Identify idempotent, non-authoritative event consumers.",
 ]) requireText(sources.plan, marker, `${files.plan}: broader P1 remains open`);
 for (const marker of [

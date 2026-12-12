@@ -8,6 +8,7 @@ use rustok_auth_ui::ui::leptos::components::ProtectedRoute;
 use rustok_auth_ui::ui::leptos::context::AuthProvider;
 
 use crate::AdminLocaleProvider;
+use crate::app::providers::enabled_modules::ModuleGuard;
 use crate::pages::{
     dashboard::Dashboard, design_system::DesignSystemPage, installer::InstallerPage,
     module_admin::ModuleAdminPage, modules::Modules, not_found::NotFound,
@@ -24,6 +25,28 @@ fn AdminLogin() -> impl IntoView {
     let locale = crate::app::providers::locale::use_admin_locale();
     let interface_locale = Signal::derive(move || locale.current().as_str().to_owned());
     view! { <Login interface_locale=interface_locale language_toggle=|| view! { <LanguageToggle /> } /> }
+}
+
+#[component]
+fn AdminUserDetails() -> impl IntoView {
+    use crate::app::modules::AdminPageLookup;
+    use crate::app::modules::lookup_page_for_route_segment;
+    use crate::app::providers::enabled_modules::use_enabled_modules;
+    use rustok_ui_core::{RBAC_ADMIN_ROUTE_SEGMENT, UiRouteContext};
+
+    let modules = use_enabled_modules();
+    let base =
+        mounted_href(&UiRouteContext::default().admin_module_route_base(RBAC_ADMIN_ROUTE_SEGMENT));
+    let role_history_route = Signal::derive(move || {
+        modules.with(|enabled| {
+            matches!(
+                lookup_page_for_route_segment(RBAC_ADMIN_ROUTE_SEGMENT, Some(enabled)),
+                AdminPageLookup::Found(_)
+            )
+            .then(|| base.clone())
+        })
+    });
+    view! { <UserDetails role_history_route=role_history_route /> }
 }
 
 #[component]
@@ -141,8 +164,10 @@ pub fn App() -> impl IntoView {
                                     view=ModuleAdminPage
                                 />
                                 <Route path=path!("/modules") view=Modules />
-                                <Route path=path!("/users") view=Users />
-                                <Route path=path!("/users/:id") view=UserDetails />
+                                <Route path=path!("/users") view=|| view! {
+                                    <ModuleGuard slug="auth"><Users /></ModuleGuard>
+                                } />
+                                <Route path=path!("/users/:id") view=AdminUserDetails />
                                 <Route path=path!("/apps") view=OAuthAppsPage />
                                 <Route path=path!("/ai") view=|| view! { <Redirect path="/modules/ai" /> } />
                                 <Route path=path!("/ai/diagnostics") view=|| view! { <Redirect path="/modules/ai/diagnostics" /> } />

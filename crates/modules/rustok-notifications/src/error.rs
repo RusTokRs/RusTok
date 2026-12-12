@@ -27,6 +27,8 @@ pub enum NotificationError {
     SourceIdentityConflict,
     #[error("notification fan-out lease is unavailable")]
     LeaseUnavailable,
+    #[error("notification fan-out retry budget exhausted")]
+    RetryBudgetExhausted,
     #[error("notification fan-out cursor did not advance")]
     CursorDidNotAdvance,
     #[error("notification fan-out descriptor is invalid")]
@@ -53,6 +55,7 @@ impl NotificationError {
             Self::TenantPolicyCommitFailure { .. } => "NOTIFICATION_TENANT_POLICY_COMMIT_FAILURE",
             Self::SourceIdentityConflict => "NOTIFICATION_SOURCE_IDENTITY_CONFLICT",
             Self::LeaseUnavailable => "NOTIFICATION_FANOUT_LEASE_UNAVAILABLE",
+            Self::RetryBudgetExhausted => "NOTIFICATION_FANOUT_RETRY_EXHAUSTED",
             Self::CursorDidNotAdvance => "NOTIFICATION_FANOUT_CURSOR_STALLED",
             Self::InvalidDescriptor => "NOTIFICATION_FANOUT_DESCRIPTOR_INVALID",
             Self::Validation(_) => "NOTIFICATION_VALIDATION_ERROR",
@@ -75,6 +78,7 @@ impl NotificationError {
             | Self::InvalidEvent
             | Self::ProviderRejected
             | Self::SourceIdentityConflict
+            | Self::RetryBudgetExhausted
             | Self::CursorDidNotAdvance
             | Self::InvalidDescriptor
             | Self::Validation(_)

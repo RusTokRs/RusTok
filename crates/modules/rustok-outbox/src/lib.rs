@@ -63,6 +63,7 @@ pub use retention::{
     DEFAULT_OUTBOX_RETENTION_BATCH_SIZE, OutboxPruneReport, OutboxRetention, OutboxRetentionConfig,
 };
 pub use rustok_outbox_storage::MAX_RETENTION_BATCH_SIZE as MAX_OUTBOX_RETENTION_BATCH_SIZE;
+pub use rustok_outbox_storage::drain::verify_standalone_drain_in_tx;
 pub use rustok_outbox_storage::{
     ContractEventWriteOnceError, OutboxConsumer, OutboxEventWriter, OutboxTransport, SysEvent,
     SysEvents, SysEventsMigration, TransactionalEventBus, entity, idempotency, migration,

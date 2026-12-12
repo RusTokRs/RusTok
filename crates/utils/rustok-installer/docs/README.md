@@ -20,6 +20,13 @@ The crate defines the common installer contract reused by:
   physical exclusion of module-owned schema from the global `Migrator`.
 - `SeedProfile` owns its canonical default module set; host installers may only
   apply explicit enable/disable overrides from the install plan.
+- After deployment, the shared executor checks the verifier's effective
+  module set against the applied seed selection. Every module selected for
+  enablement must be available and every module selected for disablement
+  must remain unavailable. Unselected modules can remain enabled by the
+  composition or the tenant. A mismatch records `RecoveryRequired` without
+  writing a successful verification or finalization receipt. This check
+  observes the adapter's policy snapshot and does not change module state.
 - `SeedExecutionRequest` composes tenant, identity, role and module owner ports;
   it has no server model or database adapter dependency and is exposed by the
   default `seed-runtime` feature.
@@ -176,7 +183,12 @@ The HTTP adapter publishes a thin wizard surface:
 `POST /api/install/preflight`, `POST /api/install/apply`,
 `GET /api/install/jobs/{job_id}`, and
 `GET /api/install/sessions/{session_id}/receipts`. HTTP `apply` starts a
-background job; the UI must not duplicate migration, seed, or admin logic.
+background job only when the host advertises an owner-controlled rollout
+adapter; the UI must not duplicate migration, seed, or admin logic. With no
+adapter, an authenticated HTTP apply returns `503
+distribution_deployment_unavailable` before target binding or creating a job.
+Real CLI apply reports the same blocker before reading the target plan; CLI
+dry-run and preflight remain available for inspecting the report.
 
 The topology contract distinguishes a one-role `monolith` from a distributed
 deployment descriptor. Trusted CLI and HTTP hosts bind the selected
@@ -223,7 +235,12 @@ bundle identity, and executable-composition match before binding the receipt
 to the checksummed plan. Configuring this pair together with
 `RUSTOK_INSTALL_DISTRIBUTION_RELEASE_ID` is rejected. The CLI accepts the same
 environment inputs or matching `--base-distribution-*` options. The shared
-executor now applies the minimal owner schema, imports the signed receipt
+executor validates the session ID and resolves both the database URL and the
+administrator password before preparing the instance root or target database.
+Missing or blank local secrets fail without a target session or recovery
+requirement. Production also rejects known sample values after resolving
+references; errors identify the affected setting without exposing its value.
+Once prepared, the executor applies the minimal owner schema, imports the signed receipt
 transactionally into the empty `rustok-modules` ledger, and only then runs the
 remaining canonical migrations. HTTP and CLI keep the public key outside the
 transport plan; the owner verifies it again, and exact replay uses one

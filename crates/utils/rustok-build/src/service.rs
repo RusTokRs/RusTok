@@ -2,8 +2,9 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
-    DbBackend, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection,
+    DatabaseTransaction, DbBackend, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
+    Statement, TransactionTrait,
 };
 use tracing::{error, info, instrument};
 use uuid::Uuid;
@@ -79,50 +80,11 @@ impl BuildService {
     where
         C: sea_orm::ConnectionTrait,
     {
-        Self::request_bound_build_on_connection(db, request, None).await
-    }
-
-    pub async fn request_candidate_on_connection<C>(
-        db: &C,
-        request: BuildRequest,
-        binding: crate::BuildCandidateBinding,
-    ) -> anyhow::Result<(Build, bool)>
-    where
-        C: sea_orm::ConnectionTrait,
-    {
-        Self::request_bound_build_on_connection(db, request, Some(binding)).await
-    }
-
-    async fn request_bound_build_on_connection<C>(
-        db: &C,
-        request: BuildRequest,
-        candidate: Option<crate::BuildCandidateBinding>,
-    ) -> anyhow::Result<(Build, bool)>
-    where
-        C: sea_orm::ConnectionTrait,
-    {
-        let manifest_hash = match &candidate {
-            Some(binding) => {
-                binding.validate_for(
-                    &request.manifest_ref,
-                    request.manifest_revision,
-                    &request.manifest_snapshot,
-                )?;
-                anyhow::ensure!(
-                    request.artifact_identity == binding.target_manifest_hash,
-                    "candidate target identity is inconsistent"
-                );
-                binding.request_hash(&request.profile, &request.execution_plan)
-            }
-            None => {
-                anyhow::ensure!(
-                    !crate::candidate::is_candidate_ref(&request.manifest_ref),
-                    "composition candidates require an immutable binding"
-                );
-                compute_build_request_hash(&request)
-            }
-        };
-
+        anyhow::ensure!(
+            !crate::candidate::is_candidate_ref(&request.manifest_ref),
+            "composition candidates require an immutable binding"
+        );
+        let manifest_hash = compute_build_request_hash(&request);
         if let Some(existing) = Self::find_build_by_hash_on(db, &manifest_hash)
             .await?
             .filter(|existing| existing.status == BuildStatus::Success)
@@ -133,7 +95,89 @@ impl BuildService {
             );
             return Ok((existing, false));
         }
+        Self::insert_build_on_connection(db, request, manifest_hash, None).await
+    }
 
+    /// Queue or reuse one immutable native candidate while the caller holds
+    /// the serving-composition fence. PostgreSQL callers use READ COMMITTED;
+    /// SQLite callers reserve the database writer before reaching this method.
+    pub async fn request_candidate_on_connection(
+        transaction: &DatabaseTransaction,
+        request: BuildRequest,
+        binding: crate::BuildCandidateBinding,
+    ) -> anyhow::Result<(Build, bool)> {
+        use crate::build::Column;
+
+        binding.validate_for(
+            &request.manifest_ref,
+            request.manifest_revision,
+            &request.manifest_snapshot,
+        )?;
+        anyhow::ensure!(
+            request.artifact_identity == binding.target_manifest_hash,
+            "candidate target identity is inconsistent"
+        );
+        let manifest_hash = binding.request_hash(&request.profile, &request.execution_plan);
+        match transaction.get_database_backend() {
+            DbBackend::Postgres => {
+                // After the serving-composition fence, serialize lookup and
+                // insertion for this identity until the owning receipt commits.
+                transaction
+                    .query_one_raw(Statement::from_sql_and_values(
+                        DbBackend::Postgres,
+                        "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+                        [format!("rustok-build:candidate:{manifest_hash}").into()],
+                    ))
+                    .await?;
+            }
+            DbBackend::Sqlite => {
+                // The caller acquired the database writer reservation with its
+                // serving-composition fence.
+            }
+            _ => anyhow::bail!("unsupported native candidate queue database backend"),
+        }
+
+        let reusable = Condition::any()
+            .add(Column::Status.eq(BuildStatus::Running))
+            .add(
+                Condition::all()
+                    .add(Column::Status.eq(BuildStatus::Queued))
+                    .add(Column::Stage.eq(BuildStage::Pending)),
+            )
+            .add(
+                Condition::all()
+                    .add(Column::Status.eq(BuildStatus::Success))
+                    .add(Column::Stage.eq(BuildStage::Complete)),
+            );
+        if let Some(existing) = BuildEntity::find()
+            .filter(Column::ManifestHash.eq(&manifest_hash))
+            .filter(Column::ManifestRef.eq(&request.manifest_ref))
+            .filter(reusable)
+            .order_by_asc(Column::CreatedAt)
+            .order_by_asc(Column::Id)
+            .one(transaction)
+            .await?
+        {
+            let plan = crate::parse_execution_plan(existing.id, existing.modules_delta.as_ref())?;
+            let existing_binding = crate::candidate::validated_candidate(&existing, &plan)?;
+            anyhow::ensure!(
+                existing_binding.as_ref() == Some(&binding),
+                "queued candidate has an inconsistent binding"
+            );
+            return Ok((existing, false));
+        }
+        Self::insert_build_on_connection(transaction, request, manifest_hash, Some(binding)).await
+    }
+
+    async fn insert_build_on_connection<C>(
+        db: &C,
+        request: BuildRequest,
+        manifest_hash: String,
+        candidate: Option<crate::BuildCandidateBinding>,
+    ) -> anyhow::Result<(Build, bool)>
+    where
+        C: ConnectionTrait,
+    {
         let build = Build::new(
             request.manifest_ref,
             manifest_hash,

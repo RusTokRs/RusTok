@@ -399,7 +399,13 @@ export type AppMessageKey =
   | 'blog-editor-creationStorage'
   | 'blog.editor.creationStorage'
   | 'blog-editor-creationUnknown'
+  | 'blog-editor-editUnknown'
+  | 'blog-editor-editStorage'
+  | 'blog-editor-editRejected'
   | 'blog.editor.creationUnknown'
+  | 'blog.editor.editUnknown'
+  | 'blog.editor.editStorage'
+  | 'blog.editor.editRejected'
   | 'blog-editor-currentCategory'
   | 'blog.editor.currentCategory'
   | 'blog-editor-fallbackNotice'
@@ -500,16 +506,26 @@ export type AppMessageKey =
   | 'blog.moderation.approved'
   | 'blog-moderation-empty'
   | 'blog.moderation.empty'
+  | 'blog-moderation-journalError'
+  | 'blog.moderation.journalError'
   | 'blog-moderation-loading'
   | 'blog.moderation.loading'
+  | 'blog-moderation-outcomeUnknown'
+  | 'blog.moderation.outcomeUnknown'
   | 'blog-moderation-pages'
   | 'blog.moderation.pages'
   | 'blog-moderation-pageSummary'
   | 'blog.moderation.pageSummary'
+  | 'blog-moderation-rejected'
+  | 'blog.moderation.rejected'
+  | 'blog-moderation-retry'
+  | 'blog.moderation.retry'
   | 'blog-moderation-saving'
   | 'blog.moderation.saving'
   | 'blog-moderation-spam'
   | 'blog.moderation.spam'
+  | 'blog-moderation-staleRevision'
+  | 'blog.moderation.staleRevision'
   | 'blog-moderation-subtitle'
   | 'blog.moderation.subtitle'
   | 'blog-moderation-title'
@@ -2082,6 +2098,46 @@ export type AppMessageKey =
   | 'rbac.field.slug.help'
   | 'rbac-field-slug-placeholder'
   | 'rbac.field.slug.placeholder'
+  | 'rbac-history-actor'
+  | 'rbac.history.actor'
+  | 'rbac-history-after'
+  | 'rbac.history.after'
+  | 'rbac-history-applyFilters'
+  | 'rbac.history.applyFilters'
+  | 'rbac-history-before'
+  | 'rbac.history.before'
+  | 'rbac-history-clearFilters'
+  | 'rbac.history.clearFilters'
+  | 'rbac-history-empty'
+  | 'rbac.history.empty'
+  | 'rbac-history-error'
+  | 'rbac.history.error'
+  | 'rbac-history-filterActor'
+  | 'rbac.history.filterActor'
+  | 'rbac-history-filterUser'
+  | 'rbac.history.filterUser'
+  | 'rbac-history-invalidActor'
+  | 'rbac.history.invalidActor'
+  | 'rbac-history-invalidDates'
+  | 'rbac.history.invalidDates'
+  | 'rbac-history-invalidUser'
+  | 'rbac.history.invalidUser'
+  | 'rbac-history-loading'
+  | 'rbac.history.loading'
+  | 'rbac-history-noMatches'
+  | 'rbac.history.noMatches'
+  | 'rbac-history-occurredFrom'
+  | 'rbac.history.occurredFrom'
+  | 'rbac-history-occurredThrough'
+  | 'rbac.history.occurredThrough'
+  | 'rbac-history-refresh'
+  | 'rbac.history.refresh'
+  | 'rbac-history-time'
+  | 'rbac.history.time'
+  | 'rbac-history-title'
+  | 'rbac.history.title'
+  | 'rbac-history-user'
+  | 'rbac.history.user'
   | 'rbac-load-error-desc'
   | 'rbac.load.error.desc'
   | 'rbac-load-error-title'
@@ -2124,6 +2180,8 @@ export type AppMessageKey =
   | 'rbac.module.disabled.badge'
   | 'rbac-module-enabled'
   | 'rbac.module.enabled'
+  | 'rbac-mutation-unconfirmed'
+  | 'rbac.mutation.unconfirmed'
   | 'rbac-perms-clear-filter'
   | 'rbac.perms.clear.filter'
   | 'rbac-perms-col-module'
@@ -2148,6 +2206,12 @@ export type AppMessageKey =
   | 'rbac.perms.total'
   | 'rbac-perms-unassigned'
   | 'rbac.perms.unassigned'
+  | 'rbac-recovery-failed'
+  | 'rbac.recovery.failed'
+  | 'rbac-recovery-reading'
+  | 'rbac.recovery.reading'
+  | 'rbac-reopen-draft'
+  | 'rbac.reopen.draft'
   | 'rbac-role-desc-admin'
   | 'rbac.role.desc.admin'
   | 'rbac-role-desc-custom'
@@ -3054,16 +3118,22 @@ export type AppMessageKey =
   | 'translation.workflow.review'
   | 'translation-workflow-reviewDescription'
   | 'translation.workflow.reviewDescription'
+  | 'users-access-denied'
+  | 'users.access.denied'
   | 'users-access-hint'
   | 'users.access.hint'
   | 'users-access-limit'
   | 'users.access.limit'
+  | 'users-access-listDenied'
+  | 'users.access.listDenied'
   | 'users-access-tenant'
   | 'users.access.tenant'
   | 'users-access-title'
   | 'users.access.title'
   | 'users-access-token'
   | 'users.access.token'
+  | 'users-access-unavailable'
+  | 'users.access.unavailable'
   | 'users-action-change-role'
   | 'users.action.change.role'
   | 'users-action-copy-id'
@@ -3076,12 +3146,12 @@ export type AppMessageKey =
   | 'users.action.title'
   | 'users-action-view-profile'
   | 'users.action.view.profile'
-  | 'users-create-accessUnavailable'
-  | 'users.create.accessUnavailable'
   | 'users-create-button'
   | 'users.create.button'
   | 'users-create-cancel'
   | 'users.create.cancel'
+  | 'users-create-close'
+  | 'users.create.close'
   | 'users-create-closeAndRefresh'
   | 'users.create.closeAndRefresh'
   | 'users-create-confirmed'
@@ -3120,6 +3190,8 @@ export type AppMessageKey =
   | 'users.create.title'
   | 'users-create-unconfirmed'
   | 'users.create.unconfirmed'
+  | 'users-create-unconfirmedNoList'
+  | 'users.create.unconfirmedNoList'
   | 'users-detail-back'
   | 'users.detail.back'
   | 'users-detail-cancel'
@@ -3160,6 +3232,8 @@ export type AppMessageKey =
   | 'users.detail.role'
   | 'users-detail-role-select-placeholder'
   | 'users.detail.role.select.placeholder'
+  | 'users-detail-roleHistory'
+  | 'users.detail.roleHistory'
   | 'users-detail-save'
   | 'users.detail.save'
   | 'users-detail-saving'
@@ -3208,6 +3282,90 @@ export type AppMessageKey =
   | 'users.graphql.total'
   | 'users-graphql-unauthorized'
   | 'users.graphql.unauthorized'
+  | 'users-invites-actions'
+  | 'users.invites.actions'
+  | 'users-invites-allStatuses'
+  | 'users.invites.allStatuses'
+  | 'users-invites-cancel'
+  | 'users.invites.cancel'
+  | 'users-invites-datesUtc'
+  | 'users.invites.datesUtc'
+  | 'users-invites-defaultRole'
+  | 'users.invites.defaultRole'
+  | 'users-invites-done'
+  | 'users.invites.done'
+  | 'users-invites-emailLabel'
+  | 'users.invites.emailLabel'
+  | 'users-invites-empty'
+  | 'users.invites.empty'
+  | 'users-invites-expired'
+  | 'users.invites.expired'
+  | 'users-invites-expires'
+  | 'users.invites.expires'
+  | 'users-invites-invalidDates'
+  | 'users.invites.invalidDates'
+  | 'users-invites-issueButton'
+  | 'users.invites.issueButton'
+  | 'users-invites-issued'
+  | 'users.invites.issued'
+  | 'users-invites-issuedFrom'
+  | 'users.invites.issuedFrom'
+  | 'users-invites-issuedNotice'
+  | 'users.invites.issuedNotice'
+  | 'users-invites-issuedThrough'
+  | 'users.invites.issuedThrough'
+  | 'users-invites-issueSubmit'
+  | 'users.invites.issueSubmit'
+  | 'users-invites-issueTitle'
+  | 'users.invites.issueTitle'
+  | 'users-invites-issueUnconfirmed'
+  | 'users.invites.issueUnconfirmed'
+  | 'users-invites-issuing'
+  | 'users.invites.issuing'
+  | 'users-invites-loadError'
+  | 'users.invites.loadError'
+  | 'users-invites-loading'
+  | 'users.invites.loading'
+  | 'users-invites-noMatches'
+  | 'users.invites.noMatches'
+  | 'users-invites-revoke'
+  | 'users.invites.revoke'
+  | 'users-invites-revoked'
+  | 'users.invites.revoked'
+  | 'users-invites-revokeDescription'
+  | 'users.invites.revokeDescription'
+  | 'users-invites-revokeTitle'
+  | 'users.invites.revokeTitle'
+  | 'users-invites-revokeUnconfirmed'
+  | 'users.invites.revokeUnconfirmed'
+  | 'users-invites-revoking'
+  | 'users.invites.revoking'
+  | 'users-invites-roleColumn'
+  | 'users.invites.roleColumn'
+  | 'users-invites-roleLabel'
+  | 'users.invites.roleLabel'
+  | 'users-invites-rolesLoading'
+  | 'users.invites.rolesLoading'
+  | 'users-invites-rolesUnavailable'
+  | 'users.invites.rolesUnavailable'
+  | 'users-invites-searchClear'
+  | 'users.invites.searchClear'
+  | 'users-invites-searchLabel'
+  | 'users.invites.searchLabel'
+  | 'users-invites-searchPlaceholder'
+  | 'users.invites.searchPlaceholder'
+  | 'users-invites-searchSubmit'
+  | 'users.invites.searchSubmit'
+  | 'users-invites-selectRole'
+  | 'users.invites.selectRole'
+  | 'users-invites-status'
+  | 'users.invites.status'
+  | 'users-invites-subtitle'
+  | 'users.invites.subtitle'
+  | 'users-invites-title'
+  | 'users.invites.title'
+  | 'users-invites-used'
+  | 'users.invites.used'
   | 'users-noName'
   | 'users.noName'
   | 'users-pagination-next'
@@ -3665,7 +3823,13 @@ export interface AppMessageArgs {
   'blog-editor-creationStorage'?: Record<string, never>;
   'blog.editor.creationStorage'?: Record<string, never>;
   'blog-editor-creationUnknown'?: Record<string, never>;
+  'blog-editor-editUnknown'?: Record<string, never>;
+  'blog-editor-editStorage'?: Record<string, never>;
+  'blog-editor-editRejected'?: Record<string, never>;
   'blog.editor.creationUnknown'?: Record<string, never>;
+  'blog.editor.editUnknown'?: Record<string, never>;
+  'blog.editor.editStorage'?: Record<string, never>;
+  'blog.editor.editRejected'?: Record<string, never>;
   'blog-editor-currentCategory'?: Record<string, never>;
   'blog.editor.currentCategory'?: Record<string, never>;
   'blog-editor-fallbackNotice'?: Record<string, never>;
@@ -3766,16 +3930,26 @@ export interface AppMessageArgs {
   'blog.moderation.approved'?: Record<string, never>;
   'blog-moderation-empty'?: Record<string, never>;
   'blog.moderation.empty'?: Record<string, never>;
+  'blog-moderation-journalError'?: Record<string, never>;
+  'blog.moderation.journalError'?: Record<string, never>;
   'blog-moderation-loading'?: Record<string, never>;
   'blog.moderation.loading'?: Record<string, never>;
+  'blog-moderation-outcomeUnknown'?: Record<string, never>;
+  'blog.moderation.outcomeUnknown'?: Record<string, never>;
   'blog-moderation-pages'?: Record<string, never>;
   'blog.moderation.pages'?: Record<string, never>;
   'blog-moderation-pageSummary': { 'page': string | number | Date; 'pages': string | number | Date; 'total': string | number | Date };
   'blog.moderation.pageSummary': { 'page': string | number | Date; 'pages': string | number | Date; 'total': string | number | Date };
+  'blog-moderation-rejected'?: Record<string, never>;
+  'blog.moderation.rejected'?: Record<string, never>;
+  'blog-moderation-retry'?: Record<string, never>;
+  'blog.moderation.retry'?: Record<string, never>;
   'blog-moderation-saving'?: Record<string, never>;
   'blog.moderation.saving'?: Record<string, never>;
   'blog-moderation-spam'?: Record<string, never>;
   'blog.moderation.spam'?: Record<string, never>;
+  'blog-moderation-staleRevision'?: Record<string, never>;
+  'blog.moderation.staleRevision'?: Record<string, never>;
   'blog-moderation-subtitle'?: Record<string, never>;
   'blog.moderation.subtitle'?: Record<string, never>;
   'blog-moderation-title'?: Record<string, never>;
@@ -5348,6 +5522,46 @@ export interface AppMessageArgs {
   'rbac.field.slug.help'?: Record<string, never>;
   'rbac-field-slug-placeholder'?: Record<string, never>;
   'rbac.field.slug.placeholder'?: Record<string, never>;
+  'rbac-history-actor'?: Record<string, never>;
+  'rbac.history.actor'?: Record<string, never>;
+  'rbac-history-after'?: Record<string, never>;
+  'rbac.history.after'?: Record<string, never>;
+  'rbac-history-applyFilters'?: Record<string, never>;
+  'rbac.history.applyFilters'?: Record<string, never>;
+  'rbac-history-before'?: Record<string, never>;
+  'rbac.history.before'?: Record<string, never>;
+  'rbac-history-clearFilters'?: Record<string, never>;
+  'rbac.history.clearFilters'?: Record<string, never>;
+  'rbac-history-empty'?: Record<string, never>;
+  'rbac.history.empty'?: Record<string, never>;
+  'rbac-history-error'?: Record<string, never>;
+  'rbac.history.error'?: Record<string, never>;
+  'rbac-history-filterActor'?: Record<string, never>;
+  'rbac.history.filterActor'?: Record<string, never>;
+  'rbac-history-filterUser'?: Record<string, never>;
+  'rbac.history.filterUser'?: Record<string, never>;
+  'rbac-history-invalidActor'?: Record<string, never>;
+  'rbac.history.invalidActor'?: Record<string, never>;
+  'rbac-history-invalidDates'?: Record<string, never>;
+  'rbac.history.invalidDates'?: Record<string, never>;
+  'rbac-history-invalidUser'?: Record<string, never>;
+  'rbac.history.invalidUser'?: Record<string, never>;
+  'rbac-history-loading'?: Record<string, never>;
+  'rbac.history.loading'?: Record<string, never>;
+  'rbac-history-noMatches'?: Record<string, never>;
+  'rbac.history.noMatches'?: Record<string, never>;
+  'rbac-history-occurredFrom'?: Record<string, never>;
+  'rbac.history.occurredFrom'?: Record<string, never>;
+  'rbac-history-occurredThrough'?: Record<string, never>;
+  'rbac.history.occurredThrough'?: Record<string, never>;
+  'rbac-history-refresh'?: Record<string, never>;
+  'rbac.history.refresh'?: Record<string, never>;
+  'rbac-history-time'?: Record<string, never>;
+  'rbac.history.time'?: Record<string, never>;
+  'rbac-history-title'?: Record<string, never>;
+  'rbac.history.title'?: Record<string, never>;
+  'rbac-history-user'?: Record<string, never>;
+  'rbac.history.user'?: Record<string, never>;
   'rbac-load-error-desc'?: Record<string, never>;
   'rbac.load.error.desc'?: Record<string, never>;
   'rbac-load-error-title'?: Record<string, never>;
@@ -5390,6 +5604,8 @@ export interface AppMessageArgs {
   'rbac.module.disabled.badge'?: Record<string, never>;
   'rbac-module-enabled'?: Record<string, never>;
   'rbac.module.enabled'?: Record<string, never>;
+  'rbac-mutation-unconfirmed'?: Record<string, never>;
+  'rbac.mutation.unconfirmed'?: Record<string, never>;
   'rbac-perms-clear-filter'?: Record<string, never>;
   'rbac.perms.clear.filter'?: Record<string, never>;
   'rbac-perms-col-module'?: Record<string, never>;
@@ -5414,6 +5630,12 @@ export interface AppMessageArgs {
   'rbac.perms.total': { 'count': string | number | Date };
   'rbac-perms-unassigned'?: Record<string, never>;
   'rbac.perms.unassigned'?: Record<string, never>;
+  'rbac-recovery-failed'?: Record<string, never>;
+  'rbac.recovery.failed'?: Record<string, never>;
+  'rbac-recovery-reading'?: Record<string, never>;
+  'rbac.recovery.reading'?: Record<string, never>;
+  'rbac-reopen-draft'?: Record<string, never>;
+  'rbac.reopen.draft'?: Record<string, never>;
   'rbac-role-desc-admin'?: Record<string, never>;
   'rbac.role.desc.admin'?: Record<string, never>;
   'rbac-role-desc-custom'?: Record<string, never>;
@@ -6320,16 +6542,22 @@ export interface AppMessageArgs {
   'translation.workflow.review'?: Record<string, never>;
   'translation-workflow-reviewDescription'?: Record<string, never>;
   'translation.workflow.reviewDescription'?: Record<string, never>;
+  'users-access-denied'?: Record<string, never>;
+  'users.access.denied'?: Record<string, never>;
   'users-access-hint'?: Record<string, never>;
   'users.access.hint'?: Record<string, never>;
   'users-access-limit'?: Record<string, never>;
   'users.access.limit'?: Record<string, never>;
+  'users-access-listDenied'?: Record<string, never>;
+  'users.access.listDenied'?: Record<string, never>;
   'users-access-tenant'?: Record<string, never>;
   'users.access.tenant'?: Record<string, never>;
   'users-access-title'?: Record<string, never>;
   'users.access.title'?: Record<string, never>;
   'users-access-token'?: Record<string, never>;
   'users.access.token'?: Record<string, never>;
+  'users-access-unavailable'?: Record<string, never>;
+  'users.access.unavailable'?: Record<string, never>;
   'users-action-change-role'?: Record<string, never>;
   'users.action.change.role'?: Record<string, never>;
   'users-action-copy-id'?: Record<string, never>;
@@ -6342,12 +6570,12 @@ export interface AppMessageArgs {
   'users.action.title'?: Record<string, never>;
   'users-action-view-profile'?: Record<string, never>;
   'users.action.view.profile'?: Record<string, never>;
-  'users-create-accessUnavailable'?: Record<string, never>;
-  'users.create.accessUnavailable'?: Record<string, never>;
   'users-create-button'?: Record<string, never>;
   'users.create.button'?: Record<string, never>;
   'users-create-cancel'?: Record<string, never>;
   'users.create.cancel'?: Record<string, never>;
+  'users-create-close'?: Record<string, never>;
+  'users.create.close'?: Record<string, never>;
   'users-create-closeAndRefresh'?: Record<string, never>;
   'users.create.closeAndRefresh'?: Record<string, never>;
   'users-create-confirmed'?: Record<string, never>;
@@ -6386,6 +6614,8 @@ export interface AppMessageArgs {
   'users.create.title'?: Record<string, never>;
   'users-create-unconfirmed'?: Record<string, never>;
   'users.create.unconfirmed'?: Record<string, never>;
+  'users-create-unconfirmedNoList'?: Record<string, never>;
+  'users.create.unconfirmedNoList'?: Record<string, never>;
   'users-detail-back'?: Record<string, never>;
   'users.detail.back'?: Record<string, never>;
   'users-detail-cancel'?: Record<string, never>;
@@ -6426,6 +6656,8 @@ export interface AppMessageArgs {
   'users.detail.role'?: Record<string, never>;
   'users-detail-role-select-placeholder'?: Record<string, never>;
   'users.detail.role.select.placeholder'?: Record<string, never>;
+  'users-detail-roleHistory'?: Record<string, never>;
+  'users.detail.roleHistory'?: Record<string, never>;
   'users-detail-save'?: Record<string, never>;
   'users.detail.save'?: Record<string, never>;
   'users-detail-saving'?: Record<string, never>;
@@ -6474,6 +6706,90 @@ export interface AppMessageArgs {
   'users.graphql.total'?: Record<string, never>;
   'users-graphql-unauthorized'?: Record<string, never>;
   'users.graphql.unauthorized'?: Record<string, never>;
+  'users-invites-actions'?: Record<string, never>;
+  'users.invites.actions'?: Record<string, never>;
+  'users-invites-allStatuses'?: Record<string, never>;
+  'users.invites.allStatuses'?: Record<string, never>;
+  'users-invites-cancel'?: Record<string, never>;
+  'users.invites.cancel'?: Record<string, never>;
+  'users-invites-datesUtc'?: Record<string, never>;
+  'users.invites.datesUtc'?: Record<string, never>;
+  'users-invites-defaultRole'?: Record<string, never>;
+  'users.invites.defaultRole'?: Record<string, never>;
+  'users-invites-done'?: Record<string, never>;
+  'users.invites.done'?: Record<string, never>;
+  'users-invites-emailLabel'?: Record<string, never>;
+  'users.invites.emailLabel'?: Record<string, never>;
+  'users-invites-empty'?: Record<string, never>;
+  'users.invites.empty'?: Record<string, never>;
+  'users-invites-expired'?: Record<string, never>;
+  'users.invites.expired'?: Record<string, never>;
+  'users-invites-expires'?: Record<string, never>;
+  'users.invites.expires'?: Record<string, never>;
+  'users-invites-invalidDates'?: Record<string, never>;
+  'users.invites.invalidDates'?: Record<string, never>;
+  'users-invites-issueButton'?: Record<string, never>;
+  'users.invites.issueButton'?: Record<string, never>;
+  'users-invites-issued'?: Record<string, never>;
+  'users.invites.issued'?: Record<string, never>;
+  'users-invites-issuedFrom'?: Record<string, never>;
+  'users.invites.issuedFrom'?: Record<string, never>;
+  'users-invites-issuedNotice'?: Record<string, never>;
+  'users.invites.issuedNotice'?: Record<string, never>;
+  'users-invites-issuedThrough'?: Record<string, never>;
+  'users.invites.issuedThrough'?: Record<string, never>;
+  'users-invites-issueSubmit'?: Record<string, never>;
+  'users.invites.issueSubmit'?: Record<string, never>;
+  'users-invites-issueTitle'?: Record<string, never>;
+  'users.invites.issueTitle'?: Record<string, never>;
+  'users-invites-issueUnconfirmed'?: Record<string, never>;
+  'users.invites.issueUnconfirmed'?: Record<string, never>;
+  'users-invites-issuing'?: Record<string, never>;
+  'users.invites.issuing'?: Record<string, never>;
+  'users-invites-loadError'?: Record<string, never>;
+  'users.invites.loadError'?: Record<string, never>;
+  'users-invites-loading'?: Record<string, never>;
+  'users.invites.loading'?: Record<string, never>;
+  'users-invites-noMatches'?: Record<string, never>;
+  'users.invites.noMatches'?: Record<string, never>;
+  'users-invites-revoke'?: Record<string, never>;
+  'users.invites.revoke'?: Record<string, never>;
+  'users-invites-revoked'?: Record<string, never>;
+  'users.invites.revoked'?: Record<string, never>;
+  'users-invites-revokeDescription': { 'email': string | number | Date };
+  'users.invites.revokeDescription': { 'email': string | number | Date };
+  'users-invites-revokeTitle'?: Record<string, never>;
+  'users.invites.revokeTitle'?: Record<string, never>;
+  'users-invites-revokeUnconfirmed'?: Record<string, never>;
+  'users.invites.revokeUnconfirmed'?: Record<string, never>;
+  'users-invites-revoking'?: Record<string, never>;
+  'users.invites.revoking'?: Record<string, never>;
+  'users-invites-roleColumn'?: Record<string, never>;
+  'users.invites.roleColumn'?: Record<string, never>;
+  'users-invites-roleLabel'?: Record<string, never>;
+  'users.invites.roleLabel'?: Record<string, never>;
+  'users-invites-rolesLoading'?: Record<string, never>;
+  'users.invites.rolesLoading'?: Record<string, never>;
+  'users-invites-rolesUnavailable'?: Record<string, never>;
+  'users.invites.rolesUnavailable'?: Record<string, never>;
+  'users-invites-searchClear'?: Record<string, never>;
+  'users.invites.searchClear'?: Record<string, never>;
+  'users-invites-searchLabel'?: Record<string, never>;
+  'users.invites.searchLabel'?: Record<string, never>;
+  'users-invites-searchPlaceholder'?: Record<string, never>;
+  'users.invites.searchPlaceholder'?: Record<string, never>;
+  'users-invites-searchSubmit'?: Record<string, never>;
+  'users.invites.searchSubmit'?: Record<string, never>;
+  'users-invites-selectRole'?: Record<string, never>;
+  'users.invites.selectRole'?: Record<string, never>;
+  'users-invites-status'?: Record<string, never>;
+  'users.invites.status'?: Record<string, never>;
+  'users-invites-subtitle'?: Record<string, never>;
+  'users.invites.subtitle'?: Record<string, never>;
+  'users-invites-title'?: Record<string, never>;
+  'users.invites.title'?: Record<string, never>;
+  'users-invites-used'?: Record<string, never>;
+  'users.invites.used'?: Record<string, never>;
   'users-noName'?: Record<string, never>;
   'users.noName'?: Record<string, never>;
   'users-pagination-next'?: Record<string, never>;
@@ -6932,7 +7248,13 @@ export interface AppMessages {
   'blog-editor-creationStorage': Record<string, never>;
   'blog.editor.creationStorage': Record<string, never>;
   'blog-editor-creationUnknown': Record<string, never>;
+  'blog-editor-editUnknown': Record<string, never>;
+  'blog-editor-editStorage': Record<string, never>;
+  'blog-editor-editRejected': Record<string, never>;
   'blog.editor.creationUnknown': Record<string, never>;
+  'blog.editor.editUnknown': Record<string, never>;
+  'blog.editor.editStorage': Record<string, never>;
+  'blog.editor.editRejected': Record<string, never>;
   'blog-editor-currentCategory': Record<string, never>;
   'blog.editor.currentCategory': Record<string, never>;
   'blog-editor-fallbackNotice': Record<string, never>;
@@ -7033,16 +7355,26 @@ export interface AppMessages {
   'blog.moderation.approved': Record<string, never>;
   'blog-moderation-empty': Record<string, never>;
   'blog.moderation.empty': Record<string, never>;
+  'blog-moderation-journalError': Record<string, never>;
+  'blog.moderation.journalError': Record<string, never>;
   'blog-moderation-loading': Record<string, never>;
   'blog.moderation.loading': Record<string, never>;
+  'blog-moderation-outcomeUnknown': Record<string, never>;
+  'blog.moderation.outcomeUnknown': Record<string, never>;
   'blog-moderation-pages': Record<string, never>;
   'blog.moderation.pages': Record<string, never>;
   'blog-moderation-pageSummary': { 'page': string | number | Date; 'pages': string | number | Date; 'total': string | number | Date };
   'blog.moderation.pageSummary': { 'page': string | number | Date; 'pages': string | number | Date; 'total': string | number | Date };
+  'blog-moderation-rejected': Record<string, never>;
+  'blog.moderation.rejected': Record<string, never>;
+  'blog-moderation-retry': Record<string, never>;
+  'blog.moderation.retry': Record<string, never>;
   'blog-moderation-saving': Record<string, never>;
   'blog.moderation.saving': Record<string, never>;
   'blog-moderation-spam': Record<string, never>;
   'blog.moderation.spam': Record<string, never>;
+  'blog-moderation-staleRevision': Record<string, never>;
+  'blog.moderation.staleRevision': Record<string, never>;
   'blog-moderation-subtitle': Record<string, never>;
   'blog.moderation.subtitle': Record<string, never>;
   'blog-moderation-title': Record<string, never>;
@@ -8615,6 +8947,46 @@ export interface AppMessages {
   'rbac.field.slug.help': Record<string, never>;
   'rbac-field-slug-placeholder': Record<string, never>;
   'rbac.field.slug.placeholder': Record<string, never>;
+  'rbac-history-actor': Record<string, never>;
+  'rbac.history.actor': Record<string, never>;
+  'rbac-history-after': Record<string, never>;
+  'rbac.history.after': Record<string, never>;
+  'rbac-history-applyFilters': Record<string, never>;
+  'rbac.history.applyFilters': Record<string, never>;
+  'rbac-history-before': Record<string, never>;
+  'rbac.history.before': Record<string, never>;
+  'rbac-history-clearFilters': Record<string, never>;
+  'rbac.history.clearFilters': Record<string, never>;
+  'rbac-history-empty': Record<string, never>;
+  'rbac.history.empty': Record<string, never>;
+  'rbac-history-error': Record<string, never>;
+  'rbac.history.error': Record<string, never>;
+  'rbac-history-filterActor': Record<string, never>;
+  'rbac.history.filterActor': Record<string, never>;
+  'rbac-history-filterUser': Record<string, never>;
+  'rbac.history.filterUser': Record<string, never>;
+  'rbac-history-invalidActor': Record<string, never>;
+  'rbac.history.invalidActor': Record<string, never>;
+  'rbac-history-invalidDates': Record<string, never>;
+  'rbac.history.invalidDates': Record<string, never>;
+  'rbac-history-invalidUser': Record<string, never>;
+  'rbac.history.invalidUser': Record<string, never>;
+  'rbac-history-loading': Record<string, never>;
+  'rbac.history.loading': Record<string, never>;
+  'rbac-history-noMatches': Record<string, never>;
+  'rbac.history.noMatches': Record<string, never>;
+  'rbac-history-occurredFrom': Record<string, never>;
+  'rbac.history.occurredFrom': Record<string, never>;
+  'rbac-history-occurredThrough': Record<string, never>;
+  'rbac.history.occurredThrough': Record<string, never>;
+  'rbac-history-refresh': Record<string, never>;
+  'rbac.history.refresh': Record<string, never>;
+  'rbac-history-time': Record<string, never>;
+  'rbac.history.time': Record<string, never>;
+  'rbac-history-title': Record<string, never>;
+  'rbac.history.title': Record<string, never>;
+  'rbac-history-user': Record<string, never>;
+  'rbac.history.user': Record<string, never>;
   'rbac-load-error-desc': Record<string, never>;
   'rbac.load.error.desc': Record<string, never>;
   'rbac-load-error-title': Record<string, never>;
@@ -8657,6 +9029,8 @@ export interface AppMessages {
   'rbac.module.disabled.badge': Record<string, never>;
   'rbac-module-enabled': Record<string, never>;
   'rbac.module.enabled': Record<string, never>;
+  'rbac-mutation-unconfirmed': Record<string, never>;
+  'rbac.mutation.unconfirmed': Record<string, never>;
   'rbac-perms-clear-filter': Record<string, never>;
   'rbac.perms.clear.filter': Record<string, never>;
   'rbac-perms-col-module': Record<string, never>;
@@ -8681,6 +9055,12 @@ export interface AppMessages {
   'rbac.perms.total': { 'count': string | number | Date };
   'rbac-perms-unassigned': Record<string, never>;
   'rbac.perms.unassigned': Record<string, never>;
+  'rbac-recovery-failed': Record<string, never>;
+  'rbac.recovery.failed': Record<string, never>;
+  'rbac-recovery-reading': Record<string, never>;
+  'rbac.recovery.reading': Record<string, never>;
+  'rbac-reopen-draft': Record<string, never>;
+  'rbac.reopen.draft': Record<string, never>;
   'rbac-role-desc-admin': Record<string, never>;
   'rbac.role.desc.admin': Record<string, never>;
   'rbac-role-desc-custom': Record<string, never>;
@@ -9587,16 +9967,22 @@ export interface AppMessages {
   'translation.workflow.review': Record<string, never>;
   'translation-workflow-reviewDescription': Record<string, never>;
   'translation.workflow.reviewDescription': Record<string, never>;
+  'users-access-denied': Record<string, never>;
+  'users.access.denied': Record<string, never>;
   'users-access-hint': Record<string, never>;
   'users.access.hint': Record<string, never>;
   'users-access-limit': Record<string, never>;
   'users.access.limit': Record<string, never>;
+  'users-access-listDenied': Record<string, never>;
+  'users.access.listDenied': Record<string, never>;
   'users-access-tenant': Record<string, never>;
   'users.access.tenant': Record<string, never>;
   'users-access-title': Record<string, never>;
   'users.access.title': Record<string, never>;
   'users-access-token': Record<string, never>;
   'users.access.token': Record<string, never>;
+  'users-access-unavailable': Record<string, never>;
+  'users.access.unavailable': Record<string, never>;
   'users-action-change-role': Record<string, never>;
   'users.action.change.role': Record<string, never>;
   'users-action-copy-id': Record<string, never>;
@@ -9609,12 +9995,12 @@ export interface AppMessages {
   'users.action.title': Record<string, never>;
   'users-action-view-profile': Record<string, never>;
   'users.action.view.profile': Record<string, never>;
-  'users-create-accessUnavailable': Record<string, never>;
-  'users.create.accessUnavailable': Record<string, never>;
   'users-create-button': Record<string, never>;
   'users.create.button': Record<string, never>;
   'users-create-cancel': Record<string, never>;
   'users.create.cancel': Record<string, never>;
+  'users-create-close': Record<string, never>;
+  'users.create.close': Record<string, never>;
   'users-create-closeAndRefresh': Record<string, never>;
   'users.create.closeAndRefresh': Record<string, never>;
   'users-create-confirmed': Record<string, never>;
@@ -9653,6 +10039,8 @@ export interface AppMessages {
   'users.create.title': Record<string, never>;
   'users-create-unconfirmed': Record<string, never>;
   'users.create.unconfirmed': Record<string, never>;
+  'users-create-unconfirmedNoList': Record<string, never>;
+  'users.create.unconfirmedNoList': Record<string, never>;
   'users-detail-back': Record<string, never>;
   'users.detail.back': Record<string, never>;
   'users-detail-cancel': Record<string, never>;
@@ -9693,6 +10081,8 @@ export interface AppMessages {
   'users.detail.role': Record<string, never>;
   'users-detail-role-select-placeholder': Record<string, never>;
   'users.detail.role.select.placeholder': Record<string, never>;
+  'users-detail-roleHistory': Record<string, never>;
+  'users.detail.roleHistory': Record<string, never>;
   'users-detail-save': Record<string, never>;
   'users.detail.save': Record<string, never>;
   'users-detail-saving': Record<string, never>;
@@ -9741,6 +10131,90 @@ export interface AppMessages {
   'users.graphql.total': Record<string, never>;
   'users-graphql-unauthorized': Record<string, never>;
   'users.graphql.unauthorized': Record<string, never>;
+  'users-invites-actions': Record<string, never>;
+  'users.invites.actions': Record<string, never>;
+  'users-invites-allStatuses': Record<string, never>;
+  'users.invites.allStatuses': Record<string, never>;
+  'users-invites-cancel': Record<string, never>;
+  'users.invites.cancel': Record<string, never>;
+  'users-invites-datesUtc': Record<string, never>;
+  'users.invites.datesUtc': Record<string, never>;
+  'users-invites-defaultRole': Record<string, never>;
+  'users.invites.defaultRole': Record<string, never>;
+  'users-invites-done': Record<string, never>;
+  'users.invites.done': Record<string, never>;
+  'users-invites-emailLabel': Record<string, never>;
+  'users.invites.emailLabel': Record<string, never>;
+  'users-invites-empty': Record<string, never>;
+  'users.invites.empty': Record<string, never>;
+  'users-invites-expired': Record<string, never>;
+  'users.invites.expired': Record<string, never>;
+  'users-invites-expires': Record<string, never>;
+  'users.invites.expires': Record<string, never>;
+  'users-invites-invalidDates': Record<string, never>;
+  'users.invites.invalidDates': Record<string, never>;
+  'users-invites-issueButton': Record<string, never>;
+  'users.invites.issueButton': Record<string, never>;
+  'users-invites-issued': Record<string, never>;
+  'users.invites.issued': Record<string, never>;
+  'users-invites-issuedFrom': Record<string, never>;
+  'users.invites.issuedFrom': Record<string, never>;
+  'users-invites-issuedNotice': Record<string, never>;
+  'users.invites.issuedNotice': Record<string, never>;
+  'users-invites-issuedThrough': Record<string, never>;
+  'users.invites.issuedThrough': Record<string, never>;
+  'users-invites-issueSubmit': Record<string, never>;
+  'users.invites.issueSubmit': Record<string, never>;
+  'users-invites-issueTitle': Record<string, never>;
+  'users.invites.issueTitle': Record<string, never>;
+  'users-invites-issueUnconfirmed': Record<string, never>;
+  'users.invites.issueUnconfirmed': Record<string, never>;
+  'users-invites-issuing': Record<string, never>;
+  'users.invites.issuing': Record<string, never>;
+  'users-invites-loadError': Record<string, never>;
+  'users.invites.loadError': Record<string, never>;
+  'users-invites-loading': Record<string, never>;
+  'users.invites.loading': Record<string, never>;
+  'users-invites-noMatches': Record<string, never>;
+  'users.invites.noMatches': Record<string, never>;
+  'users-invites-revoke': Record<string, never>;
+  'users.invites.revoke': Record<string, never>;
+  'users-invites-revoked': Record<string, never>;
+  'users.invites.revoked': Record<string, never>;
+  'users-invites-revokeDescription': { 'email': string | number | Date };
+  'users.invites.revokeDescription': { 'email': string | number | Date };
+  'users-invites-revokeTitle': Record<string, never>;
+  'users.invites.revokeTitle': Record<string, never>;
+  'users-invites-revokeUnconfirmed': Record<string, never>;
+  'users.invites.revokeUnconfirmed': Record<string, never>;
+  'users-invites-revoking': Record<string, never>;
+  'users.invites.revoking': Record<string, never>;
+  'users-invites-roleColumn': Record<string, never>;
+  'users.invites.roleColumn': Record<string, never>;
+  'users-invites-roleLabel': Record<string, never>;
+  'users.invites.roleLabel': Record<string, never>;
+  'users-invites-rolesLoading': Record<string, never>;
+  'users.invites.rolesLoading': Record<string, never>;
+  'users-invites-rolesUnavailable': Record<string, never>;
+  'users.invites.rolesUnavailable': Record<string, never>;
+  'users-invites-searchClear': Record<string, never>;
+  'users.invites.searchClear': Record<string, never>;
+  'users-invites-searchLabel': Record<string, never>;
+  'users.invites.searchLabel': Record<string, never>;
+  'users-invites-searchPlaceholder': Record<string, never>;
+  'users.invites.searchPlaceholder': Record<string, never>;
+  'users-invites-searchSubmit': Record<string, never>;
+  'users.invites.searchSubmit': Record<string, never>;
+  'users-invites-selectRole': Record<string, never>;
+  'users.invites.selectRole': Record<string, never>;
+  'users-invites-status': Record<string, never>;
+  'users.invites.status': Record<string, never>;
+  'users-invites-subtitle': Record<string, never>;
+  'users.invites.subtitle': Record<string, never>;
+  'users-invites-title': Record<string, never>;
+  'users.invites.title': Record<string, never>;
+  'users-invites-used': Record<string, never>;
+  'users.invites.used': Record<string, never>;
   'users-noName': Record<string, never>;
   'users.noName': Record<string, never>;
   'users-pagination-next': Record<string, never>;

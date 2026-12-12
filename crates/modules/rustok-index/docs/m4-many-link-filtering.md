@@ -35,6 +35,9 @@ and joins only a live target `index_entities` row.
 Independent atomic subqueries are intentional. For example,
 `And(Eq(variants.color, red), Eq(variants.size, large))` may be satisfied by different
 variants, matching the reference engine's flattened path-value semantics.
+The first M8 increment adds [an explicit one-child scope](../CRATE_API.md#domain)
+without changing this default. That scope reuses the same correlation and admission
+for page and count, but evaluates the whole predicate against one terminal row.
 
 ## Operator semantics
 

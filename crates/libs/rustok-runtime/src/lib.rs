@@ -128,6 +128,13 @@ impl RuntimeComposition {
         Self::from_host(HostRuntimeContext::new(db), settings)
     }
 
+    /// Enrich an existing host without losing settings or instance placement.
+    /// Metadata-only runtimes remain database-free.
+    pub fn map_host(mut self, map: impl FnOnce(HostRuntimeContext) -> HostRuntimeContext) -> Self {
+        self.host = self.host.map(map);
+        self
+    }
+
     pub fn host(&self) -> Option<&HostRuntimeContext> {
         self.host.as_ref()
     }

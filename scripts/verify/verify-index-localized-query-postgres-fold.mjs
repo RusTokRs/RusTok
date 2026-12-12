@@ -46,8 +46,13 @@ requireMarkers(compilerPath, [
   'LocalizedProjectionFallback::Null => "localized_entity_fold_plan_v1"',
   '"localized_entity_fold_plan_first_admitted_locale"',
   'last_resort_projection_changes_no_bind_count_or_page_selection',
+  'anchor_only_page_omits_projection_locale_joins',
   'b"rustok-index-localized-plan-v1"',
   'compile_pagination_with_lookahead',
+  'compile_filter(plan, filter, &mut bindings)?',
+  'compile_order_keys(plan, &mut bindings)?',
+  'compile_many_projections(plan, &mut select, &mut bindings)?',
+  'let mut terms = order_terms(plan, order_keys);',
   'COUNT(*)::bigint AS',
   '__exact_count',
   'compiled_mut(&mut self) -> &mut CompiledPostgresQuery',
@@ -57,7 +62,8 @@ requireMarkers('crates/modules/rustok-index/src/application/postgres_localized_q
   'pub fn decode_postgres_localized_query_page(',
   'LocalizedPlanFingerprintMismatch',
   'compiled.columns != expected_columns',
-  'compiled.many_relations.is_empty()',
+  'compiled.many_relations != expected_many_relations(&plan)',
+  'decode_nested_relations(compiled, row)?',
   'localized_absence_allowed: bool',
   'field.nullable || localized_absence_allowed',
   'LocalizedIndexCursor {',
@@ -77,6 +83,11 @@ requireMarkers('crates/modules/rustok-index/src/application/mod.rs', [
   'CompiledPostgresLocalizedPageQuery, LocalizedQueryPlanFingerprint,',
   'PostgresLocalizedQueryBuildError,',
   'pub use postgres_localized_query_result::PostgresLocalizedQueryDecodeError;',
+]);
+
+requireMarkers('crates/modules/rustok-index/src/infrastructure/postgres/postgres_reference_equivalence_tests/hardening.rs', [
+  'postgres_localized_scope_matches_only_on_the_admitted_anchor',
+  'postgres_localized_nested_scope_respects_anchor_and_target_admission',
 ]);
 
 const ordinaryCompiler = read('crates/modules/rustok-index/src/application/postgres_query_sql.rs');

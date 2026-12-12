@@ -15,9 +15,10 @@ crate-type = ["rlib"]
 
 [features]
 default = []
-hydrate = ["leptos/hydrate", "rustok-auth-ui/hydrate", "rustok-grid-leptos/hydrate", "rustok-ui-leptos/hydrate"]
+hydrate = ["leptos-ui-routing/hydrate", "leptos/hydrate", "rustok-auth-ui/hydrate", "rustok-grid-leptos/hydrate", "rustok-ui-leptos/hydrate"]
 ssr = [
   "leptos/ssr",
+  "leptos-ui-routing/ssr",
   "rustok-auth-ui/ssr",
   "rustok-api/server",
   "dep:leptos_axum",
@@ -29,8 +30,10 @@ ssr = [
 ]
 
 [dependencies]
+chrono.workspace = true
 rustok-ui-core.workspace = true
 leptos.workspace = true
+leptos-ui-routing.workspace = true
 leptos_axum = { workspace = true, optional = true }
 rustok-auth-ui.workspace = true
 rustok-api = { workspace = true, default-features = false }

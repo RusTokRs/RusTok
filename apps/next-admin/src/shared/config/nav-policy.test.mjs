@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { authNavItems } from '../../../packages/auth/src/nav.ts';
+import { authNavItems, usersDirectoryCapability } from '../../../packages/auth/src/nav.ts';
 import { productNavItems } from '../../../packages/rustok-product/src/nav.ts';
 import { navItems as brandNavItems } from '../../../packages/brand/src/nav.ts';
 import { navItems as bundlesNavItems } from '../../../packages/product-bundles/src/nav.ts';
@@ -60,16 +60,23 @@ test('navigation does not render an empty container or a disabled module link', 
   assert.deepEqual(visible([]), ['Dashboard']);
 });
 
-test('Auth owns account and access navigation without changing role admission', () => {
+test('Users navigation requires the directory capability, not a role name', () => {
   registerAdminModule({ id: 'auth', name: 'Auth', navItems: authNavItems });
   const items = getAdminNavItems().filter(({ moduleSlug }) => moduleSlug === 'auth');
-  const links = (modules, role) => filterNavItems(items, role, modules, new Set())
-    .flatMap(({ url, items }) => url === '#' ? items.map((item) => item.url) : [url]);
+  const links = (modules, role, allowed = []) =>
+    filterNavItems(items, role, modules, new Set(allowed))
+      .flatMap(({ url, items }) => url === '#' ? items.map((item) => item.url) : [url]);
 
-  assert.deepEqual(links([], 'admin'), []);
+  assert.deepEqual(links([], 'admin', [usersDirectoryCapability]), []);
   assert.deepEqual(links(['auth'], 'customer'), ['/dashboard/profile']);
-  assert.deepEqual(links(['auth'], 'manager'), ['/dashboard/users', '/dashboard/profile']);
+  assert.deepEqual(links(['auth'], 'manager'), ['/dashboard/profile']);
+  assert.deepEqual(links(['auth'], 'manager', ['rbac.read']), ['/dashboard/profile']);
+  assert.deepEqual(links(['auth'], 'CUSTOMER', [usersDirectoryCapability]),
+    ['/dashboard/users', '/dashboard/profile']);
+  assert.deepEqual(links(['auth'], 'tenant_operator', [usersDirectoryCapability]),
+    ['/dashboard/users', '/dashboard/profile']);
   assert.ok(links(['auth'], 'admin').includes('/dashboard/apps'));
+  assert.ok(!links(['auth'], 'super_admin').includes('/dashboard/users'));
 });
 
 test('MCP appears only with capability access, independently of tenant module policy', () => {

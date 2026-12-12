@@ -1,4 +1,4 @@
-use std::{error::Error, sync::Arc};
+use std::{error::Error, sync::Arc, time::Duration};
 
 use rustok_channel::{ChannelModule, ChannelService, CreateChannelInput, UpdateChannelInput};
 use rustok_core::{
@@ -9,17 +9,20 @@ use rustok_core::{
         TransactionalEventBus,
     },
 };
-use rustok_events::{ContractEventEnvelope, SalesChannelIndexRefreshEvent};
+use rustok_events::{ContractEventEnvelope, ContractEventPayload, SalesChannelIndexRefreshEvent};
 use rustok_index::{
     IndexModule, PostgresSchemaRegistrationStore, SharedIndexSchemaRegistry,
     materialize_index_source_registry, materialize_postgres_index_sources,
 };
-use rustok_outbox::{OutboxRelay, OutboxTransport, SysEvents, SysEventsMigration};
-use sea_orm::{
-    ConnectionTrait, Database, DatabaseConnection, DbBackend, EntityTrait, PaginatorTrait,
-    Statement,
+use rustok_outbox::{
+    OutboxModule, OutboxRelay, OutboxTransport, SysEvents,
+    entity::{Column as OutboxColumn, SysEventStatus},
 };
-use sea_orm_migration::{MigrationTrait, SchemaManager};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, Database, DatabaseConnection, DbBackend, EntityTrait,
+    PaginatorTrait, QueryFilter, Statement,
+};
+use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
 
 type TestResult<T = ()> = Result<T, Box<dyn Error + Send + Sync>>;
@@ -36,10 +39,10 @@ async fn channel_commands_deliver_sales_channel_revisions_through_events() -> Te
         .migrations()
         .into_iter()
         .chain(IndexModule.migrations())
+        .chain(OutboxModule.migrations())
     {
         migration.up(&manager).await?;
     }
-    SysEventsMigration.up(&manager).await?;
 
     let tenant = Uuid::new_v4();
     db.execute_raw(Statement::from_sql_and_values(
@@ -55,12 +58,8 @@ async fn channel_commands_deliver_sales_channel_revisions_through_events() -> Te
     let mut extensions = rustok_distribution::build_runtime_extensions(&registry)?;
     let schemas = extensions
         .get::<SharedIndexSchemaRegistry>()
+        .cloned()
         .ok_or("Index schema registry missing")?;
-    for registered in schemas.registry().iter() {
-        PostgresSchemaRegistrationStore::new(db.clone())
-            .register(tenant, &registered.schema)
-            .await?;
-    }
     materialize_postgres_index_sources(&mut extensions, db.clone())?;
     extensions.insert(
         materialize_index_source_registry(&extensions)?.ok_or("Index source registry missing")?,
@@ -91,7 +90,53 @@ async fn channel_commands_deliver_sales_channel_revisions_through_events() -> Te
     let a = service.create_channel(create("alpha")).await?;
     let b = service.create_channel(create("beta")).await?;
     assert!(indexed(&db, tenant, a.id).await?.is_none());
+    // Runtime capability is present but the tenant's schema has not been
+    // persisted. A production listener must not acknowledge the failed write.
     assert_eq!(relay.process_pending_once(Some(10)).await?, 2);
+    let retrying = SysEvents::find().all(&db).await?;
+    assert_eq!(retrying.len(), 2);
+    for event in &retrying {
+        assert_eq!(event.status, SysEventStatus::Pending);
+        assert_eq!(event.retry_count, 1);
+        assert!(event.next_attempt_at.is_some());
+        assert!(event.dispatched_at.is_none());
+        assert!(event.claimed_by.is_none());
+    }
+    assert!(indexed(&db, tenant, a.id).await?.is_none());
+    assert!(indexed(&db, tenant, b.id).await?.is_none());
+    assert_eq!(inbox_count(&db).await?, 0);
+
+    for registered in schemas.registry().iter() {
+        PostgresSchemaRegistrationStore::new(db.clone())
+            .register(tenant, &registered.schema)
+            .await?;
+    }
+    drop(relay);
+    let relay = OutboxRelay::new(db.clone(), target.clone());
+    // Wait for the relay's own retry schedule rather than rewriting it in the fixture.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let mut claimed = 0;
+        while claimed < retrying.len() {
+            claimed += relay.process_pending_once(Some(10)).await?;
+            if claimed < retrying.len() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+        Ok::<(), rustok_core::Error>(())
+    })
+    .await??;
+    for original in retrying {
+        let event = SysEvents::find_by_id(original.id)
+            .one(&db)
+            .await?
+            .expect("retry must retain the original event");
+        assert_eq!(event.status, SysEventStatus::Dispatched);
+        assert_eq!(event.retry_count, 1);
+        assert_eq!(event.payload, original.payload);
+        assert!(event.dispatched_at.is_some());
+        assert!(event.next_attempt_at.is_none());
+    }
+    assert_eq!(inbox_count(&db).await?, 2);
     // Initial default promotion advances alpha's owner revision before the
     // single create event is appended.
     assert_eq!(indexed(&db, tenant, a.id).await?, Some((2, false)));
@@ -194,6 +239,52 @@ async fn channel_commands_deliver_sales_channel_revisions_through_events() -> Te
             .is_err()
     );
     assert_eq!(inbox_count(&db).await?, before_retry);
+
+    // Delay both real Outbox events until the owner has committed the deletion.
+    // The pending rename must resolve the current tombstone, not an old live row.
+    service
+        .update_channel(
+            tenant,
+            b.id,
+            UpdateChannelInput {
+                name: Some("beta-before-delete".into()),
+                settings: None,
+            },
+        )
+        .await?;
+    service.delete_channel(tenant, b.id).await?;
+    assert_eq!(indexed(&db, tenant, b.id).await?, Some((4, false)));
+
+    let pending = SysEvents::find()
+        .filter(OutboxColumn::Status.eq(SysEventStatus::Pending))
+        .all(&db)
+        .await?;
+    assert_eq!(pending.len(), 2);
+    let mut versions = Vec::new();
+    for event in &pending {
+        let envelope: ContractEventEnvelope = serde_json::from_value(event.payload.clone())?;
+        let ContractEventPayload::SalesChannelIndexRefresh(refresh) = envelope.payload()? else {
+            return Err("expected a SalesChannel refresh event".into());
+        };
+        assert_eq!(envelope.tenant_id(), tenant);
+        assert_eq!(refresh.channel_id, b.id);
+        versions.push(refresh.source_version);
+    }
+    versions.sort_unstable();
+    assert_eq!(versions, [5, 6]);
+    assert_eq!(relay.process_pending_once(Some(10)).await?, 2);
+    assert_eq!(indexed(&db, tenant, b.id).await?, Some((6, true)));
+    assert_eq!(inbox_count(&db).await?, before_retry + 1);
+    for original in pending {
+        let dispatched = SysEvents::find_by_id(original.id)
+            .one(&db)
+            .await?
+            .expect("outbox retains the acknowledged event");
+        assert_eq!(dispatched.status, SysEventStatus::Dispatched);
+        assert_eq!(dispatched.retry_count, 0);
+        assert!(dispatched.dispatched_at.is_some());
+    }
+    assert_eq!(relay.process_pending_once(Some(10)).await?, 0);
 
     dispatcher.stop().await?;
     Ok(())

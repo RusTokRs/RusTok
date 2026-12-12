@@ -44,6 +44,8 @@ impl ModuleEffectivePolicyReader for TenantPolicy {
                 .map(|slug| ModuleEffectivePolicyDecisionView {
                     module_slug: slug.to_owned(),
                     enabled: slug != "media" || self.enabled.load(Ordering::SeqCst),
+                    selection_source:
+                        rustok_api::ModuleEffectivePolicySelectionSource::ManifestDefault,
                     policy_revision: policy_revision.clone(),
                     denial_reasons: vec![],
                 })

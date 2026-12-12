@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
 
+pub const RBAC_ADMIN_ROUTE_SEGMENT: &str = "rbac";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum AdminQueryKey {
     ProductId,
@@ -28,6 +30,7 @@ pub enum AdminQueryKey {
     OauthAppId,
     PolicySetId,
     PolicyRuleId,
+    HistoryUserId,
     Tab,
     Locale,
     Currency,
@@ -68,6 +71,7 @@ impl AdminQueryKey {
             Self::OauthAppId => "oauth_app_id",
             Self::PolicySetId => "policy_set_id",
             Self::PolicyRuleId => "policy_rule_id",
+            Self::HistoryUserId => "history_user_id",
             Self::Tab => "tab",
             Self::Locale => "locale",
             Self::Currency => "currency",
@@ -108,6 +112,7 @@ impl AdminQueryKey {
             "oauth_app_id" => Some(Self::OauthAppId),
             "policy_set_id" => Some(Self::PolicySetId),
             "policy_rule_id" => Some(Self::PolicyRuleId),
+            "history_user_id" => Some(Self::HistoryUserId),
             "tab" => Some(Self::Tab),
             "locale" => Some(Self::Locale),
             "currency" => Some(Self::Currency),
@@ -223,7 +228,14 @@ const SEO_ROUTE_KEYS: &[AdminQueryKey] = &[
 ];
 const SEARCH_ROUTE_KEYS: &[AdminQueryKey] = &[AdminQueryKey::Query, AdminQueryKey::Page];
 
+const RBAC_ROUTE_KEYS: &[AdminQueryKey] = &[AdminQueryKey::HistoryUserId];
+
 const ROUTE_SCHEMAS: &[AdminRouteQuerySchema] = &[
+    AdminRouteQuerySchema {
+        route_segment: RBAC_ADMIN_ROUTE_SEGMENT,
+        allowed_keys: RBAC_ROUTE_KEYS,
+        dependencies: EMPTY_DEPENDENCIES,
+    },
     AdminRouteQuerySchema {
         route_segment: "product",
         allowed_keys: PRODUCT_ROUTE_KEYS,
@@ -342,6 +354,9 @@ pub fn sanitize_admin_route_query(
         }
 
         match (schema, AdminQueryKey::parse(key.as_str())) {
+            (schema, Some(AdminQueryKey::HistoryUserId))
+                if !schema
+                    .is_some_and(|schema| schema.route_segment == RBAC_ADMIN_ROUTE_SEGMENT) => {}
             (Some(schema), Some(parsed_key)) if !schema.allowed_keys.contains(&parsed_key) => {}
             _ => {
                 sanitized.insert(key.clone(), trimmed.to_string());
@@ -375,6 +390,14 @@ mod tests {
             .iter()
             .map(|(key, value)| (key.to_string(), value.to_string()))
             .collect()
+    }
+
+    #[test]
+    fn history_user_seed_is_scoped_to_the_rbac_route() {
+        let seed = query(&[("history_user_id", "550e8400-e29b-41d4-a716-446655440000")]);
+        assert_eq!(sanitize_admin_route_query(Some("rbac"), None, &seed), seed);
+        assert!(sanitize_admin_route_query(Some("product"), None, &seed).is_empty());
+        assert!(sanitize_admin_route_query(None, None, &seed).is_empty());
     }
 
     #[test]

@@ -546,8 +546,8 @@ async fn graphql_workspace_lists_only_matching_tenant_documents() {
         graphql::GraphqlRuntimeInputs,
         module_policy::{
             ModuleEffectivePolicyDecisionView, ModuleEffectivePolicyReader,
-            ModuleEffectivePolicyReaderError, ModuleEffectivePolicyView,
-            SharedModuleEffectivePolicyReader,
+            ModuleEffectivePolicyReaderError, ModuleEffectivePolicySelectionSource,
+            ModuleEffectivePolicyView, SharedModuleEffectivePolicyReader,
         },
     };
     use std::sync::Arc;
@@ -566,6 +566,7 @@ async fn graphql_workspace_lists_only_matching_tenant_documents() {
                     .map(|slug| ModuleEffectivePolicyDecisionView {
                         module_slug: slug.into(),
                         enabled: true,
+                        selection_source: ModuleEffectivePolicySelectionSource::ManifestDefault,
                         policy_revision: "test".into(),
                         denial_reasons: vec![],
                     })

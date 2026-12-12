@@ -46,6 +46,14 @@ See the [cutover prerequisites](./docs/README.md#initialize-the-first-checkpoint
 - `IggyTransport::committed_group_offsets()` reads stored offsets on the transport's admitted broker connection. Keys are one-based partition numbers. An unstored offset is omitted.
 - `IggyTransport::verify_initialized_cutover(&boundary)` checks the running group's identity and the minimum offsets recorded at initialization. It leaves the group's current progress intact.
 - `IggyTransport::capture_cutover_boundary(group, topic)` reads a paused group's tail offsets and returns a serializable `IggyCutoverBoundary` bound to the admitted route and actual broker history.
+- `IggyDrainObserver::connect` attaches to an existing broker (including
+  the configured bundled loopback endpoint) without spawning a process or
+  changing topology. It uses the same route fingerprint and strict drain
+  check as the transport; its API cannot publish, join or seed offsets.
+- `IggyTransport::verify_paused_group_drain(group, topic)` requires persisted
+  messages/offsets and an unchanged admitted route around the strict,
+  zero-membership broker observation. It cannot establish publisher
+  quiescence or protect against a later reset/restore.
 - `IggyTransport::initialize_cutover(&boundary)` initializes missing offsets after the caller proves old-route completion and stops publishers and group workers. It accepts matching retries, rejects conflicting stored offsets, and leaves empty partitions uninitialized.
 - `producer::event_topic` resolves the same topic for publication and consumer registration.
 - `pub trait EventSerializer` + `JsonSerializer`, `MessagePackSerializer`
@@ -195,3 +203,44 @@ See the [cutover prerequisites](./docs/README.md#initialize-the-first-checkpoint
   before calling `acknowledge_decode_failure`.
 - A valid sealed contract is never classified as root poison; use the explicit
   contract cursor for bounded families and mixed topics.
+
+- `IggyDrainObserver::verify_pristine_group` applies strict paused group
+  drain plus the empty-topic/absent-offset policy for a fresh successor.
+  It refuses even offset zero on a nonempty partition, never joins a group
+  or initializes offsets, and returns the observed identities and boundary.
+
+- `IggyDrainObserver::verify_offline_topic_groups` enumerates every existing
+  group, requires the declared group inventory, verifies strict paused drain
+  (or pristine target), and checks inventory and route identity again.
+- `PostgresJournalTransport::observe_offline_journal_groups` covers every
+  canonical journal event topic and the mandatory host group, plus declared
+  owner groups. `verify_offline_route_rebind_readiness_on` checks the stopped
+  WAL boundary and host completion coverage under SQL write exclusion. These
+  are read-only preflight components, not checkpoint rebinding authority.
+
+
+- `retire_released_successor_on` is the trusted Events composition primitive
+  for generation 2 retirement. It rechecks the exact host settlement under
+  journal write-exclusion fences and appends the immutable retirement receipt
+  in the caller transaction. The Events owner must already hold global owner,
+  neutral receipt, profile and Outbox admission fences and persist Outbox in
+  that transaction; standalone host diagnostics are not operator authority.
+
+- `compact_retired_completions_on` transfers a bounded batch of exact host completion
+  facts into their existing publication records only after generation 2 retirement.
+  The read-only `iggy_host_completion_evidence` projection preserves the original
+  full completion shape. Events must hold its profile fence and require persisted
+  Outbox; publication UUIDs, hashes, replay floor and all other owner/neutral
+  receipts remain permanent. Runtime verification is pending.
+
+- Journal publication rejects UUIDs reserved by optional historical Outbox identity
+  storage, including after source-row pruning; it does not require an Outbox runtime.
+  Checkpoint finality freezes the retired checkpoint and rejects identity or WAL
+  regression. Startup and per-publication scope checks fail closed on filtered
+  retirement evidence. PostgreSQL/runtime verification is pending.
+
+- `fence_consumer_operation_on` holds the journal maintenance relation fence
+  for one admitted consumer-side broker operation. It requires READ COMMITTED,
+  the current route and pinned generation, and an unretired journal; a closed
+  writer drain remains consumable. The caller retains the transaction through
+  the actual ACK or DLQ send, not through idle polling.

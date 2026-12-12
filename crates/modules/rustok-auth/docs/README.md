@@ -245,6 +245,47 @@ issuer-delete/FK SET NULL lock order; committed consumption is rejected before
 module/RBAC locks, with the unique receipt insert retained as final authority.
 SQLite starts with the user write fence. PostgreSQL contention is unverified.
 
+Administrative invitation choices are a read-only tenant projection for
+`users:manage` (`inviteRoleChoices` in GraphQL). It excludes dynamic artifact
+grants, requires current invite settings and an eligible issuer, and checks
+both the request's and the persisted issuer's permission ceilings. Customer
+is the implicit issuance path; it does not require the role-choice query.
+New callers send `IssueUserInviteInput.roleTarget` with the displayed role UUID
+and canonical slug. Issuance verifies the UUID while holding the exact
+destination binding and re-authorizes the role under the transaction. The
+legacy GraphQL `role` slug remains supported on its own; supplying both is
+invalid. Deploy the owner before the updated editor.
+
+The tenant invitation ledger returns a status on each row. It observes
+issuance and same-tenant consumption in a single read. Alongside the
+creation, expiry, and revocation dates it exposes `consumedAt` from the
+matched receipt. No token digest, consuming account ID, or other receipt
+details are returned. Revoked and Used
+take precedence over expiration; an unused, unrevoked row expires at the
+first server observation at or after its signed expiry. Refresh reads a new
+snapshot. No additional credential admission or ledger writes are needed to
+read status. An Issued row does not establish present-day eligibility to
+accept. Deploy the status field on the server before upgrading the editors.
+
+Both admin hosts query `userInviteLedger(limit, status, after, search, issuedFrom, issuedThrough)`
+(or the equivalent Leptos server function). Search matches a bounded,
+case-insensitive literal substring of invitee email; SQL wildcard characters
+are treated literally. Optional `issuedFrom` and `issuedThrough` are inclusive
+UTC calendar dates (`NaiveDate`, ISO `YYYY-MM-DD`, years 0001–9999). Either date
+may be omitted; the same date in both fields selects that entire UTC day.
+Invalid dates or reversed ranges are rejected. Only the issuance timestamp
+is compared, not expiry or any terminal event. The owner applies all filters
+together in SQL before cursor pagination and lookahead, including the full
+last UTC day at database precision. This uses the existing ledger and its
+tenant/issuance index; no migration is required. Deploy the server before
+clients using the new arguments. Results are ordered by creation time and
+UUID, newest first. The returned `nextAfter` is the last shown UUID only when an additional
+row was observed. A continuation must resolve inside the same tenant even if
+the anchor no longer matches the filter; a pruned anchor requires a refresh.
+Each page reobserves current status; traversal is live, not a pinned archive.
+GraphQL `userInvites(limit)` remains the unfiltered first-page projection
+for existing clients.
+
 Administrative invite revocation checks the request permission ceiling and
 re-reads the active revoker and current module-filtered static `users:manage`
 under actor -> invite -> module policy -> ordered actor-role fences. The
@@ -264,7 +305,10 @@ hierarchy, and requires both the authenticated request ceiling and current
 persisted authority to allow the same target role before signing. Acceptance
 shares the delegation validator and computes hierarchy from the same
 module-filtered grant view. The invitation feature flag gates both issuance
-and acceptance, but not revocation. When email verification is required, the
+and acceptance, but not ledger access or revocation. This is deployment
+configuration (`rustok.features.invites_enabled`), not a tenant override:
+the generic `features` settings API reports the active deployment value and
+rejects attempts to change it. When email verification is required, the
 locked issuer must be verified at issuance and acceptance. Administrative
 issuance and revocation re-read the exact ledger row after writing the
 transactional event, before reporting success. The issuance ledger binds the issuer's

@@ -1,6 +1,14 @@
 use super::*;
 
 mod create;
+mod editorial;
+
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EditAcknowledgement {
+    revision: i32,
+    schedule_changed: bool,
+}
 
 impl PostService {
     #[instrument(skip(self, security, input))]
@@ -9,40 +17,43 @@ impl PostService {
         tenant_id: Uuid,
         post_id: Uuid,
         security: SecurityContext,
+        command_id: Uuid,
         input: UpdatePostInput,
     ) -> BlogResult<()> {
-        self.update_post_inner(tenant_id, post_id, security, input, false)
+        self.run_edit_command(tenant_id, post_id, security, command_id, input, false)
             .await
+            .map(|_| ())
     }
 
-    /// Edit only an unscheduled editorial draft. A scheduled draft has already
-    /// been approved for publication and is not an AI editorial target.
-    pub async fn update_editorial_draft(
+    async fn authorize_post_update(
         &self,
         tenant_id: Uuid,
         post_id: Uuid,
-        security: SecurityContext,
-        input: UpdatePostInput,
-    ) -> BlogResult<()> {
-        if input.scheduled_at.is_changed() {
-            return Err(BlogError::validation(
-                "Editorial draft copy cannot change the schedule",
-            ));
-        }
-        self.update_post_inner(tenant_id, post_id, security, input, true)
-            .await
+        security: &SecurityContext,
+    ) -> BlogResult<blog_post::Model> {
+        enforce_scope(security, Resource::BlogPosts, Action::Update)?;
+        let post = self.find_post(tenant_id, post_id).await?;
+        enforce_owned_scope(security, Resource::BlogPosts, Action::Update, post.author_id)?;
+        Ok(post)
     }
 
-    async fn update_post_inner(
+    /// The caller owns commit and rollback, including receipt completion where
+    /// the command has a durable identity. Both edit paths use the same writes.
+    async fn update_post_in_tx(
         &self,
+        txn: &DatabaseTransaction,
         tenant_id: Uuid,
         post_id: Uuid,
         security: SecurityContext,
         input: UpdatePostInput,
         editorial_draft_only: bool,
-    ) -> BlogResult<()> {
+    ) -> BlogResult<EditAcknowledgement> {
         enforce_scope(&security, Resource::BlogPosts, Action::Update)?;
-        let post = self.find_post(tenant_id, post_id).await?;
+        // Preserve the owner lock order: tag attachment writer before post.
+        if input.tags.is_some() {
+            lock_tag_attachments_writer_in_tx(txn, tenant_id).await?;
+        }
+        let post = Self::lock_post_in_tx(txn, tenant_id, post_id).await?;
         enforce_owned_scope(
             &security,
             Resource::BlogPosts,
@@ -172,43 +183,47 @@ impl PostService {
             || metadata_changed;
         // Scheduling is bookkeeping, not content: drafts are excluded from the
         // search corpus anyway, so a schedule-only edit must not trigger reindex.
+        // Schedule mutation is publication authority, not ordinary editing.
+        // Ignore equal intents so a repeated Set/Clear cannot emit a false
+        // scheduling fact or increment the revision. The existing version
+        // fence still applies to both no-op and actual changes.
+        let scheduled_at = match scheduled_at {
+            Patch::Set(value) if post.scheduled_at.is_some_and(|stored| stored == value.fixed_offset()) => {
+                Patch::Keep
+            }
+            Patch::Clear if post.scheduled_at.is_none() => Patch::Keep,
+            patch => patch,
+        };
         let has_schedule_change = scheduled_at.is_changed();
+        if has_schedule_change {
+            enforce_owned_scope(&security, Resource::BlogPosts, Action::Publish, post.author_id)?;
+        }
         let has_relation_change = tags.is_some();
         if !has_owner_change
             && !has_schedule_change
             && !has_translation_change
             && !has_relation_change
         {
-            // The initial read is only a preflight snapshot. Confirm its
-            // version/author/status in the write transaction before acknowledging
-            // the empty patch, so a concurrent transition cannot turn a stale
-            // no-op into a false success.
-            let txn = self.db.begin().await.map_err(BlogError::from)?;
-            Self::confirm_post_snapshot_in_tx(&txn, tenant_id, &post).await?;
-            txn.commit().await.map_err(BlogError::from)?;
-            return Ok(());
+            // Confirm the locked snapshot with the SQLite write fence as well.
+            Self::confirm_post_snapshot_in_tx(txn, tenant_id, &post).await?;
+            return Ok(EditAcknowledgement { revision: post.version, schedule_changed: false });
         }
 
         let full_reindex = has_owner_change || has_relation_change;
         let next_version = Self::next_persisted_version(post.version)?;
-        // Validated before the transaction opens: an invalid schedule must not hold a
-        // pooled connection while it is rejected.
+        // Validate the schedule against the transaction's authoritative snapshot.
         let now = chrono::Utc::now();
         let next_schedule =
             validate_schedule_for_update(&scheduled_at, storage_to_status(&post.status)?, now)?;
-        let txn = self.db.begin().await.map_err(BlogError::from)?;
-        if tags.is_some() {
-            lock_tag_attachments_writer_in_tx(&txn, tenant_id).await?;
-        }
 
         if let Some(ref slug) = normalized_slug {
-            self.ensure_slug_unique_in_tx(&txn, tenant_id, slug, Some(post_id))
+            self.ensure_slug_unique_in_tx(txn, tenant_id, slug, Some(post_id))
                 .await?;
         }
         if let Patch::Set(category_id) = category_id.as_ref() {
             CategoryCommandCore::ensure_exists_in_tx(
                 &*self.taxonomy_port,
-                &txn,
+                txn,
                 tenant_id,
                 *category_id,
             )
@@ -295,7 +310,7 @@ impl PostService {
             }
         }
         let normalized_slug_for_error = normalized_slug.clone();
-        let result = update.exec(&txn).await.map_err(|error| {
+        let result = update.exec(txn).await.map_err(|error| {
             if normalized_slug_for_error.is_some() && PostService::is_unique_constraint(&error) {
                 BlogError::duplicate_slug(normalized_slug_for_error.clone().unwrap_or_default())
             } else {
@@ -314,7 +329,7 @@ impl PostService {
             // The previous route becomes a permanent redirect to the new
             // canonical route; `CanonicalUrlChanged` drives SEO redirects.
             self.claim_post_route_in_tx(
-                &txn,
+                txn,
                 tenant_id,
                 security.user_id,
                 post_id,
@@ -331,7 +346,7 @@ impl PostService {
                 )
             })?;
             self.upsert_translation_in_tx(
-                &txn,
+                txn,
                 tenant_id,
                 post_id,
                 locale,
@@ -348,7 +363,7 @@ impl PostService {
         }
 
         if let Some(channel_slugs) = normalized_channels {
-            self.replace_channel_visibility_in_tx(&txn, tenant_id, post_id, &channel_slugs)
+            self.replace_channel_visibility_in_tx(txn, tenant_id, post_id, &channel_slugs)
                 .await?;
         }
         if let Some(tags) = tags {
@@ -357,7 +372,7 @@ impl PostService {
             })?;
             sync_post_tags_in_tx(
                 &*self.taxonomy_port,
-                &txn,
+                txn,
                 tenant_id,
                 post_id,
                 &tags,
@@ -393,7 +408,7 @@ impl PostService {
             None
         } {
             self.event_bus
-                .publish_in_tx(&txn, tenant_id, security.user_id, event)
+                .publish_in_tx(txn, tenant_id, security.user_id, event)
                 .await
                 .map_err(BlogError::from)?;
         }
@@ -403,7 +418,7 @@ impl PostService {
             Patch::Set(scheduled) => {
                 self.event_bus
                     .publish_in_tx(
-                        &txn,
+                        txn,
                         tenant_id,
                         security.user_id,
                         DomainEvent::BlogPostScheduled {
@@ -417,7 +432,7 @@ impl PostService {
             Patch::Clear => {
                 self.event_bus
                     .publish_in_tx(
-                        &txn,
+                        txn,
                         tenant_id,
                         security.user_id,
                         DomainEvent::BlogPostScheduleCancelled { post_id },
@@ -428,8 +443,7 @@ impl PostService {
             Patch::Keep => {}
         }
 
-        txn.commit().await.map_err(BlogError::from)?;
-        Ok(())
+        Ok(EditAcknowledgement { revision: next_version, schedule_changed: has_schedule_change })
     }
 
     #[instrument(skip(self, security))]
@@ -473,6 +487,7 @@ impl PostService {
             BlogPostStatus::Published,
             // published_at records the first publication and is never reset.
             Some(post.published_at.map(Into::into).unwrap_or(now)),
+            None,
             None,
         )
         .await?;
@@ -533,6 +548,7 @@ impl PostService {
             current,
             BlogPostStatus::Draft,
             post.published_at.map(Into::into),
+            None,
             None,
         )
         .await?;
@@ -603,6 +619,7 @@ impl PostService {
             BlogPostStatus::Archived,
             post.published_at.map(Into::into),
             Some(now),
+            None,
         )
         .await?;
 
@@ -662,6 +679,7 @@ impl PostService {
             current,
             BlogPostStatus::Draft,
             post.published_at.map(Into::into),
+            None,
             None,
         )
         .await?;
@@ -849,7 +867,9 @@ fn ensure_transition(current: BlogPostStatus, next: BlogPostStatus) -> BlogResul
 
 /// Applies a lifecycle transition. `published_at` is the first-publication
 /// timestamp to persist; callers carry it over from the stored post unless the
-/// post is being published for the first time.
+/// post is being published for the first time. A scheduled publication also
+/// requires the exact due timestamp observed by its scan; manual lifecycle
+/// commands do not depend on a schedule.
 pub(super) async fn apply_status_transition_in_tx(
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
@@ -860,6 +880,7 @@ pub(super) async fn apply_status_transition_in_tx(
     next: BlogPostStatus,
     published_at: Option<chrono::DateTime<chrono::Utc>>,
     archived_at: Option<chrono::DateTime<chrono::Utc>>,
+    expected_schedule: Option<chrono::DateTime<chrono::FixedOffset>>,
 ) -> BlogResult<()> {
     if !expected_status.can_transition_to(next) {
         return Err(BlogError::invalid_transition(expected_status, next));
@@ -894,6 +915,10 @@ pub(super) async fn apply_status_transition_in_tx(
             blog_post::Column::ScheduledAt,
             sea_orm::sea_query::Expr::value(Option::<chrono::DateTime<chrono::FixedOffset>>::None),
         );
+    }
+
+    if let Some(expected_schedule) = expected_schedule {
+        update = update.filter(blog_post::Column::ScheduledAt.eq(expected_schedule));
     }
 
     let result = update

@@ -37,7 +37,8 @@ executable wiring defines the currently implemented behavior.
 - `CategoryService::new(db, event_bus)` is the Category service constructor. Category settings are bounded owner extension state. Writes and persisted-state reads require a JSON object of at most 64 KiB encoded. The SQLite and PostgreSQL definitions in `m20261029_000001_create_blog_schema` enforce the shape and size at the database boundary;
 - category owner mutations and tenant Blog-scope Search reindex publication
   share one transaction;
-- moderation REST uses `blog_posts:manage`;
+- moderation REST uses `comments:moderate` and requires the observed
+  positive `expected_revision`; GraphQL transmits the revision as a decimal string;
 - channel visibility for publications and integration with `rustok-channel`;
 - Blog owns `blog_post_tags` and reads tag labels from the Taxonomy dictionary;
 - a module-scoped tag update, translation, or deletion records a Search refresh
@@ -46,6 +47,11 @@ executable wiring defines the currently implemented behavior.
   produces no Search refresh. Search rereads each post by ID;
 - canonical Taxonomy ownership for Blog Category localized copy, routes and
   Category projection.
+
+Public comment reads through REST, GraphQL and native storefront normalize the
+requested page to 1–10,000 and page size to 1–100 before the owner port call.
+Snapshot identities use the same normalized values. Moderation retains its
+independent page range and refuses offsets outside the signed database range.
 
 ## Settings status
 
@@ -97,8 +103,11 @@ base/localized/route/relation state and durable events in one transaction, and
 returns acknowledgement after commit. Transport adapters map context and errors;
 they do not acquire ownership of those rules. UI command construction belongs in
 the module's pure `core/`, with native and GraphQL IO behind `transport/`.
-The [creation contract](../CRATE_API.md#replayable-post-creation) explains which
-outcomes permit another logical command and why ordinary transport errors do not.
+The [creation contract](../CRATE_API.md#replayable-post-creation) and
+[edit contract](../CRATE_API.md#replayable-post-editing) explain which outcomes
+permit another logical command and why ordinary transport errors do not.
+Editing uses the same receipt lifecycle in `commands/editorial.rs` and the
+transactional owner write in `commands.rs`.
 
 | Concern | Existing connection and extension point | Boundary to preserve |
 | --- | --- | --- |

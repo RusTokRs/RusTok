@@ -15,6 +15,9 @@ Leptos admin UI package for the `rustok-blog` module.
 - Exposes Blog-owned Category selection, per-post channel visibility, featured image, localized SEO defaults, and RFC 3339 schedule authoring for drafts through both selected transports.
 - Owns blog CRUD through a module transport facade: SSR/hydrate selects native `#[server]` functions, while standalone CSR selects the parallel GraphQL contract.
 - Owns a comment-moderation workspace in `admin/src/ui/moderation.rs`. Selecting a post loads its non-deleted moderation queue and enables approve, spam and trash actions through the selected native or GraphQL transport.
+- Retains the exact decimal Comments revision with every moderation decision and
+  command ID. Both transports forward it; the owner rejects a stale decision
+  even if the requested status now matches. A confirmed rejection refreshes the queue.
 - Paginates the moderation queue with bounded `page`/`per_page` inputs, resets page state when the selected post changes, and prevents navigation outside the server-reported total.
 - Keeps moderation separate from the post detail query so editors without `blog_posts:manage` retain normal CRUD behavior and reduced GraphQL builds can degrade only the moderation panel.
 - Embeds owner-side post SEO editing through `rustok-seo-panel` instead of relying on a central SEO entity editor.
@@ -33,7 +36,7 @@ Leptos admin UI package for the `rustok-blog` module.
 - Uses `transport/native_server_adapter.rs` for the Leptos SSR/hydrate internal path and keeps `transport/graphql_adapter.rs` plus `transport/moderation_adapter.rs` as the parallel public/headless path. A failed mutation is never retried through another protocol.
 - Treats a missing `posts` GraphQL contract in reduced server builds as an unavailable list surface and renders the normal empty state instead of surfacing a dashboard-level error.
 - Treats a missing `moderationComments`, `moderateComment`, or `BlogCommentModerationStatus` contract as a moderation-only unavailable state.
-- The backend requires `blog_posts:manage`, current-tenant binding, and the Blog field-aware rate-limit policy before trusted owner-side comment reads or status changes.
+- The backend requires `comments:moderate`, current-tenant binding, and the Blog field-aware rate-limit policy before trusted owner-side comment reads or status changes.
 - Uses the shared `rustok-seo` GraphQL contract through `rustok-seo-panel` for explicit post SEO authoring.
 - Native and GraphQL adapters call the same Blog owner services and must keep their DTO, authorization, tenant, locale, and error semantics aligned.
 - The host mounts Blog Fly preview and property ports through this package's selected transport facade. Property requests compare the complete schema reference with the registered contribution; configuration and owner-data preview execute in `BlogWidgetService`.
@@ -87,8 +90,13 @@ can send it. The native server function checks the expected actor and tenant
 against the authenticated context, and the GraphQL adapter verifies the scope
 with the same bearer it uses for the mutation. A durable rejection permits
 correction with a new identity after cleanup. Post editing uses a distinct
-`BlogPostUpdate` with mandatory predecessor revision and canonical nullable
-`Patch` semantics. Pure command builders compare target-language editor values
+`BlogPostUpdate` with mandatory command ID, predecessor revision and canonical
+nullable `Patch` semantics. The same journal boundary stores the original edit
+by tenant, actor and post before dispatch. Reload recovers that patch and its
+original revision, not a diff from the newly displayed snapshot. The native
+edit function verifies the expected scope and the GraphQL adapter supplies
+the explicit tenant and captured bearer. Only authoritative rejection or
+acknowledgement clears the exact journal predecessor. Pure command builders compare target-language editor values
 against the loaded owner snapshot. Unchanged fields are omitted from both
 native and GraphQL commands. Owner fields can change without touching copy.
 
@@ -128,3 +136,16 @@ compilation and scoped Clippy also passed. The
 [owner reference plan](../docs/implementation-plan.md#integrated-client-and-widget-verification-2026-11-06)
 records the exact combined commands, Next results and remaining acceptance gates.
 These results do not certify mounted browser workflows.
+
+Moderation retains one complete actor/tenant/post-scoped decision in tab session
+storage before dispatch. Native checks the expected principal against request
+authentication; GraphQL verifies the scope using the explicit bearer. Uncertain
+responses expose exact retry independently of queue membership. Storage errors
+block dispatch. Native returns a typed applied/rejected/stale_revision outcome; GraphQL
+uses the owner-confirmed rejection extension and strict true acknowledgement.
+Only those terminal outcomes clear the journal, and only within the current
+screen attempt epoch, principal and selected post. A retired completion leaves
+the retained command for explicit replay after reopening. Read-only owner recovery now
+handles failed live-target preflight without authorizing a new mutation.
+Stale revision admission is implemented at the owner; a confirmed conflict
+prompts a new review. Browser verification remains pending.

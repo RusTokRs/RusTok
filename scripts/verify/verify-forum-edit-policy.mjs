@@ -83,7 +83,7 @@ export function inspectTopicEditPolicy(source) {
   const end = source.indexOf("    pub(crate) async fn ", start + 1);
   const body = source.slice(start, end < 0 ? undefined : end);
   const markers = [
-    "let txn = self.db.begin().await?;",
+    "let txn = super::engagement_mode::begin_settings_write(&self.db).await?;",
     "lock_category_tree_in_tx(&txn, tenant_id)",
     "Self::claim_topic_update_in_tx(",
     "Self::find_topic_in_tx(",

@@ -74,6 +74,12 @@ mod tests {
         let different_payload = identity(vec![1, 2, 4]);
         let mut different_offset = identity(vec![1, 2, 3]);
         different_offset.source_offset = 43;
+        let mut different_namespace = identity(vec![1, 2, 3]);
+        different_namespace.consumer_group = "rustok-social-graph-index-generation-1".into();
+        assert_ne!(
+            social_graph_index_dlq_broker_message_id(&base),
+            social_graph_index_dlq_broker_message_id(&different_namespace),
+        );
 
         assert_ne!(
             social_graph_index_dlq_broker_message_id(&base),

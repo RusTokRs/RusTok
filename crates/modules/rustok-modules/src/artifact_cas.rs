@@ -391,14 +391,14 @@ impl StorageArtifactBlobStore {
                 ArtifactBlobGcClaimOutcome::Claimed(claim) => {
                     // The claim and irreversible retirement committed together.
                     // A delayed worker can only address this never-reused key.
-                    match runtime
-                        .objects
-                        .delete(&Path::from(generation.storage_key.as_str()))
-                        .await
-                    {
+                    let path = Path::from(generation.storage_key.as_str());
+                    match runtime.objects.delete(&path).await {
                         Ok(()) | Err(object_store::Error::NotFound { .. }) => {}
                         Err(error) => return Err(Self::storage_error(error)),
                     }
+                    crate::collection_absence::confirm_absence(runtime, &path)
+                        .await
+                        .map_err(Self::storage_error)?;
                     if authority
                         .complete_blob_gc_for_generation(&digest, generation_id, claim.revision)
                         .await?
@@ -834,7 +834,8 @@ impl DurableArtifactBlobStore for StorageArtifactBlobStore {
             ),
             None => None,
         };
-        let result = self.storage.objects.delete(&Path::from(path)).await;
+        let path = Path::from(path);
+        let result = self.storage.objects.delete(&path).await;
         let outcome = match &result {
             Ok(_) => Some(LegacyCasEffectOutcome::Success),
             Err(object_store::Error::NotFound { .. }) => Some(LegacyCasEffectOutcome::NotFound),
@@ -847,7 +848,13 @@ impl DurableArtifactBlobStore for StorageArtifactBlobStore {
                 .record_legacy_effect_returned(effect, outcome)
                 .await?;
         }
-        result.map_err(Self::storage_error)
+        // Preserve the legacy terminal-effect evidence independently of
+        // readback. An inconclusive HEAD leaves the GC claim unresolved;
+        // it does not authorize a second delete of a reusable digest key.
+        result.map_err(Self::storage_error)?;
+        crate::collection_absence::confirm_absence(&self.storage, &path)
+            .await
+            .map_err(Self::storage_error)
     }
 }
 

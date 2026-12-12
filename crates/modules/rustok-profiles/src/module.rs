@@ -29,7 +29,7 @@ impl ProfilesModule {
 #[async_trait]
 impl RusToKModule for ProfilesModule {
     fn slug(&self) -> &'static str {
-        "profiles"
+        crate::migrations::MODULE_SLUG
     }
 
     fn name(&self) -> &'static str {
@@ -70,11 +70,11 @@ impl RusToKModule for ProfilesModule {
 
 impl MigrationSource for ProfilesModule {
     fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
-        migrations::migrations()
+        migrations::ProfilesMigrationSource.migrations()
     }
 
     fn migration_dependencies(&self) -> Vec<MigrationDependencyDescriptor> {
-        migrations::migration_dependencies()
+        migrations::ProfilesMigrationSource.migration_dependencies()
     }
 }
 

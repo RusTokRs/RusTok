@@ -35,8 +35,8 @@ requireMarkers('crates/modules/rustok-index/src/application/localized_cursor.rs'
 ]);
 const compiler = requireMarkers('crates/modules/rustok-index/src/application/postgres_localized_query.rs', [
   'identity_order_direction: OrderDirection',
-  'compile_keyset(query, plan, cursor, &mut bindings)',
-  'compile_order(query, plan)',
+  'predicates.push(compile_keyset(',
+  'compile_order(query, plan, &order_keys)',
   'OrderDirection::Asc => format!(',
   'OrderDirection::Desc => format!(',
   '.entity_id > {entity_id}',

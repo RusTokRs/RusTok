@@ -19,3 +19,9 @@ Tests, Cargo, formatting, and CI were not run by the implementation agent; no ru
 - source fragment: Compile policy: `not_run_by_request`.
 - source fragment: Runtime status: `not_run`.
 - intentionally not run in this slice
+
+The current source also accepts signed user delegation for status changes.
+Blog forwards the authenticated user rather than a system actor. The separate
+system moderation bearer path is retained; the signed user path is verified
+against the complete request and current owner authority. The regression
+sources are unrun.

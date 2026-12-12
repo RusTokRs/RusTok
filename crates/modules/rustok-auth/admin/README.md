@@ -51,6 +51,14 @@ PEM, deployment paths or host credentials.
 - Mounted by the Leptos admin host under the auth module route segment.
 - Calls server auth, user, and OAuth app endpoints through module-owned transport adapters while keeping host routing outside the package.
 - Native user and OAuth server functions use `HostRuntimeContext` for DB access and the host-provided `ModuleRuntimeExtensions` handle for owner mutation runtimes; the package has no host-framework dependency.
+- User creation and user details reject malformed role-choice responses on both
+  transports. An authoritative empty list is not a failed read; an unavailable
+  list never supplies a role target. Saving unrelated fields and creating a user
+  with the owner's default role follow the same rules as before.
+- The invitation form validates its scoped choice list on both transports.
+  Duplicate or malformed choices and an explicit Customer entry make the
+  list unavailable. A stale selection cannot become a default invite;
+  choosing the default deliberately still omits the role target.
 - The name field follows the shared Auth projection until edited. Its draft and
   feedback belong to the captured auth scope. The form allows one name save at
   a time; it does not apply a late result after navigation or a scope change.
@@ -102,6 +110,43 @@ PEM, deployment paths or host credentials.
   treated as text. The native and GraphQL paths order pages by creation time,
   then user ID. The grid renders the returned page and count unchanged, and
   requests a new server page when the operator changes filters or page size.
+- The Users shell link and direct route use effective `users:list` or
+  `users:create`, including the implication from `users:manage`, not a role
+  label. A create-only operator mounts the default Customer form without
+  loading the directory or invitation ledger. Creation pins the tenant and
+  session from the observed Auth credential independently of listing; the
+  parsed claims do not grant authority. Both write transports still
+  authenticate and recheck the permission and tenant before applying changes.
+- Invitation controls on **Users** follow the server grants independently.
+  With `users:list` the ledger is read-only; `users:create` allows a default
+  Customer link without loading the ledger; `users:manage` adds explicit
+  role selection and revocation. The invitation form reads advisory
+  non-default roles from the Auth owner's `inviteRoleChoices` query (or
+  native `admin/invite-role-choices`) for the current tenant and session.
+  The list excludes roles carrying artifact grants, even for their
+  administrators, and cannot widen either the admitted or live permission
+  set. Loading it does not create roles or issue invitations. The default
+  Customer request omits the role and remains available without the list.
+  An explicit selection carries the exact UUID and slug; the owner rechecks
+  it against the locked role during issuance. Read, issue and revoke use the observed
+  tenant/session; update the Leptos server and client together because the
+  native functions now require this scope. A session/tenant change discards
+  drafts, old rows and one-time links. An unconfirmed write never exposes a
+  link or retries automatically. Leptos checks ledger rows and issuance
+  receipts before rendering them. Both hosts match revocation receipts to
+  the selected invitation and require it to remain unused. Both admin hosts
+  offer the same list, issuance and revocation controls. Revocation requires a
+  separate confirmation naming the recipient. A changed session, tenant or
+  ledger page invalidates the selection; no other write starts while the
+  confirmation or its request is active. The server reports Used, Expired,
+  Issued and Revoked; only an Issued row offers revocation. The shared Rust DataGrid
+  displays one cursor page at a time. Status, literal email substring, and
+  either or both inclusive UTC issuance dates filter the server result
+  before pagination. Applying changed filters resets the cursor. The controls
+  are independent of the Users grid and keep filter values out of the URL.
+  Refresh returns to the first page of the selected filters without polling. The dates column shows
+  issuance, expiry, and recorded use/revocation in localized UTC. Issued is
+  not a guarantee of acceptance.
 - The Leptos creation dialog reads server-eligible explicit roles through
   `userRoleChoices` without a target UUID (GraphQL) or the same Auth owner
   port (native). The advisory read requires `users:manage` and checks the
@@ -112,6 +157,11 @@ PEM, deployment paths or host credentials.
   choices carry both UUID and slug and the creation write rechecks authority
   under the transaction. The form holds its original tenant/session, clears
   the password on submission and requires a matching account receipt.
+- The user profile shows **Role history** only after the original direct
+  session receives the RBAC history capability and the host supplies an
+  available journal route. The link seeds the verified user UUID, not a
+  credential or authorization decision; the journal rechecks both
+  `logs:list` and `users:manage` before returning history.
 - User details ask the owner for role choices for the exact user UUID. The list
   is advisory, including eligible custom roles, and the write rechecks policy.
   Loading role choices requires `users:manage`; a denied or unavailable

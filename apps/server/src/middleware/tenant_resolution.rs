@@ -61,7 +61,6 @@ pub(crate) enum TenantResolutionSource {
     CompatibilitySlugHeader,
     SelfResolvingHandshake,
     Host,
-    Domain,
     Subdomain,
     DevelopmentFallback,
 }
@@ -74,7 +73,6 @@ impl TenantResolutionSource {
             Self::CompatibilitySlugHeader => "compatibility_slug_header",
             Self::SelfResolvingHandshake => "self_resolving_handshake",
             Self::Host => "host",
-            Self::Domain => "domain",
             Self::Subdomain => "subdomain",
             Self::DevelopmentFallback => "development_fallback",
         }
@@ -278,8 +276,7 @@ pub(crate) fn resolve_request(
 
     match settings.tenant.resolution {
         TenantResolutionMode::Header => resolve_header(req, settings),
-        TenantResolutionMode::Host => resolve_host(req, settings, TenantResolutionSource::Host),
-        TenantResolutionMode::Domain => resolve_host(req, settings, TenantResolutionSource::Domain),
+        TenantResolutionMode::Host => resolve_host(req, settings),
         TenantResolutionMode::Subdomain => resolve_subdomain(req, settings),
     }
 }
@@ -361,12 +358,11 @@ fn header_value<'a>(
 fn resolve_host(
     req: &Request<Body>,
     settings: &RustokSettings,
-    source: TenantResolutionSource,
 ) -> Result<TenantResolution, TenantResolutionError> {
     let host = effective_host(req, settings)?;
     Ok(TenantResolution {
         identifier: ResolvedTenantIdentifier::Host(host),
-        source,
+        source: TenantResolutionSource::Host,
         asserted_slug: None,
     })
 }
@@ -413,13 +409,9 @@ fn effective_host(
             value: host.clone(),
             reason: error.to_string(),
         })?;
-    let host_without_port = authority.host();
-    let canonical_host = host_without_port
-        .strip_suffix('.')
-        .unwrap_or(host_without_port);
-    TenantIdentifierValidator::validate_host(canonical_host).map_err(|error| {
+    TenantIdentifierValidator::validate_host(authority.host()).map_err(|error| {
         TenantResolutionError::InvalidHost {
-            value: canonical_host.to_string(),
+            value: authority.host().to_string(),
             reason: error.to_string(),
         }
     })
@@ -433,13 +425,15 @@ pub(crate) fn subdomain_identifier(
     // label. Typed runtime settings need not have passed through the JSON
     // loader's length sort. An exact configured base must never be treated
     // as a tenant under a shorter configured base.
-    let mut selected: Option<(&str, &String, usize)> = None;
+    let mut selected: Option<(&str, &str, usize)> = None;
     for base_domain in base_domains {
-        let normalized_base = base_domain
-            .trim()
-            .strip_suffix('.')
-            .unwrap_or(base_domain.trim());
-        let candidate = if host.eq_ignore_ascii_case(normalized_base) {
+        let normalized_base =
+            TenantIdentifierValidator::validate_host(base_domain).map_err(|error| {
+                TenantResolutionError::InvalidPolicy(format!(
+                    "invalid rustok.tenant.base_domains entry `{base_domain}`: {error}"
+                ))
+            })?;
+        let candidate = if host.eq_ignore_ascii_case(&normalized_base) {
             ""
         } else {
             let suffix = format!(".{normalized_base}");
@@ -471,13 +465,13 @@ pub(crate) fn subdomain_identifier(
     if candidate.is_empty() {
         return Err(TenantResolutionError::BaseDomainRequiresTenantSlug {
             host: host.to_string(),
-            base_domain: base_domain.clone(),
+            base_domain: base_domain.to_string(),
         });
     }
     if candidate.contains('.') {
         return Err(TenantResolutionError::NestedSubdomain {
             host: host.to_string(),
-            base_domain: base_domain.clone(),
+            base_domain: base_domain.to_string(),
         });
     }
     Ok(candidate.to_ascii_lowercase())
@@ -564,7 +558,6 @@ mod tests {
     fn explicit_single_tenant_profile_resolves_default_without_request_assertion() {
         let mut settings = RustokSettings::default();
         settings.tenant.profile = TenantRuntimeProfile::SingleTenant;
-        settings.tenant.enabled = false;
         let resolution = resolve_request(&request("/api/users"), &settings).expect("single tenant");
         assert_eq!(
             resolution.source,
@@ -632,7 +625,6 @@ mod tests {
     fn websocket_slug_is_only_an_assertion_in_single_tenant_mode() {
         let mut settings = RustokSettings::default();
         settings.tenant.profile = TenantRuntimeProfile::SingleTenant;
-        settings.tenant.enabled = false;
         let resolved = resolve_explicit_slug("other", &settings).unwrap();
         assert_eq!(
             resolved.identifier,
@@ -790,7 +782,7 @@ mod tests {
         let settings = RustokSettings {
             tenant: TenantSettings {
                 profile: TenantRuntimeProfile::MultiTenant,
-                enabled: true,
+                enabled: None,
                 resolution: TenantResolutionMode::Subdomain,
                 header_name: "X-Tenant-ID".to_string(),
                 default_id: Uuid::from_u128(1),
@@ -816,7 +808,7 @@ mod tests {
         let settings = RustokSettings {
             tenant: TenantSettings {
                 profile: TenantRuntimeProfile::MultiTenant,
-                enabled: true,
+                enabled: None,
                 resolution: TenantResolutionMode::Subdomain,
                 header_name: "X-Tenant-ID".to_string(),
                 default_id: Uuid::from_u128(1),
@@ -911,6 +903,18 @@ mod tests {
     }
 
     #[test]
+    fn malformed_subdomain_base_cannot_fall_back_to_a_shorter_base() {
+        let domains = vec![
+            "example.test".to_string(),
+            "division.example.test..".to_string(),
+        ];
+        assert!(matches!(
+            subdomain_identifier("store.example.test", &domains),
+            Err(TenantResolutionError::InvalidPolicy(_))
+        ));
+    }
+
+    #[test]
     fn subdomain_matching_never_panics_on_a_non_character_boundary() {
         // The base-domain suffix starts midway through the multibyte 'é'.
         // A byte-indexed slice used to panic here instead of rejecting the host.
@@ -926,7 +930,7 @@ mod tests {
         let settings = RustokSettings {
             tenant: TenantSettings {
                 profile: TenantRuntimeProfile::MultiTenant,
-                enabled: true,
+                enabled: None,
                 resolution: TenantResolutionMode::Host,
                 header_name: "X-Tenant-ID".to_string(),
                 default_id: Uuid::from_u128(1),
@@ -958,7 +962,7 @@ mod tests {
         let mut settings = RustokSettings {
             tenant: TenantSettings {
                 profile: TenantRuntimeProfile::MultiTenant,
-                enabled: true,
+                enabled: None,
                 resolution: TenantResolutionMode::Host,
                 header_name: "X-Tenant-ID".to_string(),
                 default_id: Uuid::from_u128(1),

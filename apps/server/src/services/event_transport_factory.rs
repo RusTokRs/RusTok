@@ -227,7 +227,7 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                 broker: broker.clone(),
             });
             let iggy_mode = Some(broker.config().mode.clone());
-            let iggy_consumer_runtime = IggyConsumerRuntime::new(Arc::clone(&broker));
+            let iggy_consumer_runtime = IggyConsumerRuntime::new_journal(Arc::clone(&broker), ctx.db_clone());
             iggy_transport_handle = Some(broker);
             EventRuntime {
                 delivery_profile,

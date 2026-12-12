@@ -9,13 +9,14 @@
 - Dispatched by platform operator tooling and CLI runners.
 
 ## Public surface
-- `pub struct MediaCommandProvider`: Command provider implementing `CommandProvider` trait for `media` namespace (`reconcile`).
+- `pub struct MediaCommandProvider`: Command provider implementing `CommandProvider` trait for `media` namespace (`reconcile`, `inventory`).
 - `pub fn command_provider(runtime: &RuntimeComposition) -> Box<dyn CommandProvider>`: Registration factory.
 
 ## Minimum Contract Set
 
 ### Input DTOs/Commands
 - `media reconcile`: Command reconciling media persistence with physical storage files (accepts `--limit`, `--tenant-id`).
+- `media inventory`: Read-only operator inventory; requires `--tenant-id`, accepts `--limit` (sample cap, not traversal cap) and `--dry-run`.
 
 ### Domain Invariants
 - Bounded batch operations enforced (`RECONCILIATION_MAX_LIMIT`).

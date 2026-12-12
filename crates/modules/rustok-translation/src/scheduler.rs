@@ -18,7 +18,10 @@ use uuid::Uuid;
 use crate::{
     PurgeMemoryEntryInput, TombstoneMemoryEntryInput, TranslationError, TranslationMemoryService,
     entities::{exchange_job, machine_memory_binding, memory_entry},
-    exchange::{expire_interchange_artifact, next_expired_interchange_artifact},
+    exchange::{
+        expire_interchange_artifact, is_artifact_integrity_error,
+        next_expired_interchange_artifact,
+    },
 };
 
 pub const TRANSLATION_MEMORY_RETENTION_WORKER: &str = "translation_memory_retention";
@@ -349,10 +352,16 @@ impl ModuleWorkHandler for TranslationInterchangeArtifactExpiryWorkAdapter {
         {
             return Ok(ModuleWorkOutcome::Completed);
         }
-        expire_interchange_artifact(&self.database, &self.storage, &artifact)
-            .await
-            .map_err(|error| ModuleWorkError::Handler(error.to_string()))?;
-        Ok(ModuleWorkOutcome::Completed)
+        match expire_interchange_artifact(&self.database, &self.storage, &artifact).await {
+            Ok(true) => Ok(ModuleWorkOutcome::Completed),
+            Ok(false) => Ok(ModuleWorkOutcome::Retryable {
+                message: "translation artifact storage cleanup is unconfirmed".to_string(),
+            }),
+            Err(error) if is_artifact_integrity_error(&error) => Ok(ModuleWorkOutcome::Retryable {
+                message: "translation artifact object identity requires operator repair".to_string(),
+            }),
+            Err(error) => Err(ModuleWorkError::Handler(error.to_string())),
+        }
     }
 }
 
@@ -365,7 +374,7 @@ mod tests {
     use rustok_api::HostRuntimeContext;
     use rustok_core::{ModuleRuntimeExtensions, RusToKModule};
     use rustok_storage::{
-        LocalStorageConfig,
+        LocalStorageConfig, ObjectKey, ObjectScope, ObjectZone,
         object_store::{ObjectStoreExt, path::Path as ObjectPath},
     };
     use sea_orm::{
@@ -535,6 +544,7 @@ mod tests {
         database: &DatabaseConnection,
         tenant_id: Uuid,
         storage: &StorageRuntime,
+        namespace: &str,
     ) -> (Uuid, ObjectPath) {
         let now = Utc::now().fixed_offset();
         let job_id = Uuid::new_v4();
@@ -559,9 +569,17 @@ mod tests {
         .unwrap();
 
         let artifact_id = Uuid::new_v4();
-        let object_path = ObjectPath::from(format!(
-            "translation/objects/scheduler-test/{artifact_id}.json"
-        ));
+        let created_at = now - Duration::minutes(5);
+        let object_path = ObjectKey::chronological(
+            namespace,
+            ObjectZone::Objects,
+            ObjectScope::Tenant(tenant_id),
+            created_at.with_timezone(&Utc),
+            artifact_id,
+            "json",
+        )
+        .unwrap()
+        .into_path();
         storage
             .objects
             .put(&object_path, Bytes::from_static(b"{}").into())
@@ -590,7 +608,7 @@ mod tests {
             report: Set(serde_json::Value::Null),
             expires_at: Set(now - Duration::minutes(1)),
             storage_deleted_at: Set(None),
-            created_at: Set(now),
+            created_at: Set(created_at),
             updated_at: Set(now),
         }
         .insert(database)
@@ -618,7 +636,7 @@ mod tests {
         let (database, tenant_id) = fixture().await;
         let (storage, _storage_directory) = artifact_storage().await;
         let (artifact_id, object_path) =
-            insert_expired_interchange_artifact(&database, tenant_id, &storage).await;
+            insert_expired_interchange_artifact(&database, tenant_id, &storage, "translation").await;
         let scheduler = ModuleWorkScheduler::new();
         TranslationInterchangeArtifactExpiryWorkAdapter::new(database.clone(), storage.clone())
             .register_with(&scheduler)
@@ -638,11 +656,115 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn scheduled_artifact_expiry_preserves_the_create_only_fence() {
+        let (database, tenant_id) = fixture().await;
+        let (storage, _storage_directory) = artifact_storage().await;
+        let (artifact_id, object_path) = insert_expired_interchange_artifact(
+            &database,
+            tenant_id,
+            &storage,
+            "translation-exchange",
+        )
+        .await;
+        let scheduler = ModuleWorkScheduler::new();
+        TranslationInterchangeArtifactExpiryWorkAdapter::new(database.clone(), storage.clone())
+            .register_with(&scheduler)
+            .await
+            .unwrap();
+
+        assert_eq!(scheduler.run_once().await.unwrap(), 1);
+        let artifact = exchange_job::Entity::find_by_id(artifact_id)
+            .one(&database)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(artifact.status, "expired");
+        assert!(artifact.storage_deleted_at.is_some());
+        assert_eq!(storage.objects.head(&object_path).await.unwrap().size, 0);
+        let mut options = storage.put_options("application/json");
+        options.mode = rustok_storage::object_store::PutMode::Create;
+        assert!(matches!(
+            storage
+                .objects
+                .put_opts(&object_path, Bytes::from_static(b"{}").into(), options)
+                .await,
+            Err(rustok_storage::object_store::Error::AlreadyExists { .. }
+                | rustok_storage::object_store::Error::Precondition { .. })
+        ));
+        assert_eq!(storage.objects.head(&object_path).await.unwrap().size, 0);
+        assert_eq!(scheduler.run_once().await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn invalid_expiry_identity_does_not_starve_other_artifacts() {
+        let (database, tenant_id) = fixture().await;
+        let (storage, _storage_directory) = artifact_storage().await;
+        let (invalid_id, invalid_path) =
+            insert_expired_interchange_artifact(&database, tenant_id, &storage, "translation").await;
+        let (healthy_id, healthy_path) =
+            insert_expired_interchange_artifact(&database, tenant_id, &storage, "translation").await;
+
+        let mut invalid: exchange_job::ActiveModel = exchange_job::Entity::find_by_id(invalid_id)
+            .one(&database)
+            .await
+            .unwrap()
+            .unwrap()
+            .into();
+        let previous_attempt = Utc::now().fixed_offset() - Duration::hours(1);
+        invalid.updated_at = Set(previous_attempt);
+        invalid.object_key = Set(healthy_path.to_string());
+        invalid.update(&database).await.unwrap();
+
+        let adapter = TranslationInterchangeArtifactExpiryWorkAdapter::new(
+            database.clone(),
+            storage.clone(),
+        );
+        let first = adapter
+            .claim(TRANSLATION_INTERCHANGE_ARTIFACT_EXPIRY_WORKER)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(first.id, invalid_id);
+        assert!(matches!(
+            adapter.execute(first).await.unwrap(),
+            ModuleWorkOutcome::Retryable { .. }
+        ));
+        let row = exchange_job::Entity::find_by_id(invalid_id)
+            .one(&database)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(row.updated_at > previous_attempt);
+        assert!(row.storage_deleted_at.is_none());
+        assert_eq!(row.status, "ready");
+        assert_eq!(storage.objects.head(&healthy_path).await.unwrap().size, 2);
+
+        let second = adapter
+            .claim(TRANSLATION_INTERCHANGE_ARTIFACT_EXPIRY_WORKER)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(second.id, healthy_id);
+        assert_eq!(adapter.execute(second).await.unwrap(), ModuleWorkOutcome::Completed);
+        assert!(matches!(
+            storage.objects.head(&healthy_path).await,
+            Err(rustok_storage::object_store::Error::NotFound { .. })
+        ));
+        assert_eq!(storage.objects.head(&invalid_path).await.unwrap().size, 2);
+        let retry = adapter
+            .claim(TRANSLATION_INTERCHANGE_ARTIFACT_EXPIRY_WORKER)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(retry.id, invalid_id);
+    }
+
+    #[tokio::test]
     async fn duplicate_artifact_expiry_claims_converge_on_one_deleted_object() {
         let (database, tenant_id) = fixture().await;
         let (storage, _storage_directory) = artifact_storage().await;
         let (artifact_id, object_path) =
-            insert_expired_interchange_artifact(&database, tenant_id, &storage).await;
+            insert_expired_interchange_artifact(&database, tenant_id, &storage, "translation").await;
         let first =
             TranslationInterchangeArtifactExpiryWorkAdapter::new(database.clone(), storage.clone());
         let second =
@@ -680,7 +802,7 @@ mod tests {
         let (database, tenant_id) = fixture().await;
         let (storage, _storage_directory) = artifact_storage().await;
         let (artifact_id, object_path) =
-            insert_expired_interchange_artifact(&database, tenant_id, &storage).await;
+            insert_expired_interchange_artifact(&database, tenant_id, &storage, "translation").await;
         let scheduler_without_storage = ModuleWorkScheduler::new();
         TranslationInterchangeArtifactExpiryWorkRegistration
             .register(

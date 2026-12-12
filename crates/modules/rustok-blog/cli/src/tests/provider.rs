@@ -72,3 +72,59 @@ async fn provider_dispatches_commands_and_preserves_typed_failures() {
         }
     }
 }
+
+#[tokio::test]
+async fn ambiguous_uuid_options_fail_before_runtime_admission() {
+    let runtime = RuntimeComposition::without_database(serde_json::Value::Null);
+    let provider = command_provider(&runtime);
+    let tenant = "11111111-2222-3333-4444-555555555555";
+    let other = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+
+    for name in ["publish-scheduled", "cleanup-tokens", "reconcile-comment-counts"] {
+        for alias in [
+            serde_json::json!(other),
+            serde_json::json!(null),
+            serde_json::json!("invalid"),
+            serde_json::json!("00000000-0000-0000-0000-000000000000"),
+        ] {
+            let request = CommandRequest {
+                namespace: "blog".into(),
+                name: name.into(),
+                args: serde_json::json!({"options": {"tenant_id": tenant, "tenant-id": alias}}),
+                dry_run: false,
+            };
+            assert!(matches!(
+                provider.execute(request).await,
+                Err(CliCoreError::InvalidInput { .. })
+            ));
+        }
+    }
+
+    let request = CommandRequest {
+        namespace: "blog".into(),
+        name: "reconcile-comment-counts".into(),
+        args: serde_json::json!({"options": {
+            "tenant_id": tenant, "after_post_id": tenant, "after-post-id": other
+        }}),
+        dry_run: false,
+    };
+    assert!(matches!(
+        provider.execute(request).await,
+        Err(CliCoreError::InvalidInput { .. })
+    ));
+
+    // Identical UUIDs (including case/whitespace differences) are unambiguous.
+    let request = CommandRequest {
+        namespace: "blog".into(),
+        name: "reconcile-comment-counts".into(),
+        args: serde_json::json!({"options": {
+            "tenant_id": tenant, "tenant-id": format!(" {tenant} "),
+            "after_post_id": other, "after-post-id": other.to_uppercase()
+        }}),
+        dry_run: false,
+    };
+    assert!(matches!(
+        provider.execute(request).await,
+        Err(CliCoreError::CommandFailed { .. })
+    ));
+}

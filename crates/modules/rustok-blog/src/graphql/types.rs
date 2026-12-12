@@ -7,7 +7,7 @@ use rustok_api::{
     has_effective_permission,
 };
 use rustok_core::SecurityContext;
-use rustok_profiles::GqlProfileSummary;
+use rustok_profiles_ports::GqlProfileSummary;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
@@ -151,6 +151,7 @@ pub struct GqlPublicCommentListItem {
 #[graphql(name = "BlogComment")]
 pub struct GqlBlogComment {
     pub id: Uuid,
+    pub revision: Option<String>,
     pub requested_locale: String,
     pub effective_locale: String,
     pub post_id: Uuid,
@@ -174,6 +175,8 @@ pub struct GqlPublicCommentList {
 #[derive(SimpleObject)]
 pub struct GqlModerationCommentListItem {
     pub id: Uuid,
+    /// Decimal string preserves the owner BIGINT exactly in browser clients.
+    pub revision: String,
     pub effective_locale: String,
     pub author_id: Option<Uuid>,
     pub content_preview: String,
@@ -399,6 +402,7 @@ pub struct GqlCreateBlogCommentInput {
 
 #[derive(InputObject)]
 pub struct UpdatePostInput {
+    pub command_id: Uuid,
     pub locale: Option<String>,
     pub title: Option<String>,
     pub content: Option<RichTextDocument>,
@@ -578,6 +582,7 @@ impl From<CommentResponse> for GqlBlogComment {
     fn from(comment: CommentResponse) -> Self {
         Self {
             id: comment.id,
+            revision: comment.revision,
             requested_locale: comment.requested_locale,
             effective_locale: comment.effective_locale,
             post_id: comment.post_id,
@@ -607,6 +612,7 @@ impl From<DomainCommentListItem> for GqlModerationCommentListItem {
     fn from(comment: DomainCommentListItem) -> Self {
         Self {
             id: comment.id,
+            revision: comment.revision.to_string(),
             effective_locale: comment.effective_locale,
             author_id: comment.author_id,
             content_preview: comment.content_preview,

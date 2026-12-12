@@ -55,6 +55,42 @@ impl RbacQuery {
         RbacWriteCapabilities::from_admitted_permissions(&auth.permissions)
     }
 
+    /// Advisory UI hint; the history query independently revalidates live access.
+    async fn rbac_role_assignment_history_allowed(&self, ctx: &Context<'_>) -> bool {
+        history_principal(ctx).is_ok()
+    }
+
+    /// Newest committed operator replacements in this tenant (up to 20).
+    /// Optionally filter by the historical target UUID, actor UUID, and inclusive UTC dates.
+    /// Continue with nextAfter in the same tenant and with the same filters.
+    async fn rbac_role_assignment_history(
+        &self,
+        ctx: &Context<'_>,
+        after: Option<String>,
+        user_id: Option<uuid::Uuid>,
+        actor_id: Option<uuid::Uuid>,
+        occurred_from: Option<chrono::NaiveDate>,
+        occurred_through: Option<chrono::NaiveDate>,
+    ) -> Result<crate::RoleAssignmentHistoryPage> {
+        let (auth, tenant) = history_principal(ctx)?;
+        ctx.data::<super::RbacGraphqlRoleWriterHandle>()?
+            .0
+            .list_role_assignment_history(
+                tenant,
+                auth.user_id,
+                auth.session_id,
+                crate::RoleAssignmentHistoryFilters {
+                    user_id,
+                    actor_id,
+                    occurred_from,
+                    occurred_through,
+                },
+                after,
+            )
+            .await
+            .map_err(super::mutation::map_role_write_error)
+    }
+
     /// Advisory role choices for one target, not permission to write.
     async fn assignable_user_roles(
         &self,
@@ -169,4 +205,21 @@ impl RbacQuery {
             })
             .collect())
     }
+}
+
+fn history_principal<'a>(ctx: &'a Context<'_>) -> Result<(&'a AuthContext, uuid::Uuid)> {
+    let denied = || <FieldError as GraphQLError>::unauthenticated();
+    let auth = ctx.data::<AuthContext>().map_err(|_| denied())?;
+    let principal = ctx.data::<AuthPrincipalContext>().map_err(|_| denied())?;
+    let tenant = ctx.data::<TenantContext>()?;
+    require_direct_control_plane_user(auth, *principal, tenant.id)?;
+    if auth.user_id.is_nil() || auth.session_id.is_nil() {
+        return Err(denied());
+    }
+    if !crate::has_role_assignment_history_permission(&auth.permissions) {
+        return Err(<FieldError as GraphQLError>::permission_denied(
+            "logs:list and users:manage required to view role assignment history",
+        ));
+    }
+    Ok((auth, tenant.id))
 }

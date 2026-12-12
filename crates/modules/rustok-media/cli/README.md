@@ -20,3 +20,6 @@ This crate depends on `rustok-media`, `rustok-storage`, and `rustok-cli-core`; i
 - [CRATE_API.md](CRATE_API.md)
 
 See the [Media documentation](../docs/README.md) and the [module documentation map](../../../../docs/modules/_index.md).
+
+- `media inventory --tenant-id <uuid> --limit 100`: read-only owner inventory,
+  including unconfirmed PUT observations. Findings are not deletion authority.

@@ -199,6 +199,10 @@ performed afterwards.
    transactionally idempotent signed-receipt import are implemented. The
    remaining work in this item is pre-staging/recovery evidence, the durable
    desired/observed deployment hand-off, and crash-injection verification.
+   The missing rollout capability is checked before HTTP job admission and
+   before CLI apply binds the target. CLI/HTTP module verification parity
+   remains a rollout integration gate; do not treat the standalone seed
+   policy as proof of the HTTP host's serving policy.
    **Done when:** a resumed apply is idempotent, verifies the observed bundle,
    uses bounded cleanup only before durable state, and otherwise reports the
    common recovery-required outcome with its restore action.

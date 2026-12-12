@@ -12,6 +12,11 @@ For full public interface and contract definitions, see [CRATE_API.md](CRATE_API
 `rustok-product-storefront` provides the module-owned Leptos storefront route for
 published catalog discovery.
 
+Product's SSR feature does not enable native Cart server functions. The
+buyer view can render without Commerce; it stays read-only without the
+host's Cart buyer capability. The selected Commerce storefront composition
+wires Cart SSR and the optional buyer assets explicitly.
+
 ## Responsibilities
 
 - Render the public catalog rail and selected product detail for the current

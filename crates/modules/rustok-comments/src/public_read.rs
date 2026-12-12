@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use rustok_content::{normalize_locale_code, resolve_by_locale_with_fallback};
 use sea_orm::{
-    AccessMode, ColumnTrait, DatabaseConnection, DbBackend, EntityTrait, IsolationLevel,
+    AccessMode, ColumnTrait, DatabaseConnection, DatabaseTransaction, DbBackend, EntityTrait, IsolationLevel,
     PaginatorTrait, QueryFilter, QueryOrder, TransactionTrait,
 };
 use uuid::Uuid;
@@ -13,6 +13,26 @@ use crate::error::{CommentsError, CommentsResult};
 use crate::richtext::project_comment_body;
 
 const MAX_PUBLIC_COMMENTS_PER_PAGE: u64 = 100;
+
+/// All comment page readers use one owner-local snapshot for rows and bodies.
+pub(crate) async fn begin_comment_read_snapshot(db: &DatabaseConnection) -> CommentsResult<DatabaseTransaction> {
+    let txn = match db.get_database_backend() {
+        DbBackend::Postgres => {
+            db.begin_with_config(
+                Some(IsolationLevel::RepeatableRead),
+                Some(AccessMode::ReadOnly),
+            )
+            .await?
+        }
+        DbBackend::Sqlite => db.begin().await?,
+        backend => {
+            return Err(CommentsError::Database(sea_orm::DbErr::Custom(format!(
+                "Unsupported Comments snapshot backend: {backend:?}"
+            ))));
+        }
+    };
+    Ok(txn)
+}
 
 /// Public owner-side projection for a comment thread.
 ///
@@ -49,21 +69,7 @@ pub(crate) async fn list_public_comments_for_target(
     // membership, count and bodies at one database snapshot. PostgreSQL's
     // default READ COMMITTED would otherwise take a new snapshot per query;
     // SQLite's ordinary read transaction already provides a stable snapshot.
-    let txn = match db.get_database_backend() {
-        DbBackend::Postgres => {
-            db.begin_with_config(
-                Some(IsolationLevel::RepeatableRead),
-                Some(AccessMode::ReadOnly),
-            )
-            .await?
-        }
-        DbBackend::Sqlite => db.begin().await?,
-        backend => {
-            return Err(CommentsError::Database(sea_orm::DbErr::Custom(format!(
-                "Unsupported public Comments snapshot backend: {backend:?}"
-            ))));
-        }
-    };
+    let txn = begin_comment_read_snapshot(db).await?;
 
     let Some(thread) = comment_thread::Entity::find()
         .filter(comment_thread::Column::TenantId.eq(tenant_id))
@@ -127,6 +133,7 @@ pub(crate) async fn list_public_comments_for_target(
 
             Ok(CommentListItem {
                 id: item.id,
+                revision: item.revision,
                 thread_id: item.thread_id,
                 target_type: thread.target_type.clone(),
                 target_id: thread.target_id,

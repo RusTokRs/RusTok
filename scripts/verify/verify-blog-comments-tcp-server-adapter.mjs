@@ -81,6 +81,7 @@ sameSet(
     'list_public_comments_for_target',
     'update_comment',
     'set_comment_status',
+    'set_thread_status',
     'delete_comment',
   ],
   'server operations',
@@ -125,7 +126,7 @@ for (const fragment of [
 
 for (const fragment of [
   'pub enum CommentsTcpOperation',
-  'pub const ALL: [Self; 7]',
+  'pub const ALL: [Self; 8]',
   'pub struct TrustedCommentsTcpAuthority',
   'pub trait CommentsTcpAuthorityResolver: Send + Sync',
   'pub struct TcpJsonCommentsServerAdapter',
@@ -155,6 +156,7 @@ for (const variant of [
   'ListPublicCommentsForTarget',
   'UpdateComment',
   'SetCommentStatus',
+  'SetThreadStatus',
   'DeleteComment',
 ]) {
   requireCondition(

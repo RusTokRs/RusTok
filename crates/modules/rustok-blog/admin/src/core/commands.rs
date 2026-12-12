@@ -490,6 +490,7 @@ pub fn build_post_update(draft: &BlogPostDraft, post: &BlogPostDetail) -> BlogPo
         || seo_description.is_changed()
         || tags.is_some();
     BlogPostUpdate {
+        command_id: draft.command_id,
         locale: has_localized_change.then(|| draft.locale.clone()),
         title,
         content,

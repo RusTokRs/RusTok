@@ -1,4 +1,3 @@
-use eyre::{Result, bail, eyre};
 use rustok_installer::{
     InstallAdminOutcome, InstallAdminPort, InstallApplyOptions, InstallApplyOutput,
     InstallBootstrapPort, InstallDatabasePort, InstallDatabaseReady, InstallExecutionError,
@@ -6,20 +5,14 @@ use rustok_installer::{
     InstallSchemaPort, InstallSeedOutcome, InstallSeedPort, InstallSessionRecord, InstallState,
     InstallVerificationOutcome, InstallVerificationPort,
 };
-use rustok_installer_persistence::{SeaOrmInstallerBootstrapPorts, SeaOrmInstallerPorts};
-use rustok_tenant::{
-    PortActor, PortContext, PortErrorKind, TenantReadPort, TenantReadProjection, TenantReadRequest,
-    TenantReadSelector, TenantService,
+use rustok_installer_persistence::{
+    SeaOrmInstallerBootstrapPorts, SeaOrmInstallerPorts, verify_installer_identity,
 };
 use sea_orm::DatabaseConnection;
-use std::time::Duration;
 use uuid::Uuid;
 
 use crate::installer_deployment::ServerInstallerDeploymentAdapter;
-use crate::models::users;
 use crate::services::effective_module_policy::EffectiveModulePolicyService;
-
-const INSTALLER_TENANT_READ_DEADLINE: Duration = Duration::from_secs(15);
 
 pub async fn apply_plan(
     plan: InstallPlan,
@@ -240,71 +233,20 @@ impl InstallVerificationPort<DatabaseConnection> for ServerInstallerPorts {
         plan: &InstallPlan,
         tenant_id: Uuid,
     ) -> std::result::Result<InstallVerificationOutcome, InstallExecutionError> {
-        verify_installation(runtime, plan, tenant_id, &self.registry)
-            .await
-            .map_err(|error| InstallExecutionError::new(error.to_string()))
-    }
-}
-
-async fn verify_installation(
-    db: &DatabaseConnection,
-    plan: &InstallPlan,
-    tenant_id: Uuid,
-    registry: &rustok_core::ModuleRegistry,
-) -> Result<InstallVerificationOutcome> {
-    let tenant = read_installer_tenant_by_slug(db, &plan.tenant.slug)
-        .await
-        .map_err(|error| eyre!("failed to verify installer tenant: {error}"))?
-        .ok_or_else(|| eyre!("installer tenant `{}` was not created", plan.tenant.slug))?;
-    if tenant.id != tenant_id {
-        bail!(
-            "installer tenant slug `{}` resolved to unexpected tenant {}",
-            plan.tenant.slug,
-            tenant.id
-        );
-    }
-
-    let admin = users::Entity::find_by_email(db, tenant.id, &plan.admin.email)
-        .await
-        .map_err(|error| eyre!("failed to verify installer admin user: {error}"))?
-        .ok_or_else(|| eyre!("installer admin `{}` was not created", plan.admin.email))?;
-    let enabled_modules = EffectiveModulePolicyService::list_enabled(db, registry, tenant.id)
-        .await
-        .map_err(|error| eyre!("failed to verify installer module enablement: {error}"))?;
-
-    Ok(InstallVerificationOutcome {
-        tenant_id: tenant.id,
-        tenant_slug: tenant.slug,
-        admin_user_id: admin.id,
-        enabled_modules,
-    })
-}
-
-async fn read_installer_tenant_by_slug(
-    db: &DatabaseConnection,
-    slug: &str,
-) -> Result<Option<TenantReadProjection>> {
-    let tenant_service = TenantService::new(db.clone());
-    let context = PortContext::new(
-        slug.to_string(),
-        PortActor::service("rustok-installer.execution"),
-        "und",
-        format!("installer:tenant-read:{slug}"),
-    )
-    .with_deadline(INSTALLER_TENANT_READ_DEADLINE);
-    let request = TenantReadRequest {
-        selector: TenantReadSelector::Slug(slug.to_string()),
-        include_inactive: true,
-    };
-
-    match tenant_service.read_tenant(context, request).await {
-        Ok(tenant) => Ok(Some(tenant)),
-        // treat missing tenant as create candidate; all other port errors surface.
-        Err(error) if error.kind == PortErrorKind::NotFound => Ok(None),
-        Err(error) => Err(eyre!(
-            "tenant read projection `{slug}` failed through TenantReadPort ({}): {}",
-            error.code,
-            error.message
-        )),
+        let (tenant, admin_user_id) = verify_installer_identity(runtime, plan, tenant_id).await?;
+        let enabled_modules =
+            EffectiveModulePolicyService::list_enabled(runtime, &self.registry, tenant.id)
+                .await
+                .map_err(|error| {
+                    InstallExecutionError::new(format!(
+                        "failed to verify installer module enablement: {error}"
+                    ))
+                })?;
+        Ok(InstallVerificationOutcome {
+            tenant_id: tenant.id,
+            tenant_slug: tenant.slug,
+            admin_user_id,
+            enabled_modules,
+        })
     }
 }

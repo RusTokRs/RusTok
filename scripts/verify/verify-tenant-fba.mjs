@@ -27,6 +27,8 @@ const localePolicyMigration = read('crates/modules/rustok-tenant/src/migrations/
 const serverTenantMiddleware = read('apps/server/src/middleware/tenant.rs');
 const serverInstallerCli = read('apps/server/src/installer_execution.rs');
 const installerPersistence = read('crates/utils/rustok-installer-persistence/src/seaorm_ports.rs');
+const installerController = read('apps/server/src/controllers/installer.rs');
+const installerCli = read('crates/utils/rustok-installer-cli/src/lib.rs');
 const authCli = read('crates/modules/rustok-auth/cli/src/lib.rs');
 const tenantAdminCargo = read('crates/modules/rustok-tenant/admin/Cargo.toml');
 const tenantAdminNative = read('crates/modules/rustok-tenant/admin/src/transport/native_server_adapter.rs');
@@ -54,16 +56,50 @@ for (const marker of ['trait TenantReadPort', 'impl TenantReadPort for crate::Te
 }
 if (ports.includes('require_write_semantics()?')) fail('tenant read port must not require write idempotency');
 if (!ports.includes('Serialize, Deserialize')) fail('tenant FBA DTOs must be serializable');
-for (const marker of [
-  'let first_result = self',
-  '.replace_locale_policy_owned(tenant_id, request.clone(), &idempotency_key)',
-  'Err(crate::TenantError::LocalePolicyConflict { .. }) =>',
-  '.replace_locale_policy_owned(tenant_id, request, &idempotency_key)',
-  'durable receipt, rather than a stale',
-]) {
-  if (!ports.includes(marker)) fail(`tenant locale idempotency race guard missing ${marker}`);
+if (!ports.includes('.replace_locale_policy_owned(tenant_id, request, &idempotency_key)')) {
+  fail('tenant locale writes must delegate to the owner transaction');
 }
-if ((ports.match(/Err\(crate::TenantError::LocalePolicyConflict \{ \.\. \}\) =>/g) ?? []).length !== 1) fail('tenant locale idempotency recovery must perform exactly one bounded CAS retry');
+const tenantList = (tenantService.split('pub async fn list_tenants(')[1] ?? '')
+  .split('pub async fn list_active_tenant_ids_after(')[0];
+const tenantListSnapshot = (tenantService.split('async fn begin_tenant_list_snapshot(')[1] ?? '')
+  .split('fn tenant_module_projection_query(')[0];
+for (const marker of [
+  'let snapshot = begin_tenant_list_snapshot(&self.db).await?;',
+  'tenant_list_page_on(&snapshot, page, per_page).await?',
+  'snapshot.commit().await?',
+  'Some(IsolationLevel::RepeatableRead)',
+  'Some(AccessMode::ReadOnly)',
+  '.paginate(snapshot, per_page)',
+  'paginator.num_items().await?',
+  'paginator.fetch_page(page_index).await?',
+]) {
+  if (!containsMarker(tenantList + tenantListSnapshot, marker)) fail(`tenant list snapshot missing ${marker}`);
+}
+
+const localeOwnerRead = (tenantService.split('async fn read_locale_policy_owned(')[1] ?? '')
+  .split('async fn replace_locale_policy_owned(')[0];
+if (!containsMarker(localeOwnerRead, 'tenant::Entity::find_by_id(tenant_id).find_with_related(tenant_locale::Entity).all(&self.db)')) {
+  fail('tenant locale reads must obtain the tenant default and child rows in one statement');
+}
+const sqliteLocaleRead = (tenantService.split('async fn read_sqlite_locale_policy(')[1] ?? '')
+  .split('fn locale_policy_projection(')[0];
+for (const marker of [
+  'read_sqlite_locale_policy(&self.db, tenant_id).await',
+  'WHERE id COLLATE NOCASE IN (?1, ?2, ?3) LIMIT 2',
+  'LEFT JOIN matched AS parent ON facts.parent_count = 1',
+  'LEFT JOIN tenant_locales AS child ON child.tenant_id = parent.id',
+]) {
+  if (!containsMarker(localeOwnerRead + sqliteLocaleRead, marker)) {
+    fail(`SQLite locale snapshot missing ${marker}`);
+  }
+}
+const localeOwnerWrite = tenantService.split('async fn replace_locale_policy_owned(')[1] ?? '';
+const writeFence = localeOwnerWrite.indexOf('lock_tenant_for_owner_write(&txn, tenant_id)');
+const receiptRead = localeOwnerWrite.indexOf('tenant_locale_policy_receipt::Entity::find()');
+const revisionRead = localeOwnerWrite.indexOf('locale_policy_revision(existing.iter().map(|row| row.policy_revision))');
+if (writeFence === -1 || receiptRead <= writeFence || revisionRead <= receiptRead) {
+  fail('tenant locale writes must acquire the owner fence before reading the receipt and revision');
+}
 
 for (const marker of [
   'pub struct TenantService {',
@@ -75,15 +111,18 @@ for (const marker of [
   if (!tenantService.includes(marker)) fail(`tenant lifecycle owner source missing ${marker}`);
 }
 // The invariant is the replay sequence, not one spelling of it: `ensure_tenant` normalizes the slug,
-// tries the owner command, and on failure re-reads by slug so a concurrent creator wins cleanly.
+// tries the owner command, and on a slug conflict re-reads the concurrent winner.
 // Matching is layout-tolerant (see lib/source-text.mjs) because the call and the arguments were
 // reformatted when the input gained validation.
 for (const marker of [
   'validate_slug(&input.slug)',
   'match self.create_tenant(CreateTenantInput {',
   'self.get_tenant_by_slug(&slug).await',
-  'Ok(existing) => Ok((existing, false))',
-  'Err(_) => Err(error)',
+  'Ok(existing) => reuse_provisioned_tenant(existing, domain.as_deref())',
+  'Ok(existing) => return reuse_provisioned_tenant(existing, domain.as_deref()),',
+  'TenantError::ProvisioningDomainMismatch(existing.slug)',
+  'Err(error @ TenantError::SlugAlreadyExists(_))',
+  'Err(TenantError::NotFound) => Err(error)',
 ]) {
   if (!containsMarker(tenantService, marker)) fail(`tenant ensure concurrency replay missing ${marker}`);
 }
@@ -91,6 +130,7 @@ for (const forbidden of [
   'OutboxEventWriter',
   'OutboxTransport',
   'pub async fn toggle_module(',
+  'pub async fn update_tenant_module_settings(',
   'ToggleModuleInput',
   'TenantModuleActiveModel',
   'DomainEvent::TenantModuleToggled',
@@ -117,7 +157,7 @@ for (const marker of [
   'assert_eq!(first.0.id, second.0.id);',
   'assert_ne!(first.1, second.1);',
   'assert_eq!(tenant_count, 1);',
-  'assert_eq!(locale_count, 1);',
+  'assert_eq!(locale_count, 2);',
   'event.event_type == "tenant.created"',
   '.or_else(|_| std::env::var("DATABASE_URL"))',
 ]) {
@@ -155,29 +195,26 @@ for (const forbidden of [
   if (authCli.includes(forbidden)) fail(`OAuth credential creation must not infer a tenant through ${forbidden}`);
 }
 
-if (!tenantAdminCargo.includes('"dep:rustok-modules"') || !tenantAdminCargo.includes('rustok-modules = { workspace = true, optional = true }')) {
-  fail('tenant admin SSR boundary must depend on rustok-modules control-plane owner');
+if (tenantAdminCargo.includes('"dep:rustok-modules"')) {
+  fail('tenant admin must use the host-composed policy reader without a dependency on the Modules DB implementation');
 }
 for (const marker of [
-  'rustok_modules::ModuleControlPlane::new(db)',
-  '.composition()',
-  '.active_snapshot()',
-  '.shared_get::<rustok_modules::SharedModuleEffectivePolicyReader>()',
+  '.shared_get::<SharedModuleEffectivePolicyReader>()',
   '.resolve(tenant.id)',
-  '.enabled_module_slugs()',
-  'let enabled = effective_modules.contains(module.slug());',
-  '"manifest-default"',
-  '"policy-dependency"',
+  'decision.enabled, decision.selection_source',
+  'source: source.code().to_string()',
 ]) {
-  if (!tenantAdminNative.includes(marker)) fail(`tenant admin effective module-policy guard missing ${marker}`);
+  if (!tenantAdminNative.includes(marker)) fail(`tenant admin single-snapshot module-policy guard missing ${marker}`);
 }
 for (const forbidden of [
   'enabled: if is_core',
-  'explicit.unwrap_or(false)',
-  '.effective_policy(&registry, manifest.settings.default_enabled)',
-  '.resolve_enabled(tenant.id)',
+  '.list_tenant_modules(',
+  'ModuleControlPlane::new(',
+  '.active_snapshot()',
+  'manifest_defaults',
+  'RuntimeModulesManifest',
 ]) {
-  if (tenantAdminNative.includes(forbidden)) fail(`tenant admin must not treat raw tenant_modules as effective policy through ${forbidden}`);
+  if (tenantAdminNative.includes(forbidden)) fail(`tenant admin must not re-read policy input through ${forbidden}`);
 }
 
 // The storefront reads the *effective* module policy through the shared owner reader. It used to read
@@ -225,13 +262,44 @@ if (!sameSet(evidence.fallback_smoke.profiles, registry.contract_tests.fallback_
 if (evidence.host_integration?.status !== 'runtime_verified' || evidence.host_integration?.source !== 'apps/server/src/middleware/tenant.rs') fail('host integration evidence drift');
 if (!registry.consumers?.some((entry) => entry.module === 'server-installer' && entry.profile === 'installer_provisioning_read_projection_by_slug')) fail('installer provisioning consumer metadata missing');
 if (evidence.installer_integration?.status !== 'runtime_verified' || evidence.installer_integration?.source !== 'apps/server/src/installer_execution.rs') fail('installer integration evidence drift');
-for (const marker of ['TenantReadPort', 'TenantService::new(ctx.db_clone())', 'tenant_read_request(identifier)', 'tenant_read_context(identifier)', '.read_tenant(tenant_port_context, tenant_request)', 'TenantReadSelector::Id', 'TenantReadSelector::Slug', 'TenantReadSelector::Domain', 'include_inactive: true', 'tenant_context_from_projection', 'CachedTenantMiss::Disabled', 'set_negative(negative_key_clone.clone(), CachedTenantMiss::Disabled)', 'set_negative(negative_key_clone.clone(), CachedTenantMiss::NotFound)', 'get_or_load_with_coalescing']) {
+for (const marker of ['TenantReadPort', 'TenantService::new(ctx.db_clone())', 'tenant_read_request(identifier)', 'tenant_read_context(identifier)', '.read_tenant(tenant_port_context, tenant_request)', 'TenantReadSelector::Id', 'TenantReadSelector::Slug', 'TenantReadSelector::Domain', 'include_inactive: true', 'tenant_context_from_projection', 'CachedTenantMiss::Disabled', 'CachedTenantMiss::NotFound', 'set_negative(negative_key.clone(), reason)', 'get_or_load_with_coalescing']) {
   if (!serverTenantMiddleware.includes(marker)) fail(`server tenant middleware missing ${marker}`);
 }
-for (const marker of ['TenantReadPort', 'TenantService::new(db.clone())', 'read_installer_tenant_by_slug(db, &plan.tenant.slug)', 'TenantReadSelector::Slug(slug.to_string())', 'include_inactive: true', '.with_deadline(INSTALLER_TENANT_READ_DEADLINE)', 'PortActor::service("rustok-installer.execution")', 'PortErrorKind::NotFound', 'treat missing tenant as create candidate']) {
-  if (!serverInstallerCli.includes(marker)) fail(`server installer CLI missing ${marker}`);
+const installerApply = (installerController.split('async fn apply(')[1] ?? '')
+  .split('\nasync fn ')[0];
+const authenticateApply = installerApply.indexOf('require_setup_token(&headers)?');
+const admitRollout = installerApply.indexOf('require_installer_deployment(distribution_deployment_available())?');
+const firstPreparation = installerApply.indexOf('InstallerPersistenceService::new');
+const bindTarget = installerApply.indexOf('bind_host_install_plan(');
+if (authenticateApply === -1 || admitRollout <= authenticateApply ||
+    firstPreparation <= admitRollout || bindTarget <= admitRollout) {
+  fail('installer apply must reject absent deployment capability before target binding or job persistence');
 }
-for (const marker of ['tenant_read_port_requires_deadline_and_valid_slug', 'tenant_read_port_preserves_projection_and_inactive_degraded_mode', 'tenant_read_port_resolves_domain_and_validates_blank_domain', 'tenant_locale_policy_port_replaces_with_cas_and_replays_idempotently', 'tenant_mutations_always_publish_outbox_events', 'PortErrorKind::Timeout', 'PortErrorKind::Validation', 'PortErrorKind::NotFound', 'include_inactive: true', 'TenantReadSelector::Domain', 'tenant.domain_empty']) {
+const cliApply = (installerCli.split('async fn install_apply_command(')[1] ?? '')
+  .split('async fn install_status_command(')[0];
+const cliCapability = cliApply.indexOf('if !dry_run && !deployment_available');
+const cliPlan = cliApply.indexOf('parse_install_plan(args)?');
+if (cliCapability === -1 || cliPlan <= cliCapability ||
+    !cliApply.includes('DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE')) {
+  fail('CLI apply must explain absent deployment capability before parsing the target plan');
+}
+
+if (!containsMarker(serverInstallerCli, 'verify_installer_identity(runtime, plan, tenant_id).await?')) {
+  fail('HTTP installer must delegate tenant and administrator checks to shared verification');
+}
+for (const marker of [
+  'verify_installer_identity(db, plan, tenant_id).await?',
+  /TenantService::read_tenant_on\(\s*&snapshot,\s*PortContext::new\(/,
+  'Some(IsolationLevel::RepeatableRead)',
+  'Some(AccessMode::ReadOnly)',
+  'TenantReadSelector::Slug(plan.tenant.slug.clone())',
+  'include_inactive: true',
+  'if !tenant.is_active',
+  'verify_installer_admin_on(&snapshot, tenant.id, &plan.admin.email).await?',
+]) {
+  if (!containsMarker(installerPersistence, marker)) fail(`shared installer snapshot missing ${marker}`);
+}
+for (const marker of ['tenant_read_port_requires_deadline_and_valid_slug', 'tenant_read_port_preserves_projection_and_inactive_degraded_mode', 'tenant_read_port_resolves_canonical_domain_and_rejects_malformed_selectors', 'tenant_locale_policy_port_replaces_with_cas_and_replays_idempotently', 'tenant_mutations_always_publish_outbox_events', 'PortErrorKind::Timeout', 'PortErrorKind::Validation', 'PortErrorKind::NotFound', 'include_inactive: true', 'TenantReadSelector::Domain', 'tenant.domain_empty']) {
   if (!integrationTests.includes(marker)) fail(`integration tests missing ${marker}`);
 }
 for (const marker of ['TenantService::with_event_bus', 'tenant_locale_changes_and_receipt_roll_back_with_selected_publisher_without_outbox']) {

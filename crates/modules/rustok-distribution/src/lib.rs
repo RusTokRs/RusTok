@@ -15,6 +15,12 @@ mod groups_taxonomy_port;
 #[cfg(feature = "mod-inventory")]
 pub mod inventory_index;
 mod localized_record_index;
+#[cfg(feature = "mod-pricing")]
+pub mod pricing_index;
+#[cfg(feature = "mod-blog")]
+mod static_write_admission;
+#[cfg(feature = "mod-blog")]
+pub use static_write_admission::attach_standalone_blog_admission;
 #[cfg(feature = "mod-product")]
 pub mod product_index;
 #[cfg(feature = "mod-product")]

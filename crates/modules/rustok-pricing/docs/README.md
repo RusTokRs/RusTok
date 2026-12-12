@@ -14,6 +14,130 @@ reader. The PostgreSQL migration locks and backfills the journal; allow for
 blocked writes during that step. Drain old inventory workers before the new
 reader persists a checkpoint.
 
+## Base-price revision for Index M8
+
+The PostgreSQL migration `m20261211_000009_track_base_price_revisions` installs
+a Pricing-owned counter per globally unique Variant ID. It locks price writes
+while backfilling and installing the trigger; allow for blocking during rollout. It does not replace
+the Product revision or define which Products/SKUs a tenant may read.
+An absent counter means revision 1; existing base prices also start at 1.
+Adding, changing or removing a base-price row advances the counter in the
+price transaction, including channel-scoped rows. Price lists, regional and
+quantity-specific rows do not contribute; moving a row into or out of base
+scope does. An update to timestamps alone does not advance the counter.
+
+The counter survives losing every price row, including Product Variant
+deletion. It is not an event or an Index record. The embedded versioned read
+uses one repeatable PostgreSQL snapshot for both optional price and counter,
+after separately validating the selected Channel and Product identities. The
+counter covers all base rows for the SKU, not just the requested currency or
+channel. Live publication and reconciliation of deletions are still pending.
+Do not roll back the counter migration after a consumer publishes
+its versions without fencing and rebuilding that projection. SQLite is
+unchanged; no consumer uses this counter there.
+
+### Pending Index refresh (PostgreSQL only)
+
+`m20261211_000010_track_pending_base_price_refresh` adds one durable handoff
+per tracked SKU. A row is pending when `refreshed_revision < revision`. All
+existing counters and newly tracked SKUs start pending; price writes advance
+the current revision in their own transaction without advancing the refresh
+checkpoint. The last price disappearing, including by Variant cascade, leaves
+the row pending. Regional, price-list and quantity-only updates need no refresh.
+
+This is coalesced work, not an Events/outbox message, global cursor or
+historical stream. After all configured Index projections for that SKU and
+version commit, the Pricing worker can call the internal SQL operation
+`pricing_complete_base_price_refresh(variant_id, expected_revision)`. It returns
+true only when it advances the checkpoint for the exact current revision.
+Stale, future, already completed and unknown requests cannot clear pending work.
+A write racing completion cannot lose its newer revision. Returning false
+does not distinguish duplicate from obsolete; the worker must reread before
+deciding what remains pending.
+
+Distribution can run one explicit non-serving pass over a bounded Product page
+and a complete, fixed set of up to eight independently delegated price
+contexts. The trusted setup path must install one row in
+`pricing_base_price_refresh_config`: the exact tenant, a non-nil configuration
+UUID, a JSON array of `[channel_uuid, canonical_slug, currency_code]` tuples
+ordered by UUID, slug and uppercase currency, and the explicitly provisioned
+`index_storage_id` of the target Index namespace. The application does not install
+a default from the requested contexts. It checks the installed set, tenant,
+SKU membership and revisions, intersects with exact pending versions, applies
+every context, then under a row lock completes against the same configuration
+identity and scope set. An error can leave earlier contexts applied; a retry
+reuses the same immutable Index mutation IDs. Zero candidates is not proof of a
+drained queue: a newer revision may have superseded the snapshot.
+
+No worker, subscription, public endpoint or grant is installed by default. These rows
+confer no tenant or Product authority. The destination must already exist in the target schema in Index's
+`index_storage_identity` singleton; neither migration silently chooses an
+identity. Existing scope configurations stay unbound until provisioned. If an
+Index database is cloned or restored as an alternate destination, give it a
+fresh identity before exposing it to the worker. Fence all in-flight work and
+reconcile the baseline before rebinding. Before enabling a global worker,
+also validate deployment configuration and readiness. There is no live configuration replacement
+API: fence running passes, use a fresh configuration ID and rebuild when
+scopes change. The row lock fences completion, not historical Index writes
+from an in-flight pass. Do not silently reuse a prior configuration ID. Do not use this single checkpoint to acknowledge fan-out consumers
+independently.
+
+The embedded discoverer requires the existing Pricing catalog and Product
+Variant replay service grants and an installed tenant configuration. It
+intersects one bounded page of the selected Product owner's Variant scan with
+pending Pricing rows; it never enumerates the global Pricing table. The
+continuation belongs to the Product scan even on an empty work page. Repeat
+from the beginning on later sweeps to catch writes behind a previous cursor.
+A retained Product deletion is surfaced as a separate hint with no live
+Product ID; discovery never applies a delete or acknowledges any work.
+Distribution can process an explicit, bounded page directly: it rereads the
+selected Products in every configured scope, then applies only the live SKU,
+parent and Pricing revision tuples actually discovered on that page. A
+pending sibling outside the page or a newer revision waits for a later scan.
+For retained deletion hints the runner performs a fresh keyed Product-owner
+read and checks in PostgreSQL that no base-price row remains, at that exact
+pending Pricing revision. Missing identities, live Variants, or delayed
+Pricing deletes remain pending. Proven deletions write only the scoped Price
+tombstones and use the same all-scopes and configuration fence before completion.
+
+### Opt-in background sweeps
+
+The host may explicitly register `pricing_index_sweep` with the canonical
+ModuleWork scheduler, the selected Product and Pricing owners, an Index
+connection, a fresh delegated-context provider and an explicit tenant
+allowlist. The host supplies the complete configured Channel/currency contexts;
+the worker neither creates service grants nor stores credentials in leased work.
+
+The Pricing configuration owns the durable scan cursor and lease. A tenant is
+disabled until trusted setup sets `sweep_due_at` and provisions its Index binding.
+To disable it, clear the due date and both lease fields; in-flight Index writes
+remain safe to replay, but their checkpoint cannot advance.
+A pass claims at most one tenant and processes at most 16 Variants. Advancing or
+resetting the cursor requires the same unexpired lease. Errors keep the page and
+back off; a crashed worker can be replaced after lease expiry. An exact Pricing
+completion checks the active lease as well as the configuration and destination.
+Successful end-of-sweep resets the cursor so changes behind a prior cursor are
+not lost. The server only installs this adapter for an explicit tenant
+allowlist on a background-capable profile. It uses the canonical fresh worker
+credentials; no automatic grant or storefront cutover is included.
+
+### Non-serving Index comparison
+
+For native owners sharing the Index PostgreSQL schema, Pricing publishes a
+read-only relation over the tracked SKU revisions. An amount can only be
+admitted at the exact current revision; an untracked SKU cannot contribute
+a materialized amount. Distribution combines this relation with the
+tenant-owned live Variant and active Channel selectors. Scope, visibility,
+completeness and serving-route selection remain separate concerns.
+
+The optional native baseline operation can track revision 1 for a live SKU
+observed with no price. It checks Product and Channel ownership in the caller's
+PostgreSQL transaction and only inserts a missing counter. Existing counters
+win, including the first concurrent price write. This leaves Pricing work
+pending without certifying absence or writing to Index. A current scoped
+tombstone and receipt are still required; normal Pricing reads do not run
+this operation.
+
 ## Purpose
 
 The Product catalog-card `priceFrom` projection is a bounded base-price
@@ -23,7 +147,14 @@ price shadows only that SKU's unscoped price in the same currency; other
 channels are never fallbacks. Without an explicit currency, mixed eligible
 currencies suppress the summary. Equal minimum amounts use stable SKU and
 price IDs so the compare-at/sale metadata does not depend on database row
-order. Focused regression tests are authored; execution remains unverified.
+order.
+
+The embedded M8 read exposes the same base-price selection at Variant
+granularity with an explicit currency. It keeps channel precedence, exact
+amount/compare-at validation, and tenant owner verification. A missing SKU
+price returns no price for that SKU, not zero or a price from another channel.
+This is a read seam only; the storefront still requests its Product-level
+summary and there is no Pricing-to-Index event or stored Price projection.
 
 Product initial/base price writes and direct Pricing single/batch authoring
 validate exact currency minor-unit precision for both amount and compare-at

@@ -45,6 +45,15 @@
 - No-compile source guardrail: `node scripts/verify/verify-iggy-connector-source.mjs` from the repository root
 - [Platform docs index](../../../docs/index.md)
 
+## Known Limitations / Pending Implementation
+
+- The neutral poison receipt group-scoping migration and Events publication
+  identity change are source-wired. Existing receipt state and actual
+  publication IDs are preserved; new groups use independent receipt and
+  broker publication IDs. PostgreSQL upgrade, real broker multi-group
+  restart and retained verification evidence remain pending in the
+  [Events implementation plan](../rustok-events-module/docs/implementation-plan.md).
+
 ## Publication identity and acknowledgement boundary (2026-11-27)
 
 Canonical root and sealed event UUIDs now populate the Iggy message header
@@ -100,6 +109,13 @@ keys. Embedded fanout verifies the admitted topology even when primary
 publication is skipped on a committed checkpoint. An incompatible bound
 route is quarantined, not silently rewritten or resolved by ordinary DLQ replay.
 Broker credentials, message counts and offsets are not part of the fingerprint.
+Persistent consumer-group admission now checks the pinned topic before and
+after SDK initialization. The cursor checks the same observed incarnation
+after polling a message, before exposing its bytes, and before committing
+its exact checkpoint. Any failed cursor observation permanently invalidates
+that cursor; an unexposed delivery cannot be skipped by retrying receive.
+This adds a topic metadata read per delivered message and per ACK. It is an
+observational guard, not atomic broker fencing or a durable replay floor.
 
 Metadata is an observed incarnation, not a cryptographic cluster identity,
 broker-issued fencing token or evidence of retained deduplication state.
@@ -151,3 +167,14 @@ numeric UUID modulo mapping (one-based connector number), with explicit
 zero-count rejection and fixed vectors. It is not changed to tenant routing.
 Source tests added; compilation, live Iggy tests and old/new deployment
 equivalence verification remain pending.
+
+### Strict paused group drain observation
+
+Unlike initialization or running-group drain, the read-only paused drain
+operation requires an existing group without members, complete retained
+partition history, exact stored tail offsets (empty partitions require absent
+offsets), and repeated matching observations of identities, offsets and tails.
+It never joins a group or changes offsets. Publication and administration must
+remain quiescent throughout the subsequent maintenance window. These are
+observations, not a broker-issued fence or a replay floor. Live verification
+remains pending.

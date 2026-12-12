@@ -962,8 +962,11 @@ Observed invalidations fence local in-flight cache fills, but delayed or missed
 events, concurrent database changes, and post-check changes remain freshness
 gaps; TTL is not a transactional authorization guarantee. Browser transports receive only
 `rustok_api::ModuleEffectivePolicyView`: its
-policy revision, per-module effective result, and stable redacted denial
-taxonomy. The host composes one `SharedModuleEffectivePolicyReader` with the
+policy revision, per-module effective result, a redacted selection source
+derived from that same decision, and stable denial taxonomy. Tenant Admin
+uses the source alongside availability without rereading defaults or overrides.
+A selection source is not proof of availability: dependencies, maintenance, or
+another denial can still block a default or an explicit override. The host composes one `SharedModuleEffectivePolicyReader` with the
 active manifest's normalized co-requisites, and native Admin and GraphQL
 transports consume that exact projection rather than recomputing availability.
 Core identity is part of the definition catalog, not a transport-side bypass of
@@ -1696,12 +1699,16 @@ Creation and artifact-upload responses use the same exact owner status
 projection after their mutation. Creation carries only authenticated
 principal/privilege facts; the owner checks its current binding before writing
 or replaying the request. Artifact upload first asks the owner to
-authorize and issue a digest-derived immutable slot; the host conditionally
-creates or rehashes the object at that slot and then asks the owner to attach
-the same metadata. The host cannot choose a storage key or delete a prior
-artifact inline. Exact retries reuse the attached content-addressed object;
-retention-aware owner policy, not an upload adapter, governs historical-object
-cleanup. The platform-authoring producer follows this identical slot contract.
+authorize and issue a digest-derived immutable slot. The shared owner
+`stage_publish_artifact_bytes` path checks the upload metadata, conditionally
+creates an unattached slot and verifies the complete stored bytes before
+attachment, including on exact retries. An attached slot is read-only:
+missing or corrupt bytes fail rather than silently succeeding or being
+recreated. Verification streams and compares against the bounded upload.
+The host cannot choose a storage key or delete a prior artifact inline.
+Retention-aware owner policy governs historical-object cleanup.
+HTTP upload and platform authoring both use this same path. Source
+regressions are authored; execution against storage providers remains pending.
 Release yanking is also an owner command: the owner locks the addressed
 release, derives permission from the authenticated `modules.manage` fact,
 durable owner binding, or release publisher, and returns only the request ID
@@ -2490,3 +2497,97 @@ source contention regressions are authored, not executed.
 ### Exact durable security epoch advancement
 
 Security epoch advancement now requires a transaction-capable connection: the owner reserves the exclusive singleton fence, observes the predecessor, and validates both UPDATE RETURNING and the persisted exact successor, reason and storage-normalized timestamp before committing its transaction/savepoint. A suppressed or rewritten effect rolls back the attempted advancement; enclosing quarantine/revocation transactions must still roll back on error. SQLite's shared and exclusive fence reserve the writer with a zero-row UPDATE, avoiding row-trigger effects during validation. PostgreSQL retains READ COMMITTED, complete visibility, NOWAIT relation admission and intentionally blocking canonical singleton row serialization. Source regressions cover SQLite and opt-in PostgreSQL; execution remains pending. This does not prove the registry/activation/RBAC/Outbox cross-owner lock hierarchy.
+
+### Collection completion evidence (source only)
+
+Modules CAS generation GC, legacy CAS delete, artifact-data object GC and
+snapshot collection now require HEAD NotFound after an accepted DELETE before
+reporting success or completing the exact durable collection claim. A visible
+object or any other HEAD error preserves unresolved collection evidence.
+The legacy CAS effect receipt still records the actual DELETE response before
+readback; a failed readback does not authorize a second unconditional DELETE
+of a reusable digest key. Existing NotFound admission rules are unchanged:
+retired permanent keys may accept it, legacy paths may not. No new retry or
+writer fence is introduced. HEAD is point-in-time evidence, not proof of
+physical reclamation (including versions), durable deletion after power loss,
+or external quiescence. Regression sources are not executed.
+
+### Registry publish-artifact download integrity (source only)
+
+The owner download projection now rejects missing/invalid checksum or size,
+noncanonical locators and sizes above the existing publish-bundle cap. The
+host validates the signed-download HEAD size before issuing a redirect; the
+claimed validation reader remains responsible for verifying redirected bytes.
+Direct downloads bound the body by the owner size and verify SHA-256 before
+returning any bytes. Legacy noncanonical locators are intentionally not served;
+operators must inventory and repair old metadata through verified owner recovery
+before relying on those downloads. No automatic rewrite, new authorization
+path, or change to the signing TTL is introduced. Regression execution pending.
+
+Snapshot collection prioritizes interrupted collecting work and then ready
+snapshots whose durable legal hold is clear and retention deadline has elapsed,
+before applying the bounded candidate scan. Retained snapshots are still
+reported when encountered; active holds are excluded and policy authorization
+and the locked retention recheck remain mandatory. This removes starvation by
+older locally ineligible snapshots. Individual candidate failures retain
+their unresolved claims and are logged with tenant/snapshot identity; the
+sweep continues independent candidates within its existing scan and success
+limits, then returns the first error rather than reporting success. The tenant-local
+collection checkpoint advances past the last examined candidate, even when
+the pass returns an error. The live keyset order is recovery/eligibility rank
+then UUID (not creation time within a rank). A short fully examined page
+wraps; a success-limited page resumes after the last examined row, not the
+last selected row. The bounded SQLite selection and independent-claim
+regressions are authored, not executed.
+
+Snapshot restore validates the locked source manifest and target quota before
+reserving a hold or publishing restore bytes, and revalidates at commit.
+Snapshot copy, intent reconciliation and restored-row verification share one
+owner-size-bounded reader that verifies metadata size, streaming body length
+and digest. Create-only collisions, including provider precondition failures,
+require verification of the existing target. Reconciliation commits independent
+intent receipts separately, rechecks parent metadata at commit and continues
+after an individual failure before returning the first error. It does not hold
+a database transaction across the reconciliation storage read. Missing parents
+remain unresolved; no age-based deletion or implicit recovery is authorized.
+Reconciliation uses a separate tenant-local UUID checkpoint and wraps after
+a short page. Migration 000304 persists both scheduling checkpoints with
+revision-checked advancement; neither grants retention, collection, or
+publication authority. Concurrent scans may overlap, but an older checkpoint
+cannot overwrite a newer one. Live inserts and changes of collection rank
+behind the checkpoint are revisited after wrap. A crash before cursor commit
+revisits work; after commit it continues from the saved position. These are
+owner-invoked APIs; no automatic snapshot maintenance worker is enabled.
+Source regressions are authored; runtime execution remains pending.
+
+Restore admission serializes on the immutable target namespace identity
+before testing staging eligibility, and replays the exact operation receipt
+after that lock. Both reservation and final commit use the same fence.
+Source manifest verification runs on the locked source within the reservation
+transaction rather than a detached preflight. If an exact concurrent attempt
+finishes while another copies, the latter may return only the matching
+durable receipt, not infer success from a changed state. Different requests
+still conflict; unrelated operations cannot reuse a verified target.
+The deterministic admission regression is authored, not executed; PostgreSQL
+concurrent restore execution remains a maintainer gate.
+
+### Standalone restore cancellation before copy reservation
+
+The snapshot owner exposes `cancel_restore_before_copy` with a separately
+authorized transaction-local cancellation command. A durable immutable
+receipt is keyed by tenant, data owner, target namespace and original restore
+operation; exact cancellation retries replay it. A cancelled ID cannot
+reserve a new hold. Cancellation serializes with the target and releases its
+exact hold in the same transaction as the no-intent check and receipt.
+Migration 000305 requires new restore-copy inserts to lock/check that exact
+active hold on PostgreSQL (SQLite enforces the same predicate in its writer
+transaction). If any copy intent exists, including a reservation with no
+visible bytes, cancellation is refused and the hold remains. Other active
+restore IDs cannot reserve the same target via the owner service.
+
+This is deliberately not post-purge recovery cancellation, writer drain,
+or orphan collection: recovery-owned targets are rejected, no physical
+objects are deleted, and no elapsed lease or missing object proves a stopped
+writer. Existing conflicting holds require explicit operator review. Host
+authorizers default to deny and must compose the new cancellation capability
+before it can be used. Source regressions are not executed.

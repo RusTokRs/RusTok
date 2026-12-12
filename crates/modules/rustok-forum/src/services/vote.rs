@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use chrono::Utc;
 use sea_orm::{
     ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection,
-    DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect, TransactionTrait,
+    DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect,
 };
 use tracing::instrument;
 use uuid::Uuid;
@@ -140,7 +140,7 @@ impl VoteService {
         let user_id = require_authenticated_user(&security)?;
         validate_vote_value(value)?;
 
-        let txn = self.db.begin().await?;
+        let txn = super::engagement_mode::begin_settings_write(&self.db).await?;
         lock_category_tree_in_tx(&txn, tenant_id).await?;
         if !topic_write_audience_allows_in_tx(
             &self.db,
@@ -211,7 +211,7 @@ impl VoteService {
         enforce_scope(&security, Resource::ForumTopics, Action::Read)?;
         let user_id = require_authenticated_user(&security)?;
 
-        let txn = self.db.begin().await?;
+        let txn = super::engagement_mode::begin_settings_write(&self.db).await?;
         ForumEngagementMode::resolve_in_tx(&self.settings, &txn, tenant_id)
             .await?
             .require_internal_voting()?;
@@ -274,7 +274,7 @@ impl VoteService {
         // Load the reply -> topic binding under the category-tree scope
         // shared with reply moves, in the vote transaction. Never disclose
         // whether a reply exists when its parent is audience-denied.
-        let txn = self.db.begin().await?;
+        let txn = super::engagement_mode::begin_settings_write(&self.db).await?;
         lock_category_tree_in_tx(&txn, tenant_id).await?;
         let parent = forum_reply::Entity::find_by_id(reply_id)
             .filter(forum_reply::Column::TenantId.eq(tenant_id))
@@ -366,7 +366,7 @@ impl VoteService {
         }
         enforce_scope(&security, Resource::ForumReplies, Action::Read)?;
         let user_id = require_authenticated_user(&security)?;
-        let txn = self.db.begin().await?;
+        let txn = super::engagement_mode::begin_settings_write(&self.db).await?;
         // Reply moves, splits and merges take this same scope. Keep the
         // parent binding stable through deletion and projection publication,
         // without requiring a visible or even existing reply.

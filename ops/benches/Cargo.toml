@@ -20,7 +20,7 @@ state-machine-benches = ["content-benches", "commerce-benches"]
 tokio = { workspace = true }
 rustok-core = { workspace = true }
 rustok-content = { workspace = true, optional = true }
-rustok-commerce = { workspace = true, optional = true }
+rustok-commerce = { workspace = true, optional = true, features = ["server"] }
 rustok-index = { workspace = true }
 sea-orm = { workspace = true }
 anyhow = { workspace = true }

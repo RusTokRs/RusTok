@@ -55,8 +55,8 @@ fn test_refresh_cookie_helpers_contract() {
 fn test_session_id_from_access_token_contract() {
     // Construct minimal base64url header and payload
     // Header: {"alg":"HS256","typ":"JWT"} -> eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9
-    // Payload: {"sub":"user-1","session_id":"uuid-session-12345"}
-    let payload_json = r#"{"sub":"user-1","session_id":"uuid-session-12345"}"#;
+    let payload_json =
+        r#"{"sub":"user-1","tenant_id":"tenant-1","session_id":"uuid-session-12345"}"#;
     let mut encoded_payload = String::new();
     // Simple base64url encode for test
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -78,6 +78,11 @@ fn test_session_id_from_access_token_contract() {
     let fake_jwt = format!("eyJhbGciOiJIUzI1NiJ9.{}.signature", encoded_payload);
     let extracted_id = session_id_from_access_token(&fake_jwt);
     assert_eq!(extracted_id.as_deref(), Some("uuid-session-12345"));
+    assert_eq!(
+        tenant_id_from_access_token(&fake_jwt).as_deref(),
+        Some("tenant-1")
+    );
+    assert!(tenant_id_from_access_token("not-a-jwt").is_none());
 
     // Invalid tokens return None
     assert!(session_id_from_access_token("not-a-jwt").is_none());

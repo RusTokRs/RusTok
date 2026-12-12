@@ -31,6 +31,10 @@ impl RusToKModule for AiBlogConnectorModule {
         &["ai", "blog"]
     }
 
+    fn is_dependency_gated_connector(&self) -> bool {
+        true
+    }
+
     fn register_runtime_extensions(
         &self,
         extensions: &mut rustok_core::ModuleRuntimeExtensions,

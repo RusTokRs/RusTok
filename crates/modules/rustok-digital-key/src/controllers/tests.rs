@@ -34,6 +34,7 @@ impl ModuleEffectivePolicyReader for ActivePolicy {
             decisions: vec![ModuleEffectivePolicyDecisionView {
                 module_slug: "digital_key".into(),
                 enabled: true,
+                selection_source: rustok_api::ModuleEffectivePolicySelectionSource::ManifestDefault,
                 policy_revision: "test".into(),
                 denial_reasons: vec![],
             }],

@@ -53,8 +53,8 @@ impl PostService {
             security.get_scope(Resource::Tags, Action::Create),
             rustok_core::PermissionScope::None
         );
-        if publish {
-            enforce_scope(&security, Resource::BlogPosts, Action::Publish)?;
+        if publish || scheduled_at.is_some() {
+            enforce_owned_scope(&security, Resource::BlogPosts, Action::Publish, author_id)?;
         }
         let content = normalize_article(content)?;
         let article_body = canonical_article_body(&content)?;

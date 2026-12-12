@@ -3,8 +3,9 @@ use chrono::{DateTime, Utc};
 use rustok_api::{AuthPrincipalKind, Permission};
 use rustok_auth::{
     AuthAdminMutationContext, AuthAdminMutationError, CreateUserCommand, IssueUserInviteCommand,
-    IssuedUserInviteResult, UpdateUserCommand, UserAdminMutationPort, UserInviteRecord,
-    UserMutationRecord, UserRoleChoice, lock_active_auth_tenant,
+    IssuedUserInviteResult, UpdateUserCommand, UserAdminMutationPort, UserInviteLedgerPage,
+    UserInviteLedgerQuery, UserInviteRecord, UserInviteStatus, UserMutationRecord, UserRoleChoice,
+    lock_active_auth_tenant,
 };
 use rustok_cache::CacheService;
 use rustok_core::{UserRole, UserStatus};
@@ -16,9 +17,10 @@ use rustok_rbac::{
     replace_persisted_user_role_by_slug_on, validate_custom_role_grant_on,
     validate_persisted_role_grant_on,
 };
+use sea_orm::sea_query::{Expr, Query};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, FromQueryResult,
+    QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
 };
 use std::str::FromStr;
 use uuid::Uuid;
@@ -82,6 +84,12 @@ pub(super) fn scope_live_admin_permissions(
 /// delivery by an administrator, short enough to bound exposure.
 const INVITE_TOKEN_TTL_SECS: u64 = 7 * 24 * 60 * 60;
 
+fn is_eligible_invite_issuer(user: &users::Model, require_email_verification: bool) -> bool {
+    user.is_active()
+        && user.recovery_revision >= 0
+        && (!require_email_verification || user.is_email_verified())
+}
+
 fn invite_expiration_from_token(
     config: &AuthConfig,
     token: &str,
@@ -131,8 +139,9 @@ async fn verify_admin_invite_settlement(
     Ok(())
 }
 
-fn invite_record(invite: auth_invites::Model) -> UserInviteRecord {
+fn invite_record(invite: auth_invites::Model, status: UserInviteStatus) -> UserInviteRecord {
     UserInviteRecord {
+        status,
         id: invite.id,
         email: invite.email,
         role: invite.role,
@@ -140,7 +149,210 @@ fn invite_record(invite: auth_invites::Model) -> UserInviteRecord {
         expires_at: invite.expires_at.with_timezone(&Utc),
         revoked_at: invite.revoked_at.map(|value| value.with_timezone(&Utc)),
         created_at: invite.created_at.with_timezone(&Utc),
+        consumed_at: None,
     }
+}
+
+#[derive(FromQueryResult)]
+struct InviteLedgerRow {
+    id: Uuid,
+    email: String,
+    role: String,
+    issued_by: Option<Uuid>,
+    expires_at: DateTime<chrono::FixedOffset>,
+    revoked_at: Option<DateTime<chrono::FixedOffset>>,
+    created_at: DateTime<chrono::FixedOffset>,
+    consumed_at: Option<DateTime<chrono::FixedOffset>>,
+    status: String,
+}
+
+impl TryFrom<InviteLedgerRow> for UserInviteRecord {
+    type Error = AuthAdminMutationError;
+
+    fn try_from(row: InviteLedgerRow) -> Result<Self, Self::Error> {
+        Ok(Self {
+            status: UserInviteStatus::from_ledger_key(&row.status)
+                .ok_or_else(|| super::internal_admin_error("Unknown invitation ledger status"))?,
+            id: row.id,
+            email: row.email,
+            role: row.role,
+            issued_by: row.issued_by,
+            expires_at: row.expires_at.with_timezone(&Utc),
+            revoked_at: row.revoked_at.map(|value| value.with_timezone(&Utc)),
+            created_at: row.created_at.with_timezone(&Utc),
+            consumed_at: row.consumed_at.map(|value| value.with_timezone(&Utc)),
+        })
+    }
+}
+
+async fn read_invite_ledger(
+    db: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    query: UserInviteLedgerQuery,
+    observed_at: DateTime<Utc>,
+) -> Result<UserInviteLedgerPage, AuthAdminMutationError> {
+    use auth_invite_consumptions::{Column as Receipt, Entity as ReceiptTable};
+    use auth_invites::{Column as Invite, Entity as InviteTable};
+    use chrono::{Datelike, NaiveTime};
+    use sea_orm::{
+        ExprTrait,
+        sea_query::{Alias, Func, LikeExpr},
+    };
+
+    let search = rustok_auth::validation::invite_email_search_pattern(
+        query.search.as_deref().unwrap_or_default(),
+    )
+    .map_err(|error| AuthAdminMutationError::Validation(error.to_string()))?;
+
+    let invalid_date_range = || {
+        AuthAdminMutationError::Validation(
+            "Invalid invitation issuance date range (expected inclusive UTC dates YYYY-MM-DD)"
+                .into(),
+        )
+    };
+    let from = query.issued_from;
+    let through = query.issued_through;
+    if [from, through]
+        .into_iter()
+        .flatten()
+        .any(|day| !(1..=9999).contains(&day.year()))
+        || from
+            .zip(through)
+            .is_some_and(|(from, through)| from > through)
+    {
+        return Err(invalid_date_range());
+    }
+
+    // A globally unique receipt digest means the same-tenant scalar is
+    // either the recorded consumption timestamp or NULL. Use that same
+    // evidence for status and the visible instant in a single snapshot.
+    let consumed_at = Query::select()
+        .column(Receipt::ConsumedAt)
+        .from(ReceiptTable)
+        .and_where(
+            Expr::col((ReceiptTable, Receipt::TenantId)).equals((InviteTable, Invite::TenantId)),
+        )
+        .and_where(
+            Expr::col((ReceiptTable, Receipt::TokenHash)).equals((InviteTable, Invite::TokenHash)),
+        )
+        .to_owned();
+    let consumed_at = Expr::SubQuery(None, Box::new(consumed_at.into()));
+    let expires = Expr::col((InviteTable, Invite::ExpiresAt));
+    let expired = if db.get_database_backend() == DbBackend::Sqlite {
+        // Ledger expiry is the JWT's whole-second NumericDate. Normalize
+        // SQLite timestamp text rather than relying on its storage spelling.
+        Expr::from(Func::cust(Alias::new("unixepoch")).arg(expires)).lte(observed_at.timestamp())
+    } else {
+        expires.lte(observed_at.fixed_offset())
+    };
+    let status = Expr::case(
+        Expr::col((InviteTable, Invite::RevokedAt)).is_not_null(),
+        UserInviteStatus::Revoked.ledger_key(),
+    )
+    .case(
+        consumed_at.clone().is_not_null(),
+        UserInviteStatus::Used.ledger_key(),
+    )
+    .case(expired, UserInviteStatus::Expired.ledger_key())
+    .finally(UserInviteStatus::Issued.ledger_key());
+    let mut rows = InviteTable::find()
+        .select_only()
+        .columns([
+            Invite::Id,
+            Invite::Email,
+            Invite::Role,
+            Invite::IssuedBy,
+            Invite::ExpiresAt,
+            Invite::RevokedAt,
+            Invite::CreatedAt,
+        ])
+        .expr_as(consumed_at, "consumed_at")
+        .expr_as(status.clone(), "status")
+        .filter(Invite::TenantId.eq(tenant_id));
+    if let Some(filter) = query.status {
+        rows = rows.filter(Expr::Case(Box::new(status)).eq(filter.ledger_key()));
+    }
+    if let Some(pattern) = search {
+        // The owner stores normalized email; LOWER also tolerates old ASCII case.
+        let email = Expr::from(Func::lower(Expr::col((InviteTable, Invite::Email))));
+        rows = rows.filter(email.like(LikeExpr::new(pattern).escape('|')));
+    }
+    if db.get_database_backend() == DbBackend::Sqlite {
+        // Issuance writes UTC RFC3339 text in SQLite. Prefix bounds preserve
+        // the timestamp index and include every fraction of the last second.
+        if let Some(day) = from {
+            rows = rows.filter(Invite::CreatedAt.gte(day.format("%Y-%m-%d").to_string()));
+        }
+        if let Some(day) = through {
+            // T24 is a lexical end-of-day boundary, never a stored hour.
+            rows = rows.filter(Invite::CreatedAt.lt(day.format("%Y-%m-%dT24").to_string()));
+        }
+    } else {
+        let midnight =
+            |day: chrono::NaiveDate| day.and_time(NaiveTime::MIN).and_utc().fixed_offset();
+        if let Some(day) = from {
+            rows = rows.filter(Invite::CreatedAt.gte(midnight(day)));
+        }
+        if let Some(day) = through {
+            let next_day = day.succ_opt().ok_or_else(invalid_date_range)?;
+            rows = rows.filter(Invite::CreatedAt.lt(midnight(next_day)));
+        }
+    }
+    if let Some(after) = query.after {
+        if after.is_nil() {
+            return Err(AuthAdminMutationError::Validation(
+                "Invalid invitation cursor".into(),
+            ));
+        }
+        let exists = InviteTable::find_by_id(after)
+            .filter(Invite::TenantId.eq(tenant_id))
+            .select_only()
+            .column(Invite::Id)
+            .into_tuple::<Uuid>()
+            .one(db)
+            .await
+            .map_err(super::internal_admin_error)?
+            .is_some();
+        if !exists {
+            return Err(AuthAdminMutationError::Conflict(
+                "Invitation page expired; refresh the ledger".into(),
+            ));
+        }
+        // Compare against the actual stored timestamp, not against a
+        // reserialized SQLite timestamp or a caller-provided timestamp.
+        let anchor = Query::select()
+            .column(Invite::CreatedAt)
+            .from(InviteTable)
+            .and_where(Invite::Id.eq(after))
+            .and_where(Invite::TenantId.eq(tenant_id))
+            .to_owned();
+        let anchor = Expr::SubQuery(None, Box::new(anchor.into()));
+        let created = Expr::col((InviteTable, Invite::CreatedAt));
+        rows = rows.filter(
+            created
+                .clone()
+                .lt(anchor.clone())
+                .or(created.eq(anchor).and(Invite::Id.lt(after))),
+        );
+    }
+
+    let limit = super::clamp_auth_admin_list_limit(query.limit);
+    let rows = rows
+        .order_by_desc(Invite::CreatedAt)
+        .order_by_desc(Invite::Id)
+        .limit(limit + 1)
+        .into_model::<InviteLedgerRow>()
+        .all(db)
+        .await
+        .map_err(super::internal_admin_error)?;
+    let limit = limit as usize;
+    let next_after = (rows.len() > limit).then(|| rows[limit - 1].id);
+    let items = rows
+        .into_iter()
+        .take(limit)
+        .map(UserInviteRecord::try_from)
+        .collect::<Result<_, _>>()?;
+    Ok(UserInviteLedgerPage { items, next_after })
 }
 
 fn parse_user_status(value: &str) -> Result<UserStatus, AuthAdminMutationError> {
@@ -160,6 +372,11 @@ struct RequestedRoleAuthority<'a> {
     slug: &'a str,
     builtin: Option<&'a UserRole>,
     expected_id: Option<Uuid>,
+}
+
+enum RoleChoicePurpose {
+    Account { target_user_id: Option<Uuid> },
+    Invitation,
 }
 
 /// A validated role change inside `update_user`: canonical built-in roles go
@@ -818,14 +1035,25 @@ impl ServerAuthAdminMutationProvider {
         Ok((target, role, permissions, credential_deadline, availability))
     }
 
-    /// Project explicit destinations for creating a user (no target) or
-    /// replacing an existing user's roles. This read never bootstraps a role.
+    /// Project explicit destinations without bootstrapping roles. Invitations
+    /// can never delegate artifact authority, even under an artifact admin.
     async fn eligible_user_role_choices(
         &self,
         context: &AuthAdminMutationContext,
-        target_user_id: Option<Uuid>,
+        purpose: RoleChoicePurpose,
     ) -> Result<Vec<UserRoleChoice>, AuthAdminMutationError> {
         use crate::services::rbac_request_scope::ensure_scope_authority;
+
+        let runtime = self.runtime()?;
+        let (target_user_id, for_invite) = match purpose {
+            RoleChoicePurpose::Account { target_user_id } => (target_user_id, false),
+            RoleChoicePurpose::Invitation => (None, true),
+        };
+        if for_invite && !runtime.settings().features.invites_enabled {
+            return Err(AuthAdminMutationError::Forbidden(
+                "User invitations are disabled".into(),
+            ));
+        }
 
         if target_user_id.is_some_and(|id| id.is_nil()) {
             return Err(AuthAdminMutationError::Validation(
@@ -848,17 +1076,21 @@ impl ServerAuthAdminMutationProvider {
         let request_role = self.actor_role(context).await?;
         let admitted = self.request_permissions(context)?;
         let principal = credential_for_admin(context)?.map(|evidence| evidence.principal_kind);
-        let availability =
-            crate::services::rbac_module_availability::authoritative_permission_availability_for(
-                &self.runtime()?,
+        let policy = if for_invite {
+            crate::services::rbac_module_availability::observe_invite_module_policy(
+                &self.db,
+                self.invite_registry.as_ref(),
                 tenant_id,
-                false,
             )
             .await
-            .map_err(super::internal_admin_error)?;
-        let availability = availability
-            .as_ref()
-            .map(|snapshot| snapshot.availability());
+        } else {
+            crate::services::rbac_module_availability::authoritative_permission_availability_for(
+                &runtime, tenant_id, false,
+            )
+            .await
+        }
+        .map_err(super::internal_admin_error)?;
+        let availability = policy.as_ref().map(|snapshot| snapshot.availability());
 
         let tx = match self.db.get_database_backend() {
             DbBackend::Postgres => {
@@ -873,15 +1105,22 @@ impl ServerAuthAdminMutationProvider {
         }
         .map_err(super::internal_admin_error)?;
         let roles = async {
-            let actor_exists = users::Entity::find_by_id(actor_id)
+            let actor = users::Entity::find_by_id(actor_id)
                 .filter(users::Column::TenantId.eq(tenant_id))
                 .filter(users::Column::Status.eq(UserStatus::Active))
                 .one(&tx)
                 .await
                 .map_err(super::internal_admin_error)?
-                .is_some();
-            if !actor_exists {
-                return Err(AuthAdminMutationError::Unauthorized);
+                .ok_or(AuthAdminMutationError::Unauthorized)?;
+            if for_invite
+                && !is_eligible_invite_issuer(
+                    &actor,
+                    runtime.settings().features.email_verification,
+                )
+            {
+                return Err(AuthAdminMutationError::Forbidden(
+                    "eligible invitation issuer is required".into(),
+                ));
             }
             let live = RbacService::get_user_permissions_authoritative(&tx, &tenant_id, &actor_id)
                 .await
@@ -944,9 +1183,9 @@ impl ServerAuthAdminMutationProvider {
                 false
             };
 
-            let protected_roles = if rustok_rbac::has_artifact_administration_authority(
-                principal, &admitted, &live,
-            ) {
+            let protected_roles = if !for_invite
+                && rustok_rbac::has_artifact_administration_authority(principal, &admitted, &live)
+            {
                 std::collections::HashSet::new()
             } else {
                 let (role_ids, protected_target) =
@@ -975,7 +1214,10 @@ impl ServerAuthAdminMutationProvider {
                 let Some(id) = role.id.filter(|id| !id.is_nil()) else {
                     continue;
                 };
-                if protected_roles.contains(&id) || (last_admin && role.slug != "super_admin") {
+                if protected_roles.contains(&id)
+                    || (last_admin && role.slug != "super_admin")
+                    || (for_invite && role.slug == "customer")
+                {
                     continue;
                 }
                 let (builtin, custom) = match parse_requested_role(&role.slug) {
@@ -1030,6 +1272,17 @@ impl ServerAuthAdminMutationProvider {
         .await;
         tx.rollback().await.map_err(super::internal_admin_error)?;
         let roles = roles?;
+        if for_invite
+            && let Some(policy) = policy
+            && !policy
+                .is_current(&self.db, tenant_id, &[])
+                .await
+                .map_err(super::internal_admin_error)?
+        {
+            return Err(AuthAdminMutationError::Conflict(
+                "Invitation policy changed; reload role choices".into(),
+            ));
+        }
         revalidate().await?;
         Ok(roles)
     }
@@ -1165,7 +1418,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             "users:manage required to list role destinations",
         )
         .await?;
-        self.eligible_user_role_choices(context, target_user_id)
+        self.eligible_user_role_choices(context, RoleChoicePurpose::Account { target_user_id })
             .await
     }
 
@@ -1661,6 +1914,21 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                     None
                 };
 
+            let role_history = if role_mutation_plan.is_some() {
+                Some(
+                    rustok_rbac::RoleAssignmentHistoryCapture::load_on(
+                        &tx,
+                        context.tenant_id,
+                        context.actor_id,
+                        user_id,
+                    )
+                    .await
+                    .map_err(super::internal_admin_error)?,
+                )
+            } else {
+                None
+            };
+
             // Compare normalized scalar inputs against locked persistence,
             // not request field presence. Keep explicit name clearing distinct
             // from omission and retain password/Flex mutation semantics.
@@ -1893,6 +2161,24 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             } else {
                 None
             };
+
+            if let Some(before) = role_history {
+                let generation = durable_generation.ok_or_else(|| {
+                    AuthAdminMutationError::Internal("Missing role history generation".into())
+                })?;
+                let destination = role_target.ok_or_else(|| {
+                    AuthAdminMutationError::Internal("Missing role history destination".into())
+                })?;
+                let occurred_at = crate::services::auth_lifecycle::recovery_persisted_timestamp(
+                    &tx,
+                    transition_at,
+                )
+                .map_err(map_lifecycle_error)?;
+                before
+                    .append(destination.id, &final_role, generation, occurred_at)
+                    .await
+                    .map_err(super::internal_admin_error)?;
+            }
 
             let event_bus = &self.event_bus;
 
@@ -2170,6 +2456,20 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
         }
     }
 
+    async fn list_invite_role_choices(
+        &self,
+        context: &AuthAdminMutationContext,
+    ) -> Result<Vec<UserRoleChoice>, AuthAdminMutationError> {
+        self.authorize_user(
+            context,
+            &[Permission::USERS_MANAGE],
+            "users:manage required to list invitation roles",
+        )
+        .await?;
+        self.eligible_user_role_choices(context, RoleChoicePurpose::Invitation)
+            .await
+    }
+
     async fn issue_user_invite(
         &self,
         context: &AuthAdminMutationContext,
@@ -2189,8 +2489,17 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             // A discarded attempt never publishes its token or ledger identity.
             let request_permissions = self.request_permissions(context)?;
             let request_role = self.actor_role(context).await?;
-            let (role, custom_slug) =
-                parse_requested_role(command.role.as_deref().unwrap_or("customer"))?;
+            let (role, custom_slug) = parse_requested_role(command.requested_role()?)?;
+            let target_slug = custom_slug.clone().unwrap_or_else(|| role.to_string());
+            if command
+                .role_target
+                .as_ref()
+                .is_some_and(|target| target.slug != target_slug)
+            {
+                return Err(AuthAdminMutationError::Validation(
+                    "Invitation role target must use its canonical slug".into(),
+                ));
+            }
             if !issuer_may_issue_invite(&request_permissions, &role, custom_slug.is_some()) {
                 return Err(AuthAdminMutationError::Forbidden(
                     "current invitation permission is required".to_string(),
@@ -2212,9 +2521,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             .await
             .map_err(super::internal_admin_error)?
             .filter(|user| {
-                user.is_active()
-                    && user.recovery_revision >= 0
-                    && (!runtime.settings().features.email_verification || user.is_email_verified())
+                is_eligible_invite_issuer(user, runtime.settings().features.email_verification)
             })
             .ok_or_else(|| {
                 AuthAdminMutationError::Forbidden(
@@ -2249,7 +2556,6 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                 .await
                 .map_err(super::internal_admin_error)?;
             }
-            let target_slug = custom_slug.clone().unwrap_or_else(|| role.to_string());
             let role_binding = rustok_rbac::lock_invite_role_grant_binding_on(
                 &tx,
                 context.tenant_id,
@@ -2259,6 +2565,15 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             .await
             .map_err(super::internal_admin_error)?
             .ok_or_else(|| AuthAdminMutationError::NotFound("invitation role".to_string()))?;
+            if command
+                .role_target
+                .as_ref()
+                .is_some_and(|target| target.id != role_binding.target_role_id())
+            {
+                return Err(AuthAdminMutationError::Conflict(
+                    "Invitation role changed; reopen the invitation form".into(),
+                ));
+            }
             let mut persisted_permissions = RbacService::get_user_permissions_authoritative(
                 &tx,
                 &context.tenant_id,
@@ -2378,7 +2693,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                 .map_err(super::internal_admin_error)?;
 
             return Ok(IssuedUserInviteResult {
-                invite: invite_record(expected),
+                invite: invite_record(expected, UserInviteStatus::Issued),
                 token,
             });
         }
@@ -2387,8 +2702,8 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
     async fn list_user_invites(
         &self,
         context: &AuthAdminMutationContext,
-        limit: u64,
-    ) -> Result<Vec<UserInviteRecord>, AuthAdminMutationError> {
+        query: UserInviteLedgerQuery,
+    ) -> Result<UserInviteLedgerPage, AuthAdminMutationError> {
         self.authorize_user(
             context,
             &[Permission::USERS_LIST, Permission::USERS_MANAGE],
@@ -2396,15 +2711,36 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
         )
         .await?;
 
-        let invites = auth_invites::Entity::find()
-            .filter(auth_invites::Column::TenantId.eq(context.tenant_id))
-            .order_by_desc(auth_invites::Column::CreatedAt)
-            .limit(super::clamp_auth_admin_list_limit(limit))
-            .all(&self.db)
+        let revalidate = || async {
+            crate::services::rbac_request_scope::ensure_scope_authority(
+                Some(&self.db),
+                &context.tenant_id,
+                &context.actor_id,
+            )
             .await
-            .map_err(super::internal_admin_error)?;
-
-        Ok(invites.into_iter().map(invite_record).collect())
+            .map_err(|_| AuthAdminMutationError::Unauthorized)
+        };
+        revalidate().await?;
+        // Single clock observation per page. Do not advance the credential
+        // clock's durable admission floor on this display-only request.
+        let observed_at =
+            rustok_auth::application_clock::local_now().map_err(super::internal_admin_error)?;
+        let tx = match self.db.get_database_backend() {
+            DbBackend::Postgres => {
+                self.db
+                    .begin_with_config(
+                        Some(sea_orm::IsolationLevel::RepeatableRead),
+                        Some(sea_orm::AccessMode::ReadOnly),
+                    )
+                    .await
+            }
+            _ => self.db.begin().await,
+        }
+        .map_err(super::internal_admin_error)?;
+        let page = read_invite_ledger(&tx, context.tenant_id, query, observed_at).await;
+        tx.rollback().await.map_err(super::internal_admin_error)?;
+        revalidate().await?;
+        page
     }
 
     async fn revoke_user_invite(
@@ -2508,7 +2844,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                 crate::services::auth_lifecycle::commit_auth_transaction(tx, "revoke_user_invite")
                     .await
                     .map_err(super::internal_admin_error)?;
-                return Ok(invite_record(invite));
+                return Ok(invite_record(invite, UserInviteStatus::Revoked));
             }
 
             if let Err(error) =
@@ -2570,7 +2906,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                 .await
                 .map_err(super::internal_admin_error)?;
 
-            return Ok(invite_record(expected));
+            return Ok(invite_record(expected, UserInviteStatus::Revoked));
         }
     }
 }
@@ -2596,7 +2932,7 @@ mod tests {
         status_change_requested,
     };
     use crate::services::event_bus::outbox_test_context;
-    use chrono::Utc;
+    use chrono::{DateTime, Utc};
     use rustok_auth::AuthAdminMutationError;
     use rustok_core::{UserRole, UserStatus};
     use rustok_rbac::RbacRoleMutationPolicyError;
@@ -2810,6 +3146,32 @@ mod tests {
                 .iter()
                 .any(|choice| choice.id == restricted_role.id)
         );
+        let invite_choices = with_rbac_request_scope(Some(scope()), async {
+            guarded.list_invite_role_choices(&context).await
+        })
+        .await
+        .unwrap();
+        assert!(
+            invite_choices
+                .iter()
+                .any(|choice| choice.id == target_role.id && choice.slug == target_role.slug)
+        );
+        assert!(!invite_choices.iter().any(|choice| {
+            choice.id == restricted_role.id
+                || matches!(choice.slug.as_str(), "customer" | "admin" | "super_admin")
+        }));
+        let create_only = RbacRequestScope::new(
+            tenant.id,
+            actor.id,
+            vec![Permission::USERS_CREATE],
+            UserRole::Admin,
+        );
+        let denied = with_rbac_request_scope(Some(create_only), async {
+            guarded.list_invite_role_choices(&context).await
+        })
+        .await;
+        assert!(matches!(denied, Err(AuthAdminMutationError::Forbidden(_))));
+
         assert_eq!(
             roles::Entity::find().count(&db).await.unwrap(),
             definitions_before
@@ -2859,6 +3221,37 @@ mod tests {
         })
         .await;
         assert!(matches!(denied, Err(AuthAdminMutationError::Forbidden(_))));
+
+        // A choice is tied to the role UUID that was displayed, not just
+        // to a slug an operator could encounter again after replacement.
+        let stale_invite = with_rbac_request_scope(Some(scope()), async {
+            guarded
+                .issue_user_invite(
+                    &context,
+                    rustok_auth::IssueUserInviteCommand {
+                        email: "invitee@example.test".into(),
+                        role: None,
+                        role_target: Some(rustok_auth::UserRoleTarget {
+                            id: second_role.id,
+                            slug: target_role.slug.clone(),
+                        }),
+                    },
+                )
+                .await
+        })
+        .await;
+        assert!(matches!(
+            stale_invite,
+            Err(AuthAdminMutationError::Conflict(_))
+        ));
+        assert_eq!(
+            crate::models::auth_invites::Entity::find()
+                .filter(crate::models::auth_invites::Column::TenantId.eq(tenant.id))
+                .count(&db)
+                .await
+                .unwrap(),
+            0,
+        );
 
         let mut mismatched_role = command();
         mismatched_role.role_target = Some(rustok_auth::UserRoleTarget {
@@ -3595,6 +3988,7 @@ mod tests {
                 IssueUserInviteCommand {
                     email: "invitee@example.test".to_string(),
                     role: Some("customer".to_string()),
+                    role_target: None,
                 },
             )
             .await;
@@ -3717,6 +4111,7 @@ mod tests {
                         IssueUserInviteCommand {
                             email: "invitee@example.test".to_string(),
                             role: Some("customer".to_string()),
+                            role_target: None,
                         },
                     )
                     .await
@@ -3934,14 +4329,16 @@ mod tests {
             issuer_membership_revision: Set(None),
             role_grant_binding: Set(None),
             module_policy_binding: Set(None),
-            expires_at: Set((now + chrono::Duration::hours(1)).into()),
+            expires_at: Set(DateTime::<Utc>::from_timestamp(now.timestamp() + 3_600, 0)
+                .unwrap()
+                .into()),
             revoked_at: Set(None),
             created_at: Set(now.into()),
         }
         .insert(&db)
         .await
         .unwrap();
-        auth_invite_consumptions::ActiveModel {
+        let consumed_receipt = auth_invite_consumptions::ActiveModel {
             id: Set(Uuid::new_v4()),
             tenant_id: Set(tenant.id),
             token_hash: Set(consumed_invite.token_hash.clone()),
@@ -3962,6 +4359,194 @@ mod tests {
         .await;
         assert!(matches!(result, Err(AuthAdminMutationError::Conflict(_))));
         assert_eq!(failing.0.load(Ordering::SeqCst), 3);
+
+        // The ledger projection observes the committed receipt without
+        // discarding it after expiry or needing the deleted recipient.
+        let mut other: auth_invites::ActiveModel = consumed_invite.clone().into();
+        let other_tenant = tenants::ActiveModel::new("Other", "invite-ledger-other")
+            .insert(&db)
+            .await
+            .unwrap();
+        other.id = Set(Uuid::new_v4());
+        other.tenant_id = Set(other_tenant.id);
+        other.token_hash = Set("c".repeat(64));
+        other.insert(&db).await.unwrap();
+        let later = now + chrono::Duration::hours(2);
+        let first = |limit, status| rustok_auth::UserInviteLedgerQuery {
+            limit,
+            status,
+            after: None,
+            search: None,
+            issued_from: None,
+            issued_through: None,
+        };
+        let page = super::read_invite_ledger(&db, tenant.id, first(100, None), later)
+            .await
+            .unwrap();
+        let rows = page
+            .items
+            .into_iter()
+            .map(|row| (row.id, row))
+            .collect::<std::collections::HashMap<_, _>>();
+        assert_eq!(rows.len(), 2);
+        let used = &rows[&consumed_invite.id];
+        assert_eq!(used.status, rustok_auth::UserInviteStatus::Used);
+        assert_eq!(
+            used.created_at,
+            consumed_invite.created_at.with_timezone(&Utc)
+        );
+        assert_eq!(
+            used.consumed_at,
+            Some(consumed_receipt.consumed_at.with_timezone(&Utc))
+        );
+        assert_eq!(used.revoked_at, None);
+        let revoked_row = &rows[&invite_id];
+        assert_eq!(revoked_row.status, rustok_auth::UserInviteStatus::Revoked);
+        assert_eq!(revoked_row.revoked_at, revoked.revoked_at);
+        assert_eq!(revoked_row.consumed_at, None);
+        let page = super::read_invite_ledger(&db, tenant.id, first(1, None), later)
+            .await
+            .unwrap();
+        let after = page.next_after.expect("lookahead");
+        assert_eq!(page.items[0].id, after);
+        let remaining = super::read_invite_ledger(
+            &db,
+            tenant.id,
+            rustok_auth::UserInviteLedgerQuery {
+                after: Some(after),
+                ..first(1, None)
+            },
+            later,
+        )
+        .await
+        .unwrap();
+        assert_ne!(remaining.items[0].id, after);
+        assert_eq!(remaining.next_after, None);
+        let used = super::read_invite_ledger(
+            &db,
+            tenant.id,
+            first(1, Some(rustok_auth::UserInviteStatus::Used)),
+            later,
+        )
+        .await
+        .unwrap();
+        assert_eq!(used.items[0].id, consumed_invite.id);
+        let issued = super::read_invite_ledger(
+            &db,
+            other_tenant.id,
+            first(1, Some(rustok_auth::UserInviteStatus::Issued)),
+            consumed_invite.expires_at.with_timezone(&Utc) - chrono::Duration::nanoseconds(1),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            issued.items[0].status,
+            rustok_auth::UserInviteStatus::Issued
+        );
+        let expired = super::read_invite_ledger(
+            &db,
+            other_tenant.id,
+            first(1, Some(rustok_auth::UserInviteStatus::Expired)),
+            consumed_invite.expires_at.with_timezone(&Utc),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            expired.items[0].status,
+            rustok_auth::UserInviteStatus::Expired
+        );
+
+        for (digest_char, email) in [
+            ('d', "team_ops%tag@example.test"),
+            ('e', "teamxops-tag@example.test"),
+        ] {
+            let mut entry: auth_invites::ActiveModel = consumed_invite.clone().into();
+            entry.id = Set(Uuid::new_v4());
+            entry.tenant_id = Set(other_tenant.id);
+            entry.token_hash = Set(digest_char.to_string().repeat(64));
+            entry.email = Set(email.into());
+            entry.insert(&db).await.unwrap();
+        }
+        let matches = super::read_invite_ledger(
+            &db,
+            other_tenant.id,
+            rustok_auth::UserInviteLedgerQuery {
+                search: Some(" TEAM_OPS%TAG ".into()),
+                ..first(1, Some(rustok_auth::UserInviteStatus::Issued))
+            },
+            now,
+        )
+        .await
+        .unwrap();
+        assert_eq!(matches.items.len(), 1);
+        assert_eq!(matches.items[0].email, "team_ops%tag@example.test");
+        assert_eq!(matches.next_after, None, "lookahead is filtered too");
+
+        // Filter by the UTC issuance date, not by the expiry/observation day.
+        // Exactly midnight starts the day; its final fractional second stays in it.
+        let day = now
+            .date_naive()
+            .checked_sub_days(chrono::Days::new(2))
+            .unwrap();
+        let start = day.and_time(chrono::NaiveTime::MIN).and_utc();
+        let end = start + chrono::Duration::days(1);
+        let mut expected = Vec::new();
+        for (digest_char, created_at, in_range) in [
+            ('f', start - chrono::Duration::microseconds(1), false),
+            ('1', start, true),
+            ('2', end - chrono::Duration::microseconds(1), true),
+            ('3', end, false),
+        ] {
+            let mut entry: auth_invites::ActiveModel = consumed_invite.clone().into();
+            entry.id = Set(Uuid::new_v4());
+            entry.tenant_id = Set(other_tenant.id);
+            entry.token_hash = Set(digest_char.to_string().repeat(64));
+            entry.email = Set("dates@example.test".into());
+            entry.created_at = Set(created_at.fixed_offset());
+            let saved = entry.insert(&db).await.unwrap();
+            if in_range {
+                expected.push(saved.id);
+            }
+        }
+        let query = rustok_auth::UserInviteLedgerQuery {
+            issued_from: Some(day),
+            issued_through: Some(day),
+            search: Some("dates@".into()),
+            ..first(1, Some(rustok_auth::UserInviteStatus::Issued))
+        };
+        let latest = super::read_invite_ledger(&db, other_tenant.id, query.clone(), now)
+            .await
+            .unwrap();
+        assert_eq!(latest.items[0].id, expected[1]);
+        assert_eq!(latest.next_after, Some(expected[1]));
+        let earliest = super::read_invite_ledger(
+            &db,
+            other_tenant.id,
+            rustok_auth::UserInviteLedgerQuery {
+                after: latest.next_after,
+                ..query.clone()
+            },
+            now,
+        )
+        .await
+        .unwrap();
+        assert_eq!(earliest.items[0].id, expected[0]);
+        assert_eq!(earliest.next_after, None);
+        for invalid in [
+            rustok_auth::UserInviteLedgerQuery {
+                issued_from: day.succ_opt(),
+                ..query.clone()
+            },
+            rustok_auth::UserInviteLedgerQuery {
+                issued_from: chrono::NaiveDate::from_ymd_opt(0, 1, 1),
+                ..query
+            },
+        ] {
+            assert!(matches!(
+                super::read_invite_ledger(&db, other_tenant.id, invalid, now).await,
+                Err(AuthAdminMutationError::Validation(_))
+            ));
+        }
 
         // Losing the account fence also denies a previously idempotent retry.
         users::ActiveModel {

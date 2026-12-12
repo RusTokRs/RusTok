@@ -14,6 +14,7 @@ pub use persistence::{
 };
 pub use seaorm_ports::{
     SeaOrmInstallerApplyPorts, SeaOrmInstallerBootstrapPorts, SeaOrmInstallerPorts,
+    verify_installer_identity,
 };
 
 #[cfg(test)]

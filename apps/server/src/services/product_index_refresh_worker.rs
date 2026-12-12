@@ -375,9 +375,11 @@ async fn process_consumed_delivery(
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
     consumed: ContractEventDelivery,
 ) -> std::result::Result<(), ConsumerLoopExit> {
+    // Keep the broker acknowledgement authority in this worker. Index only
+    // needs the logical refresh identity and source revision for persistence.
     let delivery = match product_index_refresh_delivery_from_envelope(
         consumed.envelope(),
-        consumed.clone(),
+        (),
         |domain| {
             runtime
                 .events
@@ -669,16 +671,16 @@ mod tests {
         .unwrap();
 
         let delivery =
-            product_index_refresh_delivery_from_envelope(&envelope, "opaque-ack", fixture_route)
+            product_index_refresh_delivery_from_envelope(&envelope, (), fixture_route)
                 .unwrap()
                 .unwrap();
 
+        let delivery: IndexSourceRefreshEventDelivery<()> = delivery;
         assert_eq!(delivery.event_id(), event_id);
         assert_eq!(delivery.key().tenant_id, tenant_id);
         assert_eq!(delivery.key().entity_id, product_id);
         assert_eq!(delivery.key().locale.as_ref().unwrap().as_str(), "en-US");
         assert_eq!(delivery.minimum_source_version(), 7);
-        assert_eq!(delivery.acknowledgement_token(), &"opaque-ack");
     }
 
     #[test]

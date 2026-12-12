@@ -5,9 +5,12 @@
 //! Provides public profile data, presentation mappings, privacy evaluation,
 //! and batched summary loading across downstream domain surfaces.
 
+#[cfg(feature = "ports")]
 pub mod api;
 
+#[cfg(feature = "ports")]
 pub use api::ProfileSummary as PublicProfileSummary;
+#[cfg(feature = "ports")]
 pub use api::{
     GqlProfileSummary, GqlProfileVisibility, ProfileSummaryAudience, ProfileSummaryReadError,
     ProfileSummaryReadResult, ProfileSummaryReader, ProfileSummaryVisibility,
@@ -35,7 +38,7 @@ mod locale_write;
 pub mod media;
 #[cfg(feature = "server")]
 mod media_write;
-#[cfg(feature = "server")]
+#[cfg(feature = "migrations")]
 pub mod migrations;
 #[cfg(feature = "server")]
 pub mod mutations;

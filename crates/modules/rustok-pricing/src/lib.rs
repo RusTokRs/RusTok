@@ -10,6 +10,7 @@ pub mod entities;
 
 pub mod dto;
 pub mod error;
+pub mod index_projection;
 pub mod integrations;
 pub mod migrations;
 pub mod module;
@@ -41,7 +42,9 @@ pub use ports::{
 pub use services::{
     ActivePriceListOption, AdminPricingPrice, AdminPricingProductDetail, AdminPricingProductList,
     AdminPricingProductListItem, AdminPricingProductTranslation, AdminPricingVariant,
-    BootstrapService, CreatePriceListOwnerInput, PriceAdjustmentKind, PriceAdjustmentPreview,
+    BasePriceRefreshConfiguration, BasePriceSweepLease, BootstrapService,
+    CreatePriceListOwnerInput, DeletedBasePriceProof, PendingBasePriceRefresh,
+    PendingBasePriceRefreshPage, PriceAdjustmentKind, PriceAdjustmentPreview,
     PriceListOwnerService, PriceListOwnerSnapshot, PriceListOwnerTranslationInput, PriceListRule,
     PriceListRuleKind, PriceListTranslationExactLocaleApply,
     PriceListTranslationExactLocaleApplyReceipt, PriceListTranslationExactLocaleError,
@@ -49,6 +52,10 @@ pub use services::{
     PriceListTranslationExactLocaleSnapshot, PriceListTranslationService, PriceResolutionContext,
     PriceResolutionSource, PricingService, ResolvedPrice, StorefrontPricingPrice,
     StorefrontPricingProductDetail, StorefrontPricingProductList, StorefrontPricingProductListItem,
-    StorefrontPricingProductTranslation, StorefrontPricingVariant, UpdatePriceListOwnerInput,
-    catalog_base_scope, legacy_amount_units,
+    StorefrontPricingProductTranslation, StorefrontPricingVariant, StorefrontVariantBasePriceItem,
+    StorefrontVariantBasePriceSnapshot, UpdatePriceListOwnerInput,
+    VersionedStorefrontVariantBasePriceItem, catalog_base_scope, legacy_amount_units,
 };
+
+// Shared signal for embedded storefront base-price callers.
+pub use rustok_pricing_ports::STOREFRONT_CARD_PRICE_READ_CLAIM;

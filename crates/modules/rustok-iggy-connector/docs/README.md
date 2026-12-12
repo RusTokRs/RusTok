@@ -85,7 +85,11 @@ Keep consumer groups and topics in place while a boundary is pending.
 ## Durable poison-delivery publication receipts
 
 The connector's neutral poison receipt records immutable broker delivery
-identity, and fences the external DLQ publication. A claim changes from
+identity scoped to its consumer group, and fences the external DLQ publication.
+The physical UUID is unchanged across groups. New claims persist a distinct
+stable group-scoped broker publication UUID; the migration preserves the
+original physical UUID as publication identity for existing receipts.
+A claim changes from
 `reserved` to `publishing` before the external send. A lost broker response,
 process exit or expired `publishing` lease does **not** prove no publication
 occurred: expired claims now return `ReconciliationRequired`, never re-claim
@@ -102,6 +106,11 @@ See [the runtime decision](../../../../DECISIONS/2026-11-12-durable-side-effect-
 Receipt reads project the partition and delivery attempt count as `BIGINT` on
 both supported databases. This keeps initial readback, conflict checks and
 acknowledgement on the same decoder.
+
+Release, publication settlement and source acknowledgement state transitions
+match the immutable delivery UUID and exact payload bytes as well as the
+consumer group and source coordinates in the atomic update. A conflicting
+identity cannot mutate an existing receipt.
 
 ## Administration
 

@@ -38,7 +38,7 @@ Deliberate public modules and exports:
 - `GetThreadDetailFilter`: query thread summary and comments.
 
 ### Domain Invariants
-- Comments owns a positive `comments.revision` BIGINT: creation starts at 1; body changes, moderation transitions and soft deletion advance it under the owner mutation lock. Identical body/status requests are no-ops. The revision is internal owner state and is not exposed as a caller-edit token.
+- Comments owns a positive `comments.revision` BIGINT: creation starts at 1; body changes, moderation transitions and soft deletion advance it under the owner mutation lock. Identical body/status requests are no-ops only after revision admission. Live reads expose the owner revision. Status and update commands require the exact positive expected revision, and reviewed deletion requires it too. Only a trusted system compensation may omit the delete revision; a user cannot bypass CAS. All three operations use thread-before-comment locking with a SQLite write fence, and exact terminal replay bypasses new CAS.
 - Comment position allocation is strictly transactional: `comment::ActiveModelBehavior` serializes on the tenant thread row and allocates the next monotonic position.
 - Unique constraint on `(thread_id, position)` prevents gap/race duplications.
 - Thread identity uniqueness: `(tenant_id, target_type, target_id)` has persistent identity locks preventing duplicate threads.
@@ -46,10 +46,12 @@ Deliberate public modules and exports:
 - Closed threads reject new comment creation.
 - Non-moderators cannot set status directly to `Spam` or `Trash`.
 
+- Comments owns a positive `comment_threads.status_revision` BIGINT. It starts at 1, advances only on open/close transitions and is checked under the thread writer fence before any transition or no-op. Counter refresh is independent. The owner port binds thread ID, status and reviewed revision to the actor-scoped receipt; exact replay returns the original summary. Native thread status commands send the reviewed revision through the selected owner port and share the retained moderation journal.
+
 ### Events / Outbox Side Effects
 - Outbox events: comment created, comment updated, comment deleted, comment status changed. The published payloads remain unchanged and do not yet carry the owner revision. The [revision authority cutover](../../../DECISIONS/2026-12-04-comment-revision-authority.md) is in progress.
 - Inbound event handling: listens for `DomainEvent::TargetDeleted` and cleans up associated comment threads.
-- Durable idempotency receipts for `CommentsThreadPort` write operations.
+- Durable idempotency receipts for `CommentsThreadPort` write operations: fence the current lease before domain writes; do not finalize or release a lease after an unconfirmed rollback. Moderation rechecks authority before replay and locks the thread before the live comment, including no-op requests.
 
 ### Errors / Failure Codes
 - `CommentsError::NotFound`: requested thread or comment not found.
@@ -58,3 +60,33 @@ Deliberate public modules and exports:
 - `CommentsError::ThreadClosed`: attempts to add comments to a closed thread.
 - `CommentsError::Database`: underlying persistence failure.
 - `CommentsError::Conflict`: thread identity conflict.
+
+### Moderation principal
+
+User moderation uses the authenticated user actor, including signed TCP
+delegation bound to the complete status request. The Comments owner enforces
+its own moderation permission before receipt admission/replay and uses that
+principal for the transactional status-change event. A service bearer does not
+authorize user-claimed moderation in the standard delegating resolver. Explicit
+system moderation remains a separate service-authority operation. Runtime
+acceptance of the new user path remains pending.
+
+The status-command error code `comments.moderation_rejected` certifies a
+failed receipt for the exact authenticated command; it is not a synonym for
+nonretryable errors. A failed receipt write is uncertain, and a later retry
+must retain the same idempotency key. The original domain failure remains
+in the durable receipt; the port preserves its error kind.
+
+### Comment command recovery
+
+The port's read-only recovery operation accepts the exact original command,
+actor context, comment ID and expected target type. It never admits or reclaims
+work. The remote transport authenticates the original write authority class
+and binds the recovery shape in the signed request. Successful update and
+moderation recovery checks target identity; deletion receipts now store target
+and author identity atomically with deletion. Older null receipts can recover
+only with a surviving tombstone proving the identity. Update/delete replay
+checks current permission, and owned-scope replay checks the author. A missing
+or unfinished receipt is not permission to mutate. A provider that lacks the
+recovery implementation returns explicit unavailability rather than dispatching
+a write. Runtime verification is pending.

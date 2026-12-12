@@ -30,7 +30,7 @@ leptos.workspace = true
 rustok-graphql.workspace = true
 leptos_axum = { workspace = true, optional = true }
 rustok-api.workspace = true
-rustok-commerce = { workspace = true, optional = true }
+rustok-commerce = { workspace = true, optional = true, features = ["server"] }
 rustok-core = { workspace = true, optional = true }
 rustok-product = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }

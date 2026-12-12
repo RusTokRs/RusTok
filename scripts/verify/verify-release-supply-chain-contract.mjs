@@ -462,10 +462,24 @@ requireMarkers("apps/server/Dockerfile.release", [
   'Acquire::Check-Valid-Until "false";',
   "--uid 10001 --gid 10001",
   "COPY --chown=10001:10001 rustok-server",
-  "release image config must not contain symlinks",
+  "mkdir --parents /app/config",
+  "chown 10001:10001 /app/config",
   "USER 10001:10001",
   'ENTRYPOINT ["/app/rustok-server"]',
 ]);
+// Config is supplied by the operator at runtime. The release image may copy
+// only the packaged executable; do not admit any second build-context input.
+const releaseImageCopies = read("apps/server/Dockerfile.release")
+  .split(/\r?\n/)
+  .map((line) => line.trim())
+  .filter((line) => /^(?:ADD|COPY)(?:\s|$)/i.test(line));
+if (
+  releaseImageCopies.length !== 1 ||
+  releaseImageCopies[0] !== "COPY --chown=10001:10001 rustok-server /app/rustok-server"
+) {
+  failures.push("apps/server/Dockerfile.release: copy only the release executable, never configuration");
+}
+
 forbidMarkers("apps/server/Dockerfile.release", [
   "FROM debian:bookworm-slim",
   "FROM debian:${DEBIAN_VERSION}-slim",

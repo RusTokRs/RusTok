@@ -68,6 +68,19 @@ mod tests {
         };
         assert_eq!(role.clone().confirm_creation(" EDITOR "), Ok(role.clone()));
         assert!(role.clone().confirm_creation("other").is_err());
+        let target = crate::model::RbacRoleTarget {
+            slug: role.slug.clone(),
+            role_id: role.id.clone().unwrap(),
+        };
+        assert_eq!(target.confirm_update(role.clone()), Ok(role.clone()));
+        assert!(
+            RbacRoleInfo {
+                is_system: true,
+                ..role.clone()
+            }
+            .confirm_creation("editor")
+            .is_err()
+        );
         for missing in [
             RbacRoleInfo {
                 id: None,
@@ -78,11 +91,20 @@ mod tests {
                 ..role.clone()
             },
             RbacRoleInfo {
-                metadata_snapshot: String::new(),
+                metadata_snapshot: " ".into(),
+                ..role.clone()
+            },
+            RbacRoleInfo {
+                id: Some(uuid::Uuid::nil().to_string()),
+                ..role.clone()
+            },
+            RbacRoleInfo {
+                inactive_permissions: vec!["users:read".into()],
                 ..role
             },
         ] {
-            assert!(missing.confirm_creation("editor").is_err());
+            assert!(missing.clone().confirm_creation("editor").is_err());
+            assert!(target.confirm_update(missing).is_err());
         }
     }
 

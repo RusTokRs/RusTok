@@ -42,7 +42,7 @@ mod-marketplace = ["dep:rustok-marketplace", "mod-marketplace_seller", "mod-mark
 mod-accounting = ["dep:rustok-accounting"]
 mod-moderation = ["dep:rustok-moderation"]
 mod-content = ["dep:rustok-content", "rustok-content/graphql", "rustok-content-orchestration/mod-content"]
-mod-blog = ["dep:rustok-blog", "dep:rustok-content", "mod-content", "mod-taxonomy", "rustok-content-orchestration/mod-blog"]
+mod-blog = ["dep:rustok-manifest", "dep:rustok-blog", "dep:rustok-content", "mod-content", "mod-taxonomy", "rustok-content-orchestration/mod-blog"]
 mod-tasks = ["dep:rustok-tasks"]
 mod-calendar = ["dep:rustok-calendar"]
 mod-calls = ["dep:rustok-calls"]
@@ -94,6 +94,7 @@ rustok-core.workspace = true
 rustok-api = { workspace = true, features = ["runtime"] }
 rustok-runtime.workspace = true
 rustok-modules.workspace = true
+rustok-manifest = { workspace = true, optional = true }
 rustok-auth.workspace = true
 rustok-cache.workspace = true
 rustok-channel.workspace = true
@@ -119,16 +120,16 @@ rustok-groups = { path = "../rustok-groups", optional = true }
 rustok-region = { workspace = true, optional = true }
 rustok-pricing = { workspace = true, optional = true }
 rustok-inventory = { workspace = true, optional = true }
-rustok-order = { workspace = true, optional = true }
+rustok-order = { workspace = true, optional = true, features = ["server"] }
 rustok-payment = { workspace = true, optional = true }
 rustok-fulfillment = { workspace = true, optional = true }
-rustok-commerce = { workspace = true, optional = true, default-features = false }
+rustok-commerce = { workspace = true, optional = true, default-features = false, features = ["server"] }
 rustok-marketplace-seller = { workspace = true, optional = true }
 rustok-marketplace-listing = { workspace = true, optional = true }
-rustok-marketplace-allocation = { workspace = true, optional = true }
-rustok-marketplace-commission = { workspace = true, optional = true }
-rustok-marketplace-balance = { workspace = true, optional = true }
-rustok-marketplace-payout = { workspace = true, optional = true }
+rustok-marketplace-allocation = { workspace = true, optional = true, features = ["server"] }
+rustok-marketplace-commission = { workspace = true, optional = true, features = ["server"] }
+rustok-marketplace-balance = { workspace = true, optional = true, features = ["server"] }
+rustok-marketplace-payout = { workspace = true, optional = true, features = ["server"] }
 rustok-marketplace = { workspace = true, optional = true }
 rustok-accounting = { workspace = true, optional = true }
 rustok-moderation = { workspace = true, optional = true, features = ["server"] }

@@ -119,21 +119,23 @@ for (const endpoint of [
 ]) {
   assertContains(nativeAdapter, endpoint, `${nativeAdapterPath}: native adapter must own ${endpoint} endpoint`);
 }
+assertContains(cargoToml, /^rustok-profiles-ports\s*=/m, `${cargoPath}: use the Profiles contract crate`);
+assertNotContains(cargoToml, /^rustok-profiles\s*=/m, `${cargoPath}: do not depend on Profiles runtime`);
 assertContains(nativeAdapter, "HostRuntimeContext", `${nativeAdapterPath}: native adapter must consume neutral host runtime context`);
 assertContains(nativeAdapter, "runtime_ctx.db_clone()", `${nativeAdapterPath}: native adapter must build services from the neutral DB handle`);
 assertContains(
   nativeAdapter,
-  "rustok_profiles::ProfilePresentationService",
-  `${nativeAdapterPath}: customer profile enrichment must use the Profiles owner presentation service`,
+  "Arc<dyn rustok_profiles_ports::ProfileSummaryReader>",
+  `${nativeAdapterPath}: customer profile enrichment must obtain the Profiles owner port from the host`,
 );
 assertContains(
   nativeAdapter,
-  "ProfileAccessAudience::TrustedService { actor_id: None }",
+  "ProfileSummaryAudience::TrustedService { actor_id: None }",
   `${nativeAdapterPath}: service principals must not claim profile ownership`,
 );
 assertContains(
   nativeAdapter,
-  "ProfileAccessAudience::Authenticated {",
+  "ProfileSummaryAudience::Authenticated {",
   `${nativeAdapterPath}: human operators must use an authenticated profile audience`,
 );
 assertContains(
@@ -143,12 +145,13 @@ assertContains(
 );
 assertNotContains(
   nativeAdapter,
-  "rustok_profiles::ProfileService",
+  "rustok_profiles::",
   `${nativeAdapterPath}: custom-host presentation must not pass raw ProfileService`,
 );
-const audienceFactoryCalls = nativeAdapter.match(/profile_service\(&runtime_ctx, &auth\)/g) ?? [];
-if (audienceFactoryCalls.length < 3) {
-  fail(`${nativeAdapterPath}: detail/create/update must all construct audience-bound profile presentation`);
+assertContains(nativeAdapter, "audience: profile_audience(auth)", `${nativeAdapterPath}: enrichment must pass the request audience`);
+const enrichmentCalls = nativeAdapter.match(/load_customer_detail\(\s*&customer_service,\s*&runtime_ctx,\s*&tenant,\s*&auth,/g) ?? [];
+if (enrichmentCalls.length !== 3) {
+  fail(`${nativeAdapterPath}: detail/create/update must all use host-composed profile enrichment`);
 }
 
 assertContains(

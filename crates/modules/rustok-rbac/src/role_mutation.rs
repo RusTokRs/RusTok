@@ -181,7 +181,9 @@ fn plan_user_role_mutation_with_membership(
         return Err(RbacRoleMutationPolicyError::LastActiveSuperAdmin);
     }
 
-    if facts.assignment_is_exact && facts.target_role == facts.requested_role {
+    // Effective rank is for authorization, not membership equality. A
+    // built-in role may carry grants that project to a higher rank.
+    if facts.assignment_is_exact {
         return Ok(RbacRoleMutationOutcome::Noop);
     }
 
@@ -803,7 +805,7 @@ async fn lock_role_row_on(
     }
 }
 
-async fn load_tenant_role_memberships_on<C: sea_orm::ConnectionTrait>(
+pub(crate) async fn load_tenant_role_memberships_on<C: sea_orm::ConnectionTrait>(
     db: &C,
     tenant_id: Uuid,
     user_id: Uuid,
@@ -2195,6 +2197,26 @@ mod tests {
         assert_eq!(
             plan.integration_event(5).unwrap().event_type(),
             RBAC_EVENT_USER_ROLE_ASSIGNMENT_REPAIRED
+        );
+    }
+
+    #[test]
+    fn exact_assignment_is_noop_even_when_grants_imply_a_higher_rank() {
+        let mut exact = facts();
+        exact.actor_role = UserRole::SuperAdmin;
+        exact.target_role = UserRole::Admin;
+        exact.requested_role = UserRole::Manager;
+        exact.assignment_is_exact = true;
+        assert_eq!(
+            plan_user_role_mutation(exact.clone()).unwrap(),
+            RbacRoleMutationOutcome::Noop,
+        );
+
+        // The exact membership does not bypass target-management authority.
+        exact.actor_role = UserRole::Admin;
+        assert_eq!(
+            plan_user_role_mutation(exact).unwrap_err(),
+            RbacRoleMutationPolicyError::CannotManagePeerOrHigherUser,
         );
     }
 

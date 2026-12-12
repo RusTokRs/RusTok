@@ -15,21 +15,39 @@ rustdoc-args = ["--cfg", "docsrs"]
 [lints]
 workspace = true
 
+[features]
+default = ["server"]
+migrations = ["dep:async-trait", "dep:rustok-core", "dep:sea-orm-migration"]
+server = [
+    "migrations",
+    "dep:chrono",
+    "dep:hex",
+    "dep:rustok-api",
+    "dep:rustok-marketplace-balance",
+    "dep:sea-orm",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:sha2",
+    "dep:thiserror",
+    "dep:utoipa",
+    "dep:uuid",
+]
+
 [dependencies]
-async-trait.workspace = true
-chrono.workspace = true
-hex.workspace = true
-rustok-api.workspace = true
-rustok-core.workspace = true
-rustok-marketplace-balance = { path = "../rustok-marketplace-balance" }
-sea-orm.workspace = true
-sea-orm-migration.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-sha2.workspace = true
-thiserror.workspace = true
-utoipa = { workspace = true, features = ["uuid", "chrono"] }
-uuid.workspace = true
+async-trait = { workspace = true, optional = true }
+chrono = { workspace = true, optional = true }
+hex = { workspace = true, optional = true }
+rustok-api = { workspace = true, optional = true }
+rustok-core = { workspace = true, optional = true }
+rustok-marketplace-balance = { workspace = true, optional = true, features = ["server"] }
+sea-orm = { workspace = true, optional = true }
+sea-orm-migration = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
+utoipa = { workspace = true, features = ["uuid", "chrono"], optional = true }
+uuid = { workspace = true, optional = true }
 
 [dev-dependencies]
 tokio.workspace = true

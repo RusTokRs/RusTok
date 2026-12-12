@@ -286,3 +286,126 @@ async fn single_summary_uses_the_same_policy_as_the_batch_path() {
     .expect("owner should receive the private summary");
     assert_eq!(owner.user_id, private_id);
 }
+
+#[tokio::test]
+async fn mention_port_returns_only_admitted_identities_in_the_requested_tenant() {
+    use rustok_profiles_ports::ProfileMentionReader;
+
+    let db = support::setup_profiles_test_db().await;
+    let reader = ProfileService::new(db.clone());
+    let tenant = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    let public = Uuid::new_v4();
+    let authenticated = Uuid::new_v4();
+    let hidden = Uuid::new_v4();
+
+    for (profile_tenant, id, handle, visibility) in [
+        (tenant, public, "public-user", ProfileVisibility::Public),
+        (
+            tenant,
+            authenticated,
+            "members-only",
+            ProfileVisibility::Authenticated,
+        ),
+        (
+            tenant,
+            Uuid::new_v4(),
+            "private-user",
+            ProfileVisibility::Private,
+        ),
+        (
+            tenant,
+            Uuid::new_v4(),
+            "followers-user",
+            ProfileVisibility::FollowersOnly,
+        ),
+        (tenant, hidden, "hidden-user", ProfileVisibility::Public),
+        (
+            other,
+            Uuid::new_v4(),
+            "different-tenant",
+            ProfileVisibility::Public,
+        ),
+    ] {
+        create_profile(&db, profile_tenant, id, handle, handle, visibility).await;
+    }
+    hide_profile(&db, tenant, hidden).await;
+    let handles = [
+        "public-user",
+        "members-only",
+        "private-user",
+        "followers-user",
+        "hidden-user",
+        "different-tenant",
+        "missing-user",
+    ]
+    .map(str::to_string);
+    let targets = reader
+        .find_mention_targets(tenant, &handles, Some("en"), Some("en"))
+        .await
+        .expect("mention identities");
+    assert_eq!(targets.len(), 2);
+    for (handle, user_id) in [("public-user", public), ("members-only", authenticated)] {
+        let target = &targets[handle];
+        assert_eq!((target.tenant_id, target.user_id), (tenant, user_id));
+        assert_eq!(target.handle, handle);
+    }
+}
+
+#[tokio::test]
+async fn mention_revalidation_uses_uncommitted_state_on_the_caller_transaction() {
+    use rustok_profiles_ports::ProfileMentionTransactionReader;
+    use sea_orm::TransactionTrait;
+
+    let db = support::setup_profiles_test_db().await;
+    let reader: std::sync::Arc<dyn ProfileMentionTransactionReader> =
+        std::sync::Arc::new(ProfileService::new(db.clone()));
+    let tenant = Uuid::new_v4();
+    let user = Uuid::new_v4();
+    create_profile(
+        &db,
+        tenant,
+        user,
+        "alice",
+        "Alice",
+        ProfileVisibility::Public,
+    )
+    .await;
+    let handles = ["alice".to_string(), " ALICE ".to_string()];
+    let txn = db.begin().await.expect("Forum owner's transaction");
+    let eligible = reader
+        .find_mention_targets_in_tx(&txn, tenant, &handles)
+        .await
+        .expect("eligible mention");
+    assert_eq!(eligible.len(), 1);
+    assert_eq!(eligible["alice"].user_id, user);
+    let profile = entities::profile::Entity::find_by_id(user)
+        .one(&txn)
+        .await
+        .expect("profile lookup")
+        .expect("profile exists");
+    let mut profile: entities::profile::ActiveModel = profile.into();
+    profile.status = Set(ProfileStatus::Hidden);
+    profile.update(&txn).await.expect("uncommitted revocation");
+
+    let rejected = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        reader.find_mention_targets_in_tx(&txn, tenant, &handles),
+    )
+    .await
+    .expect("recheck must not wait for a second connection")
+    .expect("transactional mention recheck");
+    assert!(rejected.is_empty());
+    txn.rollback().await.expect("rollback");
+
+    let txn = db.begin().await.expect("fresh transaction");
+    assert_eq!(
+        reader
+            .find_mention_targets_in_tx(&txn, tenant, &handles)
+            .await
+            .expect("rolled-back profile stays eligible")["alice"]
+            .user_id,
+        user
+    );
+    txn.rollback().await.expect("close read transaction");
+}

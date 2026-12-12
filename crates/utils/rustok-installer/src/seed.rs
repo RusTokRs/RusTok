@@ -192,6 +192,7 @@ pub trait SeedTenantPort: Send + Sync {
 ///
 /// Implementations must not return success unless both the identity and its
 /// requested RBAC role are durable. Database adapters should use one transaction.
+/// Reusing a bootstrap email must not elevate an existing user's privileges.
 #[async_trait]
 pub trait SeedPrincipalPort: Send + Sync {
     async fn ensure_seed_principal(
@@ -199,26 +200,6 @@ pub trait SeedPrincipalPort: Send + Sync {
         request: SeedUserRequest,
         role: UserRole,
     ) -> Result<SeedUser, SeedExecutionError>;
-}
-
-/// Legacy split identity port retained for adapters outside the typed executor.
-#[async_trait]
-pub trait SeedIdentityPort: Send + Sync {
-    async fn ensure_seed_user(
-        &self,
-        request: SeedUserRequest,
-    ) -> Result<SeedUser, SeedExecutionError>;
-}
-
-/// Legacy split role port retained for adapters outside the typed executor.
-#[async_trait]
-pub trait SeedRolePort: Send + Sync {
-    async fn assign_seed_role(
-        &self,
-        tenant_id: Uuid,
-        user_id: Uuid,
-        role: UserRole,
-    ) -> Result<(), SeedExecutionError>;
 }
 
 #[async_trait]

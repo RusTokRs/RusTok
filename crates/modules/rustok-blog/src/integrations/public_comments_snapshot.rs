@@ -74,8 +74,7 @@ pub async fn list_public_comments_with_snapshot(
     page: u64,
     per_page: u64,
 ) -> BlogResult<PublicCommentsRead> {
-    let page = page.max(1);
-    let per_page = per_page.clamp(1, 100);
+    let (page, per_page) = crate::dto::bounded_public_comment_page(page, per_page);
     service
         .ensure_public_post_visible(tenant_id, post_id, public_channel_slug)
         .await?;

@@ -57,11 +57,11 @@ uuid.workspace = true
 rustok-outbox.workspace = true
 rustok-cart.workspace = true
 rustok-channel.workspace = true
-rustok-commerce.workspace = true
+rustok-commerce = { workspace = true, features = ["server"] }
 rustok-customer.workspace = true
 rustok-fulfillment.workspace = true
 rustok-inventory.workspace = true
-rustok-order.workspace = true
+rustok-order = { workspace = true, features = ["server"] }
 rustok-payment.workspace = true
 rustok-pricing.workspace = true
 rustok-product.workspace = true

@@ -15,7 +15,7 @@ use rustok_core::search_projection::{
     SearchProjectionSource, SearchProjectionSourceFactory,
 };
 use rustok_core::{Error, ModuleRuntimeExtensions, Result};
-use rustok_profiles::{ProfileSummaryAudience, ProfileSummaryReader};
+use rustok_profiles_ports::{ProfileSummaryAudience, ProfileSummaryReader};
 
 use crate::domain::state_machine::BlogPostStatus;
 use crate::dto::PublishedPostCursor;
@@ -28,7 +28,7 @@ use crate::services::category::name_projection::{
     BlogCategoryProjectionInfo, load_category_projections_map,
 };
 use crate::services::post::{
-    apply_public_post_channel_filter, normalize_public_channel_slug, published_post_versions,
+    apply_public_post_channel_filter, normalize_public_channel_slug, published_post_source_stamps,
 };
 use crate::services::post::{
     order_published_post_scan, published_post_scan_after_condition, published_post_scan_cursor,
@@ -419,13 +419,17 @@ impl BlogSearchProjectionSource {
         // Never publish mixed revisions (for example a formerly published
         // row with newly edited private translations). A changed source is a
         // retryable projection failure, not a successful empty replacement.
-        let versions = published_post_versions(&self.db, tenant_id, &post_ids)
+        // Comment count has independent owner projection updates. Compare its
+        // value too, but do not reject an unchanged count merely because an
+        // event receipt advanced the comment projection generation.
+        let stamps = published_post_source_stamps(&self.db, tenant_id, &post_ids)
             .await
             .map_err(|error| Error::External(error.to_string()))?;
-        if posts
-            .iter()
-            .any(|post| versions.get(&post.id) != Some(&post.version))
-        {
+        if posts.iter().any(|post| {
+            stamps.get(&post.id).is_none_or(|stamp| {
+                stamp.version != post.version || stamp.comment_count != post.comment_count
+            })
+        }) {
             return Err(Error::External(
                 "Blog Search source changed while projecting; retry the refresh".into(),
             ));
@@ -653,6 +657,57 @@ impl SearchProjectionSource for BlogSearchProjectionSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+
+    #[tokio::test]
+    async fn search_projection_rejects_stale_comment_count_without_editorial_revision_change() {
+        use crate::tests::hardening::{admin, create_draft_post, post_service, setup_hardening_schema};
+        use sea_orm::{ActiveModelTrait, Set};
+
+        let (db, events) = setup_hardening_schema().await;
+        let tenant_id = Uuid::new_v4();
+        let post_id = create_draft_post(&db, &events, tenant_id, "search-count-fence").await;
+        post_service(&db, &events)
+            .publish_post(tenant_id, post_id, admin())
+            .await
+            .unwrap();
+        let source = BlogSearchProjectionSource::new(
+            db.clone(),
+            None,
+            Arc::new(NoopBlogTaxonomyPort),
+        );
+        let snapshot = blog_post::Entity::find_by_id(post_id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+
+        // A receipt that advances the derived generation without changing its
+        // count does not invalidate the actual Search document.
+        let mut post: blog_post::ActiveModel = snapshot.clone().into();
+        post.comment_projection_revision = Set(snapshot.comment_projection_revision + 1);
+        post.update(&db).await.unwrap();
+        let unchanged = source
+            .project_posts(tenant_id, std::slice::from_ref(&snapshot))
+            .await
+            .unwrap();
+        assert_eq!(unchanged.len(), 1);
+
+        // Comments reconciliation changes the count without advancing the
+        // post's business version. A stale source snapshot must be retried.
+        let mut post: blog_post::ActiveModel = snapshot.clone().into();
+        post.comment_count = Set(2);
+        post.comment_projection_revision = Set(snapshot.comment_projection_revision + 2);
+        let current = post.update(&db).await.unwrap();
+        assert_eq!(current.version, snapshot.version);
+        assert!(matches!(
+            source.project_posts(tenant_id, &[snapshot]).await,
+            Err(Error::External(_))
+        ));
+        let documents = source.project_posts(tenant_id, &[current]).await.unwrap();
+        assert_eq!(documents.len(), 1);
+        assert_eq!(documents[0].payload["comment_count"], 2);
+    }
 
     #[test]
     fn factory_exposes_blog_module() {

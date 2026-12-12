@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use rustok_iggy_connector::migrations::{
-    ConsumerPoisonIdentity, ConsumerPoisonPublishClaim, ConsumerPoisonReceiptError,
-    ConsumerPoisonReceiptStore,
+    ConsumerPoisonIdentity, ConsumerPoisonReceipt,
+    ConsumerPoisonReceiptState, ConsumerPoisonReceiptStore,
 };
 use rustok_search::{
     FORUM_SEARCH_CONTRACT_CONSUMER_GROUP, FORUM_SEARCH_CONTRACT_TOPIC, ForumSearchContractIngress,
@@ -13,6 +13,8 @@ use rustok_search::{
 };
 use rustok_events_module::{
     ConsumerLoopExit, ConsumerRetryPolicy, ContractConsumer, ContractDecodeFailure,
+    NeutralPoisonError, NeutralPoisonPolicy, establish_neutral_poison_result,
+    lookup_neutral_poison_receipt,
     ContractDelivery, ContractEventDelivery, ContractPoison, DEFAULT_CONSUMER_IDLE_POLL_MS,
     consumer_idle_poll,
     finish_iggy_consumer,
@@ -33,8 +35,6 @@ use crate::services::stop_handle::{
 
 const ENABLE_ENV: &str = "RUSTOK_FORUM_SEARCH_CONTRACT_CONSUMER_ENABLED";
 const IDLE_POLL_ENV: &str = "RUSTOK_FORUM_SEARCH_CONTRACT_CONSUMER_IDLE_POLL_MS";
-const POISON_PUBLISH_LEASE: Duration = Duration::from_secs(30);
-const POISON_CLAIM_BUSY_CODE: &str = "iggy.connector.poison_claim_busy";
 static FORUM_SEARCH_CONTRACT_WORKER_INSTANCE_IDS: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Debug)]
@@ -328,6 +328,32 @@ async fn process_contract_event(
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
     consumed: ContractEventDelivery,
 ) -> std::result::Result<(), ConsumerLoopExit> {
+    // A durable poison decision takes precedence over a new owner effect,
+    // even when a previously rejected envelope would now pass admission.
+    let identity = group.neutral_event_identity(&consumed).map_err(|_| {
+        ConsumerLoopExit::Failed("forum_search_semantic_poison_identity_failed")
+    })?;
+    if let Some(receipt) = lookup_poison_receipt(poison_receipts, &identity, config, stop_rx).await? {
+        return match receipt.state {
+            ConsumerPoisonReceiptState::Published | ConsumerPoisonReceiptState::Acknowledged => {
+                acknowledge_event_with_receipt(group, poison_receipts, config, stop_rx, &consumed).await
+            }
+            ConsumerPoisonReceiptState::Reserved | ConsumerPoisonReceiptState::Publishing => {
+                terminalize_semantic_poison(
+                    group,
+                    poison_receipts,
+                    poison_publisher_id,
+                    config,
+                    stop_rx,
+                    &consumed,
+                    &identity,
+                    &receipt.stable_error_code,
+                    receipt.first_delivery_attempt_count,
+                ).await
+            }
+        };
+    }
+
     let mut attempt = 1;
     loop {
         match ingress.ingest(consumed.envelope()).await {
@@ -388,6 +414,7 @@ async fn process_contract_event(
                     config,
                     stop_rx,
                     &consumed,
+                    &identity,
                     error.stable_code(),
                     attempt,
                 )
@@ -405,14 +432,11 @@ async fn terminalize_semantic_poison(
     config: &ForumSearchContractWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
     consumed: &ContractEventDelivery,
-    stable_error_code: &'static str,
+    identity: &ConsumerPoisonIdentity,
+    stable_error_code: &str,
     observed_attempts: u32,
 ) -> std::result::Result<(), ConsumerLoopExit> {
-    let (identity, poison) = semantic_poison_descriptor(
-        consumed,
-        stable_error_code,
-        observed_attempts,
-    )
+    let poison = consumed.semantic_poison(stable_error_code, observed_attempts)
     .map_err(|_error| {
         tracing::error!(
             typed_envelope_id = %consumed.envelope().id(),
@@ -428,13 +452,11 @@ async fn terminalize_semantic_poison(
         poison_publisher_id,
         config,
         stop_rx,
-        &identity,
+        identity,
         &poison,
-        stable_error_code,
-        observed_attempts,
     )
     .await?;
-    acknowledge_event_with_receipt(group, poison_receipts, &identity, config, stop_rx, consumed)
+    acknowledge_event_with_receipt(group, poison_receipts, config, stop_rx, consumed)
         .await
 }
 
@@ -448,17 +470,16 @@ async fn process_decode_failure(
     failure: ContractDecodeFailure,
 ) -> std::result::Result<(), ConsumerLoopExit> {
     let poison = failure.poison();
-    let identity = match poison_receipt_identity(&poison) {
+    let identity = match group.neutral_poison_identity(&poison) {
         Ok(identity) => identity,
         Err(error) => {
             tracing::error!(
-                error_code = error.stable_code(),
+                ?error,
                 "Forum Search raw poison identity failed; broker offset remains uncommitted"
             );
             return Err(ConsumerLoopExit::Failed("forum_search_raw_poison_identity_failed"));
         }
     };
-    let stable_error_code = failure.stable_error_code();
     establish_poison_result(
         group,
         poison_receipts,
@@ -467,45 +488,16 @@ async fn process_decode_failure(
         stop_rx,
         &identity,
         &poison,
-        stable_error_code,
-        1,
     )
     .await?;
     acknowledge_decode_failure_with_receipt(
         group,
         poison_receipts,
-        &identity,
         config,
         stop_rx,
         &failure,
     )
     .await
-}
-
-fn semantic_poison_descriptor(
-    consumed: &ContractEventDelivery,
-    stable_error_code: &'static str,
-    observed_attempts: u32,
-) -> std::result::Result<(ConsumerPoisonIdentity, ContractPoison), String> {
-    let poison = consumed
-        .semantic_poison(stable_error_code, observed_attempts)
-        .map_err(|error| error.to_string())?;
-    let identity = poison_receipt_identity(&poison).map_err(|error| error.to_string())?;
-    Ok((identity, poison))
-}
-
-fn poison_receipt_identity(
-    poison: &ContractPoison,
-) -> std::result::Result<ConsumerPoisonIdentity, ConsumerPoisonReceiptError> {
-    ConsumerPoisonIdentity::new(
-        poison.delivery_id(),
-        FORUM_SEARCH_CONTRACT_CONSUMER_GROUP,
-        poison.stream(),
-        poison.topic(),
-        poison.partition(),
-        poison.offset(),
-        poison.raw_payload().to_vec(),
-    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -517,113 +509,26 @@ async fn establish_poison_result(
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
     identity: &ConsumerPoisonIdentity,
     poison: &ContractPoison,
-    stable_error_code: &'static str,
-    observed_attempts: u32,
 ) -> std::result::Result<(), ConsumerLoopExit> {
-    let continuing_receipt =
-        match lookup_poison_receipt(poison_receipts, identity, config, stop_rx).await {
-            Ok(value) => value,
-            Err(exit) => return Err(exit),
-        };
-    if !config.dlq_enabled && !continuing_receipt {
-        tracing::error!(
-            error_code = stable_error_code,
-            "Forum Search poison cannot choose a new terminal result while DLQ is disabled; broker offset remains uncommitted"
-        );
-        return Err(ConsumerLoopExit::Failed("forum_search_poison_terminalization_failed"));
-    }
+    establish_neutral_poison_result(
+        group, poison_receipts, poison_publisher_id, neutral_policy(config),
+        stop_rx, identity, poison,
+    ).await.map(|_| ()).map_err(forum_poison_exit)
+}
 
-    let mut attempt = 1;
-    loop {
-        match poison_receipts
-            .reserve_and_claim(
-                identity,
-                stable_error_code,
-                observed_attempts.max(1),
-                poison_publisher_id,
-                POISON_PUBLISH_LEASE,
-            )
-            .await
-        {
-            Ok(ConsumerPoisonPublishClaim::AlreadyPublished)
-            | Ok(ConsumerPoisonPublishClaim::AlreadyAcknowledged) => return Ok(()),
-            Ok(ConsumerPoisonPublishClaim::Busy) if config.retry.can_retry(attempt) => {
-                let delay_ms = config.retry.retry_delay_ms(attempt);
-                tracing::warn!(
-                    error_code = POISON_CLAIM_BUSY_CODE,
-                    attempt,
-                    retry_delay_ms = delay_ms,
-                    "Forum Search poison receipt is owned by another publisher"
-                );
-                if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await {
-                    return Err(ConsumerLoopExit::Stopped);
-                }
-                attempt += 1;
-            }
-            Ok(ConsumerPoisonPublishClaim::Busy) => {
-                tracing::error!(
-                    error_code = POISON_CLAIM_BUSY_CODE,
-                    attempts = attempt,
-                    "Forum Search poison receipt remained busy; broker offset remains uncommitted"
-                );
-                return Err(ConsumerLoopExit::Failed("forum_search_poison_terminalization_failed"));
-            }
-            Ok(ConsumerPoisonPublishClaim::ReconciliationRequired) => {
-                tracing::error!(
-                    error_code = "forum_search_poison_reconciliation_required",
-                    "Forum Search poison DLQ publication outcome is unresolved after its lease; automatic replay is forbidden and source offset remains uncommitted"
-                );
-                return Err(ConsumerLoopExit::Failed("forum_search_poison_terminalization_failed"));
-            }
-            Ok(ConsumerPoisonPublishClaim::Claimed) => {
-                match group.publish_poison(poison).await {
-                    Ok(()) => {
-                        return mark_poison_published(
-                            poison_receipts,
-                            identity,
-                            poison_publisher_id,
-                            config,
-                            stop_rx,
-                        )
-                        .await;
-                    }
-                    Err(_error) => {
-                        // An external send error can mean the broker accepted
-                        // the message while its response was lost. Never
-                        // release the durable publishing claim or retry that
-                        // side effect without reconciliation evidence.
-                        tracing::error!(
-                            error_code = stable_error_code,
-                            failure_code = "forum_search_dlq_publication_ambiguous",
-                            attempt,
-                            "Forum Search DLQ publication outcome is uncertain; retaining the claim and uncommitted source offset for reconciliation"
-                        );
-                        return Err(ConsumerLoopExit::Failed("forum_search_poison_terminalization_failed"));
-                    }
-                }
-            }
-            Err(error) if error.is_retryable() && config.retry.can_retry(attempt) => {
-                let delay_ms = config.retry.retry_delay_ms(attempt);
-                tracing::warn!(
-                    error_code = error.stable_code(),
-                    attempt,
-                    retry_delay_ms = delay_ms,
-                    "Forum Search poison receipt persistence failed; retaining broker offset"
-                );
-                if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await {
-                    return Err(ConsumerLoopExit::Stopped);
-                }
-                attempt += 1;
-            }
-            Err(error) => {
-                tracing::error!(
-                    error_code = error.stable_code(),
-                    attempts = attempt,
-                    "Forum Search poison receipt failed; broker offset remains uncommitted"
-                );
-                return Err(ConsumerLoopExit::Failed("forum_search_poison_terminalization_failed"));
-            }
-        }
+fn neutral_policy(config: &ForumSearchContractWorkerConfig) -> NeutralPoisonPolicy {
+    NeutralPoisonPolicy { retry: config.retry, dlq_enabled: config.dlq_enabled, metrics_consumer: None }
+}
+
+fn forum_poison_exit(error: NeutralPoisonError) -> ConsumerLoopExit {
+    if error != NeutralPoisonError::Stopped {
+        tracing::warn!(?error, "Forum Search neutral poison operation did not complete");
+    }
+    match error {
+        NeutralPoisonError::Stopped => ConsumerLoopExit::Stopped,
+        NeutralPoisonError::Lookup => ConsumerLoopExit::Failed("forum_search_poison_receipt_lookup_failed"),
+        NeutralPoisonError::Settlement => ConsumerLoopExit::Failed("forum_search_poison_receipt_mark_failed"),
+        _ => ConsumerLoopExit::Failed("forum_search_poison_terminalization_failed"),
     }
 }
 
@@ -632,73 +537,9 @@ async fn lookup_poison_receipt(
     identity: &ConsumerPoisonIdentity,
     config: &ForumSearchContractWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
-) -> std::result::Result<bool, ConsumerLoopExit> {
-    let mut attempt = 1;
-    loop {
-        match poison_receipts.find(identity).await {
-            Ok(receipt) => return Ok(receipt.is_some()),
-            Err(error) if error.is_retryable() && config.retry.can_retry(attempt) => {
-                let delay_ms = config.retry.retry_delay_ms(attempt);
-                tracing::warn!(
-                    error_code = error.stable_code(),
-                    attempt,
-                    retry_delay_ms = delay_ms,
-                    "Forum Search poison receipt lookup failed; retaining broker offset"
-                );
-                if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await {
-                    return Err(ConsumerLoopExit::Stopped);
-                }
-                attempt += 1;
-            }
-            Err(error) => {
-                tracing::error!(
-                    error_code = error.stable_code(),
-                    attempts = attempt,
-                    "Forum Search poison receipt lookup failed; broker offset remains uncommitted"
-                );
-                return Err(ConsumerLoopExit::Failed("forum_search_poison_receipt_lookup_failed"));
-            }
-        }
-    }
-}
-
-async fn mark_poison_published(
-    poison_receipts: &ConsumerPoisonReceiptStore,
-    identity: &ConsumerPoisonIdentity,
-    poison_publisher_id: Uuid,
-    config: &ForumSearchContractWorkerConfig,
-    stop_rx: &mut tokio::sync::watch::Receiver<bool>,
-) -> std::result::Result<(), ConsumerLoopExit> {
-    let mut attempt = 1;
-    loop {
-        match poison_receipts
-            .mark_published(identity, poison_publisher_id)
-            .await
-        {
-            Ok(()) => return Ok(()),
-            Err(error) if error.is_retryable() && config.retry.can_retry(attempt) => {
-                let delay_ms = config.retry.retry_delay_ms(attempt);
-                tracing::warn!(
-                    error_code = error.stable_code(),
-                    attempt,
-                    retry_delay_ms = delay_ms,
-                    "Forum Search poison bytes were published; retrying durable published state only"
-                );
-                if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await {
-                    return Err(ConsumerLoopExit::Stopped);
-                }
-                attempt += 1;
-            }
-            Err(error) => {
-                tracing::error!(
-                    error_code = error.stable_code(),
-                    attempts = attempt,
-                    "Forum Search poison publication succeeded but durable state failed; broker offset remains uncommitted"
-                );
-                return Err(ConsumerLoopExit::Failed("forum_search_poison_receipt_mark_failed"));
-            }
-        }
-    }
+) -> std::result::Result<Option<ConsumerPoisonReceipt>, ConsumerLoopExit> {
+    lookup_neutral_poison_receipt(poison_receipts, identity, neutral_policy(config), stop_rx)
+        .await.map_err(forum_poison_exit)
 }
 
 async fn acknowledge_event(
@@ -741,66 +582,31 @@ async fn acknowledge_event(
 async fn acknowledge_event_with_receipt(
     group: &ContractConsumer,
     poison_receipts: &ConsumerPoisonReceiptStore,
-    identity: &ConsumerPoisonIdentity,
     config: &ForumSearchContractWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
     consumed: &ContractEventDelivery,
 ) -> std::result::Result<(), ConsumerLoopExit> {
-    acknowledge_event(group, config, stop_rx, consumed).await?;
-    if let Err(error) = poison_receipts.mark_acknowledged(identity).await {
-        tracing::warn!(
-            error_code = error.stable_code(),
-            "Forum Search semantic poison offset committed but receipt acknowledgement bookkeeping failed"
-        );
-    }
-    Ok(())
+    group.acknowledge_neutral_event(poison_receipts, neutral_policy(config), stop_rx, consumed)
+        .await.map_err(|error| match error {
+            NeutralPoisonError::Acknowledgement { .. } => ConsumerLoopExit::Failed("forum_search_broker_ack_failed"),
+            _ => forum_poison_exit(error),
+        })
 }
 
 async fn acknowledge_decode_failure_with_receipt(
     group: &ContractConsumer,
     poison_receipts: &ConsumerPoisonReceiptStore,
-    identity: &ConsumerPoisonIdentity,
     config: &ForumSearchContractWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
     failure: &ContractDecodeFailure,
 ) -> std::result::Result<(), ConsumerLoopExit> {
-    let mut attempt = 1;
-    loop {
-        match group.acknowledge_decode_failure(failure).await {
-            Ok(()) => {
-                if let Err(error) = poison_receipts.mark_acknowledged(identity).await {
-                    tracing::warn!(
-                        error_code = error.stable_code(),
-                        "Forum Search raw poison offset committed but receipt acknowledgement bookkeeping failed"
-                    );
-                }
-                return Ok(());
-            }
-            Err(_error) if config.retry.can_retry(attempt) => {
-                let delay_ms = config.retry.retry_delay_ms(attempt);
-                tracing::warn!(
-                    error_code = failure.stable_error_code(),
-                    failure_code = "forum_search_decode_ack_failed",
-                    attempt,
-                    retry_delay_ms = delay_ms,
-                    "Forum Search raw poison result exists but broker acknowledgement failed"
-                );
-                if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await {
-                    return Err(ConsumerLoopExit::Stopped);
-                }
-                attempt += 1;
-            }
-            Err(_error) => {
-                tracing::error!(
-                    error_code = failure.stable_error_code(),
-                    failure_code = "forum_search_decode_ack_failed",
-                    attempts = attempt,
-                    "Forum Search raw poison acknowledgement failed; redelivery will recognize the durable receipt"
-                );
-                return Err(ConsumerLoopExit::Failed("forum_search_decode_ack_failed"));
-            }
-        }
-    }
+    group.acknowledge_neutral_decode_failure(
+        poison_receipts, neutral_policy(config), stop_rx, failure,
+        "forum_search_decode_ack_failed", || std::future::ready(Ok(())),
+    ).await.map_err(|error| match error {
+        NeutralPoisonError::Acknowledgement { .. } => ConsumerLoopExit::Failed("forum_search_decode_ack_failed"),
+        _ => forum_poison_exit(error),
+    })
 }
 
 fn parse_bool(name: &str, value: &str) -> std::result::Result<bool, String> {

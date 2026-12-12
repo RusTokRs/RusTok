@@ -23,15 +23,912 @@ use crate::outbox_retention_worker::OutboxRetentionRuntimeConfig;
 use crate::outbox_retention_worker::OwnerReceiptRetentionRuntimeConfig;
 
 #[cfg(feature = "iggy-worker")]
+async fn verify_offline_source_settlement_on(
+    txn: &sea_orm::DatabaseTransaction,
+    route: &str,
+    profile: EventDeliveryProfile,
+) -> rustok_core::Result<serde_json::Value> {
+        match profile {
+            EventDeliveryProfile::OutboxIggy => {
+                rustok_outbox_storage::drain::verify_standalone_drain_in_tx(txn).await?;
+                Ok(serde_json::json!({"profile": "outbox_iggy"}))
+            }
+            EventDeliveryProfile::Iggy => {
+                let wal = rustok_iggy::postgres_journal::PostgresJournalTransport::verify_offline_wal_drain_on(txn, route).await?;
+                // A previously deployed SQL queue must not be stranded.
+                if sea_orm_migration::SchemaManager::new(txn).has_table("sys_events").await? {
+                    rustok_outbox_storage::drain::verify_standalone_drain_in_tx(txn).await?;
+                }
+                Ok(serde_json::json!({"profile": "iggy", "wal": wal}))
+            }
+            EventDeliveryProfile::Outbox => Err(rustok_core::Error::Validation(
+                "Events offline broker drain requires a broker-backed source profile".into(),
+            )),
+        }
+}
+
+/// Owner-specific read-only settlement port for one physical group pair.
+/// Implementations must inspect their own durable authority on the supplied
+/// READ COMMITTED transaction, acquire any required write-exclusion locks
+/// with NOWAIT, and never call the broker or another database connection.
+/// A successful check is preflight evidence, not permission to activate.
+/// Closed handover requires an explicit owner implementation, even for
+/// owners that retain their existing logical and physical group name.
+#[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
+#[async_trait::async_trait]
+pub trait OfflineOwnerRouteSettlement: Send + Sync {
+    fn topic(&self) -> &str;
+    fn predecessor_group(&self) -> &str;
+    fn successor_group(&self) -> &str;
+
+    async fn verify_on(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+        predecessor: &rustok_iggy::IggyCutoverBoundary,
+        successor: &rustok_iggy::IggyCutoverBoundary,
+    ) -> rustok_core::Result<()>;
+
+    /// Verify both owner generations before retirement. The predecessor and
+    /// pristine successor are sealed evidence; current is the freshly
+    /// observed stopped successor. No mutation or broker access is allowed.
+    async fn verify_released_on(
+        &self,
+        _txn: &sea_orm::DatabaseTransaction,
+        _predecessor: &rustok_iggy::IggyCutoverBoundary,
+        _released: &rustok_iggy::IggyCutoverBoundary,
+        _current: &rustok_iggy::IggyCutoverBoundary,
+        _source: &serde_json::Value,
+        _transition_operator: uuid::Uuid,
+    ) -> rustok_core::Result<()> {
+        Err(rustok_core::Error::Validation("Journal owner does not verify released successor settlement".into()))
+    }
+
+    /// Verify already committed owner namespace state before successor release.
+    /// No mutation or broker access; all locks remain with the caller.
+    async fn verify_closed_on(
+        &self,
+        _txn: &sea_orm::DatabaseTransaction,
+        _predecessor: &rustok_iggy::IggyCutoverBoundary,
+        _successor: &rustok_iggy::IggyCutoverBoundary,
+        _source: &serde_json::Value,
+        _operator: uuid::Uuid,
+    ) -> rustok_core::Result<()> {
+        Err(rustok_core::Error::Validation("Journal owner does not verify closed successor state".into()))
+    }
+
+    /// Release the already verified owner in the global transaction. An
+    /// owner that cannot safely open refuses the entire release.
+    async fn release_closed_on(
+        &self,
+        _txn: &sea_orm::DatabaseTransaction,
+        _predecessor: &rustok_iggy::IggyCutoverBoundary,
+        _successor: &rustok_iggy::IggyCutoverBoundary,
+        _source: &serde_json::Value,
+        _transition_operator: uuid::Uuid,
+        _release_operator: uuid::Uuid,
+    ) -> rustok_core::Result<()> {
+        Err(rustok_core::Error::Validation("Journal owner does not implement successor release".into()))
+    }
+
+    /// Run only after fresh global settlement and final broker observation,
+    /// under the same maintenance transaction. Bind any owner-specific
+    /// closed successor namespace; never activate it. Missing adapters
+    /// refuse the entire transition instead of silently doing nothing.
+    async fn commit_closed_on(
+        &self,
+        _txn: &sea_orm::DatabaseTransaction,
+        _predecessor: &rustok_iggy::IggyCutoverBoundary,
+        _successor: &rustok_iggy::IggyCutoverBoundary,
+        _source: &serde_json::Value,
+        _operator: uuid::Uuid,
+    ) -> rustok_core::Result<()> {
+        Err(rustok_core::Error::Validation(
+            "Journal owner does not implement closed handover".into(),
+        ))
+    }
+}
+
+#[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
+fn require_owner_inventory(
+    old: &std::collections::BTreeSet<(String, String)>,
+    new: &std::collections::BTreeSet<(String, String)>,
+    owners: &[&dyn OfflineOwnerRouteSettlement],
+) -> rustok_core::Result<()> {
+    use rustok_iggy::postgres_journal::JOURNAL_MODULE_GROUP;
+    let mut old_claimed = std::collections::BTreeSet::new();
+    let mut new_claimed = std::collections::BTreeSet::new();
+    for owner in owners {
+        let old_key = (owner.topic().to_owned(), owner.predecessor_group().to_owned());
+        let new_key = (owner.topic().to_owned(), owner.successor_group().to_owned());
+        if old_key.1 == JOURNAL_MODULE_GROUP || new_key.1 == JOURNAL_MODULE_GROUP
+            || !old.contains(&old_key) || !new.contains(&new_key)
+            || !old_claimed.insert(old_key) || !new_claimed.insert(new_key)
+        {
+            return Err(rustok_core::Error::Validation(
+                "Journal owner settlement has duplicate, unknown or host-group claims".into(),
+            ));
+        }
+    }
+    let old_expected: std::collections::BTreeSet<_> = old.iter()
+        .filter(|(_, group)| group != JOURNAL_MODULE_GROUP).cloned().collect();
+    let new_expected: std::collections::BTreeSet<_> = new.iter()
+        .filter(|(_, group)| group != JOURNAL_MODULE_GROUP).cloned().collect();
+    if old_claimed != old_expected || new_claimed != new_expected {
+        return Err(rustok_core::Error::Validation(
+            "Journal owner settlement inventory does not cover every observed non-host group".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(all(test, feature = "iggy-worker", feature = "profile-read"))]
+mod offline_owner_inventory_tests {
+    use super::*;
+
+    struct Owner(&'static str, &'static str, &'static str);
+
+    #[async_trait::async_trait]
+    impl OfflineOwnerRouteSettlement for Owner {
+        fn topic(&self) -> &str { self.0 }
+        fn predecessor_group(&self) -> &str { self.1 }
+        fn successor_group(&self) -> &str { self.2 }
+        async fn verify_on(
+            &self,
+            _: &sea_orm::DatabaseTransaction,
+            _: &rustok_iggy::IggyCutoverBoundary,
+            _: &rustok_iggy::IggyCutoverBoundary,
+        ) -> rustok_core::Result<()> {
+            panic!("inventory check must not call owner storage")
+        }
+    }
+
+    #[test]
+    fn inventory_requires_exact_non_host_bijection() {
+        use rustok_iggy::postgres_journal::JOURNAL_MODULE_GROUP;
+        let keys = |owner: &str| std::collections::BTreeSet::from([
+            ("domain".to_owned(), JOURNAL_MODULE_GROUP.to_owned()),
+            ("domain".to_owned(), owner.to_owned()),
+        ]);
+        let old = keys("old");
+        let new = keys("new");
+        let owner = Owner("domain", "old", "new");
+        let unknown = Owner("domain", "old", "missing");
+        let host = Owner("domain", JOURNAL_MODULE_GROUP, JOURNAL_MODULE_GROUP);
+        assert!(require_owner_inventory(&old, &new, &[&owner]).is_ok());
+        assert!(require_owner_inventory(&old, &new, &[]).is_err());
+        assert!(require_owner_inventory(&old, &new, &[&owner, &owner]).is_err());
+        assert!(require_owner_inventory(&old, &new, &[&unknown]).is_err());
+        assert!(require_owner_inventory(&old, &new, &[&owner, &host]).is_err());
+        let mut extra = new.clone();
+        extra.insert(("domain".to_owned(), "extra".to_owned()));
+        assert!(require_owner_inventory(&old, &extra, &[&owner]).is_err());
+    }
+}
+
+/// Operator-only composition: an already-running broker, no publisher or
+/// consumer, and the persisted Events profile rather than a user-selected
+/// SQL verification branch.
+#[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
+pub struct OfflineContractDrainObserver {
+    broker: rustok_iggy::IggyDrainObserver,
+    profile: EventDeliveryProfile,
+}
+
+#[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
+enum SuccessorSettlementAction {
+    Verify { neutral: bool },
+    #[cfg(feature = "profile-control")]
+    Retire {
+        old_route: String,
+        observation_id: uuid::Uuid,
+        operator_id: uuid::Uuid,
+        relay_config: rustok_outbox::RelayConfig,
+    },
+}
+
+#[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
+impl OfflineContractDrainObserver {
+    pub async fn connect(
+        db: &sea_orm::DatabaseConnection,
+        config: IggyConfig,
+        route: &str,
+    ) -> rustok_core::Result<Self> {
+        let profile = crate::desired_profile(db, EventDeliveryProfile::Outbox).await
+            .map_err(|error| rustok_core::Error::Validation(error.to_string()))?;
+        if !profile.requires_iggy() {
+            return Err(rustok_core::Error::Validation(
+                "Offline contract drain requires a persisted broker-backed Events profile".into(),
+            ));
+        }
+        let broker = rustok_iggy::IggyDrainObserver::connect(config, route).await?;
+        Ok(Self { broker, profile })
+    }
+
+    pub async fn verify_paused_contract_group_drain(
+        &self, group: &str, topic: &str,
+    ) -> rustok_core::Result<rustok_iggy::IggyCutoverBoundary> {
+        self.broker.verify_paused_group_drain(group, topic).await
+    }
+
+    /// Target-side observation only. Source SQL/WAL settlement is checked
+    /// separately against the predecessor's observer.
+    pub async fn verify_pristine_contract_group(
+        &self, group: &str, topic: &str,
+    ) -> rustok_core::Result<rustok_iggy::IggyCutoverBoundary> {
+        self.broker.verify_pristine_group(group, topic).await
+    }
+
+    pub async fn verify_offline_contract_source_drain_on(
+        &self, txn: &sea_orm::DatabaseTransaction, route: &str,
+    ) -> rustok_core::Result<serde_json::Value> {
+        use sea_orm::{ConnectionTrait, DatabaseBackend};
+        if txn.get_database_backend() != DatabaseBackend::Postgres
+            || self.broker.route_fingerprint() != route
+        {
+            return Err(rustok_core::Error::Validation("Offline drain source mismatch".into()));
+        }
+        txn.execute_unprepared("LOCK TABLE event_delivery_settings IN SHARE MODE NOWAIT").await?;
+        let visibility = txn.query_one_raw(sea_orm::Statement::from_string(
+            DatabaseBackend::Postgres,
+            "SELECT NOT pg_catalog.row_security_active('event_delivery_settings'::regclass) AS complete",
+        )).await?.ok_or_else(|| rustok_core::Error::Validation("Events profile visibility unavailable".into()))?;
+        if !visibility.try_get::<bool>("", "complete")? {
+            return Err(rustok_core::Error::Validation("Events offline drain requires complete profile visibility".into()));
+        }
+        let profile = crate::desired_profile(txn, EventDeliveryProfile::Outbox).await
+            .map_err(|error| rustok_core::Error::Validation(error.to_string()))?;
+        if profile != self.profile {
+            return Err(rustok_core::Error::Validation("Events profile changed during offline drain".into()));
+        }
+        verify_offline_source_settlement_on(txn, route, profile).await
+    }
+
+    /// Verify the two-generation host ledger against the saved old
+    /// boundaries and current stopped successor. No owner release or
+    /// retirement is authorized; the predecessor broker is not needed.
+    pub async fn verify_successor_host_settlement(
+        &self,
+        db: &sea_orm::DatabaseConnection,
+        required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+    ) -> rustok_core::Result<serde_json::Value> {
+        self.inspect_successor_settlement(db, required_groups, None, SuccessorSettlementAction::Verify { neutral: false }).await
+    }
+
+    /// Owner and host settlement under one maintenance transaction. Neutral
+    /// receipt history and retirement/profile mutation are separate gates.
+    pub async fn verify_successor_owner_settlement(
+        &self,
+        db: &sea_orm::DatabaseConnection,
+        required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        owners: &[&dyn OfflineOwnerRouteSettlement],
+    ) -> rustok_core::Result<serde_json::Value> {
+        self.inspect_successor_settlement(db, required_groups, Some(owners), SuccessorSettlementAction::Verify { neutral: false }).await
+    }
+
+    /// Full read-only successor settlement, including the complete neutral
+    /// receipt inventory. No retirement or profile mutation is authorized.
+    pub async fn verify_successor_global_settlement(
+        &self,
+        db: &sea_orm::DatabaseConnection,
+        required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        owners: &[&dyn OfflineOwnerRouteSettlement],
+    ) -> rustok_core::Result<serde_json::Value> {
+        self.inspect_successor_settlement(db, required_groups, Some(owners), SuccessorSettlementAction::Verify { neutral: true }).await
+    }
+
+    /// One-shot offline transition. The caller attests that all publishers,
+    /// consumers, application writers and broker administrators remain stopped.
+    /// No diagnostic report is accepted as retirement authority.
+    #[cfg(feature = "profile-control")]
+    pub async fn retire_successor_to_outbox(
+        &self,
+        db: &sea_orm::DatabaseConnection,
+        required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        owners: &[&dyn OfflineOwnerRouteSettlement],
+        old_route: &str,
+        observation_id: uuid::Uuid,
+        operator_id: uuid::Uuid,
+        relay_config: rustok_outbox::RelayConfig,
+    ) -> rustok_core::Result<serde_json::Value> {
+        if old_route.is_empty() || old_route == self.broker.route_fingerprint()
+            || observation_id.is_nil() || operator_id.is_nil()
+        {
+            return Err(rustok_core::Error::Validation("Invalid successor retirement identity".into()));
+        }
+        self.inspect_successor_settlement(
+            db, required_groups, Some(owners),
+            SuccessorSettlementAction::Retire {
+                old_route: old_route.to_owned(), observation_id, operator_id, relay_config,
+            },
+        ).await
+    }
+
+    async fn inspect_successor_settlement(
+        &self,
+        db: &sea_orm::DatabaseConnection,
+        required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        owners: Option<&[&dyn OfflineOwnerRouteSettlement]>,
+        action: SuccessorSettlementAction,
+    ) -> rustok_core::Result<serde_json::Value> {
+        use rustok_core::Error;
+        use sea_orm::{ConnectionTrait, DatabaseBackend, TransactionTrait};
+        use rustok_iggy::postgres_journal::PostgresJournalTransport;
+        if self.profile != EventDeliveryProfile::Iggy || db.get_database_backend() != DatabaseBackend::Postgres {
+            return Err(Error::Validation("Successor settlement requires standalone Iggy on PostgreSQL".into()));
+        }
+        let observe = || async {
+            tokio::time::timeout(std::time::Duration::from_secs(30),
+                PostgresJournalTransport::observe_offline_journal_groups(&self.broker, required_groups, false))
+                .await.map_err(|_| Error::Validation("Successor host broker observation timed out".into()))?
+        };
+        let current = observe().await?;
+        let route = self.broker.route_fingerprint();
+        let txn = db.begin().await?;
+        let result = async {
+            let verify_neutral = match &action {
+                SuccessorSettlementAction::Verify { neutral } => {
+                    txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
+                    *neutral
+                }
+                #[cfg(feature = "profile-control")]
+                SuccessorSettlementAction::Retire { relay_config, .. } => {
+                    // SET LOCAL does not establish a query snapshot. Bound the
+                    // relay-policy lock wait before its READ COMMITTED admission.
+                    txn.execute_unprepared("SET LOCAL lock_timeout = '5s'").await?;
+                    txn.execute_unprepared("SET LOCAL row_security = off").await?;
+                    relay_config.verify_execution_admission_in_tx(&txn).await?;
+                    true
+                }
+            };
+            txn.execute_unprepared("SET LOCAL row_security = off").await?;
+            let mut owner_evidence = None;
+            if verify_neutral && owners.is_none() {
+                return Err(Error::Validation("Global receipt settlement requires owner inventory".into()));
+            }
+            if let Some(owners) = owners {
+                // Read immutable identity first, then acquire owner fences
+                // in canonical order before the profile/journal fences.
+                let row = txn.query_one_raw(sea_orm::Statement::from_sql_and_values(
+                    DatabaseBackend::Postgres,
+                    "SELECT o.evidence, o.operator_id, o.observation_id
+                     FROM iggy_journal_closed_rebind r
+                     JOIN iggy_journal_successor_releases u USING (observation_id)
+                     JOIN iggy_journal_rebind_observations o USING (observation_id)
+                     WHERE r.singleton AND r.target_route = $1",
+                    [route.into()],
+                )).await?.ok_or_else(|| Error::Validation("Released owner transition missing".into()))?;
+                let saved: serde_json::Value = row.try_get("", "evidence")?;
+                let operator: uuid::Uuid = row.try_get("", "operator_id")?;
+                let observation_id: uuid::Uuid = row.try_get("", "observation_id")?;
+                let decode = |key: &str| -> rustok_core::Result<Vec<rustok_iggy::IggyCutoverBoundary>> {
+                    Ok(serde_json::from_value(saved.get(key).cloned()
+                        .ok_or_else(|| Error::Validation(format!("Missing settlement inventory {key}")))?)?)
+                };
+                let old = decode("old_groups")?;
+                let released = decode("target_groups")?;
+                let old_keys = old.iter().map(|b| (b.topic().to_owned(), b.group_name().to_owned())).collect();
+                let current_keys = current.iter().map(|b| (b.topic().to_owned(), b.group_name().to_owned())).collect();
+                require_owner_inventory(&old_keys, &current_keys, owners)?;
+                let mut owners = owners.to_vec();
+                owners.sort_by(|a, b| (a.topic(), a.predecessor_group()).cmp(&(b.topic(), b.predecessor_group())));
+                let source = saved.get("source").ok_or_else(|| Error::Validation("Missing historical source evidence".into()))?;
+                let mut pairs = Vec::with_capacity(owners.len());
+                for owner in owners {
+                    let predecessor = old.iter().find(|b| b.topic() == owner.topic() && b.group_name() == owner.predecessor_group())
+                        .ok_or_else(|| Error::Validation("Missing historical owner boundary".into()))?;
+                    let pristine = released.iter().find(|b| b.topic() == owner.topic() && b.group_name() == owner.successor_group())
+                        .ok_or_else(|| Error::Validation("Missing released owner boundary".into()))?;
+                    let drained = current.iter().find(|b| b.topic() == owner.topic() && b.group_name() == owner.successor_group())
+                        .ok_or_else(|| Error::Validation("Missing current owner boundary".into()))?;
+                    if !pristine.same_incarnation(drained) {
+                        return Err(Error::Validation("Owner successor incarnation changed".into()));
+                    }
+                    owner.verify_released_on(&txn, predecessor, pristine, drained, source, operator).await?;
+                    pairs.push(serde_json::json!({
+                        "topic": owner.topic(), "predecessor_group": owner.predecessor_group(),
+                        "successor_group": owner.successor_group(),
+                    }));
+                }
+                if saved.get("owner_pairs") != Some(&serde_json::json!(pairs)) {
+                    return Err(Error::Validation("Owner settlement differs from committed owner pairs".into()));
+                }
+                if verify_neutral {
+                    // Include every current group, even pristine partitions
+                    // with no tail. A reused name must never fall back to
+                    // the historical coordinate space.
+                    let current_groups = current.iter().map(|b| b.group_name().to_owned()).collect();
+                    let tails = |boundaries: &[rustok_iggy::IggyCutoverBoundary]| -> rustok_core::Result<_> {
+                        let mut coordinates = std::collections::BTreeMap::new();
+                        let mut seen = std::collections::BTreeSet::new();
+                        for boundary in boundaries {
+                            for (&partition, &tail) in boundary.offsets() {
+                                let key = (boundary.group_name().to_owned(), boundary.stream().to_owned(),
+                                    boundary.topic().to_owned(), partition);
+                                if partition == 0 || !seen.insert(key.clone()) {
+                                    return Err(Error::Validation("Invalid or duplicate neutral receipt boundary".into()));
+                                }
+                                if let Some(tail) = tail {
+                                    coordinates.insert(key, tail);
+                                }
+                            }
+                        }
+                        Ok(coordinates)
+                    };
+                    rustok_iggy_connector::migrations::ConsumerPoisonReceiptStore::verify_released_rebind_receipts_on(
+                        &txn, &tails(&old)?, &tails(&current)?, &current_groups,
+                    ).await.map_err(|error| Error::Validation(error.stable_code().into()))?;
+                }
+                owner_evidence = Some((observation_id, pairs));
+            }
+            #[cfg(feature = "profile-control")]
+            if matches!(&action, SuccessorSettlementAction::Retire { .. }) {
+                crate::profile_control::lock_offline_profile_on(&txn).await?;
+            }
+            let source = self.verify_offline_contract_source_drain_on(&txn, route).await?;
+            let settlement = PostgresJournalTransport::verify_released_successor_host_settlement_on(
+                &txn, route, &current,
+            ).await?;
+            #[cfg(feature = "profile-control")]
+            if let SuccessorSettlementAction::Retire { old_route, observation_id, .. } = &action {
+                if settlement.get("old_route").and_then(serde_json::Value::as_str) != Some(old_route.as_str())
+                    || settlement.get("observation_id") != Some(&serde_json::json!(observation_id))
+                {
+                    return Err(Error::Validation("Successor retirement references another transition".into()));
+                }
+                crate::profile_control::verify_outbox_resume_on(&txn).await?;
+            }
+            if source.get("wal") != settlement.get("wal") || observe().await? != current
+                || PostgresJournalTransport::verify_offline_wal_drain_on(&txn, route).await? != settlement["wal"]
+            {
+                return Err(Error::Validation("Successor host settlement changed during observation".into()));
+            }
+            if let Some((id, _)) = &owner_evidence {
+                if settlement.get("observation_id") != Some(&serde_json::json!(id)) {
+                    return Err(Error::Validation("Host and owner transition identities differ".into()));
+                }
+            }
+            let retired = match &action {
+                SuccessorSettlementAction::Verify { .. } => false,
+                #[cfg(feature = "profile-control")]
+                SuccessorSettlementAction::Retire { operator_id, .. } => {
+                    PostgresJournalTransport::retire_released_successor_on(
+                        &txn, route, &current, &settlement, *operator_id,
+                    ).await?;
+                    crate::profile_control::persist_profile_on(&txn, EventDeliveryProfile::Outbox, *operator_id)
+                        .await.map_err(|error| Error::Validation(error.to_string()))?;
+                    true
+                }
+            };
+            Ok(serde_json::json!({
+                "host_settlement": settlement,
+                "current_groups": current,
+                "owner_settlement_verified": owner_evidence.is_some(),
+                "owner_pairs": owner_evidence.map(|(_, pairs)| pairs),
+                "neutral_receipt_settlement_verified": verify_neutral,
+                "retirement_authorized": retired,
+                "outbox_profile_committed": retired,
+            }))
+        }.await;
+        match result {
+            Ok(evidence) => { txn.commit().await?; Ok(evidence) }
+            Err(error) => { txn.rollback().await?; Err(error) }
+        }
+    }
+
+    /// Revalidate a committed first handover while both runtimes remain
+    /// stopped. This is a diagnostic, not permission to reopen admission.
+    pub async fn verify_closed_journal_successor(
+        &self,
+        db: &sea_orm::DatabaseConnection,
+        target: &Self,
+        old_required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        target_required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        owners: &[&dyn OfflineOwnerRouteSettlement],
+    ) -> rustok_core::Result<serde_json::Value> {
+        self.inspect_closed_journal_successor(db, target, old_required_groups, target_required_groups, owners, None).await
+    }
+
+    pub async fn release_closed_journal_successor(
+        &self,
+        db: &sea_orm::DatabaseConnection,
+        target: &Self,
+        old_required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        target_required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        owners: &[&dyn OfflineOwnerRouteSettlement],
+        observation_id: uuid::Uuid,
+        operator_id: uuid::Uuid,
+    ) -> rustok_core::Result<serde_json::Value> {
+        if observation_id.is_nil() || operator_id.is_nil() {
+            return Err(rustok_core::Error::Validation("Invalid successor release identity".into()));
+        }
+        self.inspect_closed_journal_successor(db, target, old_required_groups, target_required_groups, owners,
+            Some((observation_id, operator_id))).await
+    }
+
+    async fn inspect_closed_journal_successor(
+        &self,
+        db: &sea_orm::DatabaseConnection,
+        target: &Self,
+        old_required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        target_required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        owners: &[&dyn OfflineOwnerRouteSettlement],
+        release: Option<(uuid::Uuid, uuid::Uuid)>,
+    ) -> rustok_core::Result<serde_json::Value> {
+        use rustok_core::Error;
+        use sea_orm::{ConnectionTrait, DatabaseBackend, TransactionTrait};
+        use rustok_iggy::postgres_journal::{PostgresJournalTransport, JOURNAL_MODULE_GROUP};
+        use rustok_iggy_connector::migrations::ConsumerPoisonReceiptStore;
+        if db.get_database_backend() != DatabaseBackend::Postgres
+            || self.profile != EventDeliveryProfile::Iggy || target.profile != self.profile
+            || self.broker.route_fingerprint() == target.broker.route_fingerprint()
+        {
+            return Err(Error::Validation("Closed successor inspection requires distinct Iggy routes".into()));
+        }
+        let (old, new) = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            tokio::try_join!(
+                PostgresJournalTransport::observe_offline_journal_groups(&self.broker, old_required_groups, false),
+                PostgresJournalTransport::observe_offline_journal_groups(&target.broker, target_required_groups, true),
+            )
+        }).await.map_err(|_| Error::Validation("Closed successor broker observation timed out".into()))??;
+        let old_keys = old.iter().map(|b| (b.topic().to_owned(), b.group_name().to_owned())).collect();
+        let new_keys = new.iter().map(|b| (b.topic().to_owned(), b.group_name().to_owned())).collect();
+        require_owner_inventory(&old_keys, &new_keys, owners)?;
+        let mut owners = owners.to_vec();
+        owners.sort_by(|a, b| (a.topic(), a.predecessor_group()).cmp(&(b.topic(), b.predecessor_group())));
+        let txn = db.begin().await?;
+        let result = async {
+            txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
+            txn.execute_unprepared("SET LOCAL row_security = off").await?;
+            // Read immutable transition identity without taking journal
+            // write-exclusion locks before the owner fences.
+            let row = txn.query_one_raw(sea_orm::Statement::from_sql_and_values(
+                DatabaseBackend::Postgres,
+                "SELECT o.evidence, o.operator_id FROM iggy_journal_closed_rebind r
+                 JOIN iggy_journal_rebind_observations o ON o.observation_id = r.observation_id
+                 WHERE r.singleton AND r.old_route = $1 AND r.target_route = $2",
+                [self.broker.route_fingerprint().into(), target.broker.route_fingerprint().into()],
+            )).await?.ok_or_else(|| Error::Validation("Closed journal transition missing".into()))?;
+            let saved: serde_json::Value = row.try_get("", "evidence")?;
+            let operator: uuid::Uuid = row.try_get("", "operator_id")?;
+            let source = saved.get("source").ok_or_else(|| Error::Validation("Closed transition source evidence missing".into()))?;
+            let mut owner_pairs = Vec::with_capacity(owners.len());
+            for owner in &owners {
+                let predecessor = old.iter().find(|b| b.topic() == owner.topic() && b.group_name() == owner.predecessor_group())
+                    .ok_or_else(|| Error::Validation("Closed predecessor boundary missing".into()))?;
+                let successor = new.iter().find(|b| b.topic() == owner.topic() && b.group_name() == owner.successor_group())
+                    .ok_or_else(|| Error::Validation("Closed successor boundary missing".into()))?;
+                owner.verify_closed_on(&txn, predecessor, successor, source, operator).await?;
+                owner_pairs.push(serde_json::json!({
+                    "topic": owner.topic(), "predecessor_group": owner.predecessor_group(),
+                    "successor_group": owner.successor_group(),
+                }));
+            }
+            ConsumerPoisonReceiptStore::lock_receipts_for_offline_reconciliation_on(&txn)
+                .await.map_err(|error| Error::Validation(error.to_string()))?;
+            let mut old_tails = std::collections::BTreeMap::new();
+            for boundary in &old {
+                for (&partition, &tail) in boundary.offsets() {
+                    if let Some(tail) = tail {
+                        let key = (boundary.group_name().to_owned(), boundary.stream().to_owned(), boundary.topic().to_owned(), partition);
+                        if old_tails.insert(key, tail).is_some() {
+                            return Err(Error::Validation("Duplicate closed journal drain coordinate".into()));
+                        }
+                    }
+                }
+            }
+            let target_groups = new.iter().map(|b| b.group_name().to_owned()).collect();
+            ConsumerPoisonReceiptStore::verify_global_rebind_receipts_on(&txn, &old_tails, &target_groups)
+                .await.map_err(|error| Error::Validation(error.to_string()))?;
+            let current_source = target.verify_offline_contract_source_drain_on(&txn, target.broker.route_fingerprint()).await?;
+            let transition = PostgresJournalTransport::verify_closed_successor_on(
+                &txn, self.broker.route_fingerprint(), target.broker.route_fingerprint(),
+            ).await?;
+            PostgresJournalTransport::verify_completion_boundaries(
+                &txn, self.broker.route_fingerprint(), &old,
+                old_required_groups.get(rustok_iggy::MODULE_BUILD_TOPIC)
+                    .is_some_and(|groups| groups.iter().any(|group| group != JOURNAL_MODULE_GROUP)),
+            ).await?;
+            if transition.get("evidence") != Some(&saved)
+                || transition.get("operator_id") != Some(&serde_json::json!(operator))
+                || source != &current_source
+                || saved.get("old_groups") != Some(&serde_json::to_value(&old)?)
+                || saved.get("target_groups") != Some(&serde_json::to_value(&new)?)
+                || saved.get("owner_pairs") != Some(&serde_json::json!(owner_pairs))
+            {
+                return Err(Error::Validation("Closed successor evidence changed".into()));
+            }
+            let (old_after, new_after) = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+                tokio::try_join!(
+                    PostgresJournalTransport::observe_offline_journal_groups(&self.broker, old_required_groups, false),
+                    PostgresJournalTransport::observe_offline_journal_groups(&target.broker, target_required_groups, true),
+                )
+            }).await.map_err(|_| Error::Validation("Closed successor broker re-observation timed out".into()))??;
+            if old_after != old || new_after != new
+                || PostgresJournalTransport::verify_closed_successor_on(
+                    &txn, self.broker.route_fingerprint(), target.broker.route_fingerprint(),
+                ).await? != transition
+            {
+                return Err(Error::Validation("Closed successor changed under maintenance fences".into()));
+            }
+            if let Some((observation_id, release_operator)) = release {
+                if transition.get("observation_id") != Some(&serde_json::json!(observation_id)) {
+                    return Err(Error::Validation("Successor release references another observation".into()));
+                }
+                for owner in &owners {
+                    let predecessor = old.iter().find(|b| b.topic() == owner.topic() && b.group_name() == owner.predecessor_group())
+                        .ok_or_else(|| Error::Validation("Closed predecessor boundary missing".into()))?;
+                    let successor = new.iter().find(|b| b.topic() == owner.topic() && b.group_name() == owner.successor_group())
+                        .ok_or_else(|| Error::Validation("Closed successor boundary missing".into()))?;
+                    owner.release_closed_on(&txn, predecessor, successor, source, operator, release_operator).await?;
+                }
+                PostgresJournalTransport::release_closed_successor_on(
+                    &txn, self.broker.route_fingerprint(), target.broker.route_fingerprint(),
+                    observation_id, release_operator,
+                ).await?;
+            }
+            Ok(serde_json::json!({
+                "transition": transition,
+                "closed_successor_verified": true,
+                "successor_activation_admitted": release.is_some(),
+            }))
+        }.await;
+        match result {
+            Ok(evidence) => { txn.commit().await?; Ok(evidence) }
+            Err(error) => { txn.rollback().await?; Err(error) }
+        }
+    }
+
+    /// Global standalone journal preflight, not source release. A single
+    /// owner group drain cannot authorize rebinding the shared checkpoint.
+    /// The deployment must keep every publisher, worker and administrator
+    /// quiescent and supply the complete old/new required group inventories.
+    pub async fn verify_journal_source_rebind_readiness(
+        &self,
+        db: &sea_orm::DatabaseConnection,
+        target: &Self,
+        old_required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        target_required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        owners: &[&dyn OfflineOwnerRouteSettlement],
+    ) -> rustok_core::Result<serde_json::Value> {
+        self.observe_journal_source_rebind(
+            db, target, old_required_groups, target_required_groups, owners, None,
+        ).await
+    }
+
+    /// Record freshly checked, immutable audit evidence under the same owner
+    /// fences. A retained observation never authorizes checkpoint mutation.
+    pub async fn record_journal_source_rebind_observation(
+        &self,
+        db: &sea_orm::DatabaseConnection,
+        target: &Self,
+        old_required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        target_required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        owners: &[&dyn OfflineOwnerRouteSettlement],
+        observation_id: uuid::Uuid,
+        operator_id: uuid::Uuid,
+    ) -> rustok_core::Result<serde_json::Value> {
+        if observation_id.is_nil() || operator_id.is_nil() {
+            return Err(rustok_core::Error::Validation("Invalid journal observation or operator identity".into()));
+        }
+        self.observe_journal_source_rebind(
+            db, target, old_required_groups, target_required_groups, owners,
+            Some((observation_id, operator_id, false)),
+        ).await
+    }
+
+    /// First closed handover only. No successor runtime is activated.
+    pub async fn commit_closed_journal_rebind(
+        &self,
+        db: &sea_orm::DatabaseConnection,
+        target: &Self,
+        old_required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        target_required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        owners: &[&dyn OfflineOwnerRouteSettlement],
+        observation_id: uuid::Uuid,
+        operator_id: uuid::Uuid,
+    ) -> rustok_core::Result<serde_json::Value> {
+        if observation_id.is_nil() || operator_id.is_nil() {
+            return Err(rustok_core::Error::Validation("Invalid journal transition identity".into()));
+        }
+        self.observe_journal_source_rebind(
+            db, target, old_required_groups, target_required_groups, owners,
+            Some((observation_id, operator_id, true)),
+        ).await
+    }
+
+    async fn observe_journal_source_rebind(
+        &self,
+        db: &sea_orm::DatabaseConnection,
+        target: &Self,
+        old_required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        target_required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        owners: &[&dyn OfflineOwnerRouteSettlement],
+        record: Option<(uuid::Uuid, uuid::Uuid, bool)>,
+    ) -> rustok_core::Result<serde_json::Value> {
+        use sea_orm::{ConnectionTrait, DatabaseBackend, TransactionTrait};
+        use rustok_iggy::postgres_journal::PostgresJournalTransport;
+        if db.get_database_backend() != DatabaseBackend::Postgres
+            || self.profile != EventDeliveryProfile::Iggy
+            || target.profile != self.profile
+            || self.broker.route_fingerprint() == target.broker.route_fingerprint()
+        {
+            return Err(rustok_core::Error::Validation("Standalone journal rebind preflight requires distinct routes and the Iggy profile".into()));
+        }
+        let old = PostgresJournalTransport::observe_offline_journal_groups(
+            &self.broker, old_required_groups, false,
+        ).await?;
+        let new = PostgresJournalTransport::observe_offline_journal_groups(
+            &target.broker, target_required_groups, true,
+        ).await?;
+        let old_keys = old.iter().map(|b| (b.topic().to_owned(), b.group_name().to_owned())).collect();
+        let new_keys = new.iter().map(|b| (b.topic().to_owned(), b.group_name().to_owned())).collect();
+        require_owner_inventory(&old_keys, &new_keys, owners)?;
+        let mut owners = owners.to_vec();
+        owners.sort_by(|a, b| (a.topic(), a.predecessor_group()).cmp(&(b.topic(), b.predecessor_group())));
+        let txn = db.begin().await?;
+        let result = async {
+            txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
+            // Every global SQL scan must fail rather than silently apply a
+            // tenant RLS filter. Keep the setting local to maintenance.
+            txn.execute_unprepared("SET LOCAL row_security = off").await?;
+            // Owner locks first, before the global neutral receipt and
+            // journal locks. All checks share this transaction.
+            let mut owner_pairs = Vec::with_capacity(owners.len());
+            for owner in &owners {
+                let predecessor = old.iter().find(|b| b.topic() == owner.topic() && b.group_name() == owner.predecessor_group())
+                    .ok_or_else(|| rustok_core::Error::Validation("Missing predecessor owner boundary".into()))?;
+                let successor = new.iter().find(|b| b.topic() == owner.topic() && b.group_name() == owner.successor_group())
+                    .ok_or_else(|| rustok_core::Error::Validation("Missing successor owner boundary".into()))?;
+                owner.verify_on(&txn, predecessor, successor).await?;
+                owner_pairs.push(serde_json::json!({
+                    "topic": owner.topic(),
+                    "predecessor_group": owner.predecessor_group(),
+                    "successor_group": owner.successor_group(),
+                }));
+            }
+            // Neutral receipt identities are global, not journal-route
+            // scoped. Check every retained decision, not just the host or
+            // Social Graph group, before any future route release.
+            use rustok_iggy_connector::migrations::ConsumerPoisonReceiptStore;
+            ConsumerPoisonReceiptStore::lock_receipts_for_offline_reconciliation_on(&txn)
+                .await.map_err(|error| rustok_core::Error::Validation(error.to_string()))?;
+            let mut old_tails = std::collections::BTreeMap::new();
+            for boundary in &old {
+                for (&partition, &tail) in boundary.offsets() {
+                    if let Some(tail) = tail {
+                        let key = (boundary.group_name().to_owned(), boundary.stream().to_owned(),
+                            boundary.topic().to_owned(), partition);
+                        if old_tails.insert(key, tail).is_some() {
+                            return Err(rustok_core::Error::Validation("Duplicate journal drain coordinate".into()));
+                        }
+                    }
+                }
+            }
+            let target_groups = new.iter().map(|boundary| boundary.group_name().to_owned()).collect();
+            ConsumerPoisonReceiptStore::verify_global_rebind_receipts_on(&txn, &old_tails, &target_groups)
+                .await.map_err(|error| rustok_core::Error::Validation(error.to_string()))?;
+            let source = self.verify_offline_contract_source_drain_on(
+                &txn, self.broker.route_fingerprint(),
+            ).await?;
+            let wal = PostgresJournalTransport::verify_offline_route_rebind_readiness_on(
+                &txn, self.broker.route_fingerprint(), &old, old_required_groups,
+            ).await?;
+            if source.get("wal") != Some(&wal) {
+                return Err(rustok_core::Error::Validation("Journal WAL boundary changed during global preflight".into()));
+            }
+            // Re-observe both complete broker inventories under the SQL
+            // fences. Owner checks never call the broker; only this offline
+            // Events composition does. Bound the external wait so a failed
+            // observer cannot indefinitely retain the maintenance locks.
+            let (old_after, new_after) = tokio::time::timeout(
+                std::time::Duration::from_secs(30),
+                async {
+                    tokio::try_join!(
+                        PostgresJournalTransport::observe_offline_journal_groups(
+                            &self.broker, old_required_groups, false,
+                        ),
+                        PostgresJournalTransport::observe_offline_journal_groups(
+                            &target.broker, target_required_groups, true,
+                        ),
+                    )
+                },
+            ).await.map_err(|_| rustok_core::Error::Validation(
+                "Journal broker re-observation timed out under settlement fences".into(),
+            ))??;
+            if old_after != old || new_after != new {
+                return Err(rustok_core::Error::Validation(
+                    "Journal broker inventory or boundary changed during global preflight".into(),
+                ));
+            }
+            // A replication slot is external to relation locking. Check
+            // its stopped state and exact WAL boundary again after broker I/O.
+            let wal_after = PostgresJournalTransport::verify_offline_wal_drain_on(
+                &txn, self.broker.route_fingerprint(),
+            ).await?;
+            if wal_after != wal {
+                return Err(rustok_core::Error::Validation(
+                    "Journal WAL boundary changed during broker re-observation".into(),
+                ));
+            }
+            let evidence = serde_json::json!({
+                "kind": "offline_journal_rebind_observation_v1",
+                "source": source,
+                "old_route": self.broker.route_fingerprint(),
+                "target_route": target.broker.route_fingerprint(),
+                "old_groups": old,
+                "target_groups": new,
+                "owner_pairs": owner_pairs,
+            });
+            if let Some((observation_id, operator_id, commit_closed)) = record {
+                if commit_closed {
+                    // The original owner fences remain held. Commit closed
+                    // namespace bindings in the same deterministic order
+                    // before moving the shared checkpoint. Any refusal
+                    // rolls back every owner's writes and the observation.
+                    for owner in &owners {
+                        let predecessor = old.iter().find(|b| b.topic() == owner.topic() && b.group_name() == owner.predecessor_group())
+                            .ok_or_else(|| rustok_core::Error::Validation("Missing predecessor owner boundary".into()))?;
+                        let successor = new.iter().find(|b| b.topic() == owner.topic() && b.group_name() == owner.successor_group())
+                            .ok_or_else(|| rustok_core::Error::Validation("Missing successor owner boundary".into()))?;
+                        owner.commit_closed_on(
+                            &txn, predecessor, successor,
+                            evidence.get("source").ok_or_else(|| rustok_core::Error::Validation("Missing source settlement evidence".into()))?,
+                            operator_id,
+                        ).await?;
+                    }
+                    PostgresJournalTransport::commit_closed_first_rebind_on(
+                        &txn, observation_id, operator_id,
+                        self.broker.route_fingerprint(), target.broker.route_fingerprint(), &evidence,
+                    ).await?;
+                } else {
+                    PostgresJournalTransport::record_offline_rebind_observation_on(
+                        &txn, observation_id, operator_id, &evidence,
+                    ).await?;
+                }
+                Ok(serde_json::json!({
+                    "observation_id": observation_id,
+                    "operator_id": operator_id,
+                    "evidence": evidence,
+                    "authorizes_rebind": false,
+                    "closed_rebind_committed": commit_closed,
+                    "successor_activation_admitted": false,
+                }))
+            } else {
+                Ok(evidence)
+            }
+        }.await;
+        match result {
+            Ok(evidence) => {
+                txn.commit().await?;
+                Ok(evidence)
+            }
+            Err(error) => {
+                txn.rollback().await?;
+                Err(error)
+            }
+        }
+    }
+
+    pub async fn shutdown(&self) -> rustok_core::Result<()> {
+        self.broker.shutdown().await
+    }
+}
+
+#[cfg(feature = "iggy-worker")]
 #[derive(Clone)]
 pub struct IggyConsumerRuntime {
     transport: Arc<IggyTransport>,
+    journal_db: Option<sea_orm::DatabaseConnection>,
 }
 
 #[cfg(feature = "iggy-worker")]
 impl IggyConsumerRuntime {
     pub fn new(transport: Arc<IggyTransport>) -> Self {
-        Self { transport }
+        Self { transport, journal_db: None }
+    }
+
+    pub fn new_journal(transport: Arc<IggyTransport>, db: sea_orm::DatabaseConnection) -> Self {
+        Self { transport, journal_db: Some(db) }
     }
 
     pub async fn open_contract_consumer(
@@ -40,15 +937,40 @@ impl IggyConsumerRuntime {
         topic: &str,
         stop: &tokio::sync::watch::Receiver<bool>,
     ) -> std::result::Result<Option<ContractConsumer>, ConsumerOpenError<rustok_core::Error>> {
-        open_iggy_consumer(
+        use rustok_iggy::postgres_journal::PostgresJournalTransport;
+        let generation = match &self.journal_db {
+            Some(db) => Some(PostgresJournalTransport::verify_consumer_group_route(
+                db, &self.transport, group, topic,
+            ).await.map_err(ConsumerOpenError::Open)?),
+            None => None,
+        };
+        let opened = open_iggy_consumer(
             stop,
             || self.transport.open_persistent_contract_consumer_group(group, topic),
             |consumer| async move { consumer.shutdown().await },
-        )
-        .await
-        .map(|opened| {
-            opened.map(|cursor| ContractConsumer::new(cursor, Arc::clone(&self.transport)))
-        })
+        ).await?;
+        let Some(cursor) = opened else { return Ok(None); };
+        if let (Some(db), Some(expected)) = (&self.journal_db, generation) {
+            let checked = PostgresJournalTransport::verify_consumer_group_route(
+                db, &self.transport, group, topic,
+            ).await.and_then(|actual| {
+                if actual == expected { Ok(()) } else {
+                    Err(rustok_core::Error::Validation("Iggy consumer generation changed while joining".into()))
+                }
+            });
+            if let Err(error) = checked {
+                if let Err(cleanup) = cursor.shutdown().await {
+                    return Err(ConsumerOpenError::Open(rustok_core::Error::External(
+                        format!("{error}; failed to close refused Iggy cursor: {cleanup}"),
+                    )));
+                }
+                return Err(ConsumerOpenError::Open(error));
+            }
+        }
+        let journal = self.journal_db.clone().zip(generation);
+        Ok(Some(ContractConsumer::new(
+            cursor, Arc::clone(&self.transport), group.to_owned(), journal,
+        )))
     }
 
     async fn shutdown(&self) -> rustok_core::Result<()> {
@@ -80,6 +1002,17 @@ pub struct EventRuntime {
 }
 
 impl EventRuntime {
+    /// Observe the route of the transport used to open contract cursors.
+    /// This is not a broker-issued incarnation lease or replay floor.
+    #[cfg(feature = "iggy-worker")]
+    pub async fn verified_contract_consumer_route(&self) -> rustok_core::Result<String> {
+        let runtime = self.iggy_consumer_runtime.as_ref().ok_or_else(|| {
+            rustok_core::Error::External("Events Iggy consumer runtime is unavailable".into())
+        })?;
+        runtime.transport.verify_admitted_route().await?;
+        Ok(runtime.transport.admitted_route_fingerprint().to_owned())
+    }
+
     #[cfg(feature = "iggy-worker")]
     pub async fn open_contract_consumer(
         &self,
@@ -93,6 +1026,38 @@ impl EventRuntime {
             )));
         };
         runtime.open_contract_consumer(group, topic, stop).await
+    }
+
+    /// Read-only broker observation for a stopped contract group. The caller
+    /// still owns producer/worker quiescence and durable SQL obligations.
+    #[cfg(feature = "iggy-worker")]
+    pub async fn verify_paused_contract_group_drain(
+        &self,
+        group: &str,
+        topic: &str,
+    ) -> rustok_core::Result<rustok_iggy::IggyCutoverBoundary> {
+        let runtime = self.iggy_consumer_runtime.as_ref().ok_or_else(|| {
+            rustok_core::Error::External("Events Iggy consumer runtime is unavailable".into())
+        })?;
+        runtime.transport.verify_paused_group_drain(group, topic).await
+    }
+
+    /// Verify the SQL source of this runtime under the caller's maintenance
+    /// transaction. This is not a profile change or permission to retire a
+    /// journal; historical Outbox-Iggy and standalone Iggy use their owners.
+    #[cfg(feature = "iggy-worker")]
+    pub async fn verify_offline_contract_source_drain_on(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+        route: &str,
+    ) -> rustok_core::Result<serde_json::Value> {
+        let runtime = self.iggy_consumer_runtime.as_ref().ok_or_else(|| {
+            rustok_core::Error::External("Events Iggy consumer runtime is unavailable".into())
+        })?;
+        if self.relay_fallback_active || runtime.transport.admitted_route_fingerprint() != route {
+            return Err(rustok_core::Error::Validation("Events offline drain route mismatch".into()));
+        }
+        verify_offline_source_settlement_on(txn, route, self.delivery_profile).await
     }
 
     #[cfg(feature = "iggy-worker")]

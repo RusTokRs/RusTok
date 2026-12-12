@@ -31,6 +31,7 @@ pub(crate) fn tenant_route_scope(path: &str) -> TenantRouteScope {
             | "/.well-known/oauth-authorization-server"
     ) || normalized == "/api/graphql/schema.graphql"
         || path_is_or_descendant(normalized, "/api/install")
+        || path_is_or_descendant(normalized, crate::controllers::tenant_operator::PATH)
         || path_is_or_descendant(normalized, "/catalog")
         || registry_route_is_global(normalized)
         || path_is_or_descendant(normalized, "/health")
@@ -55,6 +56,18 @@ mod tests {
 
     #[test]
     fn route_policy_distinguishes_global_and_self_resolving_surfaces() {
+        assert_eq!(
+            tenant_route_scope("/api/operator/tenants"),
+            TenantRouteScope::GlobalOperator,
+        );
+        assert_eq!(
+            tenant_route_scope("/api/operator/tenants/tenant-id/active"),
+            TenantRouteScope::GlobalOperator,
+        );
+        assert_eq!(
+            tenant_route_scope("/api/operator/tenants-extra"),
+            TenantRouteScope::TenantBound,
+        );
         assert_eq!(
             tenant_route_scope("/metrics"),
             TenantRouteScope::GlobalOperator

@@ -135,7 +135,7 @@ requireOrder(
     "localized_quote_revision_ids_in(",
     "read_txn.commit().await?;",
     ".prepare(",
-    "let txn = self.db.begin().await?;",
+    "let txn = super::engagement_mode::begin_settings_write(&self.db).await?;",
     "lock_category_tree_in_tx(&txn, tenant_id)",
     ".enforce_source_edit_in_tx(&txn, tenant_id, source, &security)",
     "lock_source_and_assert_latest_in_tx(",
@@ -290,7 +290,7 @@ for (const [source, label] of [
     [
       "resolve_inline_update_quotes",
       ".prepare(",
-      "let txn = self.db.begin().await?;",
+      "let txn = super::engagement_mode::begin_settings_write(&self.db).await?;",
       "lock_source_and_assert_latest_in_tx",
       ".persist_in_tx",
       "txn.commit().await?",

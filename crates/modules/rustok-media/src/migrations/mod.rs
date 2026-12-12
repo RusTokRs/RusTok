@@ -4,8 +4,10 @@ mod m20260727_000003_create_media_translation_changes;
 mod m20260916_000004_add_media_owner_module;
 mod m20260924_000005_add_media_asset_reference_holds;
 mod m20261208_000006_order_media_translation_changes;
+mod m20261211_000007_create_media_object_write_intents;
+mod m20261211_000008_add_media_attempt_fences;
 
-use rustok_core::MigrationDependencyDescriptor;
+use rustok_core::{MigrationDependencyDescriptor, MigrationSource};
 use sea_orm_migration::{MigrationTrait, MigratorTrait};
 
 pub struct Migrator;
@@ -17,6 +19,22 @@ impl MigratorTrait for Migrator {
     }
 }
 
+/// Stable module ownership shared by the runtime and migration inventory.
+pub const MODULE_SLUG: &str = "media";
+
+/// Historical schema contribution without the domain runtime.
+pub struct MediaMigrationSource;
+
+impl MigrationSource for MediaMigrationSource {
+    fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
+        migrations()
+    }
+
+    fn migration_dependencies(&self) -> Vec<MigrationDependencyDescriptor> {
+        migration_dependencies()
+    }
+}
+
 pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
     vec![
         Box::new(m20260722_000001_create_media_lifecycle::Migration),
@@ -25,6 +43,8 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20260916_000004_add_media_owner_module::Migration),
         Box::new(m20260924_000005_add_media_asset_reference_holds::Migration),
         Box::new(m20261208_000006_order_media_translation_changes::Migration),
+        Box::new(m20261211_000007_create_media_object_write_intents::Migration),
+        Box::new(m20261211_000008_add_media_attempt_fences::Migration),
     ]
 }
 

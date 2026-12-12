@@ -649,6 +649,33 @@ impl OutboxConsumer {
         .await
     }
 
+    /// Trusted terminal-receipt backfill on the caller's transaction.
+    /// The caller must already have established an exact durable duplicate.
+    /// In particular, do not use this to accept missing sources for new effects.
+    pub async fn backfill_contract_envelope_acknowledgement_in_transaction(
+        txn: &DatabaseTransaction,
+        consumer_key: &str,
+        envelope: &ContractEventEnvelope,
+    ) -> std::result::Result<(), sea_orm::DbErr> {
+        validate_consumer_key(consumer_key)
+            .map_err(|error| sea_orm::DbErr::Custom(error.to_string()))?;
+        if envelope.id().is_nil() || envelope.tenant_id().is_nil()
+            || envelope.event_type().contains('\0')
+            || envelope.event_type().trim().is_empty()
+            || envelope.event_type().trim() != envelope.event_type()
+            || envelope.event_type().len() > 255
+        {
+            return Err(sea_orm::DbErr::Custom("invalid outbox consumer payload backfill identity".to_owned()));
+        }
+        let payload = serde_json::to_value(envelope).map_err(|error| {
+            sea_orm::DbErr::Custom(format!("outbox consumer envelope serialization failed: {error}"))
+        })?;
+        Self::acknowledge_on(
+            txn, consumer_key, envelope.id(), Some(envelope.event_type()),
+            Some(envelope.tenant_id()), Some(&payload), ReceiptAction::Backfill,
+        ).await.map(|_| ())
+    }
+
     /// Reserve an exact consumer effect in the caller's SQL transaction.
     /// True admits a new effect; false is an exact prior receipt. The caller
     /// MUST commit the new receipt and owner writes together, and roll back

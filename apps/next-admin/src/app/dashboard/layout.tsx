@@ -8,6 +8,7 @@ import type { Metadata } from 'next';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { auth } from '@/auth';
+import { UsersAccessProvider } from '@rustok/auth-admin';
 import { McpAdminAccessProvider } from '@rustok/mcp-admin/access';
 
 export const metadata: Metadata = {
@@ -31,20 +32,22 @@ export default async function DashboardLayout({
   return (
     <EnabledModulesProvider>
       <RbacReadAccessProvider>
-        <McpAdminAccessProvider>
-          <KBar>
-            <SidebarProvider defaultOpen={defaultOpen}>
-              <InfobarProvider defaultOpen={false}>
-                <AppSidebar />
-                <SidebarInset>
-                  <Header />
-                  {children}
-                </SidebarInset>
-                <InfoSidebar side='right' />
-              </InfobarProvider>
-            </SidebarProvider>
-          </KBar>
-        </McpAdminAccessProvider>
+        <UsersAccessProvider>
+          <McpAdminAccessProvider>
+            <KBar>
+              <SidebarProvider defaultOpen={defaultOpen}>
+                <InfobarProvider defaultOpen={false}>
+                  <AppSidebar />
+                  <SidebarInset>
+                    <Header />
+                    {children}
+                  </SidebarInset>
+                  <InfoSidebar side='right' />
+                </InfobarProvider>
+              </SidebarProvider>
+            </KBar>
+          </McpAdminAccessProvider>
+        </UsersAccessProvider>
       </RbacReadAccessProvider>
     </EnabledModulesProvider>
   );

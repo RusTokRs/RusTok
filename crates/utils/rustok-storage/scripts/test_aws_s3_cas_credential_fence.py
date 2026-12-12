@@ -208,7 +208,8 @@ class FenceTests(unittest.TestCase):
     def test_provider_errors_not_absence_and_endpoint_pinned(self):
         client = FENCE.AwsS3(self.target)
         for stderr in [b"An error occurred (AccessDenied) when calling the GetBucketPolicy operation: denied",
-                       b"network failure", b"unrelated NoSuchBucketPolicy"]:
+                       b"network failure", b"unrelated NoSuchBucketPolicy",
+                       b"An error occurred (NoSuchBucketPolicy) when calling the PutBucketPolicy operation: none"]:
             with patch.object(FENCE.subprocess, "run", return_value=subprocess.CompletedProcess([], 254, b"", stderr)):
                 with self.assertRaises(FENCE.FenceError):
                     client.get_policy()
@@ -221,6 +222,21 @@ class FenceTests(unittest.TestCase):
         with patch.object(FENCE.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"null", b"")):
             with self.assertRaises(FENCE.FenceError):
                 client.get_policy()
+
+    def test_policy_mutation_disables_automatic_cli_retries(self):
+        client = FENCE.AwsS3(self.target)
+        with patch.dict(FENCE.os.environ, {"AWS_MAX_ATTEMPTS": "9", "AWS_RETRY_MODE": "adaptive"}):
+            with patch.object(FENCE.subprocess, "run", return_value=subprocess.CompletedProcess(
+                    [], 0, b"", b"")) as run:
+                client.put_policy(self.plan["desired_policy"])
+                self.assertEqual(run.call_count, 1)
+                env = run.call_args.kwargs["env"]
+                self.assertEqual(env["AWS_MAX_ATTEMPTS"], "1")
+                self.assertEqual(env["AWS_RETRY_MODE"], "standard")
+            with patch.object(FENCE.subprocess, "run", side_effect=subprocess.TimeoutExpired("aws", 90)) as run:
+                with self.assertRaises(FENCE.FenceError):
+                    client.put_policy(self.plan["desired_policy"])
+                self.assertEqual(run.call_count, 1)
 
     def test_lifecycle_and_replication_are_not_ignored(self):
         client = FENCE.AwsS3(self.target)

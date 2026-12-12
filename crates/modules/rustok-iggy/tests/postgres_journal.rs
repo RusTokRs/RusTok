@@ -9,7 +9,13 @@ use rustok_events::{
 };
 use rustok_iggy::{
     ExternalConfig, IggyConfig, IggyMode, IggyTransport, TopologyConfig,
-    migrations::{EventEvidenceMigration, JournalCheckpointMigration, JournalDrainMigration},
+    migrations::{
+        EventEvidenceMigration, JournalCheckpointMigration, JournalClosedRebindMigration,
+        JournalDrainMigration, JournalPublicationGenerationMigration,
+        JournalRebindObservationMigration, JournalRetirementMigration,
+        JournalSuccessorReleaseMigration, JournalCompletionCompactionMigration,
+        JournalCheckpointFinalityMigration,
+    },
     postgres_journal::{PostgresEventJournal, PostgresJournalTransport},
 };
 use sea_orm::{
@@ -21,6 +27,31 @@ use tokio::{process::Command, sync::watch};
 use uuid::Uuid;
 
 type TestResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL schema creation privileges"]
+async fn full_journal_schema_provisions_current_delivery_without_outbox() -> TestResult<()> {
+    let db = Database::connect(std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL")?).await?;
+    let tx = db.begin().await?;
+    let schema = format!("journal_full_{}", Uuid::new_v4().simple());
+    tx.execute_unprepared(&format!("CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}"))
+        .await?;
+    let manager = SchemaManager::new(&tx);
+    for migration in rustok_iggy::migrations::journal_migrations() {
+        migration.up(&manager).await?;
+    }
+    assert!(!manager.has_table("sys_events").await?);
+    for sql in [
+        "SELECT generation, broker_route FROM iggy_journal_checkpoint LIMIT 0",
+        "SELECT publication_hash, journal_generation, journal_route, journal_topic
+         FROM iggy_event_publications LIMIT 0",
+        "SELECT 1 FROM iggy_host_completion_evidence LIMIT 0",
+    ] {
+        tx.execute_unprepared(sql).await?;
+    }
+    tx.rollback().await?;
+    Ok(())
+}
 
 #[tokio::test]
 async fn journal_writer_rejects_sqlite() -> TestResult<()> {
@@ -49,6 +80,479 @@ async fn journal_writer_rejects_sqlite() -> TestResult<()> {
 }
 
 #[tokio::test]
+#[ignore = "requires PostgreSQL schema creation privileges"]
+async fn journal_rejects_historical_outbox_publication_identity() -> TestResult<()> {
+    let db = Database::connect(std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL")?).await?;
+    let tx = db.begin().await?;
+    let schema = format!("journal_old_outbox_{}", Uuid::new_v4().simple());
+    tx.execute_unprepared(&format!("CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}")).await?;
+    // The permanent Outbox UUID survives source retention. No Outbox relay,
+    // source table, replication slot or broker is required for this refusal.
+    tx.execute_unprepared("CREATE TABLE outbox_event_identities (event_id uuid PRIMARY KEY)").await?;
+    let envelope = product_updated(Uuid::new_v4());
+    tx.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO outbox_event_identities VALUES ($1)",
+        [envelope.id.into()],
+    )).await?;
+    let error = PostgresEventJournal::new("fixture")?
+        .append_root(&tx, envelope).await.expect_err("historical identity must not be republished");
+    assert!(matches!(error, rustok_core::Error::Validation(message)
+        if message.contains("conflicts with an existing identity")));
+    tx.rollback().await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL schema creation privileges and two connections"]
+async fn journal_consumer_operation_excludes_offline_settlement_and_retirement() -> TestResult<()> {
+    let db = Database::connect(std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL")?).await?;
+    let schema = format!("journal_ack_fence_{}", Uuid::new_v4().simple());
+    let fixture = db.begin().await?;
+    fixture.execute_unprepared(&format!("CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}")).await?;
+    let manager = SchemaManager::new(&fixture);
+    EventEvidenceMigration.up(&manager).await?;
+    JournalCheckpointMigration.up(&manager).await?;
+    JournalDrainMigration.up(&manager).await?;
+    JournalRetirementMigration.up(&manager).await?;
+    JournalPublicationGenerationMigration.up(&manager).await?;
+    let route = "a".repeat(64);
+    fixture.execute_unprepared(&format!(
+        "INSERT INTO iggy_journal_checkpoint
+            (slot_name, system_id, database_oid, publication_oid, broker_route, initial_lsn, admitted_lsn)
+         VALUES ('fixture', 'system', 1, 1, '{route}', '0/10', '0/30');
+         UPDATE iggy_journal_admission SET drain_lsn = '0/20' WHERE singleton"
+    )).await?;
+    fixture.commit().await?;
+    let result: TestResult<()> = async {
+        let open = || async {
+            let tx = db.begin().await?;
+            tx.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
+            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await?;
+            Ok::<_, sea_orm::DbErr>(tx)
+        };
+        // Closed writer admission is intentional: draining consumers must
+        // still ACK, while the maintenance observer cannot settle in flight.
+        let ack = open().await?;
+        PostgresJournalTransport::fence_consumer_operation_on(&ack, &route, 1).await?;
+        let settlement = open().await?;
+        assert!(settlement.execute_unprepared(
+            "LOCK TABLE iggy_journal_admission IN SHARE MODE NOWAIT"
+        ).await.is_err());
+        settlement.rollback().await?;
+        ack.commit().await?;
+
+        // The opposite direction must also fail before a broker side effect.
+        let settlement = open().await?;
+        settlement.execute_unprepared(
+            "LOCK TABLE iggy_journal_admission IN SHARE MODE NOWAIT"
+        ).await?;
+        let stale = open().await?;
+        assert!(PostgresJournalTransport::fence_consumer_operation_on(&stale, &route, 1).await.is_err());
+        stale.rollback().await?;
+        settlement.rollback().await?;
+
+        let probe = open().await?;
+        assert!(PostgresJournalTransport::fence_consumer_operation_on(&probe, &route, 2).await.is_err());
+        probe.rollback().await?;
+        let retire = open().await?;
+        retire.execute_unprepared(
+            "LOCK TABLE iggy_journal_admission, iggy_journal_checkpoint, iggy_journal_retirement IN EXCLUSIVE MODE NOWAIT"
+        ).await?;
+        // Storage fixture, not production settlement authority.
+        retire.execute_unprepared(&format!(
+            "INSERT INTO iggy_journal_retirement (drain_lsn, route, actor, consumer_boundaries)
+             VALUES ('0/20', '{route}', '{}', '[]'::jsonb)", Uuid::new_v4(),
+        )).await?;
+        retire.commit().await?;
+        let stale = open().await?;
+        assert!(PostgresJournalTransport::fence_consumer_operation_on(&stale, &route, 1).await.is_err());
+        stale.rollback().await?;
+        Ok(())
+    }.await;
+    let cleanup = db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await;
+    result?;
+    cleanup?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL schema creation privileges"]
+async fn closed_journal_rebind_retains_checkpoint_and_admission_fences() -> TestResult<()> {
+    let db = Database::connect(std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL")?).await?;
+    let tx = db.begin().await?;
+    let schema = format!("journal_closed_rebind_{}", Uuid::new_v4().simple());
+    tx.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
+    tx.execute_unprepared(&format!("CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}; SET LOCAL row_security = off")).await?;
+    let manager = SchemaManager::new(&tx);
+    EventEvidenceMigration.up(&manager).await?;
+    JournalCheckpointMigration.up(&manager).await?;
+    JournalDrainMigration.up(&manager).await?;
+    JournalRetirementMigration.up(&manager).await?;
+    JournalRebindObservationMigration.up(&manager).await?;
+    let legacy_event = Uuid::new_v4();
+    tx.execute_unprepared(&format!(
+        "INSERT INTO iggy_event_publications VALUES ('{legacy_event}', decode(repeat('03', 32), 'hex'))"
+    )).await?;
+    JournalPublicationGenerationMigration.up(&manager).await?;
+    JournalClosedRebindMigration.up(&manager).await?;
+    JournalCheckpointFinalityMigration.up(&manager).await?;
+
+    let old_route = "a".repeat(64);
+    let target_route = "b".repeat(64);
+    let observation_id = Uuid::new_v4();
+    tx.execute_unprepared(&format!(
+        "INSERT INTO iggy_module_completions VALUES
+         ('{old_route}', 'rustok-events-journal', 'domain', '{legacy_event}', 1, 3, decode(repeat('04', 32), 'hex'))"
+    )).await?;
+    let boundaries = |route: &str, domain_tail: Option<u64>| {
+        ["domain", "system", "module-build"].into_iter().enumerate().map(|(index, topic)| {
+            serde_json::json!({
+                "route": route,
+                "group": {
+                    "stream": "fixture", "topic": topic, "group": "rustok-events-journal",
+                    "group_id": 1, "incarnation": {
+                        "id": index + 1, "created_at": 100, "partitions": [[0, 101]],
+                        "policy_fingerprint": "fixture",
+                    },
+                    "offsets": {"1": if topic == "domain" { domain_tail } else { None }},
+                    "partition_incarnations": {"1": 101}
+                }
+            })
+        }).collect::<Vec<_>>()
+    };
+    tx.execute_unprepared(&format!(
+        "INSERT INTO iggy_journal_checkpoint
+            (slot_name, system_id, database_oid, publication_oid, broker_route, initial_lsn, admitted_lsn)
+         VALUES ('fixture', 'system', 1, 1, '{old_route}', '0/10', '0/30');
+         UPDATE iggy_journal_admission SET drain_lsn = '0/20' WHERE singleton"
+    )).await?;
+    for mutation in [
+        "UPDATE iggy_journal_checkpoint SET admitted_lsn = '0/25' WHERE singleton",
+        "UPDATE iggy_journal_checkpoint SET initial_lsn = '0/15' WHERE singleton",
+        "UPDATE iggy_journal_checkpoint SET slot_name = 'replacement' WHERE singleton",
+    ] {
+        let probe = tx.begin().await?;
+        assert!(probe.execute_unprepared(mutation).await.is_err());
+        probe.rollback().await?;
+    }
+    let change = format!(
+        "UPDATE iggy_journal_checkpoint SET generation = 2, broker_route = '{target_route}' WHERE singleton"
+    );
+    let probe = tx.begin().await?;
+    assert!(probe.execute_unprepared(&change).await.is_err());
+    probe.rollback().await?;
+    assert_eq!(PostgresJournalTransport::consumer_generation(&tx, &old_route).await?, 1);
+
+    // Storage-layer fixture only: the real operator additionally checks
+    // live WAL and both broker inventories before writing this evidence.
+    let evidence = serde_json::json!({
+        "kind": "offline_journal_rebind_observation_v1",
+        "old_route": old_route,
+        "target_route": target_route,
+        "source": {"wal": {"confirmed_lsn": "0/30"}},
+        "old_groups": boundaries(&old_route, Some(3)),
+        "target_groups": boundaries(&target_route, None),
+        "owner_pairs": [],
+    });
+    PostgresJournalTransport::record_offline_rebind_observation_on(
+        &tx, observation_id, Uuid::new_v4(), &evidence,
+    ).await?;
+    tx.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO iggy_journal_closed_rebind
+            (observation_id, old_route, target_route, drain_lsn, replay_floor)
+         VALUES ($1, $2, $3, '0/20', '0/30')",
+        [observation_id.into(), old_route.clone().into(), target_route.clone().into()],
+    )).await?;
+    tx.execute_unprepared(&change).await?;
+    let row = tx.query_one_raw(Statement::from_string(
+        DbBackend::Postgres,
+        "SELECT generation = 2 AND admitted_lsn = '0/30' AND initial_lsn = '0/10' AS exact
+         FROM iggy_journal_checkpoint WHERE singleton",
+    )).await?.ok_or("checkpoint missing")?;
+    assert!(row.try_get::<bool>("", "exact")?);
+    assert!(PostgresJournalTransport::consumer_generation(&tx, &old_route).await.is_err());
+    // Generation 2 cannot run before the successor-release migration exists.
+    // Its SQL lookup may raise undefined_table; isolate the expected error
+    // instead of poisoning the outer transaction with PostgreSQL 25P02.
+    let probe = tx.begin().await?;
+    let unavailable = PostgresJournalTransport::consumer_generation(&probe, &target_route).await;
+    probe.rollback().await?;
+    assert!(unavailable.is_err(), "successor admitted without its release schema");
+    for mutation in [
+        "UPDATE iggy_journal_admission SET drain_lsn = NULL WHERE singleton",
+        "UPDATE iggy_journal_checkpoint SET admitted_lsn = '0/40' WHERE singleton",
+        "DELETE FROM iggy_journal_closed_rebind",
+        "TRUNCATE iggy_journal_closed_rebind",
+        "DELETE FROM iggy_journal_checkpoint",
+    ] {
+        let probe = tx.begin().await?;
+        assert!(probe.execute_unprepared(mutation).await.is_err());
+        probe.rollback().await?;
+    }
+    let probe = tx.begin().await?;
+    assert!(JournalClosedRebindMigration.down(&SchemaManager::new(&probe)).await.is_err());
+    probe.rollback().await?;
+
+    JournalSuccessorReleaseMigration.up(&manager).await?;
+    assert!(PostgresJournalTransport::consumer_generation(&tx, &target_route).await.is_err());
+    let probe = tx.begin().await?;
+    assert!(probe.execute_unprepared(
+        "UPDATE iggy_journal_admission SET drain_lsn = NULL WHERE singleton"
+    ).await.is_err());
+    probe.rollback().await?;
+    let release_operator = Uuid::new_v4();
+    let release = || Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO iggy_journal_successor_releases (observation_id, operator_id) VALUES ($1, $2)",
+        [observation_id.into(), release_operator.into()],
+    );
+    // The deferred constraint must reject a release without reopening.
+    let probe = tx.begin().await?;
+    probe.execute_raw(release()).await?;
+    assert!(probe.execute_unprepared(
+        "SET CONSTRAINTS iggy_successor_release_commit_guard IMMEDIATE"
+    ).await.is_err());
+    probe.rollback().await?;
+
+    // Storage-layer fixture only: production release additionally requires
+    // the live global and owner verification within the same transaction.
+    tx.execute_raw(release()).await?;
+    tx.execute_unprepared(
+        "UPDATE iggy_journal_admission SET drain_lsn = NULL WHERE singleton;
+         SET CONSTRAINTS iggy_successor_release_commit_guard IMMEDIATE"
+    ).await?;
+    assert_eq!(PostgresJournalTransport::consumer_generation(&tx, &target_route).await?, 2);
+    PostgresJournalTransport::fence_consumer_operation_on(&tx, &target_route, 2).await?;
+    assert!(PostgresJournalTransport::fence_consumer_operation_on(&tx, &old_route, 1).await.is_err());
+    assert!(PostgresJournalTransport::fence_consumer_operation_on(&tx, &target_route, 1).await.is_err());
+    assert!(PostgresJournalTransport::consumer_generation(&tx, &old_route).await.is_err());
+    assert!(PostgresJournalTransport::consumer_group_generation(
+        &tx, &target_route, "not-in-inventory", "domain",
+    ).await.is_err());
+    let event = Uuid::new_v4();
+    tx.execute_unprepared(&format!(
+        "INSERT INTO iggy_event_publications (event_id, publication_hash, journal_generation, journal_route, journal_topic)
+         VALUES ('{event}', decode(repeat('01', 32), 'hex'), 2, '{target_route}', 'domain');
+         INSERT INTO iggy_module_completions VALUES
+         ('{target_route}', 'rustok-events-journal', 'domain', '{event}', 1, 7, decode(repeat('02', 32), 'hex'))"
+    )).await?;
+    JournalCompletionCompactionMigration.up(&manager).await?;
+    let transfer = format!(
+        "UPDATE iggy_event_publications SET completion_partition = 1, completion_offset = 7,
+         completion_hash = decode(repeat('02', 32), 'hex') WHERE event_id = '{event}'"
+    );
+    let probe = tx.begin().await?;
+    assert!(probe.execute_unprepared(&transfer).await.is_err());
+    probe.rollback().await?;
+    tx.execute_unprepared("UPDATE iggy_journal_checkpoint SET admitted_lsn = '0/40' WHERE singleton").await?;
+    for mutation in [
+        "UPDATE iggy_journal_checkpoint SET admitted_lsn = '0/30' WHERE singleton",
+        "UPDATE iggy_journal_checkpoint SET generation = 1 WHERE singleton",
+        "UPDATE iggy_journal_checkpoint SET broker_route = NULL WHERE singleton",
+        "UPDATE iggy_journal_closed_rebind SET replay_floor = '0/40'",
+        "DELETE FROM iggy_journal_successor_releases",
+        "TRUNCATE iggy_journal_successor_releases",
+    ] {
+        let probe = tx.begin().await?;
+        assert!(probe.execute_unprepared(mutation).await.is_err());
+        probe.rollback().await?;
+    }
+    let probe = tx.begin().await?;
+    assert!(JournalSuccessorReleaseMigration.down(&SchemaManager::new(&probe)).await.is_err());
+    probe.rollback().await?;
+
+    // A committed successor release is not a retirement proof. The journal
+    // owner must refuse an invented host report without a real stopped WAL
+    // slot and complete generation-aware boundaries.
+    tx.execute_unprepared("UPDATE iggy_journal_admission SET drain_lsn = '0/40' WHERE singleton").await?;
+    let probe = tx.begin().await?;
+    assert!(PostgresJournalTransport::retire_released_successor_on(
+        &probe, &target_route, &[], &serde_json::json!({
+            "observation_id": observation_id,
+            "host_settled": true,
+        }), Uuid::new_v4(),
+    ).await.is_err());
+    probe.rollback().await?;
+    assert!(!PostgresEventJournal::is_retired(&tx).await?);
+    // Storage-only retirement fixture; no live broker settlement is claimed.
+    tx.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO iggy_journal_retirement (drain_lsn, route, actor, consumer_boundaries)
+         VALUES ('0/40', $1, $2, $3)",
+        [target_route.clone().into(), release_operator.into(), serde_json::json!(boundaries(&target_route, Some(7))).into()],
+    )).await?;
+    for mutation in [
+        "UPDATE iggy_journal_checkpoint SET admitted_lsn = '0/50' WHERE singleton".to_owned(),
+        "UPDATE iggy_journal_admission SET drain_lsn = NULL WHERE singleton".to_owned(),
+        "DELETE FROM iggy_journal_retirement".to_owned(),
+        format!("DELETE FROM iggy_module_completions WHERE event_id = '{event}'"),
+        transfer.replace("completion_offset = 7", "completion_offset = 8"),
+        format!("INSERT INTO iggy_module_completions VALUES ('{target_route}', 'rustok-events-journal',
+            'domain', '{}', 1, 8, decode(repeat('02', 32), 'hex'))", Uuid::new_v4()),
+    ] {
+        let probe = tx.begin().await?;
+        assert!(probe.execute_unprepared(&mutation).await.is_err());
+        probe.rollback().await?;
+    }
+    let probe = tx.begin().await?;
+    probe.execute_unprepared(&transfer).await?;
+    probe.rollback().await?;
+    let row = tx.query_one_raw(Statement::from_string(DbBackend::Postgres,
+        format!("SELECT count(*) AS count FROM iggy_module_completions WHERE event_id = '{event}'"),
+    )).await?.ok_or("missing count")?;
+    assert_eq!(row.try_get::<i64>("", "count")?, 1);
+    assert!(PostgresJournalTransport::compact_retired_completions_on(&tx, Uuid::new_v4(), 1).await.is_err());
+    assert!(PostgresJournalTransport::compact_retired_completions_on(&tx, observation_id, 0).await.is_err());
+    assert_eq!(PostgresJournalTransport::compact_retired_completions_on(&tx, observation_id, 1).await?, 1);
+    assert_eq!(PostgresJournalTransport::compact_retired_completions_on(&tx, observation_id, 1).await?, 1);
+    assert_eq!(PostgresJournalTransport::compact_retired_completions_on(&tx, observation_id, 1).await?, 0);
+    let row = tx.query_one_raw(Statement::from_string(DbBackend::Postgres,
+        format!("SELECT EXISTS (SELECT 1 FROM iggy_host_completion_evidence
+                  WHERE event_id = '{event}' AND route = '{target_route}' AND partition = 1 AND first_offset = 7
+                    AND payload_hash = decode(repeat('02', 32), 'hex')) AND NOT EXISTS
+                  (SELECT 1 FROM iggy_module_completions WHERE event_id = '{event}') AS exact"),
+    )).await?.ok_or("missing evidence")?;
+    assert!(row.try_get::<bool>("", "exact")?);
+    let row = tx.query_one_raw(Statement::from_string(DbBackend::Postgres,
+        format!("SELECT EXISTS (SELECT 1 FROM iggy_host_completion_evidence
+                  WHERE event_id = '{legacy_event}' AND route = '{old_route}' AND topic = 'domain'
+                    AND first_offset = 3 AND payload_hash = decode(repeat('04', 32), 'hex'))
+                  AND EXISTS (SELECT 1 FROM iggy_event_publications
+                  WHERE event_id = '{legacy_event}' AND journal_generation IS NULL
+                    AND journal_route IS NULL AND journal_topic IS NULL
+                    AND publication_hash = decode(repeat('03', 32), 'hex')) AS exact"),
+    )).await?.ok_or("missing legacy evidence")?;
+    assert!(row.try_get::<bool>("", "exact")?);
+    let probe = tx.begin().await?;
+    assert!(probe.execute_unprepared(&transfer).await.is_err());
+    probe.rollback().await?;
+    let probe = tx.begin().await?;
+    assert!(JournalCompletionCompactionMigration.down(&SchemaManager::new(&probe)).await.is_err());
+    probe.rollback().await?;
+    let probe = tx.begin().await?;
+    assert!(JournalCheckpointFinalityMigration.down(&SchemaManager::new(&probe)).await.is_err());
+    probe.rollback().await?;
+    assert!(PostgresJournalTransport::consumer_generation(&tx, &target_route).await.is_err());
+    assert!(PostgresJournalTransport::fence_consumer_operation_on(&tx, &target_route, 2).await.is_err());
+    tx.rollback().await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL schema creation privileges"]
+async fn journal_publication_scope_preserves_legacy_and_rejects_unscoped_new_rows() -> TestResult<()> {
+    let db = Database::connect(std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL")?).await?;
+    let tx = db.begin().await?;
+    let schema = format!("journal_scope_{}", Uuid::new_v4().simple());
+    tx.execute_unprepared(&format!("CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}")).await?;
+    let manager = SchemaManager::new(&tx);
+    EventEvidenceMigration.up(&manager).await?;
+    JournalCheckpointMigration.up(&manager).await?;
+    JournalDrainMigration.up(&manager).await?;
+    let legacy = Uuid::new_v4();
+    tx.execute_unprepared(&format!(
+        "INSERT INTO iggy_event_publications VALUES ('{legacy}', decode(repeat('01', 32), 'hex'))"
+    )).await?;
+    JournalPublicationGenerationMigration.up(&manager).await?;
+    let route = "a".repeat(64);
+    tx.execute_unprepared(&format!(
+        "INSERT INTO iggy_journal_checkpoint (slot_name, system_id, database_oid, publication_oid, broker_route, initial_lsn, admitted_lsn)
+         VALUES ('fixture', 'system', 1, 1, '{route}', '0/10', '0/10')"
+    )).await?;
+    let row = tx.query_one_raw(Statement::from_string(DbBackend::Postgres,
+        "SELECT journal_generation IS NULL AND journal_route IS NULL AND journal_topic IS NULL AS unscoped FROM iggy_event_publications"
+    )).await?.ok_or("legacy row missing")?;
+    assert!(row.try_get::<bool>("", "unscoped")?);
+    let new_id = Uuid::new_v4();
+    for sql in [
+        format!("INSERT INTO iggy_event_publications (event_id, publication_hash) VALUES ('{new_id}', decode(repeat('01', 32), 'hex'))"),
+        format!("INSERT INTO iggy_event_publications VALUES ('{new_id}', decode(repeat('01', 32), 'hex'), 2, '{route}', 'domain')"),
+        format!("INSERT INTO iggy_event_publications VALUES ('{new_id}', decode(repeat('01', 32), 'hex'), 1, '{}', 'domain')", "b".repeat(64)),
+        format!("INSERT INTO iggy_event_publications VALUES ('{new_id}', decode(repeat('01', 32), 'hex'), 1, '{route}', 'invalid')"),
+    ] {
+        let probe = tx.begin().await?;
+        assert!(probe.execute_unprepared(&sql).await.is_err());
+        probe.rollback().await?;
+    }
+    tx.execute_unprepared(&format!(
+        "INSERT INTO iggy_event_publications VALUES ('{new_id}', decode(repeat('01', 32), 'hex'), 1, '{route}', 'domain')"
+    )).await?;
+    let probe = tx.begin().await?;
+    assert!(probe.execute_unprepared(&format!(
+        "INSERT INTO iggy_event_publications VALUES ('{legacy}', decode(repeat('01', 32), 'hex'), 1, '{route}', 'domain')"
+    )).await.is_err());
+    probe.rollback().await?;
+    let probe = tx.begin().await?;
+    assert!(JournalPublicationGenerationMigration.down(&SchemaManager::new(&probe)).await.is_err());
+    probe.rollback().await?;
+    tx.rollback().await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL schema creation privileges"]
+async fn rebind_observation_is_immutable_and_replay_requires_exact_evidence() -> TestResult<()> {
+    let db = Database::connect(std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL")?).await?;
+    let schema = format!("journal_observation_{}", Uuid::new_v4().simple());
+    let setup = db.begin().await?;
+    setup.execute_unprepared(&format!("CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}")).await?;
+    EventEvidenceMigration.up(&SchemaManager::new(&setup)).await?;
+    JournalRebindObservationMigration.up(&SchemaManager::new(&setup)).await?;
+    setup.commit().await?;
+
+    let id = Uuid::new_v4();
+    let operator = Uuid::new_v4();
+    // Storage-layer fixture only: no assertion of real broker settlement.
+    let evidence = serde_json::json!({
+        "kind": "offline_journal_rebind_observation_v1",
+        "old_route": "a".repeat(64),
+        "target_route": "b".repeat(64),
+        "source": {"wal": {}},
+        "old_groups": [],
+        "target_groups": [],
+        "owner_pairs": [],
+    });
+    for _ in 0..2 {
+        let tx = db.begin().await?;
+        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await?;
+        PostgresJournalTransport::record_offline_rebind_observation_on(&tx, id, operator, &evidence).await?;
+        tx.commit().await?;
+    }
+    let tx = db.begin().await?;
+    tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await?;
+    assert!(PostgresJournalTransport::record_offline_rebind_observation_on(
+        &tx, id, Uuid::new_v4(), &evidence,
+    ).await.is_err());
+    tx.rollback().await?;
+    let mut changed = evidence.clone();
+    changed["target_route"] = serde_json::json!("c".repeat(64));
+    let tx = db.begin().await?;
+    tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await?;
+    assert!(PostgresJournalTransport::record_offline_rebind_observation_on(
+        &tx, id, operator, &changed,
+    ).await.is_err());
+    tx.rollback().await?;
+    for mutation in [
+        "UPDATE iggy_journal_rebind_observations SET operator_id = operator_id",
+        "DELETE FROM iggy_journal_rebind_observations",
+        "TRUNCATE iggy_journal_rebind_observations",
+    ] {
+        let tx = db.begin().await?;
+        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await?;
+        assert!(tx.execute_unprepared(mutation).await.is_err());
+        tx.rollback().await?;
+    }
+    let tx = db.begin().await?;
+    tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await?;
+    assert!(JournalRebindObservationMigration.down(&SchemaManager::new(&tx)).await.is_err());
+    tx.rollback().await?;
+    db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await?;
+    Ok(())
+}
+
+#[tokio::test]
 #[ignore = "requires a fresh PostgreSQL database with logical WAL"]
 async fn initialized_journal_refuses_writes_before_first_broker_admission() -> TestResult<()> {
     let db = Database::connect(std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL")?).await?;
@@ -72,6 +576,8 @@ async fn initialized_journal_refuses_writes_before_first_broker_admission() -> T
         ))
         .await?;
     restricted.rollback().await?;
+    JournalPublicationGenerationMigration.up(&manager).await?;
+    JournalRetirementMigration.up(&manager).await?;
 
     const SLOT: &str = "unbound_journal";
     db.execute_unprepared("CREATE PUBLICATION unbound_journal")
@@ -235,6 +741,8 @@ async fn check_journal_delivery(mut config: IggyConfig) -> TestResult<()> {
         EventEvidenceMigration.up(&SchemaManager::new(&db)).await?;
         JournalCheckpointMigration.up(&SchemaManager::new(&db)).await?;
         JournalDrainMigration.up(&SchemaManager::new(&db)).await?;
+        JournalRetirementMigration.up(&SchemaManager::new(&db)).await?;
+        JournalPublicationGenerationMigration.up(&SchemaManager::new(&db)).await?;
         let missing_slot = db.begin().await?;
         let no_retention = journal
             .append_root(&missing_slot, product_updated(Uuid::new_v4()))
@@ -252,11 +760,21 @@ async fn check_journal_delivery(mut config: IggyConfig) -> TestResult<()> {
         assert_outbox_absent(&db).await?;
         let initial = position(&db, &slot).await?;
         let transport = Arc::new(PostgresJournalTransport::new(db.clone(), journal.clone())?);
-        let uninitialized = transport
+        match transport
             .open_publisher(replication.clone(), broker.clone())
-            .await;
-        assert!(matches!(uninitialized, Err(rustok_core::Error::Validation(message))
-            if message.contains("outside its initialized checkpoint")));
+            .await
+        {
+            Err(rustok_core::Error::Validation(message)) => {
+                assert_eq!(message, "Iggy publisher checkpoint missing");
+            }
+            Err(error) => return Err(format!("unexpected uninitialized publisher refusal: {error}").into()),
+            Ok(publisher) => {
+                publisher.shutdown().await?;
+                return Err("publisher admitted without an initialized checkpoint".into());
+            }
+        }
+        assert_slot_idle(&db, &slot).await?;
+        assert_eq!(position(&db, &slot).await?, initial);
         let journal_command = |command: &str| {
             let mut process = Command::new(env!("CARGO_BIN_EXE_rustok-iggy-journal"));
             process

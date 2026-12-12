@@ -63,6 +63,7 @@ members = [
     "crates/modules/rustok-media/cli",
     "crates/modules/rustok-modules/cli",
     "crates/modules/rustok-profiles/cli",
+    "crates/modules/rustok-profiles/ports",
     "crates/modules/rustok-auth/cli",
     "crates/modules/rustok-rbac/cli",
     "crates/modules/rustok-social-graph/cli",
@@ -371,10 +372,10 @@ rustok-marketplace-seller = { path = "crates/modules/rustok-marketplace-seller" 
 rustok-marketplace-seller-admin = { path = "crates/modules/rustok-marketplace-seller/admin" }
 rustok-marketplace-listing = { path = "crates/modules/rustok-marketplace-listing" }
 rustok-marketplace-listing-admin = { path = "crates/modules/rustok-marketplace-listing/admin" }
-rustok-marketplace-allocation = { path = "crates/modules/rustok-marketplace-allocation" }
-rustok-marketplace-commission = { path = "crates/modules/rustok-marketplace-commission" }
-rustok-marketplace-balance = { path = "crates/modules/rustok-marketplace-balance" }
-rustok-marketplace-payout = { path = "crates/modules/rustok-marketplace-payout" }
+rustok-marketplace-allocation = { path = "crates/modules/rustok-marketplace-allocation", default-features = false }
+rustok-marketplace-commission = { path = "crates/modules/rustok-marketplace-commission", default-features = false }
+rustok-marketplace-balance = { path = "crates/modules/rustok-marketplace-balance", default-features = false }
+rustok-marketplace-payout = { path = "crates/modules/rustok-marketplace-payout", default-features = false }
 rustok-accounting = { path = "crates/modules/rustok-accounting" }
 rustok-moderation = { path = "crates/modules/rustok-moderation", default-features = false }
 rustok-cart = { path = "crates/modules/rustok-cart" }
@@ -398,7 +399,7 @@ rustok-pricing-ports = { path = "crates/modules/rustok-pricing/ports" }
 rustok-pricing-storefront = { path = "crates/modules/rustok-pricing/storefront", default-features = false }
 rustok-tax = { path = "crates/modules/rustok-tax" }
 rustok-inventory = { path = "crates/modules/rustok-inventory" }
-rustok-order = { path = "crates/modules/rustok-order" }
+rustok-order = { path = "crates/modules/rustok-order", default-features = false }
 rustok-order-storefront = { path = "crates/modules/rustok-order/storefront" }
 rustok-payment = { path = "crates/modules/rustok-payment" }
 rustok-payment-storefront = { path = "crates/modules/rustok-payment/storefront" }
@@ -501,6 +502,7 @@ rustok-media = { path = "crates/modules/rustok-media" }
 rustok-media-ports = { path = "crates/modules/rustok-media/ports" }
 rustok-blog-cli = { path = "crates/modules/rustok-blog/cli" }
 rustok-media-cli = { path = "crates/modules/rustok-media/cli" }
+rustok-profiles-ports = { path = "crates/modules/rustok-profiles/ports" }
 rustok-profiles-cli = { path = "crates/modules/rustok-profiles/cli" }
 rustok-social-graph-cli = { path = "crates/modules/rustok-social-graph/cli" }
 rustok-auth-cli = { path = "crates/modules/rustok-auth/cli" }

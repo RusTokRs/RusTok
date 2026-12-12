@@ -871,9 +871,13 @@ pub(crate) fn media_error_to_port_error(error: MediaError) -> PortError {
             "media.asset_reference_conflict",
             format!("media asset reference identity {id} is already bound elsewhere"),
         ),
-        MediaError::RenditionInProgress(id) => PortError::conflict(
+        // A live or replaced claim is a temporary conflict. Recording it
+        // as a terminal receipt would prevent the same command from resuming.
+        MediaError::RenditionInProgress(id) => PortError::new(
+            PortErrorKind::Conflict,
             "media.rendition_in_progress",
-            format!("rendition is already being processed: {id}"),
+            format!("media operation is already being processed: {id}"),
+            true,
         ),
         MediaError::UploadSessionExpired(id) => PortError::conflict(
             "media.upload_session_expired",
@@ -1090,6 +1094,18 @@ mod tests {
             assert!(error.code.starts_with("media."));
             assert!(!error.retryable);
         }
+    }
+
+    #[test]
+    fn media_processing_conflict_is_retryable_but_expiry_is_terminal() {
+        let id = Uuid::new_v4();
+        let active = media_error_to_port_error(MediaError::RenditionInProgress(id));
+        assert_eq!(active.kind, PortErrorKind::Conflict);
+        assert_eq!(active.code, "media.rendition_in_progress");
+        assert!(active.retryable);
+        let expired = media_error_to_port_error(MediaError::UploadSessionExpired(id));
+        assert_eq!(expired.kind, PortErrorKind::Conflict);
+        assert!(!expired.retryable);
     }
 
     #[test]

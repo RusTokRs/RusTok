@@ -384,6 +384,29 @@ pub fn tenant_role_user_ids_query(
     query
 }
 
+/// Verify one built-in role membership on the caller's snapshot without
+/// requiring that the subject have no other roles.
+pub async fn has_system_role_membership_on<C: ConnectionTrait>(
+    db: &C,
+    tenant_id: uuid::Uuid,
+    user_id: uuid::Uuid,
+    role: &rustok_core::UserRole,
+) -> Result<bool, sea_orm::DbErr> {
+    use sea_orm::sea_query::{Alias, Expr, ExprTrait};
+    if tenant_id.is_nil() || user_id.is_nil() {
+        return Ok(false);
+    }
+    let mut query = tenant_role_user_ids_query(tenant_id, &role.to_string());
+    query
+        .and_where(Expr::col((Alias::new("subject"), Alias::new("id"))).eq(user_id))
+        .and_where(Expr::col((Alias::new("role"), Alias::new("is_system"))).eq(true))
+        .limit(1);
+    Ok(db
+        .query_one_raw(db.get_database_backend().build(&query))
+        .await?
+        .is_some())
+}
+
 /// Read exact persisted role membership, excluding subjects from other tenants.
 pub async fn load_role_user_ids_on<C: ConnectionTrait>(
     db: &C,

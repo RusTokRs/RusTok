@@ -39,6 +39,8 @@ const contractPath =
   "crates/modules/rustok-forum/contracts/forum-topic-audience-exact-read.json";
 const contract = JSON.parse(read(contractPath) || "{}");
 const owner = read(contract.owner_service);
+const visibility = read("crates/modules/rustok-forum/src/services/topic_audience_visibility.rs");
+const anonymousGateTest = read("crates/modules/rustok-forum/tests/anonymous_discovery_gate_sqlite.rs");
 const sourceTest = read(contract.source_test);
 const ownerNote = read(contract.owner_note);
 const servicesMod = read("crates/modules/rustok-forum/src/services/mod.rs");
@@ -65,25 +67,71 @@ for (const marker of [
   "ForumTopicAudienceViewer::authenticated(security.clone(), context)",
   "let locale = context.locale.trim().to_string();",
   "let channel_slug = context.channel.clone();",
-  ".is_topic_visible(tenant_id, topic_id, channel_slug, viewer)",
-  ".get_with_locale_fallback(tenant_id, security, topic_id, locale, fallback_locale)",
-  "Err(ForumError::TopicNotFound(_)) => Ok(None)",
+  "Err(ForumError::TopicNotFound(_)) => return Ok(None)",
 ]) {
   requireText(owner, marker, `exact topic audience read owner is missing ${marker}`);
 }
 
+const selectedRead = owner.slice(owner.indexOf("async fn get_visible(")).replace(/\s+/g, " ");
+const initialAdmission = ".admit_exact_read(tenant_id, topic_id, Some(&scope), viewer)";
+const hydration = ".get_with_canonical_resolution_and_locale_fallback(";
 requireOrder(
-  owner,
-  "ForumTopicAudienceViewer::authenticated(security.clone(), context)",
-  ".is_topic_visible(tenant_id, topic_id, channel_slug, viewer)",
-  "authenticated context must validate before exact visibility evaluation",
+  selectedRead,
+  ".validate_viewer_context(tenant_id, viewer)",
+  initialAdmission,
+  "viewer context must validate before exact visibility evaluation",
 );
 requireOrder(
-  owner,
-  ".is_topic_visible(tenant_id, topic_id, channel_slug, viewer)",
-  ".get_with_locale_fallback(tenant_id, security, topic_id, locale, fallback_locale)",
-  "topic hydration must occur only after exact richer visibility succeeds",
+  selectedRead,
+  initialAdmission,
+  hydration,
+  "exact richer visibility must succeed before topic hydration",
 );
+requireOrder(
+  selectedRead,
+  "resolution.canonical_topic_id, Some(&scope), viewer,",
+  hydration,
+  "canonical targets must be admitted before hydration",
+);
+requireOrder(
+  selectedRead,
+  hydration,
+  ".exact_read_still_current(",
+  "selected topic admission must be rechecked after hydration",
+);
+
+const snapshotStart = visibility.indexOf("async fn exact_read_snapshot(");
+const snapshotEnd = visibility.indexOf("pub(crate) async fn is_topic_owner_visible_in_tx(");
+const snapshot = visibility.slice(snapshotStart, snapshotEnd).replace(/\s+/g, " ");
+requireText(
+  snapshot,
+  "if scope.is_some() && !viewer.is_authenticated() && !self.settings.anonymous_reading_allowed(tenant_id).await?",
+  "only anonymous storefront snapshots are subject to the tenant's anonymous policy",
+);
+requireText(
+  visibility.slice(visibility.indexOf("pub(super) async fn exact_read_still_current("), snapshotStart),
+  ".exact_read_snapshot(tenant_id, admission.topic_id, scope, viewer)",
+  "the post-hydration recheck must sample the same readership setting",
+);
+requireOrder(
+  snapshot,
+  "self.validate_viewer_context(tenant_id, viewer)",
+  "self.settings.anonymous_reading_allowed(tenant_id).await?",
+  "the viewer must be validated before applying the tenant's anonymous policy",
+);
+requireOrder(
+  snapshot,
+  "self.settings.anonymous_reading_allowed(tenant_id).await?",
+  "find_topic(&self.db, tenant_id, topic_id)",
+  "the anonymous settings gate must run before any topic storage query",
+);
+for (const marker of [
+  "saved_private_tenant_denies_all_public_owner_shapes_before_loading_candidates",
+  "exact_public_topic_requires_settings_capability_before_owner_storage",
+  "FORUM_PUBLIC_SETTINGS_UNAVAILABLE",
+]) {
+  requireText(anonymousGateTest, marker, `anonymous settings SQLite regression is missing ${marker}`);
+}
 
 for (const forbidden of [
   "crate::entities::",
@@ -198,4 +246,4 @@ if (failures.length > 0) {
   process.exit(1);
 }
 
-console.log("Forum exact topic audience read is source-ready.");
+console.log("Forum exact topic audience read source verification passed.");

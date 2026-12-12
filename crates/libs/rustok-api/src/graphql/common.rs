@@ -362,12 +362,15 @@ mod tests {
                     ModuleEffectivePolicyDecisionView {
                         module_slug: "pages".into(),
                         enabled: true,
+                        selection_source:
+                            crate::ModuleEffectivePolicySelectionSource::ManifestDefault,
                         policy_revision: revision.into(),
                         denial_reasons: vec![],
                     },
                     ModuleEffectivePolicyDecisionView {
                         module_slug: "forum".into(),
                         enabled: false,
+                        selection_source: crate::ModuleEffectivePolicySelectionSource::Disabled,
                         policy_revision: revision.into(),
                         denial_reasons: vec![
                             ModuleEffectivePolicyDenialReasonView::DependencyUnavailable {

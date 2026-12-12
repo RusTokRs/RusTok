@@ -1,4 +1,4 @@
-use std::{collections::BTreeSet, sync::Arc, time::Instant};
+use std::{collections::BTreeSet, future::Future, sync::Arc, time::Instant};
 
 use async_trait::async_trait;
 use futures_util::TryStreamExt;
@@ -15,7 +15,7 @@ use crate::{
         CompiledPostgresCell, CompiledPostgresCount, CompiledPostgresLocalizedPageQuery,
         CompiledPostgresPageQuery, CompiledPostgresQuery, CompiledPostgresRow, CompiledQueryColumn,
         IndexQueryExecutionError, IndexQueryPage, IndexQueryPort, PersistedSchemaReadinessFailure,
-        PostgresBindValue, SchemaRegistry,
+        PostgresBindValue, PostgresQueryDecodeError, SchemaRegistry,
     },
     domain::{IndexQuery, IndexSchema, LocalizedEntityQuery, SchemaRef},
 };
@@ -104,16 +104,10 @@ impl PostgresIndexQueryPort {
         compiled: &mut CompiledPostgresQuery,
     ) -> Result<(), IndexQueryExecutionError> {
         self.admissions
-            .apply_link_target_availability(query, compiled, &self.registry)
+            .apply_query_admissions(query, compiled, &self.registry)
             .map_err(|error| {
                 IndexQueryExecutionError::contract_preparation(query.schema.clone(), error)
-            })?;
-        if let Some(descriptor) = self.admissions.get(&query.schema) {
-            descriptor.admission().apply(compiled).map_err(|error| {
-                IndexQueryExecutionError::contract_preparation(query.schema.clone(), error)
-            })?;
-        }
-        Ok(())
+            })
     }
 
     pub(super) async fn configure_snapshot_and_verify(
@@ -147,7 +141,8 @@ impl PostgresIndexQueryPort {
         Self::configure_snapshot_and_verify(transaction, query.scope.tenant_id, required_schemas)
             .await?;
 
-        let page_rows = execute_page_rows(transaction, compiled).await?;
+        let page_size = page_query.requested_page_size();
+        let page_rows = execute_page_rows(transaction, compiled, page_size).await?;
         let exact_count_row = match compiled.exact_count.as_ref() {
             Some(count) => Some(execute_exact_count(transaction, count).await?),
             None => None,
@@ -167,17 +162,12 @@ impl PostgresIndexQueryPort {
         deadline: Option<Instant>,
     ) -> Result<IndexQueryPage, IndexQueryExecutionError> {
         if let Some(deadline) = deadline {
-            // Acquisition can become ready in the same poll as the deadline.
-            // Return through the normal rollback path before issuing any read SQL.
-            remaining_statement_ms(
-                deadline,
-                PAGE_STATEMENT_TIMEOUT_MS,
+            execute_storage_before(
+                Some(deadline),
                 "configure read-only snapshot",
-            )?;
-            transaction
-                .execute_unprepared(READ_ONLY_SNAPSHOT_SQL)
-                .await
-                .map_err(|error| query_error("configure read-only snapshot", error))?;
+                transaction.execute_unprepared(READ_ONLY_SNAPSHOT_SQL),
+            )
+            .await?;
             verify_persisted_schemas(
                 transaction,
                 query.query.scope.tenant_id,
@@ -202,7 +192,13 @@ impl PostgresIndexQueryPort {
         }
 
         let compiled = page_query.compiled();
-        let page_rows = execute_page_rows(transaction, compiled).await?;
+        let page_size = page_query.requested_page_size();
+        let page_rows = wait_before(
+            deadline,
+            "page",
+            execute_page_rows(transaction, compiled, page_size),
+        )
+        .await??;
         let exact_count_row = match (compiled.exact_count.as_ref(), deadline) {
             (Some(count), Some(deadline)) => {
                 set_remaining_statement_timeout(
@@ -212,7 +208,14 @@ impl PostgresIndexQueryPort {
                     "exact count",
                 )
                 .await?;
-                Some(read_exact_count(transaction, count).await?)
+                Some(
+                    wait_before(
+                        Some(deadline),
+                        "exact count",
+                        read_exact_count(transaction, count),
+                    )
+                    .await??,
+                )
             }
             (Some(count), None) => Some(execute_exact_count(transaction, count).await?),
             (None, _) => None,
@@ -233,18 +236,44 @@ impl PostgresIndexQueryPort {
     async fn finish_transaction(
         transaction: DatabaseTransaction,
         result: Result<IndexQueryPage, IndexQueryExecutionError>,
+        deadline: Option<Instant>,
     ) -> Result<IndexQueryPage, IndexQueryExecutionError> {
+        const STAGE: &str = "commit query snapshot";
+        // SQL and decoding must leave enough time to commit a usable page.
+        let result = result.and_then(|page| {
+            if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                return Err(IndexQueryExecutionError::BudgetExceeded { stage: STAGE });
+            }
+            Ok(page)
+        });
         match result {
             Ok(page) => {
-                transaction.commit().await.map_err(|error| {
-                    IndexQueryExecutionError::storage("commit query snapshot", error)
-                })?;
+                if let Some(deadline) = deadline {
+                    execute_storage_before(Some(deadline), STAGE, transaction.commit()).await?;
+                } else {
+                    transaction
+                        .commit()
+                        .await
+                        .map_err(|error| IndexQueryExecutionError::storage(STAGE, error))?;
+                }
                 Ok(page)
             }
             Err(error) => {
-                transaction.rollback().await.map_err(|rollback_error| {
-                    IndexQueryExecutionError::storage("rollback query snapshot", rollback_error)
-                })?;
+                const STAGE: &str = "rollback query snapshot";
+                if let Some(deadline) = deadline {
+                    match execute_storage_before(Some(deadline), STAGE, transaction.rollback())
+                        .await
+                    {
+                        // Dropping the unfinished transaction queues rollback. Keep the
+                        // original failure, including a typed server-side SQL timeout.
+                        Ok(()) | Err(IndexQueryExecutionError::BudgetExceeded { .. }) => {}
+                        Err(rollback_error) => return Err(rollback_error),
+                    }
+                } else {
+                    transaction.rollback().await.map_err(|rollback_error| {
+                        IndexQueryExecutionError::storage(STAGE, rollback_error)
+                    })?;
+                }
                 Err(error)
             }
         }
@@ -277,7 +306,7 @@ impl IndexQueryPort for PostgresIndexQueryPort {
                 &required_schemas,
             )
             .await;
-        Self::finish_transaction(transaction, result).await
+        Self::finish_transaction(transaction, result, None).await
     }
 
     async fn execute_localized_query(
@@ -306,23 +335,30 @@ impl PostgresIndexQueryPort {
             return Err(IndexQueryExecutionError::UnsupportedBackend);
         }
 
-        let required_schemas = required_schema_contracts(&self.registry, &query.query)?;
-        let page_query = self
-            .registry
-            .compile_postgres_localized_page_query(&query)?;
-        // Trusted owner/link admission is applied to every physical fold alias before the read-only
-        // transaction begins. A malformed admission contract therefore cannot execute page/count SQL.
-        let page_query = self.admitted_localized_page_query(&query, page_query)?;
+        // Do not start synchronous preparation for an expired request. If it
+        // consumes the remaining budget, discard its result before opening PostgreSQL.
+        let (required_schemas, page_query) =
+            wait_before(deadline, "prepare localized query", async {
+                let required_schemas = required_schema_contracts(&self.registry, &query.query)?;
+                let page_query = self
+                    .registry
+                    .compile_postgres_localized_page_query(&query)?;
+                // Apply trusted owner/link admission to every physical fold alias
+                // before either statement can execute.
+                let page_query = self.admitted_localized_page_query(&query, page_query)?;
+                Ok::<_, IndexQueryExecutionError>((required_schemas, page_query))
+            })
+            .await??;
         let stage = "begin localized query snapshot";
         let transaction = if let Some(deadline) = deadline {
             remaining_statement_ms(deadline, PAGE_STATEMENT_TIMEOUT_MS, stage)?;
-            tokio::time::timeout_at(deadline.into(), self.db.begin())
-                .await
-                .map_err(|_| IndexQueryExecutionError::BudgetExceeded { stage })?
+            execute_storage_before(Some(deadline), stage, self.db.begin()).await?
         } else {
-            self.db.begin().await
-        }
-        .map_err(|error| query_error(stage, error))?;
+            self.db
+                .begin()
+                .await
+                .map_err(|error| query_error(stage, error))?
+        };
         let result = self
             .execute_localized_in_transaction(
                 &transaction,
@@ -332,7 +368,7 @@ impl PostgresIndexQueryPort {
                 deadline,
             )
             .await;
-        Self::finish_transaction(transaction, result).await
+        Self::finish_transaction(transaction, result, deadline).await
     }
 }
 
@@ -392,8 +428,10 @@ async fn verify_persisted_schemas(
             )
             .await?;
         }
-        let row = transaction
-            .query_one_raw(Statement::from_sql_and_values(
+        let row = execute_storage_before(
+            deadline,
+            "load persisted schema readiness",
+            transaction.query_one_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
                 SELECT_SCHEMA_READINESS_SQL,
                 vec![
@@ -402,13 +440,13 @@ async fn verify_persisted_schemas(
                     required.reference.entity.as_str().to_owned().into(),
                     i64::from(required.reference.version.get()).into(),
                 ],
-            ))
-            .await
-            .map_err(|error| query_error("load persisted schema readiness", error))?
-            .ok_or_else(|| IndexQueryExecutionError::SchemaNotReady {
-                reference: required.reference.clone(),
-                reason: PersistedSchemaReadinessFailure::Missing,
-            })?;
+            )),
+        )
+        .await?
+        .ok_or_else(|| IndexQueryExecutionError::SchemaNotReady {
+            reference: required.reference.clone(),
+            reason: PersistedSchemaReadinessFailure::Missing,
+        })?;
 
         let fingerprint: String = row.try_get("", "schema_fingerprint").map_err(|error| {
             IndexQueryExecutionError::storage("decode persisted schema fingerprint", error)
@@ -453,6 +491,41 @@ async fn verify_persisted_schemas(
     Ok(())
 }
 
+async fn execute_storage_before<T>(
+    deadline: Option<Instant>,
+    stage: &'static str,
+    operation: impl Future<Output = Result<T, DbErr>>,
+) -> Result<T, IndexQueryExecutionError> {
+    wait_before(deadline, stage, operation)
+        .await?
+        .map_err(|error| query_error(stage, error))
+}
+
+/// Check the absolute deadline both before dispatch and after completion.
+/// This bounds response waits independently of PostgreSQL's statement timeout.
+/// Synchronous work cannot be interrupted mid-poll, but its late result is discarded.
+async fn wait_before<T>(
+    deadline: Option<Instant>,
+    stage: &'static str,
+    operation: impl Future<Output = T>,
+) -> Result<T, IndexQueryExecutionError> {
+    let Some(deadline) = deadline.map(tokio::time::Instant::from_std) else {
+        return Ok(operation.await);
+    };
+    let budget_error = || IndexQueryExecutionError::BudgetExceeded { stage };
+    if tokio::time::Instant::now() >= deadline {
+        return Err(budget_error());
+    }
+    let result = tokio::time::timeout_at(deadline, operation)
+        .await
+        .map_err(|_| budget_error())?;
+    // Tokio may poll an operation that becomes ready on the same tick.
+    if tokio::time::Instant::now() >= deadline {
+        return Err(budget_error());
+    }
+    Ok(result)
+}
+
 fn remaining_statement_ms(
     deadline: Instant,
     cap_ms: u32,
@@ -475,7 +548,12 @@ async fn set_remaining_statement_timeout(
     stage: &'static str,
 ) -> Result<(), IndexQueryExecutionError> {
     let remaining = remaining_statement_ms(deadline, cap_ms, stage)?;
-    cap_statement_timeout(transaction, remaining, stage).await?;
+    wait_before(
+        Some(deadline),
+        stage,
+        cap_statement_timeout(transaction, remaining, stage),
+    )
+    .await??;
     remaining_statement_ms(deadline, cap_ms, stage)?;
     Ok(())
 }
@@ -519,12 +597,14 @@ fn query_error(stage: &'static str, error: DbErr) -> IndexQueryExecutionError {
 async fn execute_page_rows(
     transaction: &DatabaseTransaction,
     compiled: &CompiledPostgresQuery,
+    page_size: u32,
 ) -> Result<Vec<CompiledPostgresRow>, IndexQueryExecutionError> {
     let stream = transaction
         .stream_raw(compiled_statement(compiled))
         .await
         .map_err(|error| query_error("page", error))?;
     futures_util::pin_mut!(stream);
+    let page_size = page_size as usize;
     let mut rows = Vec::new();
     let mut bytes = 0usize;
     while let Some(row) = stream
@@ -532,6 +612,19 @@ async fn execute_page_rows(
         .await
         .map_err(|error| query_error("page", error))?
     {
+        if rows.len() > page_size {
+            return Err(PostgresQueryDecodeError::TooManyRows {
+                maximum: page_size + 1,
+                actual: rows.len() + 1,
+            }
+            .into());
+        }
+        if rows.len() == page_size {
+            // The decoder uses only the presence of the extra row to signal
+            // continuation. Its projections belong to the next page.
+            rows.push(CompiledPostgresRow::new());
+            continue;
+        }
         let row = map_page_row(row, compiled)?;
         bytes = bytes.saturating_add(row.serialized_size().map_err(|error| {
             IndexQueryExecutionError::invalid_row_column("page", "a serializable row", error)
@@ -685,4 +778,50 @@ async fn read_exact_count(
         EXACT_COUNT_ALIAS.to_owned(),
         CompiledPostgresCell::Integer(value),
     )]))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{future, time::Duration};
+
+    use super::*;
+    use tokio::time::{Instant, sleep_until};
+
+    #[tokio::test(start_paused = true)]
+    async fn snapshot_lifecycle_never_accepts_a_result_at_its_deadline() {
+        let stage = "commit query snapshot";
+        let deadline = Instant::now() + Duration::from_secs(1);
+        assert_eq!(
+            execute_storage_before(Some(deadline.into_std()), stage, future::ready(Ok(7)))
+                .await
+                .unwrap(),
+            7
+        );
+
+        let at_deadline = execute_storage_before(Some(deadline.into_std()), stage, async {
+            sleep_until(deadline).await;
+            Ok(())
+        })
+        .await;
+        assert!(matches!(
+            at_deadline,
+            Err(IndexQueryExecutionError::BudgetExceeded {
+                stage: "commit query snapshot"
+            })
+        ));
+
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let stalled = execute_storage_before(
+            Some(deadline.into_std()),
+            stage,
+            future::pending::<Result<(), DbErr>>(),
+        )
+        .await;
+        assert!(matches!(
+            stalled,
+            Err(IndexQueryExecutionError::BudgetExceeded {
+                stage: "commit query snapshot"
+            })
+        ));
+    }
 }

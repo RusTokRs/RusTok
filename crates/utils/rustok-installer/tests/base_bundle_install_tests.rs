@@ -1,4 +1,5 @@
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use rustok_installer::{
@@ -8,13 +9,15 @@ use rustok_installer::{
     InstallDistributionDeploymentRequest, InstallExecutionError, InstallPersistencePort,
     InstallPlan, InstallReceipt, InstallReceiptRecord, InstallRoleDeploymentObservation,
     InstallSchemaPort, InstallSeedOutcome, InstallSeedPort, InstallSessionRecord, InstallState,
-    InstallTopology, InstallTopologyMode, InstallVerificationOutcome, InstallVerificationPort,
-    InstancePlacement, SecretRef, SecretValue, TenantBootstrap, execute_install_apply,
+    InstallStep, InstallTopology, InstallTopologyMode, InstallVerificationOutcome,
+    InstallVerificationPort, InstancePlacement, SecretRef, SecretValue, TenantBootstrap,
+    execute_install_apply,
 };
 use uuid::Uuid;
 
 #[derive(Default)]
 struct TestPorts {
+    database_prepared: AtomicBool,
     pub states: Mutex<Vec<InstallState>>,
     pub receipts: Mutex<Vec<InstallReceipt>>,
     pub fail_at_bootstrap: Mutex<bool>,
@@ -22,6 +25,8 @@ struct TestPorts {
     pub fail_at_deployment: Mutex<bool>,
     pub tenant_id: Mutex<Option<Uuid>>,
     pub lock_owner: Mutex<Option<String>>,
+    pub verified_ids: Mutex<Option<(Uuid, Uuid)>>,
+    pub verified_modules: Mutex<Option<Vec<String>>>,
 }
 
 #[async_trait]
@@ -34,6 +39,7 @@ impl InstallDatabasePort for TestPorts {
         _database_url: &str,
         _options: &InstallApplyOptions,
     ) -> Result<InstallDatabaseReady<Self::Runtime>, InstallExecutionError> {
+        self.database_prepared.store(true, Ordering::Relaxed);
         Ok(InstallDatabaseReady {
             runtime: (),
             database_name: Some("rustok_test".to_string()),
@@ -163,7 +169,7 @@ impl InstallSeedPort<()> for TestPorts {
     async fn apply_seed(
         &self,
         _runtime: &(),
-        _plan: &InstallPlan,
+        plan: &InstallPlan,
     ) -> Result<InstallSeedOutcome, InstallExecutionError> {
         if *self.fail_at_seed.lock().unwrap() {
             return Err(InstallExecutionError::new("simulated seed error"));
@@ -173,7 +179,7 @@ impl InstallSeedPort<()> for TestPorts {
             tenant_slug: "main".to_string(),
             tenant_created: true,
             enabled_modules: vec!["content".to_string(), "commerce".to_string()],
-            disabled_modules: Vec::new(),
+            disabled_modules: plan.modules.disable.clone(),
             demo_customer_created: false,
         })
     }
@@ -204,11 +210,21 @@ impl InstallVerificationPort<()> for TestPorts {
         _plan: &InstallPlan,
         tenant_id: Uuid,
     ) -> Result<InstallVerificationOutcome, InstallExecutionError> {
+        let (tenant_id, admin_user_id) = self
+            .verified_ids
+            .lock()
+            .unwrap()
+            .unwrap_or((tenant_id, Uuid::from_u128(300)));
         Ok(InstallVerificationOutcome {
             tenant_id,
             tenant_slug: "main".to_string(),
-            admin_user_id: Uuid::from_u128(300),
-            enabled_modules: vec!["content".to_string(), "commerce".to_string()],
+            admin_user_id,
+            enabled_modules: self
+                .verified_modules
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or_else(|| vec!["content".into(), "commerce".into()]),
         })
     }
 }
@@ -354,6 +370,98 @@ fn cleanup_temp_dir(path: &std::path::Path) {
 }
 
 #[tokio::test]
+async fn invalid_prerequisites_do_not_prepare_the_root_or_database() {
+    for (case, expected) in [
+        ("nil-session", "installer session ID must not be nil"),
+        ("database", "failed to read database URL secret file"),
+        ("admin", "failed to read admin password secret file"),
+    ] {
+        let root = std::env::temp_dir().join(format!("rustok-install-test-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut plan = sample_plan(&root);
+        let missing_secret = || SecretValue::Reference {
+            reference: SecretRef {
+                backend: "file".into(),
+                key: root.join("missing-secret").display().to_string(),
+            },
+        };
+        let session_id = match case {
+            "database" => {
+                plan.database.url = missing_secret();
+                None
+            }
+            "admin" => {
+                plan.admin.password = missing_secret();
+                None
+            }
+            _ => Some(Uuid::nil()),
+        };
+        let ports = TestPorts::default();
+        let options = InstallApplyOptions {
+            session_id,
+            ..Default::default()
+        };
+        let error = execute_install_apply(&ports, plan, options)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains(expected), "{case}: {error}");
+        assert!(!error.requires_recovery(), "{case}");
+        assert!(!ports.database_prepared.load(Ordering::Relaxed), "{case}");
+        assert!(ports.receipts.lock().unwrap().is_empty(), "{case}");
+        assert!(std::fs::read_dir(&root).unwrap().next().is_none(), "{case}");
+        cleanup_temp_dir(&root);
+    }
+}
+
+#[tokio::test]
+async fn production_rejects_invalid_resolved_secret_values_before_any_target_write() {
+    for (field, value, code) in [
+        ("admin.password", "admin12345", "sample_secret"),
+        (
+            "database.url",
+            "postgres://postgres:postgres@localhost/rustok",
+            "sample_secret",
+        ),
+        ("admin.password", "   ", "empty_secret"),
+        ("database.url", "   ", "empty_secret"),
+    ] {
+        let temp = std::env::temp_dir().join(format!("rustok-install-test-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&temp).unwrap();
+        let root = temp.join("instance");
+        let file = temp.join("secret");
+        std::fs::write(&file, value).unwrap();
+        let mut plan = sample_plan(&root);
+        let resolved_from_file = SecretValue::Reference {
+            reference: SecretRef {
+                backend: "file".into(),
+                key: file.display().to_string(),
+            },
+        };
+        if field == "admin.password" {
+            plan.admin.password = resolved_from_file;
+        } else {
+            plan.database.url = resolved_from_file;
+        }
+
+        let ports = TestPorts::default();
+        let error = execute_install_apply(&ports, plan, InstallApplyOptions::default())
+            .await
+            .unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains(code), "{field}: {message}");
+        assert!(message.contains(field), "{field}: {message}");
+        assert!(
+            !message.contains(value),
+            "{field}: secret value was exposed"
+        );
+        assert!(!error.requires_recovery(), "{field}");
+        assert!(!ports.database_prepared.load(Ordering::Relaxed), "{field}");
+        assert!(!root.exists(), "{field}");
+        cleanup_temp_dir(&temp);
+    }
+}
+
+#[tokio::test]
 async fn test_base_bundle_install_happy_path_and_candidate_role_prestaging() {
     let temp = std::env::temp_dir().join(format!("rustok-install-test-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&temp).unwrap();
@@ -464,6 +572,89 @@ async fn test_recovery_required_on_post_schema_seed_failure() {
         ]
     );
 
+    cleanup_temp_dir(&temp);
+}
+
+#[tokio::test]
+async fn verification_with_different_identities_never_finalizes_installation() {
+    for verified in [
+        (Uuid::from_u128(201), Uuid::from_u128(300)),
+        (Uuid::from_u128(200), Uuid::from_u128(301)),
+    ] {
+        let temp = std::env::temp_dir().join(format!("rustok-install-test-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&temp).unwrap();
+        let ports = TestPorts::default();
+        *ports.verified_ids.lock().unwrap() = Some(verified);
+
+        let error =
+            execute_install_apply(&ports, sample_plan(&temp), InstallApplyOptions::default())
+                .await
+                .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("different tenant or administrator identity")
+        );
+        let states = ports.states.lock().unwrap();
+        assert_eq!(states.last(), Some(&InstallState::RecoveryRequired));
+        assert!(!states.contains(&InstallState::Verified));
+        cleanup_temp_dir(&temp);
+    }
+}
+
+#[tokio::test]
+async fn module_selection_mismatch_cannot_write_a_successful_verify_receipt() {
+    for (observed, expected_message) in [
+        (
+            vec!["content"],
+            "expected enabled but unavailable: commerce",
+        ),
+        (
+            vec!["content", "commerce", "forum"],
+            "expected disabled but enabled: forum",
+        ),
+    ] {
+        let temp = std::env::temp_dir().join(format!("rustok-install-test-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&temp).unwrap();
+        let ports = TestPorts::default();
+        *ports.verified_modules.lock().unwrap() =
+            Some(observed.into_iter().map(str::to_owned).collect());
+        let mut plan = sample_plan(&temp);
+        plan.modules.disable.push("forum".into());
+        let error = execute_install_apply(&ports, plan, InstallApplyOptions::default())
+            .await
+            .unwrap_err();
+
+        assert!(error.to_string().contains(expected_message), "{error}");
+        let states = ports.states.lock().unwrap();
+        assert_eq!(states.last(), Some(&InstallState::RecoveryRequired));
+        assert!(!states.contains(&InstallState::Verified));
+        assert!(!states.contains(&InstallState::Completed));
+        assert!(
+            !ports
+                .receipts
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|receipt| receipt.step == InstallStep::Verify)
+        );
+        cleanup_temp_dir(&temp);
+    }
+}
+
+#[tokio::test]
+async fn module_selection_allows_extra_modules_outside_the_seed_selection() {
+    let temp = std::env::temp_dir().join(format!("rustok-install-test-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp).unwrap();
+    let ports = TestPorts::default();
+    *ports.verified_modules.lock().unwrap() =
+        Some(vec!["content".into(), "commerce".into(), "channel".into()]);
+    let mut plan = sample_plan(&temp);
+    plan.modules.disable.push("forum".into());
+    let output = execute_install_apply(&ports, plan, InstallApplyOptions::default())
+        .await
+        .expect("unrelated modules are not required to be disabled");
+    assert_eq!(output.status, "completed");
     cleanup_temp_dir(&temp);
 }
 

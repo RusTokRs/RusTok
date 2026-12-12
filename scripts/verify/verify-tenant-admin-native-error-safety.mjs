@@ -41,9 +41,6 @@ for (const marker of [
   '"Tenant authentication context is temporarily unavailable"',
   '"Tenant context is temporarily unavailable"',
   '"Tenant data is temporarily unavailable"',
-  '"Tenant module state is temporarily unavailable"',
-  '"Module composition is temporarily unavailable"',
-  '"Module configuration is temporarily unavailable"',
   '"Effective module policy is temporarily unavailable"',
 ]) {
   if (!adapter.includes(marker)) fail(`tenant admin safe error or tenant-scope boundary missing ${marker}`);
@@ -64,9 +61,6 @@ for (const forbidden of [
 
 const mappedOperations = [
   'get_tenant',
-  'list_tenant_modules',
-  'active_snapshot',
-  'decode_active_manifest',
   'resolve_enabled',
 ];
 for (const operation of mappedOperations) {

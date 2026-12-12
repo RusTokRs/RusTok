@@ -8,67 +8,26 @@ use rustok_forum::{
     diff_forum_mentions, extract_forum_mention_candidates, resolve_forum_mentions,
     validate_forum_quote_references,
 };
-use rustok_profiles::{
-    ProfileError, ProfileRecord, ProfileResult, ProfileStatus, ProfileSummary, ProfileVisibility,
-    ProfilesReader,
-};
+use rustok_profiles_ports::{ProfileMentionReadError, ProfileMentionReader, ProfileMentionTarget};
 use serde_json::json;
 use uuid::Uuid;
 
-struct FakeProfilesReader {
-    records: HashMap<String, ProfileRecord>,
+struct FakeProfileMentionReader {
+    records: HashMap<String, ProfileMentionTarget>,
 }
 
 #[async_trait]
-impl ProfilesReader for FakeProfilesReader {
-    async fn find_profile_summary(
+impl ProfileMentionReader for FakeProfileMentionReader {
+    async fn find_mention_targets(
         &self,
         _tenant_id: Uuid,
-        _user_id: Uuid,
-        _requested_locale: Option<&str>,
-        _tenant_default_locale: Option<&str>,
-    ) -> ProfileResult<Option<ProfileSummary>> {
-        unreachable!("not used by mention resolution")
-    }
-
-    async fn find_profile_summaries(
-        &self,
-        _tenant_id: Uuid,
-        _user_ids: &[Uuid],
-        _requested_locale: Option<&str>,
-        _tenant_default_locale: Option<&str>,
-    ) -> ProfileResult<HashMap<Uuid, ProfileSummary>> {
-        unreachable!("not used by mention resolution")
-    }
-
-    async fn get_profile_by_handle(
-        &self,
-        tenant_id: Uuid,
-        handle: &str,
-        _requested_locale: Option<&str>,
-        _tenant_default_locale: Option<&str>,
-    ) -> ProfileResult<ProfileRecord> {
-        self.records
-            .get(handle)
-            .filter(|record| record.tenant_id == tenant_id)
-            .cloned()
-            .ok_or_else(|| ProfileError::ProfileByHandleNotFound(handle.to_string()))
-    }
-
-    async fn find_profile_records_by_handles(
-        &self,
-        tenant_id: Uuid,
         handles: &[String],
         _requested_locale: Option<&str>,
         _tenant_default_locale: Option<&str>,
-    ) -> ProfileResult<HashMap<String, ProfileRecord>> {
+    ) -> Result<HashMap<String, ProfileMentionTarget>, ProfileMentionReadError> {
         let mut result = HashMap::new();
         for handle in handles {
-            if let Some(record) = self
-                .records
-                .get(handle.as_str())
-                .filter(|record| record.tenant_id == tenant_id)
-            {
+            if let Some(record) = self.records.get(handle.as_str()) {
                 result.insert(handle.clone(), record.clone());
             }
         }
@@ -76,24 +35,11 @@ impl ProfilesReader for FakeProfilesReader {
     }
 }
 
-fn profile(
-    tenant_id: Uuid,
-    handle: &str,
-    visibility: ProfileVisibility,
-    status: ProfileStatus,
-) -> ProfileRecord {
-    ProfileRecord {
+fn profile(tenant_id: Uuid, handle: &str) -> ProfileMentionTarget {
+    ProfileMentionTarget {
         tenant_id,
         user_id: Uuid::new_v4(),
         handle: handle.to_string(),
-        display_name: handle.to_string(),
-        bio: None,
-        tags: Vec::new(),
-        avatar_media_id: None,
-        banner_media_id: None,
-        preferred_locale: Some("en".to_string()),
-        visibility,
-        status,
     }
 }
 
@@ -171,22 +117,16 @@ fn extraction_enforces_caps_and_special_audience_permission() {
 #[tokio::test]
 async fn profile_resolution_is_tenant_scoped_and_fail_closed() {
     let tenant_id = Uuid::new_v4();
-    let public = profile(
-        tenant_id,
-        "alice",
-        ProfileVisibility::Public,
-        ProfileStatus::Active,
-    );
-    let private = profile(
-        tenant_id,
-        "private-user",
-        ProfileVisibility::Private,
-        ProfileStatus::Active,
-    );
-    let reader = FakeProfilesReader {
+    let public = profile(tenant_id, "alice");
+    let foreign = profile(Uuid::new_v4(), "other-tenant");
+    let wrong_handle = profile(tenant_id, "different-handle");
+    let reader = FakeProfileMentionReader {
+        // Omit denied profiles as the owner port does. Also model inconsistent
+        // responses to prove Forum cannot link a mismatched tenant or handle.
         records: [
             (public.handle.clone(), public.clone()),
-            (private.handle.clone(), private),
+            (foreign.handle.clone(), foreign),
+            ("wrong-handle".to_string(), wrong_handle),
         ]
         .into_iter()
         .collect(),
@@ -208,41 +148,38 @@ async fn profile_resolution_is_tenant_scoped_and_fail_closed() {
     .expect("public active profile should resolve");
     assert_eq!(resolved.users()[0].user_id(), public.user_id);
 
-    let error = resolve_forum_mentions(
-        &reader,
-        tenant_id,
-        ForumMentionCandidates::new(
-            ["private-user".to_string()],
-            std::iter::empty(),
-            ForumMentionPolicy::default(),
+    for handle in [
+        "private-user",
+        "missing-user",
+        "other-tenant",
+        "wrong-handle",
+    ] {
+        let error = resolve_forum_mentions(
+            &reader,
+            tenant_id,
+            ForumMentionCandidates::new(
+                [handle.to_string()],
+                std::iter::empty(),
+                ForumMentionPolicy::default(),
+            )
+            .expect("candidates"),
+            Some("en"),
+            Some("en"),
         )
-        .expect("candidates"),
-        Some("en"),
-        Some("en"),
-    )
-    .await
-    .expect_err("private profile must fail closed");
-    assert_eq!(error.stable_code(), "FORUM_MENTION_TARGET_UNAVAILABLE");
-    assert!(!error.to_string().contains("private-user"));
+        .await
+        .expect_err("unadmitted profile must fail closed");
+        assert_eq!(error.stable_code(), "FORUM_MENTION_TARGET_UNAVAILABLE");
+        assert!(!error.to_string().contains(handle));
+    }
 }
 
 #[tokio::test]
 async fn revision_diff_emits_only_new_targets_and_replay_is_immutable() {
     let tenant_id = Uuid::new_v4();
     let target = ForumContentTarget::topic(Uuid::new_v4());
-    let alice = profile(
-        tenant_id,
-        "alice",
-        ProfileVisibility::Public,
-        ProfileStatus::Active,
-    );
-    let bob = profile(
-        tenant_id,
-        "bob",
-        ProfileVisibility::Authenticated,
-        ProfileStatus::Active,
-    );
-    let reader = FakeProfilesReader {
+    let alice = profile(tenant_id, "alice");
+    let bob = profile(tenant_id, "bob");
+    let reader = FakeProfileMentionReader {
         records: [
             (alice.handle.clone(), alice.clone()),
             (bob.handle.clone(), bob.clone()),

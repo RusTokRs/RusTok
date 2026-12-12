@@ -28,6 +28,106 @@ fn main() -> eyre::Result<()> {
         }
         return Ok(());
     }
+    #[cfg(all(feature = "mod-forum", feature = "mod-social_graph"))]
+    if let [command, manifest, attestation] = args.as_slice() {
+        if (command == OsStr::new("verify-journal-rebind")
+            || command == OsStr::new("verify-closed-journal-successor")
+            || command == OsStr::new("verify-successor-host-settlement")
+            || command == OsStr::new("verify-successor-owner-settlement")
+            || command == OsStr::new("verify-successor-global-settlement"))
+            && attestation == OsStr::new("--attest-offline")
+        {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?;
+            let evidence = runtime.block_on(async {
+                use rustok_server::services::journal_rebind_preflight;
+                if command == OsStr::new("verify-successor-global-settlement") {
+                    journal_rebind_preflight::verify_successor_global_manifest(std::path::Path::new(manifest)).await
+                } else if command == OsStr::new("verify-successor-owner-settlement") {
+                    journal_rebind_preflight::verify_successor_owner_manifest(std::path::Path::new(manifest)).await
+                } else if command == OsStr::new("verify-successor-host-settlement") {
+                    journal_rebind_preflight::verify_successor_host_manifest(std::path::Path::new(manifest)).await
+                } else if command == OsStr::new("verify-closed-journal-successor") {
+                    journal_rebind_preflight::verify_closed_manifest(std::path::Path::new(manifest)).await
+                } else {
+                    journal_rebind_preflight::verify_manifest(std::path::Path::new(manifest)).await
+                }
+            })?;
+            #[allow(clippy::print_stdout)]
+            {
+                println!("{}", serde_json::to_string_pretty(&evidence)?);
+            }
+            return Ok(());
+        }
+    }
+    #[cfg(all(feature = "mod-forum", feature = "mod-social_graph"))]
+    if let [command, manifest, observation, operator, attestation] = args.as_slice() {
+        if (command == OsStr::new("record-journal-rebind")
+            || command == OsStr::new("commit-closed-journal-rebind")
+            || command == OsStr::new("release-closed-journal-successor")
+            || command == OsStr::new("retire-journal-successor-to-outbox"))
+            && attestation == OsStr::new("--attest-offline")
+        {
+            let parse_id = |value: &OsStr| -> eyre::Result<uuid::Uuid> {
+                value.to_str().and_then(|value| uuid::Uuid::parse_str(value).ok())
+                    .filter(|id| !id.is_nil())
+                    .ok_or_else(|| eyre::eyre!("Observation and operator IDs must be non-nil UUIDs"))
+            };
+            let observation_id = parse_id(observation)?;
+            let operator_id = parse_id(operator)?;
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?;
+            let evidence = runtime.block_on(async {
+                use rustok_server::services::journal_rebind_preflight;
+                if command == OsStr::new("retire-journal-successor-to-outbox") {
+                    journal_rebind_preflight::retire_successor_manifest(
+                        std::path::Path::new(manifest), observation_id, operator_id,
+                    ).await
+                } else if command == OsStr::new("release-closed-journal-successor") {
+                    journal_rebind_preflight::release_closed_manifest(
+                        std::path::Path::new(manifest), observation_id, operator_id,
+                    ).await
+                } else if command == OsStr::new("commit-closed-journal-rebind") {
+                    journal_rebind_preflight::commit_closed_manifest(
+                        std::path::Path::new(manifest), observation_id, operator_id,
+                    ).await
+                } else {
+                    journal_rebind_preflight::record_manifest(
+                        std::path::Path::new(manifest), observation_id, operator_id,
+                    ).await
+                }
+            })?;
+            #[allow(clippy::print_stdout)]
+            {
+                println!("{}", serde_json::to_string_pretty(&evidence)?);
+            }
+            return Ok(());
+        }
+    }
+    #[cfg(all(feature = "mod-forum", feature = "mod-social_graph"))]
+    if let [command, observation, max_rows, attestation] = args.as_slice() {
+        if command == OsStr::new("compact-retired-journal-completions")
+            && attestation == OsStr::new("--attest-offline")
+        {
+            let observation_id = observation.to_str().and_then(|value| uuid::Uuid::parse_str(value).ok())
+                .filter(|id| !id.is_nil())
+                .ok_or_else(|| eyre::eyre!("Compaction requires a non-nil transition UUID"))?;
+            let max_rows = max_rows.to_str().and_then(|value| value.parse::<u32>().ok())
+                .filter(|count| (1..=4096).contains(count))
+                .ok_or_else(|| eyre::eyre!("Compaction batch size must be in 1..=4096"))?;
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+            let evidence = runtime.block_on(
+                rustok_server::services::journal_rebind_preflight::compact_retired_journal(observation_id, max_rows),
+            )?;
+            #[allow(clippy::print_stdout)]
+            {
+                println!("{}", serde_json::to_string_pretty(&evidence)?);
+            }
+            return Ok(());
+        }
+    }
     if !args.is_empty() {
         return Err(eyre::eyre!("Unknown rustok-server command"));
     }

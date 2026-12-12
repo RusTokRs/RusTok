@@ -2,6 +2,10 @@
 
 Date: 2026-07-30
 
+M4 snapshot: the offset-only limit below describes this historical slice.
+[The M8 increment](implementation-plan.md#m8-after-acceptance--preserve-combinations-and-test-other-strategies)
+now also supports scoped aggregate cursors for ordinary queries.
+
 Status: `source_complete_execution_pending`
 
 This slice replaces the previous blanket rejection of all many-link ordering with one explicit,
@@ -79,6 +83,18 @@ bounded offset pagination remain duplicate free. The selected `__order_N` column
 tagged `IndexValue` JSONB for the existing strict decoder, while `ORDER BY` uses the typed
 scalar expression. Decimal is the only supported aggregate type whose tagged value uses a JSON
 string derived from typed text; the ordering expression itself remains `numeric`.
+
+### M8: order by matching children
+
+A mandatory positive `AnyLinked` scope applies the same child predicate
+inside the aggregate subquery. Scoped multi-hop order requires a single
+mandatory scope on every hop through the final many-link. A trailing
+single-link suffix needs no additional scope: each selected child reaches at
+most one candidate through it. A missing optional target contributes no
+value to `MIN` or `MAX`. A lower or higher value on a nonmatching child cannot
+influence ordering. The root page filter and exact count still use the
+original predicate; the count does not execute the aggregate. Ambiguous or
+incomplete many-link scopes fail closed. Unrestricted aggregates are unchanged.
 
 ## Compatibility boundary
 

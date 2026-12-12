@@ -11,16 +11,20 @@ use std::{
 
 use async_trait::async_trait;
 use rustok_core::{MigrationSource, ModuleRegistry};
+use rustok_events::{ContractEventEnvelope, ContractEventPayload, ProductIndexRefreshEvent};
 use rustok_index::{
     EntityKey, EntityName, FieldName, FieldPath, FilterExpr, IndexModule, IndexMutation,
-    IndexQuery, IndexQueryPort, IndexQueryScope, IndexReplayCheckpoint, IndexReplayCheckpointKey,
-    IndexReplayCheckpointStore, IndexReplayError, IndexReplayFailure, IndexReplayMutationOutcome,
-    IndexReplayMutationSink, IndexReplayPageRequest, IndexReplayPageStatus, IndexReplayWorker,
-    IndexSourceLoadRequest, IndexValue, LinkName, LocaleKey, ModuleName, MutationApplyOutcome,
-    MutationDelivery, Pagination, PostgresMutationStore, PostgresSchemaRegistrationStore,
-    SchemaRef, SchemaVersion, SharedIndexQueryRuntime, SharedIndexSchemaRegistry,
-    SharedIndexSourceRegistry, materialize_index_source_registry,
-    materialize_postgres_index_query_runtime, materialize_postgres_index_sources,
+    IndexMutationAcknowledgeFailure, IndexMutationEventAcknowledger, IndexQuery, IndexQueryPort,
+    IndexQueryScope, IndexReplayCheckpoint, IndexReplayCheckpointKey, IndexReplayCheckpointStore,
+    IndexReplayError, IndexReplayFailure, IndexReplayMutationOutcome, IndexReplayMutationSink,
+    IndexReplayPageRequest, IndexReplayPageStatus, IndexReplayWorker, IndexSourceLoadRequest,
+    IndexSourceRefreshEventDelivery, IndexSourceRefreshEventProcessError,
+    IndexSourceRefreshEventWorker, IndexValue, LinkName, LocaleKey, ModuleName,
+    MutationApplyOutcome, MutationDelivery, Pagination, PostgresMutationStore,
+    PostgresSchemaRegistrationStore, SchemaRef, SchemaVersion, SharedIndexMutationEventRegistry,
+    SharedIndexQueryRuntime, SharedIndexSchemaRegistry, SharedIndexSourceRegistry,
+    materialize_index_source_registry, materialize_postgres_index_query_runtime,
+    materialize_postgres_index_sources,
 };
 use rustok_runtime::{HostRuntimeContext, ModuleWorkRegistrations, ModuleWorkScheduler};
 use sea_orm::{
@@ -217,6 +221,7 @@ impl TestDatabase {
 
 struct Runtime {
     sources: SharedIndexSourceRegistry,
+    events: SharedIndexMutationEventRegistry,
     schemas: SharedIndexSchemaRegistry,
     query: SharedIndexQueryRuntime,
     mutations: PostgresMutationStore,
@@ -233,6 +238,148 @@ async fn replay_checkpoint_failure_duplicate_retry_and_late_stale_target_keep_gr
     let cleanup = database.cleanup().await;
     result?;
     cleanup
+}
+
+#[derive(Clone, Default)]
+struct FailFirstAck {
+    attempts: Arc<Mutex<Vec<&'static str>>>,
+}
+
+#[async_trait]
+impl IndexMutationEventAcknowledger for FailFirstAck {
+    type Token = &'static str;
+
+    async fn acknowledge(
+        &self,
+        token: &Self::Token,
+    ) -> Result<(), IndexMutationAcknowledgeFailure> {
+        let mut attempts = self.attempts.lock().unwrap();
+        attempts.push(*token);
+        if attempts.len() == 1 {
+            return Err(
+                IndexMutationAcknowledgeFailure::retryable("test_ack_unavailable").unwrap(),
+            );
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn source_refresh_ack_failure_preserves_mutation_and_original_event_identity()
+-> TestResult<()> {
+    let Some(database) = TestDatabase::setup().await? else {
+        return Ok(());
+    };
+    let result = run_source_refresh_ack_scenario(&database).await;
+    let cleanup = database.cleanup().await;
+    result?;
+    cleanup
+}
+
+async fn run_source_refresh_ack_scenario(database: &TestDatabase) -> TestResult<()> {
+    let runtime = build_runtime(database).await?;
+    run_scheduler_until_idle(&runtime.scheduler, 24).await?;
+    apply_current_source_mutation(&runtime, PRODUCT_SOURCE, product_key()?).await?;
+
+    let event = |source_version| {
+        ContractEventEnvelope::new(
+            TENANT_ID,
+            None,
+            ProductIndexRefreshEvent::VariantRefreshRequested {
+                product_id: PRODUCT_ID,
+                variant_id: VARIANT_ID,
+                source_version,
+            },
+        )
+    };
+    update_variant_sku(&database.writer, HISTORICAL_SKU).await?;
+    let historical = load_current_source_mutation(&runtime.sources, variant_key()?).await?;
+    let old_event = event(historical.source_version())?;
+    update_variant_sku(&database.writer, CURRENT_SKU).await?;
+    let current = load_current_source_mutation(&runtime.sources, variant_key()?).await?;
+    let new_event = event(current.source_version())?;
+    assert_ne!(old_event.id(), new_event.id());
+    assert_graph_visible(&runtime.query, false).await?;
+
+    let delivery = |envelope: &ContractEventEnvelope, token| -> TestResult<_> {
+        let ContractEventPayload::ProductIndexRefresh(
+            ProductIndexRefreshEvent::VariantRefreshRequested {
+                variant_id,
+                source_version,
+                ..
+            },
+        ) = envelope.payload()?
+        else {
+            return Err("expected a sealed ProductVariant refresh".into());
+        };
+        let mut key = variant_key()?;
+        key.tenant_id = envelope.tenant_id();
+        key.entity_id = *variant_id;
+        Ok(IndexSourceRefreshEventDelivery::new(
+            envelope.event_type(),
+            envelope.id(),
+            key,
+            *source_version,
+            token,
+        )?)
+    };
+    let ack = FailFirstAck::default();
+    let worker = IndexSourceRefreshEventWorker::new(runtime.mutations.clone(), ack.clone());
+    let old = delivery(&old_event, "delivery-seven")?;
+    let result = worker
+        .process(
+            runtime.schemas.registry(),
+            &runtime.sources,
+            &runtime.events,
+            old.clone(),
+        )
+        .await;
+    assert!(matches!(
+        result,
+        Err(IndexSourceRefreshEventProcessError::Acknowledge(error))
+            if error.code() == "test_ack_unavailable"
+    ));
+    let canonical = MutationDelivery::from_event(PRODUCT_VARIANT_SOURCE, current.clone())?;
+    assert!(runtime.mutations.has_terminal_delivery(&canonical).await?);
+    assert_graph_payload(&runtime.query, CURRENT_SKU).await?;
+
+    let restarted = IndexSourceRefreshEventWorker::new(runtime.mutations.clone(), ack.clone());
+    for (refresh, expected_id) in [
+        (old, old_event.id()),
+        (delivery(&new_event, "delivery-eight")?, new_event.id()),
+    ] {
+        let applied = restarted
+            .process(
+                runtime.schemas.registry(),
+                &runtime.sources,
+                &runtime.events,
+                refresh,
+            )
+            .await?;
+        assert_eq!(applied.event_id(), expected_id);
+        assert_eq!(applied.source_version(), current.source_version());
+        assert_eq!(
+            applied.mutation_outcome(),
+            IndexReplayMutationOutcome::Duplicate
+        );
+        assert_ne!(expected_id, current.event_id());
+        let transport_identity = MutationDelivery::new(
+            PRODUCT_VARIANT_SOURCE,
+            expected_id.to_string(),
+            current.clone(),
+        )?;
+        assert!(
+            !runtime
+                .mutations
+                .has_terminal_delivery(&transport_identity)
+                .await?
+        );
+    }
+    assert_eq!(
+        *ack.attempts.lock().unwrap(),
+        ["delivery-seven", "delivery-seven", "delivery-eight"]
+    );
+    Ok(())
 }
 
 async fn run_scenario(database: &TestDatabase) -> TestResult<()> {
@@ -374,6 +521,10 @@ async fn build_runtime(database: &TestDatabase) -> TestResult<Runtime> {
         schema_store.register(TENANT_ID, &registered.schema).await?;
     }
     materialize_postgres_index_sources(&mut extensions, database.source.clone())?;
+    let events = extensions
+        .get::<SharedIndexMutationEventRegistry>()
+        .cloned()
+        .ok_or("Index event registry is missing")?;
     let sources = materialize_index_source_registry(&extensions)?
         .ok_or_else(|| std::io::Error::other("Index source registry is missing"))?;
     let query = materialize_postgres_index_query_runtime(&mut extensions, database.query.clone())?
@@ -388,6 +539,7 @@ async fn build_runtime(database: &TestDatabase) -> TestResult<Runtime> {
         .await?;
     Ok(Runtime {
         sources,
+        events,
         schemas,
         query,
         mutations: PostgresMutationStore::new(database.mutation.clone()),

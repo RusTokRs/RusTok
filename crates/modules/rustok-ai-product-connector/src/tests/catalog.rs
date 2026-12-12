@@ -28,7 +28,10 @@ use sea_orm::Database;
 use serde_json::json;
 use uuid::Uuid;
 
-struct TenantPolicy(AtomicBool);
+struct TenantPolicy {
+    product: AtomicBool,
+    connector: AtomicBool,
+}
 
 #[async_trait::async_trait]
 impl ModuleEffectivePolicyReader for TenantPolicy {
@@ -42,7 +45,13 @@ impl ModuleEffectivePolicyReader for TenantPolicy {
                 .into_iter()
                 .map(|slug| ModuleEffectivePolicyDecisionView {
                     module_slug: slug.into(),
-                    enabled: slug != "ai_product_connector" || self.0.load(Ordering::SeqCst),
+                    enabled: match slug {
+                        "product" => self.product.load(Ordering::SeqCst),
+                        "ai_product_connector" => self.connector.load(Ordering::SeqCst),
+                        _ => true,
+                    },
+                    selection_source:
+                        rustok_api::ModuleEffectivePolicySelectionSource::ManifestDefault,
                     policy_revision: "product-test".into(),
                     denial_reasons: vec![],
                 })
@@ -117,7 +126,10 @@ async fn registered_factory_preserves_owner_profiles_and_enforces_tenant_permiss
     let factory = extensions.get::<SharedAiProductCatalogFactory>().unwrap();
     let db = Database::connect("sqlite::memory:").await.unwrap();
     let host = HostRuntimeContext::new(db.clone());
-    let policy = Arc::new(TenantPolicy(AtomicBool::new(true)));
+    let policy = Arc::new(TenantPolicy {
+        product: AtomicBool::new(true),
+        connector: AtomicBool::new(true),
+    });
     assert!((factory.0)(&host).is_none());
     let host = host.with_shared_value(SharedModuleEffectivePolicyReader(policy.clone()));
     assert!((factory.0)(&host).is_none());
@@ -175,17 +187,26 @@ async fn registered_factory_preserves_owner_profiles_and_enforces_tenant_permiss
 
     let write = [Permission::PRODUCTS_READ, Permission::PRODUCTS_UPDATE];
     writer.check_copy_admission(&context, &write).await.unwrap();
-    policy.0.store(false, Ordering::SeqCst);
-    let disabled = writer
-        .update_product_copy(
-            context.clone().with_idempotency_key("ai-product-copy:test"),
-            &write,
-            update(product),
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(disabled.code, "ai_product.connector_disabled");
-    policy.0.store(true, Ordering::SeqCst);
+    for enabled in [&policy.product, &policy.connector] {
+        enabled.store(false, Ordering::SeqCst);
+        let denied_read = access
+            .reader
+            .read_product_projection(context.clone(), &read_only, read())
+            .await
+            .unwrap_err();
+        assert_eq!(denied_read.code, "ai_product.connector_disabled");
+        let denied_write = writer
+            .update_product_copy(
+                context.clone().with_idempotency_key("ai-product-copy:test"),
+                &write,
+                update(product),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(denied_write.code, "ai_product.connector_disabled");
+        assert_eq!(fixture.calls.load(Ordering::SeqCst), 0);
+        enabled.store(true, Ordering::SeqCst);
+    }
 
     let foreign = PortContext::new(Uuid::new_v4().to_string(), actor, "ru", "ai-product-test");
     let wrong_scope = access

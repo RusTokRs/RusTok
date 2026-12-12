@@ -320,8 +320,40 @@ acknowledgements in the generic Outbox ledger. The Notifications Outbox worker
 registers its requirements and backfills terminal receipts before retention
 starts. Its inbox or rejection and Outbox acknowledgement commit together.
 
-Standalone Iggy uses broker offsets and durable completion evidence. Before
-switching, drain work on the route that originally accepted it, including
+Standalone Iggy uses broker offsets and durable completion evidence. Persistent
+group cursors reject a changed or unobservable admitted topic incarnation
+before exposing polled bytes or committing an ACK; restart/reconcile rather
+than reusing an invalidated cursor. This does not authorize deleting physical
+completions: broker restores, cursor resets and source recreation remain
+separate operator-controlled risks. Social Graph Index startup pins its
+physical receipt namespace to the observed Events route. Stop all older
+workers before deployment. If this group already contains unbound owner DLQ,
+neutral poison or physical completion rows, keep the worker stopped until
+independent historical provenance has been established. Use the owner
+[offline adoption procedure](../../../crates/modules/rustok-social-graph/README.md#offline-legacy-physical-route-adoption)
+only for a verified single historical route; its operator attestation and
+evidence digest do not prove global quiescence or broker provenance.
+Do not delete receipts or reset offsets to bypass admission. A changed
+route is also rejected; adoption cannot change a binding. The owner
+[route intake admission commands](../../../crates/modules/rustok-social-graph/README.md#physical-route-intake-admission)
+support status, durable pause and same-route resume. Workers check their
+captured generation before and after opening/polling the cursor. Pause
+blocks new intake, not settlement of already admitted work or a blocked
+poll; explicitly stop every old host and verify broker membership and drain.
+Resume requires a newly admitted worker generation. The owner
+[SQL drain preflight](../../../crates/modules/rustok-social-graph/README.md#old-route-drain-preflight-sql-component)
+checks the paused generation and poison settlements, plus the global Outbox
+drain for the historical Outbox profile. Events separately exposes strict
+paused broker drain. Neither component certifies the other or the standalone
+journal boundary. The owner now exposes a coordinated drain observation
+API using the Events offline broker observer and source-specific settlement
+checks under SQL locks. The owner CLI supports record/show/revalidate for
+one paused generation using the persisted profile and exact historical
+Iggy settings. It never launches or modifies the broker. See the owner
+[coordinated drain procedure](../../../crates/modules/rustok-social-graph/README.md#coordinated-durable-drain-observation-owner-api).
+Continued quiescence and commit-time revalidation remain required; there
+is no transition authority yet.
+Before switching, drain work on the route that originally accepted it, including
 delivery obligations and recoverable failures. The Outbox service's
 [`--check-drained` preflight](../../../crates/modules/rustok-outbox/docs/README.md#durable-consumer-retention-contract)
 also rejects fresh pending events and reports an event blocking the transition.
@@ -428,3 +460,464 @@ through `TransactionalEventBus`, not this compatibility bridge.
 The event forwarder is included in worker readiness once it has been started.
 A terminated supervisor therefore cannot leave the host reporting ready while
 the in-memory-to-outbox bridge is absent.
+
+The Social Graph physical cursor group is carried by owner preparation and is
+not the logical Outbox retention identity. Existing deployments still select
+the original group. Do not manually provision a replacement runtime group or
+reset offsets to simulate a namespace transition; activation remains gated on
+a durable transition protocol.
+
+The Social Graph owner CLI also supports durable successor reservation and
+inspection after old-route drain revalidation. See the owner
+[successor reservation procedure](../../../crates/modules/rustok-social-graph/README.md#durable-successor-reservation).
+This records an intended target fingerprint and reserves a unique SQL
+namespace, not a broker group or an active cursor. Existing runtime selection
+remains unchanged until target readiness and atomic activation are implemented.
+
+The owner CLI supports [pristine target admission](../../../crates/modules/rustok-social-graph/README.md#pristine-target-admission)
+using separate historical and target Iggy configurations. The target must
+already have the reserved idle group and an empty domain topic, with no
+stored offsets. The operation never initializes or resets offsets. The saved
+evidence is not authorization to switch publishers or activate the cursor.
+
+The Social Graph owner has an internal atomic closed namespace handover API.
+The old namespace becomes retired and the successor is bound but closed;
+status distinguishes this state from an ordinary pause. The API is not yet
+an operator transition procedure: publisher/journal source rebinding and
+successor runtime admission remain pending. Do not invoke it in a serving
+deployment or attempt to reopen either namespace manually.
+
+Standalone Iggy publisher rebind is global, not an owner-local operation.
+Events exposes a read-only journal-wide preflight for both broker routes
+and explicit deployment group inventories, including the canonical host
+consumer, global neutral receipt history and WAL/host completion settlement.
+It rejects unacknowledged or uncovered neutral history and target reuse of
+any group with neutral receipts. There is no operator source-release
+command or checkpoint mutation yet; every owner must be coordinated.
+
+Forum Search owner preflight now compares the Forum revision counter/ledger
+and Search projection checkpoints using a shared maintenance transaction.
+It rejects gaps, missing or extra checkpoints, mismatched event identities
+and unresolved inbox work. It does not create an owner route binding or
+activate a group. The server adapter is composed with Social Graph and Module Build by the
+offline global preflight below; checkpoint mutation and source release remain
+intentionally unavailable.
+
+### Offline global journal rebind preflight
+
+On a build containing both Forum and Social Graph, stop all publishers,
+consumers, dispatchers and competing maintenance operations on both routes,
+close journal admission, drain the old WAL and prepare the Social Graph
+successor using its owner CLI. Use the writer PostgreSQL URL with complete
+owner visibility in `RUSTOK_JOURNAL_PREFLIGHT_DATABASE_URL`. Run:
+
+```sh
+rustok-server verify-journal-rebind manifest.json --attest-offline
+```
+
+The manifest is a regular JSON file up to 1 MiB. It contains `old_route`,
+`target_route` (exact broker route fingerprints), `old_config` and
+`target_config` (the existing IggyConfig JSON objects),
+`old_required_groups` and `target_required_groups` (complete topic-to-group
+maps, excluding the implicit journal host group; empty group lists are invalid),
+and `module_build_max_rows` (1..=4096). The byte limit is checked again on the
+actual file contents before JSON decoding. Both inventories must contain the canonical Forum Search and
+Module Build groups, plus the original Social Graph group on the old route
+and the durable reserved successor on the target. Other owner groups cannot
+pass until a corresponding verified owner adapter exists. The broker must
+be preprovisioned; the command does not create groups or reset offsets.
+Keep manifest credentials private.
+
+Events runs the existing exact inventory, owner, global neutral receipt,
+WAL and host completion checks in one maintenance transaction. The global
+check requires exact equality of the stopped slot's confirmed and admitted
+LSNs (no same-route replay window). It rejects filtered journal/profile
+visibility, re-observes both entire broker group inventories under SQL
+fences with a 30-second timeout, then checks the unchanged stopped WAL
+boundary again. Any drift or timeout refuses preflight. Module Build
+uses its transaction-bound global settlement fence, with no claim tokens
+exposed. The canonical group may be reused on a pristine target only when
+the global neutral receipt history permits reuse. The JSON output is
+point-in-time diagnostic evidence, not a durable transition receipt or
+authorization to rebind the checkpoint, release the source, or start
+successor runtimes. No HTTP server or workers are started. The command
+refuses missing owner features; all operators must keep the deployment
+offline after observation. Source regressions authored, unrun.
+
+### Durable offline observation (not source release)
+
+After applying the journal observation migration, the operator may explicitly
+record a fresh preflight instead of only printing it:
+
+```sh
+rustok-server record-journal-rebind manifest.json <observation-uuid> <operator-uuid> --attest-offline
+```
+
+The IDs are non-nil UUIDs selected by the operator. The command repeats the
+whole preflight; it does not import previously printed JSON. Under the same
+owner, neutral and journal fences it stores the versioned route, WAL, broker
+boundary and owner-pair observation in `iggy_journal_rebind_observations`.
+Identical retries of the same ID and operator must pass a fresh preflight;
+changed evidence or another operator conflicts. A new observation needs a new
+ID. UPDATE, DELETE, TRUNCATE and rollback of nonempty history are refused.
+The operator UUID is an offline attribution, not an authenticated principal.
+The result explicitly reports `authorizes_rebind: false`. A retained record
+can become stale immediately after commit and is never runtime authority.
+If observer shutdown or output delivery fails after commit, retry with the
+same ID and freshly verify the evidence; do not infer that no record exists.
+No broker offsets, checkpoint, or admission state are changed.
+
+Global rebind preflight also requires an exact first-generation host publication
+inventory: no missing or orphan host completion, duplicate event across topics,
+shared physical completion coordinate, or other route/group completion history.
+This intentionally refuses mixed-generation histories until the publication
+owner has a durable generation-aware settlement floor. The current opaque
+publication hash is not a broker payload hash and cannot establish topic
+provenance. Observations still do not authorize changing the checkpoint.
+
+New journal publications now persist their immutable generation, route and topic
+in the existing publication ledger, retaining globally unique event IDs. Apply
+the publication-scope migration with all journal writers stopped; old binaries
+cannot append new unscoped rows afterward. Legacy records stay unscoped and
+remain subject to the exact first-generation inventory check. The global
+preflight additionally checks scoped topic/route against host completion.
+Generation advancement and successor runtime admission remain unavailable.
+
+The standalone host consumer now refuses unknown publication IDs, conflicting
+semantic payloads and mismatched route/generation/topic before invoking any
+handler or acknowledging broker delivery. Existing unscoped publications can
+only be consumed in generation 1 with an exact semantic digest. The consumer
+requires the publication-scope migration and admission row lock privileges.
+The SQL fence does not encompass the subsequent broker ACK; external worker
+quiescence is still mandatory before a route transition.
+
+### Atomic closed first journal handover
+
+**Maintenance only; do not run on a deployment that must resume service.**
+After all migrations and full binary upgrades, the explicit command
+`rustok-server commit-closed-journal-rebind manifest.json <observation-uuid> <operator-uuid> --attest-offline`
+repeats the complete preflight and commits the first generation change
+(1 to 2), immutable observation and closed transition in one SQL transaction.
+The admitted LSN is unchanged. The retained transition references the closed
+admission marker, preventing its removal, and records the exact replay floor.
+Publisher startup participates in the checkpoint relation fence.
+Generation 2 refuses publisher and host consumer startup; normal cancel-drain
+cannot reopen it. Owner namespace activation is not performed. All external
+workers and administrators must remain stopped. There is no activation or
+reverse command in this release. If output/observer shutdown fails after
+commit, inspect the checkpoint and immutable transition before taking further
+action; do not retry as if it were an uncommitted observation. The server
+reports a confirmed observation, closed handover or successor release
+separately from a subsequent observer shutdown failure, including failures
+from both observers. A read-only diagnostic never claims a committed mutation.
+The scoped source regressions for these operator outcomes have not been run.
+
+#### Owner-coordinated closed handover
+
+The closed journal command now also commits the Social Graph predecessor
+retirement and successor binding at closed owner admission generation 1 in
+the same maintenance transaction. It revalidates the stored exact owner
+drain evidence (both broker boundary and SQL source evidence). Forum Search
+and Module Build explicitly recheck their settled owner ledgers while
+retaining the canonical groups. Any owner without a closed-handover
+implementation refuses the whole transaction. Global maintenance disables
+RLS filtering locally (roles that cannot see all rows fail, not silently
+filter). No owner or host runtime is opened by this operation. A journal
+transition committed by an earlier binary without the Social Graph binding
+requires explicit reconciliation; do not synthesize a missing owner
+transition or manually reopen admission.
+
+### Closed successor verification
+
+After a closed first handover, with all external participants still stopped,
+`rustok-server verify-closed-journal-successor manifest.json --attest-offline`
+checks the immutable transition, exact stopped slot and replay floor, both
+broker inventories, owner pairs, Social Graph retired/closed namespace
+binding and operator, Forum Search and Module Build ledgers, neutral receipt
+history and historical host completions. It compares the fresh observations
+against the saved transition and repeats broker observation under the SQL
+fences. Missing owner verification refuses the command. It does not reopen
+admission or change any owner state. Output explicitly reports
+`successor_activation_admitted: false`. External quiescence remains a
+mandatory operator prerequisite; these checks do not reserve broker state.
+
+The journal publisher now checks the committed publication identity, slot PID,
+route and generation before broker send, and rejects event transactions at
+or below the captured replay floor. Heartbeats and checkpoint updates retain
+the same generation guard. Generation 2 is still closed; the immutable
+transition's replay floor is a prerequisite to its eventual runtime admission,
+not an activation permission.
+
+The independent Module Build dispatcher now checks the active journal route
+and generation before joining its broker group, then checks the original
+publication before exposing a delivery and again before ACK. Historical
+Outbox-backed operation is unchanged. External quiescence is still required:
+the short SQL checks do not encompass the remote build or broker ACK.
+The journal publisher uses a write-compatible checkpoint relation fence
+during broker send so it actually conflicts with the offline SHARE fence.
+
+Standalone Social Graph startup now resolves the durable selected namespace
+once through its owner store, admits that exact group and carries its
+admission generation into consumer preparation. Existing pre/post cursor
+and delivery checks use the same prepared group. A closed successor is
+refused without falling back to the retired predecessor. The historical
+Outbox-backed path remains pinned to the original logical obligation.
+This wiring does not itself authorize successor release.
+
+### First successor release
+
+After full binary and migration upgrade, and while all external participants
+remain stopped, the explicit offline operator command
+`rustok-server release-closed-journal-successor manifest.json <transition-observation-uuid> <release-operator-uuid> --attest-offline`
+revalidates the complete closed successor evidence, appends the Social Graph
+open epoch, persists the immutable release and clears the live drain marker
+in one transaction. The historical transition retains its exact replay floor.
+The release is one-shot; a failed response after commit requires inspecting
+the durable release, not repeating the mutation. Runtime admission is restricted
+to the released route and topic/group inventory. No old group fallback.
+This is a maintenance cutover, not a live switch. Further route changes
+are not supported. Host completion compaction requires permanent retirement. Do not perform production release
+until the migration and multi-owner runtime integration tests have passed.
+
+Successor cursor admission verifies the saved physical broker group ID,
+topic/partition incarnations and partition inventory, not just group name.
+Host delivery, standalone contract consumers and the independent build
+dispatcher check before joining and again before exposing the opened cursor;
+failed checks close the cursor without polling or committing offsets. The
+running-group observation does not reset positions and permits replicas.
+It is not a broker-issued lease against later administrative mutations.
+
+### Released successor same-route lifecycle
+
+The journal CLI supports begin-drain and cancel-drain for a released generation
+2 on its existing route. The admission row and maintenance relation fences are
+acquired before the generation is checked. The slot must be at or above the
+immutable transition replay floor, and any live successor drain must be
+strictly newer than that floor. Cancellation requires the exact current drain
+LSN and synchronous commit; it never releases an unreleased successor or a
+retired journal. Drain status remains a WAL observation, not owner settlement.
+The ordinary profile save and another route rebind remain refused for
+generation 2. Use the separate offline retirement command below only after
+generation-aware global settlement.
+
+### Two-generation host retirement diagnostic
+
+After closing and fully draining the released successor, stop all workers
+and the replication reader. Run
+`rustok-server verify-successor-host-settlement manifest.json --attest-offline`.
+Only the target broker must still exist. This diagnostic checks exact WAL
+feedback and checkpoint equality above the immutable transition floor, both
+generations' publication/completion bijection, historical completion tails
+against the saved predecessor boundaries, and current completion tails
+against the observed successor. It refuses any extra, missing or recreated
+target group/partition incarnation and repeats broker/WAL observations
+under maintenance SQL fences. It does not mutate receipts, admit Outbox or
+authorize retirement; owner and neutral receipt settlement still need a
+separate generation-aware proof.
+
+### Two-generation owner settlement diagnostic
+
+With the same stopped successor and closed writer admission, run
+`rustok-server verify-successor-owner-settlement manifest.json --attest-offline`.
+It requires the exact committed owner pairs and verifies all three supported
+owners in deterministic order before host settlement, holding their fences
+through the final broker/WAL re-observation. Social Graph checks the retired
+predecessor, committed closed target evidence, matching released owner epoch,
+both namespaces' physical receipt coordinates, and absence of unsettled owner
+poison receipts. Forum Search and Module Build recheck their global ledgers
+under their existing owner fences. Module Build's manifest row budget still
+limits the exhaustive scan; exceeding it refuses settlement. This is a
+read-only diagnostic, not neutral receipt settlement or retirement authority.
+External worker quiescence remains mandatory.
+
+### Two-generation global neutral receipt settlement
+
+Run `rustok-server verify-successor-global-settlement manifest.json --attest-offline`
+with the released successor fully drained and every external participant
+stopped. In the same maintenance transaction as owner and host checks, the
+neutral receipt store rejects incomplete ACK bookkeeping, incomplete SQL
+visibility and any physical coordinate outside its permitted boundary.
+Because neutral receipt keys have no route field, retired-only groups use
+sealed predecessor tails; every released group name uses only current tails,
+including reused names and empty partitions. This relies on the original
+closed transition/release rule that every target group had no neutral
+history at handover. There is no fallback to a historical tail, no timestamp
+inference, and no deletion of evidence. Broker identity and WAL are
+re-observed before returning. This remains diagnostic: it does not fence
+external broker administrators or authorize retirement/profile changes.
+
+### Atomic retirement of the released successor to Outbox
+
+Provision the Outbox schema, use the serving deployment's normal
+`RUSTOK_ENV` / `RUSTOK_CONFIG_DIR` configuration and the writer database URL
+in `RUSTOK_JOURNAL_PREFLIGHT_DATABASE_URL`. Close and drain the released
+successor and stop every external writer, relay, consumer, publisher and
+broker administrator. Run:
+
+```sh
+rustok-server retire-journal-successor-to-outbox manifest.json <transition-observation-uuid> <retirement-operator-uuid> --attest-offline
+```
+
+The operator command reruns the complete global settlement; it never consumes
+a saved diagnostic report as authority. The relay execution policy is bound
+or verified first, followed by owner and neutral receipt fences, the Events
+profile fence, journal and Outbox settlement. It requires the exact historical
+transition identity and both route fingerprints, the current stopped broker
+inventory, the exact WAL floor and local Outbox resume admission. It repeats
+the broker and WAL observations before recording immutable journal retirement
+and persisting the Outbox profile with the operator in one SQL transaction.
+Failure before commit rolls back both changes and any newly bound relay policy.
+
+The retirement receipt retains current successor boundaries; predecessor
+boundaries and owner pairs remain in the immutable transition observation.
+Do not delete receipts, change broker positions or drop the journal as part of
+this operation. If the command response is lost, inspect the durable profile
+and retirement receipt before any retry. Restart all writers with the Outbox
+profile and disable Iggy-only worker flags before reopening ingress. External
+quiescence is still mandatory: SQL locks are not a distributed broker lease.
+The focused PostgreSQL regression source exercises rollback of the retirement
+row when the profile write is suppressed, then checks the successful storage
+pair in a rollback-only fixture. A separate journal fixture rejects a forged
+host report. Neither fixture proves full multi-owner broker settlement.
+Full multi-owner PostgreSQL/broker execution and final runtime verification
+remain pending.
+
+### Safe host completion compaction
+
+After irreversible successor retirement and persisted Outbox selection, apply
+the completion-compaction migration and keep all external participants stopped.
+Use the same writer database URL; the old and successor brokers and replication
+slot need not remain available.
+
+```sh
+rustok-server compact-retired-journal-completions <transition-observation-uuid> 1024 --attest-offline
+```
+
+Each transaction transfers at most 4096 exact canonical host completions into
+their existing permanent publication records. The publication UUID, publication
+hash, generation, scope, completion payload hash and physical coordinates
+remain reconstructable through `iggy_host_completion_evidence`. The legacy
+unscoped topic is retained explicitly; its route comes from the immutable
+predecessor identity. The operation verifies the complete combined history and
+both sealed inventories before and after each batch. The mutation count is
+bounded, but those evidence scans are global; size the offline window accordingly. Run until a batch reports
+zero; retry after an uncertain result does not transfer a row twice. A database
+trigger permits only an exact one-time transfer and deletes the source in the
+same statement; direct deletion, rewriting evidence and new retired journal
+completions are refused. Rollback of the migration after compaction is refused.
+
+This is lossless reduction of host rows and indexes, not expiry of publication
+identity. It deliberately retains owner-specific and neutral poison receipts,
+the replay floor, checkpoint, transition and retirement. Their lifetimes are
+not implied by host retirement. Physical disk reclamation follows ordinary
+PostgreSQL vacuum policy. The scoped PostgreSQL compaction regression passed
+in run 48955068872; live end-to-end successor cutover remains unverified.
+
+### Final cutover verification: publisher exclusion and checkpoint finality
+
+The canonical Outbox storage writer rechecks journal admission in every
+publication transaction, including cached transports and write-once calls.
+An initialized journal (even before broker binding) fences Outbox until its
+matching permanent retirement. Incomplete history or active row-security
+filtering fails closed. After retirement, Outbox publication checks the
+permanent journal UUID ledger; old Iggy IDs cannot become new Outbox work.
+Iggy likewise checks the optional permanent historical Outbox UUID ledger.
+A cross-profile UUID collision is a conflict, not proof of a successful replay.
+Neither backend requires the other backend to be installed on a fresh schema.
+The retired-journal Outbox path requires READ COMMITTED and permission to
+read and acquire the admission/checkpoint/retirement relation fences. The
+checkpoint-finality migration also forbids identity changes and WAL regression,
+and freezes the entire checkpoint after retirement.
+
+These are additional SQL/runtime safeguards, not distributed admission for
+external broker operators. Initial schema/slot provisioning and every route
+transition still require stopped external participants. Existing raw SQL
+writers are outside the supported publication API and must not bypass it.
+The scoped CI results below cover the storage regressions, but do not prove
+the full live successor cutover.
+For release acceptance, execute the focused PostgreSQL regression sources
+against an isolated database with schema creation privileges (set
+`RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL`):
+
+```sh
+cargo test -p rustok-outbox-storage --lib outbox_writer_respects_journal_retirement_and_permanent_identity -- --ignored
+cargo test -p rustok-iggy --test postgres_journal journal_rejects_historical_outbox_publication_identity -- --ignored
+cargo test -p rustok-iggy --test postgres_journal closed_journal_rebind_retains_checkpoint_and_admission_fences -- --ignored
+cargo test -p rustok-events-module --features profile-control --lib retirement_and_profile_write_rollback_together -- --ignored
+```
+
+Then run the live multi-owner transition, restart all writer profiles, verify
+rejection of old IDs and successful delivery of new IDs, repeat compaction
+after interruption, and verify that the retired publisher and consumers
+cannot start again. The storage fixtures do not replace live broker evidence.
+
+### Cursor-side retirement fence
+
+Journal host consumers commit completion before ACK, then reacquire the
+journal maintenance fence for the actual broker acknowledgement. Specialized
+contract cursors retain the route and generation captured at startup, check
+both sides of polling, and hold the same fence across normal ACK, decode
+failure ACK and DLQ publication. Legacy Outbox/Iggy cursors remain unchanged.
+The SQL fence excludes offline SHARE/EXCLUSIVE settlement while a broker
+operation is admitted. It is not held during idle polling or owner preparation;
+owner effects still require their own durable admission and receipts. A failed
+or uncertain broker operation is not proof of completion; external operators
+must still enforce full deployment quiescence. The separate two-connection
+PostgreSQL regression checks both lock directions, closed-drain admission,
+wrong generation and post-retirement refusal.
+
+The isolated CI workflow `event-journal-postgres-evidence.yml` runs the
+focused storage regressions, the two-connection consumer-fence test and the
+existing real PostgreSQL/Iggy journal and module delivery fixtures. The latter
+also checks a cursor admitted before a fixture retirement cannot receive,
+ACK or send to DLQ afterwards and its broker offset is unchanged. It uses
+only disposable runner-local services, pinned images and the exact source SHA.
+This workflow does not yet execute the complete multi-owner successor cutover.
+Report only the individual scenarios that actually passed on a recorded SHA;
+a failed overall run is not a release acceptance result.
+
+The scoped CI run at `4885efd4d1172857395ef7c7f2cfc7ed90d4fbfd`
+compiled the three test targets and passed the Outbox metrics check and both
+cross-profile UUID regressions on PostgreSQL 16.16 with logical WAL.
+The closed-rebind fixture then failed with SQLSTATE 25P02; the pre-release
+negative query is now isolated in a savepoint so an absent release relation
+does not abort the outer fixture. CI collects independent case results even
+when a case fails, while still failing the job overall. No complete cutover
+or subsequent test pass is asserted by this correction.
+
+The subsequent [CI run 48955068872](https://github.com/RusTokRs/RusTok/actions/runs/48955068872)
+at `16a338d3096bc18a7a481c0bafbd51e66764e94a` compiled all three targets and
+passed eight of nine scenarios: Outbox metrics, both historical UUID guards,
+closed rebind and lossless compaction, two-connection consumer exclusion,
+consumer publication scope, atomic retirement/profile rollback, and real Iggy
+module delivery, graceful shutdown and stale-cursor refusal. The real WAL
+publisher fixture stopped before initialization because it expected the older
+checkpoint-range diagnostic rather than the distinct missing-checkpoint
+diagnostic introduced by generation admission. The fixture now requires that
+specific refusal and verifies the slot remains idle and its WAL position is
+unchanged. A new run must establish the remaining publisher evidence; the
+full multi-owner transition is still unverified.
+
+[CI run 48956101480](https://github.com/RusTokRs/RusTok/actions/runs/48956101480)
+at `7685ff296212a67a0ff35fdef683e236f5c8a44f` completed successfully:
+all nine scoped scenarios, including the real WAL publisher fixture, passed.
+The next evidence case, `live_host_journal_rebind_release_retire_to_outbox`,
+uses a fresh dedicated PostgreSQL database and two distinct Iggy streams.
+It installs the real journal, Outbox and connector storage migrations and a
+host profile fixture, performs two real WAL deliveries with host completion
+receipts, closes and releases the successor through Events, commits retirement
+and the Outbox profile together, delivers a fresh local Outbox event, and
+checks bounded compaction and publisher re-resolution. This is host-only
+coverage with no specialized owner groups, not proof of Forum, Social Graph
+or module-build owner settlement. Its first run is pending.
+
+[CI run 48959374233](https://github.com/RusTokRs/RusTok/actions/runs/48959374233)
+at `cb6b2e746def33bf440142139b44f18afa44f574` passed all ten scoped cases.
+The live host-only lifecycle delivered both generations, released the
+successor, resumed local Outbox delivery, and verified compaction and
+publisher re-resolution. The next case exercises the actual Social Graph
+physical owner selection, release and Index projection through both journal
+generations. It uses a separate disposable database and two dedicated
+streams; it deliberately checks owner omission and wrong observation refusal.
+The Social Graph result is pending, and the complete three-owner composition
+with Forum Search and Module Build remains to be exercised.

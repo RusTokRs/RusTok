@@ -17,7 +17,7 @@ pub struct CommerceModule;
 #[async_trait]
 impl RusToKModule for CommerceModule {
     fn slug(&self) -> &'static str {
-        "commerce"
+        migrations::MODULE_SLUG
     }
 
     fn name(&self) -> &'static str {
@@ -77,11 +77,11 @@ impl RusToKModule for CommerceModule {
 
 impl MigrationSource for CommerceModule {
     fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
-        migrations::migrations()
+        migrations::CommerceMigrationSource.migrations()
     }
 
     fn migration_dependencies(&self) -> Vec<rustok_core::MigrationDependencyDescriptor> {
-        migrations::migration_dependencies()
+        migrations::CommerceMigrationSource.migration_dependencies()
     }
 }
 

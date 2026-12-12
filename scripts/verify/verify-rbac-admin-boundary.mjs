@@ -142,6 +142,10 @@ for (const [operation, handler, safety, fallback, document] of [
   }
 }
 
+const reconcile = transportMod.split("pub async fn refresh_role_catalog(")[1]?.split("pub async fn ")[0] ?? "";
+assertContains(reconcile, /execute_transport_policy\(\s*"rbac.refresh_role_catalog",\s*selected_transport_path\(\),\s*UiTransportRetrySafety::SafeToRetry,\s*false,/, "RBAC catalog reconciliation must not fall back to another transport");
+assertContains(ui, "data.matches_catalog_scope(&scope, &tenant_slug)", "Leptos reconciliation must verify the original role form scope before applying a catalog");
+
 assertContains(nativeAdapter, "scope.matches_native(tenant.id, auth.session_id)", `${nativeAdapterPath}: owner dispatch must check the routed tenant and authenticated session`);
 assertContains(graphqlAdapter, "scope.matches_graphql(", `${graphqlAdapterPath}: GraphQL dispatch must check the routed tenant and bearer session`);
 assertContains(ui, "mutation_scope_for_selected_path", `${uiPath}: fallback bootstrap must not enable writes on another transport`);

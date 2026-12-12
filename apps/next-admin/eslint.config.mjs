@@ -4,7 +4,7 @@ import nextParser from 'eslint-config-next/parser';
 export default [
   nextPlugin.configs['core-web-vitals'],
   {
-    files: ['packages/blog/**/*.{ts,tsx}'],
+    files: ['packages/blog/**/*.{ts,tsx}', 'packages/auth/**/*.{ts,tsx}'],
     languageOptions: {
       parser: nextParser,
       parserOptions: {

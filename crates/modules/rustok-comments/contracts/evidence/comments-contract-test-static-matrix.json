@@ -87,6 +87,18 @@
       "runtime_evidence": "pending"
     },
     {
+      "operation": "set_thread_status",
+      "assertions": [
+        "typed_port_error_mapping",
+        "context_deadline_preserved",
+        "write_idempotency_required",
+        "idempotency_principal_bound",
+        "expected_revision_admission",
+        "atomic_receipt_completion"
+      ],
+      "runtime_evidence": "pending"
+    },
+    {
       "operation": "delete_comment",
       "assertions": [
         "typed_port_error_mapping",

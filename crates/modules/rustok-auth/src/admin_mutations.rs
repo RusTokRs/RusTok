@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use rustok_api::AuthPrincipalKind;
 use thiserror::Error;
 use uuid::Uuid;
@@ -277,11 +277,97 @@ impl std::fmt::Debug for OAuthAppSecretResult {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IssueUserInviteCommand {
     pub email: String,
+    /// Slug-only GraphQL compatibility, mutually exclusive with role_target.
     pub role: Option<String>,
+    pub role_target: Option<UserRoleTarget>,
+}
+
+impl IssueUserInviteCommand {
+    pub fn requested_role(&self) -> Result<&str, AuthAdminMutationError> {
+        match (&self.role, &self.role_target) {
+            (Some(_), Some(_)) => Err(AuthAdminMutationError::Validation(
+                "Specify role or roleTarget, not both".into(),
+            )),
+            (None, Some(target)) if target.id.is_nil() || target.slug.is_empty() => Err(
+                AuthAdminMutationError::Validation("Invalid invitation role target".into()),
+            ),
+            (None, Some(target)) => Ok(&target.slug),
+            (Some(slug), None) => Ok(slug),
+            (None, None) => Ok("customer"),
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn invite_role_arguments_keep_default_legacy_and_exact_targets_distinct() {
+    let mut command = IssueUserInviteCommand {
+        email: "invitee@example.test".into(),
+        role: None,
+        role_target: None,
+    };
+    assert_eq!(command.requested_role().unwrap(), "customer");
+    command.role = Some("manager".into());
+    assert_eq!(command.requested_role().unwrap(), "manager");
+    command.role_target = Some(UserRoleTarget {
+        id: Uuid::new_v4(),
+        slug: "editor".into(),
+    });
+    assert!(command.requested_role().is_err());
+    command.role = None;
+    assert_eq!(command.requested_role().unwrap(), "editor");
+    command.role_target.as_mut().unwrap().id = Uuid::nil();
+    assert!(command.requested_role().is_err());
+}
+
+/// The observable ledger state, not a guarantee that current policy accepts
+/// the link. The owner derives it without returning consumption credentials.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UserInviteStatus {
+    Issued,
+    Used,
+    Expired,
+    Revoked,
+}
+
+impl UserInviteStatus {
+    pub const fn ledger_key(self) -> &'static str {
+        match self {
+            Self::Issued => "issued",
+            Self::Used => "used",
+            Self::Expired => "expired",
+            Self::Revoked => "revoked",
+        }
+    }
+
+    pub fn from_ledger_key(key: &str) -> Option<Self> {
+        [Self::Issued, Self::Used, Self::Expired, Self::Revoked]
+            .into_iter()
+            .find(|status| status.ledger_key() == key)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UserInviteLedgerQuery {
+    pub limit: u64,
+    pub status: Option<UserInviteStatus>,
+    pub after: Option<Uuid>,
+    /// Optional literal substring of the invitee email, never a LIKE pattern.
+    pub search: Option<String>,
+    /// Optional inclusive UTC calendar dates for issuance, not expiry or use.
+    pub issued_from: Option<NaiveDate>,
+    pub issued_through: Option<NaiveDate>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct UserInviteLedgerPage {
+    pub items: Vec<UserInviteRecord>,
+    pub next_after: Option<Uuid>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct UserInviteRecord {
+    pub status: UserInviteStatus,
     pub id: Uuid,
     pub email: String,
     pub role: String,
@@ -289,6 +375,8 @@ pub struct UserInviteRecord {
     pub expires_at: DateTime<Utc>,
     pub revoked_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
+    /// Instant recorded by the same-tenant one-time acceptance receipt.
+    pub consumed_at: Option<DateTime<Utc>>,
 }
 
 /// Result of issuing an invitation — includes the plaintext token,
@@ -379,18 +467,26 @@ pub trait UserAdminMutationPort: Send + Sync {
         user_id: Uuid,
     ) -> Result<(), AuthAdminMutationError>;
 
+    /// Requires users:manage. Advisory, non-default invitation destinations;
+    /// dynamic artifact authority cannot be delegated by an invite.
+    async fn list_invite_role_choices(
+        &self,
+        context: &AuthAdminMutationContext,
+    ) -> Result<Vec<UserRoleChoice>, AuthAdminMutationError>;
+
     async fn issue_user_invite(
         &self,
         context: &AuthAdminMutationContext,
         command: IssueUserInviteCommand,
     ) -> Result<IssuedUserInviteResult, AuthAdminMutationError>;
 
-    /// List issued invites for the tenant, newest first.
+    /// Snapshot of the tenant's invitation ledger, newest first. Includes
+    /// terminal states, without exposing credentials or consuming account IDs.
     async fn list_user_invites(
         &self,
         context: &AuthAdminMutationContext,
-        limit: u64,
-    ) -> Result<Vec<UserInviteRecord>, AuthAdminMutationError>;
+        query: UserInviteLedgerQuery,
+    ) -> Result<UserInviteLedgerPage, AuthAdminMutationError>;
 
     async fn revoke_user_invite(
         &self,

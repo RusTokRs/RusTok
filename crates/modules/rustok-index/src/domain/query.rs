@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{DomainError, FieldPath, IndexValue, LocaleKey, SchemaRef};
+use super::{DomainError, FieldPath, IndexValue, LinkName, LocaleKey, SchemaRef};
 
 // Encoded request continuation tokens are bounded before Base64 decoding.
 pub(crate) const MAX_QUERY_CURSOR_BYTES: usize = 64 * 1024;
@@ -30,6 +30,12 @@ pub enum FilterExpr {
     Contains(FieldPath, IndexValue),
     IsNull(FieldPath, bool),
     TextLike(FieldPath, String),
+    /// Require one live target of the named many-link on the current entity.
+    /// Field paths remain root-qualified and must name the current scope exactly.
+    AnyLinked {
+        link: LinkName,
+        predicate: Box<FilterExpr>,
+    },
 }
 
 impl FilterExpr {
@@ -40,7 +46,17 @@ impl FilterExpr {
                     filter.field_paths(output);
                 }
             }
-            Self::Not(filter) => filter.field_paths(output),
+            Self::Not(filter)
+            | Self::AnyLinked {
+                predicate: filter, ..
+            } => filter.field_paths(output),
+            leaf => output.extend(leaf.leaf_path()),
+        }
+    }
+
+    pub(crate) fn leaf_path(&self) -> Option<&FieldPath> {
+        match self {
+            Self::And(_) | Self::Or(_) | Self::Not(_) | Self::AnyLinked { .. } => None,
             Self::Eq(path, _)
             | Self::Ne(path, _)
             | Self::In(path, _)
@@ -50,7 +66,18 @@ impl FilterExpr {
             | Self::Lte(path, _)
             | Self::Contains(path, _)
             | Self::IsNull(path, _)
-            | Self::TextLike(path, _) => output.push(path),
+            | Self::TextLike(path, _) => Some(path),
+        }
+    }
+
+    pub(crate) fn scopes_link(&self, name: &LinkName) -> bool {
+        match self {
+            Self::And(children) | Self::Or(children) => {
+                children.iter().any(|child| child.scopes_link(name))
+            }
+            Self::Not(child) => child.scopes_link(name),
+            Self::AnyLinked { link, .. } => link == name,
+            _ => false,
         }
     }
 
@@ -59,7 +86,10 @@ impl FilterExpr {
             Self::And(filters) | Self::Or(filters) => {
                 1 + filters.iter().map(Self::node_count).sum::<usize>()
             }
-            Self::Not(filter) => 1 + filter.node_count(),
+            Self::Not(filter)
+            | Self::AnyLinked {
+                predicate: filter, ..
+            } => 1 + filter.node_count(),
             _ => 1,
         }
     }
@@ -76,7 +106,7 @@ pub(super) fn validate_filter_budget<'a>(
         nodes += 1;
         let queued = match filter {
             FilterExpr::And(children) | FilterExpr::Or(children) => children.len(),
-            FilterExpr::Not(_) => 1,
+            FilterExpr::Not(_) | FilterExpr::AnyLinked { .. } => 1,
             _ => 0,
         };
         if nodes + remaining.len() > MAX_FILTER_NODES
@@ -86,7 +116,10 @@ pub(super) fn validate_filter_budget<'a>(
         }
         match filter {
             FilterExpr::And(children) | FilterExpr::Or(children) => remaining.extend(children),
-            FilterExpr::Not(child) => remaining.push(child.as_ref()),
+            FilterExpr::Not(child)
+            | FilterExpr::AnyLinked {
+                predicate: child, ..
+            } => remaining.push(child.as_ref()),
             FilterExpr::In(_, values) => {
                 operands += values.len().min(MAX_FILTER_OPERANDS + 1);
             }

@@ -5,8 +5,8 @@ use std::{cmp::Ordering, collections::BTreeMap};
 use crate::{
     CursorCodec, EntityKey, ExecutableQueryPlan, FieldPath, FilterExpr, IndexNestedRelationItem,
     IndexNestedRelationProjection, IndexProjectedValue, IndexQuery, IndexQueryItem, IndexQueryPage,
-    IndexRecord, IndexRelationIdentity, IndexValue, LinkName, OrderDirection, Pagination,
-    PlannedField, SchemaRegistry,
+    IndexRecord, IndexRelationIdentity, IndexValue, LinkCardinality, LinkName, ManyOrderAggregate, OrderDirection,
+    OrderExpr, Pagination, PlannedField, SchemaRegistry, application::matching_child_predicates,
 };
 
 pub(super) struct ReferenceFixture<'a> {
@@ -28,7 +28,7 @@ impl<'a> ReferenceFixture<'a> {
 
     pub(super) fn page(&self, query: &IndexQuery) -> IndexQueryPage {
         self.registry
-            .validate_query(query)
+            .validate_query_with_aggregate_ordering(query)
             // INVARIANT: equivalence query should validate
             .expect("equivalence query should validate");
         let plan = self
@@ -248,81 +248,135 @@ impl<'a> ReferenceFixture<'a> {
     }
 
     fn matches_filter(&self, record: &IndexRecord, filter: &FilterExpr) -> bool {
+        self.matches_filter_on(record, filter, false)
+    }
+
+    fn matches_filter_on(&self, record: &IndexRecord, filter: &FilterExpr, scoped: bool) -> bool {
+        let values = |path: &FieldPath| {
+            if scoped {
+                record.fields.get(path.field()).into_iter().collect()
+            } else {
+                self.values_for_path(record, path)
+            }
+        };
         match filter {
+            FilterExpr::AnyLinked { link, predicate } => self
+                .relation_chains(record, std::slice::from_ref(link))
+                .iter()
+                .filter_map(|chain| chain.last())
+                .any(|target| self.matches_filter_on(target, predicate, true)),
             FilterExpr::And(children) => children
                 .iter()
-                .all(|child| self.matches_filter(record, child)),
+                .all(|child| self.matches_filter_on(record, child, scoped)),
             FilterExpr::Or(children) => children
                 .iter()
-                .any(|child| self.matches_filter(record, child)),
-            FilterExpr::Not(child) => !self.matches_filter(record, child),
-            FilterExpr::Eq(path, expected) => self
-                .values_for_path(record, path)
-                .into_iter()
-                .any(|value| value == expected),
+                .any(|child| self.matches_filter_on(record, child, scoped)),
+            FilterExpr::Not(child) => !self.matches_filter_on(record, child, scoped),
+            FilterExpr::Eq(path, expected) => {
+                values(path).into_iter().any(|value| value == expected)
+            }
             FilterExpr::Ne(path, expected) => {
-                let values = self.values_for_path(record, path);
+                let values = values(path);
                 !values.is_empty()
                     && values
                         .into_iter()
                         .all(|value| !matches!(value, IndexValue::Null) && value != expected)
             }
-            FilterExpr::In(path, expected) => self
-                .values_for_path(record, path)
+            FilterExpr::In(path, expected) => values(path)
                 .into_iter()
                 .any(|value| expected.contains(value)),
             FilterExpr::Gt(path, expected) => {
-                self.matches_ordered(record, path, expected, Ordering::is_gt)
+                Self::matches_ordered(values(path), expected, Ordering::is_gt)
             }
             FilterExpr::Gte(path, expected) => {
-                self.matches_ordered(record, path, expected, |ordering| {
+                Self::matches_ordered(values(path), expected, |ordering| {
                     ordering.is_gt() || ordering.is_eq()
                 })
             }
             FilterExpr::Lt(path, expected) => {
-                self.matches_ordered(record, path, expected, Ordering::is_lt)
+                Self::matches_ordered(values(path), expected, Ordering::is_lt)
             }
             FilterExpr::Lte(path, expected) => {
-                self.matches_ordered(record, path, expected, |ordering| {
+                Self::matches_ordered(values(path), expected, |ordering| {
                     ordering.is_lt() || ordering.is_eq()
                 })
             }
-            FilterExpr::Contains(path, expected) => self
-                .values_for_path(record, path)
-                .into_iter()
-                .any(|value| match value {
+            FilterExpr::Contains(path, expected) => {
+                values(path).into_iter().any(|value| match value {
                     IndexValue::List(values) => values.contains(expected),
                     _ => false,
-                }),
+                })
+            }
             FilterExpr::IsNull(path, expected_null) => {
-                let values = self.values_for_path(record, path);
+                let values = values(path);
                 let is_null = values.is_empty()
                     || values
                         .into_iter()
                         .all(|value| matches!(value, IndexValue::Null));
                 is_null == *expected_null
             }
-            FilterExpr::TextLike(path, pattern) => self
-                .values_for_path(record, path)
-                .into_iter()
-                .any(|value| match value {
+            FilterExpr::TextLike(path, pattern) => {
+                values(path).into_iter().any(|value| match value {
                     IndexValue::String(value) => text_like_matches(value, pattern),
                     _ => false,
-                }),
+                })
+            }
         }
     }
 
     fn matches_ordered(
-        &self,
-        record: &IndexRecord,
-        path: &FieldPath,
+        values: Vec<&IndexValue>,
         expected: &IndexValue,
         predicate: impl Fn(Ordering) -> bool,
     ) -> bool {
-        self.values_for_path(record, path)
+        values
             .into_iter()
             .filter_map(|value| compare_values(value, expected))
             .any(predicate)
+    }
+
+    fn order_value<'b>(
+        &'b self,
+        record: &'b IndexRecord,
+        order: &OrderExpr,
+        query: &IndexQuery,
+    ) -> Option<&'b IndexValue> {
+        let Some(aggregate) = order.direction.aggregate() else {
+            return self
+                .values_for_path(record, &order.field)
+                .into_iter()
+                .next();
+        };
+        let mut schema = &query.schema;
+        let mut last_many_hop = 0;
+        for (index, name) in order.field.links().iter().enumerate() {
+            let link = self.registry.get(schema).unwrap().schema.links.iter()
+                .find(|link| link.name == *name).unwrap();
+            if link.cardinality == LinkCardinality::Many {
+                last_many_hop = index + 1;
+            }
+            schema = &link.target_schema;
+        }
+        let predicates = matching_child_predicates(query.filter.as_ref(), &order.field, last_many_hop)
+            .expect("the reference query's scoped aggregate should validate");
+        let values = self
+            .relation_chains(record, order.field.links())
+            .into_iter()
+            .filter(|chain| {
+                chain
+                    .iter()
+                    .zip(&predicates)
+                    .all(|(target, filter)| self.matches_filter_on(target, filter, true))
+            })
+            .filter_map(|chain| chain.last()?.fields.get(order.field.field()))
+            .filter(|value| !matches!(value, IndexValue::Null));
+        let compare = |left: &&IndexValue, right: &&IndexValue| {
+            compare_values(left, right).unwrap_or(Ordering::Equal)
+        };
+        match aggregate {
+            ManyOrderAggregate::Min => values.min_by(compare),
+            ManyOrderAggregate::Max => values.max_by(compare),
+        }
     }
 
     fn compare_records(
@@ -333,11 +387,11 @@ impl<'a> ReferenceFixture<'a> {
     ) -> Ordering {
         for order in &query.order_by {
             let comparison = compare_optional_values(
-                self.values_for_path(left, &order.field).into_iter().next(),
-                self.values_for_path(right, &order.field).into_iter().next(),
+                self.order_value(left, order, query),
+                self.order_value(right, order, query),
             );
             if comparison != Ordering::Equal {
-                return apply_direction(comparison, order.direction);
+                return apply_direction(comparison, order.direction.base_direction());
             }
         }
         left.key.entity_id.cmp(&right.key.entity_id)
@@ -350,14 +404,10 @@ impl<'a> ReferenceFixture<'a> {
         query: &IndexQuery,
     ) -> Ordering {
         for (order, cursor_value) in query.order_by.iter().zip(&cursor.order_values) {
-            let comparison = compare_optional_values(
-                self.values_for_path(record, &order.field)
-                    .into_iter()
-                    .next(),
-                Some(cursor_value),
-            );
+            let comparison =
+                compare_optional_values(self.order_value(record, order, query), Some(cursor_value));
             if comparison != Ordering::Equal {
-                return apply_direction(comparison, order.direction);
+                return apply_direction(comparison, order.direction.base_direction());
             }
         }
         record.key.entity_id.cmp(&cursor.entity_id)
@@ -378,9 +428,7 @@ impl<'a> ReferenceFixture<'a> {
                 .order_by
                 .iter()
                 .map(|order| {
-                    self.values_for_path(record, &order.field)
-                        .into_iter()
-                        .next()
+                    self.order_value(record, order, query)
                         .cloned()
                         .unwrap_or(IndexValue::Null)
                 })

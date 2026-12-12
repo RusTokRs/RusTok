@@ -124,7 +124,7 @@ async fn fetch_preview_post_native(
             &authors,
             &post.effective_locale,
             &fallback_locale,
-            rustok_profiles::ProfileSummaryAudience::Anonymous,
+            rustok_profiles_ports::ProfileSummaryAudience::Anonymous,
         )
         .await;
 
@@ -348,11 +348,11 @@ async fn storefront_blog_native(
         let profile_audience = auth_context
             .as_ref()
             .map(
-                |auth| rustok_profiles::ProfileSummaryAudience::Authenticated {
+                |auth| rustok_profiles_ports::ProfileSummaryAudience::Authenticated {
                     actor_id: auth.user_id,
                 },
             )
-            .unwrap_or(rustok_profiles::ProfileSummaryAudience::Anonymous);
+            .unwrap_or(rustok_profiles_ports::ProfileSummaryAudience::Anonymous);
 
         require_blog_channel_enabled(
             &runtime_ctx,
@@ -535,7 +535,7 @@ async fn load_author_profiles(
     authors: &[uuid::Uuid],
     locale: &str,
     fallback_locale: &str,
-    audience: rustok_profiles::ProfileSummaryAudience,
+    audience: rustok_profiles_ports::ProfileSummaryAudience,
 ) -> std::collections::HashMap<uuid::Uuid, BlogPostAuthorProfile> {
     use std::collections::HashMap;
 
@@ -543,7 +543,7 @@ async fn load_author_profiles(
         return HashMap::new();
     }
     // Profiles is optional; missing presentation cannot hide a published post.
-    let Some(reader) = runtime.shared_get::<Arc<dyn rustok_profiles::ProfileSummaryReader>>()
+    let Some(reader) = runtime.shared_get::<Arc<dyn rustok_profiles_ports::ProfileSummaryReader>>()
     else {
         return HashMap::new();
     };

@@ -36,11 +36,12 @@ impl<'a> StageContext<'a> {
         command_args: &[String],
         desc: StageOutcomeDesc<'a>,
     ) -> Result<bool, StaticDistributionJobError> {
-        match run_fixed_command(
-            &self.config.cargo_path,
+        match run_fixed_cargo(
             command_args,
             self.workspace,
             self.config,
+            &self.workspace.join(".rustok"),
+            None,
         )
         .await?
         {
@@ -159,7 +160,7 @@ pub(super) async fn run_cargo_pipeline(
     }))
 }
 
-enum FixedCommandOutcome {
+pub(super) enum FixedCommandOutcome {
     Succeeded,
     Failed,
     TimedOut,
@@ -193,19 +194,20 @@ fn cargo_build_command(config: &StaticDistributionJobConfig) -> Vec<String> {
     ]
 }
 
-async fn run_fixed_command(
-    program: &Path,
+pub(super) async fn run_fixed_cargo(
     arguments: &[String],
     workspace: &Path,
     config: &StaticDistributionJobConfig,
+    execution_dir: &Path,
+    native_manifest: Option<&Path>,
 ) -> Result<FixedCommandOutcome, StaticDistributionJobError> {
     config.validate_runtime()?;
     validate_cargo_home(&config.cargo_home)?;
-    let target_dir = workspace.join(".rustok").join("target");
-    let home_dir = workspace.join(".rustok").join("home");
+    let target_dir = execution_dir.join("target");
+    let home_dir = execution_dir.join("home");
     create_directory_path(&target_dir)?;
     create_directory_path(&home_dir)?;
-    let mut command = Command::new(program);
+    let mut command = Command::new(&config.cargo_path);
     command
         .args(arguments)
         .current_dir(workspace)
@@ -220,6 +222,13 @@ async fn run_fixed_command(
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .kill_on_drop(true);
+    // Rustc invokes the system linker by name. Search only the immutable job
+    // image's OS tool directories, never the worker's inherited PATH or cwd.
+    #[cfg(unix)]
+    command.env("PATH", "/usr/bin:/bin");
+    if let Some(path) = native_manifest {
+        command.env("RUSTOK_MODULES_MANIFEST", path);
+    }
     let status = match timeout(config.command_timeout(), command.status()).await {
         Ok(status) => {
             status.map_err(|error| StaticDistributionJobError::Command(error.to_string()))?

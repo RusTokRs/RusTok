@@ -9,7 +9,7 @@ The dispatcher process operates under strict isolation boundaries:
 - It maintains **no Cargo binary access**, **no CAS storage mutation capabilities**, and **no local build container invocation**.
 - It communicates with the build worker daemon (`rustok-module-build-worker`) exclusively via mTLS gRPC over `rustok-module-build-transport`.
 - It connects to the database solely through `SeaOrmModuleBuildService` to obtain durable build claims and persist terminal results.
-- It commits broker consumer offsets **only after** a terminal result is successfully persisted or an idempotent redelivery is confirmed (`AlreadySettled` or `ClaimedElsewhere`).
+- It commits broker consumer offsets **only after** a terminal result is successfully persisted or an idempotent redelivery is confirmed (`AlreadySettled`).
 
 ## Public surface
 
@@ -23,7 +23,7 @@ The dispatcher process operates under strict isolation boundaries:
 - `ModuleBuildDelivery`: Normalized delivery message containing `delivery_id`, `request_id`, and `tenant_id`.
 - `ModuleBuildDeliverySource`: Asynchronous trait for delivery acknowledgement (`acknowledge(&self, delivery_id: Uuid)`).
 - `IggyModuleBuildDeliverySource`: Production broker delivery source backed by a persistent Iggy consumer group on the `module-build` topic.
-- `ModuleBuildDeliveryResult`: Result enum for delivery execution attempts (`Persisted(ModuleBuildResultRecord)`, `AlreadySettled`, `ClaimedElsewhere`).
+- `ModuleBuildDeliveryResult`: Result enum for delivery execution attempts (`Persisted(ModuleBuildResultRecord)`, `AlreadySettled`).
 - `ModuleBuildDeliveryConsumer`: Coordinator executing owner-validated remote build dispatches against `SeaOrmModuleBuildService` and remote `ModuleBuildWorker`.
 - `ModuleBuildDispatcherConfig`: Deployment-owned configuration parsing database URL, worker endpoint, Iggy configuration, and idle polling duration from environment variables.
 - `run_dispatcher`: Main async loop executing event reception, build dispatch, and graceful shutdown on SIGINT/Ctrl+C.
@@ -48,7 +48,7 @@ The standalone `rustok-module-build-dispatcher` host requires the following envi
 ### Domain Invariants
 1. **Result-First Acknowledgement**: External broker message delivery offsets are acknowledged only after a terminal result is durably stored in the database or an idempotent terminal state is verified.
 2. **No Cargo or Compiler Egress**: The dispatcher contains zero direct compilation tools, toolchains, or container runtimes; all build execution is delegated over mTLS gRPC.
-3. **Idempotent Redelivery Safety**: Out-of-order or duplicate deliveries encountering an already settled build (`NotQueued`) or an active execution claim (`ExecutionInProgress`) acknowledge without triggering duplicate builds.
+3. **Idempotent Redelivery Safety**: Duplicate deliveries encountering an already settled build (`NotQueued`) reload and validate the terminal owner record before acknowledging. An active execution claim (`ExecutionInProgress`) leaves the offset uncommitted without triggering another worker.
 4. **Envelope and Tenant Binding**: Event payloads must strictly match envelope correlation and tenant identifiers; nil UUIDs are rejected upfront.
 5. **Masked Sensitive Credentials**: Debug representations of connection configurations redact sensitive database connection strings and passwords.
 

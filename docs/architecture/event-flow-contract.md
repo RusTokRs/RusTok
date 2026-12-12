@@ -308,7 +308,70 @@ manage cursor lifecycle. They may invoke an Events-owned ACK or poison-send
 capability only after the owner result is durable. For Social Graph, the
 decoded path verifies the terminal Index/DLQ receipt and any Outbox retention
 obligation before broker ACK; raw poison requires a durable neutral exact-byte
-receipt before physical DLQ send and source ACK. Post-ACK receipt bookkeeping
+receipt before physical DLQ send and source ACK. Events owns the shared neutral
+receipt lookup/claim/send/settlement protocol; the connector owns receipt storage.
+Events derives the receipt identity from the admitted cursor group and exact
+source delivery, and requires published/acknowledged state before neutral ACK.
+Forum Search and Social Graph consult neutral receipts before decoded owner
+effects, including when formerly rejected bytes become valid after a schema
+change. Social Graph uses the now-validated envelope to discharge the matching
+Outbox retention obligation before acknowledging that neutral result.
+On raw redelivery Social Graph checks owner DLQ receipts by exact physical
+source before choosing neutral poison. A terminal owner receipt authorizes
+owner preparation and ACK only, while an unresolved owner choice blocks any
+new neutral publication.
+Canonical PostgreSQL poison reservations serialize by consumer group and source
+coordinates under a shared transaction-scoped advisory fence, before receipt row
+locks. Neutral reservation invokes the owner read guard on its own transaction;
+owner reservation checks the neutral source on that same fence. Both commit
+before external publication. Social Graph broker-delivered Index mutations also take the same fence before
+owner admission and commit a physical completion with the Index inbox and
+Outbox retention. Both poison stores reject completed physical sources.
+This does not fence independent replay-oriented logical projections or reconstruct
+historical inbox source coordinates. Undecodable redelivery can recover an
+existing positive physical result by exact coordinates and raw SHA-256, prepare
+the owner's Outbox obligation, and ACK through Events after excluding neutral
+poison. A conflicting identity fails closed. Retain completions without TTL:
+cursor ACK or Outbox pruning alone does not prove a source is non-replayable.
+Compaction needs a durable source-incarnation-bound replay floor covering
+reset, restore and recreation; no automated compaction is admitted yet.
+The persistent Iggy connector cursor checks its pinned topic incarnation and
+policy at open, after receiving bytes and before ACK. Observation failure
+invalidates that cursor. Social Graph canonical server startup also pins
+the group-wide physical receipt namespace to the verified Events route in
+SQL before retention preparation and cursor opening. Concurrent startups
+must agree. Unbound historical owner or neutral decisions cannot be assigned
+to the current route automatically. The Social Graph owner's offline
+adoption command requires independent historical provenance and an explicit
+operator attestation of quiescence, then records the first binding and
+evidence digest atomically under non-waiting SQL receipt locks. This is
+manual reconciliation, not automatic provenance verification or a route
+transition. Unknown or mixed histories remain blocked. A durable append-only
+admission generation supports audited CAS pause and same-route resume.
+Canonical workers must match the open generation around cursor open/poll;
+already admitted work may settle. Operators must separately stop all hosts
+and prove old-route drain; neither pause nor resume changes the fingerprint.
+The Events facade exposes strict paused broker drain observation (no group
+members, persisted policy, complete retained history, exact committed tails,
+repeated identity checks). The Social Graph owner provides a separate SQL
+preflight bound to the paused generation, rejecting unresolved owner/neutral
+receipts and optionally checking the canonical global Outbox drain. Standalone
+journal settlement uses the closed, confirmed, idle and route-bound slot.
+The Social Graph owner can now record coordinated drain observations with
+an Events-owned read-only existing-broker observer, matching receipt coordinates to the observed
+broker tails and checking SQL source obligations in the same transaction
+as the evidence write. Evidence is bound to one paused generation; resume
+invalidates its current eligibility. External quiescence remains mandatory,
+and the record is not a transition capability. The owner CLI can record,
+show and revalidate the exact paused-generation observation without creating
+broker resources. The persisted profile is rechecked under SQL locks.
+Commit-time transition revalidation remains separate.
+These guards are not an atomic broker fence or proof that earlier offsets cannot replay;
+metadata-preserving restore remains outside the observed identity.
+Stop old workers before
+mixed-version rollout; unguarded maintenance/direct SQL writers are not admitted.
+The host/domain still selects poison and satisfies owner-specific ACK obligations.
+Post-ACK receipt bookkeeping
 remains best-effort and cannot reverse a committed broker ACK.
 
 ## Event Data Classification
@@ -410,3 +473,53 @@ remote cursor, Index persistence or exactly-once evidence.
 keeps current-authority Distribution source, durable initial replay, generic Index worker/ACK,
 digest/compiler/backend/runtime and step-8 gates false. No live baseline before real handlers
 plus operator preflight/recovery.
+
+The Social Graph prepared consumer carries its physical group through the
+Events cursor, owner receipt, positive completion and raw recovery paths.
+Physical poison identities remain group-scoped; the Index inbox source and
+logical Outbox consumer key remain stable. The original namespace is still
+the only admitted runtime group. Selecting a fresh successor is intentionally
+blocked until commit-time cutover authority and target admission are defined.
+
+Durable successor reservation is now implemented: the owner revalidates the
+old drain and records one unique reserved group per exact paused generation
+under the same SQL locks. The target fingerprint is intent only. Resume
+invalidates the reservation; normal binding/adoption cannot activate a
+reserved name. A subsequent transition must prove target readiness and
+revalidate the old source at the commit boundary before changing selection
+authority. Reservation does not create a broker group or seed offsets.
+
+Target admission now records a separate pristine boundary for the reserved
+successor: an independently admitted route, existing idle group, complete
+empty domain history and absent offsets in all partitions. The owner checks
+the old drain and reservation under SQL write exclusion before persisting the
+boundary. It refuses nonempty targets instead of skipping data. This is an
+offline observation only; source rebinding, commit-time revalidation and
+atomic activation are still required.
+
+The owner now has a closed SQL handover API: exact live observations of
+both routes must match saved evidence, then successor binding, paused
+initial epoch and predecessor retirement commit together under write
+exclusion. Retirement serializes with resume, and historical observations
+lose current eligibility. This is not yet an operational cutover: source
+release (including journal/publisher rebinding) and successor runtime
+admission are pending. The operator CLI exposes status only for this step.
+
+The next publisher rebind precondition is deployment-wide: all canonical
+journal topics and actual/required group inventories must be verified on
+both routes, with exact old tail ACKs and pristine target offsets. Events
+now has this read-only preflight plus global neutral receipt coverage, idle
+confirmed WAL and durable host completion checks. Unknown neutral history
+and reuse of a target physical group with neutral history are blockers.
+The existing checkpoint remains untouched; other owners' logical and
+physical receipt authorities and global publisher route release still need
+coordination. Social Graph proof alone cannot authorize a global rebind.
+
+The global offline journal preflight now requires explicit, exact owner
+coverage of every observed non-host topic/group on both routes. A port
+cannot claim a host group, duplicate a pair or leave an observed group
+unmapped. Ports inspect their own durable authority within the same SQL
+transaction as global neutral and WAL checks. Social Graph supplies a port
+backed by the current paused reservation and both saved boundaries. Forum
+Search, module build and any other additional owners need their own checks;
+no checkpoint or source release is granted by this preflight.

@@ -1200,3 +1200,24 @@ Queue diagnostics use `outbox_queue_snapshot` for one read of the pending and
 failed counts, retry sum and oldest pending timestamp. Readiness can call
 `oldest_pending_event_at` for a narrow ordered timestamp lookup without
 loading an event envelope or running the aggregate.
+
+### Read-only receipt observation
+
+`idempotency::observe_receipt` checks the exact tenant/platform scope, owner,
+key, operation and request fingerprint without admitting or reclaiming work.
+It distinguishes missing, processing, released, completed and failed receipts.
+Only completed/failed are terminal evidence; missing or released is a snapshot,
+not permission to bypass admission or domain checks. Owner callers must bind
+the authenticated principal into the request and enforce current authorization
+before returning receipt data. No schema changes; regression source unexecuted.
+
+
+### Journal cutover publication fence
+
+Every PostgreSQL publication path checks optional journal admission and permanent
+UUID history before reserving an Outbox event. The existing journal must be absent,
+uninitialized, or exactly retired; partial schemas and row-security filtering are
+refused. A retired journal UUID cannot be republished as Outbox work, including
+write-once calls. Retired journal publication requires READ COMMITTED and the
+maintenance relation locks; a fresh Outbox-only schema and SQLite remain independent.
+External provisioning quiescence is still required. Regression source is unrun.

@@ -12,8 +12,9 @@ It is a **zero-runtime foundation library** containing no database or transport 
 
 `error`, `types`, `validation`, `native_build`. The latter owns shared
 native feature selection and package-local server feature closure
-(`ServerFeatureGraph`, `unexpected_module_features`); transitive Cargo
-dependency feature unification and runtime admission remain separate.
+(`ServerFeatureGraph`, `unexpected_module_features`). The composition root
+selector takes explicit embedded surfaces instead of inheriting Cargo defaults.
+Transitive Cargo dependency feature unification and runtime admission remain separate.
 
 ## Primary public types and functions
 
@@ -51,3 +52,8 @@ dependency feature unification and runtime admission remain separate.
 - `ManifestError::MissingDependency`: Declared dependency not present in the manifest.
 - `ManifestError::CyclicDependency`: Cycle detected in the dependency graph.
 - `ManifestError::InvalidOwnership` / `InvalidTrustLevel`: Unsupported contract enum values.
+
+`parse_package_corequisites(raw)` projects package-owned deployment co-requisites,
+normalizes empty version requirements to `*`, and returns TOML parse errors.
+Topology and version validation against the active definition catalog remain
+with Modules.

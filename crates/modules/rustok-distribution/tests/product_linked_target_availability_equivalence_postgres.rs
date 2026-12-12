@@ -6,10 +6,10 @@ use rustok_core::{MigrationSource, ModuleRegistry};
 use rustok_index::{
     EntityKey, EntityName, FieldName, FieldPath, FilterExpr, IndexModule, IndexMutation,
     IndexQuery, IndexQueryPage, IndexQueryPort, IndexQueryScope, IndexSourceLoadRequest,
-    IndexValue, LinkName, LocaleKey, ModuleName, MutationApplyOutcome, MutationDelivery,
-    OrderDirection, OrderExpr, Pagination, PostgresMutationStore, PostgresSchemaRegistrationStore,
-    SchemaRef, SchemaVersion, SharedIndexQueryRuntime, SharedIndexSchemaRegistry,
-    SharedIndexSourceRegistry, materialize_index_source_registry,
+    IndexValue, LinkName, LocaleKey, LocalizedEntityQuery, ModuleName, MutationApplyOutcome,
+    MutationDelivery, OrderDirection, OrderExpr, Pagination, PostgresMutationStore,
+    PostgresSchemaRegistrationStore, SchemaRef, SchemaVersion, SharedIndexQueryRuntime,
+    SharedIndexSchemaRegistry, SharedIndexSourceRegistry, materialize_index_source_registry,
     materialize_postgres_index_query_runtime, materialize_postgres_index_sources,
 };
 use rustok_runtime::{HostRuntimeContext, ModuleWorkRegistrations, ModuleWorkScheduler};
@@ -57,6 +57,10 @@ struct TestDatabase {
 
 impl TestDatabase {
     async fn setup() -> TestResult<Option<Self>> {
+        Self::setup_with_product(true).await
+    }
+
+    async fn setup_with_product(include_product: bool) -> TestResult<Option<Self>> {
         let Some(database_url) = database_url() else {
             #[allow(clippy::print_stderr)]
             {
@@ -80,16 +84,28 @@ impl TestDatabase {
         .await?;
         create_migration_prerequisites(&migration).await?;
         let manager = SchemaManager::new(&migration);
-        for step in rustok_channel::migrations::migrations() {
-            step.up(&manager).await?;
-        }
-        for step in rustok_product::migrations::migrations() {
-            step.up(&manager).await?;
+        if include_product {
+            for step in rustok_channel::migrations::migrations() {
+                step.up(&manager).await?;
+            }
+            for step in rustok_product::migrations::migrations() {
+                step.up(&manager).await?;
+            }
         }
         for step in IndexModule.migrations() {
             step.up(&manager).await?;
         }
-        seed_owner_rows(&migration).await?;
+        if include_product {
+            seed_owner_rows(&migration).await?;
+        } else {
+            migration
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "INSERT INTO tenants (id) VALUES ($1)",
+                    [TENANT_ID.into()],
+                ))
+                .await?;
+        }
 
         Ok(Some(Self {
             control,
@@ -142,8 +158,13 @@ impl TestDatabase {
             .register(rustok_channel::ChannelModule)
             .register(rustok_product::ProductModule);
         let mut extensions = rustok_distribution::build_runtime_extensions(&registry)?;
-        materialize_postgres_index_query_runtime(&mut extensions, query)?
-            .ok_or_else(|| std::io::Error::other("fresh Index query runtime is missing").into())
+        // Compose only the read boundary. Reconciliation and source loading
+        // must not be available from this query-only runtime.
+        assert!(!extensions.contains::<SharedIndexSourceRegistry>());
+        let runtime = materialize_postgres_index_query_runtime(&mut extensions, query)?
+            .ok_or("fresh Index query runtime is missing")?;
+        assert!(!extensions.contains::<SharedIndexSourceRegistry>());
+        Ok(runtime)
     }
 
     async fn cleanup(self) -> TestResult<()> {
@@ -182,6 +203,2131 @@ async fn linked_target_availability_preserves_filter_order_count_and_runtime_res
     let cleanup = database.cleanup().await;
     result?;
     cleanup
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL database"]
+async fn localized_m8_scope_uses_current_owner_links_in_a_query_only_runtime() -> TestResult<()> {
+    let Some(database) = TestDatabase::setup().await? else {
+        return Ok(());
+    };
+    let result = run_localized_m8_scenario(&database).await;
+    let cleanup = database.cleanup().await;
+    result?;
+    cleanup
+}
+
+const EXTRA_VARIANT_ID: Uuid = Uuid::from_u128(203);
+const EXTRA_SKU: &str = "zz-unmatched-sku";
+
+async fn seed_m8_variant_and_translation(database: &TestDatabase) -> TestResult<()> {
+    let [attribute, axis, small, large] = [501, 502, 503, 504].map(Uuid::from_u128);
+    let (first_value, extra_value) = (Uuid::from_u128(507), Uuid::from_u128(508));
+    // Let the Product constraints derive both combination identities; inserting
+    // two default variants or writing an invented identity is not a valid fixture.
+    database
+        .writer
+        .execute_unprepared(&format!(
+            r#"
+        BEGIN;
+        INSERT INTO product_attributes (id, tenant_id, code, value_type, scope)
+            VALUES ('{attribute}', '{TENANT_ID}', 'size', 'select', 'variant');
+        INSERT INTO product_attribute_options (id, tenant_id, attribute_id, code) VALUES
+            ('{small}', '{TENANT_ID}', '{attribute}', 'small'),
+            ('{large}', '{TENANT_ID}', '{attribute}', 'large');
+        INSERT INTO product_variant_axes (id, tenant_id, product_id, attribute_id, position)
+            VALUES ('{axis}', '{TENANT_ID}', '{PRODUCT_A_ID}', '{attribute}', 0);
+        INSERT INTO product_variant_axis_values (id, tenant_id, axis_id, option_id, position) VALUES
+            ('{}', '{TENANT_ID}', '{axis}', '{small}', 0),
+            ('{}', '{TENANT_ID}', '{axis}', '{large}', 1);
+        INSERT INTO product_variant_attribute_values (id, tenant_id, variant_id, attribute_id)
+            VALUES ('{first_value}', '{TENANT_ID}', '{VARIANT_A_ID}', '{attribute}');
+        INSERT INTO product_variant_attribute_value_options (tenant_id, value_id, option_id)
+            VALUES ('{TENANT_ID}', '{first_value}', '{small}');
+        SET CONSTRAINTS ALL IMMEDIATE;
+        SET CONSTRAINTS ALL DEFERRED;
+        INSERT INTO product_variants (id, product_id, tenant_id, sku) VALUES
+            ('{EXTRA_VARIANT_ID}', '{PRODUCT_A_ID}', '{TENANT_ID}', '{EXTRA_SKU}');
+        INSERT INTO product_variant_attribute_values (id, tenant_id, variant_id, attribute_id)
+            VALUES ('{extra_value}', '{TENANT_ID}', '{EXTRA_VARIANT_ID}', '{attribute}');
+        INSERT INTO product_variant_attribute_value_options (tenant_id, value_id, option_id)
+            VALUES ('{TENANT_ID}', '{extra_value}', '{large}');
+        INSERT INTO product_translations (id, product_id, tenant_id, locale, title, handle) VALUES
+            ('{}', '{PRODUCT_A_ID}', '{TENANT_ID}', 'it', 'Third_locale only', 'product-a-it');
+        COMMIT;
+    "#,
+            Uuid::from_u128(505),
+            Uuid::from_u128(506),
+            Uuid::from_u128(113)
+        ))
+        .await?;
+    Ok(())
+}
+
+async fn run_localized_m8_scenario(database: &TestDatabase) -> TestResult<()> {
+    seed_m8_variant_and_translation(database).await?;
+    let runtime = build_runtime(database).await?;
+    run_scheduler_until_idle(&runtime.scheduler, 40).await?;
+    for product_id in [PRODUCT_A_ID, PRODUCT_B_ID] {
+        materialize_current(&runtime, PRODUCT_SOURCE, product_key(product_id)?).await?;
+    }
+    let mut italian = product_key(PRODUCT_A_ID)?;
+    italian.locale = Some(LocaleKey::new("it")?);
+    materialize_current(&runtime, PRODUCT_SOURCE, italian).await?;
+    for variant_id in [VARIANT_A_ID, VARIANT_B_ID, EXTRA_VARIANT_ID] {
+        materialize_current(&runtime, PRODUCT_VARIANT_SOURCE, variant_key(variant_id)?).await?;
+    }
+    for channel_id in [CHANNEL_A_ID, CHANNEL_B_ID] {
+        materialize_current(&runtime, SALES_CHANNEL_SOURCE, channel_key(channel_id)?).await?;
+    }
+    let query_runtime = database.fresh_query_runtime().await?;
+    let mut base = base_product_query()?;
+    let title = FieldPath::new(FieldName::new("title")?);
+    let sku = variants_sku_path()?;
+    let channel = sales_channels_name_path()?;
+    let values = |strings: [&str; 3]| {
+        strings
+            .into_iter()
+            .map(|s| IndexValue::String(s.to_owned()))
+            .collect()
+    };
+    let variant_scope = FilterExpr::AnyLinked {
+        link: LinkName::new("variants")?,
+        predicate: Box::new(FilterExpr::In(
+            sku.clone(),
+            values([VARIANT_A_OLD_SKU, VARIANT_A_CURRENT_SKU, VARIANT_B_SKU]),
+        )),
+    };
+    let channel_scope = FilterExpr::AnyLinked {
+        link: LinkName::new("sales_channels")?,
+        predicate: Box::new(FilterExpr::In(
+            channel.clone(),
+            values([CHANNEL_A_OLD_NAME, CHANNEL_A_CURRENT_NAME, CHANNEL_B_NAME]),
+        )),
+    };
+    base.scope.locale = Some(LocaleKey::new("fr")?);
+    base.fields.extend([sku.clone(), channel.clone()]);
+    base.filter = Some(FilterExpr::And(vec![variant_scope, channel_scope.clone()]));
+    base.order_by.push(OrderExpr {
+        field: sku.clone(),
+        direction: OrderDirection::MaxDesc,
+    });
+    base.pagination = Pagination::Cursor {
+        first: 1,
+        after: None,
+    };
+    let request = LocalizedEntityQuery::new(
+        base,
+        Some(LocaleKey::new("en")?),
+        Some(FilterExpr::Or(vec![
+            FilterExpr::TextLike(title.clone(), r"Third\_locale%".to_owned()),
+            FilterExpr::Eq(title.clone(), IndexValue::String("Product B".to_owned())),
+        ])),
+    )
+    .with_localized_projection_fields([title.clone()]);
+
+    let first = query_runtime
+        .execute_localized_query(request.clone())
+        .await?;
+    let cursor = first
+        .next_cursor
+        .clone()
+        .ok_or("expected a second localized page")?;
+    assert_ids_ordered(first, &[PRODUCT_B_ID], 2);
+    let mut second_request = request.clone();
+    second_request.query.pagination = Pagination::Cursor {
+        first: 1,
+        after: Some(cursor),
+    };
+    let second = query_runtime
+        .execute_localized_query(second_request)
+        .await?;
+    assert!(second.next_cursor.is_none());
+    assert_ids_ordered(second.clone(), &[PRODUCT_A_ID], 2);
+    let product = &second.items[0];
+    assert!(
+        product.fields.iter().any(|field| field.path == title
+            && field.value == IndexValue::String("Product A".to_owned()))
+    );
+    let linked_values = |path: &FieldPath| {
+        product
+            .nested_relations
+            .iter()
+            .flat_map(|group| &group.items)
+            .flat_map(|item| &item.fields)
+            .filter(|field| &field.path == path)
+            .map(|field| match &field.value {
+                IndexValue::String(value) => value.as_str(),
+                _ => panic!("expected linked string at {path:?}"),
+            })
+            .collect::<BTreeSet<_>>()
+    };
+    assert_eq!(
+        linked_values(&sku),
+        BTreeSet::from([VARIANT_A_OLD_SKU, EXTRA_SKU])
+    );
+    assert_eq!(
+        linked_values(&channel),
+        BTreeSet::from([CHANNEL_A_OLD_NAME])
+    );
+
+    // Positive control: without the Variant scope the extra SKU puts A first.
+    let mut unscoped = request.clone();
+    unscoped.query.filter = Some(channel_scope);
+    assert_ids_ordered(
+        query_runtime.execute_localized_query(unscoped).await?,
+        &[PRODUCT_A_ID],
+        2,
+    );
+
+    update_variant_a_sku(&database.writer).await?;
+    update_channel_a_name(&database.writer).await?;
+    let stale = query_runtime
+        .execute_localized_query(request.clone())
+        .await?;
+    assert!(stale.next_cursor.is_none());
+    assert_ids_ordered(stale, &[PRODUCT_B_ID], 1);
+    materialize_current(&runtime, SALES_CHANNEL_SOURCE, channel_key(CHANNEL_A_ID)?).await?;
+    assert_ids_ordered(
+        query_runtime
+            .execute_localized_query(request.clone())
+            .await?,
+        &[PRODUCT_B_ID],
+        1,
+    );
+    materialize_current(&runtime, PRODUCT_VARIANT_SOURCE, variant_key(VARIANT_A_ID)?).await?;
+    let first = query_runtime
+        .execute_localized_query(request.clone())
+        .await?;
+    let cursor = first
+        .next_cursor
+        .clone()
+        .ok_or("refreshed Product A must return on the second page")?;
+    assert_ids_ordered(first, &[PRODUCT_B_ID], 2);
+    let mut last_request = request;
+    last_request.query.pagination = Pagination::Cursor {
+        first: 1,
+        after: Some(cursor),
+    };
+    let restored = query_runtime.execute_localized_query(last_request).await?;
+    assert_ids_ordered(restored.clone(), &[PRODUCT_A_ID], 2);
+    let fields = restored.items[0]
+        .nested_relations
+        .iter()
+        .flat_map(|group| &group.items)
+        .flat_map(|item| &item.fields);
+    for (path, expected) in [
+        (sku, VARIANT_A_CURRENT_SKU),
+        (channel, CHANNEL_A_CURRENT_NAME),
+    ] {
+        assert!(
+            fields.clone().any(|field| field.path == path
+                && field.value == IndexValue::String(expected.to_owned()))
+        );
+    }
+    Ok(())
+}
+
+#[cfg(all(feature = "mod-pricing", feature = "mod-region"))]
+#[path = "product_linked_target_availability_equivalence_postgres/current_price_order.rs"]
+mod current_price_order;
+
+#[cfg(all(feature = "mod-pricing", feature = "mod-region"))]
+mod m8_base_price {
+    use std::{collections::BTreeMap, sync::Arc, time::Duration};
+
+    use rust_decimal::Decimal;
+    use rustok_api::{PortActor, PortContext};
+    use rustok_core::events::{MemoryTransport, TransactionalEventBus};
+    use rustok_index::{
+        CursorCodec, FieldCardinality, IndexField, IndexLink, IndexLinkValue, IndexRecord,
+        IndexSchema, IndexValueType, LinkCardinality, LinkedEntityKey, LocaleMode,
+        PostgresIndexQueryPort, SchemaRegistry,
+    };
+    use rustok_pricing::{PricingService, STOREFRONT_CARD_PRICE_READ_CLAIM};
+    use sea_orm::TransactionTrait;
+
+    use super::*;
+
+    const PRICE_INDEX_STORAGE_ID: Uuid = Uuid::from_u128(901);
+
+    async fn provision_price_index_storage(
+        db: &DatabaseConnection,
+        storage_id: Uuid,
+    ) -> TestResult<()> {
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO index_storage_identity (singleton, storage_id) VALUES (true, $1)",
+            [storage_id.into()],
+        ))
+        .await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an isolated PostgreSQL database"]
+    async fn pricing_base_prices_sort_only_matching_variants_in_a_frozen_index() -> TestResult<()> {
+        let Some(database) = TestDatabase::setup().await? else {
+            return Ok(());
+        };
+        let result = exercise(&database).await;
+        let cleanup = database.cleanup().await;
+        result?;
+        cleanup
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an isolated PostgreSQL database"]
+    async fn pricing_base_revision_survives_concurrent_writes_rollback_and_price_deletion()
+    -> TestResult<()> {
+        let Some(database) = TestDatabase::setup().await? else {
+            return Ok(());
+        };
+        let result = exercise_base_revision(&database).await;
+        let cleanup = database.cleanup().await;
+        result?;
+        cleanup
+    }
+
+    async fn base_revision(db: &DatabaseConnection, variant_id: Uuid) -> TestResult<Option<i64>> {
+        let row = db
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT revision FROM pricing_base_price_revisions WHERE variant_id = $1",
+                [variant_id.into()],
+            ))
+            .await?;
+        Ok(row.map(|row| row.try_get("", "revision")).transpose()?)
+    }
+
+    async fn exercise_base_revision(database: &TestDatabase) -> TestResult<()> {
+        const BASE: Uuid = Uuid::from_u128(711);
+        const BULK: Uuid = Uuid::from_u128(712);
+        const SCOPED: Uuid = Uuid::from_u128(713);
+        let manager = SchemaManager::new(&database.migration);
+        for step in rustok_region::migrations::migrations() {
+            step.up(&manager).await?;
+        }
+        let mut revision_migration = None;
+        for step in rustok_pricing::migrations::migrations() {
+            if step.name().ends_with("_track_base_price_revisions") {
+                revision_migration = Some(step);
+                break;
+            }
+            step.up(&manager).await?;
+        }
+        let writer = &database.writer;
+        let insert_base = format!(
+            "INSERT INTO prices (id, variant_id, currency_code, amount, amount_decimal) VALUES ('{BASE}', '{VARIANT_A_ID}', 'USD', 2000, 20.00)"
+        );
+        writer.execute_unprepared(&insert_base).await?;
+        writer.execute_unprepared(&format!(
+            "INSERT INTO prices (id, variant_id, currency_code, amount, amount_decimal, min_quantity) VALUES ('{BULK}', '{VARIANT_B_ID}', 'USD', 3000, 30.00, 2)"
+        )).await?;
+        let service = PricingService::new(
+            database.source.clone(),
+            TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
+        );
+        let context = PortContext::new(
+            TENANT_ID.to_string(),
+            PortActor::service("m8-pricing-proof"),
+            "en",
+            "m8-pricing-proof",
+        )
+        .with_claim(STOREFRONT_CARD_PRICE_READ_CLAIM)
+        .with_channel("beta")
+        .with_deadline(Duration::from_secs(10));
+        let read_untouched = || {
+            service.read_versioned_storefront_variant_base_prices(
+                context.clone(),
+                vec![PRODUCT_B_ID],
+                "USD".to_owned(),
+            )
+        };
+        // Missing revision storage must not be mistaken for an untouched SKU.
+        assert_eq!(
+            read_untouched().await.unwrap_err().kind,
+            rustok_api::PortErrorKind::Unavailable
+        );
+        revision_migration
+            .ok_or("base revision migration missing")?
+            .up(&manager)
+            .await?;
+        assert_eq!(base_revision(writer, VARIANT_A_ID).await?, Some(1));
+        assert_eq!(base_revision(writer, VARIANT_B_ID).await?, None);
+
+        let untouched = read_untouched().await?;
+        assert_eq!(untouched.len(), 1);
+        assert_eq!(untouched[0].item.variant_id, VARIANT_B_ID);
+        assert_eq!(
+            (
+                untouched[0].item.price.as_ref(),
+                untouched[0].base_price_revision
+            ),
+            (None, 1)
+        );
+
+        writer.execute_unprepared(&format!(
+            "UPDATE prices SET updated_at = clock_timestamp() WHERE id = '{BASE}'; UPDATE prices SET amount = 2900, amount_decimal = 29.00 WHERE id = '{BULK}'"
+        )).await?;
+        assert_eq!(base_revision(writer, VARIANT_A_ID).await?, Some(1));
+        assert_eq!(base_revision(writer, VARIANT_B_ID).await?, None);
+
+        let base_update =
+            format!("UPDATE prices SET amount = 2100, amount_decimal = 21.00 WHERE id = '{BASE}'");
+        let tx = writer.begin().await?;
+        tx.execute_unprepared(&base_update).await?;
+        tx.rollback().await?;
+        assert_eq!(base_revision(writer, VARIANT_A_ID).await?, Some(1));
+
+        writer.execute_unprepared(&format!(
+            "INSERT INTO prices (id, variant_id, currency_code, amount, amount_decimal, channel_id, channel_slug) VALUES ('{SCOPED}', '{VARIANT_A_ID}', 'USD', 2500, 25.00, '{CHANNEL_A_ID}', 'alpha')"
+        )).await?;
+        assert_eq!(base_revision(writer, VARIANT_A_ID).await?, Some(2));
+
+        let channel_update = format!(
+            "UPDATE prices SET amount = 2600, amount_decimal = 26.00 WHERE id = '{SCOPED}'"
+        );
+        tokio::try_join!(
+            writer.execute_unprepared(&base_update),
+            database.source.execute_unprepared(&channel_update)
+        )?;
+        assert_eq!(base_revision(writer, VARIANT_A_ID).await?, Some(4));
+
+        writer.execute_unprepared(&format!(
+            "UPDATE prices SET min_quantity = 2 WHERE id = '{SCOPED}'; DELETE FROM prices WHERE id = '{BASE}'"
+        )).await?;
+        assert_eq!(base_revision(writer, VARIANT_A_ID).await?, Some(6));
+        writer.execute_unprepared(&insert_base).await?;
+        assert_eq!(base_revision(writer, VARIANT_A_ID).await?, Some(7));
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an isolated PostgreSQL database"]
+    async fn pricing_pending_refresh_cannot_acknowledge_a_newer_revision() -> TestResult<()> {
+        let Some(database) = TestDatabase::setup().await? else {
+            return Ok(());
+        };
+        let result = exercise_pending_refresh(&database).await;
+        let cleanup = database.cleanup().await;
+        result?;
+        cleanup
+    }
+
+    async fn pending_revision(db: &DatabaseConnection, variant: Uuid) -> TestResult<Option<i64>> {
+        let row = db.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT revision FROM pricing_base_price_revisions WHERE variant_id = $1 AND refreshed_revision < revision",
+            [variant.into()],
+        )).await?;
+        Ok(row.map(|row| row.try_get("", "revision")).transpose()?)
+    }
+
+    async fn complete_refresh(
+        db: &impl ConnectionTrait,
+        variant: Uuid,
+        revision: i64,
+    ) -> TestResult<bool> {
+        let row = db
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT pricing_complete_base_price_refresh($1, $2) AS applied",
+                [variant.into(), revision.into()],
+            ))
+            .await?
+            .ok_or("missing refresh completion result")?;
+        Ok(row.try_get("", "applied")?)
+    }
+
+    async fn exercise_pending_refresh(database: &TestDatabase) -> TestResult<()> {
+        seed_m8_variant_and_translation(database).await?;
+        let manager = SchemaManager::new(&database.migration);
+        for step in rustok_region::migrations::migrations() {
+            step.up(&manager).await?;
+        }
+        let writer = &database.writer;
+        let reader = &database.source;
+        let price_id = Uuid::from_u128(714);
+        for step in rustok_pricing::migrations::migrations() {
+            if step.name().ends_with("_track_pending_base_price_refresh") {
+                // Simulate a Price change in the already deployed revision storage.
+                writer
+                    .execute_unprepared(&format!(
+                        "INSERT INTO prices (id, variant_id, currency_code, amount, amount_decimal)
+                     VALUES ('{price_id}', '{EXTRA_VARIANT_ID}', 'USD', 2000, 20.00)"
+                    ))
+                    .await?;
+            }
+            step.up(&manager).await?;
+        }
+        assert_eq!(pending_revision(reader, EXTRA_VARIANT_ID).await?, Some(2));
+        assert_eq!(pending_revision(reader, VARIANT_B_ID).await?, None);
+        assert!(!complete_refresh(reader, EXTRA_VARIANT_ID, 3).await?);
+        let rollback = reader.begin().await?;
+        assert!(complete_refresh(&rollback, EXTRA_VARIANT_ID, 2).await?);
+        rollback.rollback().await?;
+        assert_eq!(pending_revision(reader, EXTRA_VARIANT_ID).await?, Some(2));
+
+        let reader_pid = reader
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT pg_backend_pid() AS pid",
+            ))
+            .await?
+            .ok_or("missing refresh worker connection ID")?
+            .try_get::<i32>("", "pid")?;
+        let tx = writer.begin().await?;
+        tx.execute_unprepared(&format!(
+            "UPDATE prices SET amount = 2100, amount_decimal = 21.00 WHERE id = '{price_id}'"
+        ))
+        .await?;
+        assert_eq!(pending_revision(reader, EXTRA_VARIANT_ID).await?, Some(2));
+        let release = async {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                for _ in 0..500 {
+                    let row = tx
+                        .query_one_raw(Statement::from_sql_and_values(
+                            DbBackend::Postgres,
+                            "SELECT pg_backend_pid() = ANY (pg_blocking_pids($1)) AS waiting",
+                            [reader_pid.into()],
+                        ))
+                        .await?
+                        .ok_or("missing refresh lock result")?;
+                    if row.try_get::<bool>("", "waiting")? {
+                        return Ok::<_, Box<dyn Error + Send + Sync>>(());
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                Err("refresh completion did not wait on the concurrent write".into())
+            })
+            .await??;
+            tx.commit().await?;
+            Ok::<_, Box<dyn Error + Send + Sync>>(())
+        };
+        let (applied, ()) =
+            tokio::try_join!(complete_refresh(reader, EXTRA_VARIANT_ID, 2), release)?;
+        assert!(!applied);
+        assert_eq!(pending_revision(reader, EXTRA_VARIANT_ID).await?, Some(3));
+        assert!(complete_refresh(reader, EXTRA_VARIANT_ID, 3).await?);
+        assert!(!complete_refresh(reader, EXTRA_VARIANT_ID, 3).await?);
+        assert_eq!(pending_revision(reader, EXTRA_VARIANT_ID).await?, None);
+
+        // A cascade removes the Price, not the SKU's still-pending handoff.
+        writer
+            .execute_unprepared(&format!(
+                "DELETE FROM product_variants WHERE id = '{EXTRA_VARIANT_ID}'"
+            ))
+            .await?;
+        assert_eq!(pending_revision(reader, EXTRA_VARIANT_ID).await?, Some(4));
+        assert!(!complete_refresh(reader, EXTRA_VARIANT_ID, 3).await?);
+        assert!(complete_refresh(reader, EXTRA_VARIANT_ID, 4).await?);
+        assert_eq!(pending_revision(reader, EXTRA_VARIANT_ID).await?, None);
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an isolated PostgreSQL database"]
+    async fn pricing_snapshot_applies_and_deletes_only_the_selected_price_scope() -> TestResult<()>
+    {
+        let Some(database) = TestDatabase::setup().await? else {
+            return Ok(());
+        };
+        let result = exercise_index_price_refresh(&database).await;
+        let cleanup = database.cleanup().await;
+        result?;
+        cleanup
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an isolated PostgreSQL database"]
+    async fn pricing_index_admission_excludes_stale_amounts_before_order_and_count()
+    -> TestResult<()> {
+        let Some(database) = TestDatabase::setup().await? else {
+            return Ok(());
+        };
+        let result = exercise_price_query_admission(&database).await;
+        let cleanup = database.cleanup().await;
+        result?;
+        cleanup
+    }
+
+    async fn exercise_price_query_admission(database: &TestDatabase) -> TestResult<()> {
+        use rustok_distribution::pricing_index::{
+            apply_base_price_index_snapshot, base_price_index_entity_id, base_price_index_schema,
+            register_base_price_query_admission,
+        };
+        use rustok_index::PostgresIndexQueryAdmissionCatalog;
+
+        let manager = SchemaManager::new(&database.migration);
+        for step in rustok_region::migrations::migrations()
+            .into_iter()
+            .chain(rustok_pricing::migrations::migrations())
+        {
+            step.up(&manager).await?;
+        }
+        let writer = &database.writer;
+        let price_a = Uuid::from_u128(719);
+        let price_b = Uuid::from_u128(720);
+        writer
+            .execute_unprepared(&format!(
+                "INSERT INTO prices (id, variant_id, currency_code, amount, amount_decimal)
+             VALUES ('{price_a}', '{VARIANT_A_ID}', 'USD', 1525, 15.25),
+                    ('{price_b}', '{VARIANT_B_ID}', 'USD', 2075, 20.75)"
+            ))
+            .await?;
+        let pricing = PricingService::new(
+            database.source.clone(),
+            TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
+        );
+        let context = PortContext::new(
+            TENANT_ID.to_string(),
+            PortActor::service("m8-base-price-admission"),
+            "en",
+            "m8-base-price-admission",
+        )
+        .with_claim(STOREFRONT_CARD_PRICE_READ_CLAIM)
+        .with_channel("alpha")
+        .with_deadline(Duration::from_secs(10));
+        let snapshot = |product_ids| {
+            pricing.read_storefront_variant_base_price_snapshot(
+                context.clone(),
+                product_ids,
+                "USD".to_owned(),
+            )
+        };
+        let seeded = snapshot(vec![PRODUCT_A_ID, PRODUCT_B_ID]).await?;
+        apply_base_price_index_snapshot(&database.mutation, &seeded).await?;
+
+        let mut registry = SchemaRegistry::new();
+        registry.register_batch([base_price_index_schema()?])?;
+        let mut admissions = PostgresIndexQueryAdmissionCatalog::new();
+        let schema = register_base_price_query_admission(&mut admissions)?;
+        let port = PostgresIndexQueryPort::with_admissions(
+            database.query.clone(),
+            Arc::new(registry),
+            admissions,
+        );
+        let amount = FieldPath::new(FieldName::new("amount")?);
+        let query = IndexQuery {
+            scope: IndexQueryScope {
+                tenant_id: TENANT_ID,
+                locale: None,
+            },
+            schema,
+            fields: vec![amount.clone()],
+            filter: Some(FilterExpr::And(vec![
+                FilterExpr::Eq(
+                    FieldPath::new(FieldName::new("channel_id")?),
+                    IndexValue::Uuid(CHANNEL_A_ID),
+                ),
+                FilterExpr::Eq(
+                    FieldPath::new(FieldName::new("channel_slug")?),
+                    IndexValue::String("alpha".to_owned()),
+                ),
+                FilterExpr::Eq(
+                    FieldPath::new(FieldName::new("currency_code")?),
+                    IndexValue::String("USD".to_owned()),
+                ),
+            ])),
+            order_by: vec![OrderExpr {
+                field: amount,
+                direction: OrderDirection::Asc,
+            }],
+            pagination: Pagination::Cursor {
+                first: 1,
+                after: None,
+            },
+            include_exact_count: true,
+        };
+        let key = |variant_id| base_price_index_entity_id(variant_id, CHANNEL_A_ID, "alpha", "USD");
+        let a = key(VARIANT_A_ID);
+        let b = key(VARIANT_B_ID);
+        assert_ids_ordered(port.execute_query(query.clone()).await?, &[a], 2);
+
+        writer
+            .execute_unprepared(&format!(
+                "UPDATE prices SET amount = 3025, amount_decimal = 30.25 WHERE id = '{price_a}'"
+            ))
+            .await?;
+        let page = port.execute_query(query.clone()).await?;
+        assert!(!page.has_more);
+        assert!(page.next_cursor.is_none());
+        assert_ids_ordered(page, &[b], 1);
+
+        let updated = snapshot(vec![PRODUCT_A_ID]).await?;
+        apply_base_price_index_snapshot(&database.mutation, &updated).await?;
+        let first = port.execute_query(query.clone()).await?;
+        let token = first
+            .next_cursor
+            .clone()
+            .ok_or("expected the refreshed SKU on page two")?;
+        assert_ids_ordered(first, &[b], 2);
+        let mut continuation = query.clone();
+        continuation.pagination = Pagination::Cursor {
+            first: 1,
+            after: Some(token),
+        };
+        let second = port.execute_query(continuation).await?;
+        let owner_amount = updated.items()[0]
+            .item
+            .price
+            .as_ref()
+            .ok_or("missing owner amount")?
+            .amount;
+        assert_eq!(
+            second.items[0].fields[0].value,
+            IndexValue::Decimal(owner_amount)
+        );
+        assert_ids_ordered(second, &[a], 2);
+
+        writer
+            .execute_unprepared(&format!(
+                "UPDATE channels SET is_active = FALSE WHERE id = '{CHANNEL_A_ID}'"
+            ))
+            .await?;
+        assert_ids_ordered(port.execute_query(query.clone()).await?, &[], 0);
+        writer.execute_unprepared(&format!(
+            "UPDATE channels SET is_active = TRUE, slug = 'alpha-renamed' WHERE id = '{CHANNEL_A_ID}'"
+        )).await?;
+        assert_ids_ordered(port.execute_query(query.clone()).await?, &[], 0);
+        writer
+            .execute_unprepared(&format!(
+                "UPDATE channels SET slug = 'alpha' WHERE id = '{CHANNEL_A_ID}'"
+            ))
+            .await?;
+        assert_ids_ordered(port.execute_query(query).await?, &[b], 2);
+        Ok(())
+    }
+
+    async fn exercise_index_price_refresh(database: &TestDatabase) -> TestResult<()> {
+        use rustok_distribution::pricing_index::{
+            BasePriceIndexRefreshError, BasePriceIndexRefreshReport,
+            apply_base_price_index_snapshot, base_price_index_entity_id, base_price_index_schema,
+            refresh_pending_base_price_index_batch,
+        };
+
+        let manager = SchemaManager::new(&database.migration);
+        for step in rustok_region::migrations::migrations()
+            .into_iter()
+            .chain(rustok_pricing::migrations::migrations())
+        {
+            step.up(&manager).await?;
+        }
+        provision_price_index_storage(&database.mutation, PRICE_INDEX_STORAGE_ID).await?;
+        let writer = &database.writer;
+        let db = &database.mutation;
+        let usd_id = Uuid::from_u128(715);
+        let eur_id = Uuid::from_u128(716);
+        writer
+            .execute_unprepared(&format!(
+                "INSERT INTO prices (id, variant_id, currency_code, amount, amount_decimal)
+             VALUES ('{usd_id}', '{VARIANT_A_ID}', 'USD', 2000, 20.00),
+                    ('{eur_id}', '{VARIANT_A_ID}', 'EUR', 1500, 15.00)"
+            ))
+            .await?;
+        let pricing = PricingService::new(
+            database.source.clone(),
+            TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
+        );
+        let context = PortContext::new(
+            TENANT_ID.to_string(),
+            PortActor::service("m8-pricing-proof"),
+            "en",
+            "m8-pricing-proof",
+        )
+        .with_claim(STOREFRONT_CARD_PRICE_READ_CLAIM)
+        .with_channel("alpha")
+        .with_deadline(Duration::from_secs(10));
+        let snapshot = |currency: &str| {
+            pricing.read_storefront_variant_base_price_snapshot(
+                context.clone(),
+                vec![PRODUCT_A_ID],
+                currency.to_owned(),
+            )
+        };
+        let usd = snapshot("usd").await?;
+        let eur = snapshot("EUR").await?;
+        assert_eq!(usd.tenant_id(), TENANT_ID);
+        assert_eq!(usd.channel_id(), CHANNEL_A_ID);
+        assert_eq!((usd.channel_slug(), usd.currency_code()), ("alpha", "USD"));
+        assert_eq!(
+            apply_base_price_index_snapshot(db, &usd).await?,
+            [MutationApplyOutcome::Applied { source_version: 3 }]
+        );
+        assert_eq!(
+            apply_base_price_index_snapshot(db, &eur).await?,
+            [MutationApplyOutcome::Applied { source_version: 3 }]
+        );
+        assert_eq!(
+            apply_base_price_index_snapshot(db, &usd).await?,
+            [MutationApplyOutcome::Duplicate { source_version: 3 }]
+        );
+
+        let schema = base_price_index_schema()?;
+        let mut registry = SchemaRegistry::new();
+        registry.register_batch([schema.clone()])?;
+        let port = PostgresIndexQueryPort::new(database.query.clone(), Arc::new(registry));
+        let amount = FieldPath::new(FieldName::new("amount")?);
+        let query = IndexQuery {
+            scope: IndexQueryScope {
+                tenant_id: TENANT_ID,
+                locale: None,
+            },
+            schema: schema.reference,
+            fields: vec![amount.clone()],
+            filter: None,
+            order_by: vec![],
+            pagination: Pagination::Offset {
+                limit: 10,
+                offset: 0,
+            },
+            include_exact_count: true,
+        };
+        let key =
+            |currency| base_price_index_entity_id(VARIANT_A_ID, CHANNEL_A_ID, "alpha", currency);
+        let page = port.execute_query(query.clone()).await?;
+        assert_ids_unordered(page.clone(), &[key("EUR"), key("USD")], 2);
+
+        writer
+            .execute_unprepared(&format!(
+                "UPDATE prices SET amount = 2300, amount_decimal = 23.00 WHERE id = '{usd_id}'"
+            ))
+            .await?;
+        let undelivered = snapshot("USD").await?;
+        writer
+            .execute_unprepared(&format!("DELETE FROM prices WHERE id = '{usd_id}'"))
+            .await?;
+        let absent = snapshot("USD").await?;
+        assert!(absent.items()[0].item.price.is_none());
+        assert_eq!(
+            apply_base_price_index_snapshot(db, &absent).await?,
+            [MutationApplyOutcome::Applied { source_version: 5 }]
+        );
+        assert_eq!(
+            apply_base_price_index_snapshot(db, &undelivered).await?,
+            [MutationApplyOutcome::StaleIgnored {
+                incoming_source_version: 4,
+                current_source_version: 5
+            }]
+        );
+        let page = port.execute_query(query.clone()).await?;
+        assert_ids_unordered(page.clone(), &[key("EUR")], 1);
+        assert_eq!(
+            page.items[0].fields[0].value,
+            IndexValue::Decimal(Decimal::new(1500, 2))
+        );
+        // The scope-limited apply cannot acknowledge work for every configured context.
+        assert_eq!(
+            pending_revision(&database.source, VARIANT_A_ID).await?,
+            Some(5)
+        );
+
+        writer
+            .execute_unprepared(&format!(
+                "INSERT INTO prices (id, variant_id, currency_code, amount, amount_decimal)
+             VALUES ('{usd_id}', '{VARIANT_A_ID}', 'USD', 2400, 24.00)"
+            ))
+            .await?;
+        assert_eq!(
+            apply_base_price_index_snapshot(db, &snapshot("USD").await?).await?,
+            [MutationApplyOutcome::Applied { source_version: 6 }]
+        );
+        let page = port.execute_query(query.clone()).await?;
+        assert_ids_unordered(page.clone(), &[key("EUR"), key("USD")], 2);
+        let updated = page
+            .items
+            .iter()
+            .find(|item| item.entity_id == key("USD"))
+            .ok_or("missing republished USD price")?;
+        assert_eq!(
+            updated.fields[0].value,
+            IndexValue::Decimal(Decimal::new(2400, 2))
+        );
+        let refresh = || {
+            refresh_pending_base_price_index_batch(
+                db,
+                &pricing,
+                vec![PRODUCT_A_ID],
+                vec![
+                    (context.clone(), "USD".to_owned()),
+                    (context.clone(), "EUR".to_owned()),
+                ],
+            )
+        };
+        assert!(matches!(
+            refresh().await,
+            Err(BasePriceIndexRefreshError::Configuration(_))
+        ));
+        let config_id = Uuid::from_u128(717);
+        let scope_set = serde_json::json!([
+            [CHANNEL_A_ID.to_string(), "alpha", "EUR"],
+            [CHANNEL_A_ID.to_string(), "alpha", "USD"],
+        ]);
+        writer.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO pricing_base_price_refresh_config (tenant_id, configuration_id, scopes, index_storage_id)
+             VALUES ($1, $2, $3, $4)",
+            [TENANT_ID.into(), config_id.into(), scope_set.into(), PRICE_INDEX_STORAGE_ID.into()],
+        )).await?;
+        let subset = refresh_pending_base_price_index_batch(
+            db,
+            &pricing,
+            vec![PRODUCT_A_ID],
+            vec![(context.clone(), "USD".to_owned())],
+        )
+        .await;
+        assert!(matches!(
+            subset,
+            Err(BasePriceIndexRefreshError::Configuration(_))
+        ));
+        assert_eq!(
+            pending_revision(&database.source, VARIANT_A_ID).await?,
+            Some(6)
+        );
+
+        let duplicate_scope = refresh_pending_base_price_index_batch(
+            db,
+            &pricing,
+            vec![PRODUCT_A_ID],
+            vec![
+                (context.clone(), "USD".to_owned()),
+                (context.clone(), "usd".to_owned()),
+            ],
+        )
+        .await;
+        assert!(matches!(
+            duplicate_scope,
+            Err(BasePriceIndexRefreshError::InvalidScope)
+        ));
+        assert_eq!(
+            pending_revision(&database.source, VARIANT_A_ID).await?,
+            Some(6)
+        );
+
+        writer
+            .execute_unprepared(&format!(
+                "UPDATE prices SET amount = 2700, amount_decimal = 27.00 WHERE id = '{usd_id}'"
+            ))
+            .await?;
+        // Force the second scope to fail after the first Index mutation commits.
+        let eur_key = key("EUR");
+        writer
+            .execute_unprepared(&format!(
+                r#"
+            CREATE FUNCTION fail_eur_price_refresh() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF NEW.entity_id = '{eur_key}' THEN
+                    RAISE EXCEPTION 'injected EUR Index failure';
+                END IF;
+                RETURN NEW;
+            END;
+            $$;
+            CREATE TRIGGER fail_eur_price_refresh BEFORE INSERT OR UPDATE ON index_entities
+                FOR EACH ROW EXECUTE FUNCTION fail_eur_price_refresh();
+        "#
+            ))
+            .await?;
+        assert!(matches!(
+            refresh().await,
+            Err(BasePriceIndexRefreshError::Apply(_))
+        ));
+        assert_eq!(
+            pending_revision(&database.source, VARIANT_A_ID).await?,
+            Some(7)
+        );
+        let page = port.execute_query(query.clone()).await?;
+        let applied_usd = page
+            .items
+            .iter()
+            .find(|item| item.entity_id == key("USD"))
+            .ok_or("missing USD")?;
+        assert_eq!(
+            applied_usd.fields[0].value,
+            IndexValue::Decimal(Decimal::new(2700, 2))
+        );
+
+        writer.execute_unprepared(
+            "DROP TRIGGER fail_eur_price_refresh ON index_entities; DROP FUNCTION fail_eur_price_refresh()"
+        ).await?;
+        assert_eq!(
+            refresh().await?,
+            BasePriceIndexRefreshReport {
+                candidates: 1,
+                completed: 1
+            }
+        );
+        assert_eq!(
+            pending_revision(&database.source, VARIANT_A_ID).await?,
+            None
+        );
+        assert_eq!(
+            refresh().await?,
+            BasePriceIndexRefreshReport {
+                candidates: 0,
+                completed: 0
+            }
+        );
+
+        writer
+            .execute_unprepared(&format!("DELETE FROM prices WHERE id = '{usd_id}'"))
+            .await?;
+        assert_eq!(
+            refresh().await?,
+            BasePriceIndexRefreshReport {
+                candidates: 1,
+                completed: 1
+            }
+        );
+        let page = port.execute_query(query).await?;
+        assert_ids_unordered(page, &[key("EUR")], 1);
+        assert_eq!(
+            pending_revision(&database.source, VARIANT_A_ID).await?,
+            None
+        );
+        // Replace the configuration identity after a price projection has committed,
+        // but before the older pass completes. The older pass must not clear work.
+        let next_configuration = Uuid::from_u128(718);
+        writer
+            .execute_unprepared(&format!(
+                r#"
+            CREATE FUNCTION replace_price_configuration() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF NEW.entity_id = '{eur_key}' THEN
+                    UPDATE pricing_base_price_refresh_config
+                    SET configuration_id = '{next_configuration}'
+                    WHERE tenant_id = '{TENANT_ID}';
+                END IF;
+                RETURN NEW;
+            END;
+            $$;
+            CREATE TRIGGER replace_price_configuration BEFORE INSERT OR UPDATE ON index_entities
+                FOR EACH ROW EXECUTE FUNCTION replace_price_configuration();
+            UPDATE prices SET amount = 1700, amount_decimal = 17.00 WHERE id = '{eur_id}';
+        "#
+            ))
+            .await?;
+        assert!(matches!(
+            refresh().await,
+            Err(BasePriceIndexRefreshError::Checkpoint(_))
+        ));
+        assert_eq!(
+            pending_revision(&database.source, VARIANT_A_ID).await?,
+            Some(9)
+        );
+        writer.execute_unprepared(
+            "DROP TRIGGER replace_price_configuration ON index_entities; DROP FUNCTION replace_price_configuration()"
+        ).await?;
+        assert_eq!(
+            refresh().await?,
+            BasePriceIndexRefreshReport {
+                candidates: 1,
+                completed: 1
+            }
+        );
+        assert_eq!(
+            pending_revision(&database.source, VARIANT_A_ID).await?,
+            None
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an isolated PostgreSQL database"]
+    async fn pricing_discovers_pending_work_through_the_tenant_product_scan() -> TestResult<()> {
+        let Some(database) = TestDatabase::setup().await? else {
+            return Ok(());
+        };
+        let result = exercise_price_discovery(&database).await;
+        let cleanup = database.cleanup().await;
+        result?;
+        cleanup
+    }
+
+    async fn exercise_price_discovery(database: &TestDatabase) -> TestResult<()> {
+        use rustok_pricing::PendingBasePriceRefresh;
+        use rustok_product::{
+            PRODUCT_VARIANT_REPLAY_READ_CLAIM, PostgresProductVariantReplay,
+            ProductVariantReplayScan,
+        };
+
+        let manager = SchemaManager::new(&database.migration);
+        for step in rustok_region::migrations::migrations()
+            .into_iter()
+            .chain(rustok_pricing::migrations::migrations())
+        {
+            step.up(&manager).await?;
+        }
+        let pricing = PricingService::new(
+            database.source.clone(),
+            TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
+        );
+        let product = PostgresProductVariantReplay::new(database.query.clone());
+        let context = PortContext::new(
+            TENANT_ID.to_string(),
+            PortActor::service("m8-discovery-proof"),
+            "en",
+            "m8-discovery-proof",
+        )
+        .with_claim(STOREFRONT_CARD_PRICE_READ_CLAIM)
+        .with_claim(PRODUCT_VARIANT_REPLAY_READ_CLAIM)
+        .with_deadline(Duration::from_secs(10));
+        let discover = |after_variant_id| {
+            pricing.discover_pending_base_price_refreshes(
+                &product,
+                context.clone(),
+                ProductVariantReplayScan {
+                    after_variant_id,
+                    limit: 1,
+                },
+            )
+        };
+        assert_eq!(
+            discover(None).await.unwrap_err().code,
+            "pricing.base_price_discovery_unconfigured"
+        );
+
+        let writer = &database.writer;
+        let foreign_tenant = Uuid::from_u128(800);
+        let foreign_product = Uuid::from_u128(801);
+        let foreign_variant = Uuid::from_u128(802);
+        writer
+            .execute_unprepared(&format!(
+                r#"
+            INSERT INTO tenants (id) VALUES ('{foreign_tenant}');
+            INSERT INTO products (id, tenant_id) VALUES ('{foreign_product}', '{foreign_tenant}');
+            INSERT INTO product_variants (id, product_id, tenant_id, sku)
+              VALUES ('{foreign_variant}', '{foreign_product}', '{foreign_tenant}', 'foreign');
+            INSERT INTO prices (id, variant_id, currency_code, amount, amount_decimal)
+              VALUES ('{}', '{VARIANT_B_ID}', 'USD', 1200, 12.00),
+                     ('{}', '{foreign_variant}', 'USD', 3300, 33.00);
+        "#,
+                Uuid::from_u128(803),
+                Uuid::from_u128(804)
+            ))
+            .await?;
+        let installed = serde_json::json!([[CHANNEL_B_ID.to_string(), "beta", "USD"]]);
+        writer.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO pricing_base_price_refresh_config (tenant_id, configuration_id, scopes)
+             VALUES ($1, $2, $3)",
+            [TENANT_ID.into(), Uuid::from_u128(805).into(), installed.into()],
+        )).await?;
+
+        let page = discover(None).await?;
+        assert!(page.items.is_empty(), "Variant A has no price work");
+        assert_eq!(page.next_after_variant_id, Some(VARIANT_A_ID));
+        let next = discover(page.next_after_variant_id).await?;
+        assert_eq!(
+            next.items,
+            [PendingBasePriceRefresh {
+                variant_id: VARIANT_B_ID,
+                product_id: Some(PRODUCT_B_ID),
+                base_price_revision: 2,
+            }]
+        );
+        assert_eq!(
+            next.next_after_variant_id, None,
+            "a foreign SKU must not be paged"
+        );
+        assert_eq!(
+            pending_revision(&database.source, foreign_variant).await?,
+            Some(2)
+        );
+
+        writer
+            .execute_unprepared(&format!("DELETE FROM products WHERE id = '{PRODUCT_B_ID}'"))
+            .await?;
+        let deleted = discover(Some(VARIANT_A_ID)).await?;
+        assert_eq!(
+            deleted.items,
+            [PendingBasePriceRefresh {
+                variant_id: VARIANT_B_ID,
+                product_id: None,
+                base_price_revision: 3,
+            }]
+        );
+        assert_eq!(deleted.next_after_variant_id, None);
+        assert_eq!(
+            pending_revision(&database.source, VARIANT_B_ID).await?,
+            Some(3)
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an isolated PostgreSQL database"]
+    async fn pricing_processes_exact_discovered_live_and_deleted_revisions() -> TestResult<()> {
+        let Some(database) = TestDatabase::setup().await? else {
+            return Ok(());
+        };
+        let result = exercise_discovered_price_refresh(&database).await;
+        let cleanup = database.cleanup().await;
+        result?;
+        cleanup
+    }
+
+    async fn exercise_discovered_price_refresh(database: &TestDatabase) -> TestResult<()> {
+        use rustok_distribution::pricing_index::{
+            BasePriceIndexDiscoveryRequest, BasePriceIndexRefreshError,
+            BasePriceIndexRefreshReport, apply_base_price_index_snapshot,
+            base_price_index_entity_id, base_price_index_schema,
+            refresh_discovered_base_price_index_page,
+        };
+        use rustok_pricing::PendingBasePriceRefresh;
+        use rustok_product::{
+            PRODUCT_VARIANT_REPLAY_READ_CLAIM, PostgresProductVariantReplay,
+            ProductVariantReplayScan,
+        };
+
+        seed_m8_variant_and_translation(database).await?;
+        let manager = SchemaManager::new(&database.migration);
+        for step in rustok_region::migrations::migrations()
+            .into_iter()
+            .chain(rustok_pricing::migrations::migrations())
+        {
+            step.up(&manager).await?;
+        }
+        let pricing = PricingService::new(
+            database.source.clone(),
+            TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
+        );
+        let product = PostgresProductVariantReplay::new(database.query.clone());
+        let context = PortContext::new(
+            TENANT_ID.to_string(),
+            PortActor::service("m8-discovered-refresh"),
+            "en",
+            "m8-discovered-refresh",
+        )
+        .with_claim(STOREFRONT_CARD_PRICE_READ_CLAIM)
+        .with_claim(PRODUCT_VARIANT_REPLAY_READ_CLAIM)
+        .with_channel("alpha")
+        .with_deadline(Duration::from_secs(10));
+
+        let request = |after_variant_id| BasePriceIndexDiscoveryRequest {
+            context: context.clone(),
+            scan: ProductVariantReplayScan {
+                after_variant_id,
+                limit: 1,
+            },
+            scopes: vec![(context.clone(), "USD".to_owned())],
+        };
+        let refresh = |cursor| {
+            refresh_discovered_base_price_index_page(
+                &database.mutation,
+                &pricing,
+                &product,
+                request(cursor),
+            )
+        };
+        provision_price_index_storage(&database.mutation, PRICE_INDEX_STORAGE_ID).await?;
+        let writer = &database.writer;
+        writer
+            .execute_unprepared(&format!(
+                "INSERT INTO prices (id, variant_id, currency_code, amount, amount_decimal)
+             VALUES ('{}', '{VARIANT_A_ID}', 'USD', 1900, 19.00),
+                    ('{}', '{EXTRA_VARIANT_ID}', 'USD', 2400, 24.00)",
+                Uuid::from_u128(820),
+                Uuid::from_u128(821),
+            ))
+            .await?;
+        writer.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO pricing_base_price_refresh_config (tenant_id, configuration_id, scopes, index_storage_id)
+             VALUES ($1, $2, $3, $4)",
+            [TENANT_ID.into(), Uuid::from_u128(822).into(),
+             serde_json::json!([[CHANNEL_A_ID.to_string(), "alpha", "USD"]]).into(), PRICE_INDEX_STORAGE_ID.into()],
+        )).await?;
+
+        let mut wrong_tenant = request(None);
+        wrong_tenant.scopes[0].0.tenant_id = Uuid::from_u128(823).to_string();
+        assert!(matches!(
+            refresh_discovered_base_price_index_page(
+                &database.mutation,
+                &pricing,
+                &product,
+                wrong_tenant
+            )
+            .await,
+            Err(BasePriceIndexRefreshError::InconsistentScopes)
+        ));
+        assert_eq!(
+            pending_revision(&database.source, VARIANT_A_ID).await?,
+            Some(2)
+        );
+
+        // Pause the first scope lookup after discovery but before its Pricing snapshot.
+        // The second price revision becomes visible before this pass can read amounts.
+        let writer_tx = writer.begin().await?;
+        writer_tx
+            .execute_unprepared("LOCK TABLE channels IN ACCESS EXCLUSIVE MODE")
+            .await?;
+        writer_tx.execute_unprepared(&format!(
+            "UPDATE prices SET amount = 2100, amount_decimal = 21.00 WHERE variant_id = '{VARIANT_A_ID}'"
+        )).await?;
+        let release_channel = async {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                for _ in 0..500 {
+                    let row = writer_tx.query_one_raw(Statement::from_string(
+                        DbBackend::Postgres,
+                        "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE relation = 'channels'::regclass AND NOT granted) AS waiting",
+                    )).await?.ok_or("missing channel lock probe")?;
+                    if row.try_get::<bool>("", "waiting")? {
+                        return Ok::<_, Box<dyn Error + Send + Sync>>(());
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                Err("refresh did not reach the channel scope lock".into())
+            }).await??;
+            writer_tx.commit().await?;
+            Ok::<_, Box<dyn Error + Send + Sync>>(())
+        };
+        let (raced, ()) = tokio::try_join!(
+            async { Ok::<_, Box<dyn Error + Send + Sync>>(refresh(None).await?) },
+            release_channel,
+        )?;
+        assert_eq!(
+            raced.refresh,
+            BasePriceIndexRefreshReport {
+                candidates: 0,
+                completed: 0
+            }
+        );
+        assert_eq!(raced.deferred, 1);
+        assert_eq!(
+            pending_revision(&database.source, VARIANT_A_ID).await?,
+            Some(3)
+        );
+
+        let first = refresh(None).await?;
+        assert_eq!(
+            first.refresh,
+            BasePriceIndexRefreshReport {
+                candidates: 1,
+                completed: 1
+            }
+        );
+        assert_eq!(first.deferred, 0);
+        assert!(first.retained_deletions.is_empty());
+        assert_eq!(first.next_after_variant_id, Some(VARIANT_A_ID));
+        assert_eq!(
+            pending_revision(&database.source, VARIANT_A_ID).await?,
+            None
+        );
+        assert_eq!(
+            pending_revision(&database.source, EXTRA_VARIANT_ID).await?,
+            Some(2)
+        );
+
+        let schema = base_price_index_schema()?;
+        let mut registry = SchemaRegistry::new();
+        registry.register_batch([schema.clone()])?;
+        let port = PostgresIndexQueryPort::new(database.query.clone(), Arc::new(registry));
+        let query = IndexQuery {
+            scope: IndexQueryScope {
+                tenant_id: TENANT_ID,
+                locale: None,
+            },
+            schema: schema.reference,
+            fields: vec![FieldPath::new(FieldName::new("amount")?)],
+            filter: None,
+            order_by: vec![],
+            pagination: Pagination::Offset {
+                limit: 10,
+                offset: 0,
+            },
+            include_exact_count: true,
+        };
+        let key = |variant| base_price_index_entity_id(variant, CHANNEL_A_ID, "alpha", "USD");
+        assert_ids_unordered(
+            port.execute_query(query.clone()).await?,
+            &[key(VARIANT_A_ID)],
+            1,
+        );
+
+        let empty = refresh(first.next_after_variant_id).await?;
+        assert_eq!(
+            empty.refresh,
+            BasePriceIndexRefreshReport {
+                candidates: 0,
+                completed: 0
+            }
+        );
+        assert_eq!(empty.next_after_variant_id, Some(VARIANT_B_ID));
+        let sibling = refresh(empty.next_after_variant_id).await?;
+        assert_eq!(
+            sibling.refresh,
+            BasePriceIndexRefreshReport {
+                candidates: 1,
+                completed: 1
+            }
+        );
+        assert_eq!(sibling.next_after_variant_id, None);
+        assert_ids_unordered(
+            port.execute_query(query.clone()).await?,
+            &[key(VARIANT_A_ID), key(EXTRA_VARIANT_ID)],
+            2,
+        );
+
+        writer.execute_unprepared(&format!(
+            "UPDATE prices SET amount = 2600, amount_decimal = 26.00 WHERE variant_id = '{EXTRA_VARIANT_ID}'"
+        )).await?;
+        let stale = pricing
+            .read_storefront_variant_base_price_snapshot(
+                context.clone(),
+                vec![PRODUCT_A_ID],
+                "USD".to_owned(),
+            )
+            .await?;
+        let expected_live = BTreeMap::from([(EXTRA_VARIANT_ID, 3)]);
+        let not_deleted = pricing
+            .prove_deleted_base_price_refreshes(&product, context.clone(), &expected_live)
+            .await?;
+        assert!(
+            pricing
+                .read_storefront_variant_base_price_refresh_snapshot(
+                    context.clone(),
+                    vec![],
+                    "USD".to_owned(),
+                    &not_deleted,
+                )
+                .await?
+                .deleted_revisions()
+                .is_empty()
+        );
+        assert_eq!(
+            pending_revision(&database.source, EXTRA_VARIANT_ID).await?,
+            Some(3)
+        );
+
+        // Model a selected remote Product owner whose tombstone is already
+        // visible while the independently stored Pricing base row still exists.
+        use rustok_product::{
+            ProductVariantReplayEntry, ProductVariantReplayPage, ProductVariantReplayPort,
+            ProductVariantReplayState,
+        };
+        struct RemoteDeletion;
+        #[async_trait::async_trait]
+        impl ProductVariantReplayPort for RemoteDeletion {
+            async fn scan_variant_replay(
+                &self,
+                _: PortContext,
+                _: ProductVariantReplayScan,
+            ) -> Result<ProductVariantReplayPage, rustok_api::PortError> {
+                unreachable!("the exact deletion check must use a keyed read")
+            }
+
+            async fn load_variant_replay(
+                &self,
+                _: PortContext,
+                ids: Vec<Uuid>,
+            ) -> Result<Vec<ProductVariantReplayEntry>, rustok_api::PortError> {
+                assert_eq!(ids, [EXTRA_VARIANT_ID]);
+                Ok(vec![ProductVariantReplayEntry {
+                    tenant_id: TENANT_ID,
+                    variant_id: EXTRA_VARIANT_ID,
+                    source_version: 100,
+                    state: ProductVariantReplayState::Deleted,
+                }])
+            }
+        }
+        let delayed_price = pricing
+            .prove_deleted_base_price_refreshes(&RemoteDeletion, context.clone(), &expected_live)
+            .await?;
+        let delayed_price_scope = pricing
+            .read_storefront_variant_base_price_refresh_snapshot(
+                context.clone(),
+                vec![],
+                "USD".to_owned(),
+                &delayed_price,
+            )
+            .await?;
+        assert!(delayed_price_scope.deleted_revisions().is_empty());
+
+        writer
+            .execute_unprepared(&format!(
+                "DELETE FROM product_variants WHERE id = '{EXTRA_VARIANT_ID}'"
+            ))
+            .await?;
+        let deletion_proof = pricing
+            .prove_deleted_base_price_refreshes(
+                &product,
+                context.clone(),
+                &BTreeMap::from([(EXTRA_VARIANT_ID, 4)]),
+            )
+            .await?;
+        let mixed_snapshot = pricing
+            .read_storefront_variant_base_price_refresh_snapshot(
+                context.clone(),
+                vec![PRODUCT_A_ID],
+                "USD".to_owned(),
+                &deletion_proof,
+            )
+            .await?;
+        assert_eq!(
+            mixed_snapshot.deleted_revisions(),
+            &BTreeMap::from([(EXTRA_VARIANT_ID, 4)])
+        );
+        let links = rustok_distribution::pricing_index::plan_base_price_index_links(&mixed_snapshot)?;
+        assert_eq!(links.variants().len(), 1);
+        assert_eq!(links.variants()[0].variant_id, VARIANT_A_ID);
+        assert!(links.variants()[0].target.is_some());
+
+        let deleted = refresh(Some(VARIANT_B_ID)).await?;
+        assert_eq!(
+            deleted.refresh,
+            BasePriceIndexRefreshReport {
+                candidates: 1,
+                completed: 1
+            }
+        );
+        assert_eq!(deleted.deferred, 0);
+        assert_eq!(
+            deleted.retained_deletions,
+            [PendingBasePriceRefresh {
+                variant_id: EXTRA_VARIANT_ID,
+                product_id: None,
+                base_price_revision: 4,
+            }]
+        );
+        assert_eq!(
+            pending_revision(&database.source, EXTRA_VARIANT_ID).await?,
+            None
+        );
+        let retry = refresh(Some(VARIANT_B_ID)).await?;
+        assert_eq!(
+            retry.refresh,
+            BasePriceIndexRefreshReport {
+                candidates: 0,
+                completed: 0
+            }
+        );
+        let old_delivery = apply_base_price_index_snapshot(&database.mutation, &stale).await?;
+        assert!(old_delivery.contains(&MutationApplyOutcome::StaleIgnored {
+            incoming_source_version: 3,
+            current_source_version: 4,
+        }));
+        assert_ids_unordered(port.execute_query(query).await?, &[key(VARIANT_A_ID)], 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an isolated PostgreSQL database"]
+    async fn pricing_refresh_refuses_unbound_wrong_and_shadow_index_storage() -> TestResult<()> {
+        let Some(database) = TestDatabase::setup().await? else {
+            return Ok(());
+        };
+        let Some(other) = TestDatabase::setup_with_product(false).await? else {
+            database.cleanup().await?;
+            return Err("second isolated Index namespace missing".into());
+        };
+        let result = exercise_price_storage_identity(&database, &other).await;
+        let other_cleanup = other.cleanup().await;
+        let cleanup = database.cleanup().await;
+        result?;
+        other_cleanup?;
+        cleanup
+    }
+
+    async fn exercise_price_storage_identity(
+        database: &TestDatabase,
+        other: &TestDatabase,
+    ) -> TestResult<()> {
+        use rustok_distribution::pricing_index::{
+            BasePriceIndexApplyError, BasePriceIndexRefreshError, BasePriceIndexRefreshReport,
+            refresh_pending_base_price_index_batch,
+        };
+
+        let manager = SchemaManager::new(&database.migration);
+        for step in rustok_region::migrations::migrations()
+            .into_iter()
+            .chain(rustok_pricing::migrations::migrations())
+        {
+            step.up(&manager).await?;
+        }
+        let writer = &database.writer;
+        writer
+            .execute_unprepared(&format!(
+                "INSERT INTO prices (id, variant_id, currency_code, amount, amount_decimal)
+             VALUES ('{}', '{VARIANT_A_ID}', 'USD', 1800, 18.00)",
+                Uuid::from_u128(902),
+            ))
+            .await?;
+        writer.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO pricing_base_price_refresh_config (tenant_id, configuration_id, scopes)
+             VALUES ($1, $2, $3)",
+            [TENANT_ID.into(), Uuid::from_u128(903).into(),
+             serde_json::json!([[CHANNEL_A_ID.to_string(), "alpha", "USD"]]).into()],
+        )).await?;
+        provision_price_index_storage(&database.mutation, PRICE_INDEX_STORAGE_ID).await?;
+        provision_price_index_storage(&other.mutation, Uuid::from_u128(904)).await?;
+        let pricing = PricingService::new(
+            database.source.clone(),
+            TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
+        );
+        let context = PortContext::new(
+            TENANT_ID.to_string(),
+            PortActor::service("m8-storage-proof"),
+            "en",
+            "m8-storage-proof",
+        )
+        .with_claim(STOREFRONT_CARD_PRICE_READ_CLAIM)
+        .with_channel("alpha")
+        .with_deadline(Duration::from_secs(10));
+        let scope = || vec![(context.clone(), "USD".to_owned())];
+        assert!(matches!(
+            refresh_pending_base_price_index_batch(
+                &database.mutation,
+                &pricing,
+                vec![PRODUCT_A_ID],
+                scope()
+            )
+            .await,
+            Err(BasePriceIndexRefreshError::Configuration(_))
+        ));
+        writer.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE pricing_base_price_refresh_config SET index_storage_id = $1 WHERE tenant_id = $2",
+            [PRICE_INDEX_STORAGE_ID.into(), TENANT_ID.into()],
+        )).await?;
+        assert!(matches!(
+            refresh_pending_base_price_index_batch(
+                &other.mutation,
+                &pricing,
+                vec![PRODUCT_A_ID],
+                scope()
+            )
+            .await,
+            Err(BasePriceIndexRefreshError::Apply(
+                BasePriceIndexApplyError::Destination(_)
+            ))
+        ));
+        let wrong_namespace_rows = other
+            .query
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT COUNT(*) FROM index_schemas",
+            ))
+            .await?
+            .ok_or("missing Index schema count")?
+            .try_get::<i64>("", "count")?;
+        assert_eq!(wrong_namespace_rows, 0);
+        assert_eq!(
+            pending_revision(&database.source, VARIANT_A_ID).await?,
+            Some(2)
+        );
+
+        // The correct UUID is not sufficient if the write tables would resolve
+        // outside the storage identity's schema.
+        database
+            .mutation
+            .execute_unprepared("CREATE TEMP TABLE index_inbox (wrong INTEGER)")
+            .await?;
+        assert!(matches!(
+            refresh_pending_base_price_index_batch(
+                &database.mutation,
+                &pricing,
+                vec![PRODUCT_A_ID],
+                scope()
+            )
+            .await,
+            Err(BasePriceIndexRefreshError::Apply(
+                BasePriceIndexApplyError::Destination(_)
+            ))
+        ));
+        database
+            .mutation
+            .execute_unprepared("DROP TABLE pg_temp.index_inbox")
+            .await?;
+        assert_eq!(
+            pending_revision(&database.source, VARIANT_A_ID).await?,
+            Some(2)
+        );
+        assert_eq!(
+            refresh_pending_base_price_index_batch(
+                &database.mutation,
+                &pricing,
+                vec![PRODUCT_A_ID],
+                scope()
+            )
+            .await?,
+            BasePriceIndexRefreshReport {
+                candidates: 1,
+                completed: 1
+            }
+        );
+        assert_eq!(
+            pending_revision(&database.source, VARIANT_A_ID).await?,
+            None
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an isolated PostgreSQL database"]
+    async fn pricing_sweep_is_opt_in_and_resumes_a_leased_cursor() -> TestResult<()> {
+        let Some(database) = TestDatabase::setup().await? else {
+            return Ok(());
+        };
+        let result = exercise_price_background_sweep(&database).await;
+        let cleanup = database.cleanup().await;
+        result?;
+        cleanup
+    }
+
+    async fn exercise_price_background_sweep(database: &TestDatabase) -> TestResult<()> {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        use rustok_distribution::pricing_index::{
+            BasePriceSweepContexts, register_base_price_sweep_worker,
+        };
+        use rustok_product::{PRODUCT_VARIANT_REPLAY_READ_CLAIM, PostgresProductVariantReplay};
+
+        struct FixtureAuthority {
+            admitted: AtomicBool,
+        }
+
+        #[async_trait::async_trait]
+        impl BasePriceSweepContexts for FixtureAuthority {
+            async fn current_contexts(
+                &self,
+                tenant: Uuid,
+                correlation: Uuid,
+                budget: Duration,
+            ) -> Result<(PortContext, Vec<(PortContext, String)>), rustok_api::PortError>
+            {
+                assert_eq!(tenant, TENANT_ID);
+                if !self.admitted.load(Ordering::Relaxed) {
+                    return Err(rustok_api::PortError::forbidden(
+                        "test.no_worker_grant",
+                        "missing worker grant",
+                    ));
+                }
+                let context = PortContext::new(
+                    tenant.to_string(),
+                    PortActor::service("m8-sweep-proof"),
+                    "en",
+                    correlation.to_string(),
+                )
+                .with_claim(STOREFRONT_CARD_PRICE_READ_CLAIM)
+                .with_claim(PRODUCT_VARIANT_REPLAY_READ_CLAIM)
+                .with_channel("alpha")
+                .with_deadline(budget);
+                Ok((context.clone(), vec![(context, "USD".to_owned())]))
+            }
+        }
+
+        let manager = SchemaManager::new(&database.migration);
+        for step in rustok_region::migrations::migrations()
+            .into_iter()
+            .chain(rustok_pricing::migrations::migrations())
+        {
+            step.up(&manager).await?;
+        }
+        let writer = &database.writer;
+        provision_price_index_storage(&database.mutation, PRICE_INDEX_STORAGE_ID).await?;
+        writer.execute_unprepared(&format!(r#"
+            UPDATE products SET metadata = '{{"channel_visibility":{{"allowed_channel_slugs":["alpha"]}}}}'
+                WHERE id = '{PRODUCT_B_ID}';
+            INSERT INTO prices (id, variant_id, currency_code, amount, amount_decimal)
+            VALUES ('{}', '{VARIANT_A_ID}', 'USD', 1800, 18.00),
+                   ('{}', '{VARIANT_B_ID}', 'USD', 2100, 21.00);
+        "#, Uuid::from_u128(920), Uuid::from_u128(921))).await?;
+        writer.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO pricing_base_price_refresh_config (tenant_id, configuration_id, scopes, index_storage_id)
+             VALUES ($1, $2, $3, $4)",
+            [TENANT_ID.into(), Uuid::from_u128(922).into(),
+            serde_json::json!([[CHANNEL_A_ID.to_string(), "alpha", "USD"]]).into(), PRICE_INDEX_STORAGE_ID.into()],
+        )).await?;
+
+        let pricing = Arc::new(PricingService::new(
+            database.source.clone(),
+            TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
+        ));
+        let authority = Arc::new(FixtureAuthority {
+            admitted: AtomicBool::new(false),
+        });
+        let scheduler = ModuleWorkScheduler::new();
+        register_base_price_sweep_worker(
+            &scheduler,
+            database.mutation.clone(),
+            pricing.clone(),
+            Arc::new(PostgresProductVariantReplay::new(database.query.clone())),
+            authority.clone(),
+            vec![TENANT_ID],
+        )
+        .await?;
+        assert_eq!(scheduler.run_once().await?, 0);
+        assert!(pricing.base_price_sweep_scopes(TENANT_ID).await.is_err());
+        let due_now = || {
+            writer.execute_unprepared(
+                "UPDATE pricing_base_price_refresh_config SET sweep_due_at = clock_timestamp()",
+            )
+        };
+        due_now().await?;
+        assert_eq!(
+            pricing.base_price_sweep_scopes(TENANT_ID).await?,
+            [("alpha".to_owned(), "USD".to_owned())]
+        );
+        let first = pricing
+            .claim_base_price_sweep(&[TENANT_ID])
+            .await?
+            .ok_or("first sweep is missing")?;
+        assert!(
+            pricing
+                .claim_base_price_sweep(&[TENANT_ID])
+                .await?
+                .is_none(),
+            "the active lease cannot be claimed twice"
+        );
+        // Persist a continuation as if the preceding process had walked Variant A.
+        assert!(
+            pricing
+                .finish_base_price_sweep(&first, Some(VARIANT_A_ID), true)
+                .await?
+        );
+        due_now().await?;
+        let abandoned = pricing
+            .claim_base_price_sweep(&[TENANT_ID])
+            .await?
+            .ok_or("continued sweep is missing")?;
+        assert_eq!(abandoned.after_variant_id, Some(VARIANT_A_ID));
+        writer.execute_unprepared(
+            "UPDATE pricing_base_price_refresh_config SET sweep_lease_until = clock_timestamp() - INTERVAL '1 second'"
+        ).await?;
+        assert!(
+            !pricing
+                .finish_base_price_sweep(&abandoned, None, true)
+                .await?
+        );
+        assert_eq!(scheduler.run_once().await?, 1); // rejected by current authority; cursor stays put
+        assert_eq!(
+            pending_revision(&database.source, VARIANT_B_ID).await?,
+            Some(2)
+        );
+        assert_eq!(scheduler.run_once().await?, 0); // failed page backs off
+
+        authority.admitted.store(true, Ordering::Relaxed);
+        due_now().await?;
+        assert_eq!(scheduler.run_once().await?, 1);
+        assert_eq!(
+            pending_revision(&database.source, VARIANT_A_ID).await?,
+            Some(2)
+        );
+        assert_eq!(
+            pending_revision(&database.source, VARIANT_B_ID).await?,
+            None
+        );
+        assert_eq!(scheduler.run_once().await?, 0); // sweep ended, scheduled for later
+        due_now().await?;
+        assert_eq!(scheduler.run_once().await?, 1);
+        assert_eq!(
+            pending_revision(&database.source, VARIANT_A_ID).await?,
+            None
+        );
+        Ok(())
+    }
+
+    async fn exercise(database: &TestDatabase) -> TestResult<()> {
+        seed_m8_variant_and_translation(database).await?;
+        let manager = SchemaManager::new(&database.migration);
+        for step in rustok_region::migrations::migrations()
+            .into_iter()
+            .chain(rustok_pricing::migrations::migrations())
+        {
+            step.up(&manager).await?;
+        }
+        // Both Products belong to the admitted alpha-channel candidate batch.
+        database.writer.execute_unprepared(&format!(r#"
+            UPDATE products SET metadata = '{{"channel_visibility":{{"allowed_channel_slugs":["alpha"]}}}}'
+            WHERE tenant_id = '{TENANT_ID}' AND id = '{PRODUCT_B_ID}';
+            INSERT INTO prices (id, variant_id, currency_code, amount, amount_decimal, channel_id, channel_slug) VALUES
+                ('{}', '{VARIANT_A_ID}', 'USD', 2000, 20.00, NULL, NULL),
+                ('{}', '{VARIANT_A_ID}', 'USD', 2250, 22.50, '{CHANNEL_A_ID}', 'alpha'),
+                ('{}', '{VARIANT_A_ID}', 'USD', 2, 0.02, '{CHANNEL_B_ID}', 'beta'),
+                ('{}', '{VARIANT_A_ID}', 'EUR', 1, 0.01, NULL, NULL),
+                ('{}', '{VARIANT_B_ID}', 'USD', 1525, 15.25, NULL, NULL),
+                ('{}', '{EXTRA_VARIANT_ID}', 'USD', 100, 1.00, NULL, NULL);
+        "#, Uuid::from_u128(701), Uuid::from_u128(702), Uuid::from_u128(703),
+            Uuid::from_u128(704), Uuid::from_u128(705), Uuid::from_u128(706))).await?;
+        let service = PricingService::new(
+            database.source.clone(),
+            TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
+        );
+        let context = PortContext::new(
+            TENANT_ID.to_string(),
+            PortActor::service("m8-pricing-proof"),
+            "en",
+            "m8-pricing-proof",
+        )
+        .with_claim(STOREFRONT_CARD_PRICE_READ_CLAIM)
+        .with_channel("alpha")
+        .with_deadline(Duration::from_secs(10));
+        let read_versioned = || {
+            service.read_versioned_storefront_variant_base_prices(
+                context.clone(),
+                vec![PRODUCT_A_ID, PRODUCT_B_ID],
+                "USD".to_owned(),
+            )
+        };
+        let prices = read_versioned().await?;
+        assert_eq!(prices.len(), 3);
+        assert!(prices.iter().all(|row| {
+            row.item
+                .price
+                .as_ref()
+                .is_some_and(|price| price.currency_code == "USD")
+        }));
+        let scoped_price_id = Uuid::from_u128(702);
+        let writer = database.writer.begin().await?;
+        writer
+            .execute_unprepared("LOCK TABLE pricing_base_price_revisions IN ACCESS EXCLUSIVE MODE")
+            .await?;
+        writer.execute_unprepared(&format!(
+            "UPDATE prices SET amount = 2450, amount_decimal = 24.50 WHERE id = '{scoped_price_id}'"
+        )).await?;
+
+        // The plain Pricing read must not acquire a lock on the version table.
+        let plain = service
+            .read_storefront_variant_base_prices(
+                context.clone(),
+                vec![PRODUCT_A_ID, PRODUCT_B_ID],
+                "USD".to_owned(),
+            )
+            .await?;
+        assert!(plain.iter().eq(prices.iter().map(|row| &row.item)));
+
+        // Wait for the reader to finish its amount query and reach the blocked revision
+        // query, then commit. READ COMMITTED would incorrectly pair 22.50 with revision 6.
+        let release = async {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                for _ in 0..500 {
+                    let waiting = writer.query_one_raw(Statement::from_string(
+                        DbBackend::Postgres,
+                        "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE relation = 'pricing_base_price_revisions'::regclass AND NOT granted) AS waiting",
+                    )).await?.ok_or("missing PostgreSQL lock probe")?;
+                    if waiting.try_get::<bool>("", "waiting")? {
+                        return Ok::<_, Box<dyn Error + Send + Sync>>(());
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                Err("Pricing revision read never reached the expected lock".into())
+            }).await??;
+            writer.commit().await?;
+            Ok::<_, Box<dyn Error + Send + Sync>>(())
+        };
+        let (during_commit, ()) = tokio::try_join!(
+            async { Ok::<_, Box<dyn Error + Send + Sync>>(read_versioned().await?) },
+            release,
+        )?;
+        assert_eq!(during_commit, prices);
+        let after_commit = read_versioned().await?;
+        let sku_a =
+            |rows: &[rustok_pricing::VersionedStorefrontVariantBasePriceItem]| -> TestResult<_> {
+                let row = rows
+                    .iter()
+                    .find(|row| row.item.variant_id == VARIANT_A_ID)
+                    .ok_or("missing verified SKU")?;
+                Ok((
+                    row.item.price.as_ref().map(|price| price.amount),
+                    row.base_price_revision,
+                ))
+            };
+        assert_eq!(sku_a(&prices)?, (Some(Decimal::new(2250, 2)), 5));
+        assert_eq!(sku_a(&after_commit)?, (Some(Decimal::new(2450, 2)), 6));
+
+        database
+            .writer
+            .execute_unprepared(&format!(
+                "DELETE FROM prices WHERE variant_id = '{VARIANT_A_ID}'"
+            ))
+            .await?;
+        let after_delete = read_versioned().await?;
+        assert_eq!(sku_a(&after_delete)?, (None, 10));
+
+        // Disposable schema for one frozen channel/currency. Do not add these
+        // fields to Product's records or publish an unversioned live source.
+        let schema = |entity| -> TestResult<SchemaRef> {
+            Ok(SchemaRef {
+                module: ModuleName::new("m8-pricing-proof")?,
+                entity: EntityName::new(entity)?,
+                version: SchemaVersion::INITIAL,
+            })
+        };
+        let product_schema = schema("product")?;
+        let variant_schema = schema("variant")?;
+        let id = FieldName::new("id")?;
+        let amount = FieldName::new("amount")?;
+        let variants = LinkName::new("variants")?;
+        let field = |name, value_type, nullable| IndexField {
+            name,
+            value_type,
+            nullable,
+            cardinality: FieldCardinality::One,
+            selectable: true,
+            filterable: true,
+            sortable: true,
+        };
+        let schemas = [
+            IndexSchema {
+                reference: product_schema.clone(),
+                locale_mode: LocaleMode::None,
+                fields: vec![field(id.clone(), IndexValueType::Uuid, false)],
+                links: vec![IndexLink {
+                    name: variants.clone(),
+                    source_fields: vec![id.clone()],
+                    target_schema: variant_schema.clone(),
+                    target_fields: vec![id.clone()],
+                    cardinality: LinkCardinality::Many,
+                }],
+            },
+            IndexSchema {
+                reference: variant_schema.clone(),
+                locale_mode: LocaleMode::None,
+                fields: vec![
+                    field(id.clone(), IndexValueType::Uuid, false),
+                    field(amount.clone(), IndexValueType::Decimal, true),
+                ],
+                links: vec![],
+            },
+        ];
+        let mut registry = SchemaRegistry::new();
+        registry.register_batch(schemas.clone())?;
+        let registry = Arc::new(registry);
+        let registration = PostgresSchemaRegistrationStore::new(database.mutation.clone());
+        for schema in &schemas {
+            registration.register(TENANT_ID, schema).await?;
+        }
+        let mutation_store = PostgresMutationStore::new(database.mutation.clone());
+        let key = |schema: &SchemaRef, entity_id| EntityKey {
+            schema: schema.clone(),
+            tenant_id: TENANT_ID,
+            entity_id,
+            locale: None,
+        };
+        let rows = prices
+            .iter()
+            .map(|row| IndexRecord {
+                key: key(&variant_schema, row.item.variant_id),
+                source_version: u64::try_from(row.base_price_revision)
+                    .expect("positive Pricing revision"),
+                fields: BTreeMap::from([
+                    (id.clone(), IndexValue::Uuid(row.item.variant_id)),
+                    (
+                        amount.clone(),
+                        row.item
+                            .price
+                            .as_ref()
+                            .map_or(IndexValue::Null, |price| IndexValue::Decimal(price.amount)),
+                    ),
+                ]),
+                links: vec![],
+            })
+            .chain(
+                [PRODUCT_A_ID, PRODUCT_B_ID]
+                    .into_iter()
+                    .map(|product_id| IndexRecord {
+                        key: key(&product_schema, product_id),
+                        source_version: 1,
+                        fields: BTreeMap::from([(id.clone(), IndexValue::Uuid(product_id))]),
+                        links: vec![IndexLinkValue {
+                            name: variants.clone(),
+                            targets: prices
+                                .iter()
+                                .filter(|row| row.item.product_id == product_id)
+                                .map(|row| LinkedEntityKey {
+                                    schema: variant_schema.clone(),
+                                    entity_id: row.item.variant_id,
+                                    locale: None,
+                                })
+                                .collect(),
+                        }],
+                    }),
+            );
+        for record in rows {
+            mutation_store
+                .apply(
+                    &registry,
+                    &MutationDelivery::from_event(
+                        "m8-frozen-pricing-proof",
+                        IndexMutation::Upsert {
+                            event_id: Uuid::new_v4(),
+                            record,
+                        },
+                    )?,
+                )
+                .await?;
+        }
+
+        let port = PostgresIndexQueryPort::new(database.query.clone(), Arc::clone(&registry));
+        let linked_id = FieldPath::linked([variants.clone()], id.clone());
+        let linked_amount = FieldPath::linked([variants.clone()], amount);
+        let mut query = IndexQuery {
+            scope: IndexQueryScope {
+                tenant_id: TENANT_ID,
+                locale: None,
+            },
+            schema: product_schema,
+            fields: vec![FieldPath::new(id), linked_id.clone(), linked_amount.clone()],
+            filter: Some(FilterExpr::AnyLinked {
+                link: variants,
+                predicate: Box::new(FilterExpr::In(
+                    linked_id,
+                    vec![
+                        IndexValue::Uuid(VARIANT_A_ID),
+                        IndexValue::Uuid(VARIANT_B_ID),
+                    ],
+                )),
+            }),
+            order_by: vec![OrderExpr {
+                field: linked_amount.clone(),
+                direction: OrderDirection::MinAsc,
+            }],
+            pagination: Pagination::Cursor {
+                first: 1,
+                after: None,
+            },
+            include_exact_count: true,
+        };
+        let mut unscoped = query.clone();
+        unscoped.filter = None;
+        assert_ids_ordered(port.execute_query(unscoped).await?, &[PRODUCT_A_ID], 2);
+        let first = port.execute_query(query.clone()).await?;
+        let token = first
+            .next_cursor
+            .clone()
+            .ok_or("expected the second priced Product")?;
+        assert_ids_ordered(first, &[PRODUCT_B_ID], 2);
+        assert_eq!(
+            CursorCodec::decode_scoped_for_query(&token, &query, &registry)?.order_values,
+            [IndexValue::Decimal(Decimal::new(1525, 2))]
+        );
+        query.pagination = Pagination::Cursor {
+            first: 1,
+            after: Some(token),
+        };
+        let second = port.execute_query(query).await?;
+        assert!(!second.has_more);
+        assert_ids_ordered(second.clone(), &[PRODUCT_A_ID], 2);
+        let projection = &second.items[0].nested_relations[0];
+        let amounts = projection
+            .items
+            .iter()
+            .flat_map(|row| &row.fields)
+            .filter(|field| field.path == linked_amount)
+            .filter_map(|field| match field.value {
+                IndexValue::Decimal(value) => Some(value),
+                _ => None,
+            })
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            amounts,
+            BTreeSet::from([Decimal::new(2250, 2), Decimal::ONE])
+        );
+        Ok(())
+    }
 }
 
 async fn run_scenarios(database: &TestDatabase) -> TestResult<()> {
@@ -261,6 +2407,9 @@ async fn run_scenarios(database: &TestDatabase) -> TestResult<()> {
     // Recompose the immutable query runtime on a fresh PostgreSQL session while the target is stale.
     // The same availability boundary must survive runtime restart without owner-specific recovery state.
     let restarted_query = database.fresh_query_runtime().await?;
+    let combined = combined_link_query()?;
+    assert_link_filter_cursor(&restarted_query, combined.clone(), &[PRODUCT_B_ID]).await?;
+    assert_combined_link_offsets(&restarted_query, combined.clone(), &[PRODUCT_B_ID]).await?;
     assert_ids_unordered(
         restarted_query
             .execute_query(variant_stale_match_query()?)
@@ -366,6 +2515,8 @@ async fn run_scenarios(database: &TestDatabase) -> TestResult<()> {
     )
     .await?;
 
+    assert_link_filter_cursor(&restarted_query, combined.clone(), &[PRODUCT_B_ID]).await?;
+    assert_combined_link_offsets(&restarted_query, combined.clone(), &[PRODUCT_B_ID]).await?;
     let applied_channel =
         materialize_current(&runtime, SALES_CHANNEL_SOURCE, channel_key(CHANNEL_A_ID)?).await?;
     assert_eq!(applied_channel, channel_a_current);
@@ -388,6 +2539,121 @@ async fn run_scenarios(database: &TestDatabase) -> TestResult<()> {
         &[PRODUCT_A_ID, PRODUCT_B_ID],
     )
     .await?;
+    assert_link_filter_cursor(
+        &restarted_query,
+        combined.clone(),
+        &[PRODUCT_A_ID, PRODUCT_B_ID],
+    )
+    .await?;
+    assert_combined_link_offsets(
+        &restarted_query,
+        combined.clone(),
+        &[PRODUCT_B_ID, PRODUCT_A_ID],
+    )
+    .await?;
+    let page = restarted_query.execute_query(combined.clone()).await?;
+    assert_eq!(page, runtime.query.execute_query(combined).await?);
+    let product = page
+        .items
+        .iter()
+        .find(|item| item.entity_id == PRODUCT_A_ID)
+        .ok_or("refreshed Product A missing from the combined graph")?;
+    let linked_fields = product
+        .nested_relations
+        .iter()
+        .flat_map(|relation| &relation.items)
+        .flat_map(|item| &item.fields);
+    for (path, expected) in [
+        (variants_sku_path()?, VARIANT_A_CURRENT_SKU),
+        (sales_channels_name_path()?, CHANNEL_A_CURRENT_NAME),
+    ] {
+        assert!(
+            linked_fields.clone().any(|field| {
+                field.path == path && field.value == IndexValue::String(expected.to_owned())
+            }),
+            "missing refreshed linked value: {path:?}"
+        );
+    }
+    assert_product_channel_change(database, &runtime, &restarted_query, variant_a_current).await
+}
+
+async fn assert_product_channel_change(
+    database: &TestDatabase,
+    runtime: &Runtime,
+    query_runtime: &SharedIndexQueryRuntime,
+    variant_revision: u64,
+) -> TestResult<()> {
+    // Channel membership belongs to Product, not ProductVariant. The same SKU
+    // should move between channel-scoped results without replaying the Variant.
+    let query_for_channel = |name: &str| -> TestResult<IndexQuery> {
+        let mut query = base_product_query()?;
+        query.filter = Some(FilterExpr::And(vec![
+            FilterExpr::Eq(
+                variants_sku_path()?,
+                IndexValue::String(VARIANT_A_CURRENT_SKU.to_owned()),
+            ),
+            FilterExpr::Eq(
+                sales_channels_name_path()?,
+                IndexValue::String(name.to_owned()),
+            ),
+        ]));
+        Ok(query)
+    };
+    let old_channel = query_for_channel(CHANNEL_A_CURRENT_NAME)?;
+    let new_channel = query_for_channel(CHANNEL_B_NAME)?;
+    assert_ids_ordered(
+        query_runtime.execute_query(old_channel.clone()).await?,
+        &[PRODUCT_A_ID],
+        1,
+    );
+    assert_ids_ordered(
+        query_runtime.execute_query(new_channel.clone()).await?,
+        &[],
+        0,
+    );
+
+    let change = database.writer.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        r#"UPDATE products
+           SET metadata = jsonb_set(metadata, '{channel_visibility,allowed_channel_slugs}', '["beta"]'::jsonb)
+           WHERE tenant_id = $1 AND id = $2"#,
+        vec![TENANT_ID.into(), PRODUCT_A_ID.into()],
+    )).await?;
+    assert_eq!(change.rows_affected(), 1);
+    assert_ids_ordered(
+        query_runtime.execute_query(old_channel.clone()).await?,
+        &[],
+        0,
+    );
+    assert_ids_ordered(
+        query_runtime.execute_query(new_channel.clone()).await?,
+        &[],
+        0,
+    );
+
+    assert!(run_scheduler_until_idle(&runtime.scheduler, 12).await? > 0);
+    assert_ids_ordered(
+        query_runtime.execute_query(old_channel.clone()).await?,
+        &[],
+        0,
+    );
+    assert_ids_ordered(
+        query_runtime.execute_query(new_channel.clone()).await?,
+        &[],
+        0,
+    );
+
+    materialize_current(runtime, PRODUCT_SOURCE, product_key(PRODUCT_A_ID)?).await?;
+    assert_ids_ordered(query_runtime.execute_query(old_channel).await?, &[], 0);
+    assert_ids_ordered(
+        query_runtime.execute_query(new_channel).await?,
+        &[PRODUCT_A_ID],
+        1,
+    );
+    assert_eq!(
+        live_variant_revision(&database.writer, VARIANT_A_ID).await?,
+        variant_revision
+    );
     Ok(())
 }
 
@@ -629,6 +2895,32 @@ fn channel_order_query() -> TestResult<IndexQuery> {
     Ok(query)
 }
 
+fn combined_link_query() -> TestResult<IndexQuery> {
+    let mut query = base_product_query()?;
+    let variant = variants_sku_path()?;
+    let channel = sales_channels_name_path()?;
+    query.fields.extend([variant.clone(), channel.clone()]);
+    // Include both old and new values so the test isolates the availability
+    // check rather than letting the filter itself eliminate stale records.
+    let values = |values: [&str; 3]| {
+        values
+            .into_iter()
+            .map(|value| IndexValue::String(value.to_owned()))
+            .collect()
+    };
+    query.filter = Some(FilterExpr::And(vec![
+        FilterExpr::In(
+            variant,
+            values([VARIANT_A_OLD_SKU, VARIANT_A_CURRENT_SKU, VARIANT_B_SKU]),
+        ),
+        FilterExpr::In(
+            channel,
+            values([CHANNEL_A_OLD_NAME, CHANNEL_A_CURRENT_NAME, CHANNEL_B_NAME]),
+        ),
+    ]));
+    Ok(query)
+}
+
 async fn assert_link_filter_cursor(
     runtime: &SharedIndexQueryRuntime,
     mut query: IndexQuery,
@@ -648,6 +2940,32 @@ async fn assert_link_filter_cursor(
         assert_eq!(page.next_cursor.is_some(), has_more);
         after = page.next_cursor.clone();
         assert_ids_ordered(page, &[id], expected.len() as u64);
+    }
+    Ok(())
+}
+
+async fn assert_combined_link_offsets(
+    runtime: &SharedIndexQueryRuntime,
+    mut query: IndexQuery,
+    expected: &[Uuid],
+) -> TestResult<()> {
+    // Descending Channel names put B before A, reversing both the root title
+    // and the entity ID order. Keep both linked filters and projected fields.
+    query.order_by = vec![OrderExpr {
+        field: sales_channels_name_path()?,
+        direction: OrderDirection::MaxDesc,
+    }];
+    for offset in 0..=expected.len() {
+        query.pagination = Pagination::Offset {
+            limit: 1,
+            offset: offset as u64,
+        };
+        let page = runtime.execute_query(query.clone()).await?;
+        assert_eq!(page.has_more, offset + 1 < expected.len());
+        assert!(page.next_cursor.is_none());
+        // Even the empty page after the last row still reports the full count.
+        let expected_page = expected.get(offset..=offset).unwrap_or(&[]);
+        assert_ids_ordered(page, expected_page, expected.len() as u64);
     }
     Ok(())
 }
@@ -804,7 +3122,8 @@ async fn create_migration_prerequisites(db: &DatabaseConnection) -> TestResult<(
     db.execute_unprepared(
         r#"
 CREATE TABLE tenants (
-    id UUID PRIMARY KEY
+    id UUID PRIMARY KEY,
+    default_locale VARCHAR(32) NOT NULL DEFAULT 'en'
 );
 CREATE TABLE oauth_apps (
     id UUID PRIMARY KEY

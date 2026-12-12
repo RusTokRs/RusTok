@@ -14,6 +14,12 @@ use sea_orm::DatabaseConnection;
 #[derive(Clone, Default)]
 pub struct ServerInstallerDeploymentAdapter;
 
+pub(crate) fn distribution_deployment_available() -> bool {
+    InstallDeploymentPort::<DatabaseConnection>::supports_distribution_deployment(
+        &ServerInstallerDeploymentAdapter,
+    )
+}
+
 #[async_trait::async_trait]
 impl InstallDeploymentPort<DatabaseConnection> for ServerInstallerDeploymentAdapter {
     fn supports_distribution_deployment(&self) -> bool {

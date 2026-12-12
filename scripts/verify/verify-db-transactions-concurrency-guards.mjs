@@ -8,6 +8,16 @@ function requirePattern(source, pattern, message) {
   }
 }
 
+// Bound each check to its owning Rust method. A match from a different
+// command (or from a test) must not satisfy the transaction guard.
+function rustMethod(source, name) {
+  const pattern = new RegExp(
+    String.raw`^    (?:pub(?:\([^)]*\))? )?async fn ${name}\([\s\S]*?^    \}`,
+    "m",
+  );
+  return source.match(pattern)?.[0] ?? "";
+}
+
 // ---------------------------------------------------------------------------
 // CC-08.01 — Atomic Multi-Table Mutations & Outbox Dual-Write Hazards
 // ---------------------------------------------------------------------------
@@ -17,20 +27,25 @@ const blogCommands = fs.readFileSync(
   "crates/modules/rustok-blog/src/services/post/commands.rs",
   "utf8",
 );
+const blogEditorialCommands = fs.readFileSync(
+  "crates/modules/rustok-blog/src/services/post/commands/editorial.rs",
+  "utf8",
+);
+const blogEdit = rustMethod(blogCommands, "update_post_in_tx");
 requirePattern(
-  blogCommands,
-  /let txn = self\.db\.begin\(\)\.await/,
-  "CC-08.01: rustok-blog commands must begin a database transaction",
+  rustMethod(blogCommands, "update_post"),
+  /self\.run_edit_command\(/,
+  "CC-08.01: rustok-blog update_post must use the durable edit transaction owner",
 );
 requirePattern(
-  blogCommands,
-  /self\.event_bus\s*\.publish_in_tx\(&txn,\s*tenant_id,\s*security\.user_id,\s*event\)/,
-  "CC-08.01: rustok-blog must publish outbox events inside transaction (publish_in_tx)",
+  rustMethod(blogEditorialCommands, "run_edit_command"),
+  /let txn = match self\.db\.begin\(\)\.await[\s\S]*?\.update_post_in_tx\(\s*&txn,[\s\S]*?idempotency::complete\(\s*&txn,[\s\S]*?txn\.commit\(\)\.await/,
+  "CC-08.01: rustok-blog edit must mutate the post, complete the receipt, and commit on the same transaction",
 );
 requirePattern(
-  blogCommands,
-  /txn\.commit\(\)\.await/,
-  "CC-08.01: rustok-blog commands must commit transaction",
+  blogEdit,
+  /self\.event_bus\s*\.publish_in_tx\(\s*txn,\s*tenant_id,\s*security\.user_id,\s*event,?\s*\)\s*\.await\s*\.map_err\(BlogError::from\)\?/,
+  "CC-08.01: rustok-blog edit must publish its content event on the caller-owned transaction and propagate failure",
 );
 
 // 2. rustok-comments: comments, thread counter adjustments, and outbox events in single transaction
@@ -87,16 +102,24 @@ requirePattern(
   "CC-08.02: rustok-blog must detect CAS version collision on zero affected rows",
 );
 
-// 2. rustok-comments: exclusive row locking on comment and thread mutations
+// 2. rustok-comments: acquire the thread fence before the live comment.
+for (const method of ["set_comment_status_in_tx", "delete_comment_record_in_tx"]) {
+  requirePattern(
+    rustMethod(commentsServices, method),
+    /self\.lock_live_comment_in_tx\(\s*txn,\s*tenant_id,\s*candidate\s*\)\.await\?[\s\S]*?active\.update\(txn\)\.await\?/,
+    `CC-08.02: rustok-comments ${method} must use the shared thread/comment fence before writing`,
+  );
+}
+const liveCommentFence = rustMethod(commentsServices, "lock_live_comment_in_tx");
 requirePattern(
-  commentsServices,
-  /comment::Entity::find_by_id\(comment_id\)[\s\S]*?\.filter\(comment::Column::DeletedAt\.is_null\(\)\)[\s\S]*?\.lock_exclusive\(\)/,
-  "CC-08.02: rustok-comments must acquire exclusive lock (FOR UPDATE) when updating comment status",
+  liveCommentFence,
+  /comment_thread::Entity::update_many\(\)\s*\.col_expr\(\s*comment_thread::Column::UpdatedAt,\s*sea_orm::sea_query::Expr::col\(comment_thread::Column::UpdatedAt\),\s*\)\s*\.filter\(comment_thread::Column::TenantId\.eq\(tenant_id\)\)\s*\.filter\(comment_thread::Column::Id\.eq\(candidate\.thread_id\)\)\s*\.exec\(txn\)\s*\.await\?;\s*if fence\.rows_affected != 1/,
+  "CC-08.02: rustok-comments must obtain a tenant-scoped SQLite thread writer fence and verify its row count",
 );
 requirePattern(
-  commentsServices,
-  /comment_thread::Entity::find_by_id\(existing\.thread_id\)[\s\S]*?\.lock_exclusive\(\)/,
-  "CC-08.02: rustok-comments must acquire exclusive lock on thread when updating comment status or deleting comment",
+  liveCommentFence,
+  /comment_thread::Entity::find_by_id\(candidate\.thread_id\)\s*\.filter\(comment_thread::Column::TenantId\.eq\(tenant_id\)\)\s*\.lock_exclusive\(\)\s*\.one\(txn\)[\s\S]*?comment::Entity::find_by_id\(comment_id\)\s*\.filter\(comment::Column::TenantId\.eq\(tenant_id\)\)\s*\.filter\(comment::Column::ThreadId\.eq\(thread\.id\)\)\s*\.filter\(comment::Column::DeletedAt\.is_null\(\)\)\s*\.lock_exclusive\(\)\s*\.one\(txn\)/,
+  "CC-08.02: rustok-comments must lock the tenant thread before the live comment on the same transaction",
 );
 
 // 3. rustok-outbox: Postgres candidate polling must use FOR UPDATE SKIP LOCKED
@@ -153,15 +176,26 @@ requirePattern(
 // CC-08.04 — Non-Blocking Transaction Scope
 // ---------------------------------------------------------------------------
 
-// 1. rustok-auth bootstrap: hash_password must precede db execution
+// 1. rustok-auth bootstrap: a caller-owned transaction can already be
+// open for atomic installer/RBAC composition. On the new-identity path,
+// keep Argon2 on the blocking pool and ahead of tenant admission and INSERT.
 const authBootstrap = fs.readFileSync(
   "crates/modules/rustok-auth/src/bootstrap.rs",
   "utf8",
 );
+const authCredentials = fs.readFileSync(
+  "crates/modules/rustok-auth/src/credentials.rs",
+  "utf8",
+);
 requirePattern(
-  authBootstrap,
-  /let password_hash = hash_password\(&request\.password\);?[\s\S]*?let result = db\s*\.execute_raw/,
-  "CC-08.04: rustok-auth bootstrap must hash password before executing database insertion",
+  rustMethod(authBootstrap, "ensure_user_on"),
+  /^        let name = match normalize_display_name(?:(?!lock_active_auth_tenant)[\s\S])*?^        let password_hash = match hash_password_async\(request\.password\.clone\(\)\)\.await[\s\S]*?^        if !crate::lock_active_auth_tenant\(db, request\.tenant_id\)[\s\S]*?let result = db\s*\.execute_raw\([\s\S]*?password_hash\.clone\(\)\.into\(\)/m,
+  "CC-08.04: rustok-auth must hash a new bootstrap password before taking the tenant write fence and inserting the identity",
+);
+requirePattern(
+  authCredentials,
+  /pub async fn hash_password_async\(password: String\)[\s\S]*?CREDENTIAL_WORK\s*\.run\(move \|\| hash_password_admitted\(&password\)\)\s*\.await/,
+  "CC-08.04: rustok-auth bootstrap hashing must use the bounded asynchronous credential worker",
 );
 
 // 2. rustok-auth cli: hash_password must precede db.begin()
@@ -175,11 +209,12 @@ requirePattern(
   "CC-08.04: rustok-auth cli must hash client secret before beginning database transaction",
 );
 
-// 3. rustok-blog: schedule validation and clock sampling must precede db.begin()
+// 3. rustok-blog: schedule validation uses the locked post status; it
+// must happen before the update, not on an unlocked preflight snapshot.
 requirePattern(
-  blogCommands,
-  /let now = chrono::Utc::now\(\);[\s\S]*?validate_schedule_for_update[\s\S]*?let txn = self\.db\.begin\(\)\.await/,
-  "CC-08.04: rustok-blog update_post must compute schedule validation and clocks before opening database transaction",
+  blogEdit,
+  /Self::lock_post_in_tx\(txn, tenant_id, post_id\)\.await\?[\s\S]*?let now = chrono::Utc::now\(\);[\s\S]*?validate_schedule_for_update\(&scheduled_at, storage_to_status\(&post\.status\)\?, now\)\?[\s\S]*?update\.exec\(txn\)\.await/,
+  "CC-08.04: rustok-blog must validate schedule against locked post state before writing",
 );
 
 // ---------------------------------------------------------------------------

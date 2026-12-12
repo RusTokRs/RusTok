@@ -31,6 +31,8 @@ export { ReactionBar } from "./components/reaction-bar";
 export { BlogTableOfContents, TableOfContents } from "./components/blog-toc";
 export { AuthorMiniBadge, AuthorBioCard } from "./components/author-card";
 export { CommentsPagination } from "./components/comments-pagination";
+export { parseCommentsPage } from "./utils/comments-pagination";
+export { parseSearchPage } from "./utils/search";
 export { BlogPagination } from "./components/blog-pagination";
 export { BlogShareButtons } from "./components/blog-share-buttons";
 export { ReadingProgressBar } from "./components/reading-progress-bar";

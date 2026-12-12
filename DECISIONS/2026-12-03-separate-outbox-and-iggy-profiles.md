@@ -165,7 +165,14 @@ Keep the Iggy journal, broker completion evidence, owner receipts and receipt
 policy through provisioning and retries. Complete provisioning before the
 profile save can retire the journal.
 
-Host authority finishes the return through the existing Events profile save.
+Host authority finishes the original single-generation return through the
+existing Events profile save. A released successor instead requires the
+explicit offline Events operation, which reruns generation-aware owner, host
+and neutral receipt settlement under the same transaction as the relay policy,
+immutable retirement and profile write. It binds the exact committed transition
+and both route identities, retains predecessor evidence, and cannot use an
+earlier diagnostic report as authority. External participants remain stopped
+through commit; this is not a distributed broker lease.
 It verifies the mandatory host group, enabled owner groups, deployment-declared
 external groups and any other registered groups on each journal topic. Group
 offsets are read without changing membership or positions. A retention gap
@@ -176,6 +183,28 @@ transaction locks. It binds the relay execution policy and commits immutable
 retirement evidence and the desired Outbox profile in that transaction. A
 retired journal remains closed and cannot be selected again. Another Iggy
 activation after retirement requires a new journal generation and route.
+After permanent successor retirement, an explicit bounded offline compaction
+may fold canonical host completion rows into the existing publication
+identities without loss of either hash, physical coordinate or route scope.
+The immutable transition, release, retirement and publication identity remain;
+a read-only projection preserves the full evidence shape. This is not
+owner-operation or neutral poison receipt expiry, and active generations
+cannot compact. The database must enforce exact transfer and atomic deletion.
+Permanent event identities are not scoped to a delivery profile. Canonical
+publication must reject a UUID reserved by the other backend's historical
+identity ledger, when that ledger exists. This is a narrow read-only storage
+witness, not a dependency on the other backend's runtime or source rows.
+Outbox rechecks absence or exact retirement of any journal in the owner
+transaction, and retirement freezes the entire checkpoint. A cross-profile
+collision cannot be treated as an exact write-once replay without equivalent
+semantic evidence. External provisioning/transition quiescence is still
+required; application writes must use the canonical publication boundary.
+Host and specialized journal consumers must also retain the admitted generation
+and hold the maintenance fence during physical ACK or DLQ sends. The host
+completion commit must precede ACK; re-admission closes the intervening
+retirement window. Idle polling and owner-owned preparation do not hold the
+journal fence, and owner effects still use their own admission and receipts.
+This fence does not replace deployment quiescence or an external broker lease.
 
 Independent processes sharing the writer database obtain the publisher from
 Events and follow the admitted journal. Pause these writers before initializing

@@ -415,3 +415,36 @@ Maintainers should run the relevant broader subset, including:
    evidence.
 7. Keep migrations append-only and preserve both database uniqueness invariants.
 8. Update local/central contracts when the Comments boundary changes.
+
+### Standalone admin durable moderation (2026-12-11)
+
+Comment status actions use the host-selected CommentsThreadPort, not a direct
+service mutation. Native requests check current tenant, authenticated user,
+module enablement and moderation permission; command identity, exact expected
+revision and both locale inputs remain stable on replay. The Leptos IndexedDB
+journal is one unresolved command per tenant/actor and browser origin, survives
+reload, thread navigation and reopening a closed tab, blocks new actions on
+unknown results or storage failures,
+and clears only for confirmed success/rejection. Confirmed stale-revision
+rejections prompt a distinct new review; raw conflicts remain uncertain.
+Principal/credential epochs
+and detail generation keys guard late acknowledgements and stale rows.
+Thread-status changes remain scope-checked service operations, not durable
+commands. The owner now takes a real writer fence before reading thread status
+for both ID and target selectors, commits no-op transactions, and shares one
+transition that preserves the counter and timestamp on identical status.
+SQLite regression source exercises both selectors, no-op timestamps and
+foreign-tenant rejection; concurrent PostgreSQL and SQLite evidence is pending.
+The thread row now stores a positive `status_revision`, advanced only on actual
+open/close transitions and checked under the writer fence before no-op admission.
+The native admin sends the reviewed thread revision. Regression source covers
+ABA, stale no-op, invalid revision and independent counter refresh.
+The owner port now admits exact actor-bound thread command identity and commits the status transition and receipt in one transaction. Remote/TCP supports the same request through signed user delegation. The regression source exercises original success replay after an opposite transition, stale failure replay, actor and payload mismatch. The native admin now dispatches both status command kinds through the selected port and one tenant/actor-scoped journal, retaining the exact decision before dispatch and clearing only an acknowledged terminal outcome. No direct administrative write remains. Mounted browser, TCP and PostgreSQL verification remains pending. A delayed retry after an intervening opposite transition
+must replay the old receipt rather than overwrite the newer decision. The local
+journal now uses strict IndexedDB compare/exchange and migrates exact previous
+session records. Storage conflicts retain both records and fail closed; clearing
+site data, eviction or switching browser profiles can still lose local recovery.
+Exact concurrent retries are safe at the owner, not serialized across the network.
+Browser concurrency, reload and migration regression sources
+cover retained payload identity and stale detail admission. Build, tests and
+mounted transport/storage acceptance not executed.

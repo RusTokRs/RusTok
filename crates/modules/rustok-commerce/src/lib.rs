@@ -17,6 +17,7 @@
 #![allow(clippy::collapsible_if)]
 
 /// Runtime module dependencies in registration order.
+#[cfg(feature = "server")]
 pub const RUNTIME_DEPENDENCIES: &[&str] = &[
     "tenant",
     "cart",
@@ -30,48 +31,76 @@ pub const RUNTIME_DEPENDENCIES: &[&str] = &[
     "fulfillment",
 ];
 
+#[cfg(feature = "server")]
 mod collection_translation_changes;
+#[cfg(feature = "server")]
 mod collection_translation_progress;
+#[cfg(feature = "server")]
 mod collection_translation_progress_target;
+#[cfg(feature = "server")]
 mod collection_translation_target;
+#[cfg(feature = "server")]
 pub mod controllers;
+#[cfg(feature = "server")]
 pub mod dto;
+#[cfg(feature = "server")]
 pub mod entities;
+#[cfg(feature = "server")]
 pub mod error;
+#[cfg(feature = "server")]
 pub mod fba;
+#[cfg(feature = "server")]
 pub mod graphql;
+#[cfg(feature = "server")]
 pub mod graphql_runtime;
+#[cfg(feature = "migrations")]
 pub mod migrations;
+#[cfg(feature = "server")]
 pub mod module;
+#[cfg(feature = "server")]
 pub mod openapi;
+#[cfg(feature = "server")]
 pub mod services;
+#[cfg(feature = "server")]
 pub mod state_machine;
+#[cfg(feature = "server")]
 mod storefront_channel;
+#[cfg(feature = "server")]
 pub use storefront_channel::{admit_storefront_buyer_request, admit_storefront_cart_request};
+#[cfg(feature = "server")]
 pub mod storefront_cart_runtime;
+#[cfg(feature = "server")]
 mod storefront_checkout_pricing;
+#[cfg(feature = "server")]
 pub use storefront_checkout_pricing::{
     prepare_storefront_cart_context, read_storefront_cart_line_quote,
 };
 #[path = "storefront_checkout_runtime_mounted.rs"]
+#[cfg(feature = "server")]
 pub mod storefront_checkout_runtime;
+#[cfg(feature = "server")]
 mod storefront_shipping;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "server"))]
 extern crate self as rustok_commerce;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "server"))]
 mod contract_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "server"))]
 mod state_machine_proptest;
 
+#[cfg(feature = "server")]
 pub use collection_translation_changes::{
     CollectionTranslationChangeLifecycle, CollectionTranslationChangeRecord,
     MAX_COLLECTION_TRANSLATION_CHANGE_PAGE,
 };
+#[cfg(feature = "server")]
 pub use collection_translation_progress_target::CommerceCollectionTranslationTargetProvider;
+#[cfg(feature = "server")]
 pub use error::{CommerceError, CommerceResult};
+#[cfg(feature = "server")]
 pub use services::checkout_execution_admission_port;
+#[cfg(feature = "server")]
 pub use services::{
     ApplyOrderChangeResult, BeginCheckoutOperation, BeginReturnCompletionOperation,
     CheckoutCompensationError, CheckoutCompensationResult, CheckoutCompensationService,
@@ -143,20 +172,25 @@ pub use services::{
     MarketplaceReversalOperatorError, MarketplaceReversalOperatorResult,
     MarketplaceReversalOperatorService,
 };
+#[cfg(feature = "server")]
 pub use services::{
     FulfillmentOrchestrationError, FulfillmentOrchestrationService,
     JournaledFulfillmentOrchestrationService,
 };
+#[cfg(feature = "server")]
 pub use services::{
     InventoryShipmentStockPort, fulfillment_admin_command_runtime, fulfillment_service,
     inventory_shipment_stock_port,
 };
+#[cfg(feature = "server")]
 pub use services::{
     ManualShipmentCommand, OrchestratedOrderAdminCommandPort, OrderCancellationOrchestrator,
     OrderShipmentProjector, ProjectingFulfillmentAdminCommandPort, ShipmentTruth,
     orchestrated_order_admin_command_runtime, projecting_fulfillment_admin_command_runtime,
     shipment_truth,
 };
+#[cfg(feature = "server")]
 pub(crate) use storefront_checkout_pricing::StorefrontCheckoutPricingResolver;
 
+#[cfg(feature = "server")]
 pub use module::CommerceModule;

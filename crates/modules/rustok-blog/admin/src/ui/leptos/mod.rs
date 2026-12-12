@@ -58,6 +58,7 @@ pub fn BlogAdmin() -> impl IntoView {
     let creation_scope =
         RwSignal::new(None::<(core::EditorPrincipal, core::creation::CreationScope)>);
     let creation_load = RwSignal::new(uuid::Uuid::new_v4());
+    let pending_edit = RwSignal::new(None::<core::creation::PendingEdit>);
     let editor_session = RwSignal::new(crate::core::PostEditorSession::Creating);
     let editor_request = RwSignal::new(None::<core::EditorRequest>);
     let editing_post_id = Signal::derive(move || {
@@ -91,6 +92,16 @@ pub fn BlogAdmin() -> impl IntoView {
         "blog.editor.creationStorage",
         "Post creation recovery is unavailable. Reload this tab to try again.",
     ));
+    let edit_storage_issue = StoredValue::new(t(
+        ui_locale.as_deref(),
+        "blog.editor.editStorage",
+        "Post edit recovery is unavailable. Reload this tab to try again.",
+    ));
+    let edit_notice = StoredValue::new(t(
+        ui_locale.as_deref(),
+        "blog.editor.editUnknown",
+        "Edit is unconfirmed. Save again to retry the original request, not the displayed snapshot.",
+    ));
     let creation_notice = StoredValue::new(t(
         ui_locale.as_deref(),
         "blog.editor.creationUnknown",
@@ -118,6 +129,7 @@ pub fn BlogAdmin() -> impl IntoView {
         move |_| {
             creation_load.set(uuid::Uuid::new_v4());
             creation_scope.set(None);
+            pending_edit.set(None);
             editor_request.set(None);
             set_busy_key.set(None);
             busy_request.set(None);
@@ -281,6 +293,9 @@ pub fn BlogAdmin() -> impl IntoView {
         let token_value = token.get_untracked();
         let tenant_value = tenant.get_untracked();
         let ui_locale = edit_post_locale.clone();
+        let principal = editor_principal.get_untracked();
+        let scope_token = token_value.clone();
+        let scope_tenant = tenant_value.clone();
         let request = core::EditorRequest::new(Some(post_id.clone()), requested_locale.clone());
         let edit_busy_key = core::busy_key_for_edit(post_id.as_str());
         editor_request.set(Some(request.clone()));
@@ -328,6 +343,28 @@ pub fn BlogAdmin() -> impl IntoView {
                                     .accepts_post(editor_request.get_untracked().as_ref(), &post)
                             {
                                 apply_post_to_form(form_setters, &post);
+                                let scope_result = transport::fetch_creation_scope(scope_token, scope_tenant).await;
+                                if !request.is_current(editor_request.try_get_untracked().flatten().as_ref())
+                                    || editor_principal.try_get_untracked().as_ref() != Some(&principal)
+                                {
+                                    release_busy_request(busy_request, set_busy_key, &request);
+                                    return;
+                                }
+                                match (scope_result, uuid::Uuid::parse_str(&post.id)) {
+                                    (Ok(scope), Ok(id)) if scope.matches_actor(principal.actor_id.as_deref()) => {
+                                        match transport::creation_journal::load_edit(scope, id) {
+                                            Ok(saved) => {
+                                                if saved.is_some() {
+                                                    set_save_notice.set(Some(edit_notice.get_value()));
+                                                }
+                                                pending_edit.set(saved);
+                                                creation_scope.set(Some((principal.clone(), scope)));
+                                            }
+                                            Err(_) => set_submit_error.set(Some(WritePathIssue::new(edit_storage_issue.get_value()))),
+                                        }
+                                    }
+                                    _ => set_submit_error.set(Some(WritePathIssue::new(edit_storage_issue.get_value()))),
+                                }
                             }
                         }
                         (Ok(view_model), None) => {
@@ -415,7 +452,16 @@ pub fn BlogAdmin() -> impl IntoView {
         let locale_value = locale.get_untracked();
         let pending = editor_session.with_untracked(|s| s.pending_creation().cloned());
         let is_retry = pending.is_some();
-        let command = match pending {
+        let recovered_edit = pending_edit.get_untracked();
+        let command = if let Some(saved) = &recovered_edit {
+            Ok(core::BlogPostSaveCommand {
+                operation: core::BlogPostSaveOperation::Update {
+                    post_id: saved.post_id.to_string(),
+                    update: saved.update.clone(),
+                },
+                busy_key: core::busy_key_for_save(Some(saved.post_id.to_string().as_str())),
+            })
+        } else { match pending {
             Some(draft) => Ok(core::BlogPostSaveCommand {
                 operation: core::BlogPostSaveOperation::Create(draft),
                 busy_key: core::busy_key_for_save(None),
@@ -451,7 +497,7 @@ pub fn BlogAdmin() -> impl IntoView {
                     "Canonical slug is required",
                 ),
             ),
-        };
+        }};
         let command = match command {
             Ok(command) => command,
             Err(issue) => {
@@ -465,7 +511,7 @@ pub fn BlogAdmin() -> impl IntoView {
         let tenant_value = tenant.get_untracked();
         let write_token = token_value.clone();
         let write_tenant = tenant_value.clone();
-        let (write, retained) = match command.operation {
+        let (write, retained, retained_edit) = match command.operation {
             core::BlogPostSaveOperation::Create(draft) => {
                 let Some((_, scope)) = creation_scope
                     .get_untracked()
@@ -489,21 +535,41 @@ pub fn BlogAdmin() -> impl IntoView {
                         draft.clone(),
                     )),
                     Some((scope, draft)),
+                    None,
                 )
             }
-            core::BlogPostSaveOperation::Update { post_id, update } => (
-                Either::Right(async move {
-                    transport::update_post(write_token, write_tenant, post_id.clone(), update)
-                        .await
-                        .map(|()| crate::model::BlogPostCreationOutcome::Created(post_id))
-                }),
-                None,
-            ),
+            core::BlogPostSaveOperation::Update { post_id, update } => {
+                let Some((_, scope)) = creation_scope
+                    .get_untracked()
+                    .filter(|(loaded, _)| loaded == &principal)
+                else { return; };
+                let Ok(id) = uuid::Uuid::parse_str(&post_id) else {
+                    set_submit_error.set(Some(WritePathIssue::new(edit_storage_issue.get_value())));
+                    return;
+                };
+                if editing_post_id.get_untracked().as_deref() != Some(post_id.as_str()) {
+                    return;
+                }
+                let edit = recovered_edit.clone().unwrap_or(core::creation::PendingEdit {
+                    post_id: id, requested_locale: locale_value.clone(), update,
+                });
+                if edit.post_id != id || transport::creation_journal::retain_edit(scope, &edit, recovered_edit.is_some()).is_err() {
+                    creation_scope.set(None);
+                    set_submit_error.set(Some(WritePathIssue::new(edit_storage_issue.get_value())));
+                    return;
+                }
+                pending_edit.set(Some(edit.clone()));
+                (
+                    Either::Right(transport::update_post(write_token, write_tenant, scope, post_id, edit.update.clone())),
+                    None,
+                    Some((scope, edit)),
+                )
+            }
         };
 
-        let reload_locale = retained
-            .as_ref()
-            .map_or(locale_value, |(_, draft)| draft.locale.clone());
+        let reload_locale = retained_edit.as_ref().map(|(_, edit)| edit.requested_locale.clone())
+            .or_else(|| retained.as_ref().map(|(_, draft)| draft.locale.clone()))
+            .unwrap_or(locale_value);
         let request =
             core::EditorRequest::new(editing_post_id.get_untracked(), reload_locale.clone());
         editor_request.set(Some(request.clone()));
@@ -521,12 +587,20 @@ pub fn BlogAdmin() -> impl IntoView {
                 release_busy_request(busy_request, set_busy_key, &request);
                 return;
             }
-            let cleanup_failed = retained.as_ref().is_some_and(|(scope, draft)| {
+            let creation_cleanup_failed = retained.as_ref().is_some_and(|(scope, draft)| {
                 result.is_ok() && transport::creation_journal::clear(*scope, draft).is_err()
             });
+            let edit_cleanup_failed = retained_edit.as_ref().is_some_and(|(scope, edit)| {
+                result.is_ok() && transport::creation_journal::clear_edit(*scope, edit).is_err()
+            });
+            let cleanup_failed = creation_cleanup_failed || edit_cleanup_failed;
             if cleanup_failed {
                 creation_scope.set(None);
-                set_submit_error.set(Some(WritePathIssue::new(storage_issue.get_value())));
+                set_submit_error.set(Some(WritePathIssue::new(if edit_cleanup_failed {
+                    edit_storage_issue.get_value()
+                } else { storage_issue.get_value() })));
+            } else if result.is_ok() && retained_edit.is_some() {
+                pending_edit.set(None);
             }
             match result {
                 Ok(crate::model::BlogPostCreationOutcome::Created(post_id)) => {
@@ -582,7 +656,9 @@ pub fn BlogAdmin() -> impl IntoView {
                     }
                 }
                 Err(err) => {
-                    if editor_session.with_untracked(|s| s.pending_creation().is_some()) {
+                    if pending_edit.get_untracked().is_some() {
+                        set_save_notice.set(Some(edit_notice.get_value()));
+                    } else if editor_session.with_untracked(|s| s.pending_creation().is_some()) {
                         set_save_notice.set(Some(creation_notice.get_value()));
                     }
                     set_submit_error.set(Some(core::blog_post_transport_failure_issue(
@@ -800,9 +876,8 @@ pub fn BlogAdmin() -> impl IntoView {
         loaded_post,
         editor_session,
         save_notice,
-        creation_blocked: Signal::derive(move || {
-            editing_post_id.get().is_none() && creation_scope.get().is_none()
-        }),
+        creation_blocked: Signal::derive(move || creation_scope.get().is_none()),
+        edit_pending: Signal::derive(move || pending_edit.get().is_some()),
     })
     .into_any()
 }

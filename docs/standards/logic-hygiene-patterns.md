@@ -20,6 +20,20 @@ Run [Doctor coverage](#doctor-coverage) for the current detection mode of every
 pattern ID in this file. The examples below apply whether the rule has an
 automatic diagnostic or requires evidence from the owner.
 
+### P-UI-RETIRED-JOURNAL-ACKNOWLEDGEMENT — Fence cleanup before storage mutation
+
+- **Category / dimensions:** UI command recovery, asynchronous ordering and ABA.
+- **Failure:** a late Blog moderation completion could clear session storage
+  before checking the live screen identity. A reopened screen could already
+  hold the exact same command and then fail its predecessor check on retry.
+- **Correction:** check the current attempt epoch or journal instance before
+  calling exact-predecessor cleanup (`if current_attempt != submitted_attempt {
+  return; }`). Leave retired results for explicit owner replay of the same key.
+  A command ID alone cannot distinguish two screen instances recovering it.
+- **Detection:** `rg -n 'clear_moderation|acknowledgeIfCurrent|journal\.clear' crates/modules/rustok-blog/admin/src apps/next-admin/packages/blog/src`.
+- **Evidence:** Blog Leptos and Next moderation lifecycle; regression sources
+  authored, not executed.
+
 ### P-SQL-LOCKED-BATCH-MATERIALIZATION — Freeze selected candidates
 
 - **Category / dimensions:** persistence, bounded mutations and concurrency.
@@ -395,6 +409,7 @@ without evidence of a failure is recorded separately below.
 | `P-AUTH-UNCONFIRMED-LOGOUT-INTENT` | Leptos unmounted the menu holding logout feedback, and background renewal could reopen the protected screen after an unconfirmed exit. Keep the intent on the provider, hide protected content and suspend renewal; allow only an explicit retry of the same captured scope, tenant and session lineage. A conflict or abandoned operation must not retarget the logout. Detect with `rg -n 'SignOutUnconfirmed|logout_retry_target' crates/modules/rustok-auth/ui apps/admin`. Category: authentication. Dimensions: outcome integrity, intent retention and scope. | [Auth provider](../../crates/modules/rustok-auth/ui/src/ui/leptos/context.rs), [Admin host](../../apps/admin/src/app/router.rs) |
 | `P-AUTH-REST-ERROR-BOUNDARY` | A native Auth relay copied arbitrary upstream error bodies into server-function errors and inferred status from their prose. Preserve the numeric upstream error status without reading the body, classify invalid acknowledgements as 502 and map login 401 separately from other unauthorized requests. Detect with `rg -n 'decode_auth_rest|map_server_auth_error' crates/modules/rustok-auth/ui/src/transport`. Category: transport diagnostics; dimensions: error classification and privacy. Regression sources authored, unrun. | [Native Auth relay](../../crates/modules/rustok-auth/ui/src/transport/native_server_adapter.rs) |
 | `P-AUTH-GRAPHQL-ERROR-METADATA` | The Leptos Auth adapter discarded stable GraphQL error codes and inferred authentication failure from message text. It could also lose a numeric HTTP status when its string included a reason phrase. Use metadata-preserving execution and map the owner's closed codes and numeric transport status, never localized prose. Unknown errors stay unclassified as bad-gateway failures, without retry. Detect with `rg -n 'execute_with_metadata|map_graphql_auth_error' crates/modules/rustok-auth/ui/src/transport/graphql_adapter.rs`. Category: transport diagnostics; dimensions: error classification and localization. Regression sources authored, unrun. | [Leptos Auth GraphQL](../../crates/modules/rustok-auth/ui/src/transport/graphql_adapter.rs) |
+| `P-RBAC-PUBLIC-ERROR-PROJECTION` | The RBAC GraphQL bridge returned host diagnostics as public error messages, and browser dialogs echoed arbitrary transport errors. Log internal diagnostics at the owner boundary, retain the public error code, and display details only for recognized owner refusals. An unavailable receipt is not evidence of rollback; check authoritative state before retrying. Detect with `rg -n -e map_role_write_error -e roleMutationFailureDetail -e public_owner_error crates/modules/rustok-rbac apps/next-admin/packages/rbac`. Category: transport diagnostics; dimensions: privacy and outcome integrity. | [Owner GraphQL](../../crates/modules/rustok-rbac/src/graphql/mutation.rs), [Leptos projection](../../crates/modules/rustok-rbac/admin/src/transport/mod.rs), [Next projection](../../apps/next-admin/packages/rbac/src/api/mutation-error.ts) |
 | `P-AUTH-GRAPHQL-REDIRECT-BOUNDARY` | Sensitive Auth GraphQL operations inherited the generic client's redirect policy. Use the explicit no-redirect transport, with no ambient cookies or caching for browser Fetch and only an explicitly supplied bearer for authenticated reads. Reject before issuing a follow-up, not just after inspecting the final URL; do not silently fall back to the default client. Detect with `rg -n 'execute_without_redirects_metadata|RequestRedirect::Error' crates/ui/rustok-graphql/src crates/modules/rustok-auth/ui/src`. Category: transport security; dimensions: endpoint authority and credential handling. Regression source authored, unrun. | [Shared GraphQL client](../../crates/ui/rustok-graphql/src/lib.rs), [Auth GraphQL adapter](../../crates/modules/rustok-auth/ui/src/transport/graphql_adapter.rs) |
 | `P-AUTH-CLIENT-ACCESS-DEADLINE` | Leptos derived the local access deadline from receipt time and the response TTL alone, so transport delay could extend the projection beyond the JWT's own expiry. Cap the deadline at the earlier of receipt TTL and the parsed JWT expiry, reject malformed or expired receipts, and choose cookie refresh rather than a current-user read when restoring a near-expiry projection. Next Admin also retains the earlier absolute access deadline and the separately issued refresh deadline from receipt time. It refuses publication if either no longer has a usable lifetime, without restarting either TTL when it writes cookies. The parsed claim is never authentication authority. Detect with `rg -n 'access_session_deadline|restore_needs_refresh|accessExpiresAtMs|refreshExpiresAtMs' crates/modules/rustok-auth/ui/src apps/next-admin/src/shared/api`. Category: credential lifecycle; dimensions: temporal bounds and restoration. Regression sources authored, unrun. | [Leptos session transport](../../crates/modules/rustok-auth/ui/src/transport/mod.rs), [Restore path](../../crates/modules/rustok-auth/ui/src/ui/leptos/context.rs) |
 | `P-PROFILES-PREFERRED-LOCALE-WRITE` | Updating the preference could strand the only localized profile copy and return an error after the preference had already committed. Check that the new preferred/default locale order can still resolve a copy before writing. Both storefronts submit on behalf of the current owner, render only confirmed receipts, and keep the interface locale separate. Category: profile settings; dimensions: mutation preconditions, identity and transport receipts. | [Profiles locale write](../../crates/modules/rustok-profiles/src/locale_write.rs) |
@@ -4838,3 +4853,140 @@ on every error. Owner-side build/deployment admission remains separate.
 Source: [manifest mutations](../../apps/server/src/modules/manifest/mod.rs),
 [Forum regression](../../apps/server/src/modules/manifest/tests.rs).
 Regression source authored, not executed.
+
+### P-POISON-CHOICE-ATOMICITY — cross-store terminal choice before external send
+
+Category: durable consumers. Dimensions: concurrency, identity, external effects.
+An owner receipt and a neutral exact-byte receipt are alternative terminal
+choices for the same physical source. An unlocked pair of lookups cannot
+exclude concurrent reservation. Take the common group/source-coordinate
+transaction fence before either receipt's row locks; read the competing owner
+through its read port on the same transaction at READ COMMITTED. Commit before
+physical publication; never hold the fence across broker I/O. Stop old writers
+before rollout. Broker-delivered owner mutation admission must share the fence
+and atomically commit a positive physical completion (without duplicating raw
+payload) with the durable effect and any source retention obligations. Both
+poison stores must reject that completion. Historical logical receipts alone
+cannot reconstruct physical coordinates; independent replay is a separate scope.
+State transitions must fence exact source coordinates and bytes, not merely a
+logical owner key. Sources: [connector receipt](../../crates/modules/rustok-iggy-connector/src/consumer_poison_receipt.rs),
+[Social Graph receipt](../../crates/modules/rustok-social-graph/src/index_dlq_receipt.rs).
+PostgreSQL concurrency and SQLite exact transition regression sources authored, unrun.
+
+### P-STORAGE-RECONCILIATION-OBSERVATION — bounded recovery and stale probes
+
+- **Category:** recovery scheduling and concurrent external observations.
+- **Observed defect:** Media's delete-first bounded query could indefinitely starve ready checks; failed staging cleanup remained at the head of the expiry queue. Concurrent stale results could overwrite newer reconciliation diagnostics or count a deletion twice, and a DELETE acknowledgement was recorded without checking absence.
+- **Remediation:** Rotate eligible rows by persisted observation time and stable identity; condition result mutations on the observed row identity, lifecycle and progress. Preserve the asset transaction for unavailable-source propagation. Require HEAD NotFound after DELETE before recording absence; a point-in-time observation is not a provider-side durability or late-writer fence. Source regression authored, unrun.
+- **Detect:** `rg -n 'reconciliation_snapshot|delete_and_confirm_absence|reconciliation_rows|reconcile_upload_sessions' crates/modules/rustok-media/src/service.rs`.
+
+### P-STORAGE-WRITE-INTENT-PUBLICATION — persist external object identity before PUT
+
+- **Category:** external side effects, cancellation, and atomic publication.
+- **Observed defect:** Media originals and renditions wrote bytes before the SQL transaction that first recorded their identity. Process death or an unavailable database could leave an unindexed object. Compensation based on an absent blob read could not fence an uncertain commit.
+- **Remediation:** Persist the owner-local identity before conditional create, acknowledge completed writes separately, consume the written intent atomically with publication, and claim the same intent before compensation. Only reclaim confirmed writes; preserve ambiguous PUT evidence and require a canonical exact key, no published blob, and HEAD absence before removing the intent. This is not a global ledger or a provider quiescence certificate. Regression sources unrun.
+- **Detect:** `rg -n 'write_unpublished_object|consume_object_write_intent|reconcile_object_write_intents' crates/modules/rustok-media/src/service.rs`.
+
+### P-STORAGE-PROCESSING-ATTEMPT-FENCE — transient conflicts must not poison retry receipts
+
+- **Category:** recovery, state transitions, and command idempotency.
+- **Observed defect:** Media Finalizing uploads could not be reclaimed while unexpired. Failure settlement lacked attempt identity, and a temporary in-progress conflict could be persisted as a terminal owner receipt. Renditions previously fenced settlement by timestamp rather than a distinct attempt identity.
+- **Remediation:** Grant a new UUID per claim, allow stale takeover within the owner lifecycle, require the exact tenant and attempt in success/failure updates, and mark processing conflicts retryable so the same command receipt can resume. Retain terminal expiry and validation. Takeover does not revoke already dispatched I/O; use distinct object keys and owner-local write intents. Source regressions unrun.
+- **Detect:** `rg -n 'AttemptId|UPLOAD_FINALIZATION_LEASE_SECONDS|RenditionInProgress' crates/modules/rustok-media/src`.
+
+### P-STORAGE-INVENTORY-OBSERVATION — inventory is not deletion authority
+
+- **Category:** recovery and storage ownership.
+- **Observed defect:** Media previously reconciled only known metadata; historical orphan objects and unresolved PUTs without visible objects had no bounded operator inventory. A missing metadata match or a single HEAD NotFound can be a concurrent or delayed-write observation, not proof that cleanup is safe.
+- **Remediation:** Keep the inventory owner-local and read-only, require a tenant prefix, reconstruct canonical keys, check exact keys and identities across owner tables, and report both visible objects and unresolved journal samples. Bound sample memory independently of traversal; fail on list/DB errors. Require external quiescence and exact revalidation for deletion. Source regressions unrun.
+- **Detect:** `rg -n 'inventory_storage|canonical_id|UnconfirmedPutObservation' crates/modules/rustok-media/src`.
+
+### P-STORAGE-ATTACHED-REPLAY-VERIFICATION — Metadata replay is not physical byte evidence
+
+- **Category / dimensions:** storage integrity, retry completeness, bounded reads.
+- **Failure:** Registry HTTP upload and platform authoring skipped storage on
+  an attached replay; a successful database receipt could conceal missing or
+  corrupt bytes. Collision reads also buffered an unbounded second body.
+- **Canonical correction:** authorize the canonical slot, conditionally create
+  only an unattached object and verify its actual complete bytes against the
+  bounded upload on every attempt. An attached replay must never recreate or
+  overwrite missing/corrupt bytes.
+- **Detection:** `rg -n 'artifact_already_attached|stage_publish_artifact_bytes' crates/modules/rustok-modules apps/server/src`.
+- **Evidence:** [owner staging](../../crates/modules/rustok-modules/src/governance/upload.rs),
+  [HTTP adapter](../../apps/server/src/services/registry_governance/publishing.rs),
+  [platform authoring](../../crates/modules/rustok-modules/src/authoring.rs).
+  Source regression authored, not executed.
+
+### P-SNAPSHOT-COLLECTION-SCAN-PRIORITY — Apply eligibility before a bounded scan
+
+- **Category / dimensions:** lifecycle progress, bounds, retention.
+- **Failure:** Snapshot GC ordered all ready rows by age before applying its
+  1,000-row scan limit. Old legal holds and future retention deadlines could
+  indefinitely hide newer eligible snapshots.
+- **Canonical correction:** prioritize durable interrupted claims, then rows
+  satisfying local retention predicates, then retained rows. Preserve the
+  policy decision and the locked precondition recheck before deletion.
+- **Detection:** `rg -n 'MAX_SNAPSHOT_COLLECTION_SCAN|load_collection_candidates' crates/modules/rustok-modules/src/data_snapshot.rs`.
+- **Evidence:** [snapshot collection and regression](../../crates/modules/rustok-modules/src/data_snapshot.rs).
+  Source regression authored, not executed.
+
+
+### P-SNAPSHOT-RECOVERY-FAILURE-ISOLATION — Preserve independent durable work
+
+- **Category / dimensions:** lifecycle progress, failure propagation, bounded storage reads.
+- **Failure:** one failed snapshot collection or copy-intent verification
+  prevented later independent work; a single reconciliation transaction
+  could roll back already verified receipts. Unbounded object reads and late
+  restore quota checks admitted unnecessary memory and storage side effects.
+- **Canonical correction:** keep per-claim completion independent and report
+  the first failure after the bounded sweep. Verify exact metadata again
+  before committing each receipt. Bound object reads by owner size and
+  digest; validate the locked manifest and quota before reserving copy work.
+- **Detection:** `rg -n 'reconcile_stale_intents|collect_candidate|read_verified_snapshot_object' crates/modules/rustok-modules/src`.
+- **Evidence:** [snapshot service](../../crates/modules/rustok-modules/src/data_snapshot.rs),
+  [copy-intent reconciliation](../../crates/modules/rustok-modules/src/data_snapshot_intents.rs).
+  Source regressions authored, not executed.
+
+
+### P-SNAPSHOT-RESTORE-REPLAY-AFTER-LOCK — Serialize by immutable identity
+
+- **Category / dimensions:** idempotency, concurrency, lifecycle.
+- **Failure:** a restore checked its receipt before acquiring a target lock
+  filtered by mutable staging status; a concurrent successful restore could
+  advance the target to verified and cause an exact retry to fail.
+- **Canonical correction:** lock immutable tenant/owner/namespace identity,
+  re-read the exact operation receipt, then check staging, contract, revision
+  and reference predicates. Apply the same fence at final commit. A failed
+  copy may recover only an exact committed receipt.
+- **Detection:** `rg -n 'admit_restore_namespace|find_restore_operation_in' crates/modules/rustok-modules/src/data_snapshot.rs`.
+- **Evidence:** [restore admission and regression](../../crates/modules/rustok-modules/src/data_snapshot.rs).
+  Source regression authored, not executed.
+
+### P-SNAPSHOT-SCAN-CONTINUATION — Persist progress independently of claim success
+
+- **Category / dimensions:** bounded maintenance, concurrency, lifecycle.
+- **Failure:** always selecting the first bounded page left later work
+  inaccessible behind permanently retained or failing rows.
+- **Canonical correction:** use an exclusive live keyset and persist the last
+  examined position, including retained and failed entries. Advance using a
+  revision compare-and-set, wrap at the end, and never treat scan progress as
+  deletion or publication authority.
+- **Detection:** `rg -n 'load_scan_checkpoint_on|advance_scan_checkpoint' crates/modules/rustok-modules/src`.
+- **Evidence:** [checkpoint owner](../../crates/modules/rustok-modules/src/data_snapshot_scan.rs),
+  [collection](../../crates/modules/rustok-modules/src/data_snapshot.rs),
+  [copy intents](../../crates/modules/rustok-modules/src/data_snapshot_intents.rs).
+  Source regression authored, not executed.
+
+### P-RESTORE-CANCEL-BEFORE-EFFECT — Serialize release with first durable copy
+
+- **Category / dimensions:** cancellation, lifecycle, external effects.
+- **Failure:** releasing an abandoned restore hold without proving copy
+  admission has stopped can race an already reserved external write.
+- **Canonical correction:** authorize the exact cancellation, serialize
+  with target admission and the durable hold, prove absence of all copy
+  intents, commit terminal cancellation evidence and release together.
+  First-copy admission locks/checks the same hold. Existing reservations
+  are uncertain effects, not safe-to-delete or safe-to-release evidence.
+- **Evidence:** [snapshot owner](../../crates/modules/rustok-modules/src/data_snapshot.rs),
+  [database fence](../../crates/modules/rustok-modules/src/migrations/m20261212_000305_restore_cancel_before_copy.rs).
+  This rule covers standalone pre-copy cancellation only.

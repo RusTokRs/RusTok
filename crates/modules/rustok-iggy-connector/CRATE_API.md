@@ -30,6 +30,13 @@ method.
 - `pub trait MessageSubscriber`, `pub trait ConsumerCursor`
 - `IggyConnector::committed_group_offsets` observes stored group offsets on the admitted broker connection and rejects topic-incarnation changes during the read.
 - `IggyConnector::capture_group_boundary` captures the existing paused group's partition tails as a `ConsumerGroupBoundary`. `initialize_group_boundary` uses a temporary exclusive membership and commits broker-issued checkpoints at those exact positions.
+- `ExternalConnector::admit_existing_topology` reads and admits only existing
+  topics with matching policy and incarnation, without creating or updating
+  broker resources. It is used by the offline observer.
+- `IggyConnector::verify_paused_group_drain` is a separate read-only check
+  requiring zero group members, complete retained history, exact committed
+  offsets (including absent offsets on empty partitions), and stable topic,
+  partition and group observations. It neither joins nor seeds the group.
 - `IggyConnector::verify_initialized_group_boundary` checks a running group's saved identity and verifies that each initial position is covered by its stored offset.
 - `pub struct SubscriberMessage`, `SubscriberMessageMetadata`
 - `pub enum ConnectorError`
@@ -72,6 +79,16 @@ method.
 
 ### Input DTOs/Commands
 - Connector DTO changes remain breaking changes and require synchronized transport adapters.
+- `ConsumerPoisonReceiptStore::has_receipts_for_group_on` is a transaction-local
+  existence check for physical receipt history. It does not infer route identity,
+  authorize adoption, or mutate receipts.
+- `lock_receipts_for_offline_reconciliation_on` acquires a PostgreSQL
+  transaction-scoped non-waiting table lock that excludes neutral receipt
+  writes during offline owner reconciliation. It is not runtime admission or
+  broker quiescence proof; callers must arrange the maintenance window.
+- `has_unacknowledged_receipts_for_group_on` checks for any non-acknowledged
+  neutral result, including published but unsettled bookkeeping, under the
+  offline caller's receipt write exclusion. It is not broker drain proof.
 - `ConsumerPoisonIdentity` requires a non-nil deterministic delivery UUID, bounded consumer group/stream/topic, positive partition, representable offset, and exact payload bytes; an empty payload is valid. Its fields are private after construction and exposed read-only.
 - `reserve_and_claim` requires one stable bounded error code, positive observed delivery-attempt count, non-nil publisher identity, and a whole-second lease between 1 and 86400 seconds.
 - `ConsumerPoisonReceiptInspector::summarize` requires the same bounded, trimmed, control-character-free consumer-group identity used by durable receipts.
@@ -81,7 +98,7 @@ method.
 - `Bundled` is unavailable on Windows because upstream `iggy-server` does not support that operating system; Windows deployments use `External`.
 - Persistent consumer groups require TCP. `External` supports SDK TLS options; `Bundled` keeps broker/client loopback-only and rejects TLS bootstrap.
 - Initial TCP connection attempts follow configured address order with a three-second limit per address. The admitted client keeps its SDK reconnect policy.
-- A persistent cursor commits the SDK checkpoint associated with the exact token issued for its outstanding delivery. Redelivery at the same partition and offset issues a fresh token. Durable owner receipts continue to use the stable broker position and event identity.
+- A persistent cursor commits the SDK checkpoint associated with the exact token issued for its outstanding delivery. Redelivery at the same partition and offset issues a fresh token. Durable owner receipts continue to use the stable broker position and event identity. Persistent cursor initialization checks the admitted topic before and after SDK initialization; each delivered message and ACK requires a fresh matching topic observation. A failed cursor observation invalidates the cursor until closed/reopened. This does not establish group incarnation, a broker-issued fence, or a non-replayable offset.
 - Persisted external credentials are resolver/key references; plaintext passwords are resolved only inside server runtime.
 - Poison receipt source coordinates are unique. Reuse with another deterministic delivery UUID or exact payload fails closed as an identity conflict. The UUID itself is also globally bound to one set of source coordinates and bytes.
 - Stable error code and delivery-attempt count are first-observed diagnostics retained on initial reservation. Later decoder classification or retry-count changes do not redefine the connector delivery identity.
@@ -100,3 +117,10 @@ method.
 - Receipt and inspection errors expose bounded codes under `iggy.connector.poison_*` for invalid identity, identity conflict, invalid stored state, lost claim, and storage failure.
 - Only lost-claim and storage outcomes are classified retryable.
 - Infrastructure details must not leak into domain-facing owner errors.
+
+- `ConsumerPoisonReceiptStore::verify_global_rebind_receipts_on` is a
+  conservative first-route global drain component under offline receipt
+  write exclusion. All neutral decisions must be acknowledged and covered
+  by observed old group/stream/topic/partition tails. Unknown history or
+  reuse of any group with physical neutral history on the target fails
+  closed. It neither deletes receipts nor grants route activation.

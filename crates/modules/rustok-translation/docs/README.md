@@ -239,10 +239,30 @@ owner tables remain canonical.
 New artifacts use the private `translation-exchange/objects/` namespace.
 The backend must implement atomic create-only PUT and atomic replacement.
 Expiry replaces the content with a zero-byte marker at the same key; it does
-not delete that key. `storage_deleted_at` records acknowledged content cleanup,
-not the physical absence of a marker. Retrying an interrupted create verifies
+not delete that key. `storage_deleted_at` is recorded only after HEAD observes
+a zero-byte marker, or NotFound for a legacy delete, not merely a successful
+mutation acknowledgement. A failed or inconclusive observation leaves cleanup
+eligible for retry. Concurrent cleanup cannot overwrite an existing completion
+timestamp. This is a point-in-time observation, not a provider durability
+guarantee or a physical absence claim for a marker. Retrying an interrupted create verifies
 the existing document against the registered length and checksum before
-publishing it.
+publishing it. Fresh PUT acknowledgements also require verified document
+readback before the row becomes ready. GET metadata and range must match the
+registered length; the body is collected incrementally, rejecting an excess
+chunk before copying it and a short stream before parsing. The owner buffer
+is bounded by the registered length and the 8 MiB artifact cap, independently
+of GET headers; transport-level chunk allocation remains backend-owned.
+Read, write and expiry validate the
+exact canonical key derived from the recorded tenant, artifact ID, creation
+date and supported namespace. Noncanonical legacy metadata fails closed and
+needs operator repair; it is never rewritten automatically. Expiry also
+binds the selected key to the database transition and completion. The bounded
+cleanup scan orders due rows by their existing `updated_at`, expiry and ID;
+failed attempts advance the timestamp, including invalid-key observations
+that leave lifecycle state and bytes untouched. The worker reports pending
+cleanup as retryable; an unrelated foreground command skips an invalid
+expired row rather than failing, while database errors still propagate.
+The foreign-key and queue-rotation regressions cover isolation (not executed).
 
 Drain all older application instances and expiry workers before enabling
 instances that issue new keys. Older workers do not recognize markers as

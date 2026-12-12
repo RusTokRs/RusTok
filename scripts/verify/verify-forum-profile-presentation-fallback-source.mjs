@@ -14,24 +14,49 @@ function forbid(text, marker, label) {
   if (text.includes(marker)) throw new Error(`${label}: forbidden ${marker}`);
 }
 
-const forumQuery = read("crates/modules/rustok-forum/src/graphql/query_runtime.rs");
-const presentation = read("crates/modules/rustok-profiles/src/presentation.rs");
-const loader = read("crates/modules/rustok-profiles/src/loader.rs");
+const root = "crates/modules/rustok-forum/src/graphql";
+const query = read(`${root}/query_runtime.rs`);
+const mutation = read(`${root}/mutation.rs`);
+const commands = read(`${root}/content_commands.rs`);
+const authors = read(`${root}/author_profiles.rs`);
+const runtime = read(`${root}/runtime_data.rs`);
+const types = read(`${root}/types.rs`);
+const privacy = read("crates/modules/rustok-profiles/src/privacy.rs");
 const hostPolicy = read("apps/server/src/graphql/profile_summary_policy.rs");
+
+need(query, "load_author_profiles_map(", "Forum query author composition");
+need(query, "Some(tenant.default_locale.as_str())", "Forum query fallback locale");
+need(mutation, "load_mutation_author_profile(", "Forum mutation author composition");
+need(commands, "load_mutation_author_profile(", "Forum quoted-content command author composition");
+need(types, "use rustok_profiles_ports::GqlProfileSummary;", "Forum schema contract");
+need(runtime, "inputs.shared_get::<Arc<dyn ProfileSummaryReader>>()", "Forum deployment binding");
+need(runtime, "self.profile_summary_reader.as_deref()", "Forum reader binding");
+
 for (const marker of [
-  "ProfilePresentationService, ProfileSummaryLoader, ProfileSummaryLoaderKey",
-  "ctx.data_opt::<DataLoader<ProfileSummaryLoader>>()",
-  "loader.load_many(keys).await?",
-  "ProfilePresentationService::new(db.clone())",
+  "runtime.profile_summary_reader()",
+  ".data_opt::<ProfileSummaryAudience>()",
+  ".unwrap_or(ProfileSummaryAudience::Anonymous)",
   ".find_profile_summaries(",
-  ".collect::<HashSet<_>>()",
-]) need(forumQuery, marker, "FORUM-15A Forum profile composition");
+  ".collect::<BTreeSet<_>>()",
+  "summaries.remove(&user_id)",
+  "summary.user_id != user_id",
+  "ForumError::capability_failure(",
+  "returning the command result",
+]) need(authors, marker, "Forum author presentation port");
 
-for (const marker of [
-  "ProfileService::new(db.clone())\n        .find_profile_summaries(",
-  "entities::profile::Entity",
-  "ProfilePrivacyService::new",
-]) forbid(forumQuery, marker, "FORUM-15A Forum must not bypass Profiles presentation owner");
+for (const source of [query, mutation, commands, authors, types]) {
+  for (const marker of [
+    "rustok_profiles::",
+    "ProfileService::new",
+    "ProfilePresentationService::new",
+    "ProfileSummaryLoader",
+    "ProfilePrivacyService::new",
+    "entities::profile::Entity",
+  ]) forbid(source, marker, "Forum GraphQL author presentation must not bypass the port");
+}
 
+need(privacy, "pub use crate::api::ProfileSummaryAudience as ProfileAccessAudience;", "Profiles host audience identity");
+need(hostPolicy, "request.data.insert(audience);", "Profiles request audience binding");
+need(hostPolicy, "TrustedService { actor_id: None }", "Profiles service principals do not claim ownership");
 
-console.log("Forum FORUM-15A profile presentation fallback source: ok");
+console.log("Forum GraphQL author presentation port source verification passed.");

@@ -60,8 +60,25 @@ for (const dependency of [
 }
 requireMatch(
   commerceCargo,
-  /^default\s*=\s*\[\]\s*$/m,
-  "rustok-commerce default feature set must stay marketplace-free",
+  /^default\s*=\s*\["server"\]\s*$/m,
+  "rustok-commerce defaults must enable the base server only",
+);
+for (const feature of ["server", "migrations"]) {
+  forbidMatch(
+    featureBody(commerceCargo, feature),
+    /marketplace-financial|dep:rustok-marketplace/,
+    `base ${feature} must not select marketplace runtime or DDL`,
+  );
+}
+requireMatch(
+  commerceFeature,
+  /"marketplace-financial-migrations"/,
+  "marketplace-financial runtime must include its DDL profile",
+);
+requireMatch(
+  featureBody(commerceCargo, "marketplace-financial-migrations"),
+  /^\s*"migrations"\s*$/,
+  "the marketplace DDL profile must not select any runtime",
 );
 
 const distributionCargo = read("crates/modules/rustok-distribution/Cargo.toml");
@@ -127,7 +144,7 @@ for (const migration of [
 ]) {
   requireMatch(
     migrations,
-    new RegExp(`#\\[cfg\\(feature = "marketplace-financial"\\)\\]\\nmod ${migration};`),
+    new RegExp(`#\\[cfg\\(feature = "marketplace-financial-migrations"\\)\\]\\nmod ${migration};`),
     `${migration} must be excluded from base Commerce migrations`,
   );
 }

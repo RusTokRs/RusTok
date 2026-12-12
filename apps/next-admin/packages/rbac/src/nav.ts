@@ -1,4 +1,5 @@
 import type { NavItem } from '@/types';
+import { RBAC_ROLES_PATH } from '@/shared/lib/rbac-history-route';
 
 export const rbacNavItems: NavItem[] = [
   {
@@ -11,7 +12,7 @@ export const rbacNavItems: NavItem[] = [
       {
         title: 'Roles & Permissions',
         i18nKey: 'roles',
-        url: '/dashboard/roles',
+        url: RBAC_ROLES_PATH,
         shortcut: ['r', 'p']
       }
     ],

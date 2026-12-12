@@ -26,6 +26,24 @@ fn rbac_admin_context_error<E: std::fmt::Debug>(
     ServerFnError::new(public_message)
 }
 
+#[cfg(feature = "ssr")]
+fn rbac_owner_codec_error(
+    error: serde_json::Error,
+    stage: &'static str,
+    public_message: &'static str,
+) -> ServerFnError {
+    // A codec error may include the value that failed to decode. Log the
+    // category and stage, not the value or raw serializer diagnostics.
+    tracing::error!(
+        category = ?error.classify(),
+        stage,
+        code = "rbac.admin_owner_codec_failed",
+        boundary = RBAC_ADMIN_BOUNDARY,
+        "RBAC owner payload could not be encoded or decoded"
+    );
+    ServerFnError::new(public_message)
+}
+
 #[server(prefix = "/api/fn", endpoint = "rbac/bootstrap")]
 pub async fn fetch_bootstrap_native() -> Result<RbacAdminBootstrap, ServerFnError> {
     #[cfg(feature = "ssr")]
@@ -96,7 +114,8 @@ pub async fn fetch_bootstrap_native() -> Result<RbacAdminBootstrap, ServerFnErro
             ));
         }
 
-        let runtime_ctx = expect_context::<HostRuntimeContext>();
+        let runtime_ctx = use_context::<HostRuntimeContext>()
+            .ok_or_else(|| ServerFnError::new("RBAC host context is temporarily unavailable"))?;
         let provider = runtime_ctx
             .shared_get::<RbacModuleAvailabilityHandle>()
             .ok_or_else(|| ServerFnError::new("RBAC module policy is temporarily unavailable"))?;
@@ -183,6 +202,8 @@ pub async fn fetch_bootstrap_native() -> Result<RbacAdminBootstrap, ServerFnErro
 
         let write = RbacWriteCapabilities::from_admitted_permissions(&auth.permissions);
         Ok(RbacAdminBootstrap {
+            role_assignment_history_allowed: !auth.session_id.is_nil()
+                && rustok_rbac::has_role_assignment_history_permission(&auth.permissions),
             write_capabilities: crate::model::RbacWriteCapabilities {
                 manage_role_definitions: write.manage_role_definitions,
                 assign_user_roles: write.assign_user_roles,
@@ -245,8 +266,13 @@ async fn execute_scoped_owner_request(
         return Err(ServerFnError::new(MUTATION_SCOPE_CHANGED));
     }
     let request_context = leptos_axum::extract::<RequestContext>().await.ok();
+    let locale = request_context
+        .as_ref()
+        .map(|context| context.locale.clone());
+    let is_mutation = rustok_graphql::GraphqlRequest::<()>::new(query, None).is_mutation();
 
-    let runtime = expect_context::<HostRuntimeContext>();
+    let runtime = use_context::<HostRuntimeContext>()
+        .ok_or_else(|| ServerFnError::new("RBAC host context is temporarily unavailable"))?;
     let authority = runtime
         .shared_get::<RbacMutationAuthorityHandle>()
         .ok_or_else(|| ServerFnError::new("RBAC mutation authority is temporarily unavailable"))?;
@@ -275,17 +301,32 @@ async fn execute_scoped_owner_request(
         .execute(Request::new(query).variables(Variables::from_json(variables)))
         .await;
     if let Some(error) = response.errors.first() {
+        let extension = |key| match error.extensions.as_ref().and_then(|values| values.get(key)) {
+            Some(async_graphql::Value::String(value)) => Some(value.as_str()),
+            _ => None,
+        };
+        let code = extension("code");
         tracing::warn!(
-            message = %error.message,
-            code = "rbac.admin_owner_request_rejected",
+            owner_code = ?code,
+            code = "rbac.admin_owner_request_failed",
             boundary = RBAC_ADMIN_BOUNDARY,
-            "RBAC admin request was rejected by the owner"
+            "RBAC admin request did not return a confirmed result"
         );
-        return Err(ServerFnError::new(error.message.clone()));
+        return Err(ServerFnError::new(super::public_owner_error(
+            &error.message,
+            code,
+            extension("outcome"),
+            is_mutation,
+            locale.as_deref(),
+        )));
     }
 
     serde_json::to_value(response.data).map_err(|error| {
-        ServerFnError::new(format!("RBAC owner response could not be encoded: {error}"))
+        rbac_owner_codec_error(
+            error,
+            "encode_owner_response",
+            "RBAC owner response could not be read",
+        )
     })
 }
 
@@ -301,7 +342,6 @@ struct OwnerRoleInfo {
     description: Option<String>,
     is_system: bool,
     permissions: Vec<String>,
-    #[serde(default)]
     inactive_permissions: Vec<String>,
 }
 
@@ -338,7 +378,11 @@ fn decode_owner_role_mutation(
         ServerFnError::new("RBAC owner response omitted the role mutation payload")
     })?;
     let payload: OwnerRoleMutationPayload = serde_json::from_value(payload).map_err(|error| {
-        ServerFnError::new(format!("RBAC owner role response was invalid: {error}"))
+        rbac_owner_codec_error(
+            error,
+            "decode_role_mutation",
+            "RBAC role mutation was not confirmed",
+        )
     })?;
     if !payload.success {
         return Err(ServerFnError::new("RBAC owner rejected the role mutation"));
@@ -416,9 +460,21 @@ pub async fn delete_role_native(
     {
         use super::documents::{DELETE_ROLE_MUTATION, DeleteRoleData};
 
-        let variables = serde_json::to_value(&target).map_err(ServerFnError::new)?;
+        let variables = serde_json::to_value(&target).map_err(|error| {
+            rbac_owner_codec_error(
+                error,
+                "encode_delete_role",
+                "RBAC role deletion could not be sent",
+            )
+        })?;
         let data = execute_scoped_owner_request(DELETE_ROLE_MUTATION, variables, scope).await?;
-        let receipt: DeleteRoleData = serde_json::from_value(data).map_err(ServerFnError::new)?;
+        let receipt: DeleteRoleData = serde_json::from_value(data).map_err(|error| {
+            rbac_owner_codec_error(
+                error,
+                "decode_delete_role",
+                "RBAC role deletion was not confirmed",
+            )
+        })?;
         receipt.confirm(&target.target).map_err(ServerFnError::new)
     }
     #[cfg(not(feature = "ssr"))]
@@ -445,8 +501,13 @@ pub async fn assign_user_role_native(
             scope,
         )
         .await?;
-        let receipt: AssignUserRoleData =
-            serde_json::from_value(data).map_err(ServerFnError::new)?;
+        let receipt: AssignUserRoleData = serde_json::from_value(data).map_err(|error| {
+            rbac_owner_codec_error(
+                error,
+                "decode_assign_role",
+                "RBAC role assignment was not confirmed",
+            )
+        })?;
         receipt.confirm(&intent).map_err(ServerFnError::new)
     }
     #[cfg(not(feature = "ssr"))]
@@ -474,7 +535,13 @@ pub async fn assignable_roles_native(
         .await?;
         serde_json::from_value::<AssignableRolesData>(data)
             .map(|response| response.assignable_user_roles)
-            .map_err(ServerFnError::new)
+            .map_err(|error| {
+                rbac_owner_codec_error(
+                    error,
+                    "decode_assignable_roles",
+                    "Assignable roles could not be read",
+                )
+            })
     }
     #[cfg(not(feature = "ssr"))]
     {
@@ -482,5 +549,73 @@ pub async fn assignable_roles_native(
         Err(ServerFnError::new(
             "Native RBAC reads require the SSR adapter",
         ))
+    }
+}
+
+#[server(prefix = "/api/fn", endpoint = "rbac/role-assignment-history")]
+pub async fn role_assignment_history_native(
+    scope: RbacMutationScope,
+    user_id: Option<uuid::Uuid>,
+    actor_id: Option<uuid::Uuid>,
+    after: Option<String>,
+    occurred_from: Option<chrono::NaiveDate>,
+    occurred_through: Option<chrono::NaiveDate>,
+) -> Result<crate::model::RoleAssignmentHistoryPage, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use super::documents::{ROLE_ASSIGNMENT_HISTORY_QUERY, RoleAssignmentHistoryData};
+        let data = execute_scoped_owner_request(
+            ROLE_ASSIGNMENT_HISTORY_QUERY,
+            serde_json::json!({
+                "after": after,
+                "userId": user_id,
+                "actorId": actor_id,
+                "occurredFrom": occurred_from,
+                "occurredThrough": occurred_through,
+            }),
+            scope,
+        )
+        .await?;
+        serde_json::from_value::<RoleAssignmentHistoryData>(data)
+            .map(|response| response.rbac_role_assignment_history)
+            .map_err(|error| {
+                rbac_owner_codec_error(
+                    error,
+                    "decode_role_history",
+                    "Invalid RBAC role history response",
+                )
+            })
+    }
+    #[cfg(not(feature = "ssr"))]
+    {
+        let _ = (
+            scope,
+            user_id,
+            actor_id,
+            after,
+            occurred_from,
+            occurred_through,
+        );
+        Err(ServerFnError::new(
+            "Native RBAC reads require the SSR adapter",
+        ))
+    }
+}
+
+#[cfg(all(test, feature = "ssr"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn malformed_role_receipt_does_not_expose_invalid_value() {
+        let marker = "private-owner-value";
+        let data = serde_json::json!({ "createRole": { "success": marker } });
+        let error = decode_owner_role_mutation(data, "createRole").unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("RBAC role mutation was not confirmed")
+        );
+        assert!(!error.to_string().contains(marker));
     }
 }

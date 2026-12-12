@@ -1,13 +1,13 @@
 use std::{
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
 };
 
 use async_trait::async_trait;
-use rustok_api::{PortActor, PortContext};
+use rustok_api::{HostAuthorityContext, PortActor, PortContext, with_host_authority_scope};
 use rustok_auth::VerifiedMailboxReader;
 use rustok_email::{
     EmailConfig, EmailDeliveryPort, EmailDeliveryRequest, EmailProviderMode, EmailService,
@@ -16,7 +16,9 @@ use rustok_email::{
 use rustok_notifications::{
     AuthorizeNotificationTargetRequest, DescribeNotificationRequest, MentionEmailChannel,
     MentionEmailDelivery, MentionEmailDispatch, MentionEmailMessage, MentionEmailOutcome,
-    MentionEmailRecipient, NotificationAudiencePage, NotificationInboxStorefrontPort,
+    MentionEmailRecipient, MentionEmailReconciliationService, MentionEmailReconciliationRequest,
+    MentionEmailReconciliationResult, MentionEmailReconciliationError, MentionEmailTerminalDecision,
+    NotificationAudiencePage, NotificationInboxStorefrontPort,
     NotificationInboxStorefrontService, NotificationOpenAuthorization, NotificationProviderResult,
     NotificationRecipientPolicy, NotificationRecipientPolicyDecision,
     NotificationRecipientPolicyError, NotificationRecipientPolicyRequest, NotificationResult,
@@ -76,7 +78,7 @@ pub async fn check(
         policy.clone(),
         channel.clone(),
     );
-    let peer = MentionEmailDelivery::new(other_db.clone(), registry, policy, channel.clone());
+    let peer = MentionEmailDelivery::new(other_db.clone(), registry.clone(), policy.clone(), channel.clone());
     let old = insert_item(db, tenant, user, old_event).await?;
     assert_eq!(
         delivery.dispatch(tenant, old).await?,
@@ -136,6 +138,64 @@ pub async fn check(
     );
     assert_eq!(channel.calls.load(Ordering::SeqCst), 2);
 
+    let reconciliation = MentionEmailReconciliationService::new(db.clone());
+    let operator = Uuid::new_v4();
+    let manage = HostAuthorityContext::manage(operator);
+    let read = HostAuthorityContext::read(operator);
+    assert!(matches!(
+        reconciliation.inspect(tenant, second).await,
+        Err(MentionEmailReconciliationError::Forbidden)
+    ));
+    let expected = with_host_authority_scope(read, reconciliation.inspect(tenant, second))
+        .await?.expect("uncertain delivery");
+    let request = MentionEmailReconciliationRequest {
+        tenant_id: tenant,
+        notification_id: second,
+        expected,
+        evidence_id: Uuid::new_v4(),
+        decision: MentionEmailTerminalDecision::ConfirmedAccepted,
+    };
+    assert!(matches!(
+        with_host_authority_scope(read, reconciliation.resolve_terminal(request)).await,
+        Err(MentionEmailReconciliationError::Forbidden)
+    ));
+    assert_eq!(
+        with_host_authority_scope(manage, reconciliation.resolve_terminal(MentionEmailReconciliationRequest {
+            tenant_id: Uuid::new_v4(), ..request
+        })).await?,
+        MentionEmailReconciliationResult::Conflict
+    );
+    assert_eq!(
+        with_host_authority_scope(manage, reconciliation.resolve_terminal(request)).await?,
+        MentionEmailReconciliationResult::Resolved
+    );
+    assert_eq!(
+        with_host_authority_scope(manage, reconciliation.resolve_terminal(request)).await?,
+        MentionEmailReconciliationResult::AlreadyResolved
+    );
+    assert_eq!(
+        with_host_authority_scope(manage, reconciliation.resolve_terminal(MentionEmailReconciliationRequest {
+            decision: MentionEmailTerminalDecision::ConfirmedNotAccepted, ..request
+        })).await?,
+        MentionEmailReconciliationResult::Conflict
+    );
+    assert_eq!(delivery.dispatch(tenant, second).await?, MentionEmailDispatch::Accepted);
+    assert_eq!(channel.calls.load(Ordering::SeqCst), 2);
+    let interrupted_expected = with_host_authority_scope(read, reconciliation.inspect(tenant, interrupted))
+        .await?.expect("expired attempt requires reconciliation");
+    assert_eq!(
+        with_host_authority_scope(manage, reconciliation.resolve_terminal(MentionEmailReconciliationRequest {
+            notification_id: interrupted,
+            expected: interrupted_expected,
+            evidence_id: Uuid::new_v4(),
+            decision: MentionEmailTerminalDecision::ConfirmedNotAccepted,
+            ..request
+        })).await?,
+        MentionEmailReconciliationResult::Resolved
+    );
+    assert_eq!(delivery.dispatch(tenant, interrupted).await?, MentionEmailDispatch::Refused);
+    assert_eq!(channel.calls.load(Ordering::SeqCst), 2);
+
     let changed_address = insert_item(db, tenant, user, Uuid::new_v4()).await?;
     db.execute_unprepared(&format!(
         "UPDATE users SET email = 'replacement@example.test', email_verified_at = NULL WHERE id = '{user}'"
@@ -151,9 +211,53 @@ pub async fn check(
     ))
     .await?;
 
-    storefront
+    let retry_channel = Arc::new(RetryChannel {
+        calls: Mutex::new(Vec::new()),
+        accept_at: Some(2),
+    });
+    let retry = MentionEmailDelivery::new(db.clone(), registry.clone(), policy.clone(), retry_channel.clone());
+    let retry_peer = MentionEmailDelivery::new(other_db.clone(), registry.clone(), policy.clone(), retry_channel.clone());
+    let retry_item = insert_item(db, tenant, user, Uuid::new_v4()).await?;
+    assert_eq!(retry.dispatch(tenant, retry_item).await?, MentionEmailDispatch::RetryScheduled);
+    assert_eq!(retry.dispatch(tenant, retry_item).await?, MentionEmailDispatch::RetryScheduled);
+    assert_eq!(retry_channel.calls.lock().unwrap().len(), 1);
+    make_retry_due(db, tenant, retry_item).await?;
+    let (a, b) = tokio::join!(retry.dispatch(tenant, retry_item), retry_peer.dispatch(tenant, retry_item));
+    for outcome in [a?, b?] {
+        assert!(matches!(outcome, MentionEmailDispatch::Accepted | MentionEmailDispatch::InFlight));
+    }
+    assert_eq!(retry.dispatch(tenant, retry_item).await?, MentionEmailDispatch::Accepted);
+    {
+        let calls = retry_channel.calls.lock().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0], calls[1], "stable delivery identity across retries");
+    }
+
+    let always_refused = Arc::new(RetryChannel {
+        calls: Mutex::new(Vec::new()),
+        accept_at: None,
+    });
+    let retry = MentionEmailDelivery::new(db.clone(), registry, policy, always_refused.clone());
+    let exhausted = insert_item(db, tenant, user, Uuid::new_v4()).await?;
+    for attempt in 1..=5 {
+        let expected = if attempt < 5 {
+            MentionEmailDispatch::RetryScheduled
+        } else {
+            MentionEmailDispatch::Refused
+        };
+        assert_eq!(retry.dispatch(tenant, exhausted).await?, expected);
+        if attempt < 5 {
+            make_retry_due(db, tenant, exhausted).await?;
+        }
+    }
+    assert_eq!(retry.dispatch(tenant, exhausted).await?, MentionEmailDispatch::Refused);
+    assert_eq!(always_refused.calls.lock().unwrap().len(), 5);
+
+    let stale = insert_item(db, tenant, user, Uuid::new_v4()).await?;
+    assert_eq!(retry.dispatch(tenant, stale).await?, MentionEmailDispatch::RetryScheduled);
+    let revoked = storefront
         .set_mention_email_consent(
-            user_context,
+            user_context.clone(),
             SetMentionEmailConsent {
                 enabled: false,
                 expected_revision: enrollment.revision,
@@ -166,7 +270,62 @@ pub async fn check(
         MentionEmailDispatch::Ineligible
     );
     assert_eq!(channel.calls.load(Ordering::SeqCst), 2);
+
+    let reenrolled = storefront.set_mention_email_consent(
+        user_context.clone(),
+        SetMentionEmailConsent { enabled: true, expected_revision: revoked.revision },
+    ).await?;
+    make_retry_due(db, tenant, stale).await?;
+    assert_eq!(retry.dispatch(tenant, stale).await?, MentionEmailDispatch::Ineligible);
+    assert_eq!(retry.dispatch(tenant, stale).await?, MentionEmailDispatch::Ineligible);
+    assert_eq!(always_refused.calls.lock().unwrap().len(), 6);
+    storefront.set_mention_email_consent(
+        user_context,
+        SetMentionEmailConsent { enabled: false, expected_revision: reenrolled.revision },
+    ).await?;
     Ok(())
+}
+
+async fn make_retry_due(
+    db: &DatabaseConnection,
+    tenant: Uuid,
+    item: Uuid,
+) -> Result<(), sea_orm::DbErr> {
+    db.execute_unprepared(&format!(
+        "UPDATE notification_delivery_attempts SET next_attempt_at = CURRENT_TIMESTAMP - INTERVAL '1 second' \
+         WHERE tenant_id = '{tenant}' AND notification_id = '{item}' AND channel = 'email' AND status = 'retryable_error'"
+    )).await?;
+    Ok(())
+}
+
+struct RetryChannel {
+    calls: Mutex<Vec<Uuid>>,
+    accept_at: Option<usize>,
+}
+
+#[async_trait]
+impl MentionEmailChannel for RetryChannel {
+    async fn recipient(
+        &self,
+        _tenant_id: Uuid,
+        _recipient_id: Uuid,
+    ) -> NotificationResult<Option<MentionEmailRecipient>> {
+        Ok(Some(MentionEmailRecipient {
+            mailbox: "replacement@example.test".into(),
+            locale: "ru".into(),
+            inbox_url: "https://example.test/ru/notifications".into(),
+        }))
+    }
+
+    async fn send(&self, message: MentionEmailMessage) -> MentionEmailOutcome {
+        let mut calls = self.calls.lock().unwrap();
+        calls.push(message.delivery_id);
+        if self.accept_at == Some(calls.len()) {
+            MentionEmailOutcome::Accepted
+        } else {
+            MentionEmailOutcome::RetryableNotAccepted
+        }
+    }
 }
 
 async fn insert_item(
@@ -312,6 +471,10 @@ impl MentionEmailChannel for Channel {
                 MentionEmailOutcome::Accepted
             }
             Ok(_) => MentionEmailOutcome::Refused,
+            Err(error) if matches!(error.code.as_str(), "email.smtp_temporary_refusal" | "email.deadline_before_send") => {
+                MentionEmailOutcome::RetryableNotAccepted
+            }
+            Err(error) if error.code == "email.smtp_permanent_refusal" => MentionEmailOutcome::Refused,
             Err(error) if error.code == "email.smtp_outcome_unknown" => {
                 MentionEmailOutcome::Unknown
             }

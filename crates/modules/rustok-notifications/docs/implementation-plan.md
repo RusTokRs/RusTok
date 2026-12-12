@@ -60,9 +60,10 @@ Not executed in this session.
 ## Current state
 
 Forum publishes live neutral providers for `forum.topic.created` and
-`forum.mention.user_added`. Notifications owns five ordered PostgreSQL/SQLite
-migrations covering persistence, durable source intake, candidate processing,
-outbox acceptance receipts, and permanent intake quarantine.
+`forum.mention.user_added`. Notifications owns eleven ordered PostgreSQL/SQLite migrations covering persistence,
+durable source intake, candidate processing, intake receipts/quarantine, group
+keys/indexing, tenant guards, mention email enrollment, fan-out cursor history,
+and delivery enrollment-generation binding.
 
 The runtime pipeline has three independent, default-off stages:
 
@@ -78,7 +79,14 @@ temporary policy lookup failure receives 30 seconds.
 Bounded audience owners may return a sparse page with zero recipients only when
 its next cursor differs from the claimed cursor. The fanout service persists that
 progress under the existing lease/CAS transition and creates no candidate items.
-A repeated cursor remains a non-retryable stalled-provider failure.
+Any previously committed cursor is a non-retryable stalled-provider failure,
+including cycles across worker restarts. Source materialization and each audience
+checkpoint admit ten attempts; claims charge before execution, successful pages
+reset the budget, and exhausted failures/leases settle terminally. Retry backoff
+is exponential (30 seconds to one hour). Tenant-policy deferrals preserve the
+execution budget. Existing counts are retained; typed moderation deferral and
+operator replay of exhausted work are still open. Regression sources authored;
+Rust and PostgreSQL verification pending.
 
 Candidate pre-claim resolution captures one effective-policy snapshot containing
 the deterministic revision and manifest default-enabled module set. The final
@@ -303,7 +311,7 @@ delivery transports, and PostgreSQL cross-consumer evidence remain open.
   policy-unavailable outcomes;
 - disabled work enters `retryable_error` for 300 seconds; lookup failures receive
   30 seconds;
-- CAS increments attempts, persists stable metadata, clears leases, and prevents
+- CAS preserves the execution attempt budget, persists stable metadata, clears leases, and prevents
   bounded queue starvation;
 - SQLite evidence is `tests/fanout_policy_deferral_sqlite.rs`.
 
@@ -684,10 +692,14 @@ authorization prerequisites. The composed PostgreSQL delivery gate is open.
   tenant and module authority. Compose the verified-mailbox reader, Profiles
   locale with the tenant fallback, and Channel storefront routing. Exercise
   mounted consent controls before enabling the capability.
-- [ ] Add bounded retries for failures where Email can establish that SMTP
-  did not accept the message. The current pilot treats refusal as terminal.
-  Retain reconciliation for ambiguous outcomes and recheck consent,
-  visibility, and the current verified mailbox before each admitted retry.
+- [ ] Verify bounded safe retries in the explicit owner command. Source now
+  supports five fenced attempts (30/60/120/240-second backoff) only after
+  affirmative nonacceptance, with stable delivery identity and persisted
+  enrollment-generation binding. Retry admission rechecks consent, visibility,
+  recipient policy and current verified mailbox; changed eligibility cancels.
+  PostgreSQL regression sources cover due-time, concurrent retry, budget
+  exhaustion and revoke/re-enroll; execution and production scheduling remain
+  open. The owner terminal reconciliation service now requires host Manage authority, exact attempt identity, external evidence UUID and an atomic decision receipt. Production operator transport and evidence acquisition still require qualification; uncertain outcomes cannot be reissued.
 - [ ] Verify the whole path on PostgreSQL with the selected delivery worker and
   a controllable mail endpoint. Cover revoked visibility or preferences before
   send, locale, replay, restart, bounded retries, and an ambiguous provider

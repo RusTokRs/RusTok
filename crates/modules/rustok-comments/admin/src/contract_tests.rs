@@ -156,28 +156,28 @@ fn pagination_and_bound_constants() {
 fn command_validation_boundary_cases() {
     let nil_uuid = Uuid::nil().to_string();
 
-    let cmd_thread_nil = SetThreadStatusCommand::new(nil_uuid.clone(), CommentThreadStatus::Open);
+    let cmd_thread_nil = SetThreadStatusCommand::new(nil_uuid.clone(), CommentThreadStatus::Open, 1);
     assert_eq!(
         cmd_thread_nil.validate().unwrap_err(),
         CommentsAdminValidationError::NilThreadId
     );
 
     let cmd_thread_empty =
-        SetThreadStatusCommand::new("   ".to_string(), CommentThreadStatus::Open);
+        SetThreadStatusCommand::new("   ".to_string(), CommentThreadStatus::Open, 1);
     assert_eq!(
         cmd_thread_empty.validate().unwrap_err(),
         CommentsAdminValidationError::EmptyThreadId
     );
 
     let cmd_comment_nil =
-        SetCommentStatusCommand::new(nil_uuid.clone(), CommentStatus::Spam, "en".to_string());
+        SetCommentStatusCommand::new(nil_uuid.clone(), 1, CommentStatus::Spam, "en".to_string());
     assert_eq!(
         cmd_comment_nil.validate().unwrap_err(),
         CommentsAdminValidationError::NilCommentId
     );
 
     let cmd_comment_empty =
-        SetCommentStatusCommand::new("   ".to_string(), CommentStatus::Spam, "en".to_string());
+        SetCommentStatusCommand::new("   ".to_string(), 1, CommentStatus::Spam, "en".to_string());
     assert_eq!(
         cmd_comment_empty.validate().unwrap_err(),
         CommentsAdminValidationError::EmptyCommentId

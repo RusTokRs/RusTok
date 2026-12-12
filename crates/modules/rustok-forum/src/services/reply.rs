@@ -4,7 +4,6 @@ use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend,
     DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-    TransactionTrait,
 };
 use tracing::instrument;
 use uuid::Uuid;
@@ -36,6 +35,7 @@ pub struct ReplyService {
     settings: ForumSettingsProviders,
     taxonomy_port: std::sync::Arc<dyn crate::ForumTaxonomyPort>,
     quote_facts: Option<crate::SharedForumAudienceFactsPort>,
+    mention_reader: Option<crate::SharedForumMentionReader>,
     quote_context: Option<rustok_api::PortContext>,
 }
 
@@ -47,8 +47,17 @@ impl ReplyService {
             settings: ForumSettingsProviders::default(),
             taxonomy_port: std::sync::Arc::new(crate::NoopForumTaxonomyPort),
             quote_facts: None,
+            mention_reader: None,
             quote_context: None,
         }
+    }
+
+    pub(crate) fn with_mention_reader(
+        mut self,
+        reader: Option<crate::SharedForumMentionReader>,
+    ) -> Self {
+        self.mention_reader = reader;
+        self
     }
 
     pub fn with_settings_providers(mut self, settings: ForumSettingsProviders) -> Self {
@@ -788,7 +797,8 @@ impl ReplyService {
         let relation_service = super::mention_relation::MentionRelationService::new(
             self.db.clone(),
             Some(self.event_bus.clone()),
-        );
+        )
+        .with_mention_reader(self.mention_reader.clone());
         let prepared_relations = relation_service
             .prepare(
                 tenant_id,
@@ -806,7 +816,7 @@ impl ReplyService {
             );
 
         let initial_topic_id = existing.topic_id;
-        let txn = self.db.begin().await?;
+        let txn = super::engagement_mode::begin_settings_write(&self.db).await?;
         super::category_audience::lock_category_tree_in_tx(&txn, tenant_id).await?;
         let locked_topic = super::topic_facade::TopicService::find_topic_for_update_in_tx(
             &txn,

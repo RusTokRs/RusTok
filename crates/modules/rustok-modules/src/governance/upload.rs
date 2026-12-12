@@ -1,6 +1,10 @@
 //! Publish artifact upload slots and request initialization.
 
+use futures_util::TryStreamExt;
+use object_store::{ObjectStoreExt, PutMode, path::Path};
+use rustok_storage::StorageRuntime;
 use sea_orm::{ConnectionTrait, Statement, TransactionTrait, Value};
+use sha2::{Digest, Sha256};
 
 use super::commands::valid_command_context_actor;
 use super::helpers::*;
@@ -11,6 +15,25 @@ use super::*;
 use crate::marketplace_content::ModuleMarketplaceContentProjection;
 
 impl SeaOrmModuleGovernanceService {
+    /// Authorize the owner-derived slot and verify the physical bytes before
+    /// any attachment or replay. An attached slot is read-only: missing or
+    /// corrupt bytes require explicit recovery, not implicit recreation.
+    pub async fn stage_publish_artifact_bytes(
+        &self,
+        command: &ModulePublishArtifactAttachCommand,
+        storage: &StorageRuntime,
+        bytes: bytes::Bytes,
+    ) -> Result<ModuleGovernancePublishArtifactUploadSlot, ModuleGovernanceError> {
+        let slot = self.prepare_publish_artifact_upload(command).await?;
+        if i64::try_from(bytes.len()).ok() != Some(command.artifact_size)
+            || hex::encode(Sha256::digest(&bytes)) != command.checksum_sha256
+        {
+            return Err(ModuleGovernanceError::InvalidPublishArtifactAttachCommand);
+        }
+        persist_verified_artifact(storage, &slot, &command.content_type, bytes).await?;
+        Ok(slot)
+    }
+
     /// Authorizes and derives the immutable content-addressed destination for
     /// one publish-artifact upload. The host may hash and deliver bytes, but
     /// cannot select a request state, grant itself upload authority, or
@@ -384,5 +407,103 @@ impl SeaOrmModuleGovernanceService {
             .await?;
         tx.commit().await.map_err(store_error)?;
         Ok(result)
+    }
+}
+
+/// Create only an unattached slot, then verify the complete stored object.
+/// Compare incrementally to the already hashed upload to avoid allocating a
+/// second, potentially unbounded body supplied by a damaged storage backend.
+async fn persist_verified_artifact(
+    storage: &StorageRuntime,
+    slot: &ModuleGovernancePublishArtifactUploadSlot,
+    content_type: &str,
+    bytes: bytes::Bytes,
+) -> Result<(), ModuleGovernanceError> {
+    let path = Path::from(slot.artifact_storage_key.as_str());
+    if !slot.artifact_already_attached {
+        let mut options = storage.put_options(content_type);
+        options.mode = PutMode::Create;
+        match storage
+            .objects
+            .put_opts(&path, bytes.clone().into(), options)
+            .await
+        {
+            Ok(_)
+            | Err(object_store::Error::AlreadyExists { .. })
+            | Err(object_store::Error::Precondition { .. }) => {}
+            Err(error) => return Err(store_error(error)),
+        }
+    }
+
+    let result = storage.objects.get(&path).await.map_err(store_error)?;
+    if result.meta.size != bytes.len() as u64 {
+        return Err(ModuleGovernanceError::PublishRequestArtifactReplayConflict);
+    }
+    let mut stream = result.into_stream();
+    let mut offset = 0usize;
+    while let Some(chunk) = stream.try_next().await.map_err(store_error)? {
+        let end = offset
+            .checked_add(chunk.len())
+            .ok_or(ModuleGovernanceError::PublishRequestArtifactReplayConflict)?;
+        if bytes.get(offset..end) != Some(chunk.as_ref()) {
+            return Err(ModuleGovernanceError::PublishRequestArtifactReplayConflict);
+        }
+        offset = end;
+    }
+    if offset != bytes.len() {
+        return Err(ModuleGovernanceError::PublishRequestArtifactReplayConflict);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod storage_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn verified_slot_preserves_immutable_bytes_and_refuses_missing_replay() {
+        let storage = StorageRuntime::in_memory();
+        let mut slot = ModuleGovernancePublishArtifactUploadSlot {
+            request_id: "test-request".into(),
+            artifact_storage_key: registry_publish_artifact_storage_key(
+                &hex::encode(Sha256::digest(b"good")),
+            )
+            .expect("canonical key"),
+            artifact_already_attached: false,
+        };
+        let bytes = bytes::Bytes::from_static(b"good");
+        let path = Path::from(slot.artifact_storage_key.as_str());
+        for _ in 0..2 {
+            persist_verified_artifact(&storage, &slot, "application/octet-stream", bytes.clone())
+                .await
+                .expect("create or verify");
+        }
+        slot.artifact_already_attached = true;
+        persist_verified_artifact(&storage, &slot, "application/octet-stream", bytes.clone())
+            .await
+            .expect("verified attached replay");
+
+        storage
+            .objects
+            .put(&path, bytes::Bytes::from_static(b"evil").into())
+            .await
+            .expect("corrupt fixture");
+        for attached in [false, true] {
+            slot.artifact_already_attached = attached;
+            assert!(matches!(
+                persist_verified_artifact(&storage, &slot, "application/octet-stream", bytes.clone()).await,
+                Err(ModuleGovernanceError::PublishRequestArtifactReplayConflict)
+            ));
+            assert_eq!(
+                storage.objects.get(&path).await.expect("existing object")
+                    .bytes().await.expect("existing body").as_ref(),
+                b"evil"
+            );
+        }
+
+        storage.objects.delete(&path).await.expect("remove fixture");
+        assert!(persist_verified_artifact(&storage, &slot, "application/octet-stream", bytes)
+            .await.is_err());
+        assert!(matches!(storage.objects.head(&path).await, Err(object_store::Error::NotFound { .. })));
     }
 }

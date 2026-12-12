@@ -100,10 +100,12 @@ their selected surface.
   An enabled remote backend without a valid endpoint degrades readiness.
   Local index lag and its metrics still follow `rustok.features.search_indexing`
   independently.
-- `storage` — non-critical object-store check in Media-enabled runtimes.
+- `storage` — non-critical shared object-store check for every runtime host (independent of the Media feature); registry-only hosts do not initialize or probe storage.
   HTTP readiness and GraphQL `systemHealth` share the same serialized probe.
   It writes and reads back a fresh payload on a runtime-owned staging key,
   then deletes the object even if the read failed or returned stale bytes.
+  Cleanup accepts an already absent object and verifies absence with HEAD;
+  a successful delete response alone is insufficient.
   Write and read-back share a two-second deadline; cleanup gets its own
   two-second budget. A write-only backend cannot report healthy.
   The probe task publishes `rustok_media_storage_health` before releasing its

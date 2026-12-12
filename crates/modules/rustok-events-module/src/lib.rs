@@ -27,7 +27,9 @@ pub use profile_read::{EventDeliverySettingsError, desired_profile};
 #[cfg(feature = "profile-control")]
 mod profile_control;
 #[cfg(feature = "profile-control")]
-pub use profile_control::{ProfileChange, prepare_iggy_retirement, save_profile};
+pub use profile_control::{
+    ProfileChange, compact_retired_journal_completions, prepare_iggy_retirement, save_profile,
+};
 
 pub use module::EventsModule;
 
@@ -38,7 +40,13 @@ mod contract_consumer;
 #[cfg(feature = "iggy-worker")]
 pub use contract_consumer::{
     ContractConsumer, ContractDecodeFailure, ContractDelivery, ContractEventDelivery,
-    ContractPoison,
+    ContractPoison, NeutralPoisonError, NeutralPoisonPolicy,
+    establish_neutral_poison_result, lookup_neutral_poison_receipt,
+};
+#[cfg(feature = "iggy-worker")]
+pub use rustok_iggy_connector::migrations::{
+    ConsumerPoisonClaimGuard, ConsumerPoisonIdentity, ConsumerPoisonReceiptError,
+    ConsumerPoisonReceiptStore, fence_owner_poison_claim,
 };
 #[cfg(feature = "iggy-worker")]
 mod consumer_retry;
@@ -73,6 +81,12 @@ pub mod outbox_retention_worker;
 pub use event_runtime::EventRuntime;
 #[cfg(feature = "iggy-worker")]
 pub use event_runtime::IggyConsumerRuntime;
+#[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
+pub use event_runtime::{OfflineContractDrainObserver, OfflineOwnerRouteSettlement};
+#[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
+pub use rustok_iggy::IggyCutoverBoundary as OfflineContractBoundary;
+#[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
+pub use rustok_iggy::IggyConfig as OfflineIggyConfig;
 #[cfg(feature = "profile-control")]
 pub use event_runtime::legacy_iggy_relay;
 #[cfg(feature = "iggy-worker")]

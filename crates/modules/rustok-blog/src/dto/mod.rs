@@ -18,7 +18,7 @@ pub use category_command::{
     CategoryPlacementResponse, MAX_BLOG_CATEGORY_TREE_NODES, MoveCategoryInput,
     MoveCategoryResponse,
 };
-pub(crate) use comment::bounded_comment_page;
+pub(crate) use comment::{bounded_comment_page, bounded_public_comment_page};
 pub use comment::{
     CommentListItem, CommentResponse, CreateCommentInput, ListCommentsFilter, ModerateCommentInput,
     ModerateCommentStatus, UpdateCommentInput,
@@ -27,6 +27,6 @@ pub use post::{
     AdminPostCursor, ArchivePostInput, BulkOperationFailure, BulkOperationResult, CreatePostInput,
     PostListQuery, PostListResponse, PostResponse, PostSortField, PostSortOrder, PostStatusCounts,
     PostSummary, PublicPostPage, PublicPostsPageQuery, PublishedPostCursor, PublishedPostScanPage,
-    PublishedSeoPost, UpdatePostInput,
+    PublishedSeoPost, UpdatePostCommand, UpdatePostInput,
 };
 pub use tag::{CreateTagInput, ListTagsFilter, TagListItem, TagResponse, UpdateTagInput};

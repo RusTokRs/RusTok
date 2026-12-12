@@ -55,7 +55,7 @@ resolution, or candidate processing.
 
 ## Persistence
 
-Nine ordered module-local PostgreSQL/SQLite migrations own notification/read
+Twelve ordered module-local PostgreSQL/SQLite migrations own notification/read
 lifecycle, delivery attempts, fanout jobs/items and leases, durable source inbox
 state, outbox intake receipts/quarantine, preferences, digests, encrypted push
 subscriptions, group-key population, the group-summary access path and email enrollment:
@@ -68,7 +68,10 @@ subscriptions, group-key population, the group-summary access path and email enr
 6. `m20260726_000015_populate_notification_group_keys`;
 7. `m20260726_000016_add_notification_group_summary_index`;
 8. `m20261204_000017_fix_notification_tenant_guard`;
-9. `m20261206_000018_create_mention_email_enrollment`.
+9. `m20261206_000018_create_mention_email_enrollment`;
+10. `m20261211_000019_create_fanout_cursor_history`;
+11. `m20261211_000020_bind_mention_email_enrollment`;
+12. `m20261211_000021_record_mention_email_reconciliation`.
 
 Accepted and rejected intake outcomes are keyed by the delivered event ID and mutually
 exclusive. Source inbox and accepted receipt commit in one transaction. Permanent
@@ -142,8 +145,8 @@ capability and checks the worker stop signal again after the asynchronous
 policy evaluation, before admitting a new materialization or fanout page.
 
 Disabled tenant work is moved to `retryable_error` for 300 seconds; temporary policy
-lookup failure is deferred for 30 seconds. Owner CAS transitions increment attempt
-count, set `next_attempt_at`, clear lease fields, and persist stable error metadata
+lookup failure is deferred for 30 seconds. Owner CAS transitions preserve execution
+attempt count, set `next_attempt_at`, clear lease fields, and persist stable error metadata
 before any producer call. The loop is default-off behind
 `RUSTOK_NOTIFICATIONS_FANOUT_WORKER_ENABLED` and creates only pending candidates.
 
@@ -153,11 +156,23 @@ name after expiry does not let the old invocation finish a new claim. Source
 materialization inserts/validates the descriptor job and commits its completed
 inbox link in the same transaction; an unlinked new job cannot become runnable.
 Previously stranded jobs from older writers are not repaired by this change.
+Source materialization and each audience checkpoint admit at most ten execution
+attempts. Claims increment the counter atomically before provider work; crash
+recovery cannot admit an eleventh attempt. Successful page persistence resets the
+counter. Retryable failures back off exponentially (30 seconds to one hour).
+At exhaustion source work becomes rejected and fan-out becomes dead letter;
+policy deferral cannot reopen either terminal state or charge a new execution.
+Existing attempt counts are preserved. Long pending moderation currently consumes
+this budget through the generic retryable provider error; a typed provider deferral
+and authorized operator recovery remain separate release gates.
 
 A bounded producer scan may return zero recipients with a next cursor. The cursor
 must differ from the claimed cursor; the owner persists it under the same lease CAS,
 creates no candidates, and keeps the job pending. Oversized pages and stalled
-cursors fail closed.
+cursors fail closed. Each advancing cursor is uniquely recorded in durable
+job-scoped history in the page transaction. Returning to any recorded cursor
+rolls back the page and moves the job to dead letter. Existing jobs are seeded
+with their current checkpoint; pre-migration history is unavailable.
 
 ### Candidate policy and lifecycle-serialized inbox creation
 
@@ -362,6 +377,16 @@ exact revision observed by the caller. The foreign key couples tenant and user,
 and the enrollment is separate from channel wildcard preferences. The browser
 controls and sending worker remain open in the
 [first external delivery plan](implementation-plan.md#first-external-delivery-channel).
+
+The explicit dispatch owner binds an admitted attempt to the enrollment revision
+in its delivery row. A retry requires a known safe nonacceptance, due timestamp,
+remaining budget, and the same enrollment generation; current target, recipient
+policy and verified mailbox are rechecked. Revoked or changed eligibility cancels
+a safe retry without contacting SMTP. Five attempts use 30/60/120/240-second
+backoff, one stable delivery ID and distinct per-attempt fences. A lost response
+or expired admitted lease remains reconciliation-required. Historical attempts
+lack a proven enrollment revision and cannot be automatically retried. Production
+worker composition and fresh PostgreSQL evidence are open. The owner exposes host-authority-gated terminal reconciliation: inspect the exact uncertain attempt, then atomically record externally confirmed acceptance or nonacceptance with actor, evidence UUID, attempt count, decision and resolution timestamp. It cannot requeue or send, and does not accept a tenant role as host authority. The production operator transport and independent evidence acquisition remain open.
 
 - serialize active-manifest, artifact-security, maintenance, and node-readiness
   policy changes with final candidate commits;

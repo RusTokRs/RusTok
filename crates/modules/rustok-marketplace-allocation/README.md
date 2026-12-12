@@ -5,6 +5,12 @@
 `rustok-marketplace-allocation` owns the immutable assignment of every marketplace
 order line to the seller and listing that won selection at checkout.
 
+## Build features
+
+The default `server` feature supplies the runtime and includes the historical
+schema. The installer selects only `migrations` to retain the journal without
+linking this owner's services. This is not live removal or data deletion.
+
 ## Owned data
 
 - one allocation row per tenant and order-line identity;

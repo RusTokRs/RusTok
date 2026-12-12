@@ -10,9 +10,10 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::{
-    IndexQueryExecutionError, LocalizedEntityQuery, PostgresIndexQueryAdmissionCatalog,
-    PostgresQueryEntityAdmission, PostgresSecondaryIndexManager, SecondaryIndexClaimOutcome,
-    SecondaryIndexError, SecondaryIndexOperation, SecondaryIndexPlan, SecondaryIndexRequest,
+    IndexQueryExecutionError, LocalizedEntityQuery, PersistedSchemaReadinessFailure,
+    PostgresIndexQueryAdmissionCatalog, PostgresQueryEntityAdmission,
+    PostgresSecondaryIndexManager, SecondaryIndexClaimOutcome, SecondaryIndexError,
+    SecondaryIndexOperation, SecondaryIndexPlan, SecondaryIndexRequest,
 };
 
 async fn save(
@@ -142,6 +143,26 @@ async fn postgres_localized_query_deadline_includes_pool_acquisition() -> TestRe
             .register(TENANT, schema)
             .await?;
         let port = PostgresIndexQueryPort::new(reader.clone(), fixture.registry);
+        let mut invalid = localized.clone();
+        invalid.query.fields = vec![root_path("unknown_field")];
+        assert!(matches!(
+            port.execute_localized_query(invalid.clone()).await,
+            Err(IndexQueryExecutionError::Plan(_))
+        ));
+        for expired in [invalid, localized.clone()] {
+            let result = port
+                .execute_localized_query_before(expired, Instant::now())
+                .await;
+            assert!(
+                matches!(
+                    result,
+                    Err(IndexQueryExecutionError::BudgetExceeded {
+                        stage: "prepare localized query"
+                    })
+                ),
+                "{result:?}"
+            );
+        }
         let held = reader.begin().await?;
         let result = tokio::time::timeout(
             Duration::from_secs(2),
@@ -170,6 +191,905 @@ async fn postgres_localized_query_deadline_includes_pool_acquisition() -> TestRe
     let cleanup = test_db.cleanup().await;
     outcome?;
     cleanup
+}
+
+#[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
+async fn postgres_localized_cursor_excludes_stale_rows_before_fold_and_count() -> TestResult<()> {
+    let test = PostgresTestDb::setup().await?;
+    let outcome = async {
+        let schema = IndexSchema {
+            reference: schema_ref("product"),
+            locale_mode: LocaleMode::Required,
+            fields: vec![
+                field(
+                    "title",
+                    IndexValueType::String,
+                    FieldCardinality::One,
+                    true,
+                    true,
+                ),
+                field(
+                    "published_at",
+                    IndexValueType::Timestamp,
+                    FieldCardinality::One,
+                    false,
+                    true,
+                ),
+            ],
+            links: Vec::new(),
+        };
+        let mut registry = SchemaRegistry::new();
+        registry.register_batch(vec![schema.clone()])?;
+        PostgresSchemaRegistrationStore::new(test.db.clone())
+            .register(TENANT, &schema)
+            .await?;
+        let published_at = timestamp("2026-12-01T00:00:00Z");
+        let old_timestamp = timestamp("2026-11-01T00:00:00Z");
+        let row = |id, locale, revision, title: &str| -> TestResult<IndexRecord> {
+            Ok(IndexRecord {
+                key: EntityKey {
+                    tenant_id: TENANT,
+                    schema: schema.reference.clone(),
+                    entity_id: Uuid::from_u128(id),
+                    locale: Some(LocaleKey::new(locale)?),
+                },
+                source_version: revision,
+                fields: BTreeMap::from([
+                    (field_name("title"), IndexValue::String(title.to_owned())),
+                    (
+                        field_name("published_at"),
+                        if revision == 1 {
+                            old_timestamp.clone()
+                        } else {
+                            published_at.clone()
+                        },
+                    ),
+                ]),
+                links: Vec::new(),
+            })
+        };
+        for (id, locale, revision, title) in [
+            (101, "de", 1, "stale earlier anchor"),
+            (101, LOCALE, 1, "stale requested title"),
+            (101, "fr", 2, "needle in fallback"),
+            (102, LOCALE, 2, "needle in requested locale"),
+            (102, "it", 2, "duplicate needle match"),
+            (103, LOCALE, 2, "otherwise eligible"),
+            (103, "it", 1, "needle only in a stale locale"),
+            (104, "fr", 1, "stale fallback title"),
+            (104, "it", 2, "needle in a third locale"),
+        ] {
+            save(&test.db, &registry, row(id, locale, revision, title)?).await?;
+        }
+        let mut admissions = PostgresIndexQueryAdmissionCatalog::new();
+        admissions.register(
+            "catalog",
+            schema.reference.clone(),
+            PostgresQueryEntityAdmission::new("{{entity}}.source_version >= 2")?,
+        )?;
+        let port = PostgresIndexQueryPort::with_admissions(
+            test.db.clone(),
+            Arc::new(registry),
+            admissions,
+        );
+        let title = root_path("title");
+        let published = root_path("published_at");
+        let mut base = query(
+            vec![title.clone()],
+            Some(FilterExpr::Gte(published.clone(), published_at.clone())),
+            vec![OrderExpr {
+                field: published,
+                direction: OrderDirection::Asc,
+            }],
+        );
+        base.pagination = Pagination::Cursor {
+            first: 1,
+            after: None,
+        };
+        let localized = LocalizedEntityQuery::new(
+            base,
+            Some(LocaleKey::new("fr")?),
+            Some(FilterExpr::TextLike(title.clone(), "%needle%".to_owned())),
+        )
+        .with_localized_projection_fields([title]);
+        let expected = [
+            (101, IndexValue::String("needle in fallback".to_owned())),
+            (
+                102,
+                IndexValue::String("needle in requested locale".to_owned()),
+            ),
+            (104, IndexValue::Null),
+        ];
+
+        for direction in [OrderDirection::Asc, OrderDirection::Desc] {
+            let mut query = localized.clone().with_identity_order_direction(direction);
+            query.query.order_by[0].direction = direction;
+            let mut expected = expected.clone();
+            if direction == OrderDirection::Desc {
+                expected.reverse();
+            }
+            for (index, (id, title)) in expected.into_iter().enumerate() {
+                let page = port.execute_localized_query(query.clone()).await?;
+                assert_eq!(page.exact_count, Some(3));
+                assert_eq!(page.items.len(), 1);
+                assert_eq!(page.items[0].entity_id, Uuid::from_u128(id));
+                assert_eq!(page.items[0].fields[0].value, title);
+                let has_more = index < 2;
+                assert_eq!(page.has_more, has_more);
+                assert_eq!(page.next_cursor.is_some(), has_more);
+                query.query.pagination = Pagination::Cursor {
+                    first: 1,
+                    after: page.next_cursor,
+                };
+            }
+        }
+
+        // Reading the anchor rather than an explicit localized projection
+        // preserves the match set and exposes the admitted anchor's title.
+        let mut anchor_only = localized.clone();
+        anchor_only.localized_projection_fields.clear();
+        anchor_only.query.pagination = Pagination::Cursor {
+            first: 10,
+            after: None,
+        };
+        let page = port.execute_localized_query(anchor_only).await?;
+        assert_eq!(page.exact_count, Some(3));
+        assert_eq!(
+            page.items
+                .iter()
+                .map(|item| item.entity_id.as_u128())
+                .collect::<Vec<_>>(),
+            [101, 102, 104],
+        );
+        assert_eq!(
+            page.items[2].fields[0].value,
+            IndexValue::String("needle in a third locale".to_owned())
+        );
+        save(
+            &test.db,
+            port.registry(),
+            row(101, LOCALE, 2, "refreshed requested title")?,
+        )
+        .await?;
+        let refreshed = port.execute_localized_query(localized).await?;
+        assert_eq!(refreshed.exact_count, Some(3));
+        assert_eq!(refreshed.items[0].entity_id, Uuid::from_u128(101));
+        assert_eq!(
+            refreshed.items[0].fields[0].value,
+            IndexValue::String("refreshed requested title".to_owned())
+        );
+        Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
+    }
+    .await;
+    let cleanup = test.cleanup().await;
+    outcome?;
+    cleanup
+}
+
+#[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
+async fn postgres_nested_aggregate_counts_only_the_bound_chain() -> TestResult<()> {
+    let test = PostgresTestDb::setup().await?;
+    let mut fixture = Fixture::with_nested_channels();
+    let channel = schema_ref("channel");
+    fixture.records.retain(|row| row.key.schema != channel);
+    for (id, name) in [
+        (1, "retail-10"),
+        (2, "wholesale-90"),
+        (3, "retail-30"),
+        (4, "retail-80"),
+    ] {
+        fixture
+            .records
+            .push(channel_record(&channel, Uuid::from_u128(id), name));
+    }
+    let variant = schema_ref("variant");
+    for record in fixture
+        .records
+        .iter_mut()
+        .filter(|row| row.key.schema == variant)
+    {
+        let ids: &[u128] = match record.key.entity_id.as_u128() {
+            11 => &[1],
+            12 | 14 => &[4],
+            13 => &[1, 2, 3],
+            id => panic!("unexpected Variant {id}"),
+        };
+        record.links[0].targets = ids
+            .iter()
+            .map(|id| LinkedEntityKey {
+                schema: channel.clone(),
+                entity_id: Uuid::from_u128(*id),
+                locale: None,
+            })
+            .collect();
+    }
+    let registration = PostgresSchemaRegistrationStore::new(test.db.clone());
+    for schema in &fixture.schemas {
+        registration.register(TENANT, schema).await?;
+    }
+    for record in &fixture.records {
+        save(&test.db, &fixture.registry, record.clone()).await?;
+    }
+    let port = PostgresIndexQueryPort::new(test.db.clone(), Arc::clone(&fixture.registry));
+    let reference = ReferenceFixture::new(&fixture.registry, &fixture.records);
+    let scope = |name, predicate| FilterExpr::AnyLinked {
+        link: link(name),
+        predicate: Box::new(predicate),
+    };
+    let score = FilterExpr::Gte(linked_path(&["variants"], "score"), IndexValue::Integer(7));
+    let name = linked_path(&["variants", "channels"], "name");
+    let retail = scope(
+        "channels",
+        FilterExpr::TextLike(name.clone(), "retail-%".to_owned()),
+    );
+    let mut request = query(
+        vec![root_path("id")],
+        None,
+        vec![OrderExpr {
+            field: name,
+            direction: OrderDirection::MaxDesc,
+        }],
+    );
+    for missing_or_ambiguous in [
+        score.clone(),
+        FilterExpr::And(vec![
+            score.clone(),
+            FilterExpr::Not(Box::new(retail.clone())),
+        ]),
+        FilterExpr::Or(vec![score.clone(), retail.clone()]),
+        FilterExpr::And(vec![score.clone(), retail.clone(), retail.clone()]),
+    ] {
+        request.filter = Some(scope("variants", missing_or_ambiguous));
+        assert!(matches!(
+            fixture
+                .registry
+                .validate_query_with_aggregate_ordering(&request),
+            Err(crate::AggregateOrderValidationError::AmbiguousScopedAggregateOrdering(_))
+        ));
+    }
+
+    request.filter = Some(scope("variants", FilterExpr::And(vec![score, retail])));
+    // Product 101 has 'retail-80' on its low-scoring Variant. Product 102 has
+    // 'wholesale-90' on a qualifying Variant. Neither can supply MAX.
+    for (direction, expected) in [
+        (OrderDirection::MaxDesc, [103, 102, 101]),
+        (OrderDirection::MinAsc, [101, 102, 103]),
+    ] {
+        request.order_by[0].direction = direction;
+        let mut after = None;
+        for id in expected {
+            request.pagination = Pagination::Cursor { first: 1, after };
+            let page = assert_equivalent(&port, &reference, request.clone()).await?;
+            assert_eq!(page.exact_count, Some(3));
+            assert_eq!(page.items.len(), 1);
+            assert_eq!(page.items[0].entity_id, Uuid::from_u128(id));
+            after = page.next_cursor;
+        }
+        assert!(after.is_none());
+    }
+    test.cleanup().await
+}
+
+#[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
+async fn postgres_localized_nested_scope_respects_anchor_and_target_admission() -> TestResult<()> {
+    let test = PostgresTestDb::setup().await?;
+    let fixture = Fixture::with_nested_channels();
+    let channel = schema_ref("channel");
+    let variant = schema_ref("variant");
+    let row = |id| {
+        fixture
+            .records
+            .iter()
+            .find(|record| record.key.entity_id == Uuid::from_u128(id))
+            .unwrap()
+            .clone()
+    };
+    let registration = PostgresSchemaRegistrationStore::new(test.db.clone());
+    for schema in &fixture.schemas {
+        registration.register(TENANT, schema).await?;
+    }
+    for mut record in fixture.records.iter().cloned() {
+        if record.key.entity_id == Uuid::from_u128(103) {
+            // This unrelated root link stays stale but is not traversed by the query.
+            let wholesale = Uuid::from_u128(2);
+            record
+                .fields
+                .insert(field_name("channel_id"), IndexValue::Uuid(wholesale));
+            record
+                .links
+                .iter_mut()
+                .find(|entry| entry.name == link("channel"))
+                .unwrap()
+                .targets[0]
+                .entity_id = wholesale;
+        }
+        save(&test.db, &fixture.registry, record).await?;
+    }
+    let translated = |id, locale: &str, title: &str| {
+        let mut record = row(id);
+        record.key.locale = Some(LocaleKey::new(locale).unwrap());
+        record
+            .fields
+            .insert(field_name("title"), IndexValue::String(title.to_owned()));
+        record.links.clear();
+        record
+    };
+    let mut french_variant = translated(11, "fr", "French variant");
+    french_variant.links.push(IndexLinkValue {
+        name: link("channels"),
+        targets: vec![LinkedEntityKey {
+            schema: channel.clone(),
+            entity_id: Uuid::from_u128(1),
+            locale: None,
+        }],
+    });
+    let mut french_product = translated(101, "fr", "needle in French");
+    french_product.links.push(IndexLinkValue {
+        name: link("variants"),
+        targets: vec![LinkedEntityKey {
+            schema: variant,
+            entity_id: french_variant.key.entity_id,
+            locale: french_variant.key.locale.clone(),
+        }],
+    });
+    for record in [
+        french_variant,
+        french_product,
+        translated(102, "fr", "French display"),
+        translated(102, "it", "needle in Italian"),
+        translated(103, "es", "Spanish fallback"),
+        translated(103, "it", "needle on a second product"),
+    ] {
+        save(&test.db, &fixture.registry, record).await?;
+    }
+
+    let scope = |name, predicate| FilterExpr::AnyLinked {
+        link: link(name),
+        predicate: Box::new(predicate),
+    };
+    let retail = linked_path(&["variants", "channels"], "name");
+    let title = root_path("title");
+    let mut base = query(
+        vec![title.clone()],
+        Some(scope(
+            "variants",
+            FilterExpr::And(vec![
+                FilterExpr::Gte(linked_path(&["variants"], "score"), IndexValue::Integer(7)),
+                scope(
+                    "channels",
+                    FilterExpr::Eq(retail.clone(), IndexValue::String("retail".to_owned())),
+                ),
+            ]),
+        )),
+        vec![],
+    );
+    base.scope.locale = Some(LocaleKey::new("fr")?);
+    base.pagination = Pagination::Cursor {
+        first: 1,
+        after: None,
+    };
+    let mut request = LocalizedEntityQuery::new(
+        base,
+        Some(LocaleKey::new("es")?),
+        Some(FilterExpr::TextLike(title.clone(), "%needle%".to_owned())),
+    )
+    .with_localized_projection_fields([title]);
+
+    let mut admissions = PostgresIndexQueryAdmissionCatalog::new();
+    admissions.register(
+        "catalog",
+        channel.clone(),
+        PostgresQueryEntityAdmission::new("{{entity}}.source_version >= 2")?,
+    )?;
+    let port = PostgresIndexQueryPort::with_admissions(
+        test.db.clone(),
+        Arc::clone(&fixture.registry),
+        admissions.clone(),
+    );
+    // The target owner's predicate applies even to the second-hop alias.
+    let hidden = port.execute_localized_query(request.clone()).await?;
+    assert_eq!(hidden.exact_count, Some(0));
+    assert!(hidden.items.is_empty());
+
+    let mut current = row(1);
+    current.source_version = 2;
+    save(&test.db, &fixture.registry, current).await?;
+    let mut after = None;
+    for (id, display) in [(102, "French display"), (103, "Spanish fallback")] {
+        request.query.pagination = Pagination::Cursor { first: 1, after };
+        let page = port.execute_localized_query(request.clone()).await?;
+        // French links cannot rescue Product 101's split match on its English anchor.
+        assert_eq!(page.exact_count, Some(2));
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].entity_id, Uuid::from_u128(id));
+        assert_eq!(
+            page.items[0].fields[0].value,
+            IndexValue::String(display.to_owned())
+        );
+        after = page.next_cursor;
+    }
+    assert!(after.is_none());
+
+    // Product 102 still has a current matching retail channel. The stale
+    // wholesale sibling is on the queried chain, so freshness excludes it.
+    admissions.require_current_link_targets("catalog", schema_ref("product"))?;
+    let governed = PostgresIndexQueryPort::with_admissions(
+        test.db.clone(),
+        Arc::clone(&fixture.registry),
+        admissions,
+    );
+    request.query.pagination = Pagination::Cursor {
+        first: 1,
+        after: None,
+    };
+    let pending = governed.execute_localized_query(request.clone()).await?;
+    assert_eq!(pending.exact_count, Some(1));
+    assert_eq!(pending.items.len(), 1);
+    assert_eq!(pending.items[0].entity_id, Uuid::from_u128(103));
+    assert!(!pending.has_more);
+    let mut ordinary = request.query.clone();
+    ordinary.scope.locale = Some(locale());
+    let pending = governed.execute_query(ordinary).await?;
+    assert_eq!(pending.exact_count, Some(1));
+    assert_eq!(pending.items.len(), 1);
+    assert_eq!(pending.items[0].entity_id, Uuid::from_u128(103));
+
+    let mut wholesale = row(2);
+    wholesale.source_version = 2;
+    save(&test.db, &fixture.registry, wholesale).await?;
+    let restored = governed.execute_localized_query(request.clone()).await?;
+    assert_eq!(restored.exact_count, Some(2));
+    assert_eq!(restored.items[0].entity_id, Uuid::from_u128(102));
+    assert!(restored.next_cursor.is_some());
+    // Both qualifying products have the same retail key. The wholesale
+    // channel on Product 102 cannot sort above it: it failed the nested scope.
+    request.query.order_by.push(OrderExpr {
+        field: retail.clone(),
+        direction: OrderDirection::MaxDesc,
+    });
+    request
+        .query
+        .fields
+        .extend([linked_path(&["variants"], "id"), retail.clone()]);
+    let mut forged = fixture
+        .registry
+        .compile_postgres_localized_page_query(&request)?;
+    forged.compiled_mut().many_relations.clear();
+    assert!(matches!(
+        fixture
+            .registry
+            .decode_postgres_localized_query_page(&request, &forged, vec![], None),
+        Err(crate::PostgresLocalizedQueryDecodeError::Row(
+            crate::PostgresQueryDecodeError::ColumnContractMismatch
+        ))
+    ));
+    request.identity_order_direction = OrderDirection::Desc;
+    let mut after = None;
+    for (id, display) in [(103, "Spanish fallback"), (102, "French display")] {
+        request.query.pagination = Pagination::Cursor { first: 1, after };
+        let page = governed.execute_localized_query(request.clone()).await?;
+        assert_eq!(page.exact_count, Some(2));
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].entity_id, Uuid::from_u128(id));
+        assert_eq!(
+            page.items[0].fields[0].value,
+            IndexValue::String(display.to_owned())
+        );
+        // Display reads French/Spanish copy but uses the English anchor's
+        // linked identities. Projection is not restricted to retail matches.
+        let variants = page.items[0]
+            .nested_relations
+            .iter()
+            .find(|group| group.path == [link("variants")])
+            .unwrap();
+        let expected_variant = Uuid::from_u128(if id == 103 { 14 } else { 13 });
+        assert_eq!(variants.items.len(), 1);
+        assert_eq!(
+            variants.items[0].fields[0].value,
+            IndexValue::Uuid(expected_variant)
+        );
+        assert_eq!(variants.items[0].relations[0].locale, Some(locale()));
+        let channels = page.items[0]
+            .nested_relations
+            .iter()
+            .find(|group| group.path == [link("variants"), link("channels")])
+            .unwrap();
+        let names = channels
+            .items
+            .iter()
+            .map(|item| &item.fields[0].value)
+            .collect::<Vec<_>>();
+        let mut expected_names = vec![IndexValue::String("retail".to_owned())];
+        if id == 102 {
+            expected_names.push(IndexValue::String("wholesale".to_owned()));
+        }
+        assert_eq!(names, expected_names.iter().collect::<Vec<_>>());
+        assert!(
+            channels
+                .items
+                .iter()
+                .all(|item| item.relations[0].entity_id == Some(expected_variant))
+        );
+        after = page.next_cursor;
+        if let Some(token) = &after {
+            let cursor = crate::LocalizedCursorCodec::decode_scoped_for_query(
+                token,
+                &request,
+                &fixture.registry,
+            )?;
+            assert_eq!(
+                cursor.order_values,
+                [IndexValue::String("retail".to_owned())]
+            );
+            let mut changed = request.clone();
+            changed.query.order_by[0].direction = OrderDirection::MinDesc;
+            assert!(matches!(
+                crate::LocalizedCursorCodec::decode_scoped_for_query(
+                    token,
+                    &changed,
+                    &fixture.registry
+                ),
+                Err(crate::LocalizedCursorValidationError::QueryFingerprintMismatch)
+            ));
+        }
+    }
+    assert!(after.is_none());
+
+    let mut shallow = query(
+        vec![root_path("id"), linked_path(&["variants"], "id")],
+        None,
+        vec![],
+    );
+    shallow.pagination = Pagination::Cursor {
+        first: 1,
+        after: None,
+    };
+    let mut same_path = shallow.clone();
+    same_path.fields[1] = linked_path(&["variants"], "title");
+    let mut deeper = shallow.clone();
+    deeper.fields[1] = linked_path(&["variants", "channels"], "name");
+    let ordinal_token = governed
+        .execute_query(shallow.clone())
+        .await?
+        .next_cursor
+        .unwrap();
+    crate::CursorCodec::decode_scoped_for_query(&ordinal_token, &same_path, &fixture.registry)?;
+    assert!(matches!(
+        crate::CursorCodec::decode_scoped_for_query(&ordinal_token, &deeper, &fixture.registry),
+        Err(crate::CursorValidationError::QueryFingerprintMismatch)
+    ));
+
+    let folded = |base| LocalizedEntityQuery::new(base, None, None);
+    let folded_token = governed
+        .execute_localized_query(folded(shallow))
+        .await?
+        .next_cursor
+        .unwrap();
+    crate::LocalizedCursorCodec::decode_scoped_for_query(
+        &folded_token,
+        &folded(same_path),
+        &fixture.registry,
+    )?;
+    assert!(matches!(
+        crate::LocalizedCursorCodec::decode_scoped_for_query(
+            &folded_token,
+            &folded(deeper),
+            &fixture.registry
+        ),
+        Err(crate::LocalizedCursorValidationError::QueryFingerprintMismatch)
+    ));
+    test.cleanup().await
+}
+
+#[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
+async fn postgres_localized_scope_matches_only_on_the_admitted_anchor() -> TestResult<()> {
+    let test = PostgresTestDb::setup().await?;
+    let fixture = Fixture::new();
+    let row = |id| {
+        fixture
+            .records
+            .iter()
+            .find(|record| record.key.entity_id == Uuid::from_u128(id))
+            .unwrap()
+            .clone()
+    };
+    let localized_row = |id, locale: &str, title: &str| {
+        let mut record = row(id);
+        record.key.locale = Some(LocaleKey::new(locale).unwrap());
+        record
+            .fields
+            .insert(field_name("title"), IndexValue::String(title.to_owned()));
+        record.links.clear();
+        record
+    };
+    let registration = PostgresSchemaRegistrationStore::new(test.db.clone());
+    for schema in &fixture.schemas {
+        registration.register(TENANT, schema).await?;
+    }
+    let stale = row(12);
+    for mut record in fixture.records.iter().cloned() {
+        match record.key.entity_id.as_u128() {
+            11 | 13 => record.source_version = 2,
+            14 => {
+                record.source_version = 2;
+                record.fields.insert(
+                    field_name("tags"),
+                    IndexValue::List(vec![IndexValue::String("clearance".to_owned())]),
+                );
+            }
+            102 => {
+                // Its live matching Variant is not sufficient while a sibling is stale.
+                record
+                    .links
+                    .iter_mut()
+                    .find(|value| value.name == link("variants"))
+                    .unwrap()
+                    .targets
+                    .push(LinkedEntityKey {
+                        schema: stale.key.schema.clone(),
+                        entity_id: stale.key.entity_id,
+                        locale: stale.key.locale.clone(),
+                    });
+            }
+            _ => {}
+        }
+        save(&test.db, &fixture.registry, record).await?;
+    }
+    let mut french_variant = localized_row(13, "fr", "French variant");
+    french_variant.source_version = 2;
+    let mut split = localized_row(101, "fr", "needle in requested locale");
+    // The French row is a full match on its own. The English anchor must not
+    // borrow this link to turn its two split Variant matches into one.
+    split.links.push(IndexLinkValue {
+        name: link("variants"),
+        targets: vec![LinkedEntityKey {
+            schema: french_variant.key.schema.clone(),
+            entity_id: french_variant.key.entity_id,
+            locale: french_variant.key.locale.clone(),
+        }],
+    });
+    for record in [
+        french_variant,
+        split,
+        localized_row(102, "fr", "needle in French"),
+        localized_row(103, "es", "Spanish description"),
+        localized_row(103, "it", "needle in a third locale"),
+        localized_row(104, "fr", "needle but no variants"),
+    ] {
+        save(&test.db, &fixture.registry, record).await?;
+    }
+
+    let title = root_path("title");
+    let scope = FilterExpr::AnyLinked {
+        link: link("variants"),
+        predicate: Box::new(FilterExpr::And(vec![
+            FilterExpr::Gte(linked_path(&["variants"], "score"), IndexValue::Integer(7)),
+            FilterExpr::Contains(
+                linked_path(&["variants"], "tags"),
+                IndexValue::String("clearance".to_owned()),
+            ),
+        ])),
+    };
+    let mut request = query(vec![title.clone()], Some(scope), vec![]);
+    request.scope.locale = Some(LocaleKey::new("fr")?);
+    request.pagination = Pagination::Cursor {
+        first: 1,
+        after: None,
+    };
+    let request = LocalizedEntityQuery::new(
+        request,
+        Some(LocaleKey::new("es")?),
+        Some(FilterExpr::TextLike(title.clone(), "%needle%".to_owned())),
+    )
+    .with_localized_projection_fields([title]);
+    let mut admissions = PostgresIndexQueryAdmissionCatalog::new();
+    admissions.register(
+        "catalog",
+        schema_ref("variant"),
+        PostgresQueryEntityAdmission::new("{{entity}}.source_version >= 2")?,
+    )?;
+    admissions.require_current_link_targets("catalog", schema_ref("product"))?;
+    let port = PostgresIndexQueryPort::with_admissions(
+        test.db.clone(),
+        Arc::clone(&fixture.registry),
+        admissions,
+    );
+
+    let assert_page = |page: &IndexQueryPage, count, id, title: &str| {
+        assert_eq!(page.exact_count, Some(count));
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].entity_id, Uuid::from_u128(id));
+        assert_eq!(
+            page.items[0].fields[0].value,
+            IndexValue::String(title.to_owned())
+        );
+    };
+    let before = port.execute_localized_query(request.clone()).await?;
+    assert_page(&before, 1, 103, "Spanish description");
+    assert!(!before.has_more);
+
+    let mut refreshed = stale;
+    refreshed.source_version = 2;
+    save(&test.db, &fixture.registry, refreshed).await?;
+    let first = port.execute_localized_query(request.clone()).await?;
+    assert_page(&first, 2, 102, "needle in French");
+    let token = first.next_cursor.expect("second folded page");
+
+    let mut next = request;
+    next.query.pagination = Pagination::Cursor {
+        first: 1,
+        after: Some(token.clone()),
+    };
+    let last = port.execute_localized_query(next.clone()).await?;
+    assert_page(&last, 2, 103, "Spanish description");
+    assert!(!last.has_more);
+    next.query.filter = Some(FilterExpr::Not(Box::new(next.query.filter.take().unwrap())));
+    assert!(matches!(
+        crate::LocalizedCursorCodec::decode_scoped_for_query(&token, &next, &fixture.registry),
+        Err(crate::LocalizedCursorValidationError::QueryFingerprintMismatch)
+    ));
+    test.cleanup().await
+}
+
+#[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
+async fn postgres_decimal_aggregate_cursors_keep_exact_keys_nulls_and_ties() -> TestResult<()> {
+    use crate::{CursorCodec, CursorCodecError, CursorValidationError};
+
+    let test = PostgresTestDb::setup().await?;
+    let mut fixture = Fixture::new();
+    let variant = schema_ref("variant");
+    let score = field_name("score");
+    fixture
+        .schemas
+        .iter_mut()
+        .find(|schema| schema.reference == variant)
+        .unwrap()
+        .fields
+        .iter_mut()
+        .find(|field| field.name == score)
+        .unwrap()
+        .value_type = IndexValueType::Decimal;
+    let mut registry = SchemaRegistry::new();
+    registry.register_batch(fixture.schemas.clone())?;
+    let registry = Arc::new(registry);
+    let values = [
+        "1000000000000000000.000000002",
+        "-1",
+        "1000000000000000000.000000001",
+        "1000000000000000000.000000001",
+    ];
+    for record in fixture
+        .records
+        .iter_mut()
+        .filter(|record| record.key.schema == variant)
+    {
+        let value = Decimal::from_str(values[(record.key.entity_id.as_u128() - 11) as usize])?;
+        record
+            .fields
+            .insert(score.clone(), IndexValue::Decimal(value));
+    }
+    let registration = PostgresSchemaRegistrationStore::new(test.db.clone());
+    for schema in &fixture.schemas {
+        registration.register(TENANT, schema).await?;
+    }
+    for record in &fixture.records {
+        save(&test.db, &registry, record.clone()).await?;
+    }
+    let port = PostgresIndexQueryPort::new(test.db.clone(), Arc::clone(&registry));
+    let reference = ReferenceFixture::new(&registry, &fixture.records);
+    let linked_score = linked_path(&["variants"], "score");
+    let only_positive = FilterExpr::AnyLinked {
+        link: link("variants"),
+        predicate: Box::new(FilterExpr::Gt(
+            linked_score.clone(),
+            IndexValue::Decimal(Decimal::ZERO),
+        )),
+    };
+    for (direction, filter, expected) in [
+        (OrderDirection::MinAsc, None, &[101_u128, 102, 103, 104][..]),
+        (OrderDirection::MinDesc, None, &[104, 102, 103, 101][..]),
+        (OrderDirection::MaxAsc, None, &[102, 103, 101, 104][..]),
+        (OrderDirection::MaxDesc, None, &[104, 101, 102, 103][..]),
+        (
+            OrderDirection::MinAsc,
+            Some(only_positive),
+            &[102, 103, 101][..],
+        ),
+    ] {
+        let mut q = query(
+            vec![root_path("id")],
+            filter,
+            vec![OrderExpr {
+                field: linked_score.clone(),
+                direction,
+            }],
+        );
+        let mut after = None;
+        for (index, &id) in expected.iter().enumerate() {
+            q.pagination = Pagination::Cursor { first: 1, after };
+            let page = assert_equivalent(&port, &reference, q.clone()).await?;
+            assert_eq!(page.exact_count, Some(expected.len() as u64));
+            assert_eq!(page.items.len(), 1);
+            assert_eq!(page.items[0].entity_id, Uuid::from_u128(id));
+            after = page.next_cursor;
+            assert_eq!(after.is_some(), index + 1 < expected.len());
+            if index == 0 {
+                let token = after.as_deref().expect("continuation after first page");
+                let cursor = CursorCodec::decode_scoped_for_query(token, &q, &registry)?;
+                if id == 104 {
+                    assert_eq!(cursor.order_values, [IndexValue::Null]);
+                }
+                let legacy_raw = CursorCodec::encode(&cursor)?;
+                assert!(matches!(
+                    CursorCodec::decode_scoped_for_query(&legacy_raw, &q, &registry),
+                    Err(CursorValidationError::Codec(
+                        CursorCodecError::UnsupportedVersion(_)
+                    ))
+                ));
+                let mut changed = q.clone();
+                changed.order_by[0].direction = match direction {
+                    OrderDirection::MinAsc => OrderDirection::MaxAsc,
+                    OrderDirection::MinDesc => OrderDirection::MaxDesc,
+                    OrderDirection::MaxAsc => OrderDirection::MinAsc,
+                    OrderDirection::MaxDesc => OrderDirection::MinDesc,
+                    _ => unreachable!("fixture only orders by an aggregate"),
+                };
+                assert!(matches!(
+                    CursorCodec::decode_scoped_for_query(token, &changed, &registry),
+                    Err(CursorValidationError::QueryFingerprintMismatch)
+                ));
+                if q.filter.is_some() {
+                    changed = q.clone();
+                    changed.filter = None;
+                    assert!(matches!(
+                        CursorCodec::decode_scoped_for_query(token, &changed, &registry),
+                        Err(CursorValidationError::QueryFingerprintMismatch)
+                    ));
+                }
+            }
+        }
+    }
+    // The localized cursor uses the same exact SQL key, with its own root
+    // identity direction. A null aggregate can continue into a Decimal one.
+    let mut ordered = LocalizedEntityQuery::new(
+        query(
+            vec![root_path("id")],
+            None,
+            vec![OrderExpr {
+                field: linked_score,
+                direction: OrderDirection::MaxDesc,
+            }],
+        ),
+        None,
+        None,
+    )
+    .with_identity_order_direction(OrderDirection::Desc);
+    let mut after = None;
+    for (id, key) in [
+        (104, IndexValue::Null),
+        (101, IndexValue::Decimal(Decimal::from_str(values[0])?)),
+        (103, IndexValue::Decimal(Decimal::from_str(values[2])?)),
+        (102, IndexValue::Decimal(Decimal::from_str(values[2])?)),
+    ] {
+        ordered.query.pagination = Pagination::Cursor { first: 1, after };
+        let page = port.execute_localized_query(ordered.clone()).await?;
+        assert_eq!(page.exact_count, Some(4));
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].entity_id, Uuid::from_u128(id));
+        after = page.next_cursor;
+        if let Some(token) = &after {
+            let cursor =
+                crate::LocalizedCursorCodec::decode_scoped_for_query(token, &ordered, &registry)?;
+            assert_eq!(cursor.order_values, [key]);
+        }
+    }
+    assert!(after.is_none());
+    test.cleanup().await
 }
 
 #[tokio::test]
@@ -327,6 +1247,10 @@ async fn postgres_nested_locale_identity_and_target_admission_agree_in_page_and_
         .unwrap()
         .clone();
     translated.key.locale = Some(LocaleKey::new("fr")?);
+    let french_title = IndexValue::String("French-only variant title".to_owned());
+    translated
+        .fields
+        .insert(field_name("title"), french_title.clone());
     let root_id = Uuid::from_u128(101);
     let root = records
         .iter_mut()
@@ -347,13 +1271,17 @@ async fn postgres_nested_locale_identity_and_target_admission_agree_in_page_and_
         save(&test.db, &fixture.registry, record).await?;
     }
     let mut admissions = PostgresIndexQueryAdmissionCatalog::new();
-    admissions.require_current_link_targets("catalog", schema_ref("product"))?;
     admissions.register(
         "catalog",
         schema_ref("variant"),
         PostgresQueryEntityAdmission::new("{{entity}}.source_version < 2")?,
     )?;
-    admissions.ensure_runtime_schema(schema_ref("product"))?;
+    let owner_only_port = PostgresIndexQueryPort::with_admissions(
+        test.db.clone(),
+        fixture.registry.clone(),
+        admissions.clone(),
+    );
+    admissions.require_current_link_targets("catalog", schema_ref("product"))?;
     let port = PostgresIndexQueryPort::with_admissions(
         test.db.clone(),
         fixture.registry.clone(),
@@ -377,10 +1305,90 @@ async fn postgres_nested_locale_identity_and_target_admission_agree_in_page_and_
         .collect::<Vec<_>>();
     assert_eq!(translations, ["en-US", "fr"]);
 
+    let title_query = query(
+        vec![root_path("id")],
+        Some(FilterExpr::Eq(
+            linked_path(&["variants"], "title"),
+            french_title,
+        )),
+        vec![],
+    );
+    let matching = owner_only_port.execute_query(title_query.clone()).await?;
+    assert_eq!(matching.exact_count, Some(1));
+    assert_eq!(matching.items[0].entity_id, root_id);
+
     test.db.execute_unprepared("UPDATE index_entities SET source_version=2 WHERE entity_name='variant' AND locale_key='fr'").await?;
+    let stale_match = owner_only_port.execute_query(title_query).await?;
+    assert_eq!(stale_match.exact_count, Some(0));
+    assert!(stale_match.items.is_empty());
+
+    // Without the separate availability policy the root remains visible, but
+    // projection must omit the stale translation just as filtering does.
+    let owner_only = owner_only_port.execute_query(linked_query.clone()).await?;
+    assert_eq!(owner_only.exact_count, Some(1));
+    let nested = &owner_only.items[0].nested_relations[0].items;
+    assert!(
+        nested
+            .iter()
+            .flat_map(|item| &item.relations)
+            .all(|relation| {
+                relation
+                    .locale
+                    .as_ref()
+                    .is_none_or(|locale| locale.as_str() != "fr")
+            })
+    );
     let excluded = port.execute_query(linked_query.clone()).await?;
     assert_eq!(excluded.exact_count, Some(0));
     assert!(excluded.items.is_empty());
+    let mut scalar_walk = query(vec![root_path("id")], None, vec![]);
+    scalar_walk.pagination = Pagination::Cursor {
+        first: 1,
+        after: None,
+    };
+    let mut variant_walk = scalar_walk.clone();
+    variant_walk
+        .fields
+        .push(linked_path(&["variants"], "title"));
+    let scalar_page = port.execute_query(scalar_walk.clone()).await?;
+    let variant_page = port.execute_query(variant_walk.clone()).await?;
+    assert_eq!(scalar_page.exact_count, Some(4));
+    assert_eq!(scalar_page.items[0].entity_id, root_id);
+    assert_eq!(variant_page.exact_count, Some(3));
+    assert_eq!(variant_page.items[0].entity_id, Uuid::from_u128(102));
+    for (mut changed, cursor) in [
+        (scalar_walk, variant_page.next_cursor.clone()),
+        (variant_walk.clone(), scalar_page.next_cursor),
+    ] {
+        assert!(cursor.is_some());
+        changed.pagination = Pagination::Cursor {
+            first: 1,
+            after: cursor,
+        };
+        let result = port.execute_query(changed).await;
+        assert!(
+            matches!(
+                result,
+                Err(IndexQueryExecutionError::Build(
+                    crate::PostgresQueryPageBuildError::Query(
+                        crate::PostgresQueryBuildError::Cursor(
+                            crate::CursorValidationError::QueryFingerprintMismatch
+                        ),
+                    )
+                ))
+            ),
+            "cursor crossed different link sets: {result:?}"
+        );
+    }
+    variant_walk.fields[1] = linked_path(&["variants"], "score");
+    variant_walk.pagination = Pagination::Cursor {
+        first: 1,
+        after: variant_page.next_cursor,
+    };
+    let continued = port.execute_query(variant_walk).await?;
+    assert_eq!(continued.exact_count, Some(3));
+    assert_eq!(continued.items[0].entity_id, Uuid::from_u128(103));
+
     const STALE_TARGET: &str = "UPDATE index_entities SET source_version=1, schema_fingerprint=repeat('0',64) WHERE entity_name='variant' AND locale_key='fr'";
     let rejected = test
         .db
@@ -418,6 +1426,477 @@ async fn postgres_nested_locale_identity_and_target_admission_agree_in_page_and_
 
 #[tokio::test]
 #[ignore = "requires a PostgreSQL test database"]
+async fn postgres_owner_rule_keeps_its_local_alias_in_page_and_count() -> TestResult<()> {
+    let test = PostgresTestDb::setup().await?;
+    let result = exercise_owner_rule_local_alias(&test).await;
+    let cleanup = test.cleanup().await;
+    result?;
+    cleanup
+}
+
+async fn exercise_owner_rule_local_alias(test: &PostgresTestDb) -> TestResult<()> {
+    let fixture = Fixture::new();
+    let registration = PostgresSchemaRegistrationStore::new(test.db.clone());
+    for schema in &fixture.schemas {
+        registration.register(TENANT, schema).await?;
+    }
+    for record in fixture.records.iter().cloned() {
+        save(&test.db, &fixture.registry, record).await?;
+    }
+    let mut admissions = PostgresIndexQueryAdmissionCatalog::new();
+    // The owner subquery uses a local alias that also happens to be a
+    // compiler-generated alias for the outer Channel join.
+    admissions.register(
+        "catalog",
+        schema_ref("product"),
+        PostgresQueryEntityAdmission::new(
+            r#"{{entity}}.source_version > 0 AND EXISTS (
+                SELECT 1 FROM (VALUES (FALSE)) AS "t1"(is_deleted) WHERE "t1".is_deleted = FALSE
+            )"#,
+        )?,
+    )?;
+    let reference = ReferenceFixture::new(&fixture.registry, &fixture.records);
+    let linked = query(
+        vec![root_path("id"), linked_path(&["channel"], "name")],
+        None,
+        vec![],
+    );
+    for availability in [false, true] {
+        if availability {
+            admissions.require_current_link_targets("catalog", schema_ref("product"))?;
+        }
+        let port = PostgresIndexQueryPort::with_admissions(
+            test.db.clone(),
+            fixture.registry.clone(),
+            admissions.clone(),
+        );
+        let page = assert_equivalent(&port, &reference, linked.clone()).await?;
+        assert_eq!(page.exact_count, Some(4));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
+async fn postgres_exact_count_preserves_projected_link_availability() -> TestResult<()> {
+    let test = PostgresTestDb::setup().await?;
+    let result = exercise_projected_link_count(&test).await;
+    let cleanup = test.cleanup().await;
+    result?;
+    cleanup
+}
+
+async fn exercise_projected_link_count(test: &PostgresTestDb) -> TestResult<()> {
+    let fixture = Fixture::new();
+    let registration = PostgresSchemaRegistrationStore::new(test.db.clone());
+    for schema in &fixture.schemas {
+        registration.register(TENANT, schema).await?;
+    }
+    for mut record in fixture.records {
+        if (record.key.schema == schema_ref("channel")
+            && record.key.entity_id == Uuid::from_u128(1))
+            || (record.key.schema == schema_ref("variant")
+                && record.key.entity_id != Uuid::from_u128(12))
+        {
+            record.source_version = 2;
+        }
+        save(&test.db, &fixture.registry, record).await?;
+    }
+    let mut admissions = PostgresIndexQueryAdmissionCatalog::new();
+    admissions.register(
+        "catalog",
+        schema_ref("channel"),
+        PostgresQueryEntityAdmission::new("{{entity}}.source_version >= 2")?,
+    )?;
+    admissions.register(
+        "catalog",
+        schema_ref("variant"),
+        PostgresQueryEntityAdmission::new("{{entity}}.source_version >= 2")?,
+    )?;
+    admissions.require_current_link_targets("catalog", schema_ref("product"))?;
+    let port =
+        PostgresIndexQueryPort::with_admissions(test.db.clone(), fixture.registry, admissions);
+
+    let mut request = query(
+        vec![root_path("id"), linked_path(&["channel"], "name")],
+        None,
+        vec![],
+    );
+    request.pagination = Pagination::Cursor {
+        first: 1,
+        after: None,
+    };
+    for filter in [
+        None,
+        Some(FilterExpr::Eq(
+            linked_path(&["channel"], "name"),
+            IndexValue::String("retail".to_owned()),
+        )),
+    ] {
+        request.filter = filter;
+        let page = port.execute_query(request.clone()).await?;
+        assert_eq!(page.exact_count, Some(2));
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].entity_id, Uuid::from_u128(101));
+        assert!(page.next_cursor.is_some());
+    }
+    // A filter-only scope must activate link availability for page and count.
+    // Product 101 has a matching Variant but also a stale Variant on this link.
+    request.fields = vec![root_path("id")];
+    request.filter = Some(FilterExpr::AnyLinked {
+        link: link("variants"),
+        predicate: Box::new(FilterExpr::Gte(
+            linked_path(&["variants"], "score"),
+            IndexValue::Integer(7),
+        )),
+    });
+    let page = port.execute_query(request).await?;
+    assert_eq!(page.exact_count, Some(2));
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].entity_id, Uuid::from_u128(102));
+    assert!(page.next_cursor.is_some());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
+async fn postgres_linked_schema_readiness_is_tenant_scoped_across_promotion() -> TestResult<()> {
+    let test = PostgresTestDb::setup().await?;
+    let outcome: TestResult<()> =
+        async {
+            let fixture = Fixture::new();
+            let product_ref = schema_ref("product");
+            let variant_ref = schema_ref("variant");
+            let product = &fixture.registry.get(&product_ref).unwrap().schema;
+            let variant = &fixture.registry.get(&variant_ref).unwrap().schema;
+            let registration = PostgresSchemaRegistrationStore::new(test.db.clone());
+            registration.register(TENANT, product).await?;
+            let other_tenant = Uuid::new_v4();
+            test.db
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "INSERT INTO tenants (id) VALUES ($1)",
+                    [other_tenant.into()],
+                ))
+                .await?;
+            registration.register(other_tenant, variant).await?;
+
+            let port = PostgresIndexQueryPort::new(test.db.clone(), fixture.registry.clone());
+            let scalar = query(vec![root_path("id")], None, vec![]);
+            let mut ordered = query(
+                vec![root_path("id")],
+                None,
+                vec![OrderExpr {
+                    field: linked_path(&["variants"], "score"),
+                    direction: OrderDirection::MinAsc,
+                }],
+            );
+            ordered.pagination = Pagination::Offset {
+                limit: 10,
+                offset: 0,
+            };
+            let linked = [
+                query(vec![linked_path(&["variants"], "title")], None, vec![]),
+                query(
+                    vec![root_path("id")],
+                    Some(FilterExpr::Eq(
+                        linked_path(&["variants"], "title"),
+                        IndexValue::String("blue".to_owned()),
+                    )),
+                    vec![],
+                ),
+                ordered,
+            ];
+            for request in &linked {
+                assert!(matches!(
+                    port.execute_query(request.clone()).await,
+                    Err(IndexQueryExecutionError::SchemaNotReady {
+                        reference,
+                        reason: PersistedSchemaReadinessFailure::Missing,
+                    }) if reference == variant_ref
+                ));
+            }
+            assert_eq!(
+                port.execute_query(scalar.clone()).await?.exact_count,
+                Some(0)
+            );
+
+            registration.register(TENANT, variant).await?;
+            let mut next_variant = variant.clone();
+            next_variant.reference.version = SchemaVersion::new(2);
+            let mut next_product = product.clone();
+            next_product.reference.version = SchemaVersion::new(2);
+            for relation in &mut next_product.links {
+                if relation.target_schema == variant_ref {
+                    relation.target_schema = next_variant.reference.clone();
+                }
+            }
+            let mut next_registry = SchemaRegistry::new();
+            let channel = &fixture.registry.get(&schema_ref("channel")).unwrap().schema;
+            next_registry.register_batch([
+                channel.clone(),
+                next_variant.clone(),
+                next_product.clone(),
+            ])?;
+            let next_registry = Arc::new(next_registry);
+            registration.register(TENANT, &next_variant).await?;
+            registration.register(TENANT, &next_product).await?;
+
+            let root_id = Uuid::from_u128(101);
+            let new_title = IndexValue::String("navy".to_owned());
+            for mut record in fixture.records.into_iter().filter(|record| {
+                record.key.schema == variant_ref || record.key.entity_id == root_id
+            }) {
+                // The channel schema belongs to a different query path; leave it unregistered.
+                record
+                    .links
+                    .retain(|relation| relation.name == link("variants"));
+                save(&test.db, &fixture.registry, record.clone()).await?;
+                if record.key.schema == variant_ref {
+                    record.key.schema = next_variant.reference.clone();
+                    if record.key.entity_id == Uuid::from_u128(11) {
+                        record.fields.insert(field_name("title"), new_title.clone());
+                    }
+                } else {
+                    record.key.schema = next_product.reference.clone();
+                    for target in record.links.iter_mut().flat_map(|link| &mut link.targets) {
+                        target.schema = next_variant.reference.clone();
+                    }
+                }
+                save(&test.db, &next_registry, record).await?;
+            }
+
+            let variant_title = linked_path(&["variants"], "title");
+            let mut migrated_query = query(
+                vec![root_path("id"), variant_title.clone()],
+                Some(FilterExpr::Eq(variant_title, new_title)),
+                vec![],
+            );
+            let old_graph_match = port.execute_query(migrated_query.clone()).await?;
+            assert_eq!(old_graph_match.exact_count, Some(0));
+            assert!(old_graph_match.items.is_empty());
+            migrated_query.schema = next_product.reference.clone();
+            let staged_port = PostgresIndexQueryPort::new(test.db.clone(), next_registry.clone());
+            let staged_page = staged_port.execute_query(migrated_query.clone()).await?;
+            assert_eq!(staged_page.exact_count, Some(1));
+            assert_eq!(staged_page.items.len(), 1);
+            assert_eq!(staged_page.items[0].entity_id, root_id);
+
+            for request in &linked {
+                let page = port.execute_query(request.clone()).await?;
+                assert_eq!(page.exact_count, Some(1));
+                assert_eq!(page.items.len(), 1);
+                assert_eq!(page.items[0].entity_id, root_id);
+            }
+
+            registration.register_current(TENANT, &next_variant).await?;
+            for request in linked {
+                assert!(matches!(
+                    port.execute_query(request).await,
+                    Err(IndexQueryExecutionError::SchemaNotReady {
+                        reference,
+                        reason: PersistedSchemaReadinessFailure::Inactive,
+                    }) if reference == variant_ref
+                ));
+            }
+            let page = port.execute_query(scalar.clone()).await?;
+            assert_eq!(page.exact_count, Some(1));
+            assert_eq!(page.items[0].entity_id, root_id);
+
+            registration.register_current(TENANT, &next_product).await?;
+            assert!(matches!(
+                port.execute_query(scalar).await,
+                Err(IndexQueryExecutionError::SchemaNotReady {
+                    reference,
+                    reason: PersistedSchemaReadinessFailure::Inactive,
+                }) if reference == product_ref
+            ));
+            let current_port = PostgresIndexQueryPort::new(test.db.clone(), next_registry);
+            assert_eq!(
+                current_port.execute_query(migrated_query).await?,
+                staged_page
+            );
+            Ok(())
+        }
+        .await;
+    let cleanup = test.cleanup().await;
+    outcome?;
+    cleanup
+}
+
+#[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
+async fn postgres_localized_page_and_count_share_snapshot_during_delete() -> TestResult<()> {
+    let test = PostgresTestDb::setup().await?;
+    let outcome = exercise_localized_snapshot_during_delete(&test).await;
+    let cleanup = test.cleanup().await;
+    outcome?;
+    cleanup
+}
+
+async fn exercise_localized_snapshot_during_delete(test: &PostgresTestDb) -> TestResult<()> {
+    let fixture = Fixture::new();
+    let mut record = fixture
+        .records
+        .into_iter()
+        .find(|record| record.key.entity_id == Uuid::from_u128(101))
+        .unwrap();
+    record.links.clear();
+    let schema = &fixture.registry.get(&record.key.schema).unwrap().schema;
+    PostgresSchemaRegistrationStore::new(test.db.clone())
+        .register(TENANT, schema)
+        .await?;
+    save(&test.db, &fixture.registry, record.clone()).await?;
+
+    let writer = test.db.begin().await?;
+    let writer_pid: i32 = writer
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT pg_backend_pid() AS pid",
+        ))
+        .await?
+        .ok_or("missing writer PID")?
+        .try_get("", "pid")?;
+    writer
+        .execute_unprepared(&format!("SELECT pg_advisory_xact_lock({writer_pid}, 0)"))
+        .await?;
+    let mut admissions = PostgresIndexQueryAdmissionCatalog::new();
+    // Block inside SQL execution, after the page snapshot has been taken.
+    // The writer can still change index_entities without blocking on the reader.
+    admissions.register(
+        "catalog",
+        schema.reference.clone(),
+        PostgresQueryEntityAdmission::new(format!(
+            "{{{{entity}}}}.entity_id IS NOT NULL AND EXISTS (SELECT 1 FROM pg_advisory_xact_lock_shared({writer_pid}, 0))"
+        ))?,
+    )?;
+    let port = PostgresIndexQueryPort::with_admissions(
+        test.db.clone(),
+        fixture.registry.clone(),
+        admissions,
+    );
+    let query = LocalizedEntityQuery::new(query(vec![root_path("id")], None, vec![]), None, None);
+    let read = port.execute_localized_query(query.clone());
+    tokio::pin!(read);
+
+    let blocked = tokio::time::timeout(Duration::from_secs(1), async {
+        let mut poll = tokio::time::interval(Duration::from_millis(10));
+        loop {
+            poll.tick().await;
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks
+                 WHERE locktype = 'advisory' AND NOT granted AND $1 = ANY(pg_blocking_pids(pid)))",
+            )
+            .bind(writer_pid)
+            .fetch_one(test.db.get_postgres_connection_pool())
+            .await?;
+            if waiting {
+                return Ok::<_, sqlx::Error>(());
+            }
+        }
+    });
+    tokio::select! {
+        result = &mut read => return Err(format!("page returned before the concurrent delete: {result:?}").into()),
+        observed = blocked => observed??,
+    }
+
+    let delivery = MutationDelivery::from_event(
+        "query-hardening",
+        IndexMutation::Delete {
+            event_id: Uuid::new_v4(),
+            key: record.key.clone(),
+            source_version: record.source_version + 1,
+        },
+    )?;
+    PostgresMutationStore::new(test.db.clone())
+        .apply_in_transaction(&writer, &fixture.registry, &delivery)
+        .await?;
+    writer.commit().await?;
+
+    let page = read.await?;
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].entity_id, record.key.entity_id);
+    assert_eq!(page.exact_count, Some(1));
+    let fresh = port.execute_localized_query(query).await?;
+    assert!(fresh.items.is_empty());
+    assert_eq!(fresh.exact_count, Some(0));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
+async fn postgres_oversized_lookahead_does_not_reject_the_current_page() -> TestResult<()> {
+    let test = PostgresTestDb::setup().await?;
+    let outcome = exercise_oversized_lookahead(&test).await;
+    let cleanup = test.cleanup().await;
+    outcome?;
+    cleanup
+}
+
+async fn exercise_oversized_lookahead(test: &PostgresTestDb) -> TestResult<()> {
+    let fixture = Fixture::new();
+    let registration = PostgresSchemaRegistrationStore::new(test.db.clone());
+    for schema in &fixture.schemas {
+        registration.register(TENANT, schema).await?;
+    }
+    for mut record in fixture.records {
+        if matches!(record.key.entity_id.as_u128(), 13 | 102) {
+            record.fields.insert(
+                field_name("title"),
+                IndexValue::String("x".repeat(132 * 1024)),
+            );
+        }
+        save(&test.db, &fixture.registry, record).await?;
+    }
+
+    let port = PostgresIndexQueryPort::new(test.db.clone(), fixture.registry);
+    for (path, stage) in [
+        (linked_path(&["variants"], "title"), "nested projection"),
+        (root_path("title"), "projected value"),
+    ] {
+        let localized = path.links().is_empty();
+        let run = |q| async {
+            if localized {
+                port.execute_localized_query(LocalizedEntityQuery::new(q, None, None))
+                    .await
+            } else {
+                port.execute_query(q).await
+            }
+        };
+        let mut request = query(vec![root_path("id"), path], None, vec![]);
+        request.pagination = Pagination::Cursor {
+            first: 1,
+            after: None,
+        };
+        let first = run(request.clone()).await?;
+        assert_eq!(first.exact_count, Some(4));
+        assert_eq!(first.items.len(), 1);
+        assert_eq!(first.items[0].entity_id, Uuid::from_u128(101));
+        let cursor = first.next_cursor.expect("a second row exists");
+        request.pagination = Pagination::Cursor {
+            first: 1,
+            after: Some(cursor),
+        };
+        assert!(matches!(
+            run(request.clone()).await,
+            Err(IndexQueryExecutionError::BudgetExceeded { stage: actual }) if actual == stage
+        ));
+
+        request.pagination = Pagination::Offset {
+            limit: 1,
+            offset: 0,
+        };
+        let offset = run(request).await?;
+        assert_eq!(offset.items, first.items);
+        assert_eq!(offset.exact_count, first.exact_count);
+        assert!(offset.has_more);
+        assert!(offset.next_cursor.is_none());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
 async fn postgres_nested_projection_over_budget_returns_no_partial_page() -> TestResult<()> {
     let test = PostgresTestDb::setup().await?;
     let fixture = Fixture::new();
@@ -444,19 +1923,23 @@ async fn postgres_nested_projection_over_budget_returns_no_partial_page() -> Tes
         .clone();
     save(&test.db, &fixture.registry, root).await?;
     let port = PostgresIndexQueryPort::new(test.db.clone(), fixture.registry);
-    let over_budget = port
-        .execute_query(query(
-            vec![root_path("id"), linked_path(&["variants"], "title")],
-            None,
-            vec![],
-        ))
+    let request = query(
+        vec![root_path("id"), linked_path(&["variants"], "title")],
+        None,
+        vec![],
+    );
+    let ordinary = port.execute_query(request.clone()).await;
+    let localized = port
+        .execute_localized_query(LocalizedEntityQuery::new(request, None, None))
         .await;
-    assert!(matches!(
-        over_budget,
-        Err(IndexQueryExecutionError::BudgetExceeded {
-            stage: "nested projection"
-        })
-    ));
+    for over_budget in [ordinary, localized] {
+        assert!(matches!(
+            over_budget,
+            Err(IndexQueryExecutionError::BudgetExceeded {
+                stage: "nested projection"
+            })
+        ));
+    }
     test.cleanup().await
 }
 
@@ -802,12 +2285,9 @@ async fn postgres_locale_job_blocks_downgrade_without_weakening_its_constraint()
     let manager = SchemaManager::new(&test.db);
     let migrations = IndexModule.migrations();
     let locale_scope = migrations
-        .last()
+        .iter()
+        .find(|migration| migration.name() == "m20260808_000009_add_index_job_locale_scope")
         .expect("the locale-scope migration is registered");
-    assert_eq!(
-        locale_scope.name(),
-        "m20260808_000009_add_index_job_locale_scope"
-    );
     assert!(locale_scope.down(&manager).await.is_err());
     let saved: (String, i32, i32) = sqlx::query_as(
         "SELECT locale_key, retry_epoch, failure_count FROM index_jobs WHERE tenant_id = $1 AND job_id = $2"

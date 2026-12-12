@@ -9,8 +9,8 @@ pub static ADMIN_PERSISTED_QUERY_HASHES: Lazy<HashSet<&'static str>> = Lazy::new
     HashSet::from([
         // apps/admin/src/pages/users.rs (optimized list query)
         "ff1e132e28d2e1c804d8d5ade5966307e17685b9f4b39262d70ecaa4d49abb66",
-        // apps/admin/src/pages/user_details.rs
-        "85f7f7ba212ab47e951fcf7dbb30bb918e66b88710574a576b0088877653f3b7",
+        // rustok-auth-admin user profile (including the role history hint)
+        "e7eb73b1e1e7002f6aa94692bdb89bc65497ab2acb8c70f002df6e66613ce086",
     ])
 });
 

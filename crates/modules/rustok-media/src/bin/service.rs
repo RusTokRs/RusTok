@@ -204,7 +204,8 @@ async fn run() -> Result<()> {
 
     let storage_config = LocalStorageConfig {
         base_dir: config.storage_root.display().to_string(),
-        base_url: "/media".to_string(),
+        // The standalone gRPC process does not mount a public file origin.
+        base_url: String::new(),
         fsync: false,
     };
     let storage = StorageRuntime::local(&storage_config)

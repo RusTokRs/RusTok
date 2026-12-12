@@ -57,6 +57,7 @@ pub mod delivery_attempt {
         pub channel: NotificationChannel,
         pub status: DeliveryStatus,
         pub provider_key: Option<String>,
+        pub mention_email_enrollment_revision: Option<i64>,
         pub idempotency_key: String,
         pub attempt_count: i32,
         pub next_attempt_at: Option<DateTimeWithTimeZone>,
@@ -68,6 +69,27 @@ pub mod delivery_attempt {
         pub sent_at: Option<DateTimeWithTimeZone>,
         pub created_at: DateTimeWithTimeZone,
         pub updated_at: DateTimeWithTimeZone,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {}
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
+pub(crate) mod mention_email_reconciliation {
+    use super::*;
+
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    #[sea_orm(table_name = "notification_mention_email_reconciliations")]
+    pub struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub delivery_id: Uuid,
+        pub attempt_count: i32,
+        pub actor_id: Uuid,
+        pub evidence_id: Uuid,
+        pub decision: String,
+        pub resolved_at: DateTimeWithTimeZone,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -101,6 +123,26 @@ pub mod fanout_job {
         pub completed_at: Option<DateTimeWithTimeZone>,
         pub created_at: DateTimeWithTimeZone,
         pub updated_at: DateTimeWithTimeZone,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {}
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
+pub(crate) mod fanout_cursor {
+    use super::*;
+
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    #[sea_orm(table_name = "notification_fanout_cursors")]
+    pub struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub tenant_id: Uuid,
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub fanout_job_id: Uuid,
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub cursor: String,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

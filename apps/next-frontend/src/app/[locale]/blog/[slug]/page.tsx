@@ -24,6 +24,7 @@ import {
   fetchPublishedPosts,
   BlogPostDetailView,
   type BlogPostSummary,
+  parseCommentsPage,
 } from "@rustok/blog-frontend";
 
 interface BlogPostPageProps {
@@ -90,8 +91,7 @@ export default async function BlogPostPage({
     notFound();
   }
 
-  const rawCommentsPage = typeof query.commentsPage === "string" ? parseInt(query.commentsPage, 10) : 1;
-  const commentsPage = Number.isFinite(rawCommentsPage) && rawCommentsPage > 0 ? rawCommentsPage : 1;
+  const commentsPage = parseCommentsPage(query.commentsPage);
 
   // A failed GraphQL request is not a missing article. Let the route error
   // boundary report backend failure; only an actual null post is a 404.
@@ -112,7 +112,8 @@ export default async function BlogPostPage({
   // The post was resolved through a retired slug (or the slug was otherwise
   // non-canonical): redirect permanently to the current canonical slug.
   if (post.slug && post.slug !== slug) {
-    permanentRedirect(`/${locale}/blog/${encodeURIComponent(post.slug)}`);
+    const suffix = commentsPage > 1 ? `?commentsPage=${commentsPage}` : "";
+    permanentRedirect(`/${locale}/blog/${encodeURIComponent(post.slug)}${suffix}`);
   }
 
   // Related articles: same category first (when the post has one), then the
@@ -133,7 +134,8 @@ export default async function BlogPostPage({
       );
       collected.push(...sameCategory.items);
     }
-    if (collected.filter((p) => p.slug !== post.slug).length < 3) {
+    const distinctRelatedIds = new Set(collected.filter((p) => p.id !== post.id && p.slug !== post.slug).map((p) => p.id));
+    if (distinctRelatedIds.size < 3) {
       const recent = await fetchPublishedPosts(
         storefrontGraphql,
         tenantId,

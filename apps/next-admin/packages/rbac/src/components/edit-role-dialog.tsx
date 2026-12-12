@@ -14,6 +14,7 @@ import { Input } from '@/shared/ui/shadcn/input';
 import { Button } from '@/shared/ui/shadcn/button';
 import { Badge } from '@/shared/ui/shadcn/badge';
 import { toast } from 'sonner';
+import { roleMutationFailureDetail } from '../api/mutation-error';
 import { useAdminSubmission } from '@/shared/hooks/use-admin-submission';
 import {
   updateRole,
@@ -30,6 +31,9 @@ interface EditRoleDialogProps {
   role: RoleInfo | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onUnconfirmed: () => void;
+  writeBlocked: boolean;
+  draftBlocked: boolean;
   platformPermissions: PlatformPermissionItem[];
   onUpdated?: (role: RoleInfo) => void;
   token?: string | null;
@@ -42,6 +46,9 @@ export function EditRoleDialog({
   role,
   open,
   onOpenChange,
+  onUnconfirmed,
+  writeBlocked,
+  draftBlocked,
   platformPermissions,
   onUpdated,
   token,
@@ -75,7 +82,7 @@ export function EditRoleDialog({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const roleId = role.id;
-    if (pending.current || !roleId) return;
+    if (pending.current || writeBlocked || !roleId) return;
     const cleanName = name.trim();
 
     if (!cleanName) {
@@ -116,17 +123,15 @@ export function EditRoleDialog({
         );
 
         if (!mounted.current) return;
-        if (result.success && result.role) {
-          toast.success(t('toast-update-success'));
-          onUpdated?.(result.role);
-          onOpenChange(false);
-        } else {
-          toast.error(t('toast-error'));
-        }
+        toast.success(t('toast-update-success'));
+        onUpdated?.(result.role);
+        onOpenChange(false);
       } catch (err: unknown) {
         if (!mounted.current) return;
-        const message = err instanceof Error ? err.message : t('toast-error');
-        toast.error(message);
+        onUnconfirmed();
+        toast.error(
+          roleMutationFailureDetail(err) ?? t('mutation-unconfirmed')
+        );
       }
     });
   };
@@ -208,6 +213,7 @@ export function EditRoleDialog({
             />
           </div>
 
+          {draftBlocked && <p role='status' className='text-sm'>{t('reopen-draft')}</p>}
           <DialogFooter className='border-t pt-3'>
             <Button
               type='button'
@@ -218,7 +224,7 @@ export function EditRoleDialog({
             >
               {t('btn-cancel')}
             </Button>
-            <Button type='submit' disabled={submitting || !role.id} className='text-xs'>
+            <Button type='submit' disabled={submitting || writeBlocked || !role.id} className='text-xs'>
               {submitting ? t('btn-saving') : t('btn-save')}
             </Button>
           </DialogFooter>

@@ -71,6 +71,8 @@ result. SEO resolution and editorial reads use the same underlying service.
 - **Core Module Registration**: Exposes `BlogModule` implementing `RusToKModule` (slug `"blog"`, dependencies `["content", "taxonomy", "events", "channel"]`) and `MigrationSource`.
 - **Domain Services**:
   - `PostService`: Post lifecycle, draft preview tokens, scheduled publishing, search projection, and bulk post operations.
+  - `services::SharedScheduledPublishAdmission`: mandatory host policy fence for scheduled writes; the provider holds tenant and Modules authority through the caller's mutation transaction.
+  - `PreviewTokenService::cleanup_expired`: Tenant-scoped retention; `services::MAX_PREVIEW_TOKEN_CLEANUP_BATCH` is the canonical maximum per call for operational adapters.
   - `CategoryService`: Blog-owned Category membership, extension settings, and taxonomy-synchronized localized hierarchy.
   - `TagService`: Blog-owned tag attachment and usage projections over taxonomy terms.
   - `CommentService`: Neutral thread integration via `CommentsThreadPort` with optimistic validation and compensating deletion.
@@ -112,6 +114,50 @@ failed receipt becomes `BlogError::CreationRejected`. GraphQL exposes this as
 An ordinary error (including permission loss before receipt lookup) is unresolved
 and does not authorize a new logical creation. REST retains its ordinary public
 error envelope; REST callers must preserve the key on errors.
+
+`PostService::update_editorial_draft` requires a non-nil caller command ID
+and positive source revision. Its receipt binds tenant, actor, target, operation
+and immutable input. It returns the originally committed revision, not a new
+detail snapshot. Current Update/Own authority is checked before replay; receipt
+lease ownership precedes the shared tag/post transaction locks, and the draft
+mutation, events and receipt complete atomically. Rejection is durable only
+after rollback. The AI adapter must refuse to identify a newer post revision as
+the result of the earlier command.
+
+## Replayable post editing
+
+`PostService::update_post` takes a non-nil caller command ID in addition to the
+tenant, target, actor and `UpdatePostInput` patch. REST accepts the flat
+`UpdatePostCommand` JSON envelope with mandatory `command_id`, and GraphQL
+requires `UpdatePostInput.commandId: UUID!`. Native admin passes the same
+command ID, expected actor/tenant scope, source revision and immutable patch.
+All three transports acknowledge the owner result without a privileged detail
+read. The shared SQL receipt is keyed by tenant, actor, target and operation;
+the payload hash includes the source revision and preserves Keep/Set/Clear.
+
+The owner checks current Update/Own authority, admits the receipt, locks its
+lease before the aggregate (and tag attachment writer where needed), then
+commits owner writes, events and completion together. The ordinary edit
+acknowledgement stores the original revision and whether the schedule changed.
+Successful replay is independent of the current revision, does not rewrite
+rows or repeat events, and rechecks Publish authority if the original command
+changed a schedule. Empty patches preserve the revision. A different payload
+under the same command ID is a conflict, not a durable rejection of the original.
+A genuinely stale new command returns a durable `BlogError::EditRejected` after
+rollback; GraphQL marks it as `extensions.outcome = "rejected"`, and native admin
+returns the corresponding typed rejection. REST retains its ordinary error
+envelope: retain the command ID and exact patch when the outcome is uncertain.
+Unknown infrastructure/authorization outcomes must not authorize a fresh key.
+The existing AI operation namespace and scalar revision receipt are unchanged.
+
+Both browser adapters journal edits by tenant, actor and post before dispatch.
+Recovery in the same tab resends the original patch including the original
+revision, never a new diff of the freshly loaded snapshot. Fields are blocked
+while the retained edit is unresolved. Durable rejection permits a new
+command only after matching cleanup; success consumes the predecessor before
+reload/navigation. A lost tab or cleared storage loses local recovery; server
+replay remains subject to the shared receipt retention policy. Mounted and
+PostgreSQL execution evidence for this cutover remains pending.
 
 Replay validates the stored outcome as well as its JSON shape. Invalid success
 identities, unsupported rejection statuses or empty rejection codes/messages
@@ -332,7 +378,7 @@ Blog lifecycle/content mutations publish typed Blog lifecycle/update or neutral
 reindex events through the Events publisher selected by the host. Tag commands,
 content promotion and demotion, Taxonomy translation, and Blog listeners use
 the same publisher within their owner transactions. Blog's owner-operation
-receipts remain in shared SQL storage for replay of post creation.
+receipts remain in shared SQL storage for replay of post creation, ordinary edits and AI editorial updates.
 
 Comments lifecycle events are invalidation signals; their payload status and
 ULID ordering are not state authority. For each accepted `blog_post` event, the
@@ -438,8 +484,8 @@ requirements.
 `admin/` and `storefront/` are owner-local adapter crates. They do not own
 Blog domain policy.
 
-The admin edit model carries `PostResponse.version`; edit transports require it
-before sending an update. Lifecycle UI exposes explicit restore for archived
+The admin edit model carries `PostResponse.version` and a retained command ID;
+edit transports require both before sending an update. Lifecycle UI exposes explicit restore for archived
 posts.
 
 The admin category workspace (child page `categories`) manages Taxonomy-owned
@@ -524,3 +570,29 @@ The Comments projection contract is
 to a Blog service or a host-resolved request. The host supplies the same
 provider to GraphQL, HTTP, native storefront and Search. The availability
 decision is tenant-bound and provider failures remain errors.
+
+### Concurrent moderation owner boundary
+
+Blog delegates moderation to Comments. The Comments port fences its active owner-operation lease before writes and checks moderation authority before replay. A failed rollback does not finalize the receipt. Moderation and deletion follow thread-before-comment locking; identical status transitions do not advance the owner revision. Blog's count remains an absolute derived projection, not a counter updated from a moderation response. The PostgreSQL race regression is source-only pending maintainer execution.
+
+Both administrative clients retain the moderation command UUID, target, decision
+and requested locale in actor/tenant/post-scoped tab session storage. Explicit
+retry does not depend on queue membership. Positive acknowledgement clears the
+exact retained predecessor. Blog moderation forwards the actual authenticated
+actor and effective permissions to Comments. The signed TCP delegation binds
+the user, tenant, operation and complete request; the owner rechecks permissions
+and binds the receipt and status event to that actor. Typed durable rejection
+is now emitted only when Comments confirms the exact failed moderation receipt;
+GraphQL uses the existing rejection extension and native has a typed outcome.
+Both clients release the retained command on this proof, not on arbitrary
+nonretryable errors. Failed target preflight permits only read-only recovery
+through the Comments owner, with the exact request and current authority.
+New delete receipts preserve target identity, and legacy null receipts need
+surviving tombstone evidence. Moderation, update and reviewed deletion require
+an exact positive owner revision. REST PUT accepts `expected_revision` in the
+body; DELETE requires it alongside `command_id` in the query. Comment detail
+returns the owner revision as an exact decimal string (nullable only for legacy
+receipt responses). A stale precondition returns HTTP 409 without a mutation.
+The existing storefront clients still mount creation only; this change does
+not add edit/delete GraphQL or native mutation surfaces.
+Receipts created under the former system actor are not transferable to a user.

@@ -11,7 +11,9 @@ use rustok_server::{
     common::settings::{RustokSettings, TenantResolutionMode},
     extractors::tenant::CurrentTenant,
     middleware::tenant,
-    services::server_runtime_context::ServerRuntimeContext,
+    services::{
+        app_lifecycle::shutdown_runtime_workers, server_runtime_context::ServerRuntimeContext,
+    },
 };
 use sea_orm::{ActiveModelTrait, DatabaseConnection, Set};
 use serial_test::serial;
@@ -169,7 +171,6 @@ async fn tenant_bound_http_transports_reject_attacker_controlled_identifier() {
 #[serial]
 async fn header_resolution_resolves_active_tenant_context() {
     let mut settings = RustokSettings::default();
-    settings.tenant.enabled = true;
     settings.tenant.resolution = TenantResolutionMode::Header;
 
     let (db, _runtime_ctx, app) = setup_tenant_router(settings).await;
@@ -200,7 +201,6 @@ async fn header_resolution_resolves_active_tenant_context() {
 #[serial]
 async fn host_resolution_resolves_tenant_by_domain() {
     let mut settings = RustokSettings::default();
-    settings.tenant.enabled = true;
     settings.tenant.resolution = TenantResolutionMode::Host;
 
     let (db, _runtime_ctx, app) = setup_tenant_router(settings).await;
@@ -212,32 +212,25 @@ async fn host_resolution_resolves_tenant_by_domain() {
     )
     .await;
 
-    let response = app
-        .oneshot(
-            Request::builder()
-                .uri("/tenant-probe")
-                .header("host", "resolver-host.example.test")
-                .body(Body::empty())
-                .expect("request"),
-        )
-        .await
-        .expect("host resolver request should complete");
-
-    let status = response.status();
-    let body = to_bytes(response.into_body(), usize::MAX)
-        .await
-        .expect("body should read");
-
-    assert_eq!(status, StatusCode::OK);
-    let payload: serde_json::Value = serde_json::from_slice(&body).expect("json payload");
-    assert_eq!(payload["slug"], "resolver-host");
+    for host in [
+        "resolver-host.example.test",
+        "Resolver-Host.Example.TEST.:443",
+    ] {
+        assert_eq!(
+            request_host_tenant_slug(&app, host).await,
+            (StatusCode::OK, Some("resolver-host".to_string()))
+        );
+    }
+    assert_eq!(
+        request_host_tenant_slug(&app, "resolver-host.example.test..").await,
+        (StatusCode::BAD_REQUEST, None)
+    );
 }
 
 #[tokio::test]
 #[serial]
 async fn subdomain_resolution_extracts_slug_and_resolves_tenant() {
     let mut settings = RustokSettings::default();
-    settings.tenant.enabled = true;
     settings.tenant.resolution = TenantResolutionMode::Subdomain;
     settings.tenant.base_domains = vec!["example.test".to_string()];
 
@@ -269,7 +262,6 @@ async fn subdomain_resolution_extracts_slug_and_resolves_tenant() {
 #[serial]
 async fn overlapping_base_domains_do_not_route_a_base_to_another_tenant() {
     let mut settings = RustokSettings::default();
-    settings.tenant.enabled = true;
     settings.tenant.resolution = TenantResolutionMode::Subdomain;
     // Typed settings bypass the deserializer's length-based sorting.
     settings.tenant.base_domains = vec![
@@ -304,7 +296,6 @@ async fn overlapping_base_domains_do_not_route_a_base_to_another_tenant() {
 #[serial]
 async fn conflicting_id_and_slug_headers_are_rejected() {
     let mut settings = RustokSettings::default();
-    settings.tenant.enabled = true;
     settings.tenant.resolution = TenantResolutionMode::Header;
 
     let (db, _runtime_ctx, app) = setup_tenant_router(settings).await;
@@ -329,7 +320,6 @@ async fn conflicting_id_and_slug_headers_are_rejected() {
 #[serial]
 async fn resolver_returns_not_found_for_unknown_tenant() {
     let mut settings = RustokSettings::default();
-    settings.tenant.enabled = true;
     settings.tenant.resolution = TenantResolutionMode::Header;
 
     let (_db, _runtime_ctx, app) = setup_tenant_router(settings).await;
@@ -352,7 +342,6 @@ async fn resolver_returns_not_found_for_unknown_tenant() {
 #[serial]
 async fn resolver_returns_forbidden_for_inactive_tenant() {
     let mut settings = RustokSettings::default();
-    settings.tenant.enabled = true;
     settings.tenant.resolution = TenantResolutionMode::Header;
 
     let (db, _runtime_ctx, app) = setup_tenant_router(settings).await;
@@ -376,7 +365,6 @@ async fn resolver_returns_forbidden_for_inactive_tenant() {
 #[serial]
 async fn slug_cache_invalidation_refreshes_deactivated_tenant_state() {
     let mut settings = RustokSettings::default();
-    settings.tenant.enabled = true;
     settings.tenant.resolution = TenantResolutionMode::Header;
 
     let (db, runtime_ctx, app) = setup_tenant_router(settings).await;
@@ -412,7 +400,6 @@ async fn slug_cache_invalidation_refreshes_deactivated_tenant_state() {
 #[serial]
 async fn slug_negative_cache_invalidation_allows_created_tenant_to_resolve() {
     let mut settings = RustokSettings::default();
-    settings.tenant.enabled = true;
     settings.tenant.resolution = TenantResolutionMode::Header;
 
     let (db, runtime_ctx, app) = setup_tenant_router(settings).await;
@@ -442,9 +429,72 @@ async fn slug_negative_cache_invalidation_allows_created_tenant_to_resolve() {
 
 #[tokio::test]
 #[serial]
+async fn tenant_resolver_bypasses_both_cache_polarities_when_listener_stops() {
+    let mut settings = RustokSettings::default();
+    settings.tenant.resolution = TenantResolutionMode::Host;
+
+    let (db, runtime_ctx, app) = setup_tenant_router(settings).await;
+    let old_host = "tenant-outage-old.example.test";
+    let new_host = "tenant-outage-new.example.test";
+    let tenant = insert_tenant(&db, "resolver-listener-outage", Some(old_host), true).await;
+
+    assert_eq!(
+        request_host_tenant_slug(&app, old_host).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        request_host_tenant_slug(&app, new_host).await.0,
+        StatusCode::NOT_FOUND
+    );
+
+    assert_eq!(
+        request_host_tenant_slug(&app, old_host).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        request_host_tenant_slug(&app, new_host).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let primed = tenant::tenant_cache_stats(&runtime_ctx).await;
+    assert!(primed.hits > 0, "old host was read from the positive cache");
+    assert!(
+        primed.negative_hits > 0,
+        "new host was read from the negative cache"
+    );
+
+    // Drain the actual invalidation worker without rotating the namespace.
+    // This fixture mounts only the tenant middleware, not the HTTP shutdown guard.
+    shutdown_runtime_workers(&runtime_ctx)
+        .await
+        .expect("stop tenant invalidation through the runtime lifecycle");
+
+    let mut change: rustok_tenant::entities::tenant::ActiveModel = tenant.into();
+    change.domain = Set(Some(new_host.to_string()));
+    let updated = change.update(&db).await.expect("change tenant domain");
+
+    assert_eq!(
+        request_host_tenant_slug(&app, old_host).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        request_host_tenant_slug(&app, new_host).await.0,
+        StatusCode::OK
+    );
+
+    let mut deactivate: rustok_tenant::entities::tenant::ActiveModel = updated.into();
+    deactivate.is_active = Set(false);
+    deactivate.update(&db).await.expect("deactivate tenant");
+
+    assert_eq!(
+        request_host_tenant_slug(&app, new_host).await.0,
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[tokio::test]
+#[serial]
 async fn host_cache_invalidation_refreshes_domain_change() {
     let mut settings = RustokSettings::default();
-    settings.tenant.enabled = true;
     settings.tenant.resolution = TenantResolutionMode::Host;
 
     let (db, runtime_ctx, app) = setup_tenant_router(settings).await;
@@ -498,7 +548,6 @@ async fn host_cache_invalidation_refreshes_domain_change() {
 #[serial]
 async fn uuid_cache_invalidation_refreshes_updated_tenant_state() {
     let mut settings = RustokSettings::default();
-    settings.tenant.enabled = true;
     settings.tenant.resolution = TenantResolutionMode::Header;
 
     let (db, runtime_ctx, app) = setup_tenant_router(settings).await;

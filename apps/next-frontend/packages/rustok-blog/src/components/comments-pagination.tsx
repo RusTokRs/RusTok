@@ -12,6 +12,7 @@ import { getTranslations } from '@rustok/next-fluent/server';
 import React from 'react';
 import Link from 'next/link';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { commentsPageNavigation } from '../utils/comments-pagination';
 
 export async function CommentsPagination({
   currentPage,
@@ -27,12 +28,10 @@ export async function CommentsPagination({
   locale?: string;
 }): Promise<React.JSX.Element | null> {
   const t = await getTranslations('Blog');
-  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
-  if (totalPages <= 1) {
+  const { page, totalPages, previousPage, nextPage } = commentsPageNavigation(currentPage, totalItems, pageSize);
+  if (previousPage === null && nextPage === null) {
     return null;
   }
-  const prevPage = currentPage - 1;
-  const nextPage = currentPage + 1;
 
   function makeUrl(page: number): string {
     return page === 1 ? `${baseUrl}#comments` : `${baseUrl}?commentsPage=${page}#comments`;
@@ -44,9 +43,9 @@ export async function CommentsPagination({
       className="flex items-center justify-between border-t border-border pt-4 text-xs"
     >
       <div>
-        {currentPage > 1 ? (
+        {previousPage !== null ? (
           <Link
-            href={makeUrl(prevPage)}
+            href={makeUrl(previousPage)}
             className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 font-medium text-foreground hover:bg-muted transition"
           >
             <ChevronLeft className="h-3.5 w-3.5" />
@@ -61,11 +60,11 @@ export async function CommentsPagination({
       </div>
 
       <div className="text-muted-foreground font-medium">
-        {t('pagination.position', { currentPage: currentPage, totalPages: totalPages })}
+        {t('pagination.position', { currentPage: page, totalPages: totalPages })}
       </div>
 
       <div>
-        {currentPage < totalPages ? (
+        {nextPage !== null ? (
           <Link
             href={makeUrl(nextPage)}
             className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 font-medium text-foreground hover:bg-muted transition"

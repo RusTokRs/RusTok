@@ -41,7 +41,7 @@ rustok-blog.workspace = true
 rustok-content-orchestration = { workspace = true, features = ["mod-blog"] }
 rustok-forum.workspace = true
 rustok-outbox.workspace = true
-rustok-profiles.workspace = true
+rustok-profiles-ports.workspace = true
 rustok-taxonomy.workspace = true
 tokio.workspace = true
 

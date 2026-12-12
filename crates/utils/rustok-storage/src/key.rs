@@ -49,6 +49,13 @@ impl ObjectKey {
         if object_id.is_nil() {
             return Err(KeyError::InvalidObjectIdentity);
         }
+        // The canonical date partition has exactly four Gregorian year digits.
+        if !(1..=9999).contains(&created_at.year()) {
+            return Err(KeyError::InvalidSegment {
+                name: "year",
+                value: created_at.year().to_string(),
+            });
+        }
         let namespace = validated_segment("namespace", namespace, 64)?;
         let extension = validated_extension(extension)?;
         let scope = scope_segment(scope)?;
@@ -161,6 +168,7 @@ fn validated_segment<'a>(
 ) -> Result<&'a str, KeyError> {
     if value.is_empty()
         || value.len() > max
+        || is_reserved_device_name(value)
         || !value
             .bytes()
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
@@ -171,6 +179,14 @@ fn validated_segment<'a>(
         });
     }
     Ok(value)
+}
+
+// These path components are DOS device aliases on Windows, not portable
+// directory names. Reject them on every backend to preserve key portability.
+fn is_reserved_device_name(value: &str) -> bool {
+    matches!(value, "con" | "prn" | "aux" | "nul")
+        || value.strip_prefix("com").or_else(|| value.strip_prefix("lpt"))
+            .is_some_and(|suffix| suffix.len() == 1 && matches!(suffix.as_bytes()[0], b'0'..=b'9'))
 }
 
 fn validated_extension(value: &str) -> Result<&str, KeyError> {

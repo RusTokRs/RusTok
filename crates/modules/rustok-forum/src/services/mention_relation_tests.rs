@@ -5,9 +5,9 @@ use async_trait::async_trait;
 use chrono::Utc;
 use rustok_api::RichTextDocument;
 use rustok_core::SecurityContext;
-use rustok_profiles::{
-    ProfileError, ProfileRecord, ProfileResult, ProfileStatus, ProfileSummary, ProfileVisibility,
-    ProfilesReader,
+use rustok_profiles_ports::{
+    ProfileMentionReadError, ProfileMentionReader, ProfileMentionTarget,
+    ProfileMentionTransactionReader,
 };
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectOptions, ConnectionTrait, Database,
@@ -27,52 +27,19 @@ use crate::state_machine::{ReplyStatus, TopicStatus};
 
 use super::{ForumQuoteCommandService, mention_relation::MentionRelationService};
 
-struct FakeProfilesReader {
-    records: HashMap<(Uuid, String), ProfileRecord>,
+struct FakeProfileMentionReader {
+    records: HashMap<(Uuid, String), ProfileMentionTarget>,
 }
 
 #[async_trait]
-impl ProfilesReader for FakeProfilesReader {
-    async fn find_profile_summary(
-        &self,
-        _tenant_id: Uuid,
-        _user_id: Uuid,
-        _requested_locale: Option<&str>,
-        _tenant_default_locale: Option<&str>,
-    ) -> ProfileResult<Option<ProfileSummary>> {
-        unreachable!("mention persistence uses handle lookup")
-    }
-
-    async fn find_profile_summaries(
-        &self,
-        _tenant_id: Uuid,
-        _user_ids: &[Uuid],
-        _requested_locale: Option<&str>,
-        _tenant_default_locale: Option<&str>,
-    ) -> ProfileResult<HashMap<Uuid, ProfileSummary>> {
-        unreachable!("mention persistence uses handle lookup")
-    }
-
-    async fn get_profile_by_handle(
-        &self,
-        tenant_id: Uuid,
-        handle: &str,
-        _requested_locale: Option<&str>,
-        _tenant_default_locale: Option<&str>,
-    ) -> ProfileResult<ProfileRecord> {
-        self.records
-            .get(&(tenant_id, handle.to_string()))
-            .cloned()
-            .ok_or_else(|| ProfileError::ProfileByHandleNotFound(handle.to_string()))
-    }
-
-    async fn find_profile_records_by_handles(
+impl ProfileMentionReader for FakeProfileMentionReader {
+    async fn find_mention_targets(
         &self,
         tenant_id: Uuid,
         handles: &[String],
         _requested_locale: Option<&str>,
         _tenant_default_locale: Option<&str>,
-    ) -> ProfileResult<HashMap<String, ProfileRecord>> {
+    ) -> Result<HashMap<String, ProfileMentionTarget>, ProfileMentionReadError> {
         let mut result = HashMap::new();
         for handle in handles {
             if let Some(record) = self.records.get(&(tenant_id, handle.clone())) {
@@ -83,19 +50,24 @@ impl ProfilesReader for FakeProfilesReader {
     }
 }
 
-fn profile(tenant_id: Uuid, user_id: Uuid, handle: &str) -> ProfileRecord {
-    ProfileRecord {
+#[async_trait]
+impl ProfileMentionTransactionReader for FakeProfileMentionReader {
+    async fn find_mention_targets_in_tx(
+        &self,
+        _txn: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        handles: &[String],
+    ) -> Result<HashMap<String, ProfileMentionTarget>, ProfileMentionReadError> {
+        self.find_mention_targets(tenant_id, handles, None, None)
+            .await
+    }
+}
+
+fn profile(tenant_id: Uuid, user_id: Uuid, handle: &str) -> ProfileMentionTarget {
+    ProfileMentionTarget {
         tenant_id,
         user_id,
         handle: handle.to_string(),
-        display_name: handle.to_string(),
-        bio: None,
-        tags: Vec::new(),
-        avatar_media_id: None,
-        banner_media_id: None,
-        preferred_locale: Some("en".to_string()),
-        visibility: ProfileVisibility::Public,
-        status: ProfileStatus::Active,
     }
 }
 
@@ -371,7 +343,7 @@ async fn relation_revision_replay_diff_quotes_and_guards_are_atomic() {
 
     let alice_id = Uuid::new_v4();
     let bob_id = Uuid::new_v4();
-    let reader = FakeProfilesReader {
+    let reader = FakeProfileMentionReader {
         records: [
             (
                 (tenant_id, "alice".to_string()),
@@ -556,7 +528,7 @@ async fn new_quote_requires_target_read_but_existing_reference_can_be_preserved(
     );
     let service = MentionRelationService::with_profiles(
         db.clone(),
-        Arc::new(FakeProfilesReader {
+        Arc::new(FakeProfileMentionReader {
             records: HashMap::new(),
         }),
     );
@@ -647,7 +619,7 @@ async fn reply_quote_requires_both_reply_and_parent_topic_read() {
     let actor = Uuid::new_v4();
     let service = MentionRelationService::with_profiles(
         db.clone(),
-        Arc::new(FakeProfilesReader {
+        Arc::new(FakeProfileMentionReader {
             records: HashMap::new(),
         }),
     );
@@ -830,7 +802,7 @@ async fn new_quotes_enforce_inherited_and_topic_audience_inside_owner_transactio
     }
     let service = MentionRelationService::with_profiles(
         db.clone(),
-        Arc::new(FakeProfilesReader {
+        Arc::new(FakeProfileMentionReader {
             records: HashMap::new(),
         }),
     );
@@ -1035,7 +1007,7 @@ async fn new_source_rows_receive_one_unmaterialized_relation_identity() {
 
     // A relation-aware writer appends its own projection revision on top of the baseline, so the
     // read path keeps returning the resolved snapshot as the latest revision.
-    let reader = FakeProfilesReader {
+    let reader = FakeProfileMentionReader {
         records: [(
             (tenant_id, "alice".to_string()),
             profile(tenant_id, Uuid::new_v4(), "alice"),
@@ -1082,7 +1054,7 @@ async fn quote_owner_replace_replay_clear_and_cross_tenant_rejection_are_atomic(
 
     let relation_service = MentionRelationService::with_profiles(
         db.clone(),
-        Arc::new(FakeProfilesReader {
+        Arc::new(FakeProfileMentionReader {
             records: HashMap::new(),
         }),
     );
@@ -1449,7 +1421,7 @@ async fn inline_quote_preserve_detects_concurrent_relation_replacement() {
     let security = SecurityContext::system();
     let relation_service = MentionRelationService::with_profiles(
         db.clone(),
-        Arc::new(FakeProfilesReader {
+        Arc::new(FakeProfileMentionReader {
             records: HashMap::new(),
         }),
     );
@@ -1756,7 +1728,7 @@ async fn inherited_unmaterialized_baseline_does_not_reannounce_mentions() {
 
     update_topic_body(&db, tenant_id, topic_id, "Hello again @alice").await;
     update_topic_body(&db, tenant_id, topic_id, "Still here @alice").await;
-    let profiles = FakeProfilesReader {
+    let profiles = FakeProfileMentionReader {
         records: [(
             (tenant_id, "alice".to_string()),
             profile(tenant_id, alice_id, "alice"),
@@ -1808,7 +1780,7 @@ async fn new_quote_links_and_owner_reads_reject_deleted_targets_and_parents() {
     let security = SecurityContext::system();
     let service = MentionRelationService::with_profiles(
         db.clone(),
-        Arc::new(FakeProfilesReader {
+        Arc::new(FakeProfileMentionReader {
             records: HashMap::new(),
         }),
     );
@@ -1973,4 +1945,143 @@ async fn quote_history_schema_and_capture_refuse_rollback_after_first_snapshot()
             .unwrap(),
         1
     );
+}
+
+#[tokio::test]
+async fn revoked_mention_target_is_not_persisted() {
+    struct RevocableReader {
+        target: ProfileMentionTarget,
+    }
+
+    #[async_trait]
+    impl ProfileMentionReader for RevocableReader {
+        async fn find_mention_targets(
+            &self,
+            tenant_id: Uuid,
+            handles: &[String],
+            _requested_locale: Option<&str>,
+            _tenant_default_locale: Option<&str>,
+        ) -> Result<HashMap<String, ProfileMentionTarget>, ProfileMentionReadError> {
+            assert_eq!(tenant_id, self.target.tenant_id);
+            assert_eq!(handles, &[self.target.handle.as_str()]);
+            // The preflight keeps admitting Alice. Only the transaction
+            // sees the revocation below, so falling back to this method fails.
+            Ok(HashMap::from([(
+                self.target.handle.clone(),
+                self.target.clone(),
+            )]))
+        }
+    }
+
+    #[async_trait]
+    impl ProfileMentionTransactionReader for RevocableReader {
+        async fn find_mention_targets_in_tx(
+            &self,
+            txn: &sea_orm::DatabaseTransaction,
+            tenant_id: Uuid,
+            handles: &[String],
+        ) -> Result<HashMap<String, ProfileMentionTarget>, ProfileMentionReadError> {
+            assert_eq!(tenant_id, self.target.tenant_id);
+            assert_eq!(handles, &[self.target.handle.as_str()]);
+            let row = txn
+                .query_one_raw(sea_orm::Statement::from_string(
+                    sea_orm::DbBackend::Sqlite,
+                    "SELECT admitted FROM mention_test_admission",
+                ))
+                .await
+                .expect("read admission on the Forum transaction")
+                .expect("admission row exists");
+            let admitted: i32 = row.try_get("", "admitted").expect("admission flag");
+            assert_eq!(
+                admitted, 0,
+                "the same transaction sees the uncommitted revocation"
+            );
+            Ok(HashMap::new())
+        }
+    }
+
+    let db = setup_db().await;
+    db.execute_unprepared("CREATE TABLE mention_test_admission (admitted INTEGER NOT NULL);")
+        .await
+        .expect("create admission fixture");
+    db.execute_unprepared("INSERT INTO mention_test_admission VALUES (1);")
+        .await
+        .expect("seed admitted identity");
+    let tenant = Uuid::new_v4();
+    let topic = Uuid::new_v4();
+    let body = "Hello @alice";
+    insert_topic_source(&db, tenant, topic, body).await;
+    let before = relation_revision_count(&db, tenant).await;
+    let reader = Arc::new(RevocableReader {
+        target: profile(tenant, Uuid::new_v4(), "alice"),
+    });
+    let service = MentionRelationService::with_profiles(db.clone(), reader);
+    let prepared = service
+        .prepare(
+            tenant,
+            ForumContentTarget::topic(topic),
+            "en",
+            &document(body),
+            &SecurityContext::system(),
+            [],
+        )
+        .await
+        .expect("initial lookup admits Alice");
+    let txn = db.begin().await.expect("transaction");
+    txn.execute_unprepared("UPDATE mention_test_admission SET admitted = 0;")
+        .await
+        .expect("revoke mention admission in the caller transaction");
+    let result = service.persist_in_tx(&txn, prepared).await;
+    assert!(matches!(
+        result,
+        Err(crate::ForumError::MentionTargetUnavailable)
+    ));
+    txn.rollback().await.expect("rollback");
+    assert_eq!(relation_revision_count(&db, tenant).await, before);
+    assert_eq!(
+        forum_user_mention::Entity::find()
+            .filter(forum_user_mention::Column::TenantId.eq(tenant))
+            .count(&db)
+            .await
+            .expect("mention count"),
+        0
+    );
+}
+
+#[tokio::test]
+async fn missing_mention_reader_denies_only_identity_bound_mentions() {
+    let db = Database::connect("sqlite::memory:").await.expect("sqlite");
+    let service = MentionRelationService::new(db, None);
+    let tenant = Uuid::new_v4();
+    let topic = ForumContentTarget::topic(Uuid::new_v4());
+    for body in ["No mentions", "Notify @moderators"] {
+        service
+            .prepare(
+                tenant,
+                topic,
+                "en",
+                &document(body),
+                &SecurityContext::system(),
+                [],
+            )
+            .await
+            .expect("a write without individual mentions needs no Profiles reader");
+    }
+    let rejected = service
+        .prepare(
+            tenant,
+            topic,
+            "en",
+            &document("Hello @alice"),
+            &SecurityContext::system(),
+            [],
+        )
+        .await;
+    assert!(matches!(
+        rejected,
+        Err(crate::ForumError::CapabilityUnavailable {
+            code: "FORUM_MENTION_PROFILES_UNAVAILABLE",
+            ..
+        })
+    ));
 }

@@ -1,7 +1,7 @@
 use rustok_api::{Action, Resource};
 use rustok_core::SecurityContext;
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, QueryFilter,
+    ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect, Statement,
 };
 use uuid::Uuid;
@@ -206,6 +206,66 @@ impl ForumEventService {
                 })
             })
             .collect()
+    }
+
+    /// Offline maintenance only. Fence the owner ledger and counter together
+    /// before a cross-owner projection coverage scan. Never repair history
+    /// in this path. The caller must hold this transaction until commit.
+    pub async fn lock_offline_projection_revision_source_on(
+        txn: &DatabaseTransaction,
+    ) -> ForumResult<()> {
+        if txn.get_database_backend() != DbBackend::Postgres {
+            return Err(ForumError::Validation("Offline Forum revision coverage requires PostgreSQL".into()));
+        }
+        let isolation = txn.query_one_raw(Statement::from_string(
+            DbBackend::Postgres, "SELECT current_setting('transaction_isolation') AS isolation".to_owned(),
+        )).await?.ok_or_else(|| ForumError::Validation("Transaction isolation unavailable".into()))?;
+        if isolation.try_get::<String>("", "isolation")? != "read committed" {
+            return Err(ForumError::Validation("Offline Forum revision coverage requires READ COMMITTED".into()));
+        }
+        txn.execute_unprepared(
+            "LOCK TABLE forum_projection_revision_counters, forum_projection_revision_ledger IN SHARE MODE NOWAIT",
+        ).await?;
+        let inconsistent = txn.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT 1 FROM (
+                SELECT c.tenant_id FROM forum_projection_revision_counters c
+                LEFT JOIN forum_projection_revision_ledger l ON l.tenant_id = c.tenant_id
+                GROUP BY c.tenant_id, c.revision
+                HAVING COUNT(l.revision) <> c.revision OR MIN(l.revision) IS DISTINCT FROM 1 OR MAX(l.revision) IS DISTINCT FROM c.revision
+                UNION ALL
+                SELECT l.tenant_id FROM forum_projection_revision_ledger l
+                LEFT JOIN forum_projection_revision_counters c ON c.tenant_id = l.tenant_id
+                WHERE c.tenant_id IS NULL
+             ) inconsistent LIMIT 1".to_owned(),
+        )).await?.is_some();
+        if inconsistent {
+            return Err(ForumError::Validation("Forum revision ledger and counters disagree".into()));
+        }
+        Ok(())
+    }
+
+    /// Exact immutable head identities, in bounded tenant order. Call only
+    /// after lock_offline_projection_revision_source_on on this transaction.
+    pub async fn offline_projection_heads_page_on(
+        txn: &DatabaseTransaction,
+        after: Option<Uuid>,
+    ) -> ForumResult<Vec<(Uuid, i64, Uuid)>> {
+        if txn.get_database_backend() != DbBackend::Postgres {
+            return Err(ForumError::Validation("Offline Forum revision coverage requires PostgreSQL".into()));
+        }
+        let rows = txn.query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT c.tenant_id, c.revision, l.event_id
+             FROM forum_projection_revision_counters c
+             JOIN forum_projection_revision_ledger l ON l.tenant_id = c.tenant_id AND l.revision = c.revision
+             WHERE ($1::uuid IS NULL OR c.tenant_id > $1::uuid)
+             ORDER BY c.tenant_id LIMIT $2",
+            vec![after.into(), (MAX_FORUM_PROJECTION_OWNER_TENANT_PAGE as i64).into()],
+        )).await?;
+        rows.into_iter().map(|row| Ok((
+            row.try_get("", "tenant_id")?, row.try_get("", "revision")?, row.try_get("", "event_id")?,
+        ))).collect()
     }
 
     fn ensure_projection_revision_source_available(&self) -> ForumResult<()> {

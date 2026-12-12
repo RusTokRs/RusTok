@@ -281,6 +281,8 @@ pub struct AdminShellLinkProvides {
     pub label: String,
     pub label_key: String,
     pub detail_label_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nav_permissions_any: Option<Vec<String>>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]

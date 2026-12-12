@@ -19,7 +19,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 async-trait.workspace = true
 rustok-ai = { workspace = true, features = ["order-status-reader"] }
 rustok-api.workspace = true
-rustok-order.workspace = true
+rustok-order = { workspace = true, features = ["server"] }
 rustok-rbac.workspace = true
 sea-orm.workspace = true
 uuid.workspace = true

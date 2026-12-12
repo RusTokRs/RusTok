@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 
 use rustok_auth_ui::model::AuthUser;
-use rustok_graphql::{GraphqlRequest, default_graphql_url, execute};
+use rustok_graphql::{
+    GraphqlHttpError, GraphqlRequest, default_graphql_url, execute_with_metadata,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -27,7 +29,6 @@ struct GraphqlRoleInfo {
     description: Option<String>,
     is_system: bool,
     permissions: Vec<String>,
-    #[serde(default)]
     inactive_permissions: Vec<String>,
 }
 
@@ -62,6 +63,7 @@ struct GraphqlBootstrapData {
     roles: Vec<GraphqlRoleInfo>,
     platform_permissions: Vec<GraphqlPermissionItem>,
     rbac_write_capabilities: RbacWriteCapabilities,
+    rbac_role_assignment_history_allowed: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -97,15 +99,38 @@ where
         return Err("Authentication is required to manage RBAC".to_string());
     };
     let request = GraphqlRequest::new(query, variables);
-    execute(
+    let is_mutation = request.is_mutation();
+    execute_with_metadata(
         &default_graphql_url(),
         request,
         Some(token),
         tenant_slug,
-        locale,
+        locale.clone(),
     )
     .await
-    .map_err(|error| error.to_string())
+    .map_err(|error| {
+        let (message, code) = match &error.error {
+            GraphqlHttpError::Graphql(message) => (
+                message.as_str(),
+                error
+                    .extensions
+                    .as_ref()
+                    .and_then(|ext| ext.code.as_deref()),
+            ),
+            GraphqlHttpError::Unauthorized => ("", Some("UNAUTHENTICATED")),
+            _ => ("", None),
+        };
+        super::public_owner_error(
+            message,
+            code,
+            error
+                .extensions
+                .as_ref()
+                .and_then(|ext| ext.outcome.as_deref()),
+            is_mutation,
+            locale.as_deref(),
+        )
+    })
 }
 
 pub async fn fetch_bootstrap(
@@ -131,6 +156,9 @@ pub async fn fetch_bootstrap(
 
     let mut groups = BTreeMap::<String, RbacModulePermissionGroup>::new();
     for item in response.platform_permissions {
+        if !matches!(item.module_status.as_str(), "core" | "enabled" | "disabled") {
+            return Err("Invalid RBAC permission catalog".into());
+        }
         let module_slug = item.module_slug.unwrap_or(item.resource);
         let group =
             groups
@@ -147,9 +175,7 @@ pub async fn fetch_bootstrap(
     }
     for group in groups.values_mut() {
         group.permissions.sort();
-        group.permissions.dedup();
         group.inactive_permissions.sort();
-        group.inactive_permissions.dedup();
     }
 
     let mut granted_permissions = user.permissions;
@@ -158,8 +184,9 @@ pub async fn fetch_bootstrap(
     let mut roles: Vec<RbacRoleInfo> = response.roles.into_iter().map(RbacRoleInfo::from).collect();
     roles.sort_by(|left, right| left.slug.cmp(&right.slug));
 
-    Ok(RbacAdminBootstrap {
+    RbacAdminBootstrap {
         write_capabilities: response.rbac_write_capabilities,
+        role_assignment_history_allowed: response.rbac_role_assignment_history_allowed,
         mutation_scope,
         tenant_slug: tenant_slug.unwrap_or_default(),
         current_user_id: user.id,
@@ -167,7 +194,8 @@ pub async fn fetch_bootstrap(
         granted_permissions,
         module_permissions: groups.into_values().collect(),
         roles,
-    })
+    }
+    .validate_catalog()
 }
 
 async fn execute_scoped_graphql_request<V, T>(
@@ -332,4 +360,31 @@ pub async fn fetch_assignable_roles(
     )
     .await?;
     Ok(response.assignable_user_roles)
+}
+
+pub(super) async fn fetch_role_assignment_history(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    locale: Option<String>,
+    scope: RbacMutationScope,
+    filters: crate::model::RoleAssignmentHistoryFilters,
+    after: Option<String>,
+) -> Result<crate::model::RoleAssignmentHistoryPage, String> {
+    use super::documents::{ROLE_ASSIGNMENT_HISTORY_QUERY, RoleAssignmentHistoryData};
+    let response: RoleAssignmentHistoryData = execute_scoped_graphql_request(
+        &scope,
+        ROLE_ASSIGNMENT_HISTORY_QUERY,
+        json!({
+            "after": after,
+            "userId": filters.user_id,
+            "actorId": filters.actor_id,
+            "occurredFrom": filters.occurred_from,
+            "occurredThrough": filters.occurred_through,
+        }),
+        token,
+        tenant_slug,
+        locale,
+    )
+    .await?;
+    Ok(response.rbac_role_assignment_history)
 }

@@ -316,8 +316,8 @@ pub use rustok_events_module::EventDeliveryProfile;
 pub enum TenantResolutionMode {
     #[default]
     Header,
+    #[serde(alias = "domain")]
     Host,
-    Domain,
     Subdomain,
 }
 
@@ -326,7 +326,6 @@ impl TenantResolutionMode {
         match self {
             Self::Header => "header",
             Self::Host => "host",
-            Self::Domain => "domain",
             Self::Subdomain => "subdomain",
         }
     }
@@ -371,10 +370,14 @@ impl std::fmt::Display for TenantRuntimeProfile {
 pub struct TenantSettings {
     #[serde(default)]
     pub profile: TenantRuntimeProfile,
-    /// Compatibility switch validated against `profile`.
-    /// `single_tenant` requires false; all request-derived profiles require true.
-    #[serde(default = "default_true")]
-    pub enabled: bool,
+    /// Optional assertion for previously deployed configurations.
+    /// The profile alone selects the runtime behavior.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_tenant_enabled_assertion",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub enabled: Option<bool>,
     #[serde(default)]
     pub resolution: TenantResolutionMode,
     #[serde(default = "default_header_name")]
@@ -385,6 +388,13 @@ pub struct TenantSettings {
     pub fallback_mode: TenantFallbackMode,
     #[serde(default)]
     pub base_domains: Vec<String>,
+}
+
+fn deserialize_tenant_enabled_assertion<'de, D>(value: D) -> Result<Option<bool>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    bool::deserialize(value).map(Some)
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -549,11 +559,12 @@ impl std::error::Error for TenantSettingsError {}
 
 impl TenantSettings {
     pub fn validate(&self) -> Result<(), TenantSettingsError> {
-        let expected_enabled = self.profile.derives_tenant_from_request();
-        if self.enabled != expected_enabled {
+        if let Some(enabled) = self.enabled
+            && enabled != self.profile.derives_tenant_from_request()
+        {
             return Err(TenantSettingsError::ProfileEnabledMismatch {
                 profile: self.profile,
-                enabled: self.enabled,
+                enabled,
             });
         }
 
@@ -654,7 +665,7 @@ impl Default for TenantSettings {
     fn default() -> Self {
         Self {
             profile: TenantRuntimeProfile::MultiTenant,
-            enabled: true,
+            enabled: None,
             resolution: TenantResolutionMode::Header,
             header_name: default_header_name(),
             default_id: default_tenant_id(),
@@ -824,24 +835,19 @@ impl RustokSettings {
             .tenant
             .base_domains
             .iter()
-            .map(|value| value.trim().trim_end_matches('.').to_ascii_lowercase())
-            .filter(|value| !value.is_empty())
-            .collect();
-
+            .map(|domain| {
+                TenantIdentifierValidator::validate_host(domain).map_err(|error| {
+                    settings_validation_error(format!(
+                        "invalid rustok.tenant.base_domains entry `{domain}`: {error}"
+                    ))
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         parsed
             .tenant
             .base_domains
-            .sort_by_key(|domain| std::cmp::Reverse(domain.len()));
+            .sort_by(|left, right| right.len().cmp(&left.len()).then_with(|| left.cmp(right)));
         parsed.tenant.base_domains.dedup();
-
-        for base_domain in &parsed.tenant.base_domains {
-            TenantIdentifierValidator::validate_host(base_domain).map_err(|error| {
-                serde_json::Error::io(std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    format!("invalid rustok.tenant.base_domains entry `{base_domain}`: {error}"),
-                ))
-            })?;
-        }
 
         parsed
             .tenant
@@ -1689,7 +1695,7 @@ mod tests {
     use super::{
         EmailProvider, EventDeliveryProfile, GuardrailRolloutMode, RateLimitBackendKind,
         RuntimeHostMode, RuntimeSettings, RustokSettings, TenantFallbackMode, TenantResolutionMode,
-        TenantRuntimeProfile, TenantSettingsError,
+        TenantRuntimeProfile, TenantSettings, TenantSettingsError,
     };
     use std::sync::{Mutex, OnceLock};
 
@@ -2898,9 +2904,45 @@ mod tests {
     }
 
     #[test]
+    fn tenant_base_domains_use_the_same_canonical_hostname_as_routing() {
+        let _guard = env_lock().lock().expect("env lock poisoned");
+        let _env_guard = EnvVarGuard::clear(EVENT_TRANSPORT_ENV);
+        let _host_mode_guard = EnvVarGuard::clear(RUNTIME_HOST_MODE_ENV);
+        let _redis_guard = EnvVarGuard::clear(RUSTOK_REDIS_URL_ENV);
+        let _redis_url_guard = EnvVarGuard::clear(REDIS_URL_ENV);
+        let raw = |base_domains| {
+            Some(serde_json::json!({
+                "rustok": { "tenant": { "resolution": "subdomain", "base_domains": base_domains } }
+            }))
+        };
+        let settings = RustokSettings::from_settings(&raw(vec![
+            " EXAMPLE.Test. ",
+            "another.test",
+            "example.test",
+        ]))
+        .expect("valid subdomain settings");
+        assert_eq!(
+            settings.tenant.base_domains,
+            ["another.test", "example.test"]
+        );
+
+        for malformed in ["example.test..", ".", " "] {
+            let error = RustokSettings::from_settings(&raw(vec!["example.test", malformed]))
+                .expect_err("malformed entries must not be rewritten or silently dropped");
+            assert!(
+                error
+                    .to_string()
+                    .contains("invalid rustok.tenant.base_domains")
+            );
+        }
+    }
+
+    #[test]
     fn tenant_policy_requires_profile_and_enabled_to_agree() {
         let mut settings = RustokSettings::default();
         settings.tenant.profile = TenantRuntimeProfile::SingleTenant;
+        assert!(settings.tenant.validate().is_ok());
+        settings.tenant.enabled = Some(true);
         assert_eq!(
             settings.tenant.validate(),
             Err(TenantSettingsError::ProfileEnabledMismatch {
@@ -2908,8 +2950,34 @@ mod tests {
                 enabled: true,
             })
         );
-        settings.tenant.enabled = false;
+        settings.tenant.enabled = Some(false);
         assert!(settings.tenant.validate().is_ok());
+
+        let omitted: TenantSettings =
+            serde_json::from_value(serde_json::json!({"profile": "single_tenant"})).unwrap();
+        assert!(omitted.validate().is_ok());
+        assert!(
+            serde_json::to_value(omitted)
+                .unwrap()
+                .get("enabled")
+                .is_none()
+        );
+        assert!(
+            serde_json::from_value::<TenantSettings>(serde_json::json!({
+                "profile": "single_tenant", "enabled": null
+            }))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn tenant_policy_accepts_domain_as_legacy_host_selector() {
+        for input in ["host", "domain"] {
+            let mode: TenantResolutionMode =
+                serde_json::from_value(serde_json::json!(input)).expect("valid mode");
+            assert_eq!(mode, TenantResolutionMode::Host);
+            assert_eq!(serde_json::to_value(mode).unwrap(), "host");
+        }
     }
 
     #[test]

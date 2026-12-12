@@ -18,7 +18,7 @@ The previous implementation compiled Blog directly against `rustok-profiles` and
 
 Introduce `rustok-profiles-api` as the neutral cross-module contract for public profile presentation.
 
-The API owns:
+The package is named `rustok-profiles-ports` in the canonical owner-local layout adopted by the [FBA owner-ports ADR](2026-11-11-canonical-fba-owner-ports.md). The API owns:
 
 - the transport-neutral `ProfileSummary` value used by downstream presentation consumers;
 - the `ProfileSummaryAudience` request audience contract;

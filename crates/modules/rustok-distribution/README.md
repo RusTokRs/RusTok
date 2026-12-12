@@ -44,8 +44,11 @@ The native `mod-cart` feature includes `mod-tax`, `mod-region`, and `mod-fulfill
 ## Interactions
 
 - `apps/server` uses the registry for HTTP host composition.
-- Standalone operational adapters can use the same registry without importing
-  `apps/server`.
+- Standalone operational adapters use the same registry without importing
+  `apps/server`. Blog scheduled writes attach a host admission through
+  `attach_standalone_blog_admission`, which resolves the locked serving
+  composition and lifecycle cursor through Modules and checks compiled registry
+  and package metadata. An already supplied host admission is preserved.
 - `rustok-installer` receives the trusted `composition_identity()` through its
   CLI and HTTP hosts; installer plans never accept this identity from a wizard.
 - Module CLI adapters remain owner-local and are aggregated separately by

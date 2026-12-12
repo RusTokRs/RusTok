@@ -31,7 +31,7 @@ rustok-content = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
 rustok-events = { workspace = true, optional = true }
 rustok-outbox-storage = { workspace = true, optional = true }
-rustok-profiles = { workspace = true, default-features = false, features = ["ports"], optional = true }
+rustok-profiles-ports = { workspace = true, optional = true }
 rustok-reactions = { workspace = true, default-features = false, optional = true }
 rustok-runtime = { workspace = true, optional = true }
 rustok-seo-targets = { workspace = true, features = ["server"], optional = true }
@@ -80,7 +80,7 @@ server = [
     "dep:rustok-content",
     "dep:rustok-events",
     "dep:rustok-outbox-storage",
-    "dep:rustok-profiles",
+    "dep:rustok-profiles-ports",
     "dep:rustok-reactions",
     "dep:rustok-seo-targets",
     "dep:rustok-telemetry",

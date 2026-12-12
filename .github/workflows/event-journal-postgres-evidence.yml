@@ -1,0 +1,155 @@
+name: Event journal PostgreSQL and Iggy evidence
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/event-journal-postgres-evidence.yml"
+      - "crates/modules/rustok-iggy/src/postgres_journal.rs"
+      - "crates/modules/rustok-iggy/src/migrations.rs"
+      - "crates/modules/rustok-iggy/tests/postgres_journal.rs"
+      - "crates/modules/rustok-events-module/src/contract_consumer.rs"
+      - "crates/modules/rustok-events-module/src/module_consumer.rs"
+      - "crates/modules/rustok-events-module/src/event_runtime.rs"
+      - "crates/modules/rustok-events-module/src/profile_control.rs"
+      - "crates/modules/rustok-events-module/src/outbox_metrics.rs"
+      - "crates/modules/rustok-events-module/src/publisher.rs"
+      - "crates/libs/rustok-outbox-storage/src/transport.rs"
+      - "crates/modules/rustok-social-graph/src/index_consumer.rs"
+      - "crates/modules/rustok-social-graph/src/index_dlq_receipt.rs"
+      - "crates/modules/rustok-social-graph/src/migrations/**"
+      - "crates/modules/rustok-social-graph/tests/index_journal_rebind_postgres_iggy.rs"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: event-journal-postgres-evidence-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  journal-evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      POSTGRES_IMAGE: postgres@sha256:d755a91aff87574a57060f86ecc0d55f83ccb51ceec6ec6f904c1210d018d998
+      IGGY_IMAGE: apache/iggy@sha256:df58f48fc1cc677355d9961f7bfccfab452acdd1aaee2577c6a69d4193b73fee
+      RUSTOK_IGGY_JOURNAL_TEST_DATABASE_HOST: 127.0.0.1
+      RUSTOK_IGGY_JOURNAL_TEST_DATABASE_PORT: "55433"
+      RUSTOK_IGGY_JOURNAL_TEST_DATABASE_USER: postgres
+      RUSTOK_IGGY_JOURNAL_TEST_DATABASE_PASSWORD: fixture-postgres
+      RUSTOK_IGGY_JOURNAL_TEST_BROKER: 127.0.0.1:18090
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - name: Record source and compile scoped tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/event-journal-evidence"
+          mkdir -p "$evidence"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          { echo "source_sha=$GITHUB_SHA"; rustc --version --verbose; } > "$evidence/source.txt"
+          cargo test --locked -p rustok-outbox-storage --lib --no-run 2>&1 | tee "$evidence/compile-outbox.log"
+          cargo test --locked -p rustok-iggy --test postgres_journal --no-run 2>&1 | tee "$evidence/compile-journal.log"
+          cargo test --locked -p rustok-events-module --features profile-control --lib --no-run 2>&1 | tee "$evidence/compile-events.log"
+          cargo test --locked -p rustok-events-module --features profile-control --lib scrape_distinguishes_inactive_missing_and_empty_queue -- --nocapture 2>&1 | tee "$evidence/outbox-metrics.log"
+          grep -F 'test result: ok. 1 passed; 0 failed;' "$evidence/outbox-metrics.log"
+
+      - name: Run focused evidence on disposable PostgreSQL and Iggy
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/event-journal-evidence"
+          stand="$(mktemp -d "$RUNNER_TEMP/event-journal.XXXXXX")"
+          pg_container=""
+          image_container=""
+          iggy_pid=""
+          cleanup() {
+            if [[ -n "$iggy_pid" ]]; then kill "$iggy_pid" 2>/dev/null || true; fi
+            if [[ -r "$stand/iggy.log" ]]; then cp "$stand/iggy.log" "$evidence/iggy.log"; fi
+            if [[ -n "$pg_container" ]]; then
+              docker logs "$pg_container" > "$evidence/postgres.log" 2>&1 || true
+              docker rm -fv "$pg_container" >/dev/null || true
+            fi
+            if [[ -n "$image_container" ]]; then docker rm -v "$image_container" >/dev/null || true; fi
+            rm -rf -- "$stand"
+          }
+          trap cleanup EXIT
+          pg_container="$(docker run --detach --publish 127.0.0.1:55433:5432 \
+            -e POSTGRES_PASSWORD=fixture-postgres \
+            -e 'POSTGRES_INITDB_ARGS=--encoding=UTF8 --locale=C.UTF-8' \
+            "$POSTGRES_IMAGE" -c wal_level=logical)"
+          timeout 60s bash -c 'until docker exec "$1" pg_isready -q -h 127.0.0.1 -U postgres; do sleep 1; done' _ "$pg_container"
+          for database in journal_storage journal_live module_live journal_lifecycle journal_social_owner; do
+            docker exec "$pg_container" createdb -U postgres "$database"
+          done
+          docker exec "$pg_container" psql -U postgres -Atc "SELECT current_setting('server_version'), current_setting('wal_level')" | tee "$evidence/postgres-version.txt"
+
+          failed=0
+          printf 'case\tresult\n' > "$evidence/results.tsv"
+          run_case() {
+            local name="$1"
+            shift
+            # Keep the remaining independent scenarios visible after a
+            # regression fails, but never turn failures or zero tests green.
+            if cargo test --locked "$@" "$name" -- --ignored --nocapture --test-threads=1 2>&1 | tee "$evidence/$name.log" &&
+               grep -F 'test result: ok. 1 passed; 0 failed;' "$evidence/$name.log"; then
+              printf '%s\tpassed\n' "$name" >> "$evidence/results.tsv"
+            else
+              printf '%s\tfailed\n' "$name" >> "$evidence/results.tsv"
+              echo "::error::Journal evidence failed: $name"
+              failed=$((failed + 1))
+            fi
+          }
+
+          export RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL=postgres://postgres:fixture-postgres@127.0.0.1:55433/journal_storage
+          run_case outbox_writer_respects_journal_retirement_and_permanent_identity -p rustok-outbox-storage --lib
+          run_case journal_rejects_historical_outbox_publication_identity -p rustok-iggy --test postgres_journal
+          run_case closed_journal_rebind_retains_checkpoint_and_admission_fences -p rustok-iggy --test postgres_journal
+          run_case journal_consumer_operation_excludes_offline_settlement_and_retirement -p rustok-iggy --test postgres_journal
+          run_case journal_consumer_rejects_unknown_conflicting_and_wrong_generation_publications -p rustok-events-module --features profile-control --lib
+          run_case retirement_and_profile_write_rollback_together -p rustok-events-module --features profile-control --lib
+
+          image_container="$(docker create "$IGGY_IMAGE")"
+          docker cp "$image_container:/usr/local/bin/iggy-server" "$stand/iggy-server"
+          mkdir "$stand/iggy-data"
+          IGGY_PATH="$stand/iggy-data" \
+            IGGY_TCP_ENABLED=true IGGY_TCP_ADDRESS=127.0.0.1:18090 \
+            IGGY_HTTP_ENABLED=false IGGY_QUIC_ENABLED=false IGGY_WEBSOCKET_ENABLED=false \
+            IGGY_ROOT_USERNAME=iggy IGGY_ROOT_PASSWORD=iggy \
+            "$stand/iggy-server" >"$stand/iggy.log" 2>&1 &
+          iggy_pid=$!
+          timeout 45s bash -c 'until (echo > /dev/tcp/127.0.0.1/18090) 2>/dev/null; do kill -0 "$1" || exit 1; sleep 1; done' _ "$iggy_pid"
+
+          export RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL=postgres://postgres:fixture-postgres@127.0.0.1:55433/journal_live
+          run_case committed_journal_messages_reach_iggy_without_outbox -p rustok-iggy --test postgres_journal
+          export RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL=postgres://postgres:fixture-postgres@127.0.0.1:55433/module_live
+          run_case module_consumer_delivery_and_graceful_shutdown -p rustok-events-module --features profile-control --lib
+          export RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL=postgres://postgres:fixture-postgres@127.0.0.1:55433/journal_lifecycle
+          run_case live_host_journal_rebind_release_retire_to_outbox -p rustok-events-module --features profile-control --lib
+          export RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL=postgres://postgres:fixture-postgres@127.0.0.1:55433/journal_social_owner
+          run_case social_graph_owner_rebind_preserves_projection_and_physical_admission -p rustok-social-graph --features index-consumer --test index_journal_rebind_postgres_iggy
+
+          cat "$evidence/results.tsv"
+          if (( failed > 0 )); then
+            # Expose server-side SQL diagnostics alongside the Rust errors.
+            docker logs --tail 120 "$pg_container" 2>&1 || true
+            exit 1
+          fi
+
+      - name: Archive scoped execution evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: event-journal-evidence-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/event-journal-evidence
+          if-no-files-found: warn
+          retention-days: 3

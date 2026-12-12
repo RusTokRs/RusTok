@@ -488,6 +488,18 @@ EXISTS (
 )
 "#;
 
+/// Live tenant-owned SKU identities in the selected native schema.
+pub const POSTGRES_LIVE_VARIANT_IDENTITIES: &str = r#"
+SELECT variant.tenant_id, variant.id AS variant_id, variant.product_id
+FROM product_variants variant
+JOIN products product
+  ON product.tenant_id = variant.tenant_id AND product.id = variant.product_id
+WHERE pg_catalog.to_regclass('product_variants')
+    = pg_catalog.to_regclass(pg_catalog.format('%I.product_variants', pg_catalog.current_schema()))
+  AND pg_catalog.to_regclass('products')
+    = pg_catalog.to_regclass(pg_catalog.format('%I.products', pg_catalog.current_schema()))
+"#;
+
 pub const PRODUCT_VARIANT_QUERY_MATERIALIZED_FRESHNESS: &str = r#"
 EXISTS (
     SELECT 1

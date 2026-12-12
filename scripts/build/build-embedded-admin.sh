@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   cat <<'USAGE'
-Usage: build-embedded-admin.sh [--tool-root DIR] [--target-dir DIR] [--public-url /path/] [--pages-inline-edit-launch] [--skip-tool-install]
+Usage: build-embedded-admin.sh [--tool-root DIR] [--target-dir DIR] [--public-url /path/] [--pages-inline-edit-launch] [--skip-tool-install] [--offline]
 USAGE
 }
 
@@ -13,6 +13,7 @@ target_dir="${CARGO_TARGET_DIR:-$repo_root/target}"
 public_url="/admin/"
 pages_inline_edit_launch=0
 skip_tool_install=0
+offline=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -39,6 +40,10 @@ while [[ $# -gt 0 ]]; do
       skip_tool_install=1
       shift
       ;;
+    --offline)
+      offline=1
+      shift
+      ;;
     --help|-h)
       usage
       exit 0
@@ -57,6 +62,17 @@ done
 }
 
 source "$repo_root/scripts/build/release-composition-input.sh"
+if [[ $offline -eq 1 ]]; then
+  if [[ ! -v RUSTOK_MODULES_MANIFEST || ! -v RUSTOK_MODULES_MANIFEST_SHA256 ]]; then
+    echo "Offline Admin build requires an explicit snapshot and SHA-256" >&2
+    exit 2
+  fi
+  skip_tool_install=1
+  export CARGO_NET_OFFLINE=true
+  export npm_config_offline=true
+  cargo_lock=$(sha256sum < "$repo_root/Cargo.lock")
+  npm_lock=$(sha256sum < "$repo_root/apps/admin/package-lock.json")
+fi
 if [[ -v RUSTOK_MODULES_MANIFEST_SHA256 ]]; then
   composition_dir=$(mktemp -d)
   trap 'rm -rf -- "$composition_dir"' EXIT
@@ -83,8 +99,21 @@ fi
   exit 1
 }
 
-rustup target add wasm32-unknown-unknown
-npm ci --prefix "$repo_root/apps/admin" --no-audit --no-fund
+if [[ $offline -eq 1 ]]; then
+  wasm_libdir=$(rustc --print target-libdir --target wasm32-unknown-unknown)
+  if ! compgen -G "$wasm_libdir/libstd-*.rlib" > /dev/null; then
+    echo "Offline Admin build requires the preinstalled wasm32-unknown-unknown Rust standard library" >&2
+    exit 1
+  fi
+  # Trunk 0.21.14 probes metadata separately from its frozen build command.
+  # Reject a stale workspace lock before Trunk can resolve anything.
+  cargo metadata --locked --offline --format-version 1 \
+    --manifest-path "$repo_root/apps/admin/Cargo.toml" > /dev/null
+  npm ci --prefix "$repo_root/apps/admin" --offline --ignore-scripts --no-audit --no-fund
+else
+  rustup target add wasm32-unknown-unknown
+  npm ci --prefix "$repo_root/apps/admin" --no-audit --no-fund
+fi
 rm -rf "$repo_root/apps/admin/dist"
 
 trunk_args=(
@@ -102,6 +131,10 @@ if [[ $pages_inline_edit_launch -eq 1 ]]; then
     --features "$admin_features,pages-inline-edit-launch"
   )
   trunk_env=(env RUSTOK_PAGES_INLINE_EDIT_ADMIN_SAME_ORIGIN=true)
+fi
+
+if [[ $offline -eq 1 ]]; then
+  trunk_args+=(--offline=true --frozen=true --skip-version-check)
 fi
 
 (
@@ -135,6 +168,13 @@ if [[ "$public_url" != "/" ]]; then
     echo "embedded admin output does not contain public URL $public_url" >&2
     exit 1
   }
+fi
+
+if [[ $offline -eq 1 ]] &&
+  [[ "$(sha256sum < "$repo_root/Cargo.lock")" != "$cargo_lock" ||
+     "$(sha256sum < "$repo_root/apps/admin/package-lock.json")" != "$npm_lock" ]]; then
+  echo "Offline Admin build changed a reviewed dependency lock" >&2
+  exit 1
 fi
 
 mode="standard"

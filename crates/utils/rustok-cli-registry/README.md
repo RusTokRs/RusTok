@@ -11,7 +11,10 @@ for the RusToK platform CLI.
 
 - Expose the command providers selected for the current platform distribution.
 - Keep provider aggregation outside the user-facing CLI runner.
-- Stay independent from `apps/server`, domain crates and terminal parsing.
+- Stay independent from `apps/server`, direct domain crates and terminal parsing.
+- Compose operational policy handles through the selected `rustok-distribution`
+  registry before constructing providers; the checked-in CLI feature selection
+  must track the native deployment composition.
 - Provide the generated registry entrypoint for module-local `cli/` adapters.
 
 ## Entry Points

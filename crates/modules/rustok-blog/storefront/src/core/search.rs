@@ -52,9 +52,9 @@ pub fn prepare_blog_page_request(
             .filter(|value| !value.is_empty())
     };
     let search_page = search_page
-        .and_then(|value| value.parse::<usize>().ok())
+        .and_then(|value| value.trim().parse::<u64>().ok())
         .unwrap_or(1)
-        .clamp(1, MAX_SEARCH_PAGE);
+        .clamp(1, MAX_SEARCH_PAGE as u64) as usize;
     BlogPageRequest {
         feed,
         comments_page,

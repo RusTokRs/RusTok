@@ -10,6 +10,9 @@ use rustok_events::DomainEvent;
 use crate::models::platform_settings::{self, ActiveModel, Entity};
 use crate::services::server_runtime_context::ServerRuntimeContext;
 
+const INVITES_ENABLED_KEY: &str = "invites_enabled";
+const INVITES_ENABLED_CAMEL_CASE: &str = "invitesEnabled";
+
 /// Known generic platform-setting categories.
 ///
 /// Search settings are intentionally absent. `rustok-search` owns its settings
@@ -239,8 +242,8 @@ impl SettingsValidator for FeaturesSettingsValidator {
             "searchIndexing",
             "oauth_enabled",
             "oauthEnabled",
-            "invites_enabled",
-            "invitesEnabled",
+            INVITES_ENABLED_KEY,
+            INVITES_ENABLED_CAMEL_CASE,
             "invite_only_registration",
             "inviteOnlyRegistration",
         ];
@@ -649,7 +652,7 @@ impl SettingsService {
 
         // 1. DB row
         //
-        // The `cache` category is the one exception: its Redis target is deployment
+        // The entire `cache` category is a deployment projection: its Redis target is deployment
         // configuration (`rustok.cache.redis_url` / `RUSTOK_REDIS_URL` / `REDIS_URL`) that the
         // runtime resolved at startup, and the runtime never reads this table. Reporting a stored
         // row would therefore describe a target the process does not use, so the deployment
@@ -667,7 +670,7 @@ impl SettingsService {
 
         if let Some(row) = Entity::find_by_category(ctx.db(), tenant_id, cat).await? {
             return Ok(SettingsSnapshot {
-                settings: redact_secrets(cat, row.settings),
+                settings: project_settings_document(ctx, cat, row.settings),
                 schema_version: row.schema_version,
             });
         }
@@ -717,7 +720,7 @@ impl SettingsService {
             .filter(|row| category::ALL.contains(&row.category.as_str()))
             .map(|row| {
                 let category = row.category;
-                let settings = redact_secrets(&category, row.settings);
+                let settings = project_settings_document(ctx, &category, row.settings);
                 (
                     category,
                     SettingsSnapshot {
@@ -914,10 +917,10 @@ impl SettingsService {
         validators
             .validate(cat, &settings)
             .map_err(SettingsError::ValidationFailed)?;
-        let settings = if cat == category::CACHE {
-            prepare_cache_settings_for_write(ctx, settings)?
-        } else {
-            settings
+        let settings = match cat {
+            category::CACHE => prepare_cache_settings_for_write(ctx, settings)?,
+            category::FEATURES => prepare_features_settings_for_write(ctx, settings)?,
+            _ => settings,
         };
 
         let next_schema_version = match existing.as_ref() {
@@ -987,7 +990,7 @@ impl SettingsService {
 
         tx.commit().await?;
         Ok(Some(SettingsSnapshot {
-            settings: redact_secrets(cat, settings),
+            settings: project_settings_document(ctx, cat, settings),
             schema_version: next_schema_version,
         }))
     }
@@ -1005,6 +1008,44 @@ impl SettingsService {
             _ => Value::Null,
         }
     }
+}
+
+fn project_settings_document(ctx: &ServerRuntimeContext, cat: &str, settings: Value) -> Value {
+    let mut settings = redact_secrets(cat, settings);
+    if cat == category::FEATURES {
+        let mut object = match settings {
+            Value::Object(object) => object,
+            _ => serde_json::Map::new(),
+        };
+        object.remove(INVITES_ENABLED_CAMEL_CASE);
+        object.insert(
+            INVITES_ENABLED_KEY.into(),
+            Value::Bool(ctx.settings().features.invites_enabled),
+        );
+        settings = Value::Object(object);
+    }
+    settings
+}
+
+/// Invitation issuance and acceptance use the immutable deployment policy,
+/// not a generic tenant JSON row. Allow an unchanged read/modify/write echo,
+/// but never persist the projection or acknowledge a divergent value.
+fn prepare_features_settings_for_write(
+    ctx: &ServerRuntimeContext,
+    mut settings: Value,
+) -> Result<Value, SettingsError> {
+    let object = settings.as_object_mut().ok_or_else(|| {
+        SettingsError::ValidationFailed(vec!["features settings must be a JSON object".into()])
+    })?;
+    let effective = Value::Bool(ctx.settings().features.invites_enabled);
+    for key in [INVITES_ENABLED_KEY, INVITES_ENABLED_CAMEL_CASE] {
+        if object.remove(key).is_some_and(|value| value != effective) {
+            return Err(SettingsError::ValidationFailed(vec![
+                "invites_enabled is deployment configuration (rustok.features.invites_enabled) and cannot be changed in tenant settings".into(),
+            ]));
+        }
+    }
+    Ok(settings)
 }
 
 fn redact_secrets(cat: &str, mut settings: Value) -> Value {
@@ -1813,6 +1854,116 @@ mod tests {
         let mut settings = crate::common::settings::RustokSettings::default();
         settings.cache.redis_url = deployment_url.map(str::to_string);
         ServerRuntimeContext::new(db, settings)
+    }
+
+    #[tokio::test]
+    async fn invitation_feature_setting_is_a_read_only_deployment_projection() {
+        use rustok_migrations::SqliteTestMigrator;
+        use rustok_outbox::OutboxTransport;
+        use rustok_test_utils::db::setup_test_db_with_migrations;
+        use std::sync::Arc;
+
+        let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
+        let tenant_id =
+            crate::models::tenants::ActiveModel::new("Invitation settings", "invitation-settings")
+                .insert(&db)
+                .await
+                .unwrap()
+                .id;
+        let mut settings = crate::common::settings::RustokSettings::default();
+        settings.features.invites_enabled = false;
+        let ctx = ServerRuntimeContext::new(db.clone(), settings);
+        let actor_id = Uuid::new_v4();
+        let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+        let validators = ValidatorRegistry::default();
+        let initial = SettingsService::get_snapshot(&ctx, tenant_id, category::FEATURES)
+            .await
+            .unwrap();
+        assert_eq!(initial.schema_version, 0);
+        assert_eq!(initial.settings[INVITES_ENABLED_KEY], false);
+
+        // A row saved by an older server must never appear to enable invites.
+        ActiveModel::new(
+            tenant_id,
+            category::FEATURES,
+            json!({ "invites_enabled": true, "invitesEnabled": true, "searchIndexing": false }),
+            Some(actor_id),
+        )
+        .insert(&db)
+        .await
+        .unwrap();
+        let single = SettingsService::get_snapshot(&ctx, tenant_id, category::FEATURES)
+            .await
+            .unwrap();
+        let (_, aggregate) = SettingsService::get_all_snapshots(&ctx, tenant_id)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|(category, _)| category == category::FEATURES)
+            .unwrap();
+        let expected = json!({ "invites_enabled": false, "searchIndexing": false });
+        assert_eq!(single.settings, expected);
+        assert_eq!(aggregate.settings, expected);
+        assert_eq!(aggregate.schema_version, single.schema_version);
+
+        for forged in [
+            json!({ "invites_enabled": true }),
+            json!({ "invitesEnabled": true }),
+            json!({ "invites_enabled": false, "invitesEnabled": true }),
+        ] {
+            let result = SettingsService::update_if_current(
+                &ctx,
+                &event_bus,
+                tenant_id,
+                category::FEATURES,
+                forged,
+                Some(actor_id),
+                &validators,
+                single.schema_version,
+            )
+            .await;
+            assert!(matches!(result, Err(SettingsError::ValidationFailed(_))));
+        }
+        let stored = Entity::find_by_category(&db, tenant_id, category::FEATURES)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.schema_version, single.schema_version);
+        assert_eq!(stored.settings[INVITES_ENABLED_KEY], true);
+
+        let accepted = SettingsService::update_if_current(
+            &ctx,
+            &event_bus,
+            tenant_id,
+            category::FEATURES,
+            expected.clone(),
+            Some(actor_id),
+            &validators,
+            single.schema_version,
+        )
+        .await
+        .unwrap();
+        assert_eq!(accepted.settings, expected);
+        assert_eq!(accepted.schema_version, single.schema_version + 1);
+        let stored = Entity::find_by_category(&db, tenant_id, category::FEATURES)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.settings, json!({ "searchIndexing": false }));
+
+        let mut settings = crate::common::settings::RustokSettings::default();
+        settings.features.invites_enabled = true;
+        let enabled = ServerRuntimeContext::new(db, settings);
+        assert_eq!(
+            SettingsService::get(&enabled, tenant_id, category::FEATURES)
+                .await
+                .unwrap()[INVITES_ENABLED_KEY],
+            true
+        );
+        assert!(matches!(
+            prepare_features_settings_for_write(&enabled, json!({ "invites_enabled": false })),
+            Err(SettingsError::ValidationFailed(_))
+        ));
     }
 
     #[tokio::test]

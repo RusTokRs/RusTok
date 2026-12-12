@@ -33,6 +33,7 @@ fn moderation_queue_never_manufactures_system_or_missing_list_authority() {
 fn update_post_input_conversion_preserves_canonical_content() {
     let canonical = RichTextDocument::single_paragraph("canonical update");
     let input = UpdatePostInput {
+        command_id: Uuid::new_v4(),
         locale: Some("en".to_string()),
         title: Some("Title".to_string()),
         content: Some(canonical.clone()),
@@ -55,6 +56,7 @@ fn update_post_input_conversion_preserves_canonical_content() {
 fn update_post_input_conversion_preserves_patch_and_revision_semantics() {
     let canonical = RichTextDocument::single_paragraph("canonical update");
     let input = UpdatePostInput {
+        command_id: Uuid::new_v4(),
         locale: Some("ru".to_string()),
         title: Some("Заголовок".to_string()),
         content: Some(canonical.clone()),
@@ -82,6 +84,7 @@ fn update_post_input_conversion_preserves_patch_and_revision_semantics() {
 #[test]
 fn update_post_input_conversion_rejects_invalid_scheduled_at() {
     let input = UpdatePostInput {
+        command_id: Uuid::new_v4(),
         locale: None,
         title: None,
         content: None,

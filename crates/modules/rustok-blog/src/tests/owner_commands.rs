@@ -233,6 +233,58 @@ async fn assert_status(
 }
 
 #[tokio::test]
+async fn scheduled_publish_reports_scan_failure_without_claiming_completion() {
+    let (_, events) = setup_hardening_schema().await;
+    // Use a connected SQLite database with no Blog schema: the query must
+    // return a database error, not panic while resolving a disconnected backend.
+    let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+    let service = post_service(&db, &events);
+    let report = service
+        .publish_scheduled_posts(Uuid::new_v4(), 10)
+        .await
+        .unwrap();
+    assert!(report.published_ids.is_empty());
+    assert_eq!(report.unconfirmed_attempts, 0);
+    assert!(matches!(&report.interruption, Some(BlogError::Database(_))));
+    assert!(report.needs_retry());
+}
+
+#[tokio::test]
+async fn scheduled_publish_outbox_failure_preserves_draft_and_retries() {
+    let (db, events) = setup_hardening_schema().await;
+    let tenant_id = Uuid::new_v4();
+    let service = post_service(&db, &events);
+    let post_id = create_draft_post(&db, &events, tenant_id, "due-outbox-failure").await;
+    make_post_due(&db, post_id, 1).await;
+    db.execute_unprepared(
+        "CREATE TRIGGER reject_scheduled_event BEFORE INSERT ON sys_events \
+         BEGIN SELECT RAISE(ABORT, 'injected outbox failure'); END",
+    )
+    .await
+    .unwrap();
+
+    let report = service.publish_scheduled_posts(tenant_id, 10).await.unwrap();
+    assert!(report.published_ids.is_empty());
+    assert_eq!(report.unconfirmed_attempts, 1);
+    assert!(report.interruption.is_none());
+    assert!(report.needs_retry());
+    assert_eq!(
+        post_row(&db, post_id).await.status,
+        status_to_storage(BlogPostStatus::Draft)
+    );
+    assert!(post_row(&db, post_id).await.scheduled_at.is_some());
+    assert_eq!(outbox_event_count(&db, "blog.post.published").await, 0);
+
+    db.execute_unprepared("DROP TRIGGER reject_scheduled_event")
+        .await
+        .unwrap();
+    let report = service.publish_scheduled_posts(tenant_id, 10).await.unwrap();
+    assert!(!report.needs_retry());
+    assert_eq!(report.published_ids, vec![post_id]);
+    assert_eq!(outbox_event_count(&db, "blog.post.published").await, 1);
+}
+
+#[tokio::test]
 async fn scheduled_publish_claims_only_due_drafts_of_the_tenant() {
     let (db, events) = setup_hardening_schema().await;
     let tenant_id = Uuid::new_v4();
@@ -253,7 +305,7 @@ async fn scheduled_publish_claims_only_due_drafts_of_the_tenant() {
         .expect("the scheduled scan should run");
 
     assert_eq!(
-        published,
+        published.published_ids,
         vec![due],
         "only the tenant's due draft is published"
     );
@@ -301,7 +353,8 @@ async fn scheduled_publish_claims_only_due_drafts_of_the_tenant() {
         .publish_scheduled_posts(tenant_id, MAX_SCHEDULED_PUBLISH_BATCH)
         .await
         .expect("the second scan should run");
-    assert!(second.is_empty(), "a drained queue must not republish");
+    assert!(second.published_ids.is_empty(), "a drained queue must not republish");
+    assert_eq!(second.unconfirmed_attempts, 0);
     assert_eq!(
         outbox_event_count(&db, "blog.post.published").await,
         1,
@@ -329,7 +382,7 @@ async fn scheduled_publish_drains_oldest_due_first_and_clamps_its_limit() {
         .await
         .expect("the scheduled scan should run");
     assert_eq!(
-        first,
+        first.published_ids,
         vec![oldest],
         "a zero limit publishes exactly the oldest due post"
     );
@@ -339,7 +392,7 @@ async fn scheduled_publish_drains_oldest_due_first_and_clamps_its_limit() {
         .await
         .expect("the second scan should run");
     assert_eq!(
-        rest,
+        rest.published_ids,
         vec![middle, newest],
         "the remaining due drafts drain oldest first"
     );

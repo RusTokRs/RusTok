@@ -19,12 +19,14 @@
 
 use crate::auth::AuthConfig;
 use crate::error::Result;
-use crate::models::{tenants, users};
+use crate::models::users;
 use crate::services::auth_lifecycle::{AuthLifecycleError, AuthLifecycleService};
 use crate::services::event_bus::transactional_event_bus_from_context;
 use crate::services::rbac_service::RbacService;
 use crate::services::server_runtime_context::ServerRuntimeContext;
-use rustok_tenant::{CreateTenantInput, TenantService};
+use rustok_core::tenant_validation::TenantIdentifierValidator;
+use rustok_tenant::{CreateTenantInput, TenantError, TenantService};
+use uuid::Uuid;
 
 fn env_value(
     key: &str,
@@ -109,12 +111,16 @@ async fn ensure_configured_superadmin_with_policy(
     // validate before tenant creation so invalid bootstrap config has no
     // provisioning side effects.
     let email = crate::auth::normalize_email(email).map_err(AuthLifecycleError::from)?;
-    let existing_tenant = tenants::find_by_slug(ctx.db(), tenant_slug).await?;
+    let tenant_slug = TenantIdentifierValidator::validate_slug(tenant_slug).map_err(|error| {
+        crate::error::Error::Validation(format!("Invalid bootstrap tenant slug: {error}"))
+    })?;
+    let tenants = TenantService::new(ctx.db_clone());
+    let existing_tenant_id = find_bootstrap_tenant_id(&tenants, &tenant_slug).await?;
 
-    if let Some(tenant) = existing_tenant.as_ref()
-        && let Some(user) = users::Entity::find_by_email(ctx.db(), tenant.id, &email).await?
+    if let Some(tenant_id) = existing_tenant_id
+        && let Some(user) = users::Entity::find_by_email(ctx.db(), tenant_id, &email).await?
     {
-        observe_existing_superadmin(ctx, tenant_slug, &user).await?;
+        observe_existing_superadmin(ctx, &tenant_slug, &user).await?;
         return Ok(());
     }
 
@@ -122,17 +128,17 @@ async fn ensure_configured_superadmin_with_policy(
         // Another replica may have provisioned the exact identity after the
         // first lookup. Preserve bootstrap idempotence without creating a
         // tenant solely to discover that the configured password is invalid.
-        if let Some(tenant) = tenants::find_by_slug(ctx.db(), tenant_slug).await?
-            && let Some(user) = users::Entity::find_by_email(ctx.db(), tenant.id, &email).await?
+        if let Some(tenant_id) = find_bootstrap_tenant_id(&tenants, &tenant_slug).await?
+            && let Some(user) = users::Entity::find_by_email(ctx.db(), tenant_id, &email).await?
         {
-            observe_existing_superadmin(ctx, tenant_slug, &user).await?;
+            observe_existing_superadmin(ctx, &tenant_slug, &user).await?;
             return Ok(());
         }
         return Err(AuthLifecycleError::from(error).into());
     }
 
-    let tenant_id = match existing_tenant {
-        Some(tenant) => tenant.id,
+    let tenant_id = match existing_tenant_id {
+        Some(tenant_id) => tenant_id,
         None => {
             let (tenant, _) = TenantService::with_event_bus(
                 ctx.db_clone(),
@@ -140,7 +146,7 @@ async fn ensure_configured_superadmin_with_policy(
             )
             .ensure_tenant(CreateTenantInput {
                 name: tenant_name.to_owned(),
-                slug: tenant_slug.to_owned(),
+                slug: tenant_slug.clone(),
                 domain: None,
             })
             .await
@@ -163,12 +169,23 @@ async fn ensure_configured_superadmin_with_policy(
     )
     .await;
 
-    finish_superadmin_creation(ctx, tenant_id, tenant_slug, &email, result).await
+    finish_superadmin_creation(ctx, tenant_id, &tenant_slug, &email, result).await
+}
+
+async fn find_bootstrap_tenant_id(tenants: &TenantService, slug: &str) -> Result<Option<Uuid>> {
+    match tenants.get_tenant_by_slug(slug).await {
+        Ok(tenant) => Ok(Some(tenant.id)),
+        Err(TenantError::NotFound) => Ok(None),
+        Err(TenantError::Database(error)) => Err(error.into()),
+        Err(error) => Err(crate::error::Error::Message(format!(
+            "Bootstrap tenant lookup failed: {error}"
+        ))),
+    }
 }
 
 async fn finish_superadmin_creation(
     ctx: &ServerRuntimeContext,
-    tenant_id: uuid::Uuid,
+    tenant_id: Uuid,
     tenant_slug: &str,
     email: &str,
     result: std::result::Result<users::Model, AuthLifecycleError>,
@@ -267,12 +284,13 @@ mod env_value_tests {
 mod tests {
     use super::*;
     use crate::common::settings::RustokSettings;
+    use crate::models::tenants;
     use crate::services::event_bus::outbox_test_context;
     use rustok_core::{UserRole, UserStatus};
     use rustok_migrations::SqliteTestMigrator;
     use rustok_outbox::entity as sys_events;
     use rustok_test_utils::db::setup_test_db_with_migrations;
-    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+    use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter};
 
     async fn test_context() -> ServerRuntimeContext {
         let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
@@ -282,7 +300,8 @@ mod tests {
     #[tokio::test]
     async fn normalized_existing_account_is_never_modified_by_bootstrap() {
         let ctx = test_context().await;
-        let tenant = tenants::find_or_create(ctx.db(), "Seed tenant", "seed-tenant", None)
+        let tenant = tenants::ActiveModel::new("Seed tenant", "seed-tenant")
+            .insert(ctx.db())
             .await
             .expect("tenant");
         let existing = AuthLifecycleService::create_user_runtime(
@@ -303,7 +322,7 @@ mod tests {
             "  SEED@EXAMPLE.TEST  ",
             "short",
             "Seed tenant",
-            "seed-tenant",
+            "  SEED-TENANT  ",
         )
         .await
         .expect("normalized existing account is an idempotent success");
@@ -328,10 +347,12 @@ mod tests {
     #[tokio::test]
     async fn duplicate_creation_recovers_only_an_existing_exact_identity() {
         let ctx = test_context().await;
-        let tenant = tenants::find_or_create(ctx.db(), "Race tenant", "race-tenant", None)
+        let tenant = tenants::ActiveModel::new("Race tenant", "race-tenant")
+            .insert(ctx.db())
             .await
             .expect("tenant");
-        let other = tenants::find_or_create(ctx.db(), "Other tenant", "other-tenant", None)
+        let other = tenants::ActiveModel::new("Other tenant", "other-tenant")
+            .insert(ctx.db())
             .await
             .expect("other tenant");
         // Model the winning transaction as already committed when the losing
@@ -403,21 +424,22 @@ mod tests {
         let mut settings = RustokSettings::default();
         settings.features.email_verification = true;
         let ctx = outbox_test_context(db, settings);
-        for _ in 0..2 {
+        for slug in ["  BOOTSTRAP-TENANT  ", "bootstrap-tenant"] {
             ensure_configured_superadmin(
                 &ctx,
                 "bootstrap-admin@example.test",
                 "StrongBootstrapPassword123!",
                 "Bootstrap tenant",
-                "bootstrap-tenant",
+                slug,
             )
             .await
             .expect("bootstrap superadmin");
         }
-        let tenant = tenants::find_by_slug(ctx.db(), "bootstrap-tenant")
+        let tenant = TenantService::new(ctx.db_clone())
+            .get_tenant_by_slug("bootstrap-tenant")
             .await
-            .expect("read tenant")
             .expect("bootstrap tenant exists");
+        assert_eq!(tenant.slug, "bootstrap-tenant");
 
         let user =
             users::Entity::find_by_email(ctx.db(), tenant.id, "bootstrap-admin@example.test")
@@ -459,10 +481,12 @@ mod tests {
             "bootstrap must enforce the live AuthConfig password minimum"
         );
         assert!(
-            tenants::find_by_slug(ctx.db(), "policy-tenant")
-                .await
-                .expect("tenant lookup")
-                .is_none(),
+            matches!(
+                TenantService::new(ctx.db_clone())
+                    .get_tenant_by_slug("policy-tenant")
+                    .await,
+                Err(TenantError::NotFound)
+            ),
             "invalid bootstrap credentials must not provision a tenant"
         );
     }
@@ -481,12 +505,12 @@ mod tests {
             .await
             .is_err()
         );
-        assert!(
-            tenants::find_by_slug(ctx.db(), "invalid-password-tenant")
-                .await
-                .expect("tenant lookup")
-                .is_none()
-        );
+        assert!(matches!(
+            TenantService::new(ctx.db_clone())
+                .get_tenant_by_slug("invalid-password-tenant")
+                .await,
+            Err(TenantError::NotFound)
+        ));
     }
 
     #[tokio::test]
@@ -503,11 +527,11 @@ mod tests {
             .await
             .is_err()
         );
-        assert!(
-            tenants::find_by_slug(ctx.db(), "invalid-seed-tenant")
-                .await
-                .expect("tenant lookup")
-                .is_none()
-        );
+        assert!(matches!(
+            TenantService::new(ctx.db_clone())
+                .get_tenant_by_slug("invalid-seed-tenant")
+                .await,
+            Err(TenantError::NotFound)
+        ));
     }
 }

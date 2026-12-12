@@ -81,6 +81,9 @@ for (const field of [
   "sparse_page_may_continue",
   "sparse_page_creates_no_candidates",
   "cursor_must_advance",
+  "durable_cursor_history",
+  "cursor_cycles_rejected",
+  "successful_page_resets_attempt_count",
   "lease_recovery",
   "expired_lease_cannot_finish",
   "descriptor_replay_must_match",
@@ -145,7 +148,9 @@ for (const marker of [
   "MAX_FANOUT_PAGE_SIZE: u16 = 256",
   "recipients.len() > usize::from(limit)",
   "A provider may scan a bounded page whose source candidates are all filtered out.",
-  "The advancing cursor is the progress proof; a repeated cursor remains rejected.",
+  "fanout_cursor::Entity::insert",
+  "MAX_FANOUT_ATTEMPTS: i32 = 10",
+  "RetryBudgetExhausted",
   "next_cursor.is_some() && next_cursor == claimed.audience_cursor",
   "LeaseExpiresAt.gt(timestamp)",
   "lease_expires_at",
@@ -195,7 +200,7 @@ for (const marker of [
   "NotificationFanoutPageResult",
   "NotificationSourceInboxReceipt",
   "NotificationError",
-  "module.migrations().len(), 5",
+
 ]) {
   requireText(library, marker, `notifications public owner facade is missing ${marker}`);
 }
@@ -213,6 +218,9 @@ for (const marker of [
 for (const marker of [
   "sparse_audience_page_advances_without_creating_candidates",
   "sparse_audience_page_still_rejects_a_stalled_cursor",
+  "cursor_cycle_is_rejected_across_worker_restarts_without_partial_candidates",
+  "retry_budget_counts_claims_and_expired_leases_and_resets_only_on_progress",
+  "retryable_source_and_job_failures_become_terminal_on_last_attempt",
   "NotificationAudiencePage::try_new(\n                Vec::new()",
   "sparse.candidates, 0",
   "sparse.inserted_items, 0",

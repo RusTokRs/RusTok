@@ -74,7 +74,14 @@ Blog publishes through the host-selected Events transport. Post creation uses
 a caller-retained `command_id` and the shared SQL owner-operation receipt. Data, events and completion commit together; replay returns the original
 UUID under current authority. Both editors persist the original request before
 dispatch and restore it after reload in the same tab and authenticated scope.
-The operator explicitly retries that request. The creation contract describes
+The operator explicitly retries that request. Ordinary editing likewise requires
+a caller-retained command ID and source revision. REST, GraphQL and native
+admin use the same owner receipt lifecycle; both editors retain the exact patch
+in a tenant/actor/post-scoped tab journal. A successful replay does not mutate
+the post or append another event. Schedule-changing receipts recheck Publish
+authority on replay. The [edit contract](CRATE_API.md#replayable-post-editing)
+describes the distinction between a durable rejection and an unknown outcome.
+Execution evidence for the ordinary edit cutover is pending. The creation contract describes
 storage and transport outcomes. [Replayable post creation](CRATE_API.md#replayable-post-creation)
 Executed PostgreSQL scenarios cover concurrent retries, durable GraphQL outcomes,
 service/pool reconstruction and atomic Outbox failure/retry; the
@@ -206,6 +213,7 @@ copy must use the canonical Taxonomy owner contract.
   discussion mode after the Comments owner response. Cached approved-comment
   snapshots are never returned after the discussion becomes disabled, even if
   the mode changes during an upstream timeout.
+- Concurrent moderation and deletion serialize at the Comments owner. Its port locks the live receipt before writes and retains uncertain rollback outcomes for recovery. Blog does not use a mutation response as counter authority.
 - The projected `comment_count` on a post counts **approved comments only** — the
   number a public reader can actually see. Creation is moderation-pending and does
   not move the counter; approval moves it exactly once; moving a comment to
@@ -216,7 +224,7 @@ copy must use the canonical Taxonomy owner contract.
   and effective availability must be resolved through an owner contract rather than
   by reading another module's lifecycle row.
 - Profiles is optional presentation enrichment. Blog consumes the neutral
-  `rustok-profiles-api` reader contract through host-composed GraphQL runtime data.
+  `rustok-profiles-ports` reader contract through host-composed GraphQL runtime data.
   When the provider is not composed or becomes unavailable, Blog returns posts with
   `author_profile = null` and never queries Profiles-owned tables directly.
 - Depends on `rustok-taxonomy` for the shared tag dictionary and canonical Blog
@@ -259,6 +267,10 @@ copy must use the canonical Taxonomy owner contract.
   retains its separate system-authorized path. Bounded route reconciliation
   limits the SQL read itself and reports purge events only for bindings that
   were actually removed, without deleting a concurrently reassigned target.
+  The final source read checks both the editorial revision and the projected
+  comment-count value. Comment reconciliation does not advance the editorial
+  revision; a changed count must therefore independently invalidate a stale
+  Search document, while an unchanged-count receipt does not.
 - Public Blog reads honor channel module bindings and typed post visibility
   allowlists. **Authentication alone does not bypass** that gate: only a
   tenant-wide editor may read posts independently of storefront channels.
@@ -337,6 +349,15 @@ See [`DECISIONS/2026-10-08-blog-post-url-and-publication-contract.md`](../../../
 
 ## Scheduled publishing
 
+Scheduled mutation requires host `SharedScheduledPublishAdmission`. The server
+locks the active tenant, serving composition and Modules lifecycle cursor in
+that order on the same transaction as the post CAS and event append. Denial or
+unavailable admission stops the pass before consuming the candidate. The
+standalone CLI composes the same Modules owner fence through the selected
+native distribution registry. A mismatched registry or unavailable package
+metadata fails closed. Dry runs remain read-only; no simplified tenant-row
+policy is substituted.
+
 - Blog owns four durable work queues and publishes them to the host scheduler as
   `ModuleWorkRegistrations`; there is no module-local timer. The registration is
   `runtime`-gated in `src/module.rs`, the adapters live in `src/services/scheduler.rs`, and the
@@ -345,25 +366,57 @@ See [`DECISIONS/2026-10-08-blog-post-url-and-publication-contract.md`](../../../
   `blog_comment_projection_retention`. A deployment that does not
   run the host's module-work scheduler in `full`/`worker` mode gets no scheduled publishing.
 - Every work item is tenant-scoped. The first discovery chooses the oldest due
-  schedule; later local claims rotate over due tenant ids, even if an earlier
-  tenant has a permanently failing draft. This fairness cursor is an
-  in-memory scheduling hint, **not** durable retry state or a lease; other host
-  instances may claim the same tenant. The authoritative owner command scans
-  due drafts and uses post-version CAS to reject concurrent edits.
-- `PostService::publish_scheduled_posts(tenant_id, limit)` publishes at most
-  `limit.clamp(1, MAX_SCHEDULED_PUBLISH_BATCH)` = 200 **successful** due
-  drafts per call. Database reads are individually bounded and seek forward by
-  `(scheduled_at, id)`; a failing draft is logged, left due for repair/retry,
-  and does not hide healthy drafts behind the first fixed-size page. Because
-  failures do not count against the success budget, a run with many damaged
-  rows can inspect more than 200 candidates. Each post runs the same versioned
+  schedule; later claims rotate over due tenant ids, even if an earlier
+  tenant has a permanently failing draft. The Blog-owned
+  `blog_scheduled_publish_cursors` table persists one global rotation position
+  and at most one continuation per tenant. A fresh equality token protects
+  each compare-and-set, including deletion and recreation. This is a fairness
+  hint, **not** a publication receipt or a lease; other host instances may
+  claim the same tenant. The authoritative owner command scans
+  due drafts and uses post-version CAS plus an exact scheduled timestamp
+  predicate to reject concurrent edits, cancellations, and rescheduling.
+- `PostService::publish_scheduled_posts(tenant_id, limit)` attempts at most
+  `limit.clamp(1, MAX_SCHEDULED_PUBLISH_BATCH)` = 200 due drafts per call,
+  including failed attempts. The runtime worker resumes by `(scheduled_at, id)`
+  on the next tenant pass and wraps when the remaining page is exhausted.
+  The persisted continuation prevents a full page of failing drafts from
+  hiding later healthy work across completed passes and process restarts.
+  The worker saves it after the bounded pass, removes it on exhaustion, and
+  prunes up to 200 idle tenant rows per discovery with both a fresh due
+  predicate and the observed CAS token.
+  A crash before checkpoint persistence can replay the page; the post CAS
+  and transactional event append remain the only publication authority.
+  A losing checkpoint CAS never overwrites the winner and is reported as
+  retryable. No process-local tenant cursor map remains. Stop old scheduled
+  workers before applying the forward cursor migration and start the updated
+  workers afterward; standalone CLI cursor handling remains explicit.
+  Each post runs the same versioned
   transition as manual publishing in its own transaction, with
   `BlogPostPublished` atomically announced under the system actor. The owner
-  command is not reachable from an end-user transport.
+  command is not reachable from an end-user transport. Its report distinguishes
+  confirmed published IDs from unconfirmed attempts (including concurrent CAS
+  conflicts and transaction/outbox errors). The worker reports Retryable when
+  any attempt is unconfirmed; the CLI preserves committed IDs, reports the
+  actual number of tenants processed, and returns a nonzero exit code for
+  unconfirmed attempts. Its limit is a global attempt budget across tenants;
+  a standalone caller may persist the returned `next_cursor` and resume using
+  `--cursor`, including after partial failures. A null cursor ends a sweep;
+  restarting without a cursor revisits failed drafts and newly due work. An unconfirmed attempt does not prove the post is
+  still due: another transaction may already have resolved it. A fatal scan or
+  transaction-admission error interrupts the pass and is retained as a typed
+  error in the same report, without dropping IDs already committed. The CLI
+  stops its cross-tenant pass on that interruption and includes it in its
+  structured nonzero outcome.
 - `scheduled_at` is a draft-only intent on both write paths. On create, setting it together
   with `publish: true` is rejected; on update, a `Set` patch is refused unless the row is a
   draft, and a past timestamp is refused on both. Publishing clears the schedule it consumed,
   so a published post never carries one.
+- Scheduling, rescheduling and cancelling an existing schedule require the
+  same owner-scoped publication permission as immediate publication, in
+  addition to the respective create/update permission. Scheduling authority
+  is checked before creation receipt replay and before acknowledgement of a
+  schedule-changing edit receipt. Equal schedule intents are
+  no-ops: they do not advance the revision or announce a new fact.
 - Setting a schedule announces `BlogPostScheduled` in the same transaction (on create and on a
   `Set` patch); clearing it announces `BlogPostScheduleCancelled`. A `Keep` patch publishes
   neither event. A schedule-only update publishes no content event at all: the search corpus
@@ -482,7 +535,46 @@ See [`DECISIONS/2026-10-08-blog-post-url-and-publication-contract.md`](../../../
   (`bulk_publish_posts`, `bulk_unpublish_posts`, `bulk_archive_posts`, `bulk_restore_posts`, `bulk_delete_posts` in
   the GraphQL rate-limit table), so one request is at most 100 transactions and 100 events.
 
+## Moderation browser recovery
+
+Both Blog admin clients persist the exact scoped moderation command in IndexedDB
+before dispatch and recover it after closing and reopening a tab. Per-post,
+tenant and actor slots use atomic compare/exchange; an old acknowledgement
+cannot delete a different successor. Previous session records are imported
+without changing command identity. Storage failure or conflicting records
+blocks moderation rather than sending an unretained command. Browser storage
+eviction or clearing site data can still lose recovery data; server receipts
+remain authoritative. Creation/edit journals are unchanged.
+
 ## Known Limitations / Pending Implementation
+
+Both admin clients retain moderation commands across ambiguous responses and tab
+reloads. Confirmed failed receipts now release the retained decision through
+native typed outcomes or GraphQL rejection metadata. A confirmed stale revision
+has a distinct owner code and prompts a new review in both clients; other
+confirmed failures remain generic rejections. Attempt-local failures
+(including permission loss, receipt identity conflict and unfinished recovery)
+remain uncertain and can require operator investigation. A failed live-target
+preflight now permits read-only observation of the exact historical command;
+new commands still require the live Blog target. Legacy deletion receipts
+without surviving target evidence cannot be recovered safely. Blog moderation now
+retains the observed Comments revision in both admin journals, passes it through
+GraphQL/native/REST and the Comments port (including TCP), and checks it under
+the owner row lock before status/no-op admission. Stale commands are rejected
+without a mutation; exact receipt replay does not re-run CAS. Existing REST
+comment update/delete commands now require the reviewed owner revision too;
+read detail provides it as a decimal string. The system-only create compensation
+retains its revision-independent semantics. The standalone
+Comments admin now uses the selected durable Comments port for comment moderation
+with the same required CAS. Thread open/close remains a separate Comments-owned
+operation with a durable owner-port receipt, reviewed revision admission and a writer fence. Its standalone admin uses the selected port and retained command journal; remaining runtime acceptance is tracked in the
+[Comments implementation plan](../rustok-comments/docs/implementation-plan.md#standalone-admin-durable-moderation-2026-12-11). Blog now forwards
+the authenticated moderator and permission ceiling; signed TCP delegation covers
+user moderation, while the explicit system path retains the service bearer.
+Receipts recorded under the previous system actor cannot be safely adopted by a
+user; investigate unresolved pre-cutover commands rather than resubmitting them
+with a new key. Mounted browser and owner/transport acceptance remain unverified. See the
+[moderation recovery plan](docs/implementation-plan.md#moderation-command-recovery-2026-12-11).
 
 Complete reference certification remains pending. Blog's shared test schema now
 applies actual identity creation, OAuth prerequisites, Outbox, Content, Taxonomy,
@@ -546,10 +638,11 @@ The following limitations are tracked in the module backlog:
 - Anonymous REST read access is not available.
 - Newsletter, membership, and paid content are not available.
 - Reactions are limited to `like` on posts.
-- Post creation has a durable owner receipt. Both editors retain the original
-  command in the tab for exact retry after an uncertain response. Closing the
-  tab or clearing its storage can lose the pending request. Mounted response-loss
-  evidence remains a reference acceptance gate.
+- Post creation and editing have durable owner receipts. Both editors retain
+  the original command in the tab for exact retry after an uncertain response.
+  Closing the tab or clearing its storage can lose the pending request.
+  Retained edit patches are retried as recorded, not rebuilt from the displayed
+  post after reload. Mounted response-loss evidence remains a reference acceptance gate.
 - Preview reads have no audit trail;
   the token lifecycle itself is closed — a token of a post that left `draft` is revoked by the
   transition (see "Preview tokens").

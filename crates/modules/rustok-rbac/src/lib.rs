@@ -41,11 +41,19 @@ mod m20261201_000242_verify_role_identity_revision_successor;
 mod m20261201_000243_guard_static_parent_identity;
 mod m20261203_000006_fence_rbac_tenant_parent_cascades;
 mod m20261210_000002_refresh_rbac_parent_cascade_function;
+mod m20261211_000001_create_role_assignment_history;
 mod membership_revision;
 pub mod module;
 pub mod ports;
 pub mod presentation;
 mod repair;
+mod role_assignment_history;
+pub use role_assignment_history::RoleAssignmentHistoryCapture;
+#[cfg(feature = "graphql")]
+pub use role_assignment_history::{
+    HistoricalRole, RoleAssignmentHistoryEntry, RoleAssignmentHistoryFilters,
+    RoleAssignmentHistoryPage, RoleAssignmentHistoryReadError, read_role_assignment_history_on,
+};
 mod role_grant_revision;
 mod role_mutation;
 pub mod services;
@@ -68,6 +76,7 @@ pub use artifact_permission_catalog::RbacArtifactPermissionCatalog;
 pub use bootstrap::{RbacRoleAssignmentDbWriter, RbacRoleAssignmentError};
 pub use catalog::BuiltinTenantRbacCatalog;
 pub use consistency::{RbacConsistencyStats, load_consistency_stats};
+pub use control_plane::has_role_assignment_history_permission;
 pub use control_plane::{
     RbacControlPlaneAdmissionError, RbacControlPlanePrincipal, RbacWriteCapabilities,
     TenantPermissionCatalogRecord, TenantRoleOverviewRecord, has_control_plane_read_permission,
@@ -130,9 +139,9 @@ pub use services::permission_resolver::{PermissionResolution, PermissionResolver
 pub use services::relation_permission_resolver::{
     PermissionCache, PermissionCacheLookup, PermissionCacheResolutionError,
     RelationPermissionStore, SeaOrmRelationPermissionStore, authorize_current_permission,
-    invalidate_cached_permissions, load_role_user_ids_on, resolve_permissions_from_relations,
-    resolve_permissions_with_cache, resolve_persisted_permissions_on,
-    static_actor_authority_covers_on, tenant_role_user_ids_query,
+    has_system_role_membership_on, invalidate_cached_permissions, load_role_user_ids_on,
+    resolve_permissions_from_relations, resolve_permissions_with_cache,
+    resolve_persisted_permissions_on, static_actor_authority_covers_on, tenant_role_user_ids_query,
 };
 pub use services::runtime_permission_resolver::RuntimePermissionResolver;
 

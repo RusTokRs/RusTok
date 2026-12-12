@@ -636,6 +636,15 @@ fn map_pages_error(error: PagesError) -> HttpError {
             )
         }
         PagesError::Rich(rich)
+            if rich.error_code.as_deref() == Some(crate::error::PAGE_MODULE_SETTINGS_BUSY) =>
+        {
+            HttpError::new(
+                StatusCode::CONFLICT,
+                crate::error::PAGE_MODULE_SETTINGS_BUSY,
+                message,
+            )
+        }
+        PagesError::Rich(rich)
             if rich.error_code.as_deref() == Some(PAGE_BODY_REVISION_NOT_FOUND) =>
         {
             HttpError::not_found("page_body_revision_not_found", message)

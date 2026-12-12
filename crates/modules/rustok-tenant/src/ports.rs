@@ -103,35 +103,7 @@ impl TenantReadPort for crate::TenantService {
         context: PortContext,
         request: TenantReadRequest,
     ) -> Result<TenantReadProjection, PortError> {
-        context.require_policy(PortCallPolicy::read())?;
-        validate_tenant_read_request(&request)?;
-        tracing::debug!(?request.selector, request.include_inactive, "TenantReadPort::read_tenant");
-
-        let tenant = match request.selector {
-            TenantReadSelector::Id(id) => self.get_tenant(id).await,
-            TenantReadSelector::Slug(slug) => self.get_tenant_by_slug(&slug).await,
-            TenantReadSelector::Domain(domain) => self.get_tenant_by_domain(&domain).await,
-        }
-        .map_err(map_tenant_error)?;
-
-        if !request.include_inactive && !tenant.is_active {
-            return Err(PortError::new(
-                PortErrorKind::NotFound,
-                "tenant.inactive",
-                "tenant read port hides inactive tenants unless explicitly requested",
-                false,
-            ));
-        }
-
-        Ok(TenantReadProjection {
-            id: tenant.id,
-            name: tenant.name,
-            slug: tenant.slug,
-            domain: tenant.domain,
-            is_active: tenant.is_active,
-            default_locale: tenant.default_locale,
-            settings: tenant.settings,
-        })
+        Self::read_tenant_on(self.read_connection(), context, request).await
     }
 
     async fn read_default_active_tenant(
@@ -170,6 +142,44 @@ impl TenantLocalePolicyPort for crate::TenantService {
 }
 
 impl crate::TenantService {
+    /// Read the same owner projection through a caller-owned connection or
+    /// transaction, without opening a second connection or changing its isolation.
+    pub async fn read_tenant_on(
+        db: &impl sea_orm::ConnectionTrait,
+        context: PortContext,
+        request: TenantReadRequest,
+    ) -> Result<TenantReadProjection, PortError> {
+        context.require_policy(PortCallPolicy::read())?;
+        validate_tenant_read_request(&request)?;
+        tracing::debug!(?request.selector, request.include_inactive, "TenantReadPort::read_tenant");
+
+        let tenant = match request.selector {
+            TenantReadSelector::Id(id) => Self::get_tenant_on(db, id).await,
+            TenantReadSelector::Slug(slug) => Self::get_tenant_by_slug_on(db, &slug).await,
+            TenantReadSelector::Domain(domain) => Self::get_tenant_by_domain_on(db, &domain).await,
+        }
+        .map_err(map_tenant_error)?;
+
+        if !request.include_inactive && !tenant.is_active {
+            return Err(PortError::new(
+                PortErrorKind::NotFound,
+                "tenant.inactive",
+                "tenant read port hides inactive tenants unless explicitly requested",
+                false,
+            ));
+        }
+
+        Ok(TenantReadProjection {
+            id: tenant.id,
+            name: tenant.name,
+            slug: tenant.slug,
+            domain: tenant.domain,
+            is_active: tenant.is_active,
+            default_locale: tenant.default_locale,
+            settings: tenant.settings,
+        })
+    }
+
     /// Owner command for the Tenant administration boundary. Module consumers
     /// receive the read-only locale-policy port, never a writer.
     pub async fn replace_locale_policy(
@@ -207,22 +217,9 @@ impl crate::TenantService {
             "TenantLocalePolicyPort::replace_locale_policy"
         );
 
-        let first_result = self
-            .replace_locale_policy_owned(tenant_id, request.clone(), &idempotency_key)
-            .await;
-        let result = match first_result {
-            // Another replica may commit the same idempotent request after this
-            // transaction checked the receipt but before it acquired the tenant
-            // row lock. Re-read once so the durable receipt, rather than a stale
-            // expected revision, remains authoritative for the public port.
-            Err(crate::TenantError::LocalePolicyConflict { .. }) => {
-                self.replace_locale_policy_owned(tenant_id, request, &idempotency_key)
-                    .await
-            }
-            other => other,
-        };
-
-        result.map_err(map_tenant_error)
+        self.replace_locale_policy_owned(tenant_id, request, &idempotency_key)
+            .await
+            .map_err(map_tenant_error)
     }
 }
 
@@ -302,6 +299,10 @@ fn map_tenant_error(error: crate::TenantError) -> PortError {
         // A claimed host is a caller-fixable conflict, not a transient outage:
         // reporting it as `Unavailable` would mark it retryable and invite a retry
         // that can never succeed.
+        crate::TenantError::ProvisioningDomainMismatch(slug) => PortError::conflict(
+            "tenant.provisioning_domain_mismatch",
+            format!("tenant slug `{slug}` already exists with a different domain"),
+        ),
         crate::TenantError::DomainAlreadyExists(domain) => PortError::conflict(
             "tenant.domain_already_exists",
             format!("tenant domain `{domain}` is already assigned to another tenant"),

@@ -31,6 +31,9 @@ impl PreflightReport {
     }
 }
 
+pub const DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE: &str = "distribution_deployment_unavailable";
+pub const DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE: &str = "Installation requires the owner-controlled distribution rollout adapter for the exact role bundle.";
+
 pub fn evaluate_preflight(plan: &InstallPlan) -> PreflightReport {
     evaluate_preflight_with_deployment(plan, true)
 }
@@ -71,8 +74,8 @@ pub fn evaluate_preflight_with_deployment(
     }
     if !distribution_deployment_available {
         issues.push(error(
-            "distribution_deployment_unavailable",
-            "Installation requires the owner-controlled distribution rollout adapter for the exact role bundle.",
+            DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE,
+            DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE,
         ));
     }
 
@@ -104,13 +107,8 @@ pub fn evaluate_preflight_with_deployment(
                 ));
             }
 
-            if known_sample_secret(value).is_some() {
-                let message = format!("{name} contains a known sample secret.");
-                if plan.environment.is_production() {
-                    issues.push(error("sample_secret", &message));
-                } else {
-                    issues.push(warning("sample_secret", &message));
-                }
+            if let Some(issue) = check_install_secret_value(name, value, plan.environment) {
+                issues.push(issue);
             }
         }
     }
@@ -139,6 +137,26 @@ fn warning(code: &str, message: &str) -> PreflightIssue {
         code: code.to_string(),
         message: message.to_string(),
     }
+}
+
+/// Apply the same value policy to direct values and resolved references.
+pub(crate) fn check_install_secret_value(
+    name: &str,
+    value: &str,
+    environment: InstallEnvironment,
+) -> Option<PreflightIssue> {
+    if value.trim().is_empty() {
+        return Some(error("empty_secret", &format!("{name} is empty.")));
+    }
+    if known_sample_secret(value).is_some() {
+        let message = format!("{name} contains a known sample secret.");
+        return Some(if environment.is_production() {
+            error("sample_secret", &message)
+        } else {
+            warning("sample_secret", &message)
+        });
+    }
+    None
 }
 
 fn known_sample_secret(value: &str) -> Option<&'static str> {

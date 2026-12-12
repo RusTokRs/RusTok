@@ -8,7 +8,8 @@
 - **Media Asset & Storage Service**:
   - `MediaService` providing uploads, blobs, renditions, lifecycle transitions, and usage snapshots.
   - Image processing pipeline (`ImageWorker`, `ImageRecipe`, `ImageResize`, `CropRect`, `ImageOutputFormat`).
-  - Storage reconciliation (`reconcile_storage`, `MediaReconciliationReport`).
+  - Owner-local object write intents fence original/rendition publication against cleanup; unknown storage writes retain durable evidence. No new transport operation.
+  - Storage reconciliation (`reconcile_storage`, `MediaReconciliationReport`): oldest-observation rotation for ready and delete-pending blobs, conditional result persistence, and confirmed point-in-time absence before marking a blob or staging object deleted.
 - **Media Ports & Transports**:
   - `MediaAssetReadPort` (`get_asset`, `get_asset_reference_admission`, `list_assets`, `get_image_descriptor`, `get_translations`).
   - `MediaAssetWritePort` (`prepare_upload`, `complete_upload`, `delete_asset`, `retain_asset_reference`, `release_asset_reference`, `upsert_translation`, `reconcile_storage`).
@@ -73,3 +74,9 @@
 ### Errors / Failure Codes
 - `MediaError` variants: `NotFound`, `Forbidden`, `UnsupportedMimeType`, `InvalidMediaContent`, `FileTooLarge`, `AssetReferenced`, `AssetReferenceConflict`, `UploadSessionExpired`.
 - `PortError` mapped to `Validation`, `NotFound`, `Forbidden`, `Conflict`, `Timeout`, `Unavailable`, or `InvariantViolation`.
+
+- Upload finalization and rendition processing use owner-local attempt UUIDs;
+  retries may reclaim stale claims without changing transport DTOs.
+
+- `MediaService::inventory_storage` and `storage_inventory::MediaStorageInventory`:
+  trusted operator-only tenant inventory, no transport port or deletion authority.

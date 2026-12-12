@@ -1,4 +1,4 @@
-use rustok_auth::{AuthUserBootstrapDbWriter, AuthUserBootstrapRequest};
+use rustok_auth::{AuthUserBootstrapDbWriter, AuthUserBootstrapRecord, AuthUserBootstrapRequest};
 use rustok_events_module::database_publisher;
 use rustok_installer::{
     DatabaseEngine, InstallAdminOutcome, InstallAdminPort, InstallApplyOptions,
@@ -7,8 +7,8 @@ use rustok_installer::{
     InstallPersistencePort, InstallPlan, InstallReceipt, InstallReceiptRecord, InstallSchemaPort,
     InstallSeedOutcome, InstallSeedPort, InstallSessionRecord, InstallState,
     InstallVerificationOutcome, InstallVerificationPort, SeedExecutionError, SeedExecutionRequest,
-    SeedIdentityPort, SeedModulePort, SeedPrincipalPort, SeedProfile, SeedRolePort, SeedTenant,
-    SeedTenantPort, SeedTenantRequest, SeedUser, SeedUserRequest,
+    SeedModulePort, SeedPrincipalPort, SeedProfile, SeedTenant, SeedTenantPort, SeedTenantRequest,
+    SeedUser, SeedUserRequest,
 };
 use rustok_modules::{
     ModuleCommandContext, ModuleControlPlane, ModuleLifecycleDbWriterError,
@@ -16,11 +16,12 @@ use rustok_modules::{
 };
 use rustok_rbac::RbacRoleAssignmentDbWriter;
 use rustok_tenant::{
-    CreateTenantInput, PortActor, PortContext, TenantReadPort, TenantReadRequest,
+    CreateTenantInput, PortActor, PortContext, TenantReadProjection, TenantReadRequest,
     TenantReadSelector, TenantService,
 };
 use sea_orm::{
-    ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement, TransactionTrait,
+    AccessMode, ConnectionTrait, Database, DatabaseConnection, DatabaseTransaction, DbBackend,
+    IsolationLevel, Statement, TransactionTrait,
 };
 use sha2::{Digest, Sha256};
 use std::time::Duration;
@@ -115,6 +116,11 @@ pub struct SeaOrmInstallerApplyPorts<'a> {
 }
 
 impl<'a> SeaOrmInstallerApplyPorts<'a> {
+    /// The standalone host has no configured owner-controlled rollout adapter.
+    pub fn distribution_deployment_available() -> bool {
+        false
+    }
+
     pub fn new(registry: &'a rustok_core::ModuleRegistry) -> Self {
         Self { registry }
     }
@@ -277,7 +283,7 @@ impl InstallVerificationPort<DatabaseConnection> for SeaOrmInstallerApplyPorts<'
 #[async_trait::async_trait]
 impl InstallDeploymentPort<DatabaseConnection> for SeaOrmInstallerApplyPorts<'_> {
     fn supports_distribution_deployment(&self) -> bool {
-        false
+        Self::distribution_deployment_available()
     }
 
     async fn deploy_distribution(
@@ -383,14 +389,13 @@ impl<'a> SeaOrmInstallerBootstrapPorts<'a> {
             )
             .await
             .map_err(execution_error)?;
-            RbacRoleAssignmentDbWriter::assign_role_permissions_on(
+            ensure_installer_principal_role(
                 &tx,
                 tenant_id,
-                user.id,
+                &user,
                 rustok_core::UserRole::SuperAdmin,
             )
-            .await
-            .map_err(execution_error)?;
+            .await?;
             Ok(rustok_installer::InstallAdminOutcome {
                 user_id: user.id,
                 email: user.email,
@@ -431,6 +436,12 @@ impl SeedTenantPort for SeaOrmInstallerBootstrapPorts<'_> {
             })
             .await
             .map_err(seed_error)?;
+        if !tenant.is_active {
+            return Err(SeedExecutionError::Dependency(format!(
+                "installer tenant `{}` is inactive; refusing to apply seed data",
+                tenant.slug
+            )));
+        }
         // A composed Channel owner is baseline setup, not optional demo content.
         // Run even when ensure_tenant reused a site after a partial installation.
         if self.registry.contains("channel") {
@@ -468,14 +479,9 @@ impl SeedPrincipalPort for SeaOrmInstallerBootstrapPorts<'_> {
             )
             .await
             .map_err(seed_error)?;
-            RbacRoleAssignmentDbWriter::assign_role_permissions_on(
-                &tx,
-                request.tenant_id,
-                user.id,
-                role,
-            )
-            .await
-            .map_err(seed_error)?;
+            ensure_installer_principal_role(&tx, request.tenant_id, &user, role)
+                .await
+                .map_err(seed_error)?;
             Ok(SeedUser {
                 id: user.id,
                 email: user.email,
@@ -498,31 +504,6 @@ impl SeedPrincipalPort for SeaOrmInstallerBootstrapPorts<'_> {
                 Err(error)
             }
         }
-    }
-}
-
-#[async_trait::async_trait]
-impl SeedIdentityPort for SeaOrmInstallerBootstrapPorts<'_> {
-    async fn ensure_seed_user(
-        &self,
-        request: SeedUserRequest,
-    ) -> Result<SeedUser, SeedExecutionError> {
-        ensure_user(&self.db, request).await.map_err(seed_error)
-    }
-}
-
-#[async_trait::async_trait]
-impl SeedRolePort for SeaOrmInstallerBootstrapPorts<'_> {
-    async fn assign_seed_role(
-        &self,
-        tenant_id: Uuid,
-        user_id: Uuid,
-        role: rustok_core::UserRole,
-    ) -> Result<(), SeedExecutionError> {
-        RbacRoleAssignmentDbWriter::new(self.db.clone())
-            .assign_role_permissions(tenant_id, user_id, role)
-            .await
-            .map_err(seed_error)
     }
 }
 
@@ -618,24 +599,38 @@ impl SeedModulePort for SeaOrmInstallerBootstrapPorts<'_> {
     }
 }
 
-async fn ensure_user(
-    db: &DatabaseConnection,
-    request: SeedUserRequest,
-) -> Result<SeedUser, rustok_auth::AuthLifecycleMutationError> {
-    let user = AuthUserBootstrapDbWriter::new(db.clone())
-        .ensure_user(AuthUserBootstrapRequest {
-            tenant_id: request.tenant_id,
-            email: request.email,
-            name: request.name,
-            password: request.password,
-            email_verified: false,
-        })
-        .await?;
-    Ok(SeedUser {
-        id: user.id,
-        email: user.email,
-        created: user.created,
-    })
+/// A new bootstrap principal and its role settle together. Auth replays
+/// existing email identities without changing their credentials, so an
+/// existing account cannot receive elevated privileges from installation.
+async fn ensure_installer_principal_role(
+    tx: &DatabaseTransaction,
+    tenant_id: Uuid,
+    user: &AuthUserBootstrapRecord,
+    role: rustok_core::UserRole,
+) -> Result<(), InstallExecutionError> {
+    if role != rustok_core::UserRole::Customer && !user.created {
+        if role != rustok_core::UserRole::SuperAdmin {
+            return Err(InstallExecutionError::new(
+                "installer cannot grant an elevated role to an existing account",
+            ));
+        }
+        let verified_id = verify_installer_admin_on(tx, tenant_id, &user.email)
+            .await
+            .map_err(|error| {
+                InstallExecutionError::new(format!(
+                    "installer cannot grant SuperAdmin to an existing account: {error}"
+                ))
+            })?;
+        if verified_id != user.id {
+            return Err(InstallExecutionError::new(
+                "installer administrator identity changed during bootstrap verification",
+            ));
+        }
+        return Ok(());
+    }
+    RbacRoleAssignmentDbWriter::assign_role_permissions_on(tx, tenant_id, user.id, role)
+        .await
+        .map_err(execution_error)
 }
 
 fn seed_error(error: impl std::fmt::Display) -> SeedExecutionError {
@@ -646,29 +641,46 @@ fn execution_error(error: impl std::fmt::Debug) -> InstallExecutionError {
     InstallExecutionError::new(format!("{error:?}"))
 }
 
-async fn verify_standalone_installation(
+/// Verify the active Tenant, Auth identity and RBAC grants on one database
+/// snapshot. This is an observation, not a repair or an activation fence.
+pub async fn verify_installer_identity(
     db: &DatabaseConnection,
     plan: &InstallPlan,
     tenant_id: Uuid,
-    registry: &rustok_core::ModuleRegistry,
-) -> Result<InstallVerificationOutcome, InstallExecutionError> {
-    let tenant_service = TenantService::new(db.clone());
-    let tenant = tenant_service
-        .read_tenant(
-            PortContext::new(
-                plan.tenant.slug.clone(),
-                PortActor::service("rustok-installer.cli"),
-                "und",
-                format!("installer:verify:{}", plan.tenant.slug),
+) -> Result<(TenantReadProjection, Uuid), InstallExecutionError> {
+    let snapshot = match db.get_database_backend() {
+        DbBackend::Postgres => {
+            db.begin_with_config(
+                Some(IsolationLevel::RepeatableRead),
+                Some(AccessMode::ReadOnly),
             )
-            .with_deadline(Duration::from_secs(15)),
-            TenantReadRequest {
-                selector: TenantReadSelector::Slug(plan.tenant.slug.clone()),
-                include_inactive: true,
-            },
+            .await
+        }
+        DbBackend::Sqlite => db.begin().await,
+        backend => {
+            return Err(InstallExecutionError::new(format!(
+                "installer identity verification does not support {backend:?}"
+            )));
+        }
+    }
+    .map_err(execution_error)?;
+
+    let tenant = TenantService::read_tenant_on(
+        &snapshot,
+        PortContext::new(
+            plan.tenant.slug.clone(),
+            PortActor::service("rustok-installer.verify"),
+            "und",
+            format!("installer:verify:{}", plan.tenant.slug),
         )
-        .await
-        .map_err(execution_error)?;
+        .with_deadline(Duration::from_secs(15)),
+        TenantReadRequest {
+            selector: TenantReadSelector::Slug(plan.tenant.slug.clone()),
+            include_inactive: true,
+        },
+    )
+    .await
+    .map_err(execution_error)?;
     if tenant.id != tenant_id {
         return Err(InstallExecutionError::new(format!(
             "installer tenant slug `{}` resolved to unexpected tenant {}",
@@ -676,16 +688,61 @@ async fn verify_standalone_installation(
         )));
     }
 
-    let admin = AuthUserBootstrapDbWriter::new(db.clone())
-        .find_user(tenant.id, &plan.admin.email)
+    if !tenant.is_active {
+        return Err(InstallExecutionError::new(format!(
+            "installer tenant `{}` is inactive",
+            tenant.slug
+        )));
+    }
+
+    let admin_user_id = verify_installer_admin_on(&snapshot, tenant.id, &plan.admin.email).await?;
+    snapshot.commit().await.map_err(execution_error)?;
+    Ok((tenant, admin_user_id))
+}
+
+async fn verify_installer_admin_on(
+    snapshot: &DatabaseTransaction,
+    tenant_id: Uuid,
+    email: &str,
+) -> Result<Uuid, InstallExecutionError> {
+    let user = AuthUserBootstrapDbWriter::find_active_user_on(snapshot, tenant_id, email)
         .await
         .map_err(execution_error)?
         .ok_or_else(|| {
-            InstallExecutionError::new(format!(
-                "installer admin `{}` was not created",
-                plan.admin.email
-            ))
+            InstallExecutionError::new("installer administrator is missing or inactive")
         })?;
+    let role = rustok_core::UserRole::SuperAdmin;
+    if !rustok_rbac::has_system_role_membership_on(snapshot, tenant_id, user.id, &role)
+        .await
+        .map_err(execution_error)?
+    {
+        return Err(InstallExecutionError::new(
+            "installer administrator does not have the expected system SuperAdmin role",
+        ));
+    }
+    let grants = rustok_rbac::resolve_persisted_permissions_on(snapshot, &tenant_id, &user.id)
+        .await
+        .map_err(execution_error)?;
+    let required = rustok_core::Rbac::permissions_for_role(&role)
+        .iter()
+        .copied()
+        .collect::<Vec<_>>();
+    if !rustok_rbac::missing_permissions(&grants, &required).is_empty() {
+        return Err(InstallExecutionError::new(
+            "installer administrator is missing required SuperAdmin grants",
+        ));
+    }
+
+    Ok(user.id)
+}
+
+async fn verify_standalone_installation(
+    db: &DatabaseConnection,
+    plan: &InstallPlan,
+    tenant_id: Uuid,
+    registry: &rustok_core::ModuleRegistry,
+) -> Result<InstallVerificationOutcome, InstallExecutionError> {
+    let (tenant, admin_user_id) = verify_installer_identity(db, plan, tenant_id).await?;
     let mut enabled_modules = ModuleControlPlane::new(db.clone())
         .effective_policy(registry, plan.seed_profile.default_enabled_modules())
         .resolve_enabled(tenant.id)
@@ -698,7 +755,7 @@ async fn verify_standalone_installation(
     Ok(InstallVerificationOutcome {
         tenant_id: tenant.id,
         tenant_slug: tenant.slug,
-        admin_user_id: admin.id,
+        admin_user_id,
         enabled_modules,
     })
 }

@@ -5,7 +5,7 @@ use rustok_api::{Action, Resource, RichTextDocument, normalize_locale_tag};
 use rustok_core::SecurityContext;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, EntityTrait,
-    QueryFilter, QueryOrder, QuerySelect, Statement, TransactionTrait,
+    QueryFilter, QueryOrder, QuerySelect, Statement,
 };
 use uuid::Uuid;
 
@@ -61,6 +61,7 @@ pub struct ForumQuoteCommandService {
     settings: ForumSettingsProviders,
     quote_taxonomy: std::sync::Arc<dyn crate::ForumTaxonomyPort>,
     quote_facts: Option<crate::SharedForumAudienceFactsPort>,
+    mention_reader: Option<crate::SharedForumMentionReader>,
     quote_context: Option<rustok_api::PortContext>,
 }
 
@@ -72,12 +73,18 @@ impl ForumQuoteCommandService {
             settings: ForumSettingsProviders::default(),
             quote_taxonomy: std::sync::Arc::new(crate::NoopForumTaxonomyPort),
             quote_facts: None,
+            mention_reader: None,
             quote_context: None,
         }
     }
 
     pub fn with_event_bus(mut self, event_bus: rustok_core::events::TransactionalEventBus) -> Self {
         self.event_bus = Some(event_bus);
+        self
+    }
+
+    pub fn with_mention_reader(mut self, reader: Option<crate::SharedForumMentionReader>) -> Self {
+        self.mention_reader = reader;
         self
     }
 
@@ -187,7 +194,8 @@ impl ForumQuoteCommandService {
                 "Forum quote publication requires the host event publisher".to_owned(),
             ))
         })?;
-        let relations = MentionRelationService::new(self.db.clone(), Some(event_bus));
+        let relations = MentionRelationService::new(self.db.clone(), Some(event_bus))
+            .with_mention_reader(self.mention_reader.clone());
         let prepared = relations
             .prepare(tenant_id, target, &locale, &document, &security, quotes)
             .await?
@@ -196,7 +204,7 @@ impl ForumQuoteCommandService {
                 self.quote_facts.clone(),
                 self.quote_context.clone(),
             );
-        let txn = self.db.begin().await?;
+        let txn = super::engagement_mode::begin_settings_write(&self.db).await?;
         crate::services::category_audience::lock_category_tree_in_tx(&txn, tenant_id).await?;
         self.enforce_source_edit_in_tx(&txn, tenant_id, source, &security)
             .await?;

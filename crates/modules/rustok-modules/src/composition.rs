@@ -378,11 +378,12 @@ impl SeaOrmModuleCompositionService {
     where
         E: ModuleCompositionBuildEnqueuer,
     {
-        let transaction = self
-            .db
-            .begin()
-            .await
-            .map_err(|error| ModuleCompositionError::Store(error.to_string()))?;
+        let transaction = if candidate_base_hash.is_some() {
+            crate::backend::begin_fenced_transaction(&self.db).await
+        } else {
+            self.db.begin().await
+        }
+        .map_err(|error| ModuleCompositionError::Store(error.to_string()))?;
         crate::backend::set_platform_scope(&transaction)
             .await
             .map_err(|error| ModuleCompositionError::Store(error.to_string()))?;

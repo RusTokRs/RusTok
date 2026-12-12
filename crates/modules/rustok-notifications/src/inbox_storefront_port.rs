@@ -415,6 +415,7 @@ pub(crate) fn notification_error_to_port_error(error: NotificationError) -> Port
         | NotificationError::InvalidEvent
         | NotificationError::ProviderRejected
         | NotificationError::SourceIdentityConflict
+        | NotificationError::RetryBudgetExhausted
         | NotificationError::CursorDidNotAdvance
         | NotificationError::InvalidDescriptor
         | NotificationError::Serialization(_) => {

@@ -21,8 +21,10 @@ impl PostService {
             return Err(BlogError::validation("Command ID must not be nil"));
         }
         let author = enforce_create_author(&security, Resource::BlogPosts, Action::Create)?;
-        if input.publish {
-            enforce_scope(&security, Resource::BlogPosts, Action::Publish)?;
+        // A scheduled draft authorizes a later system publication just as
+        // immediate publication does. Check before receipt admission/replay.
+        if input.publish || input.scheduled_at.is_some() {
+            enforce_owned_scope(&security, Resource::BlogPosts, Action::Publish, author)?;
         }
         let key = idempotency::scoped_caller_idempotency_key(
             "blog",

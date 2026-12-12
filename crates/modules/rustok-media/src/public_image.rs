@@ -4,12 +4,15 @@ use object_store::{ObjectStoreExt, path::Path};
 use rustok_api::{PortCallPolicy, PortContext, PortError, PortErrorKind};
 use rustok_storage::StorageRuntime;
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
-    dto::{MediaImageDescriptor, MediaImagePublicUrlPolicy, MediaItem},
+    dto::{DEFAULT_MAX_SIZE, MediaImageDescriptor, MediaImagePublicUrlPolicy, MediaItem},
     entities::{asset, blob},
+    error::MediaError,
     lifecycle::{AssetState, BlobState},
+    service::read_exact_media_body,
 };
 
 pub const MEDIA_PUBLIC_IMAGE_PATH_PREFIX: &str = "/api/media/public/images";
@@ -60,13 +63,20 @@ impl MediaPublicImageService {
             return Err(public_image_not_found());
         }
 
+        let expected = u64::try_from(blob.size)
+            .ok()
+            .filter(|size| (1..=DEFAULT_MAX_SIZE).contains(size))
+            .ok_or_else(|| PortError::invariant_violation(
+                "media.public_image_size_mismatch",
+                "media public image requires review",
+            ))?;
         let result = self
             .storage
             .objects
             .get(&Path::from(blob.object_key.as_str()))
             .await
             .map_err(map_storage_error)?;
-        if i64::try_from(result.meta.size).ok() != Some(blob.size) {
+        if result.meta.size != expected || result.range != (0..expected) {
             tracing::error!(
                 tenant_id = %tenant_id,
                 media_id = %media_id,
@@ -79,17 +89,32 @@ impl MediaPublicImageService {
                 "media public image requires review",
             ));
         }
-        let bytes = result.bytes().await.map_err(map_storage_error)?;
-        if i64::try_from(bytes.len()).ok() != Some(blob.size) {
+        let bytes = read_exact_media_body(result, expected, &blob.mime_type)
+            .await
+            .map_err(|error| match error {
+                MediaError::Storage(error) => map_storage_error(error),
+                _ => {
+                    tracing::error!(
+                        tenant_id = %tenant_id,
+                        media_id = %media_id,
+                        expected_size = blob.size,
+                        "Media public image body size does not match owner metadata"
+                    );
+                    PortError::invariant_violation(
+                        "media.public_image_body_size_mismatch",
+                        "media public image requires review",
+                    )
+                }
+            })?;
+
+        if hex::encode(Sha256::digest(&bytes)) != checksum_sha256 {
             tracing::error!(
                 tenant_id = %tenant_id,
                 media_id = %media_id,
-                expected_size = blob.size,
-                actual_size = bytes.len(),
-                "Media public image body size does not match owner metadata"
+                "Media public image body checksum does not match owner metadata"
             );
             return Err(PortError::invariant_violation(
-                "media.public_image_body_size_mismatch",
+                "media.public_image_body_checksum_mismatch",
                 "media public image requires review",
             ));
         }

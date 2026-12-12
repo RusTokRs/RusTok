@@ -33,8 +33,8 @@ pub use navigation::{
 };
 pub use pagination::{UiPaginationState, UiSortDirection, UiSortState};
 pub use route_selection::{
-    AdminQueryDependency, AdminQueryKey, AdminRouteQuerySchema, admin_route_query_schema,
-    is_legacy_admin_query_key, sanitize_admin_route_query,
+    AdminQueryDependency, AdminQueryKey, AdminRouteQuerySchema, RBAC_ADMIN_ROUTE_SEGMENT,
+    admin_route_query_schema, is_legacy_admin_query_key, sanitize_admin_route_query,
 };
 pub use selection::{UiFilterOperator, UiFilterRule, UiSelectionState};
 pub use ui::{

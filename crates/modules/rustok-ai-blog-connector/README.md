@@ -12,7 +12,10 @@ Connects AI draft generation to the Blog owner. Neither owner imports the other.
   target post. Checks run before inference and again before a save.
 - Blog owns validation, rich text, taxonomy, version checks, transactions and
   events. The connector creates drafts with no publication schedule and edits
-  only unscheduled drafts. Site publication remains a separate Blog operation.
+  only unscheduled drafts. Both creation and editing preserve the AI command
+  ID through the Blog owner receipt. A replayed edit cannot mutate the post or
+  return a newer editorial revision as its result. Site publication remains a
+  separate Blog operation.
 
 ## Known Limitations / Pending Implementation
 - Embedded Blog transport only. No FBA remote Blog writer is declared.
