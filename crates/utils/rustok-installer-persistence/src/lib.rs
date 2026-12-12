@@ -9,7 +9,10 @@ pub mod entities;
 mod persistence;
 mod seaorm_ports;
 
-pub use distribution_observation::observe_install_distribution_deployment;
+pub use distribution_observation::{
+    bind_install_rollout_command, observe_install_distribution_deployment,
+    submit_install_distribution_rollout,
+};
 pub use entities::install_http_job::Model as InstallHttpJobModel;
 pub use persistence::{
     HTTP_INSTALL_JOB_RECOVERY_REQUIRED_MESSAGE, InstallStepReceiptItem, InstallerPersistenceService,

@@ -6,17 +6,77 @@ use rustok_installer::{
     InstallDistributionDeployment, InstallDistributionDeploymentRequest, InstallExecutionError,
     InstallRoleDeploymentObservation,
 };
+use rustok_modules::{
+    ModuleStaticDistributionInstallBinding, ModuleStaticDistributionRolloutAuthorizer,
+    ModuleStaticDistributionRolloutReceipt, ModuleStaticDistributionRolloutRequest,
+    ModuleStaticDistributionTopologyResolver, SeaOrmModuleStaticDistributionRolloutService,
+};
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
-/// Called with the rollout ID already bound to this install session by
-/// the controller, never with an ID chosen by a tenant or a setup request.
-/// This is read-only: it does not request, activate, or resume a rollout.
+/// Reuse one owner operation per install session. The same session cannot
+/// mint another rollout by changing the release or the owner revisions.
+pub fn bind_install_rollout_command(
+    request: &InstallDistributionDeploymentRequest,
+    mut command: ModuleStaticDistributionRolloutRequest,
+) -> Result<ModuleStaticDistributionRolloutRequest, InstallExecutionError> {
+    if request.session_id.is_nil()
+        || command.distribution_release_id != request.distribution.distribution_release_id
+        || command.context.tenant_id.is_some()
+    {
+        return Err(InstallExecutionError::new(
+            "installer rollout command does not match the install session and bound release",
+        ));
+    }
+    command.context.correlation_id = request.session_id;
+    command.context.idempotency_key =
+        Uuid::new_v5(&request.session_id, b"rustok.installer.native-rollout.v1");
+    command
+        .context
+        .validate()
+        .map_err(|error| InstallExecutionError::new(error.to_string()))?;
+    Ok(command)
+}
+
+/// The trusted host supplies its prepared command and authenticated rollout
+/// owner. Retry with the original command, including its original CAS fences;
+/// never reconstruct those fields with current revisions after a timeout.
+pub async fn submit_install_distribution_rollout<A, T>(
+    owner: &SeaOrmModuleStaticDistributionRolloutService<A, T>,
+    request: &InstallDistributionDeploymentRequest,
+    command: ModuleStaticDistributionRolloutRequest,
+) -> Result<ModuleStaticDistributionRolloutReceipt, InstallExecutionError>
+where
+    A: ModuleStaticDistributionRolloutAuthorizer,
+    T: ModuleStaticDistributionTopologyResolver,
+{
+    let command = bind_install_rollout_command(request, command)?;
+    let binding = &request.distribution;
+    binding.validate().map_err(InstallExecutionError::new)?;
+    let expected = ModuleStaticDistributionInstallBinding {
+        preparation_id: binding.preparation_id,
+        distribution_release_id: binding.distribution_release_id,
+        bundle_reference: binding.bundle_reference.clone(),
+        bundle_root_digest: binding.bundle_root_digest.clone(),
+        role_set_digest: binding.role_set_digest.clone(),
+        roles: binding.roles.clone(),
+    };
+    owner
+        .request_install_bound(command, &expected)
+        .await
+        .map_err(|error| {
+            InstallExecutionError::new(format!("cannot submit installer rollout: {error}"))
+        })
+}
+
+/// Observe the rollout selected by the durable receipt of the original
+/// install command. Never accept a rollout ID chosen by a setup client.
 pub async fn observe_install_distribution_deployment(
     db: &DatabaseConnection,
     request: &InstallDistributionDeploymentRequest,
-    rollout_id: Uuid,
+    command: ModuleStaticDistributionRolloutRequest,
 ) -> Result<Option<InstallDistributionDeployment>, InstallExecutionError> {
+    let command = bind_install_rollout_command(request, command)?;
     let binding = &request.distribution;
     binding.validate().map_err(InstallExecutionError::new)?;
     if request.roles.is_empty()
@@ -32,15 +92,11 @@ pub async fn observe_install_distribution_deployment(
             "installer rollout requires exactly one assignment for each requested role",
         ));
     }
-    let Some(observed) = rustok_modules::observe_static_distribution_rollout(
-        db,
-        rollout_id,
-        request.distribution.distribution_release_id,
-    )
-    .await
-    .map_err(|error| {
-        InstallExecutionError::new(format!("cannot verify installer rollout: {error}"))
-    })?
+    let Some(observed) = rustok_modules::observe_static_distribution_rollout(db, &command)
+        .await
+        .map_err(|error| {
+            InstallExecutionError::new(format!("cannot verify installer rollout: {error}"))
+        })?
     else {
         return Ok(None);
     };

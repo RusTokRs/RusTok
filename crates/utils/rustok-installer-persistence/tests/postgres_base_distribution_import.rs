@@ -12,6 +12,7 @@ use rustok_installer_persistence::{SeaOrmInstallerPorts, observe_install_distrib
 use rustok_migrations::{Migrator, verification::validate_journal};
 use rustok_modules::{
     MODULE_STATIC_DISTRIBUTION_BOOTSTRAP_RECEIPT_CONTRACT,
+    ModuleCommandContext, ModuleStaticDistributionRolloutRequest,
     ModuleStaticDistributionBootstrapPreparation, ModuleStaticDistributionBootstrapReceipt,
     ModuleStaticDistributionBootstrapReceiptPayload, ModuleStaticDistributionBuildEvidence,
     ModuleStaticDistributionExecutorMode, ModuleStaticDistributionItem,
@@ -127,14 +128,24 @@ async fn postgres_signed_base_distribution_survives_install_schema() -> Result<(
             Uuid::new_v4(),
             Uuid::new_v4(),
         )?;
-        let missing_rollout = observe_install_distribution_deployment(
-            &db,
-            &install_request,
-            Uuid::new_v4(),
-        )
-        .await
-        .expect_err("a signed and admitted release is not observed rollout evidence");
-        assert!(missing_rollout.to_string().contains("rollout is stale"));
+        let command = ModuleStaticDistributionRolloutRequest {
+            distribution_release_id: release_id,
+            expected_release_state_revision: 1,
+            expected_distribution_release_revision: 1,
+            expected_rollout_state_revision: 0,
+            policy_revision: "fixture".into(),
+            context: ModuleCommandContext {
+                actor_id: Uuid::new_v4(),
+                tenant_id: None,
+                trace_id: "fixture-install".into(),
+                correlation_id: Uuid::new_v4(),
+                idempotency_key: Uuid::new_v4(),
+            },
+        };
+        let missing_rollout = observe_install_distribution_deployment(&db, &install_request, command)
+            .await
+            .expect_err("a signed and admitted release is not observed rollout evidence");
+        assert!(missing_rollout.to_string().contains("rollout command has not been recorded"));
 
         let replay = ports
             .import_base_distribution(&db, &plan, Some(&public_key))

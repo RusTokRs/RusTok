@@ -380,6 +380,29 @@ where
         }
     }
 
+    /// Submit an installer operation only against this same owner's
+    /// admitted bundle. Both the bundle lookup and the request use this
+    /// service's database; request admission also fences release revisions.
+    pub async fn request_install_bound(
+        &self,
+        command: ModuleStaticDistributionRolloutRequest,
+        binding: &crate::ModuleStaticDistributionInstallBinding,
+    ) -> Result<ModuleStaticDistributionRolloutReceipt, ModuleStaticDistributionRolloutError> {
+        if command.distribution_release_id != binding.distribution_release_id {
+            return Err(ModuleStaticDistributionRolloutError::ObservationIdentityMismatch);
+        }
+        let admitted = crate::resolve_static_distribution_install_binding(
+            &self.db,
+            command.distribution_release_id,
+        )
+        .await
+        .map_err(release_error)?;
+        if &admitted != binding {
+            return Err(ModuleStaticDistributionRolloutError::ObservationIdentityMismatch);
+        }
+        self.request(command).await
+    }
+
     pub async fn request(
         &self,
         command: ModuleStaticDistributionRolloutRequest,
@@ -1215,8 +1238,8 @@ where
 }
 
 /// A consistent owner-ledger snapshot, not an agent response and not a
-/// release activation authority. The caller must supply the rollout ID
-/// received for its own operation; this does not discover a rollout by bundle.
+/// release activation authority. The observation is tied to the exact
+/// previously admitted command, not a rollout ID supplied by a caller.
 pub struct ObservedStaticDistributionRollout {
     rollout: ModuleStaticDistributionRollout,
     release: ModuleStaticDistributionRelease,
@@ -1237,24 +1260,41 @@ impl ObservedStaticDistributionRollout {
 /// None means that the requested rollout is still desired but not converged.
 pub async fn observe_static_distribution_rollout(
     db: &DatabaseConnection,
-    rollout_id: Uuid,
-    expected_release_id: Uuid,
+    command: &ModuleStaticDistributionRolloutRequest,
 ) -> Result<Option<ObservedStaticDistributionRollout>, ModuleStaticDistributionRolloutError> {
-    if rollout_id.is_nil() || expected_release_id.is_nil() {
-        return Err(ModuleStaticDistributionRolloutError::InvalidCommand);
-    }
+    validate_request(command)?;
+    let request_digest =
+        crate::idempotency::semantic_request_digest(command).map_err(promotion_error)?;
+    let expected_release_id = command.distribution_release_id;
     let transaction = crate::backend::begin_snapshot_transaction(db)
         .await
         .map_err(store_error)?;
     crate::backend::set_platform_scope(&transaction)
         .await
         .map_err(store_error)?;
+    let operation = load_operation(
+        &transaction,
+        command.context.idempotency_key,
+        "request",
+        &request_digest,
+        &command.context.actor_id.to_string(),
+        Some(&command.context),
+    )
+    .await?
+    .ok_or(ModuleStaticDistributionRolloutError::InstallRolloutCommandMissing)?;
+    if operation.correlation_id != Some(command.context.correlation_id) {
+        return Err(ModuleStaticDistributionRolloutError::IdempotencyConflict);
+    }
+    let receipt = replay_request(&operation, "request")?;
+    let rollout_id = receipt.rollout_id;
     let state = load_rollout_state(&transaction, false).await?;
     if state.desired_id != Some(rollout_id) {
         return Err(ModuleStaticDistributionRolloutError::StaleRollout);
     }
     let rollout = load_rollout(&transaction, rollout_id, false).await?;
-    if rollout.distribution_release_id != expected_release_id {
+    if rollout.distribution_release_id != expected_release_id
+        || rollout.rollout_revision != receipt.rollout_revision
+    {
         return Err(ModuleStaticDistributionRolloutError::ObservationIdentityMismatch);
     }
     match rollout.status {
@@ -1275,7 +1315,10 @@ pub async fn observe_static_distribution_rollout(
     let release = load_release_record(&transaction, expected_release_id, false)
         .await
         .map_err(release_error)?;
-    release.evidence.validate().map_err(|_| ModuleStaticDistributionRolloutError::ObservationIdentityMismatch)?;
+    release
+        .evidence
+        .validate()
+        .map_err(|_| ModuleStaticDistributionRolloutError::ObservationIdentityMismatch)?;
     if state.converged_id() != Some(rollout_id)
         || release_state.active_release_id != Some(expected_release_id)
         || release.status != ModuleStaticDistributionReleaseStatus::Active
@@ -1408,6 +1451,7 @@ struct OperationRecord {
     operation_kind: String,
     request_digest: String,
     principal_id: String,
+    correlation_id: Option<Uuid>,
     rollout_id: Option<Uuid>,
     rollout_revision: Option<u64>,
     rollout_state_revision: Option<u64>,
@@ -1464,6 +1508,8 @@ pub enum ModuleStaticDistributionRolloutError {
     TerminalRollout,
     #[error("static distribution rollout was not found")]
     RolloutNotFound,
+    #[error("installer rollout command has not been recorded")]
+    InstallRolloutCommandMissing,
     #[error("static distribution direct-predecessor recovery is unavailable")]
     RecoveryUnavailable,
     #[error("static distribution rollout assignment was not found")]
@@ -2785,7 +2831,7 @@ async fn load_operation<C: ConnectionTrait>(
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT operation_kind, request_digest, principal_id, rollout_id,
+                "SELECT operation_kind, request_digest, principal_id, correlation_id, rollout_id,
                         rollout_revision, rollout_state_revision, rollout_status,
                         node_id, role, observation_revision, assignment_phase,
                         CASE WHEN completed_at IS NULL THEN 0 ELSE 1 END AS completed
@@ -2804,6 +2850,7 @@ async fn load_operation<C: ConnectionTrait>(
         operation_kind: row.try_get("", "operation_kind").map_err(store_error)?,
         request_digest: row.try_get("", "request_digest").map_err(store_error)?,
         principal_id: row.try_get("", "principal_id").map_err(store_error)?,
+        correlation_id: optional_uuid_from_row(&row, "correlation_id", backend)?,
         rollout_id: optional_uuid_from_row(&row, "rollout_id", backend)?,
         rollout_revision: optional_revision_from_row(&row, "rollout_revision")?,
         rollout_state_revision: optional_revision_from_row(&row, "rollout_state_revision")?,

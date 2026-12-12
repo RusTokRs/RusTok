@@ -219,6 +219,11 @@ performed afterwards.
    converged, its exact release still active, and each role active with the
    admitted artifact digest and health evidence. This is not a substitute
    for the controller creating and binding an authenticated rollout.
+   The binding uses one stable operation key per install session. The
+   controller must retain its original command and revision fences on
+   retry; observation reads the matching owner command receipt, not an
+   arbitrary rollout ID. Changing a release under the same session is not
+   permission to create another rollout.
    HTTP and CLI apply remain unavailable until that hand-off and the
    native role agent are wired.
 
