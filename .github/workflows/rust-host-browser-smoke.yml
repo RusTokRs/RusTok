@@ -121,12 +121,22 @@ jobs:
           cargo build --locked -p rustok-server --bin rustok-server \
             --no-default-features --features "$server_features"
 
-      - name: Provision disposable browser login
+      - name: Provision disposable browser and host-operator credentials
         run: |
+          set -euo pipefail
+          umask 077
           password="BrowserSmoke-$(openssl rand -hex 18)!9"
           echo "::add-mask::$password"
           echo "SUPERADMIN_EMAIL=browser-smoke@example.invalid" >> "$GITHUB_ENV"
           echo "SUPERADMIN_PASSWORD=$password" >> "$GITHUB_ENV"
+
+          operator_token=$(openssl rand -hex 32)
+          echo "::add-mask::$operator_token"
+          printf '%s' "$operator_token" > "$RUNNER_TEMP/rustok-jwt/tenant-operator-token"
+          tenant_operator_digest=$(printf '%s' "$operator_token" | sha256sum | cut -d ' ' -f 1)
+          tenant_operator_actor=$(cat /proc/sys/kernel/random/uuid)
+          printf '[{"actor_id":"%s","authority":"manage","token_sha256":"%s"}]' \
+            "$tenant_operator_actor" "$tenant_operator_digest" > "$RUNNER_TEMP/rustok-jwt/tenant-operator-policy.json"
 
       - name: Start monolith browser host
         env:
@@ -142,6 +152,7 @@ jobs:
           RUST_LOG: rustok_server=info,tower_http=warn
         run: |
           set -euo pipefail
+          export RUSTOK_HOST_AUTHORITY_CREDENTIALS="$(<"$RUNNER_TEMP/rustok-jwt/tenant-operator-policy.json")"
           "$CARGO_TARGET_DIR/debug/rustok-server" > rust-host-browser.log 2>&1 &
           echo "$!" > rust-host-browser.pid
           for attempt in $(seq 1 300); do
@@ -157,14 +168,17 @@ jobs:
           cat rust-host-browser.log >&2
           exit 1
 
-      - name: Run Rust-hosted Chromium smoke
+      - name: Run Chromium smoke including Tenant isolation
         env:
           RUSTOK_BROWSER_BASE_URL: http://127.0.0.1:5150
           RUSTOK_BROWSER_TENANT_SLUG: default
           RUSTOK_BROWSER_MUTATIONS: "1"
-        run: >-
-          bash -c
-          'cd apps/next-admin && npx --no-install playwright test --config playwright.rust-hosts.config.ts'
+          RUSTOK_BROWSER_MULTI_TENANT: "1"
+        working-directory: apps/next-admin
+        run: |
+          set -euo pipefail
+          export RUSTOK_BROWSER_HOST_OPERATOR_TOKEN="$(<"$RUNNER_TEMP/rustok-jwt/tenant-operator-token")"
+          npx --no-install playwright test --config playwright.rust-hosts.config.ts
 
       - name: Stop browser host
         if: always()
@@ -174,7 +188,7 @@ jobs:
             wait "$(cat rust-host-browser.pid)" 2>/dev/null || true
           fi
 
-      - name: Remove private JWT key material
+      - name: Remove disposable JWT and operator credentials
         if: always()
         run: rm -rf "$RUNNER_TEMP/rustok-jwt"
 

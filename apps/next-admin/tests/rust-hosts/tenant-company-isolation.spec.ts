@@ -51,7 +51,9 @@ test('one installation keeps company identities and sessions separate', async ({
   const tenantRequest = (company: Company, session?: Session) => ({
     maxRedirects: 0,
     headers: {
+      // Local hosts may select by ID; the GitHub Actions smoke host selects by slug.
       'x-tenant-id': company.id,
+      'x-tenant-slug': company.slug,
       ...(session ? { authorization: `Bearer ${session.access_token}` } : {}),
     },
   });

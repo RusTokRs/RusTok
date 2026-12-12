@@ -122,9 +122,12 @@ contract across replicas.
 
 ### Two-company runtime smoke
 
-Run this opt-in scenario against a **disposable** loopback Rust host with
-`profile: multi_tenant`, `resolution: header`, and
-`header_name: X-Tenant-ID`. Configure a short-lived, test-only host Manage
+The [Rust-hosted Browser Smoke workflow](../../.github/workflows/rust-host-browser-smoke.yml)
+runs this scenario on its throwaway PostgreSQL database and loopback Rust host,
+with a generated per-run operator credential. To run it manually, use a
+**disposable** loopback host with `profile: multi_tenant` and
+`resolution: header` using `X-Tenant-ID` or `X-Tenant-Slug`.
+Configure a dedicated, test-only host Manage
 credential through `RUSTOK_HOST_AUTHORITY_CREDENTIALS`. Supply the matching
 temporary token to Playwright as `RUSTOK_BROWSER_HOST_OPERATOR_TOKEN` through
 your test environment, not in the command or in version control.
