@@ -580,6 +580,9 @@ runtime verification remain with the maintainer.
 Production database validation now requires an explicit URL-authority host; a
 query-only `host` parameter cannot substitute for it. Authority hosts and
 query overrides are checked for loopback, socket and placeholder targets.
+These targets are rejected independently of the database name, including
+when only a query override points to a prohibited endpoint. Non-production
+endpoint policy is unchanged. Regression sources added; tests remain unrun.
 
 SuperAdmin bootstrap, installer configuration, runtime host mode, event
 delivery profile and Alloy sandbox endpoint handling now fail closed on
