@@ -308,6 +308,14 @@ pub fn process_image(
     if recipe.flip_vertical {
         image = image.flipv();
     }
+    // Validate the actual output geometry before allocating the resized
+    // raster or invoking the encoder. Containment bounds are not necessarily
+    // the output dimensions, and a crop can make a large source admissible.
+    let (width, height) = match recipe.resize {
+        Some(resize) => resize_dimensions(image.width(), image.height(), resize),
+        None => image.dimensions(),
+    };
+    validate_encoder_dimensions(width, height, recipe.output)?;
     if let Some(resize) = recipe.resize {
         image = resize_rgba(image, resize, limits)?;
     }
@@ -615,11 +623,7 @@ fn resize_rgba(
     resize: ImageResize,
     limits: ImageProcessingLimits,
 ) -> Result<DynamicImage, ImageProcessingError> {
-    let (target_width, target_height) = if resize.cover {
-        (resize.width, resize.height)
-    } else {
-        contained_dimensions(image.width(), image.height(), resize.width, resize.height)
-    };
+    let (target_width, target_height) = resize_dimensions(image.width(), image.height(), resize);
     validate_rgba_bytes(image.width(), image.height(), limits)?;
     validate_dimensions(target_width, target_height, limits)?;
     validate_rgba_bytes(target_width, target_height, limits)?;
@@ -636,6 +640,32 @@ fn resize_rgba(
     let buffer = RgbaImage::from_raw(target_width, target_height, destination.into_vec())
         .ok_or(ImageProcessingError::UnsupportedPixelType)?;
     Ok(DynamicImage::ImageRgba8(buffer))
+}
+
+fn resize_dimensions(width: u32, height: u32, resize: ImageResize) -> (u32, u32) {
+    if resize.cover {
+        (resize.width, resize.height)
+    } else {
+        contained_dimensions(width, height, resize.width, resize.height)
+    }
+}
+
+fn validate_encoder_dimensions(
+    width: u32,
+    height: u32,
+    output: ImageOutputFormat,
+) -> Result<(), ImageProcessingError> {
+    // libwebp's WEBP_MAX_DIMENSION is inclusive and smaller than Media's
+    // general 16,384-pixel dimension limit.
+    const WEBP_MAX_DIMENSION: u32 = 16_383;
+    if output == ImageOutputFormat::Webp
+        && (width > WEBP_MAX_DIMENSION || height > WEBP_MAX_DIMENSION)
+    {
+        return Err(ImageProcessingError::InvalidRecipe(format!(
+            "WebP output dimensions {width}x{height} exceed the encoder limit of {WEBP_MAX_DIMENSION} pixels per side"
+        )));
+    }
+    Ok(())
 }
 
 fn contained_dimensions(
@@ -884,6 +914,38 @@ mod tests {
                 (16, 8)
             );
         }
+    }
+
+    #[test]
+    fn webp_encoder_limit_applies_to_actual_output_geometry() {
+        let limits = ImageProcessingLimits::default();
+        let mut output_recipe = recipe();
+        output_recipe.output = ImageOutputFormat::Webp;
+        for (width, height) in [(16_384, 1), (1, 16_384)] {
+            output_recipe.resize = Some(ImageResize { width, height, cover: true });
+            let error = process_image(&png(2, 2), &output_recipe, limits).unwrap_err();
+            assert!(matches!(&error, ImageProcessingError::InvalidRecipe(_)));
+            assert!(!error.is_operational());
+        }
+        assert!(validate_encoder_dimensions(16_383, 1, ImageOutputFormat::Webp).is_ok());
+        assert!(validate_encoder_dimensions(16_384, 1, ImageOutputFormat::Png).is_ok());
+
+        // The requested bounding box is not the actual contained output.
+        output_recipe.resize = Some(ImageResize { width: 16_384, height: 2, cover: false });
+        let output = process_image(&png(2, 2), &output_recipe, limits).unwrap();
+        assert_eq!((output.width, output.height), (2, 2));
+
+        // Large originals remain usable when a crop brings the result within
+        // the encoder limit. Without that crop the same input is rejected.
+        let input = png(16_384, 1);
+        output_recipe.resize = None;
+        assert!(matches!(
+            process_image(&input, &output_recipe, limits),
+            Err(ImageProcessingError::InvalidRecipe(_))
+        ));
+        output_recipe.crop = Some(CropRect { x: 16_382, y: 0, width: 2, height: 1 });
+        let output = process_image(&input, &output_recipe, limits).unwrap();
+        assert_eq!((output.width, output.height), (2, 1));
     }
 
     #[test]
