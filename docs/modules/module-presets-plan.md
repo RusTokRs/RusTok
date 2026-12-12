@@ -47,8 +47,39 @@ integration unchanged.
   run passed on `cd54fd3ca3`, using the previously built Core and project
   binaries with identical manifest contents.
 
-- [ ] **One business flow:** on the dedicated target, import synthetic keys, issue a test unit, post its document through the existing Accounting adapter, and replay posting to verify no duplicates. Verify the document in the existing Admin workspace. No live Magento, provider traffic or new connector module is needed for this first pass.
-- [ ] **Installer execution:** carry the reviewed composition into the existing owner-controlled bundle rollout and verify apply, convergence and recovery before calling this a supported installer path. Until then retain the HTTP/CLI refusal and use the documented explicit build for the pilot.
+- [x] **Business flow through the API:** import synthetic keys, issue a unit and
+  verify immutable Accounting posting on replay. The two-profile acceptance
+  run covered this flow; it did not verify the external Admin browser or a
+  paid order from the legacy DigiSeller deployment.
+- [ ] **Operator UI:** verify the document in the existing Accounting
+  workspace in external Admin. No live Magento or DigiSeller traffic is
+  needed for that check.
+
+### Next implementation gate: installer apply
+
+Do not add another pilot build yet. Use **Core monolith** as the first
+installer fixture, then repeat with **Digital Case** through the same path.
+The binary pilot starts already built executables; it does not exercise
+installation from an admitted role bundle.
+
+1. Bind the reviewed manifest and the exact admitted bundle identity during
+   preflight. Keep the server's [deployment port](../../apps/server/src/installer_deployment.rs)
+   unavailable until the existing Modules rollout owner and external
+   deployment controller are wired. Apply must not invoke Cargo or publish
+   a replacement bundle.
+2. Pre-stage the admitted monolith role and preserve recovery evidence.
+   Run schema, seed and admin provisioning once. Link the install session
+   to the owner-controlled rollout and acknowledge success only after
+   the expected role is observed healthy with the correct artifact digest.
+3. Verify fresh apply, retry/resume without duplicate effects and a failed
+   start with an honest recovery-required result. Exercise the same
+   contract through CLI and HTTP. Then install Digital Case and verify
+   its DigiSeller toggle, without treating DigiSeller as a second release.
+
+Other presets, such as Website/CMS and Commerce, remain catalog selections.
+Expand their end-to-end matrix only after the same installation path works
+for these two profiles. The [installer owner plan](../../crates/utils/rustok-installer/docs/implementation-plan.md)
+retains the full deployment and recovery gates.
 
 ## Standalone Athanor build
 
