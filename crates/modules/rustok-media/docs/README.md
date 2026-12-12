@@ -28,9 +28,9 @@
   count and page use the same tenant-scoped predicate. Optional `filenameSearch` matches a
   literal substring of the original filename, not the storage key; blank terms clear the filter.
   General media lists are unchanged when no filters are supplied.
-- upload validation by size/MIME policy, module-scoped storage namespace (`media/{zone}/tenants/{tenant_id}/modules/{owner_module}/...`), and tenant isolation before accessing storage;
+- upload validation by size/MIME policy (ISO BMFF signature checks require a structurally valid initial `ftyp` box and use only its declared brands, not arbitrary bytes in subsequent boxes), module-scoped storage namespace (`media/{zone}/tenants/{tenant_id}/modules/{owner_module}/...`), and tenant isolation before accessing storage;
 - reconstruct published blob and upload-session keys from the owning tenant, row UUID, creation date and zone before reading, signing, returning delivery metadata or deleting. Published module-scoped keys must also match the asset's independently stored owner_module. Inventory uses the same canonical parser and reports published or staging row identity disagreements as metadata conflicts. Canonical historical tenant-only keys are accepted; invalid locators fail closed and reconciliation preserves the row for operator repair instead of touching bytes. No automatic metadata rewrite is performed;
-- module-scoped media management: `owner_module` tracking, filtering with `list_by_module`, and cascading cleanup with `purge_module_media` on module deactivation/uninstallation;
+- module-scoped media management: `owner_module` tracking, filtering with `list_by_module` (descending creation time and asset ID for stable pagination of equal timestamps), and cascading cleanup with `purge_module_media` on module deactivation/uninstallation;
 - module-owned admin UI package `rustok-media-admin`;
 - observability signals for upload, delete, rendition, upload sessions, reconciliation, and storage health;
 - owner-local lifecycle persistence and restart-safe reconciliation; presigned completion commits with asset publication, expired-session cleanup takes the same session fence and waits for signed PUT expiry before removing staging; blob and session reconciliation rotate retries through persisted timestamps, and cleanup records absence only after a HEAD returns NotFound;

@@ -1710,3 +1710,39 @@ async fn module_scoped_media_isolation_and_purge_flow() {
     assert_eq!(general_after.len(), 1);
     assert_eq!(general_after[0].id, default_asset.id);
 }
+
+
+#[tokio::test]
+async fn module_media_pages_use_stable_id_order_for_equal_timestamps() {
+    let (database, storage, _directory) = test_runtime().await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&database, tenant_id).await;
+    let service = MediaService::new(database.clone(), storage);
+    let mut ids = Vec::new();
+    for _ in 0..3 {
+        let mut input = png_upload(tenant_id);
+        input.owner_module = Some("blog".to_string());
+        ids.push(service.upload(input).await.unwrap().id);
+    }
+    let timestamp = asset::Entity::find_by_id(ids[0])
+        .one(&database)
+        .await
+        .unwrap()
+        .unwrap()
+        .created_at;
+    asset::Entity::update_many()
+        .col_expr(asset::Column::CreatedAt, sea_orm::sea_query::Expr::value(timestamp))
+        .filter(asset::Column::TenantId.eq(tenant_id))
+        .exec(&database)
+        .await
+        .unwrap();
+    ids.sort_unstable_by(|left, right| right.cmp(left));
+    for (offset, expected) in ids.into_iter().enumerate() {
+        let (items, total) = service.list_by_module(tenant_id, "blog", 1, offset as u64)
+            .await
+            .unwrap();
+        assert_eq!(total, 3);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, expected);
+    }
+}

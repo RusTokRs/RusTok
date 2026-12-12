@@ -536,22 +536,36 @@ fn is_riff_type(data: &[u8], kind: &[u8; 4]) -> bool {
     starts_with(data, b"RIFF") && data.get(8..12) == Some(kind.as_slice())
 }
 
+// Only brands inside the first, structurally valid ftyp box are evidence.
+// Searching the rest of the object can mistake arbitrary media payload for a brand.
+fn iso_bmff_file_type(data: &[u8]) -> Option<&[u8]> {
+    if data.get(4..8)? != b"ftyp" {
+        return None;
+    }
+    let size = u32::from_be_bytes(data.get(..4)?.try_into().ok()?);
+    let (header, end) = match size {
+        0 => (8, data.len()),
+        1 => (
+            16,
+            usize::try_from(u64::from_be_bytes(data.get(8..16)?.try_into().ok()?)).ok()?,
+        ),
+        size => (8, usize::try_from(size).ok()?),
+    };
+    let payload = data.get(header..end)?;
+    // Major brand and minor version are mandatory; compatible brands are FourCCs.
+    (payload.len() >= 8 && payload.len() % 4 == 0).then_some(payload)
+}
+
 fn is_iso_bmff(data: &[u8]) -> bool {
-    data.get(4..8) == Some(b"ftyp".as_slice())
+    iso_bmff_file_type(data).is_some()
 }
 
 fn is_iso_bmff_brand(data: &[u8], brands: &[&[u8; 4]]) -> bool {
-    if !is_iso_bmff(data) {
+    let Some(payload) = iso_bmff_file_type(data) else {
         return false;
-    }
-    data.get(8..12)
-        .is_some_and(|brand| brands.iter().any(|candidate| brand == candidate.as_slice()))
-        || data.get(16..).is_some_and(|rest| {
-            rest.as_chunks::<4>()
-                .0
-                .iter()
-                .any(|brand| brands.contains(&brand))
-        })
+    };
+    brands.iter().any(|brand| payload.get(..4) == Some(brand.as_slice()))
+        || payload[8..].as_chunks::<4>().0.iter().any(|brand| brands.contains(&brand))
 }
 
 fn is_mpeg_audio(data: &[u8]) -> bool {
@@ -1978,7 +1992,8 @@ impl MediaService {
             .filter(AssetCol::TenantId.eq(tenant_id))
             .filter(AssetCol::OwnerModule.eq(normalized))
             .filter(AssetCol::LifecycleState.eq(AssetState::Active.as_str()))
-            .order_by_desc(AssetCol::CreatedAt);
+            .order_by_desc(AssetCol::CreatedAt)
+            .order_by_desc(AssetCol::Id);
 
         let total = query.clone().count(&self.db).await?;
         let rows = query
@@ -3406,6 +3421,22 @@ mod tests {
             MediaError::FileTooLarge { size, max }
                 if size == DEFAULT_MAX_SIZE + 1 && max == DEFAULT_MAX_SIZE
         ));
+    }
+
+    #[test]
+    fn iso_bmff_brand_validation_stays_inside_the_declared_box() {
+        let mut data = b"\0\0\0\x10ftypisom\0\0\0\0".to_vec();
+        data.extend_from_slice(b"\0\0\0\x0cmdatqt  ");
+        assert!(verify_media_type("video/mp4", &data).is_ok());
+        assert!(matches!(
+            verify_media_type("video/quicktime", &data),
+            Err(MediaError::InvalidMediaContent { .. })
+        ));
+        assert!(verify_media_type("video/mp4", b"\0\0\0\x20ftypisom").is_err());
+        assert!(verify_media_type("audio/mp4", b"\0\0\0\x08ftyp").is_err());
+        assert!(verify_media_type("video/mp4", b"\0\0\0\x11ftypisom\0\0\0\0x").is_err());
+        assert!(verify_media_type("video/quicktime", b"\0\0\0\x14ftypisom\0\0\0\0qt  ").is_ok());
+        assert!(verify_media_type("image/avif", b"\0\0\0\x01ftyp\0\0\0\0\0\0\0\x18avif\0\0\0\0").is_ok());
     }
 
     #[test]
