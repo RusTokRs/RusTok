@@ -75,7 +75,7 @@ async fn channel_lifecycle_invariants_hold_on_postgres() -> TestResult {
         verify_catalog_reads_one_committed_snapshot(&db, false).await?;
         verify_catalog_reads_one_committed_snapshot(&db, true).await?;
         verify_up_invariants(&db).await?;
-        verify_down_restores_the_retired_column(&db).await
+        verify_default_activity_migration_round_trip(&db).await
     }
     .await;
 
@@ -85,9 +85,35 @@ async fn channel_lifecycle_invariants_hold_on_postgres() -> TestResult {
     Ok(())
 }
 
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database (RUSTOK_MIGRATION_SMOKE_ADMIN_URL)"]
+async fn historical_channel_lifecycle_migration_rolls_back_on_its_own_schema() -> TestResult {
+    let admin_url = env::var("RUSTOK_MIGRATION_SMOKE_ADMIN_URL")?;
+    let admin = connect_postgres(&admin_url).await?;
+    let name = unique_postgres_database_name("channel_lifecycle_rollback");
+    create_postgres_database(&admin, &name).await?;
+
+    let result = async {
+        let db = connect_postgres(&postgres_database_url(&admin_url, &name)).await?;
+        install_owner_schema_through(&db, Some(LIFECYCLE_MIGRATION)).await?;
+        verify_down_restores_the_retired_column(&db).await
+    }.await;
+    let cleanup = drop_postgres_database_if_exists(&admin, &name).await;
+    result?;
+    cleanup?;
+    Ok(())
+}
+
 /// Creates the two tables the channel schema references from outside the module
 /// and applies every channel migration, so the test exercises the real DDL.
 async fn install_owner_schema(db: &DatabaseConnection) -> TestResult {
+    install_owner_schema_through(db, None).await
+}
+
+async fn install_owner_schema_through(
+    db: &DatabaseConnection,
+    last_migration: Option<&str>,
+) -> TestResult {
     db.execute_unprepared(
         "CREATE TABLE tenants (
             id uuid PRIMARY KEY,
@@ -120,6 +146,12 @@ async fn install_owner_schema(db: &DatabaseConnection) -> TestResult {
     let manager = SchemaManager::new(db);
     for migration in rustok_channel::migrations::migrations() {
         migration.up(&manager).await?;
+        if last_migration == Some(migration.name()) {
+            return Ok(());
+        }
+    }
+    if last_migration.is_some() {
+        return Err("requested historical Channel migration was not found".into());
     }
     Ok(())
 }
@@ -1140,20 +1172,55 @@ async fn verify_up_invariants(db: &DatabaseConnection) -> TestResult {
     Ok(())
 }
 
-/// `down()` must put the schema back the way `up()` found it: the retired column
-/// returns and the composite FK/indexes disappear.
-async fn verify_down_restores_the_retired_column(db: &DatabaseConnection) -> TestResult {
+/// Verify the additive default-activity migration on the current schema,
+/// including refusal to install on inconsistent existing data.
+async fn verify_default_activity_migration_round_trip(db: &DatabaseConnection) -> TestResult {
     let tenant = Uuid::new_v4();
-    seed_tenant(db, tenant, "down").await?;
-    let service = ChannelService::new(db.clone());
-    service
-        .create_channel(rustok_channel::CreateChannelInput {
+    seed_tenant(db, tenant, "default-activity-round-trip").await?;
+    let channel = ChannelService::new(db.clone())
+        .create_channel(CreateChannelInput {
             tenant_id: tenant,
-            slug: "rolling-back".to_string(),
-            name: "Rolling back".to_string(),
+            slug: "default".into(),
+            name: "Default".into(),
             settings: None,
         })
         .await?;
+    let manager = SchemaManager::new(db);
+    let migration = rustok_channel::migrations::migrations()
+        .into_iter()
+        .find(|migration| migration.name() == "m20261213_000016_enforce_channel_default_and_target_scope")
+        .ok_or("missing Channel default activity migration")?;
+    migration.down(&manager).await?;
+    execute(db, "UPDATE channels SET is_active = false WHERE id = $1", vec![channel.id.into()]).await?;
+    assert!(migration.up(&manager).await.is_err(), "inconsistent existing data must stop migration");
+    execute(db, "UPDATE channels SET is_active = true WHERE id = $1", vec![channel.id.into()]).await?;
+    migration.up(&manager).await?;
+    let message = expect_rejected(
+        db,
+        "UPDATE channels SET is_active = false WHERE id = $1",
+        vec![channel.id.into()],
+    ).await;
+    assert!(message.contains("ck_channels_default_active"));
+    Ok(())
+}
+
+/// The historical rollback must be exercised against the schema at revision
+/// 13, not the latest schema whose translation FKs depend on its index.
+/// Raw DDL fixtures also avoid using the present-day localized service
+/// against a historical table that still owns the name column.
+async fn verify_down_restores_the_retired_column(db: &DatabaseConnection) -> TestResult {
+    let tenant = Uuid::new_v4();
+    seed_tenant(db, tenant, "down").await?;
+    let first = Uuid::new_v4();
+    let second = Uuid::new_v4();
+    for (id, slug, is_default) in [(first, "first", true), (second, "second", false)] {
+        execute(
+            db,
+            "INSERT INTO channels (id, tenant_id, slug, name, is_active, is_default)
+             VALUES ($1, $2, $3, $3, true, $4)",
+            vec![id.into(), tenant.into(), slug.into(), is_default.into()],
+        ).await?;
+    }
 
     let manager = SchemaManager::new(db);
     let migration = rustok_channel::migrations::migrations()
@@ -1165,42 +1232,21 @@ async fn verify_down_restores_the_retired_column(db: &DatabaseConnection) -> Tes
     db.query_one_raw(Statement::from_string(
         DbBackend::Postgres,
         "SELECT status FROM channels LIMIT 1",
-    ))
-    .await?;
+    )).await?;
 
-    // The partial unique index is gone, so a second default row is accepted again.
-    let first = service
-        .create_channel(rustok_channel::CreateChannelInput {
-            tenant_id: tenant,
-            slug: "after-rollback-a".to_string(),
-            name: "After rollback A".to_string(),
-            settings: None,
-        })
-        .await?;
-    let second = service
-        .create_channel(rustok_channel::CreateChannelInput {
-            tenant_id: tenant,
-            slug: "after-rollback-b".to_string(),
-            name: "After rollback B".to_string(),
-            settings: None,
-        })
-        .await?;
+    // The partial unique index is gone, so a second default is accepted again.
     execute(
         db,
         "UPDATE channels SET is_default = true WHERE id = $1",
-        vec![second.id.into()],
-    )
-    .await?;
-
-    // The denormalized column and its composite FK are gone: a target insert no
-    // longer needs (and can no longer carry) a tenant.
+        vec![second.into()],
+    ).await?;
+    // The denormalized tenant column and its composite FK are gone.
     execute(
         db,
         "INSERT INTO channel_targets (id, channel_id, target_type, value)
          VALUES ($1, $2, 'web_domain', 'after-rollback.example.test')",
-        vec![Uuid::new_v4().into(), first.id.into()],
-    )
-    .await?;
+        vec![Uuid::new_v4().into(), first.into()],
+    ).await?;
 
     Ok(())
 }
