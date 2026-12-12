@@ -334,6 +334,7 @@ for (const rel of [
 
 // 20. every_cache_backend_wrapper_forwards_state_reconciliation
 for (const [file, wrapper] of [
+  ['crates/modules/rustok-cache/src/backend_lifecycle.rs', 'ManagedValueBackend'],
   ['crates/modules/rustok-cache/src/backend_generation.rs', 'GenerationAwareCacheBackend'],
   ['crates/modules/rustok-cache/src/backend_generation_recovery.rs', 'GenerationRecoveryHealthBackend'],
   ['crates/modules/rustok-cache/src/cas_observability.rs', 'ObservedCacheBackend'],

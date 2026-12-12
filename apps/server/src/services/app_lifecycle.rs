@@ -2269,6 +2269,12 @@ async fn drain_runtime_workers(
             }
         }
     }
+    // Value caches must remain available to admitted workers until their drain
+    // has been attempted. Retire the handles only at the terminal boundary;
+    // invalidation and coordination capabilities retain their separate owners.
+    if let Some(cache) = runtime_ctx.shared_get::<rustok_cache::CacheService>() {
+        cache.retire_value_backends();
+    }
     attempt.finished = true;
     failures.result()
 }

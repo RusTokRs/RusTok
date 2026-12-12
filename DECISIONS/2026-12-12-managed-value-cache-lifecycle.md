@@ -1,0 +1,61 @@
+# Managed value-cache lifecycle
+
+- Date: 2026-12-12
+- Decision status: Accepted
+- Implementation status: In progress
+- Owners: `rustok-cache`, `apps/server`
+- Extends: [Cache namespace write fencing](./2026-12-12-cache-namespace-write-fencing.md), [Single-generation runtime bootstrap](./2026-12-01-runtime-bootstrap-single-generation.md)
+- Supersedes: None
+- Superseded by: None
+
+## Context
+
+A registry of concrete backends cannot retire targets held by existing
+consumers. Replacing the service or clearing its registry is not a valid
+lifecycle transition. Shutdown must retain value caches while admitted
+workers and event handlers are being drained.
+
+## Decision and ownership
+
+The Cache service registry publishes stable managed handles for all
+deployment-selected value backends. Concrete targets remain behind the
+handle. All handles share the runtime-owned terminal admission fence.
+The registry serializes terminal admission closure against construction
+publication. It releases registered targets after closing admission.
+Retained consumer handles cannot resume serving after retirement, and
+late construction cannot publish a target.
+
+The host invokes terminal retirement after attempting the ordered worker
+and event drains. A cache service first initialized after the stop signal
+is born with value-backend admission closed. Existing caches remain
+available during the drain. Repeated retirement is safe.
+
+## Concurrency and failure semantics
+
+The handle takes a short target snapshot without holding a mutex across
+I/O, checking terminal admission before and after target selection.
+Admitted I/O may still settle against the retired target; an operation
+that observes retirement before acknowledging its result returns an error.
+A source load spanning retirement cannot publish through a retained handle.
+Retirement is not an in-flight drain or compensation guarantee. It does
+not supersede the host's worker shutdown failure accounting.
+
+Explicit local caches, Redis coordination, namespace generation authority
+and invalidation transport remain separate. Terminal value-cache retirement
+does not stop them or change their backend. The current runtime mode and
+Redis target remain immutable.
+
+## Migration and verification
+
+No persistent migration or dependencies. Regressions cover retained clones,
+late construction, late source fills, and initialization after shutdown.
+Architecture guards require generation and reconciliation delegation.
+Compilation and scoped test execution remain pending.
+
+## Consequences and next boundary
+
+An activation protocol must prepare and validate replacement targets and
+establish a generation-wide admission/drain barrier before publication.
+It must extend write tokens to distinguish backend activations, coordinate
+namespace recovery and subscribers, and reject activation after shutdown.
+This decision does not expose administrative hot switching.

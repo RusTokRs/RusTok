@@ -7,6 +7,7 @@
 
 mod backend_generation;
 mod backend_generation_recovery;
+mod backend_lifecycle;
 mod bounded_invalidation;
 mod cas_observability;
 mod clock;

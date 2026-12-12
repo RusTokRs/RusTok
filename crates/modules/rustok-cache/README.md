@@ -83,6 +83,14 @@ and degraded fallback, namespace generation, recovery and instrumentation.
 The capacity policy remains part of backend identity. Explicit memory-only
 factories stay local and do not participate in deployment-mode switching.
 
+The registry publishes stable managed value-backend handles rather than exposing
+concrete targets. All handles share the runtime-owned terminal admission fence.
+`retire_value_backends` closes admission and releases registered targets without
+invalidating the local bus identity or changing distributed coordination.
+Late construction cannot publish, and already admitted I/O may settle against
+its old target but cannot acknowledge success after observing retirement. This
+is a terminal shutdown boundary, not a live mode switch or an I/O drain.
+
 ## Deployment mode
 
 `CacheDeploymentMode` is the startup policy, not an indication of current

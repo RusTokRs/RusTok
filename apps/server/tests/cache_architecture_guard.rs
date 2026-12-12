@@ -672,6 +672,10 @@ fn every_cache_backend_wrapper_forwards_state_reconciliation() {
     // that forgets to forward it leaves every caller behind that wrapper permanently suspended.
     for (file, wrapper) in [
         (
+            "crates/modules/rustok-cache/src/backend_lifecycle.rs",
+            "ManagedValueBackend",
+        ),
+        (
             "crates/modules/rustok-cache/src/backend_generation.rs",
             "GenerationAwareCacheBackend",
         ),
@@ -708,6 +712,7 @@ fn every_cache_backend_wrapper_forwards_state_reconciliation() {
 #[test]
 fn cache_generation_fences_are_forwarded_by_outer_wrappers() {
     for file in [
+        "crates/modules/rustok-cache/src/backend_lifecycle.rs",
         "crates/modules/rustok-cache/src/instrumentation.rs",
         "crates/modules/rustok-cache/src/backend_generation_recovery.rs",
         "crates/modules/rustok-cache/src/cas_observability.rs",
@@ -717,4 +722,18 @@ fn cache_generation_fences_are_forwarded_by_outer_wrappers() {
             assert!(text.contains(&format!("fn {method}(")), "{file} must forward {method}");
         }
     }
+}
+
+#[test]
+fn shared_value_backend_retirement_is_runtime_owned() {
+    let service = source("crates/modules/rustok-cache/src/service.rs");
+    let runtime = source("apps/server/src/services/cache_runtime.rs");
+    let lifecycle = source("apps/server/src/services/app_lifecycle.rs");
+    assert!(service.contains("ManagedValueBackend::new("));
+    assert!(service.contains("in_flight_construction_cannot_publish_after_retirement"));
+    assert!(service.contains("source_load_cannot_publish_after_value_backend_retirement"));
+    assert!(runtime.contains("cache.retire_value_backends()"));
+    let drain = lifecycle.find("event_forwarder_drain.await;").unwrap();
+    let retire = lifecycle.find("cache.retire_value_backends();").unwrap();
+    assert!(drain < retire, "value backend retirement must follow event drain");
 }

@@ -44,7 +44,9 @@
   Redis circuit-breaker policy; construction is single-flight per identity and the registry is
   bounded ([`DEFAULT_MAX_SHARED_CACHE_BACKENDS`]); in-flight construction reserves capacity,
   new identities at capacity fail closed, and cleanup never detaches live handles.
-  Entry-count and byte-weighted shared factories delegate to one canonical construction path
+  Entry-count and byte-weighted shared factories delegate to one canonical construction path.
+  Retained managed handles share terminal value-backend admission; `retire_value_backends`
+  releases targets and rejects late publication. It does not switch modes or close coordination.
 - **Generation convergence**:
   - `CacheNamespaceGenerationStore::read` heals a lost shared counter from a trusted local
     observation (`GENERATION_CATCH_UP_SCRIPT`, advance-only) and reports

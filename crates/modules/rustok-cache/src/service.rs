@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 use tokio::sync::{Mutex as AsyncMutex, broadcast};
@@ -9,6 +9,7 @@ use tokio::sync::{Mutex as AsyncMutex, broadcast};
 use rustok_core::CircuitBreakerConfig;
 use rustok_core::{CacheBackend, InMemoryCacheBackend};
 
+use crate::backend_lifecycle::{ManagedValueBackend, VALUE_BACKENDS_RETIRED};
 use crate::instrumentation::InstrumentedCacheBackend;
 use crate::settings::{CacheDeploymentMode, CacheSettings};
 
@@ -140,7 +141,8 @@ impl Drop for ConstructionGateLease {
 /// that make construction single-flight.
 #[derive(Default)]
 struct SharedBackendRegistry {
-    backends: HashMap<SharedBackendKey, Arc<dyn CacheBackend>>,
+    backends: HashMap<SharedBackendKey, Arc<ManagedValueBackend>>,
+    retired: Arc<AtomicBool>,
     construction_gates: HashMap<SharedBackendKey, Arc<AsyncMutex<()>>>,
     constructions: u64,
 }
@@ -171,26 +173,26 @@ impl SharedBackendRegistry {
 }
 
 /// A rejected factory call cannot create an unmanaged cache or acknowledge a write.
-struct RejectedSharedBackend;
+struct RejectedSharedBackend(&'static str);
 
 impl RejectedSharedBackend {
-    fn error() -> rustok_core::Error {
-        rustok_core::Error::Cache("shared cache backend registry capacity exhausted".to_string())
+    fn error(&self) -> rustok_core::Error {
+        rustok_core::Error::Cache(self.0.to_string())
     }
 }
 
 #[async_trait::async_trait]
 impl CacheBackend for RejectedSharedBackend {
     async fn health(&self) -> rustok_core::Result<()> {
-        Err(Self::error())
+        Err(self.error())
     }
 
     async fn get(&self, _key: &str) -> rustok_core::Result<Option<Vec<u8>>> {
-        Err(Self::error())
+        Err(self.error())
     }
 
     async fn set(&self, _key: String, _value: Vec<u8>) -> rustok_core::Result<()> {
-        Err(Self::error())
+        Err(self.error())
     }
 
     async fn set_with_ttl(
@@ -199,7 +201,7 @@ impl CacheBackend for RejectedSharedBackend {
         _value: Vec<u8>,
         _ttl: Duration,
     ) -> rustok_core::Result<()> {
-        Err(Self::error())
+        Err(self.error())
     }
 
     async fn compare_and_set(
@@ -209,15 +211,15 @@ impl CacheBackend for RejectedSharedBackend {
         _value: Vec<u8>,
         _ttl: Option<Duration>,
     ) -> rustok_core::Result<rustok_core::CacheCompareAndSetOutcome> {
-        Err(Self::error())
+        Err(self.error())
     }
 
     async fn invalidate(&self, _key: &str) -> rustok_core::Result<()> {
-        Err(Self::error())
+        Err(self.error())
     }
 
     async fn reconcile_local_state(&self) -> rustok_core::Result<()> {
-        Err(Self::error())
+        Err(self.error())
     }
 
     fn stats(&self) -> rustok_core::CacheStats {
@@ -355,7 +357,7 @@ impl CacheService {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .backends
             .get(key)
-            .cloned()
+            .map(|backend| Arc::clone(backend) as Arc<dyn CacheBackend>)
     }
 
     fn shared_registry(&self) -> &StdMutex<SharedBackendRegistry> {
@@ -373,13 +375,17 @@ impl CacheService {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
 
+        if registry.retired.load(Ordering::Acquire) {
+            return Arc::new(RejectedSharedBackend(VALUE_BACKENDS_RETIRED));
+        }
         if let Some(existing) = registry.backends.get(&key) {
-            return Arc::clone(existing);
+            return Arc::clone(existing) as Arc<dyn CacheBackend>;
         }
         debug_assert!(registry.construction_gates.contains_key(&key));
-        registry.backends.insert(key, Arc::clone(&backend));
+        let handle = Arc::new(ManagedValueBackend::new(backend, Arc::clone(&registry.retired)));
+        registry.backends.insert(key, Arc::clone(&handle));
         registry.constructions = registry.constructions.saturating_add(1);
-        backend
+        handle
     }
 
     /// Build a backend at most once per construction key.
@@ -401,14 +407,20 @@ impl CacheService {
         }
 
         let Some(gate) = self.construction_gate(&key) else {
+            if self.value_backends_retired() {
+                return Arc::new(RejectedSharedBackend(VALUE_BACKENDS_RETIRED));
+            }
             tracing::error!(
                 maximum = DEFAULT_MAX_SHARED_CACHE_BACKENDS,
                 prefix = %key.prefix,
                 "Shared cache backend registry capacity exhausted"
             );
-            return Arc::new(RejectedSharedBackend);
+            return Arc::new(RejectedSharedBackend("shared cache backend registry capacity exhausted"));
         };
         let _guard = gate.gate.lock().await;
+        if self.value_backends_retired() {
+            return Arc::new(RejectedSharedBackend(VALUE_BACKENDS_RETIRED));
+        }
         if let Some(existing) = self.get_shared_backend(&key) {
             return existing;
         }
@@ -422,6 +434,9 @@ impl CacheService {
             .shared_registry()
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if registry.retired.load(Ordering::Acquire) {
+            return None;
+        }
         let gate = if let Some(existing) = registry.construction_gates.get(key) {
             Arc::clone(existing)
         } else {
@@ -473,6 +488,35 @@ impl CacheService {
         registry.prune_unreferenced();
     }
 
+    /// Whether the runtime has terminally closed shared value-cache admission.
+    /// Explicit memory caches and distributed coordination are separate capabilities.
+    pub fn value_backends_retired(&self) -> bool {
+        self.shared_registry()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retired
+            .load(Ordering::Acquire)
+    }
+
+    /// Terminally retire all deployment-selected value backends, including handles
+    /// retained by consumers. Construction admitted earlier cannot publish a target
+    /// after this boundary. Already admitted I/O may settle against the old target,
+    /// but its result is rejected if retirement intervened. No mode switch or
+    /// distributed invalidation is performed by this operation.
+    pub fn retire_value_backends(&self) {
+        let retired = {
+            let mut registry = self
+                .shared_registry()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            registry.retired.store(true, Ordering::Release);
+            std::mem::take(&mut registry.backends)
+        };
+        for handle in retired.into_values() {
+            handle.release_retired_target();
+        }
+    }
+
     /// Reconcile degradation-aware local cache state with the shared primary.
     ///
     /// Hosts call this after an explicit confirmation that Redis answered (a successful status
@@ -481,14 +525,16 @@ impl CacheService {
     /// reported so readiness stays degraded instead of silently serving possibly stale bytes.
     #[tracing::instrument(skip(self))]
     pub async fn reconcile_local_state(&self) -> rustok_core::Result<usize> {
-        let backends: Vec<Arc<dyn CacheBackend>> = self
-            .shared_registry()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .backends
-            .values()
-            .cloned()
-            .collect();
+        let backends: Vec<Arc<ManagedValueBackend>> = {
+            let registry = self
+                .shared_registry()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if registry.retired.load(Ordering::Acquire) {
+                return Err(rustok_core::Error::Cache(VALUE_BACKENDS_RETIRED.to_string()));
+            }
+            registry.backends.values().cloned().collect()
+        };
 
         let mut reconciled = 0usize;
         let mut failures = Vec::new();
@@ -500,6 +546,9 @@ impl CacheService {
         }
 
         if failures.is_empty() {
+            if self.value_backends_retired() {
+                return Err(rustok_core::Error::Cache(VALUE_BACKENDS_RETIRED.to_string()));
+            }
             return Ok(reconciled);
         }
         Err(rustok_core::Error::Cache(format!(
@@ -1923,6 +1972,80 @@ mod tests {
             .await;
         assert_eq!(rebuilt.stats().entries, 0);
         assert_eq!(service.shared_backend_construction_count(), 2);
+    }
+
+    #[tokio::test]
+    async fn retirement_closes_retained_handles_and_preserves_invalidation_identity() {
+        let service = CacheService::from_mode(CacheDeploymentMode::Memory, None);
+        let clone = service.clone();
+        let ttl = Duration::from_secs(30);
+        let prefix = format!("retire-{}", uuid::Uuid::new_v4());
+        let backend = service.backend(&prefix, ttl, 8).await;
+        let weighted = clone.backend_weighted(&prefix, ttl, 1024).await;
+        let epoch = backend.write_epoch();
+        assert!(epoch.is_some());
+        backend.set("key".into(), b"value".to_vec()).await.unwrap();
+        let bus = service.invalidations().subscribe_local();
+        let local = service.memory_backend(ttl, 8);
+
+        clone.retire_value_backends();
+        service.retire_value_backends();
+        assert!(service.value_backends_retired());
+        assert_eq!(service.shared_backend_registry_len(), 0);
+        assert!(backend.get("key").await.is_err());
+        assert!(weighted.health().await.is_err());
+        assert!(backend.set_at_epoch(epoch, "key".into(), vec![], None).await.is_err());
+        assert!(backend.compare_and_set_at_epoch(epoch, "key", b"value", vec![], None).await.is_err());
+        assert!(backend.invalidate("key").await.is_err());
+        assert!(service.reconcile_local_state().await.is_err());
+        assert!(service.backend(&prefix, ttl, 8).await.health().await.is_err());
+        assert!(bus.same_channel(&clone.invalidations().subscribe_local()));
+        local.set("key".into(), vec![1]).await.unwrap();
+        assert_eq!(local.get("key").await.unwrap(), Some(vec![1]));
+    }
+
+    #[tokio::test]
+    async fn in_flight_construction_cannot_publish_after_retirement() {
+        let service = CacheService::from_mode(CacheDeploymentMode::Memory, None);
+        let clone = service.clone();
+        let key = SharedBackendKey {
+            prefix: "retired-construction".to_string(),
+            ttl: Duration::from_secs(30),
+            max_capacity: 8,
+            weighted: false,
+            metrics_enabled: true,
+            #[cfg(feature = "redis-cache")]
+            redis_circuit_breaker: CircuitBreakerConfig::default(),
+        };
+        let (started_tx, started_rx) = oneshot::channel();
+        let (release_tx, release_rx) = oneshot::channel();
+        let construction = tokio::spawn(async move {
+            clone.shared_backend_slot(key, || async {
+                let _ = started_tx.send(());
+                release_rx.await.unwrap();
+                Arc::new(InMemoryCacheBackend::new(Duration::from_secs(30), 8))
+                    as Arc<dyn CacheBackend>
+            }).await
+        });
+        started_rx.await.unwrap();
+        service.retire_value_backends();
+        release_tx.send(()).unwrap();
+        assert!(construction.await.unwrap().health().await.is_err());
+        assert_eq!(service.shared_backend_registry_len(), 0);
+        assert_eq!(service.shared_backend_construction_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn source_load_cannot_publish_after_value_backend_retirement() {
+        let service = CacheService::from_mode(CacheDeploymentMode::Memory, None);
+        let backend = service.backend("retired-load", Duration::from_secs(30), 8).await;
+        let clone = service.clone();
+        let result = service.load_or_fill(backend, "key", None, || async move {
+            clone.retire_value_backends();
+            Ok(b"old".to_vec())
+        }).await;
+        assert!(result.is_err());
+        assert_eq!(service.in_flight_loads().await, 0);
     }
 
     #[tokio::test]

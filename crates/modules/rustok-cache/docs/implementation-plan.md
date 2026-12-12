@@ -539,6 +539,15 @@ Runtime mode selection is still immutable; activation and retirement of backend
 generations have not been implemented. Compilation and regression execution
 remain pending.
 
+Source step: the registry now publishes stable managed value-backend handles
+with a shared terminal admission fence. Runtime shutdown closes admission after
+worker/event drains have been attempted; initialization after shutdown cannot
+publish a value backend. Retirement releases concrete targets and rejects late
+construction and source fills, without changing the invalidation bus or
+coordination authority. This is terminal retirement only: replacement-target
+activation, an in-flight I/O drain barrier for live cutover, and coordinated
+subscription changes remain open. Regression sources are unrun.
+
 Required cutover evidence includes memory-to-Redis and Redis-to-memory with
 retained clones, in-flight load/CAS, subscriber gap recovery, candidate
 failure, concurrent activation, cancellation/shutdown, and multi-replica

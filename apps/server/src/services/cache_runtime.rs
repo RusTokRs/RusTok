@@ -10,9 +10,14 @@ use crate::services::server_runtime_context::ServerRuntimeContext;
 /// Clones of one context share the same local invalidation bus and Redis
 /// client; independent contexts retain separate cache-service ownership.
 pub fn ensure_cache_service(ctx: &ServerRuntimeContext) -> CacheService {
+    let stop = crate::services::stop_handle::StopHandle::ensure(ctx);
     ctx.shared_get_or_insert_with(|| {
         let settings = &ctx.settings().cache;
-        CacheService::from_mode(settings.mode, settings.redis_url.as_deref())
+        let cache = CacheService::from_mode(settings.mode, settings.redis_url.as_deref());
+        if stop.is_stopping() {
+            cache.retire_value_backends();
+        }
+        cache
     })
 }
 
@@ -171,6 +176,22 @@ mod tests {
     use rustok_cache::CacheService;
     use rustok_migrations::SqliteTestMigrator as Migrator;
     use rustok_test_utils::db::setup_test_db_with_migrations;
+
+    #[tokio::test]
+    async fn cache_service_created_after_shutdown_has_no_value_backend_admission() {
+        let ctx = ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            RustokSettings::default(),
+        );
+        crate::services::stop_handle::StopHandle::ensure(&ctx).stop().await;
+        let cache = ensure_cache_service(&ctx);
+        assert!(cache.value_backends_retired());
+        let backend = cache
+            .backend("after-stop", std::time::Duration::from_secs(30), 8)
+            .await;
+        assert!(backend.health().await.is_err());
+        assert_eq!(cache.shared_backend_registry_len(), 0);
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn concurrent_initialization_uses_only_the_registered_cache_bus() {
