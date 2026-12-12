@@ -192,11 +192,15 @@ requireMarkers('crates/modules/rustok-social-graph/src/lib.rs', [
   'IndexPrivacyShadowOutcome',
   'IndexShadowSocialGraphPrivacyReadPort',
 ]);
-requireMarkers('crates/modules/rustok-social-graph/Cargo.toml', [
-  'index = ["dep:rustok-index"]',
-  'tokio.workspace = true',
+const socialCargoPath = 'crates/modules/rustok-social-graph/Cargo.toml';
+const socialCargo = requireMarkers(socialCargoPath, [
+  'index = ["server", "dep:rustok-index"]',
+  'tokio = { workspace = true, optional = true }',
 ]);
-const socialCargo = read('crates/modules/rustok-social-graph/Cargo.toml');
+const socialServerFeatures = socialCargo.match(/^server\s*=\s*\[([^\]]+)\]/m)?.[1] ?? '';
+if (!socialServerFeatures.includes('"dep:tokio"')) {
+  fail(`${socialCargoPath} must enable Tokio for the host-independent Index privacy deadline`);
+}
 if (socialCargo.includes('rustok-telemetry')) {
   fail('crates/modules/rustok-social-graph/Cargo.toml must keep the Prometheus adapter host-owned');
 }

@@ -54,8 +54,11 @@ cannot bypass catalog validation with an ad hoc registry.
 ## First source publication
 
 With the Social Graph `index` feature enabled, `SocialGraphModule` declares an explicit
-dependency on core module `index` and publishes
-`social_graph_relation_index_schema()` under owner slug `social_graph`.
+dependencies on `index` and the transport-neutral `events` module and publishes
+`social_graph_relation_index_schema()` under owner slug `social_graph`. Without
+`index`, the module depends only on `events` and publishes no Index contracts.
+Transport adapters are not prerequisites for schema registration. The separate
+`index-consumer` feature opts into consumer runtime dependencies.
 
 The projector continues using the same owner-defined schema and existing Index-owned
 persistence APIs. This boundary does not move source authority into Index and does not make
@@ -90,7 +93,7 @@ Suggested commands:
 
 ```bash
 cargo test -p rustok-index source_schema_registry -- --nocapture
-cargo test -p rustok-social-graph --features index module_publishes_its_index_schema_through_runtime_extensions -- --nocapture
+cargo test -p rustok-social-graph --features index module_publishes_complete_index_source_contracts -- --nocapture
 cargo test -p rustok-distribution source_schema_catalog_materializes_after_all_modules_register -- --nocapture
 cargo test -p rustok-distribution empty_source_catalog_does_not_publish_false_query_registry -- --nocapture
 cargo check -p rustok-index --all-targets

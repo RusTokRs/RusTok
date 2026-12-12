@@ -22,7 +22,8 @@ const queryPath = 'crates/modules/rustok-index/src/domain/query.rs';
 const query = requireMarkers(queryPath, [
   'IsNull(FieldPath, bool)',
   'TextLike(FieldPath, String)',
-  'Self::TextLike(path, _) => output.push(path)',
+  'leaf => output.extend(leaf.leaf_path())',
+  'Self::TextLike(path, _) => Some(path)',
 ]);
 if (query.indexOf('TextLike(FieldPath, String)') < query.indexOf('IsNull(FieldPath, bool)')) {
   fail(`${queryPath} must append TextLike after existing filter variants to preserve postcard discriminants`);
@@ -43,7 +44,8 @@ requireMarkers('crates/modules/rustok-index/src/application/validation.rs', [
 ]);
 
 const ordinary = requireMarkers('crates/modules/rustok-index/src/application/postgres_query_sql.rs', [
-  'FilterExpr::TextLike(path, pattern) => compile_text_like(plan, path, pattern, bindings)',
+  'FilterExpr::TextLike(path, pattern) =>',
+  'compile_text_like(plan, path, pattern, scoped_alias, bindings)',
   'fn compile_text_like(',
   'compile_many_exists(plan, field, bindings, |sql, bindings|',
   'PostgresBindValue::Text(pattern.to_owned())',

@@ -97,8 +97,12 @@ requireMarkers('crates/modules/rustok-product/src/lib.rs', [
 ]);
 
 const cargo = read('crates/modules/rustok-product/Cargo.toml');
-for (const dependency of ['rustok-events.workspace = true', 'rustok-outbox-storage.workspace = true']) {
-  if (!cargo.includes(dependency)) fail(`rustok-product is missing ${dependency}`);
+const serverFeatures = cargo.match(/^server\s*=\s*\[([^\]]+)\]/m)?.[1] ?? '';
+for (const dependency of ['rustok-events', 'rustok-outbox-storage']) {
+  const optionalWorkspaceDependency = `${dependency} = { workspace = true, optional = true }`;
+  if (!cargo.includes(optionalWorkspaceDependency) || !serverFeatures.includes(`"dep:${dependency}"`)) {
+    fail(`rustok-product must enable the workspace dependency ${dependency} in server mode`);
+  }
 }
 if (cargo.includes('rustok-index')) {
   fail('rustok-product must not depend on rustok-index');
