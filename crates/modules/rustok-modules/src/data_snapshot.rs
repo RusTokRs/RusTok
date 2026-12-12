@@ -2626,7 +2626,8 @@ async fn ensure_snapshot_puts_settled<C: ConnectionTrait>(
             JOIN module_artifact_data_snapshot_copy_intents intent
               ON intent.tenant_id=effect.tenant_id AND intent.intent_id=effect.intent_id
             WHERE effect.tenant_id={} AND intent.snapshot_id={}
-              AND intent.operation_kind='snapshot' AND effect.returned_at IS NULL LIMIT 1",
+              AND intent.operation_kind='snapshot' AND effect.returned_at IS NULL
+              AND effect.reconciled_at IS NULL LIMIT 1",
             backend.placeholder(1),backend.placeholder(2)),
         vec![backend.uuid_value(tenant_id),backend.uuid_value(snapshot_id)],
     )).await.map_err(snapshot_storage_error)?;

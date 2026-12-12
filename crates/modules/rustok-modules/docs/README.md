@@ -2642,3 +2642,19 @@ rollout: historical unjournaled writes cannot be reconstructed. Operator
 reconciliation and post-copy cancellation remain open; do not delete reserved
 objects or release holds on the strength of this journal alone. Regressions
 are authored and unrun.
+
+### Snapshot PUT reconciliation
+
+Migration 000308 extends the existing effect row with immutable, separate
+reconciliation evidence. A host-only transaction-bound authorizer receives
+the owner-derived exact attempt and must independently authenticate retained
+evidence, prove dispatch cannot start again, and exclude pending provider-side
+effects. The owner cannot supply that proof; no default host composition or
+browser/guest endpoint is enabled. Provider return and reconciliation are
+mutually exclusive; exact authorized retries replay the original receipt,
+and conflicting/reused evidence fails closed. Reconciliation permits normal
+copy retry and integrity verification, never deletes objects or releases holds
+itself. Dispatches have no worker identity, so external proof must cover the
+relevant fleet instead of presuming one worker stopped. Drain old writers
+before migration. Post-copy cancellation and automatic recovery remain open.
+Regression sources are unrun.

@@ -13,6 +13,10 @@ use rustok_modules::{
     ModulesModule, SeaOrmArtifactDataSnapshotCollectionService, SeaOrmArtifactDataSnapshotService,
     SnapshotArtifactDataSnapshotCollectionPolicy,
 };
+use rustok_modules::data_snapshot_intents::{
+    SnapshotIntentError, SnapshotPutDisposition, SnapshotPutEffectIdentity,
+    SnapshotPutReconciliation, SnapshotPutReconciliationAuthorizer,
+};
 use rustok_storage::{LocalStorageConfig, ObjectKey, ObjectScope, ObjectZone, StorageRuntime};
 use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement};
 use sea_orm_migration::{MigrationTrait, SchemaManager};
@@ -98,6 +102,32 @@ impl ArtifactDataSnapshotCollectionAuthorizer for FixturePolicy {
         {
             return Err(ArtifactDataError::SnapshotCollectionPrecondition);
         }
+        Ok(())
+    }
+}
+
+struct FixturePutVerifier {
+    tenant_id: Uuid,
+    attestor_id: Uuid,
+    effect_id: Uuid,
+    storage_key: String,
+}
+
+#[async_trait]
+impl SnapshotPutReconciliationAuthorizer for FixturePutVerifier {
+    async fn authorize_reconciliation_on(
+        &self,
+        _: &sea_orm::DatabaseTransaction,
+        request: &SnapshotPutReconciliation,
+        identity: &SnapshotPutEffectIdentity,
+    ) -> Result<(), SnapshotIntentError> {
+        if request.tenant_id != self.tenant_id || request.attestor_id != self.attestor_id
+            || identity.tenant_id != self.tenant_id || identity.effect_id != self.effect_id
+            || identity.target_storage_key != self.storage_key
+        {
+            return Err(SnapshotIntentError::AuthorizationDenied);
+        }
+        // Fixture controls all writes. Production must verify external evidence.
         Ok(())
     }
 }
@@ -576,9 +606,28 @@ async fn snapshot_restore_reuses_reserved_keys_and_preserves_tombstones_and_hold
     assert!(db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
         "DELETE FROM module_artifact_data_snapshot_put_effects WHERE effect_id=?1",
         vec![effect_id.to_string().into()])).await.is_err());
-    // Fixture-only terminal response; production has no operator settlement API yet.
-    execute(&db, "UPDATE module_artifact_data_snapshot_put_effects SET returned_at=?1,outcome='success' WHERE effect_id=?2",
-        vec![now.into(),effect_id.to_string().into()]).await;
+    let verifier = FixturePutVerifier {
+        tenant_id, attestor_id: actor_id, effect_id, storage_key: reserved.clone(),
+    };
+    let reconciler = ArtifactDataSnapshotIntentService::new(db.clone(), storage.clone());
+    let evidence = SnapshotPutReconciliation {
+        tenant_id, effect_id, evidence_id: Uuid::new_v4(),
+        evidence_digest: format!("sha256:{}", "a".repeat(64)),
+        attestor_id: actor_id, disposition: SnapshotPutDisposition::TerminalNoFurtherEffects,
+    };
+    let mut denied = evidence.clone();
+    denied.attestor_id = Uuid::new_v4();
+    assert_eq!(reconciler.reconcile_put(denied, &verifier).await, Err(SnapshotIntentError::AuthorizationDenied));
+    let receipt = reconciler.reconcile_put(evidence.clone(), &verifier).await.expect("verified fixture reconciliation");
+    assert_eq!(reconciler.reconcile_put(evidence.clone(), &verifier).await, Ok(receipt));
+    let mut changed = evidence.clone();
+    changed.evidence_digest = format!("sha256:{}", "b".repeat(64));
+    assert_eq!(reconciler.reconcile_put(changed, &verifier).await, Err(SnapshotIntentError::IdempotencyConflict));
+    assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_snapshot_put_effects
+        WHERE reconciled_at IS NOT NULL AND returned_at IS NULL AND outcome IS NULL").await, 1);
+    assert!(db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+        "UPDATE module_artifact_data_snapshot_put_effects SET returned_at=?1,outcome='success' WHERE effect_id=?2",
+        vec![now.into(),effect_id.to_string().into()])).await.is_err());
     storage.objects.delete(&Path::from(reserved.as_str())).await.expect("reset fixture target");
     let restored = service
         .restore(restore.clone())

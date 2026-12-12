@@ -133,6 +133,7 @@ mod m20261212_000304_snapshot_scan_cursors;
 mod m20261212_000305_restore_cancel_before_copy;
 mod m20261212_000306_snapshot_collection_create_identity;
 mod m20261212_000307_snapshot_put_effects;
+mod m20261212_000308_snapshot_put_reconciliation;
 
 use sea_orm_migration::prelude::MigrationTrait;
 
@@ -273,6 +274,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261212_000305_restore_cancel_before_copy::Migration),
         Box::new(m20261212_000306_snapshot_collection_create_identity::Migration),
         Box::new(m20261212_000307_snapshot_put_effects::Migration),
+        Box::new(m20261212_000308_snapshot_put_reconciliation::Migration),
     ]
 }
 
