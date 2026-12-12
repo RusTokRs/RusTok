@@ -73,6 +73,30 @@ instance is part of that identity, so two callers get the same backend exactly w
 the same backend — a caller with a stricter breaker policy is never handed a backend built for
 another one.
 
+## Typed local value storage
+
+Use `LocalCache<K, V>` for bounded process-local typed values that do not
+need serialization or shared Redis storage. It owns the Moka implementation
+behind `weighted` (fixed TTL) and `weighted_with_value_ttl` (per-value TTL,
+for example positive and negative results). Clones share storage and
+coalesced fallible loads; independent instances remain isolated.
+Failed loads retain the original typed error and are not cached.
+Weight is supplied by the owner, floored at one per entry; capacity and
+TTL use the module's minimum bounds. The local API logs degenerate
+configuration without participating in CacheService backend counters.
+
+LocalCache is deliberately independent of the configured Redis target.
+Neither local eviction nor clearing provides a fence for an in-flight
+owner read. The consumer must check its owner generation and readiness
+before and after asynchronous access, and rotate that generation before
+physical invalidation. Use `CacheService::backend*` and typed envelopes
+for values that require Redis/Moka backend selection, shared namespace
+generations, and degraded-mode recovery. Use distributed coordination APIs
+where the shared primary is authoritative; do not substitute LocalCache.
+
+Locale and Channel in the server use this API. Storage isolation,
+coalescing/error and per-value TTL regressions are authored, not executed.
+
 ## Atomic compare-and-set
 
 `CacheBackend::compare_and_set(key, expected, value, ttl)` returns an explicit
