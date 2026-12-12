@@ -1,15 +1,13 @@
 use async_graphql::{Context, FieldError, Object, Result};
 use rustok_api::graphql::{GraphQLError, require_module_enabled};
-use rustok_api::{
-    Action, AuthContext, Permission, Resource, TenantContext, has_effective_permission,
-};
+use rustok_api::Action;
 use rustok_storage::StorageRuntime;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
 use crate::{MediaService, dto::UpsertTranslationInput};
 
-use super::{GqlMediaTranslation, MODULE_SLUG, UpsertMediaTranslationInput, media_graphql_error};
+use super::{GqlMediaTranslation, MODULE_SLUG, UpsertMediaTranslationInput, authorize_media_tenant, media_graphql_error};
 
 #[derive(Default)]
 pub struct MediaMutation;
@@ -17,14 +15,14 @@ pub struct MediaMutation;
 #[Object]
 impl MediaMutation {
     /// Delete a media asset and remove it from storage.
-    async fn delete_media(&self, ctx: &Context<'_>, tenant_id: Uuid, id: Uuid) -> Result<bool> {
+    async fn delete_media(&self, ctx: &Context<'_>, tenant_id: Option<Uuid>, id: Uuid) -> Result<bool> {
         if id.is_nil() {
             return Err(<FieldError as GraphQLError>::bad_user_input(
                 "media ID cannot be nil",
             ));
         }
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        require_media_permission(ctx, tenant_id, Action::Delete)?;
+        let tenant_id = authorize_media_tenant(ctx, tenant_id, Action::Delete)?;
         let db = ctx.data::<DatabaseConnection>()?;
         let storage = ctx.data::<StorageRuntime>()?;
 
@@ -40,7 +38,7 @@ impl MediaMutation {
     async fn upsert_media_translation(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Uuid,
+        tenant_id: Option<Uuid>,
         media_id: Uuid,
         input: UpsertMediaTranslationInput,
     ) -> Result<GqlMediaTranslation> {
@@ -50,7 +48,7 @@ impl MediaMutation {
             ));
         }
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        require_media_permission(ctx, tenant_id, Action::Update)?;
+        let tenant_id = authorize_media_tenant(ctx, tenant_id, Action::Update)?;
         let db = ctx.data::<DatabaseConnection>()?;
         let storage = ctx.data::<StorageRuntime>()?;
 
@@ -71,40 +69,6 @@ impl MediaMutation {
 
         Ok(translation.into())
     }
-}
-
-fn require_media_permission(
-    ctx: &Context<'_>,
-    requested_tenant: Uuid,
-    action: Action,
-) -> Result<()> {
-    if requested_tenant.is_nil() {
-        return Err(<FieldError as GraphQLError>::bad_user_input(
-            "tenant ID cannot be nil",
-        ));
-    }
-    let auth = ctx
-        .data::<AuthContext>()
-        .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?;
-    let tenant = ctx.data::<TenantContext>()?;
-    if tenant.id.is_nil()
-        || auth.tenant_id.is_nil()
-        || requested_tenant != tenant.id
-        || auth.tenant_id != tenant.id
-    {
-        return Err(<FieldError as GraphQLError>::permission_denied(
-            "Media mutations must use the current authenticated tenant",
-        ));
-    }
-
-    let permission = Permission::new(Resource::Media, action);
-    if !has_effective_permission(&auth.permissions, &permission) {
-        return Err(<FieldError as GraphQLError>::permission_denied(&format!(
-            "Permission required: {permission}"
-        )));
-    }
-
-    Ok(())
 }
 
 #[cfg(test)]

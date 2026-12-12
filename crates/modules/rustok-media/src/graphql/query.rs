@@ -1,7 +1,7 @@
 use async_graphql::{Context, FieldError, Object, Result, SimpleObject};
 use rustok_api::graphql::{GraphQLError, PaginationInput, require_module_enabled};
 use rustok_api::{
-    Action, AuthContext, Permission, Resource, TenantContext, has_effective_permission,
+    Action, AuthContext, TenantContext,
 };
 use rustok_storage::StorageRuntime;
 use sea_orm::DatabaseConnection;
@@ -11,7 +11,7 @@ use crate::{MediaService, load_media_usage_snapshot};
 
 use super::{
     GqlMediaItem, GqlMediaList, GqlMediaTranslation, MODULE_SLUG, MediaUsageStats,
-    media_graphql_error,
+    media_graphql_error, authorize_media_tenant,
 };
 
 #[derive(SimpleObject)]
@@ -53,9 +53,9 @@ impl MediaQuery {
     }
 
     /// Media usage statistics for the current tenant.
-    async fn media_usage(&self, ctx: &Context<'_>, tenant_id: Uuid) -> Result<MediaUsageStats> {
+    async fn media_usage(&self, ctx: &Context<'_>, tenant_id: Option<Uuid>) -> Result<MediaUsageStats> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        require_media_permission(ctx, tenant_id, Action::List)?;
+        let tenant_id = authorize_media_tenant(ctx, tenant_id, Action::List)?;
         let db = ctx.data::<DatabaseConnection>()?;
         let usage = load_media_usage_snapshot(db, tenant_id)
             .await
@@ -78,11 +78,7 @@ impl MediaQuery {
         filename_search: Option<String>,
     ) -> Result<GqlMediaList> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        let tenant_id = match tenant_id {
-            Some(tenant_id) => tenant_id,
-            None => ctx.data::<TenantContext>()?.id,
-        };
-        require_media_permission(ctx, tenant_id, Action::List)?;
+        let tenant_id = authorize_media_tenant(ctx, tenant_id, Action::List)?;
         let db = ctx.data::<DatabaseConnection>()?;
         let storage = ctx.data::<StorageRuntime>()?;
 
@@ -109,7 +105,7 @@ impl MediaQuery {
     async fn media_item(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Uuid,
+        tenant_id: Option<Uuid>,
         id: Uuid,
     ) -> Result<Option<GqlMediaItem>> {
         if id.is_nil() {
@@ -118,7 +114,7 @@ impl MediaQuery {
             ));
         }
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        require_media_permission(ctx, tenant_id, Action::Read)?;
+        let tenant_id = authorize_media_tenant(ctx, tenant_id, Action::Read)?;
         let db = ctx.data::<DatabaseConnection>()?;
         let storage = ctx.data::<StorageRuntime>()?;
 
@@ -134,7 +130,7 @@ impl MediaQuery {
     async fn media_translations(
         &self,
         ctx: &Context<'_>,
-        tenant_id: Uuid,
+        tenant_id: Option<Uuid>,
         media_id: Uuid,
     ) -> Result<Vec<GqlMediaTranslation>> {
         if media_id.is_nil() {
@@ -143,7 +139,7 @@ impl MediaQuery {
             ));
         }
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        require_media_permission(ctx, tenant_id, Action::Read)?;
+        let tenant_id = authorize_media_tenant(ctx, tenant_id, Action::Read)?;
         let db = ctx.data::<DatabaseConnection>()?;
         let storage = ctx.data::<StorageRuntime>()?;
 
@@ -155,40 +151,6 @@ impl MediaQuery {
 
         Ok(translations.into_iter().map(Into::into).collect())
     }
-}
-
-fn require_media_permission(
-    ctx: &Context<'_>,
-    requested_tenant: Uuid,
-    action: Action,
-) -> Result<()> {
-    if requested_tenant.is_nil() {
-        return Err(<FieldError as GraphQLError>::bad_user_input(
-            "tenant ID cannot be nil",
-        ));
-    }
-    let auth = ctx
-        .data::<AuthContext>()
-        .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?;
-    let tenant = ctx.data::<TenantContext>()?;
-    if tenant.id.is_nil()
-        || auth.tenant_id.is_nil()
-        || requested_tenant != tenant.id
-        || auth.tenant_id != tenant.id
-    {
-        return Err(<FieldError as GraphQLError>::permission_denied(
-            "Media queries must use the current authenticated tenant",
-        ));
-    }
-
-    let permission = Permission::new(Resource::Media, action);
-    if !has_effective_permission(&auth.permissions, &permission) {
-        return Err(<FieldError as GraphQLError>::permission_denied(&format!(
-            "Permission required: {permission}"
-        )));
-    }
-
-    Ok(())
 }
 
 #[cfg(test)]

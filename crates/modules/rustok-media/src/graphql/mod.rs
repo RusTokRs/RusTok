@@ -8,10 +8,40 @@ pub use types::*;
 
 pub(crate) const MODULE_SLUG: &str = "media";
 
-use async_graphql::FieldError;
-use rustok_api::{PortErrorKind, graphql::GraphQLError};
+use async_graphql::{Context, FieldError};
+use rustok_api::{Action, AuthContext, Permission, PortErrorKind, Resource, TenantContext, graphql::GraphQLError, has_effective_permission};
+use uuid::Uuid;
 
 use crate::{MediaError, ports::media_error_to_port_error};
+
+// The optional argument is an assertion, never tenant authority. CSR can
+// send the tenant slug in the canonical transport header; UUID clients
+// can keep supplying their existing explicit assertion.
+fn authorize_media_tenant(
+    ctx: &Context<'_>,
+    requested: Option<Uuid>,
+    action: Action,
+) -> async_graphql::Result<Uuid> {
+    let auth = ctx.data::<AuthContext>()
+        .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?;
+    let tenant = ctx.data::<TenantContext>()?;
+    let requested = requested.unwrap_or(tenant.id);
+    if requested.is_nil() {
+        return Err(<FieldError as GraphQLError>::bad_user_input("tenant ID cannot be nil"));
+    }
+    if tenant.id.is_nil() || auth.tenant_id.is_nil()
+        || auth.tenant_id != tenant.id || requested != tenant.id
+    {
+        return Err(<FieldError as GraphQLError>::permission_denied(
+            "Media operations must use the current authenticated tenant",
+        ));
+    }
+    let permission = Permission::new(Resource::Media, action);
+    if !has_effective_permission(&auth.permissions, &permission) {
+        return Err(<FieldError as GraphQLError>::permission_denied(&format!("Permission required: {permission}")));
+    }
+    Ok(tenant.id)
+}
 
 fn media_graphql_error(error: MediaError) -> FieldError {
     let error = media_error_to_port_error(error);
@@ -31,6 +61,17 @@ mod error_tests {
     use super::*;
     use async_graphql::Value;
     use uuid::Uuid;
+
+    #[test]
+    fn graphql_media_tenant_argument_is_optional_without_removing_explicit_uuid_support() {
+        let schema = async_graphql::Schema::build(MediaQuery, MediaMutation, async_graphql::EmptySubscription).finish();
+        let sdl = schema.sdl();
+        for field in ["mediaUsage", "mediaItem", "mediaTranslations", "deleteMedia", "upsertMediaTranslation"] {
+            let declaration = sdl.lines().find(|line| line.trim_start().starts_with(&format!("{field}("))).unwrap();
+            assert!(declaration.contains("tenantId: UUID"), "{declaration}");
+            assert!(!declaration.contains("tenantId: UUID!"), "{declaration}");
+        }
+    }
 
     #[test]
     fn graphql_media_errors_keep_domain_codes_and_hide_database_diagnostics() {

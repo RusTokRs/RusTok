@@ -27,7 +27,7 @@ Leptos admin UI package for the `rustok-media` module.
 
 - Consumed by `apps/admin` via manifest-driven `build.rs` code generation.
 - Uses `rustok-media::MediaService` on the server-function path with the DB and storage runtime from `HostRuntimeContext`.
-- Keeps the existing `rustok-media` GraphQL and `/api/media` REST contracts intact.
+- Keeps the existing `rustok-media` GraphQL and `/api/media` REST contracts intact. CSR sends tenant slugs through the transport header rather than UUID variables; the owner resolves authenticated tenant authority. Existing explicit UUID callers remain supported.
 
 ## Documentation
 

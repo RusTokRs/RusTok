@@ -537,6 +537,7 @@ pub fn axum_router(runtime: &HostRuntimeContext) -> Result<axum::Router, MediaEr
     let state = MediaHttpRuntime::from_host(runtime)?;
     let body_limit = DEFAULT_MAX_SIZE.saturating_add(MULTIPART_OVERHEAD_BYTES) as usize;
     Ok(axum::Router::new()
+        .route("/api/media", get(list).post(upload))
         .route("/api/media/", get(list).post(upload))
         .route(
             "/api/media/profile-images",
