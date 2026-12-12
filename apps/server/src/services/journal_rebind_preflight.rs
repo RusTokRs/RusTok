@@ -139,6 +139,9 @@ fn require_manifest_inventory(
     }
     let mut actual = std::collections::BTreeSet::new();
     for (topic, groups) in inventory {
+        if groups.is_empty() {
+            return Err(eyre::eyre!("Empty group list in journal preflight manifest"));
+        }
         for group in groups {
             if !actual.insert((topic.as_str(), group.as_str())) {
                 return Err(eyre::eyre!("Duplicate group in journal preflight manifest"));
@@ -304,8 +307,7 @@ async fn load_manifest(path: &Path) -> eyre::Result<(Manifest, sea_orm::Database
     if !metadata.is_file() || metadata.len() > MAX_MANIFEST_BYTES {
         return Err(eyre::eyre!("Preflight manifest must be a regular file of at most 1 MiB"));
     }
-    let manifest: Manifest = serde_json::from_reader(file.take(MAX_MANIFEST_BYTES + 1))
-        .map_err(|_| eyre::eyre!("Invalid preflight manifest JSON"))?;
+    let manifest = read_manifest(file)?;
     if manifest.old_route == manifest.target_route
         || manifest.old_route.trim().is_empty()
         || manifest.target_route.trim().is_empty()
@@ -315,6 +317,18 @@ async fn load_manifest(path: &Path) -> eyre::Result<(Manifest, sea_orm::Database
     }
     let db = connect_writer_database().await?;
     Ok((manifest, db))
+}
+
+fn read_manifest(reader: impl Read) -> eyre::Result<Manifest> {
+    // Enforce the limit on bytes actually read as well as on file metadata.
+    // A file can grow after the metadata check, including with trailing whitespace.
+    let mut bytes = Vec::new();
+    reader.take(MAX_MANIFEST_BYTES + 1).read_to_end(&mut bytes)
+        .map_err(|_| eyre::eyre!("Cannot read preflight manifest"))?;
+    if bytes.len() as u64 > MAX_MANIFEST_BYTES {
+        return Err(eyre::eyre!("Preflight manifest must be at most 1 MiB"));
+    }
+    serde_json::from_slice(&bytes).map_err(|_| eyre::eyre!("Invalid preflight manifest JSON"))
 }
 
 pub async fn compact_retired_journal(
@@ -377,9 +391,19 @@ async fn observe_loaded_manifest(
     let target = match OfflineContractDrainObserver::connect(&db, manifest.target_config, &manifest.target_route).await {
         Ok(target) => target,
         Err(error) => {
-            old.shutdown().await?;
-            return Err(error.into());
+            return match old.shutdown().await {
+                Ok(()) => Err(error.into()),
+                Err(shutdown) => Err(eyre::eyre!(
+                    "Target observer connection failed: {error}; predecessor observer shutdown failed: {shutdown}"
+                )),
+            };
         }
+    };
+    let committed_operation = match (record, release) {
+        (Some((_, _, true)), None) => Some("Closed journal handover"),
+        (Some((_, _, false)), None) => Some("Journal observation"),
+        (None, Some(_)) => Some("Successor release"),
+        _ => None,
     };
     let result = match (record, release) {
         (Some((observation_id, operator_id, true)), None) => old.commit_closed_journal_rebind(
@@ -407,15 +431,79 @@ async fn observe_loaded_manifest(
     // Close both observers even on refusal. Do not report success if cleanup failed.
     let target_shutdown = target.shutdown().await;
     let old_shutdown = old.shutdown().await;
-    let evidence = result?;
-    target_shutdown?;
-    old_shutdown?;
-    Ok(evidence)
+    finish_observation(result, target_shutdown, old_shutdown, committed_operation)
+}
+
+fn finish_observation(
+    result: rustok_core::Result<serde_json::Value>,
+    target_shutdown: rustok_core::Result<()>,
+    old_shutdown: rustok_core::Result<()>,
+    committed_operation: Option<&str>,
+) -> eyre::Result<serde_json::Value> {
+    let cleanup = match (target_shutdown, old_shutdown) {
+        (Ok(()), Ok(())) => None,
+        (Err(error), Ok(())) => Some(format!("target observer shutdown failed: {error}")),
+        (Ok(()), Err(error)) => Some(format!("predecessor observer shutdown failed: {error}")),
+        (Err(target), Err(old)) => Some(format!(
+            "target observer shutdown failed: {target}; predecessor observer shutdown failed: {old}"
+        )),
+    };
+    match (result, cleanup) {
+        (Ok(evidence), None) => Ok(evidence),
+        (Ok(_), Some(error)) => match committed_operation {
+            Some(operation) => Err(eyre::eyre!(
+                "{operation} committed; {error}. Inspect persisted journal evidence before taking further action."
+            )),
+            None => Err(eyre::eyre!("{error}")),
+        },
+        (Err(error), None) => Err(error.into()),
+        (Err(error), Some(cleanup)) => Err(eyre::eyre!("{error}; {cleanup}")),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manifest_read_rejects_oversized_input_before_parsing() {
+        let bytes = vec![b' '; MAX_MANIFEST_BYTES as usize + 1];
+        let error = read_manifest(bytes.as_slice()).err().expect("oversized manifest");
+        assert!(error.to_string().contains("at most 1 MiB"));
+
+        let bytes = vec![b' '; MAX_MANIFEST_BYTES as usize];
+        let error = read_manifest(bytes.as_slice()).err().expect("invalid JSON");
+        assert!(error.to_string().contains("Invalid preflight manifest JSON"));
+    }
+
+    #[test]
+    fn committed_observation_reports_cleanup_failure_without_inviting_retry() {
+        let failure = || rustok_core::Error::Validation("broker unavailable".into());
+        for operation in ["Closed journal handover", "Journal observation", "Successor release"] {
+            let error = finish_observation(
+                Ok(serde_json::json!({})), Err(failure()), Err(failure()), Some(operation),
+            ).expect_err("cleanup failure");
+            let message = error.to_string();
+            assert!(message.contains(&format!("{operation} committed")));
+            assert!(message.contains("target observer shutdown failed"));
+            assert!(message.contains("predecessor observer shutdown failed"));
+            assert!(message.contains("Inspect persisted journal evidence"));
+        }
+        let error = finish_observation(
+            Err(rustok_core::Error::Validation("owner refused".into())),
+            Ok(()), Err(failure()), Some("Successor release"),
+        ).expect_err("owner refusal");
+        assert!(error.to_string().contains("owner refused"));
+        assert!(error.to_string().contains("predecessor observer shutdown failed"));
+        assert!(!error.to_string().contains("Successor release committed"));
+
+        let error = finish_observation(
+            Ok(serde_json::json!({})), Ok(()), Err(failure()), None,
+        ).expect_err("read-only cleanup failure");
+        assert!(!error.to_string().contains("committed"));
+        let evidence = serde_json::json!({"verified": true});
+        assert_eq!(finish_observation(Ok(evidence.clone()), Ok(()), Ok(()), None).unwrap(), evidence);
+    }
 
     #[test]
     fn successor_diagnostic_rejects_unrelated_manifest_routes() {
@@ -439,6 +527,9 @@ mod tests {
         ]);
         assert!(require_manifest_inventory(&inventory, &owners, false).is_ok());
         assert!(require_manifest_inventory(&inventory, &owners, true).is_ok());
+        inventory.insert("unknown-empty-topic".to_owned(), vec![]);
+        assert!(require_manifest_inventory(&inventory, &owners, false).is_err());
+        inventory.remove("unknown-empty-topic");
         inventory.remove(build.topic());
         assert!(require_manifest_inventory(&inventory, &owners, false).is_err());
         inventory.insert(build.topic().to_owned(), vec![build.predecessor_group().to_owned(); 2]);

@@ -519,8 +519,9 @@ The manifest is a regular JSON file up to 1 MiB. It contains `old_route`,
 `target_route` (exact broker route fingerprints), `old_config` and
 `target_config` (the existing IggyConfig JSON objects),
 `old_required_groups` and `target_required_groups` (complete topic-to-group
-maps, excluding the implicit journal host group), and `module_build_max_rows`
-(1..=4096). Both inventories must contain the canonical Forum Search and
+maps, excluding the implicit journal host group; empty group lists are invalid),
+and `module_build_max_rows` (1..=4096). The byte limit is checked again on the
+actual file contents before JSON decoding. Both inventories must contain the canonical Forum Search and
 Module Build groups, plus the original Social Graph group on the old route
 and the durable reserved successor on the target. Other owner groups cannot
 pass until a corresponding verified owner adapter exists. The broker must
@@ -605,7 +606,11 @@ cannot reopen it. Owner namespace activation is not performed. All external
 workers and administrators must remain stopped. There is no activation or
 reverse command in this release. If output/observer shutdown fails after
 commit, inspect the checkpoint and immutable transition before taking further
-action; do not retry as if it were an uncommitted observation.
+action; do not retry as if it were an uncommitted observation. The server
+reports a confirmed observation, closed handover or successor release
+separately from a subsequent observer shutdown failure, including failures
+from both observers. A read-only diagnostic never claims a committed mutation.
+The scoped source regressions for these operator outcomes have not been run.
 
 #### Owner-coordinated closed handover
 
