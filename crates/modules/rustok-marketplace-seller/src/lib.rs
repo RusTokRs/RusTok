@@ -31,6 +31,7 @@ pub mod graphql_events;
 pub mod graphql_root;
 pub mod migrations;
 pub mod module;
+mod operational_read;
 pub mod ports;
 pub mod service;
 
@@ -47,6 +48,9 @@ pub use dto::{
 };
 pub use error::{MarketplaceSellerError, MarketplaceSellerResult};
 pub use module::MarketplaceSellerModule;
+pub use operational_read::{
+    MarketplaceSellerOperationalReadPort, MarketplaceSellerOperationalState,
+};
 pub use ports::{
     AddMarketplaceSellerMemberRequest, MarketplaceSellerCommandPort, MarketplaceSellerListResponse,
     MarketplaceSellerReadPort, MarketplaceSellerRuntime, ReactivateMarketplaceSellerRequest,

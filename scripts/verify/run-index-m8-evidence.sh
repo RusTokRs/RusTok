@@ -154,6 +154,13 @@ if [[ $scope != price ]]; then
     "$output/inventory-index.log" >/dev/null
 fi
 
+if [[ $scope == commerce ]]; then
+  run_phase 'Marketplace buyer seller match' marketplace-buyer \
+    cargo test --locked -p rustok-marketplace-listing --lib -- --include-ignored --test-threads=1
+  grep -Fx 'test buyer_seller_match_tests::postgres_buyer_match_keeps_seller_scope_and_current_terms_separate_from_admin_reads ... ok' \
+    "$output/marketplace-buyer.log" >/dev/null
+fi
+
 if [[ $bench == true ]]; then
   phase='100k-row Index storage benchmark'
   printf '\n=== %s ===\n' "$phase" | tee -a "$log"

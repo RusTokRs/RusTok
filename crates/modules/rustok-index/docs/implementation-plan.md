@@ -634,6 +634,13 @@ needed for Direct.
       owner failures and a stable listing identity across seller, variant, market and
       channel. Test competing offers, suspension and term changes. Keep selection of a
       winning offer with the business owner.
+      The separate [buyer seller-match port](../../rustok-marketplace-listing/CRATE_API.md#buyer-seller-filter)
+      matches a complete, already admitted Product/Variant batch against one
+      seller/market/channel and exact current Listing terms. The combined
+      PostgreSQL runner covers competing offers, seller suspension, versioned
+      terms and owner failures. It does not yet compose seller filtering with
+      Index ordering/count or qualify a live buyer route. Do not derive
+      eligibility from the Product seller field.
 
 ### M9 after acceptance — admit extensions by use case
 

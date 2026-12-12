@@ -3,6 +3,9 @@
 //! Native module owner for Marketplace Family seller listing identity, versioned commercial terms,
 //! approval workflows, lifecycle states, and deterministic eligibility projections.
 
+mod buyer_seller_match;
+#[cfg(test)]
+mod buyer_seller_match_tests;
 mod command_receipts;
 #[cfg(test)]
 mod command_receipts_tests;
@@ -22,6 +25,10 @@ pub mod module;
 pub mod ports;
 pub mod service;
 
+pub use buyer_seller_match::{
+    BUYER_SELLER_MATCH_CLAIM, BuyerSellerCandidate, BuyerSellerMatchRequest, BuyerSellerOfferMatch,
+    MAX_BUYER_SELLER_CANDIDATES, MarketplaceBuyerSellerMatchPort, MarketplaceBuyerSellerMatcher,
+};
 pub use dto::{
     CreateMarketplaceListingInput, ListMarketplaceListingEventsRequest,
     ListMarketplaceListingsInput, MarketplaceListingApprovalStatus,

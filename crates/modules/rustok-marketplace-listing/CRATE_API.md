@@ -13,7 +13,8 @@ It links seller organizations to master product variants while enforcing commerc
 - `MarketplaceListingService`: Core domain service managing listings, terms, and approval workflows.
 - `MarketplaceListingRuntime`: Dependency injection carrier providing read and command ports.
 - `MarketplaceListingReadPort`, `MarketplaceListingCommandPort`: Typed interface contracts for read queries and mutations.
-- `MarketplaceListingPorts`: Aggregate trait bundling listing ports.
+- `MarketplaceListingPorts`: Aggregate trait bundling administrative listing ports.
+- `MarketplaceBuyerSellerMatchPort` and `MarketplaceBuyerSellerMatcher`: separate native buyer read and explicit composition for one seller against an already buyer-visible set of Product/Variant pairs.
 - `MarketplaceListingStatus`: Operational lifecycle state (`Draft`, `Active`, `Suspended`, `Archived`).
 - `MarketplaceListingApprovalStatus`: Moderation review status (`Draft`, `Submitted`, `InReview`, `Approved`, `Rejected`).
 - `MarketplaceListingResponse`, `MarketplaceListingTermsResponse`, `MarketplaceListingEventResponse`: DTO responses.
@@ -22,6 +23,28 @@ It links seller organizations to master product variants while enforcing commerc
 - `ReviewMarketplaceListingInput`, `SuspendMarketplaceListingInput`: Moderation and lifecycle management commands.
 - `ListMarketplaceListingsInput`, `ReadMarketplaceListingRequest`, `MarketplaceListingEligibilityRequest`: Query requests.
 - `MarketplaceListingError`, `MarketplaceListingResult`: Domain error types and result aliases.
+
+### Buyer seller filter
+
+`match_buyer_seller_offers` accepts a complete batch of up to 128 distinct
+Variant identities for one tenant, seller, canonical market and selected
+channel. The channel must match the trusted service context and the
+context must carry `BUYER_SELLER_MATCH_CLAIM` plus a deadline. The host
+must first prove buyer visibility and current Product ownership for the
+whole candidate set; applying this read only after paginating a larger
+unfiltered catalog cannot establish exact seller counts or ordering.
+
+Listing uses the exact current terms version and requires publication,
+approval, active status, and nonempty price and inventory references.
+Seller operational state is read once for the selected seller when there
+are otherwise matching offers, through the narrow Seller-owned port. No
+seller translation or administrative profile is read. Confirmed inactive or missing sellers give no
+matches; owner failures or inconsistent identities are not empty results.
+The port returns only listing identity, requested candidate, seller and
+terms version, in candidate order. It does not quote a price, check stock
+quantities, select a winning offer or expose private terms. Listing and
+Seller reads can have separate storage; this does not certify a shared
+transactional snapshot. No public/admin route is added or switched.
 
 ## Platform Capability Bindings
 
@@ -45,7 +68,7 @@ It links seller organizations to master product variants while enforcing commerc
 - `ReviewMarketplaceListingInput`: `listing_id`, `approved`, `review_note`.
 - `SuspendMarketplaceListingInput`: `listing_id`, `reason`.
 - `ListMarketplaceListingsInput`: `seller_id`, `product_id`, `status`, `approval_status`, `page`, `per_page`.
-- `MarketplaceListingEligibilityRequest`: `listing_ids`, `market_slug`, `channel_slug`.
+- `MarketplaceListingEligibilityRequest`: `master_variant_id`, `market_slug`, `channel_slug` (administrative inspection).
 
 ### Domain Invariants
 
