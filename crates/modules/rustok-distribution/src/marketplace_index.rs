@@ -1,6 +1,7 @@
-//! Explicit, non-serving Marketplace publication to a separate Index database.
+//! Explicit Marketplace publication and verified shadow reads on separate PostgreSQL databases.
 use std::{collections::BTreeMap, time::Duration};
 
+use async_trait::async_trait;
 use rustok_api::{PortContext, PortError};
 use rustok_index::{
     DomainError, EntityKey, EntityName, FieldCardinality, FieldName, IndexField, IndexMutation,
@@ -8,8 +9,11 @@ use rustok_index::{
     MutationApplyOutcome, MutationDelivery, PostgresMutationStore, PostgresSchemaRegistrationStore,
     SchemaRef, SchemaRegistry, SchemaVersion, lock_index_storage_identity,
 };
-use rustok_marketplace_listing::buyer_offer_source::{
-    BuyerOfferObservation, BuyerOfferScope, lock_buyer_offers,
+use rustok_marketplace_listing::{
+    BuyerSellerMatchRequest, BuyerSellerOfferMatch, MarketplaceBuyerSellerMatchPort,
+    buyer_offer_source::{
+        BuyerOfferObservation, BuyerOfferScope, lock_buyer_offer_candidates, lock_buyer_offers,
+    },
 };
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr, Statement,
@@ -115,7 +119,16 @@ pub async fn publish_buyer_offers_to_separate_store(
             .map_err(|_| E::Index)?;
         let deliveries = observations
             .into_iter()
-            .map(|row| offer_delivery(tenant, &schema, &request.scope, channel, row))
+            .map(|row| {
+                offer_delivery(
+                    tenant,
+                    &schema,
+                    request.scope.seller_id,
+                    &request.scope.market_slug,
+                    channel,
+                    row,
+                )
+            })
             .collect::<Result<Vec<_>, _>>()?;
 
         let target = index.begin().await?;
@@ -157,10 +170,175 @@ pub async fn publish_buyer_offers_to_separate_store(
     .map_err(|_| E::Deadline)?
 }
 
+/// Explicit shadow implementation of the existing buyer seller-match port.
+/// Requires a complete Product-admitted candidate set before sorting, paging
+/// or counting. Not registered by runtime defaults; no fallback or publication.
+pub struct SeparateIndexBuyerSellerMatcher {
+    owner: DatabaseConnection,
+    index: DatabaseConnection,
+    index_storage_id: Uuid,
+}
+
+impl SeparateIndexBuyerSellerMatcher {
+    pub fn new(
+        owner: DatabaseConnection,
+        index: DatabaseConnection,
+        index_storage_id: Uuid,
+    ) -> Self {
+        Self {
+            owner,
+            index,
+            index_storage_id,
+        }
+    }
+}
+
+#[async_trait]
+impl MarketplaceBuyerSellerMatchPort for SeparateIndexBuyerSellerMatcher {
+    async fn match_buyer_seller_offers(
+        &self,
+        context: PortContext,
+        request: BuyerSellerMatchRequest,
+    ) -> Result<Vec<BuyerSellerOfferMatch>, PortError> {
+        let invalid = || {
+            PortError::validation(
+                "marketplace_listing.buyer_offer_index_scope_invalid",
+                "A selected PostgreSQL owner, Index and bounded deadline are required",
+            )
+        };
+        let budget = context
+            .deadline_ms
+            .filter(|ms| (1..=30_000).contains(ms))
+            .ok_or_else(invalid)?;
+        let tenant = context
+            .tenant_id
+            .parse::<Uuid>()
+            .ok()
+            .filter(|id| !id.is_nil())
+            .ok_or_else(invalid)?;
+        if self.owner.get_database_backend() != DbBackend::Postgres
+            || self.index.get_database_backend() != DbBackend::Postgres
+            || self.index_storage_id.is_nil()
+        {
+            return Err(invalid());
+        }
+        let timeout = || {
+            PortError::timeout(
+                "marketplace_listing.buyer_offer_index_timeout",
+                "The selected offer verification deadline elapsed",
+            )
+        };
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(budget);
+        let result = tokio::time::timeout_at(deadline, async {
+            let source = self
+                .owner
+                .begin()
+                .await
+                .map_err(|_| unreadable_offer_index())?;
+            source
+                .execute_unprepared("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+                .await
+                .map_err(|_| unreadable_offer_index())?;
+            cap_statement_timeout(&source, budget as i64)
+                .await
+                .map_err(|_| unreadable_offer_index())?;
+            let observations = lock_buyer_offer_candidates(&source, &context, &request).await?;
+            let target = self
+                .index
+                .begin()
+                .await
+                .map_err(|_| unreadable_offer_index())?;
+            cap_statement_timeout(&target, budget as i64)
+                .await
+                .map_err(|_| unreadable_offer_index())?;
+            lock_index_storage_identity(&target, self.index_storage_id)
+                .await
+                .map_err(|_| unreadable_offer_index())?;
+
+            if !observations.is_empty() {
+                let schema = buyer_offer_index_schema().map_err(|_| unreadable_offer_index())?;
+                let mut registry = SchemaRegistry::new();
+                registry
+                    .register_batch([schema.clone()])
+                    .map_err(|_| unreadable_offer_index())?;
+                let deliveries = observations
+                    .iter()
+                    .map(|row| {
+                        offer_delivery(
+                            tenant,
+                            &schema,
+                            request.seller_id,
+                            &request.market_slug,
+                            &request.channel_slug,
+                            *row,
+                        )
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|_| unreadable_offer_index())?;
+                if !PostgresMutationStore::lock_current_deliveries_in_transaction(
+                    &target,
+                    &registry,
+                    &deliveries,
+                )
+                .await
+                .map_err(|_| unreadable_offer_index())?
+                {
+                    // A missing/stale row or receipt is not a confirmed non-match.
+                    return Err(unreadable_offer_index());
+                }
+                source
+                    .execute_unprepared("SELECT 1")
+                    .await
+                    .map_err(|_| unreadable_offer_index())?;
+            }
+            let mut by_variant = observations
+                .into_iter()
+                .map(|row| (row.variant_id, row))
+                .collect::<BTreeMap<_, _>>();
+            let matches = request
+                .candidates
+                .into_iter()
+                .filter_map(|candidate| {
+                    let row = by_variant.remove(&candidate.variant_id)?;
+                    Some(BuyerSellerOfferMatch {
+                        listing_id: row.listing_id,
+                        seller_id: request.seller_id,
+                        candidate,
+                        terms_version: row.eligible_terms_version?,
+                    })
+                })
+                .collect();
+            target
+                .rollback()
+                .await
+                .map_err(|_| unreadable_offer_index())?;
+            source
+                .rollback()
+                .await
+                .map_err(|_| unreadable_offer_index())?;
+            Ok(matches)
+        })
+        .await
+        .map_err(|_| timeout())?;
+        if tokio::time::Instant::now() >= deadline {
+            return Err(timeout());
+        }
+        result
+    }
+}
+
+fn unreadable_offer_index() -> PortError {
+    PortError::unavailable(
+        "marketplace_listing.buyer_offer_index_unverified",
+        "The configured Index could not verify the current offer batch",
+    )
+}
+
 fn offer_delivery(
     tenant_id: Uuid,
     schema: &IndexSchema,
-    scope: &BuyerOfferScope,
+    seller_id: Uuid,
+    market: &str,
     channel: &str,
     observation: BuyerOfferObservation,
 ) -> Result<MutationDelivery, BuyerOfferPublishError> {
@@ -185,10 +363,10 @@ fn offer_delivery(
     let event_id = Uuid::new_v5(&DELIVERY_NAMESPACE, &seed);
     let mutation = if let Some(terms_version) = eligible_terms_version {
         let fields = [
-            ("seller_id", IndexValue::Uuid(scope.seller_id)),
+            ("seller_id", IndexValue::Uuid(seller_id)),
             ("product_id", IndexValue::Uuid(product_id)),
             ("variant_id", IndexValue::Uuid(variant_id)),
-            ("market_slug", IndexValue::String(scope.market_slug.clone())),
+            ("market_slug", IndexValue::String(market.to_owned())),
             ("channel_slug", IndexValue::String(channel.to_owned())),
             (
                 "terms_version",

@@ -1,5 +1,5 @@
 //! Locked, bounded Listing-owned buyer eligibility facts for shadow publication.
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rustok_api::{PortActorKind, PortCallPolicy, PortContext, PortError};
 use rustok_marketplace_seller::{MarketplaceSellerStatus, lock_buyer_seller_revision};
@@ -7,7 +7,8 @@ use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, Statement};
 use uuid::Uuid;
 
 use crate::{
-    MAX_BUYER_SELLER_CANDIDATES, MarketplaceListingApprovalStatus, MarketplaceListingStatus,
+    BUYER_SELLER_MATCH_CLAIM, BuyerSellerMatchRequest, MAX_BUYER_SELLER_CANDIDATES,
+    MarketplaceListingApprovalStatus, MarketplaceListingStatus,
     buyer_seller_match::{has_buyer_terms, valid_slug},
 };
 
@@ -37,73 +38,166 @@ pub async fn lock_buyer_offers(
     context: &PortContext,
     scope: &BuyerOfferScope,
 ) -> Result<Vec<BuyerOfferObservation>, PortError> {
-    context.require_policy(PortCallPolicy::read())?;
-    if context.actor.kind != PortActorKind::Service
-        || context.actor.id.trim().is_empty()
-        || !context
-            .claims
-            .iter()
-            .any(|claim| claim == BUYER_OFFER_PUBLISH_CLAIM)
-    {
-        return Err(PortError::forbidden(
-            "marketplace_listing.buyer_offer_publish_not_admitted",
-            "An admitted offer publisher is required",
-        ));
-    }
-    let invalid = || {
-        PortError::validation(
-            "marketplace_listing.buyer_offer_scope_invalid",
-            "Invalid or unbounded buyer offer scope",
-        )
-    };
+    require_claim(context, BUYER_OFFER_PUBLISH_CLAIM)?;
     let tenant_id = context
         .tenant_id
         .parse::<Uuid>()
         .ok()
         .filter(|id| !id.is_nil())
-        .ok_or_else(invalid)?;
+        .ok_or_else(invalid_scope)?;
     let channel = context
         .channel
         .as_deref()
         .filter(|slug| valid_slug(slug))
-        .ok_or_else(invalid)?;
+        .ok_or_else(invalid_scope)?;
     if transaction.get_database_backend() != DbBackend::Postgres
         || scope.seller_id.is_nil()
         || !valid_slug(&scope.market_slug)
         || !(1..=MAX_BUYER_SELLER_CANDIDATES).contains(&scope.listing_ids.len())
     {
-        return Err(invalid());
+        return Err(invalid_scope());
     }
     let ids = scope.listing_ids.iter().copied().collect::<BTreeSet<_>>();
     if ids.len() != scope.listing_ids.len() || ids.contains(&Uuid::nil()) {
-        return Err(invalid());
+        return Err(invalid_scope());
+    }
+    let rows = lock_scope(
+        transaction,
+        tenant_id,
+        scope.seller_id,
+        &scope.market_slug,
+        channel,
+        &ids,
+        true,
+    )
+    .await?;
+    if rows.len() != ids.len() {
+        return Err(unverified());
+    }
+    Ok(rows)
+}
+
+/// Read a complete Product-admitted batch as of the caller's repeatable owner
+/// snapshot. A missing listing is a non-match; missing terms for a retained
+/// listing are not. Inactive retained listings still require Index tombstones.
+pub async fn lock_buyer_offer_candidates(
+    transaction: &DatabaseTransaction,
+    context: &PortContext,
+    request: &BuyerSellerMatchRequest,
+) -> Result<Vec<BuyerOfferObservation>, PortError> {
+    require_claim(context, BUYER_SELLER_MATCH_CLAIM)?;
+    let tenant = context
+        .tenant_id
+        .parse::<Uuid>()
+        .ok()
+        .filter(|id| !id.is_nil())
+        .ok_or_else(invalid_scope)?;
+    if transaction.get_database_backend() != DbBackend::Postgres
+        || request.seller_id.is_nil()
+        || !valid_slug(&request.market_slug)
+        || !valid_slug(&request.channel_slug)
+        || context.channel.as_deref() != Some(request.channel_slug.as_str())
+        || request.candidates.len() > MAX_BUYER_SELLER_CANDIDATES
+    {
+        return Err(invalid_scope());
+    }
+    let candidates: BTreeMap<_, _> = request
+        .candidates
+        .iter()
+        .map(|candidate| (candidate.variant_id, candidate.product_id))
+        .collect();
+    if candidates.len() != request.candidates.len()
+        || candidates
+            .iter()
+            .any(|(variant, product)| variant.is_nil() || product.is_nil())
+    {
+        return Err(invalid_scope());
+    }
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids = candidates.keys().copied().collect();
+    let rows = lock_scope(
+        transaction,
+        tenant,
+        request.seller_id,
+        &request.market_slug,
+        &request.channel_slug,
+        &ids,
+        false,
+    )
+    .await?;
+    let mut seen = BTreeSet::new();
+    if rows.iter().any(|row| {
+        candidates.get(&row.variant_id) != Some(&row.product_id) || !seen.insert(row.variant_id)
+    }) {
+        return Err(unverified());
+    }
+    Ok(rows)
+}
+
+async fn lock_scope(
+    transaction: &DatabaseTransaction,
+    tenant_id: Uuid,
+    seller_id: Uuid,
+    market: &str,
+    channel: &str,
+    ids: &BTreeSet<Uuid>,
+    by_listing: bool,
+) -> Result<Vec<BuyerOfferObservation>, PortError> {
+    // Pin the resolved tables against DDL, then verify their identity even for
+    // empty selections. An empty shadow table cannot establish a non-match.
+    transaction.execute_unprepared(
+        "LOCK TABLE marketplace_listings, marketplace_listing_terms IN ACCESS SHARE MODE NOWAIT",
+    ).await.map_err(|_| unavailable())?;
+    let current = transaction
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT NOT EXISTS (
+            SELECT 1 FROM unnest(ARRAY['marketplace_listings','marketplace_listing_terms']) name
+            LEFT JOIN pg_catalog.pg_class installed ON installed.oid = pg_catalog.to_regclass(name)
+              AND installed.relnamespace = pg_catalog.to_regnamespace(pg_catalog.current_schema())
+              AND installed.relkind = 'r' AND installed.relpersistence = 'p'
+            WHERE installed.oid IS NULL
+         ) AS current",
+        ))
+        .await
+        .map_err(|_| unavailable())?
+        .ok_or_else(unverified)?;
+    if !current
+        .try_get::<bool>("", "current")
+        .map_err(|_| unverified())?
+    {
+        return Err(unverified());
     }
     let (seller_revision, seller_status) =
-        lock_buyer_seller_revision(transaction, tenant_id, scope.seller_id).await?;
+        lock_buyer_seller_revision(transaction, tenant_id, seller_id).await?;
+    let key = if by_listing {
+        "id"
+    } else {
+        "master_variant_id"
+    };
     let rows = transaction.query_all_raw(Statement::from_sql_and_values(
         DbBackend::Postgres,
-        "SELECT listing.id, listing.master_product_id, listing.master_variant_id,
+        format!("SELECT listing.id, listing.master_product_id, listing.master_variant_id,
                 listing.buyer_revision, listing.status, listing.approval_status,
                 listing.published_at IS NOT NULL AS published,
                 terms.version, terms.pricing_reference, terms.inventory_reference
          FROM marketplace_listings listing
-         JOIN marketplace_listing_terms terms ON terms.tenant_id = listing.tenant_id
-            AND terms.listing_id = listing.id AND terms.version = listing.current_terms_version
+         LEFT JOIN LATERAL (
+             SELECT version, pricing_reference, inventory_reference
+             FROM marketplace_listing_terms
+             WHERE tenant_id = listing.tenant_id AND listing_id = listing.id
+               AND version = listing.current_terms_version
+             FOR SHARE NOWAIT
+         ) terms ON TRUE
          WHERE listing.tenant_id = $1 AND listing.seller_id = $2
            AND listing.market_slug = $3 AND listing.channel_slug = $4
-           AND listing.id IN (SELECT value::uuid FROM pg_catalog.jsonb_array_elements_text($5::jsonb))
-           AND pg_catalog.to_regclass('marketplace_listings') =
-               pg_catalog.to_regclass(pg_catalog.format('%I.marketplace_listings', pg_catalog.current_schema()))
-           AND pg_catalog.to_regclass('marketplace_listing_terms') =
-               pg_catalog.to_regclass(pg_catalog.format('%I.marketplace_listing_terms', pg_catalog.current_schema()))
-         ORDER BY listing.id FOR SHARE OF listing, terms NOWAIT",
-        [tenant_id.into(), scope.seller_id.into(), scope.market_slug.as_str().into(),
-         channel.into(), serde_json::json!(ids).into()],
-    )).await.map_err(|_| PortError::unavailable(
-        "marketplace_listing.buyer_offer_lock_unavailable",
-        "Could not lock the listing owner state",
-    ))?;
-    if rows.len() != ids.len() {
+           AND listing.{key} IN (SELECT value::uuid FROM pg_catalog.jsonb_array_elements_text($5::jsonb))
+         ORDER BY listing.id LIMIT $6 FOR SHARE OF listing NOWAIT"),
+        [tenant_id.into(), seller_id.into(), market.into(), channel.into(), serde_json::json!(ids).into(), (ids.len() as i64 + 1).into()],
+    )).await.map_err(|_| unavailable())?;
+    if rows.len() > ids.len() {
         return Err(unverified());
     }
     rows.into_iter()
@@ -154,6 +248,41 @@ pub async fn lock_buyer_offers(
             })
         })
         .collect()
+}
+
+fn require_claim(context: &PortContext, claim: &str) -> Result<(), PortError> {
+    context.require_policy(PortCallPolicy::read())?;
+    if context.actor.kind == PortActorKind::Service
+        && !context.actor.id.trim().is_empty()
+        && context.claims.iter().any(|candidate| candidate == claim)
+    {
+        return Ok(());
+    }
+    Err(if claim == BUYER_OFFER_PUBLISH_CLAIM {
+        PortError::forbidden(
+            "marketplace_listing.buyer_offer_publish_not_admitted",
+            "An admitted offer publisher is required",
+        )
+    } else {
+        PortError::forbidden(
+            "marketplace_listing.buyer_seller_match_not_admitted",
+            "An admitted buyer catalog service is required",
+        )
+    })
+}
+
+fn invalid_scope() -> PortError {
+    PortError::validation(
+        "marketplace_listing.buyer_offer_scope_invalid",
+        "Invalid or unbounded buyer offer scope",
+    )
+}
+
+fn unavailable() -> PortError {
+    PortError::unavailable(
+        "marketplace_listing.buyer_offer_lock_unavailable",
+        "Could not lock the listing owner state",
+    )
 }
 
 fn unverified() -> PortError {

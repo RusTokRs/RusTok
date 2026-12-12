@@ -54,6 +54,10 @@ impl PostgresMutationStore {
                         "source_version": mutation.source_version(),
                         "schema_fingerprint": schema.fingerprint.to_string(),
                         "record_fingerprint": revision_fingerprint(mutation)?,
+                        "payload": match mutation {
+                            IndexMutation::Upsert { record, .. } => Some(&record.fields),
+                            IndexMutation::Delete { .. } => None,
+                        },
                         "is_deleted": matches!(mutation, IndexMutation::Delete { .. }),
                         "source_name": delivery.source_name(),
                         "delivery_id": delivery.delivery_id(),
@@ -82,7 +86,7 @@ SELECT live.entity_id
 FROM jsonb_to_recordset($1::jsonb) AS expected(
     tenant_id uuid, module_name text, entity_name text, schema_version bigint,
     entity_id uuid, locale_key text, source_version numeric, schema_fingerprint text,
-    record_fingerprint text, is_deleted boolean, source_name text, delivery_id text,
+    record_fingerprint text, payload jsonb, is_deleted boolean, source_name text, delivery_id text,
     payload_hash text
 )
 JOIN index_entities live
@@ -92,7 +96,7 @@ JOIN index_entities live
     AND live.source_version = expected.source_version
     AND live.schema_fingerprint = expected.schema_fingerprint
     AND live.record_fingerprint = expected.record_fingerprint
-    AND live.is_deleted = expected.is_deleted AND (live.payload IS NULL) = expected.is_deleted
+    AND live.is_deleted = expected.is_deleted AND live.payload IS NOT DISTINCT FROM expected.payload
 JOIN index_inbox receipt
     ON receipt.tenant_id = expected.tenant_id AND receipt.source_name = expected.source_name
     AND receipt.delivery_id = expected.delivery_id AND receipt.payload_hash = expected.payload_hash

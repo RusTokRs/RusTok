@@ -57,8 +57,15 @@ changes. The revisions are read under row locks and their sum advances on either
 change. Terms are append-only through Listing commands. Archival/withdrawal is
 retained and produces a tombstone; missing or unverifiable rows reject the
 whole batch. No private references or seller profile fields are projected.
-This is an explicit source for shadow publication, not buyer admission or a
-substitute for Product visibility, Pricing or Inventory.
+For read comparison, `buyer_offer_source::lock_buyer_offer_candidates` uses
+the buyer match claim and the complete, Product-admitted Variant batch, not
+a caller's list of already-matched listings. It includes retained inactive
+listings and distinguishes missing listings in the selected snapshot from
+missing current terms or unverifiable Seller state. The caller must hold a
+repeatable PostgreSQL snapshot for the whole verification. The explicit
+Distribution adapter verifies current rows, payloads and receipts on the
+selected Index before returning matches. This is not a storefront route or
+a substitute for Product visibility, Pricing or Inventory.
 
 ## Platform Capability Bindings
 

@@ -669,8 +669,12 @@ needed for Direct.
       not admission of a live buyer route. A separate publisher can stage
       retained Listing identities in another Index database, including
       withdrawal tombstones when the Seller is suspended without a terms change.
-      Staged data does not establish current buyer visibility on its own.
-      Do not derive eligibility from the Product seller field.
+      The explicit separate-Index matcher verifies the complete owner scope by
+      candidate SKU before ranking or counting. For each retained listing it
+      requires the exact current row or tombstone, stored payload and receipt.
+      Delayed updates or unverifiable owner facts fail the whole match, not a
+      subset or an empty page. Staged data does not establish Product buyer
+      visibility on its own. Do not derive eligibility from the Product seller field.
 
       See the [combined load profile](#m8---commerce-scale-slice) for the
       bounded composition under concurrent readers.
@@ -1173,9 +1177,14 @@ seller/market/channel batch. The non-serving Marketplace publisher holds both
 sets of owner locks while committing the entire batch and its receipts in the
 separate Index. Seller suspension, reactivation, changed terms and archival
 were compared with the buyer seller-match port in the same two-database fixture.
-Missing owner state never becomes a withdrawal. This adds no automatic
-delivery, standalone buyer admission or storefront cutover. The mounted
-storefront stays Direct.
+Missing owner state never becomes a withdrawal. The explicit shadow matcher
+then verifies the separate Index against a complete, Product-admitted batch
+under one bounded call. The same two-database test proves that stale seller or
+Listing revisions, missing terms and a payload mismatch prevent a result;
+after publication the Index agrees with the native buyer match before Price
+ordering, cursor and exact count. This is a bounded comparison, not a
+distributed Commerce snapshot or a storefront cutover. The mounted storefront
+stays Direct.
 
 Run `bash scripts/verify/run-index-m8-evidence.sh --commerce-load` for the
 broad suite plus the bounded combined-query profile. It uses native Product

@@ -1,6 +1,7 @@
 //! One offer lifecycle in the shared two-database M8 scenario.
 use rustok_distribution::marketplace_index::{
-    BuyerOfferPublish, BuyerOfferPublishError, publish_buyer_offers_to_separate_store,
+    BuyerOfferPublish, BuyerOfferPublishError, SeparateIndexBuyerSellerMatcher,
+    publish_buyer_offers_to_separate_store,
 };
 use rustok_marketplace_listing::{
     BUYER_SELLER_MATCH_CLAIM, BuyerSellerCandidate, BuyerSellerMatchRequest,
@@ -17,6 +18,12 @@ pub(super) async fn exercise_offer_publication(
     index: &TestDatabase,
     storage: Uuid,
     owner_url: &str,
+    commerce: (
+        &PostgresIndexQueryPort,
+        &IndexQuery,
+        &StorefrontVariantBasePriceSnapshot,
+        &HashMap<Uuid, i32>,
+    ),
 ) -> TestResult<()> {
     seed_offers(owner).await?;
     assert!(
@@ -130,31 +137,81 @@ pub(super) async fn exercise_offer_publication(
             TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
         )),
     );
+    let (port, query, prices, stock) = commerce;
+    let indexed = SeparateIndexBuyerSellerMatcher::new(owner.clone(), index.query.clone(), storage);
+    let selection = BuyerSellerMatchRequest {
+        seller_id: SELLER,
+        market_slug: MARKET.into(),
+        channel_slug: CHANNEL.into(),
+        candidates: vec![
+            BuyerSellerCandidate {
+                product_id: PRODUCT_A_ID,
+                variant_id: VARIANT_A_ID,
+            },
+            BuyerSellerCandidate {
+                product_id: PRODUCT_B_ID,
+                variant_id: VARIANT_B_ID,
+            },
+            BuyerSellerCandidate {
+                product_id: PRODUCT_A_ID,
+                variant_id: EXTRA_VARIANT_ID,
+            },
+        ],
+    };
+    let read = || indexed.match_buyer_seller_offers(context.clone(), selection.clone());
+    let assert_unverified = || async {
+        let error = read()
+            .await
+            .expect_err("must not turn stale data into a partial match");
+        assert_eq!(
+            error.code,
+            "marketplace_listing.buyer_offer_index_unverified"
+        );
+    };
+    assert_unverified().await;
+    let wrong_index =
+        SeparateIndexBuyerSellerMatcher::new(owner.clone(), index.query.clone(), Uuid::new_v4());
+    assert!(
+        wrong_index
+            .match_buyer_seller_offers(context.clone(), selection.clone())
+            .await
+            .is_err()
+    );
+    let mut wrong_product = selection.clone();
+    wrong_product.candidates[0].product_id = PRODUCT_B_ID;
+    assert!(
+        indexed
+            .match_buyer_seller_offers(context.clone(), wrong_product)
+            .await
+            .is_err()
+    );
+
     let agree = async |expected: &[(Uuid, i32)]| -> TestResult<()> {
         let current = buyer
-            .match_buyer_seller_offers(
-                context.clone(),
-                BuyerSellerMatchRequest {
-                    seller_id: SELLER,
-                    market_slug: MARKET.into(),
-                    channel_slug: CHANNEL.into(),
-                    candidates: vec![
-                        BuyerSellerCandidate {
-                            product_id: PRODUCT_A_ID,
-                            variant_id: VARIANT_A_ID,
-                        },
-                        BuyerSellerCandidate {
-                            product_id: PRODUCT_B_ID,
-                            variant_id: VARIANT_B_ID,
-                        },
-                        BuyerSellerCandidate {
-                            product_id: PRODUCT_A_ID,
-                            variant_id: EXTRA_VARIANT_ID,
-                        },
-                    ],
-                },
-            )
+            .match_buyer_seller_offers(context.clone(), selection.clone())
             .await?;
+        let verified = read().await?;
+        assert_eq!(verified, current);
+        if !verified.is_empty() {
+            let mut eligible = stock.clone();
+            for (variant, quantity) in &mut eligible {
+                if !verified
+                    .iter()
+                    .any(|offer| offer.candidate.variant_id == *variant)
+                {
+                    *quantity = 0;
+                }
+            }
+            let ordered = [
+                (LISTING_B, Decimal::new(1525, 2), PRODUCT_B_ID),
+                (LISTING_A, Decimal::new(2250, 2), PRODUCT_A_ID),
+            ]
+            .into_iter()
+            .filter(|(listing, _, _)| expected.iter().any(|(id, _)| id == listing))
+            .map(|(_, amount, product)| (amount, product))
+            .collect::<Vec<_>>();
+            compare_pages(port, query, prices, &eligible, &ordered).await?;
+        }
         assert_eq!(
             current
                 .iter()
@@ -183,6 +240,18 @@ pub(super) async fn exercise_offer_publication(
     assert_eq!(inbox().await?, 2);
     agree(&[(LISTING_A, 1), (LISTING_B, 1)]).await?;
 
+    // A changed stored payload with its old revision and receipt is not current.
+    for version in [99, 1] {
+        writer.execute_unprepared(&format!(
+            "UPDATE index_entities SET payload = jsonb_set(payload, '{{terms_version,value}}', '{version}')
+             WHERE entity_name = 'buyer-offer' AND entity_id = '{LISTING_A}'"
+        )).await?;
+        if version == 99 {
+            assert_unverified().await;
+        }
+    }
+    agree(&[(LISTING_A, 1), (LISTING_B, 1)]).await?;
+
     let discarded = owner.begin().await?;
     discarded
         .execute_unprepared(&format!(
@@ -201,6 +270,7 @@ pub(super) async fn exercise_offer_publication(
             "UPDATE marketplace_sellers SET status = 'suspended' WHERE id = '{SELLER}'"
         ))
         .await?;
+    assert_unverified().await;
     publish(request.clone()).await?;
     agree(&[]).await?;
     assert_eq!(
@@ -220,6 +290,7 @@ pub(super) async fn exercise_offer_publication(
             Uuid::from_u128(835),
         ))
         .await?;
+    assert_unverified().await;
     publish(request.clone()).await?;
     agree(&[(LISTING_B, 1)]).await?;
     assert_eq!(
@@ -233,6 +304,7 @@ pub(super) async fn exercise_offer_publication(
          published_at = now() WHERE id = '{LISTING_A}'"
         ))
         .await?;
+    assert_unverified().await;
     publish(request.clone()).await?;
     agree(&[(LISTING_A, 2), (LISTING_B, 1)]).await?;
     assert_eq!(
@@ -245,6 +317,7 @@ pub(super) async fn exercise_offer_publication(
             "UPDATE marketplace_listings SET status = 'archived' WHERE id = '{LISTING_A}'"
         ))
         .await?;
+    assert_unverified().await;
     publish(request.clone()).await?;
     agree(&[(LISTING_B, 1)]).await?;
     assert_eq!(
@@ -259,9 +332,20 @@ pub(super) async fn exercise_offer_publication(
         ]
     );
     assert_eq!(inbox().await?, 8);
+    // Missing terms for this retained listing are broken owner data, not a
+    // confirmed zero matches. Never run a page/count with a partial batch.
+    owner
+        .execute_unprepared(&format!(
+            "UPDATE marketplace_listings SET current_terms_version = 3 WHERE id = '{LISTING_B}'"
+        ))
+        .await?;
+    assert_eq!(
+        read().await.expect_err("unverified owner").kind,
+        rustok_api::PortErrorKind::InvariantViolation
+    );
     #[allow(clippy::print_stdout)]
     {
-        println!("M8 federated Marketplace offer publication verified");
+        println!("M8 federated Marketplace offer freshness before sorting and counts verified");
     }
     Ok(())
 }

@@ -242,6 +242,16 @@ async fn exercise(
     )
     .await?;
 
+    #[cfg(feature = "mod-marketplace_listing")]
+    marketplace::exercise_offer_publication(
+        owner,
+        index,
+        storage,
+        _owner_url,
+        (&port, &query, &initial, &quantities),
+    )
+    .await?;
+
     // Once the old witness is admitted, commit through the other connections
     // before the paused read gets to its SQL page or count.
     let (verified, wait_verified) = oneshot::channel();
@@ -332,8 +342,6 @@ async fn exercise(
     let empty = page(&port, stock_query(&query, &after)?, &current).await?;
     assert!(!empty.has_more && empty.next_cursor.is_none());
     assert_ids_ordered(empty, &[], 0);
-    #[cfg(feature = "mod-marketplace_listing")]
-    marketplace::exercise_offer_publication(owner, index, storage, _owner_url).await?;
 
     Ok(())
 }
