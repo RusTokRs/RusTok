@@ -92,6 +92,9 @@ pub fn DataGrid<T: Clone + PartialEq + 'static>(
     /// Emitted in infinite mode when the next chunk should be appended.
     #[props(default)]
     on_load_more: Option<EventHandler<()>>,
+    /// Use numbered pages only for consumers that replace rows on each page.
+    #[props(default = true)]
+    allow_infinite_scroll: bool,
     /// Selectable page sizes.
     #[props(default)]
     page_size_options: Option<Vec<usize>>,
@@ -181,6 +184,9 @@ pub fn DataGrid<T: Clone + PartialEq + 'static>(
     } else {
         *local_pagination.read()
     };
+    if !allow_infinite_scroll {
+        current_pagination.mode = PaginationMode::Paged;
+    }
     if client_side {
         // Deriving the total during rendering (instead of patching it from an
         // effect) keeps SSR correct — effects never run on the server.
@@ -435,6 +441,7 @@ pub fn DataGrid<T: Clone + PartialEq + 'static>(
                 GridPaginationBar {
                     pagination: current_pagination,
                     page_size_options: page_size_options,
+                    allow_infinite_scroll: allow_infinite_scroll,
                     on_page_change: move |requested: usize| {
                         let mut next = current_pagination;
                         next.set_page(requested);
@@ -460,12 +467,14 @@ pub fn DataGrid<T: Clone + PartialEq + 'static>(
                         }
                     },
                     on_mode_change: move |mode: PaginationMode| {
-                        let mut next = current_pagination;
-                        next.set_mode(mode);
-                        apply_pagination(next);
+                        if allow_infinite_scroll {
+                            let mut next = current_pagination;
+                            next.set_mode(mode);
+                            apply_pagination(next);
+                        }
                     },
                     on_load_more: move |_| {
-                        if !current_pagination.has_next {
+                        if !allow_infinite_scroll || !current_pagination.has_next {
                             return;
                         }
                         let mut next = current_pagination;

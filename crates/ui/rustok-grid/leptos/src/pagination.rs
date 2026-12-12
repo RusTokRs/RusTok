@@ -21,13 +21,22 @@ pub fn GridPaginationBar(
     on_page_size_change: Callback<usize>,
     on_mode_change: Callback<PaginationMode>,
     on_load_more: Callback<()>,
-    #[prop(default = true)] allow_infinite_scroll: bool,
+    /// Whether the footer offers the cumulative mode and its load-more controls.
+    #[prop(default = true)]
+    allow_infinite_scroll: bool,
     /// Selectable page sizes. The current page size is always included so the
     /// `<select>` can never end up showing a blank value.
     #[prop(default = None)]
     page_size_options: Option<Vec<usize>>,
 ) -> impl IntoView {
     let messages = StoredValue::new(use_context::<rustok_grid::GridMessages>().unwrap_or_default());
+    let pagination = Signal::derive(move || {
+        let mut state = pagination.get();
+        if !allow_infinite_scroll {
+            state.mode = PaginationMode::Paged;
+        }
+        state
+    });
     let sentinel_ref = NodeRef::<Div>::new();
     // An unset list stays empty here; the core's normalizer is what turns "unset" into the default
     // choices, exactly like every other page-size decision in the grid.

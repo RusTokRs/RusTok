@@ -28,12 +28,19 @@ pub fn GridPaginationBar(
     on_mode_change: EventHandler<PaginationMode>,
     /// Emitted when the next chunk should be appended in infinite mode.
     on_load_more: EventHandler<()>,
+    /// Whether the footer offers the cumulative mode and its load-more controls.
+    #[props(default = true)]
+    allow_infinite_scroll: bool,
     /// Selectable page sizes. The current page size is always included so the
     /// `<select>` can never end up showing a blank value.
     #[props(default)]
     page_size_options: Option<Vec<usize>>,
 ) -> Element {
     let messages = try_consume_context::<rustok_grid::GridMessages>().unwrap_or_default();
+    let mut pagination = pagination;
+    if !allow_infinite_scroll {
+        pagination.mode = PaginationMode::Paged;
+    }
     let current_page = pagination.page;
     let total_pages = pagination.total_pages();
     let total_items = pagination.total;
@@ -148,22 +155,24 @@ pub fn GridPaginationBar(
 
             // Mode switch & page navigation
             nav { class: "flex items-center gap-2", "aria-label": messages.text("grid.pagination"),
-                button {
-                    r#type: "button",
-                    class: "text-[11px] px-2 py-1 rounded border border-border hover:bg-muted font-medium transition-colors text-foreground/80 flex items-center gap-1",
-                    title: messages.text("grid.modeHint"),
-                    onclick: move |_| {
-                        let next_mode = if is_infinite {
-                            PaginationMode::Paged
+                if allow_infinite_scroll {
+                    button {
+                        r#type: "button",
+                        class: "text-[11px] px-2 py-1 rounded border border-border hover:bg-muted font-medium transition-colors text-foreground/80 flex items-center gap-1",
+                        title: messages.text("grid.modeHint"),
+                        onclick: move |_| {
+                            let next_mode = if is_infinite {
+                                PaginationMode::Paged
+                            } else {
+                                PaginationMode::Infinite
+                            };
+                            on_mode_change.call(next_mode);
+                        },
+                        if is_infinite {
+                            {messages.text("grid.modeInfinite")}
                         } else {
-                            PaginationMode::Infinite
-                        };
-                        on_mode_change.call(next_mode);
-                    },
-                    if is_infinite {
-                        {messages.text("grid.modeInfinite")}
-                    } else {
-                        {messages.text("grid.modePaged")}
+                            {messages.text("grid.modePaged")}
+                        }
                     }
                 }
                 {pager}

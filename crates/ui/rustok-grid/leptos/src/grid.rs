@@ -72,7 +72,7 @@ pub fn DataGrid<T, K, KF>(
     /// contract the Dioxus grid exposes, so either host can configure its picker.
     #[prop(optional)]
     page_size_options: Option<Vec<usize>>,
-    /// Hide the cumulative mode for consumers that replace rows on each page.
+    /// Use numbered pages only for consumers that replace rows on each page.
     #[prop(default = true)]
     allow_infinite_scroll: bool,
     #[prop(optional)] on_load_more: Option<Callback<()>>,
@@ -133,6 +133,9 @@ where
     // effects never run on the server.
     let effective_pagination = Signal::derive(move || {
         let mut pagination = local_pagination.get();
+        if !allow_infinite_scroll {
+            pagination.mode = PaginationMode::Paged;
+        }
         if client_side {
             pagination.set_total(data.get().len() as u64);
         }
@@ -321,11 +324,13 @@ where
     });
 
     let handle_mode_change = Callback::new(move |mode: PaginationMode| {
-        local_pagination.update(|pagination| pagination.set_mode(mode));
+        if allow_infinite_scroll {
+            local_pagination.update(|pagination| pagination.set_mode(mode));
+        }
     });
 
     let handle_load_more = Callback::new(move |_| {
-        if !effective_pagination.get_untracked().has_next {
+        if !allow_infinite_scroll || !effective_pagination.get_untracked().has_next {
             return;
         }
         let mut next = effective_pagination.get_untracked().page.saturating_add(1);

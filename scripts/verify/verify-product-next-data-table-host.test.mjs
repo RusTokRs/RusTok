@@ -43,12 +43,14 @@ test("the checked-in tree satisfies every table-host rule", () => {
 });
 
 test("the paginated wrappers are one-liners over the shell with their own configuration", () => {
-  for (const { file, pageSize, debounceMs } of PAGINATED_TABLES) {
+  for (const { file, pageSize, pageSizeConstant, debounceMs } of PAGINATED_TABLES) {
     const content = base.files.get(file);
     assert.ok(content, `${file} must exist`);
     assert.match(content, /DataTableShell/, `${file} must render through the shell`);
     assert.doesNotMatch(content, /useDataTable\(/, `${file} must not call the hook itself`);
-    if (pageSize !== undefined) assert.match(content, new RegExp(`defaultPageSize=\\{${pageSize}\\}`));
+    if (pageSize !== undefined) {
+      assert.match(content, new RegExp(`defaultPageSize=\\{${pageSizeConstant ?? pageSize}\\}`));
+    }
     if (debounceMs !== undefined) assert.match(content, new RegExp(`debounceMs=\\{${debounceMs}\\}`));
   }
 });
@@ -96,7 +98,7 @@ test("a wrapper that loses its page size or debounce is rejected", () => {
   const lostSize = failuresAfter((files) => {
     files.set(
       sized,
-      files.get(sized).replace(new RegExp(`\\s*defaultPageSize=\\{\\d+\\}`), ""),
+      files.get(sized).replace(/\s*defaultPageSize=\{[^}]+\}/, ""),
     );
   });
   assert.ok(find(lostSize, `${sized}: lost its page size`));
@@ -108,6 +110,30 @@ test("a wrapper that loses its page size or debounce is rejected", () => {
     );
   });
   assert.ok(find(lostDebounce, `${debounced}: lost its debounce`));
+});
+
+test("the user directory keeps its shared default page size", () => {
+  const { file, pageSize, pageSizeConstant } = PAGINATED_TABLES.find(
+    ({ pageSizeConstant }) => pageSizeConstant === "USERS_DEFAULT_PAGE_SIZE",
+  );
+  const failures = failuresAfter((files) => {
+    files.set(
+      file,
+      files.get(file).replace(
+        `const ${pageSizeConstant} = ${pageSize};`,
+        `const ${pageSizeConstant} = ${pageSize + 1};`,
+      ),
+    );
+  });
+  assert.ok(find(failures, `${file}: lost its page size`));
+
+  const bypassedDefault = failuresAfter((files) => {
+    files.set(
+      file,
+      files.get(file).replace(`defaultPageSize={${pageSizeConstant}}`, `defaultPageSize={${pageSize}}`),
+    );
+  });
+  assert.ok(find(bypassedDefault, `${file}: lost its page size`));
 });
 
 test("a static table that goes back to its own markup is rejected", () => {

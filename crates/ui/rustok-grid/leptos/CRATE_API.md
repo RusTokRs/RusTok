@@ -17,8 +17,8 @@
 - `GridFilterCell`: Input component for column-level filter values (Text, Select, Range, Boolean).
 - `GridRow`: Table row component rendering cell values and selections.
 - `GridPaginationBar`: Bottom pagination bar rendering page numbers, navigation buttons, and page-size selector.
+  For `DataGrid` and `GridPaginationBar`, `allow_infinite_scroll=false` keeps numbered navigation on the supplied page even when the supplied mode is infinite.
 - `GridCursorPagination`: Previous/next callbacks for a server page without a known total. Pass it to `DataGrid` via `cursor_pagination`.
-- `DataGrid` and `GridPaginationBar` let numbered-page consumers hide the cumulative-mode switch with `allow_infinite_scroll=false`.
 - `DataGrid` retains mounted rows by owner ID and resolves cell data and row actions against the current visible page.
 - `GridToolbar`: Grid action bar for global search, bulk selection actions, and facet toggles.
 - `ColumnResizeHandle`: Pointer and keyboard accessible resize gripper.

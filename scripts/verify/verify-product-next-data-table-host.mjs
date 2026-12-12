@@ -45,6 +45,7 @@ export const HOST_PRIMITIVE_DIRS = [
  *
  * `pageSize`/`debounceMs` are `undefined` when the value matches the shell default, so the wrapper
  * stays a one-liner; a non-default value must be passed explicitly in the wrapper.
+ * A named page size also serves the caller that parses the list query.
  */
 export const PAGINATED_TABLES = [
   {
@@ -65,6 +66,7 @@ export const PAGINATED_TABLES = [
   {
     file: "apps/next-admin/packages/auth/src/users/components/users-table/users-table.tsx",
     pageSize: 12,
+    pageSizeConstant: "USERS_DEFAULT_PAGE_SIZE",
     debounceMs: undefined,
   },
   {
@@ -224,7 +226,7 @@ export function evaluateHostRules({ files, manifests }) {
   }
 
   // 2. Every paginated table is a thin wrapper that keeps its page size and debounce.
-  for (const { file, pageSize, debounceMs } of PAGINATED_TABLES) {
+  for (const { file, pageSize, pageSizeConstant, debounceMs } of PAGINATED_TABLES) {
     const content = source(file);
     if (content === undefined) {
       failures.push(`${file}: paginated table is missing`);
@@ -238,8 +240,16 @@ export function evaluateHostRules({ files, manifests }) {
         failures.push(`${file}: must not keep its own ${forbidden} wiring`);
       }
     }
-    if (pageSize !== undefined && !content.includes(`defaultPageSize={${pageSize}}`)) {
-      failures.push(`${file}: lost its page size (expected defaultPageSize={${pageSize}})`);
+    if (pageSize !== undefined) {
+      const pageSizeProp = pageSizeConstant ?? pageSize;
+      const prop = new RegExp(`\\bdefaultPageSize\\s*=\\s*\\{\\s*${pageSizeProp}\\s*\\}`);
+      const definition = pageSizeConstant
+        ? new RegExp(`\\bconst\\s+${pageSizeConstant}\\s*=\\s*${pageSize}\\s*;`)
+        : null;
+      if (!prop.test(content) || (definition && !definition.test(content))) {
+        const expectedSize = pageSizeConstant ? ` with ${pageSizeConstant} = ${pageSize}` : "";
+        failures.push(`${file}: lost its page size (expected defaultPageSize={${pageSizeProp}}${expectedSize})`);
+      }
     }
     if (debounceMs !== undefined && !content.includes(`debounceMs={${debounceMs}}`)) {
       failures.push(`${file}: lost its debounce (expected debounceMs={${debounceMs}})`);

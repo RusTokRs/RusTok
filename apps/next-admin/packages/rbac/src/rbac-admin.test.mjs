@@ -630,7 +630,7 @@ test('both Users entry points use a single role dialog after the owner capabilit
     assert.doesNotMatch(entry, /listRoles\(|assignUserRole\(/);
   }
   assert.match(dialog, /access\.scope\?\.key\s*!==\s*scope\.key/);
-  assert.match(dialog, /expectedSessionId: sessionId/);
+  assert.match(dialog, /expectedSessionId=\{scope\.sessionId\}/);
   assert.match(dialog, /defaultUserId=\{userId\}/);
   assert.match(cell, /onAssigned=\{onRoleAssigned\}/);
   assert.doesNotMatch(cell, /router\.refresh/);

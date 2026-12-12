@@ -88,3 +88,32 @@ fn cursor_grid_renders_the_complete_server_page_without_a_total() {
     });
     owner.cleanup();
 }
+
+#[test]
+fn numbered_grid_uses_the_current_page_when_infinite_scroll_is_disabled() {
+    use leptos::prelude::*;
+
+    init_executor();
+    let owner = Owner::new();
+    owner.with(|| {
+        let rows = RwSignal::new((1..=25).collect::<Vec<u64>>());
+        let mut state = GridPagination::new(2, 10, 25);
+        state.mode = PaginationMode::Infinite;
+        let pagination = RwSignal::new(state);
+        let html = view! {
+            <DataGrid columns=vec![GridColumnDef::new("id", "ID")]
+                data=rows.into() key_fn=|id: &u64| *id
+                cell_renderer=Callback::new(|(id, _): (u64, String)| view! { <span>{format!("test-row-{id}")}</span> }.into_any())
+                pagination=pagination allow_infinite_scroll=false />
+        }.to_html();
+
+        assert_eq!(html.matches("test-row-").count(), 10);
+        assert!(html.contains("test-row-11</span>"));
+        assert!(html.contains("test-row-20</span>"));
+        assert!(!html.contains("test-row-1</span>"));
+        assert!(html.contains("Previous"));
+        assert!(html.contains("Next"));
+        assert!(!html.contains("Load more"));
+    });
+    owner.cleanup();
+}
