@@ -1,7 +1,7 @@
 use std::{
     collections::HashMap,
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicU64, Ordering},
     },
     time::Duration,
@@ -23,6 +23,7 @@ use rustok_web::HttpError;
 use uuid::Uuid;
 
 use crate::context::TenantContextExt;
+use crate::services::cache_runtime::TenantCacheVersions;
 use crate::services::server_runtime_context::ServerRuntimeContext;
 use crate::services::tenant_locale_generation::TenantLocaleGenerationListenerHandle;
 
@@ -55,80 +56,6 @@ pub struct TenantLocaleCacheStats {
     pub entries: u64,
 }
 
-#[derive(Clone)]
-struct TenantLocaleCacheVersionState {
-    next_version: u64,
-    default_version: u64,
-    tenant_versions: HashMap<Uuid, u64>,
-    exhausted: bool,
-}
-
-impl Default for TenantLocaleCacheVersionState {
-    fn default() -> Self {
-        Self {
-            next_version: 1,
-            default_version: 1,
-            tenant_versions: HashMap::new(),
-            exhausted: false,
-        }
-    }
-}
-
-impl TenantLocaleCacheVersionState {
-    fn token(&self, tenant_id: Uuid) -> Option<u64> {
-        if self.exhausted {
-            return None;
-        }
-        Some(
-            self.tenant_versions
-                .get(&tenant_id)
-                .copied()
-                .unwrap_or(self.default_version),
-        )
-    }
-
-    fn invalidate(&mut self, tenant_id: Uuid, maximum_tenants: usize) -> bool {
-        if self.exhausted {
-            return true;
-        }
-
-        let Some(next_version) = self.next_version.checked_add(1) else {
-            self.exhausted = true;
-            self.tenant_versions.clear();
-            return true;
-        };
-        self.next_version = next_version;
-
-        if !self.tenant_versions.contains_key(&tenant_id)
-            && self.tenant_versions.len() >= maximum_tenants.max(1)
-        {
-            self.default_version = next_version;
-            self.tenant_versions.clear();
-            self.tenant_versions.insert(tenant_id, next_version);
-            return true;
-        }
-
-        self.tenant_versions.insert(tenant_id, next_version);
-        false
-    }
-
-    fn invalidate_all(&mut self) {
-        if self.exhausted {
-            self.tenant_versions.clear();
-            return;
-        }
-
-        let Some(next_version) = self.next_version.checked_add(1) else {
-            self.exhausted = true;
-            self.tenant_versions.clear();
-            return;
-        };
-        self.next_version = next_version;
-        self.default_version = next_version;
-        self.tenant_versions.clear();
-    }
-}
-
 #[derive(Debug, Clone, Eq, Hash, PartialEq)]
 struct TenantLocaleCacheKey {
     tenant_id: Uuid,
@@ -138,8 +65,7 @@ struct TenantLocaleCacheKey {
 #[derive(Clone)]
 struct TenantLocaleCache {
     cache: Cache<TenantLocaleCacheKey, Arc<TenantLocaleSnapshot>>,
-    versions: Arc<Mutex<TenantLocaleCacheVersionState>>,
-    max_tenant_versions: usize,
+    versions: TenantCacheVersions,
     hits: Arc<AtomicU64>,
     misses: Arc<AtomicU64>,
     db_queries: Arc<AtomicU64>,
@@ -165,17 +91,13 @@ impl TenantLocaleCache {
             hits: Arc::new(AtomicU64::new(0)),
             misses: Arc::new(AtomicU64::new(0)),
             db_queries: Arc::new(AtomicU64::new(0)),
-            versions: Arc::new(Mutex::new(TenantLocaleCacheVersionState::default())),
-            max_tenant_versions,
+            versions: TenantCacheVersions::new(max_tenant_versions),
             invalidations: Arc::new(AtomicU64::new(0)),
         }
     }
 
     fn tenant_version(&self, tenant_id: Uuid) -> Option<u64> {
-        self.versions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .token(tenant_id)
+        self.versions.token(tenant_id)
     }
 
     fn cache_key(&self, tenant_id: Uuid, version: u64) -> TenantLocaleCacheKey {
@@ -278,23 +200,15 @@ impl TenantLocaleCache {
     async fn invalidate(&self, tenant_id: Uuid) {
         self.invalidations.fetch_add(1, Ordering::Relaxed);
 
-        let (old_version, invalidate_all) = {
-            let mut versions = self
-                .versions
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let old_version = versions.token(tenant_id);
-            let invalidate_all = versions.invalidate(tenant_id, self.max_tenant_versions);
-            (old_version, invalidate_all)
-        };
+        let invalidation = self.versions.invalidate(tenant_id);
 
-        if invalidate_all {
+        if invalidation.clear_all {
             self.cache.invalidate_all();
             self.cache.run_pending_tasks().await;
             return;
         }
 
-        if let Some(old_version) = old_version {
+        if let Some(old_version) = invalidation.old_version {
             self.cache
                 .invalidate(&self.cache_key(tenant_id, old_version))
                 .await;
@@ -304,30 +218,19 @@ impl TenantLocaleCache {
 
     async fn invalidate_all(&self) {
         self.invalidations.fetch_add(1, Ordering::Relaxed);
-        self.versions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .invalidate_all();
+        self.versions.invalidate_all();
         self.cache.invalidate_all();
         self.cache.run_pending_tasks().await;
     }
 
     #[cfg(test)]
     fn tracked_tenant_versions(&self) -> usize {
-        self.versions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .tenant_versions
-            .len()
+        self.versions.tracked_tenants()
     }
 
     #[cfg(test)]
     fn exhaust_versions(&self) {
-        let mut versions = self
-            .versions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        versions.next_version = u64::MAX;
+        self.versions.exhaust_versions();
     }
 
     fn record_db_query(&self) {
