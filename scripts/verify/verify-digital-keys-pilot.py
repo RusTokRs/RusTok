@@ -63,28 +63,27 @@ SCHEMA_ONLY_CRATES = {
 }
 
 
-def check_outbox_only_graph(name, features, env):
+def outbox_only_graph_violations(features, env):
     edges = run("cargo", "tree", "--locked", "-p", "rustok-server",
                 "--no-default-features", "--features", features,
                 "-e", "normal", "--prefix", "none", "--format", "{p}|{f}",
                 env=env, output=True)
+    violations = set()
     for line in edges.splitlines():
         package, _, active = line.partition("|")
         crate = package.split(" ", 1)[0]
         active_features = set(active.removesuffix(" (*)").split(","))
-        if crate in SCHEMA_ONLY_CRATES:
-            require(active_features == {"migrations"},
-                    f"{name}: {crate} must be schema-only; found {active}")
+        if crate in SCHEMA_ONLY_CRATES and active_features != {"migrations"}:
+            violations.add(f"{crate} must be schema-only; found {active}")
         if crate in {"rustok-iggy", "rustok-iggy-connector", "rustok-outbox"}:
-            require("iggy" not in active_features,
-                    f"{name}: {crate}/iggy is not allowed in an Outbox-only profile")
+            if "iggy" in active_features:
+                violations.add(f"{crate}/iggy")
         if crate == "rustok-events-module":
-            workers = active_features & {"iggy-publisher", "iggy-worker"}
-            require(not workers,
-                    f"{name}: optional Iggy Events workers selected: {sorted(workers)}")
-        require(crate != "iggy",
-                f"{name}: Iggy SDK is not allowed in an Outbox-only profile")
-
+            violations.update(f"{crate}/{feature}"
+                              for feature in active_features & {"iggy-publisher", "iggy-worker"})
+        if crate == "iggy":
+            violations.add("Iggy SDK")
+    return sorted(violations)
 
 
 def build_servers(destination):
@@ -94,6 +93,8 @@ def build_servers(destination):
     env.update(CARGO_TARGET_DIR=str(target))
     env.setdefault("CARGO_BUILD_JOBS", "2")
     revision = run("git", "rev-parse", "HEAD", output=True).strip()
+    selections = []
+    violations = []
     for name, manifest in MANIFESTS.items():
         require(run("git", "rev-parse", "HEAD", output=True).strip() == revision,
                 "checkout changed while building the pilot profiles")
@@ -105,10 +106,16 @@ def build_servers(destination):
         if name == "seller":
             expected |= {"mod-digiseller_connector"}
         require(set(features.split(",")) == expected, f"{name}: unexpected pilot feature set: {features}")
-        check_outbox_only_graph(name, features, env)
+        violations.extend(f"[{name}] {edge}" for edge in outbox_only_graph_violations(features, env))
+        selections.append((name, features, env.copy()))
+
+    require(not violations, "Unexpected optional dependencies before build:\n" + "\n".join(violations))
+    for name, features, build_env in selections:
+        require(run("git", "rev-parse", "HEAD", output=True).strip() == revision,
+                "checkout changed while building the pilot profiles")
         print(f"[{name}] building {features}", flush=True)
         run("cargo", "build", "--locked", "-p", "rustok-server", "--bin", "rustok-server",
-            "--no-default-features", "--features", features, env=env)
+            "--no-default-features", "--features", features, env=build_env)
         shutil.copy2(target / "debug/rustok-server", destination / name)
     require(run("git", "rev-parse", "HEAD", output=True).strip() == revision,
             "checkout changed while building the pilot profiles")

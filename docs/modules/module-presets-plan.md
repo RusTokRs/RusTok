@@ -110,6 +110,30 @@ owners still expose their migration history only through their runtime package
 (e.g. Product, Pricing and Content). Keep upgrade history available when
 splitting those boundaries; do not remove migrations to trim a build.
 
+### Events transport dependency map
+
+CodeGraph caller and implementation edges were checked against source and
+the normal Cargo feature graph. The current leak has three compile-time
+roots in [the server manifest](../../apps/server/Cargo.toml): direct
+\`rustok-iggy\` defaults, Events \`profile-control → iggy-worker → iggy-publisher\`,
+and Outbox's \`iggy\` feature (also enabled by \`profile-control\`). The direct
+Iggy Connector migration feature preserves schema; it is not sufficient to
+explain the broker SDK. The pilot preflight reports all detected edges for
+all three profiles before starting any server build.
+
+| Boundary | Current paths | Separation |
+| --- | --- | --- |
+| Startup and shutdown | [app runtime](../../apps/server/src/services/app_runtime.rs) → [event transport factory](../../apps/server/src/services/event_transport_factory.rs); starts the native Iggy profile and the legacy relay; [app lifecycle](../../apps/server/src/services/app_lifecycle.rs) admits and supervises background work | Keep ordinary startup on Events + Outbox; inject an explicitly installed transport adapter. The host supplies lifecycle and storage, not broker implementation. |
+| Profile changes and recovery | [delivery settings](../../apps/server/src/services/event_delivery_settings_service.rs) → Events retirement and [journal rebind](../../apps/server/src/services/journal_rebind_preflight.rs) | Keep the durable profile and integration state; require the optional adapter for broker-specific operations. Never silently redirect an admitted Iggy route to Outbox. |
+| Broker consumers and diagnostics | [Forum search](../../apps/server/src/services/forum_search_contract_consumer.rs), [Social Graph index](../../apps/server/src/services/social_graph_index_worker.rs), and [DLQ observer](../../apps/server/src/services/event_dlq_duplicate_alert_observer.rs) | Preserve owner handlers and evidence; register broker cursor drivers only with the adapter. Keep SQL queue health separate from Iggy health. |
+| Configuration and admin | [Iggy settings](../../apps/server/src/services/iggy_connector_settings_service.rs), connector control and GraphQL status | Expose neutral Events state in Core; broker settings and readiness are optional adapter operations. |
+
+Business producers use the Events transactional writer; do not introduce a
+second bus, bypass the owner transaction, or remove historical migrations
+to trim the native build. Acceptance is absence of the broker SDK, Iggy
+publisher and worker features from Core's normal graph, plus a working
+Outbox restart and explicit refusal of an Iggy route without the adapter.
+
 ## 1. Accepted product rules
 
 There are exactly two module kinds: Core (system) and Optional. A preset is a selection aid, not a third kind, a module, an installation edition, a dependency owner or a lifecycle entity.
@@ -605,8 +629,8 @@ cargo test -p rustok-server --no-default-features --test platform_composition_bu
    Do not fix the negative cases by adding Content to Core or the CRM preset.
 5. **MP-03 and MP-05. Prove Core isolation.** Trace the normal and build
    dependency graphs beyond server aliases. The [server](../../apps/server/Cargo.toml)
-   links Flex and Iggy infrastructure, [Modules](../../crates/modules/rustok-modules/Cargo.toml)
-   selects the Events Iggy publisher, [MCP](../../crates/modules/rustok-mcp/Cargo.toml)
+   links Flex and Iggy infrastructure; [Modules](../../crates/modules/rustok-modules/Cargo.toml)
+   selects the Iggy publisher only with an explicit feature. [MCP](../../crates/modules/rustok-mcp/Cargo.toml)
    imports Alloy unconditionally and [AI server](../../crates/modules/rustok-ai/Cargo.toml)
    selects Alloy. Gate owner implementations and workers on reviewed membership.
    Keep the neutral sandbox, manual Translation and Outbox operational. Account
