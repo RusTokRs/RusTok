@@ -3,13 +3,13 @@ use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_ui_routing::{use_route_query_value, use_route_query_writer};
-use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
+use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
 use rustok_ui_core::{AdminQueryKey, UiRouteContext};
 use rustok_ui_leptos::{Button, ButtonVariant, Size};
 
 use crate::core::{
     MediaAdminBusyKey, MediaDetailLabels, MediaListCardLabels, MediaTranslationFormState,
-    MediaUsageLabels, is_busy_key, media_admin_context_error, media_detail_lines,
+    MediaUsageLabels, media_admin_context_error, media_detail_lines, media_has_next_page,
     media_list_card_view_model, media_upload_success_state, media_usage_stat_cards,
     page_count_label, selected_translation_form_state,
 };
@@ -44,6 +44,12 @@ pub fn MediaAdmin() -> impl IntoView {
     let query_writer = use_route_query_writer();
     let token = use_token();
     let tenant = use_tenant();
+    let auth = use_auth();
+    // Only the non-secret Auth generation and tenant enter resource output.
+    let scope = Signal::derive(move || {
+        let stamp = auth.client_scope();
+        (stamp.generation, stamp.is_ready(), tenant.get())
+    });
     let badge_text = t(ui_locale.as_deref(), "media.badge", "media");
     let title_text = t(ui_locale.as_deref(), "media.title", "Media Library");
     let subtitle_text = t(
@@ -127,16 +133,26 @@ pub fn MediaAdmin() -> impl IntoView {
     let file_input: NodeRef<html::Input> = NodeRef::new();
 
     let library = loaded_resource(
-        move || (token.get(), tenant.get(), page.get(), refresh_nonce.get()),
-        move |(token_value, tenant_value, page_value, _)| async move {
-            transport::fetch_media_library(page_value, 12, token_value, tenant_value).await
+        move || (token.get(), scope.get(), page.get(), refresh_nonce.get()),
+        move |(token_value, loaded_scope, page_value, nonce)| async move {
+            let result = if loaded_scope.1 {
+                transport::fetch_media_library(page_value, 12, token_value, loaded_scope.2.clone()).await
+            } else {
+                Err(ApiError::Validation("Media session is not ready".into()))
+            };
+            (loaded_scope, page_value, nonce, result)
         },
     );
 
     let usage = loaded_resource(
-        move || (token.get(), tenant.get(), refresh_nonce.get()),
-        move |(token_value, tenant_value, _)| async move {
-            transport::fetch_media_usage(token_value, tenant_value).await
+        move || (token.get(), scope.get(), refresh_nonce.get()),
+        move |(token_value, loaded_scope, nonce)| async move {
+            let result = if loaded_scope.1 {
+                transport::fetch_media_usage(token_value, loaded_scope.2.clone()).await
+            } else {
+                Err(ApiError::Validation("Media session is not ready".into()))
+            };
+            (loaded_scope, nonce, result)
         },
     );
 
@@ -144,18 +160,19 @@ pub fn MediaAdmin() -> impl IntoView {
         move || {
             (
                 token.get(),
-                tenant.get(),
+                scope.get(),
                 selected_media_id.get(),
                 refresh_nonce.get(),
             )
         },
-        move |(token_value, tenant_value, media_id, _)| async move {
-            match media_id {
-                Some(media_id) => {
-                    transport::fetch_media_detail(media_id, token_value, tenant_value).await
+        move |(token_value, loaded_scope, media_id, nonce)| async move {
+            let result = match media_id.clone() {
+                Some(id) if loaded_scope.1 => {
+                    transport::fetch_media_detail(id, token_value, loaded_scope.2.clone()).await
                 }
-                None => Ok(None),
-            }
+                _ => Ok(None),
+            };
+            (loaded_scope, media_id, nonce, result)
         },
     );
 
@@ -163,18 +180,19 @@ pub fn MediaAdmin() -> impl IntoView {
         move || {
             (
                 token.get(),
-                tenant.get(),
+                scope.get(),
                 selected_media_id.get(),
                 refresh_nonce.get(),
             )
         },
-        move |(token_value, tenant_value, media_id, _)| async move {
-            match media_id {
-                Some(media_id) => {
-                    transport::fetch_media_translations(media_id, token_value, tenant_value).await
+        move |(token_value, loaded_scope, media_id, nonce)| async move {
+            let result = match media_id.clone() {
+                Some(id) if loaded_scope.1 => {
+                    transport::fetch_media_translations(id, token_value, loaded_scope.2.clone()).await
                 }
-                None => Ok(Vec::new()),
-            }
+                _ => Ok(Vec::new()),
+            };
+            (loaded_scope, media_id, nonce, result)
         },
     );
 
@@ -188,17 +206,38 @@ pub fn MediaAdmin() -> impl IntoView {
         );
     });
 
+    let translation_ready = Signal::derive(move || {
+        let current = scope.get();
+        let selected = selected_media_id.get();
+        current.1 && selected.is_some() && translations.get().is_some_and(|(loaded, id, nonce, result)| {
+            loaded == current && id == selected && nonce == refresh_nonce.get() && result.is_ok()
+        })
+    });
+    let has_next = Signal::derive(move || {
+        library.get().is_some_and(|(loaded, loaded_page, nonce, result)| {
+            loaded == scope.get() && loaded_page == page.get() && nonce == refresh_nonce.get()
+                && result.is_ok_and(|payload| media_has_next_page(loaded_page, 12, payload.total))
+        })
+    });
     Effect::new(move |_| {
-        if let Some(Ok(items)) = translations.get() {
-            let form_state = selected_translation_form_state(&items, &selected_locale.get());
-            set_title.set(form_state.title);
-            set_alt_text.set(form_state.alt_text);
-            set_caption.set(form_state.caption);
-        }
+        let current = scope.get();
+        let selected = selected_media_id.get();
+        let locale = selected_locale.get();
+        let form_state = match translations.get() {
+            Some((loaded, id, nonce, Ok(items))) if current.1 && loaded == current
+                && id == selected && nonce == refresh_nonce.get() =>
+                selected_translation_form_state(&items, &locale),
+            _ => MediaTranslationFormState::empty(),
+        };
+        set_title.set(form_state.title);
+        set_alt_text.set(form_state.alt_text);
+        set_caption.set(form_state.caption);
     });
 
     let upload_ui_locale = ui_locale.clone();
     let upload_selected = move |_| {
+        let started_scope = scope.get_untracked();
+        if !started_scope.1 || busy_key.get_untracked().is_some() { return; }
         set_upload_error.set(None);
         let upload_ui_locale = upload_ui_locale.clone();
         let upload_query_writer = upload_query_writer.clone();
@@ -214,18 +253,27 @@ pub fn MediaAdmin() -> impl IntoView {
         let tenant_value = tenant.get_untracked();
         set_busy_key.set(Some(MediaAdminBusyKey::Upload.as_storage_key()));
         spawn_local(async move {
-            match read_selected_file(input).await {
+            let file = read_selected_file(input).await;
+            if scope.try_get_untracked().as_ref() != Some(&started_scope) {
+                let _ = set_busy_key.try_set(None);
+                return;
+            }
+            match file {
                 Ok(Some(file)) => {
-                    match transport::upload_media(
+                    let result = transport::upload_media(
                         file.name,
                         file.content_type,
                         file.bytes,
                         token_value,
                         tenant_value,
-                    )
-                    .await
-                    {
+                    ).await;
+                    if scope.try_get_untracked().as_ref() != Some(&started_scope) {
+                        let _ = set_busy_key.try_set(None);
+                        return;
+                    }
+                    match result {
                         Ok(item) => {
+                            set_page.set(1);
                             let upload_state = media_upload_success_state(item.id);
                             set_selected_media_id.set(Some(upload_state.selected_media_id.clone()));
                             if upload_state.should_refresh {
@@ -267,6 +315,9 @@ pub fn MediaAdmin() -> impl IntoView {
     let translation_ui_locale = ui_locale.clone();
     let save_translation = move |ev: SubmitEvent| {
         ev.prevent_default();
+        let started_scope = scope.get_untracked();
+        if !started_scope.1 || busy_key.get_untracked().is_some()
+            || !translation_ready.get_untracked() { return; }
         set_mutation_error.set(None);
         let translation_ui_locale = translation_ui_locale.clone();
         let Some(media_id) = selected_media_id.get_untracked() else {
@@ -287,8 +338,12 @@ pub fn MediaAdmin() -> impl IntoView {
         .to_upsert_payload(selected_locale.get_untracked());
         set_busy_key.set(Some(MediaAdminBusyKey::Translation.as_storage_key()));
         spawn_local(async move {
-            match transport::upsert_translation(media_id, payload, token_value, tenant_value).await
-            {
+            let result = transport::upsert_translation(media_id, payload, token_value, tenant_value).await;
+            if scope.try_get_untracked().as_ref() != Some(&started_scope) {
+                let _ = set_busy_key.try_set(None);
+                return;
+            }
+            match result {
                 Ok(_) => set_refresh_nonce.update(|value| *value += 1),
                 Err(err) => set_mutation_error.set(Some(format!(
                     "{}: {err}",
@@ -305,6 +360,8 @@ pub fn MediaAdmin() -> impl IntoView {
 
     let delete_ui_locale = ui_locale.clone();
     let delete_selected = move |_| {
+        let started_scope = scope.get_untracked();
+        if !started_scope.1 || busy_key.get_untracked().is_some() { return; }
         set_mutation_error.set(None);
         let delete_ui_locale = delete_ui_locale.clone();
         let delete_query_writer = delete_query_writer.clone();
@@ -317,10 +374,18 @@ pub fn MediaAdmin() -> impl IntoView {
             MediaAdminBusyKey::Delete(media_id.clone()).as_storage_key(),
         ));
         spawn_local(async move {
-            match transport::delete_media(media_id, token_value, tenant_value).await {
+            let result = transport::delete_media(media_id.clone(), token_value, tenant_value).await;
+            if scope.try_get_untracked().as_ref() != Some(&started_scope) {
+                let _ = set_busy_key.try_set(None);
+                return;
+            }
+            match result {
                 Ok(true) => {
-                    delete_query_writer.clear_key(AdminQueryKey::MediaId.as_str());
-                    set_selected_media_id.set(None);
+                    if selected_media_id.get_untracked().as_deref() == Some(media_id.as_str()) {
+                        delete_query_writer.clear_key(AdminQueryKey::MediaId.as_str());
+                        set_selected_media_id.set(None);
+                    }
+                    set_page.set(1);
                     set_refresh_nonce.update(|value| *value += 1);
                 }
                 Ok(false) => set_mutation_error.set(Some(t(
@@ -356,7 +421,9 @@ pub fn MediaAdmin() -> impl IntoView {
             </header>
 
             <Suspense fallback=move || view! { <div class="h-24 animate-pulse rounded-2xl bg-muted"></div> }>
-                {move || usage.get().map(render_usage)}
+                {move || usage.get().and_then(|(loaded, nonce, result)| {
+                    (loaded == scope.get() && loaded.1 && nonce == refresh_nonce.get()).then(|| render_usage(result))
+                })}
             </Suspense>
 
             <section class="rounded-2xl border border-border bg-card p-6 shadow-sm">
@@ -376,7 +443,7 @@ pub fn MediaAdmin() -> impl IntoView {
                         <button
                             type="button"
                             class="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-60"
-                            disabled=move || is_busy_key(busy_key.get().as_deref(), MediaAdminBusyKey::Upload)
+                            disabled=move || !scope.get().1 || busy_key.get().is_some()
                             on:click=upload_selected
                         >
                             {upload_action.clone()}
@@ -403,7 +470,10 @@ pub fn MediaAdmin() -> impl IntoView {
                                 {move || page_count_label(&page_label_template, page.get())}
                             </span>
                             <Button variant=ButtonVariant::Outline size=Size::Sm
-                                on_click=Box::new(move || set_page.update(|value| *value += 1))
+                                disabled=move || !has_next.get()
+                                on_click=Box::new(move || {
+                                    if has_next.get_untracked() { set_page.update(|value| *value = value.saturating_add(1)); }
+                                })
                             >
                                 {next_label.clone()}
                             </Button>
@@ -411,7 +481,10 @@ pub fn MediaAdmin() -> impl IntoView {
                     </div>
                     <Suspense fallback=move || view! { <div class="h-64 animate-pulse rounded-xl bg-muted"></div> }>
                         {move || {
-                            library.get().map(|result| match result {
+                            library.get().and_then(|(loaded, loaded_page, nonce, result)| {
+                                if loaded != scope.get() || !loaded.1 || loaded_page != page.get()
+                                    || nonce != refresh_nonce.get() { return None; }
+                                Some(match result {
                                 Ok(payload) => view! {
                                     <div class="space-y-3">
                                         <div class="text-sm text-muted-foreground">
@@ -435,6 +508,7 @@ pub fn MediaAdmin() -> impl IntoView {
                                     </div>
                                 }.into_any(),
                                 Err(err) => render_error_view(media_admin_context_error(&load_library_error, err).message),
+                                })
                             })
                         }}
                     </Suspense>
@@ -446,7 +520,7 @@ pub fn MediaAdmin() -> impl IntoView {
                         <button
                             type="button"
                             class="rounded-lg border border-destructive/40 px-3 py-2 text-sm text-destructive disabled:opacity-60"
-                            disabled=move || selected_media_id.get().is_none()
+                            disabled=move || !scope.get().1 || busy_key.get().is_some() || selected_media_id.get().is_none()
                             on:click=delete_selected
                         >
                             {detail_delete.clone()}
@@ -454,12 +528,16 @@ pub fn MediaAdmin() -> impl IntoView {
                     </div>
                     <Suspense fallback=move || view! { <div class="h-72 animate-pulse rounded-xl bg-muted"></div> }>
                         {move || {
-                            detail.get().map(|result| match result {
+                            detail.get().and_then(|(loaded, id, nonce, result)| {
+                                if loaded != scope.get() || !loaded.1 || id != selected_media_id.get()
+                                    || nonce != refresh_nonce.get() { return None; }
+                                Some(match result {
                                 Ok(Some(item)) => view! { <MediaDetailCard item=item /> }.into_any(),
                                 Ok(None) => view! {
                                     <div class="rounded-xl border border-dashed border-border px-4 py-8 text-sm text-muted-foreground">{detail_empty.clone()}</div>
                                 }.into_any(),
                                 Err(err) => render_error_view(media_admin_context_error(&load_detail_error, err).message),
+                                })
                             })
                         }}
                     </Suspense>
@@ -484,7 +562,10 @@ pub fn MediaAdmin() -> impl IntoView {
                         </div>
                         <Suspense fallback=move || view! { <div class="h-20 animate-pulse rounded-xl bg-muted"></div> }>
                             {move || {
-                                translations.get().map(|result| match result {
+                                translations.get().and_then(|(loaded, id, nonce, result)| {
+                                    if loaded != scope.get() || !loaded.1 || id != selected_media_id.get()
+                                        || nonce != refresh_nonce.get() { return None; }
+                                    Some(match result {
                                     Ok(items) => view! {
                                         <div class="mb-4 flex flex-wrap gap-2">
                                             {items.into_iter().map(|item| {
@@ -507,6 +588,7 @@ pub fn MediaAdmin() -> impl IntoView {
                                         </div>
                                     }.into_any(),
                                     Err(err) => render_error_view(media_admin_context_error(&load_translations_error, err).message),
+                                    })
                                 })
                             }}
                         </Suspense>
@@ -515,23 +597,26 @@ pub fn MediaAdmin() -> impl IntoView {
                                 class="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
                                 placeholder=translation_title_placeholder.clone()
                                 prop:value=title
+                                disabled=move || !translation_ready.get() || busy_key.get().is_some()
                                 on:input=move |ev| set_title.set(event_target_value(&ev))
                             />
                             <input
                                 class="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
                                 placeholder=translation_alt_placeholder.clone()
                                 prop:value=alt_text
+                                disabled=move || !translation_ready.get() || busy_key.get().is_some()
                                 on:input=move |ev| set_alt_text.set(event_target_value(&ev))
                             />
                             <textarea
                                 class="min-h-24 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
                                 prop:value=caption
+                                disabled=move || !translation_ready.get() || busy_key.get().is_some()
                                 on:input=move |ev| set_caption.set(event_target_value(&ev))
                             />
                             <button
                                 type="submit"
                                 class="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-60"
-                                disabled=move || is_busy_key(busy_key.get().as_deref(), MediaAdminBusyKey::Translation)
+                                disabled=move || !translation_ready.get() || busy_key.get().is_some()
                             >
                                 {translation_save.clone()}
                             </button>

@@ -40,3 +40,5 @@ files do not consume picker slots. Filename search applies on the server across 
 whole filtered library and returns to page one when the search is applied. The picker
 returns only a Media UUID; the consuming
 owner must still validate that reference before writing it.
+
+Library pagination stops at the current server total; successful uploads/deletes return to page one. Mutations are exclusive within the view and ignore completion from a superseded Auth scope or tenant. Translation edits require the current successful translation read. Library, usage, detail, translation and picker resources carry non-secret scope and request identity, not credentials; stale results cannot be selected or applied. These are client presentation fences, not server authorization. Browser verification remains pending.

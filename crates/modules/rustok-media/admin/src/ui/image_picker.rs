@@ -1,9 +1,9 @@
 use leptos::prelude::*;
-use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
+use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
 use rustok_ui_core::UiRouteContext;
 use rustok_ui_leptos::{Button, ButtonVariant, Size};
 
-use crate::{core::pickable_image, i18n::t, transport};
+use crate::{core::{media_has_next_page, pickable_image}, i18n::t, transport};
 
 const PAGE_SIZE: i32 = 12;
 
@@ -34,6 +34,11 @@ pub fn MediaImagePicker(on_pick: Callback<String>, disabled: Signal<bool>) -> im
     let retry = RwSignal::new(0_u64);
     let token = use_token();
     let tenant = use_tenant();
+    let auth = use_auth();
+    let scope = Signal::derive(move || {
+        let stamp = auth.client_scope();
+        (stamp.generation, stamp.is_ready(), tenant.get())
+    });
     let apply_search = move || {
         if disabled.get_untracked() {
             return;
@@ -50,18 +55,18 @@ pub fn MediaImagePicker(on_pick: Callback<String>, disabled: Signal<bool>) -> im
                 query.get(),
                 retry.get(),
                 token.get(),
-                tenant.get(),
+                scope.get(),
             )
         },
-        |(open, selected_query, _, token, tenant)| async move {
-            if !open {
+        |(open, selected_query, revision, token, loaded_scope)| async move {
+            if !open || !loaded_scope.1 {
                 return None;
             }
             let term = (!selected_query.1.is_empty()).then(|| selected_query.1.clone());
             let result =
-                transport::fetch_media_images(selected_query.0, PAGE_SIZE, token, tenant, term)
+                transport::fetch_media_images(selected_query.0, PAGE_SIZE, token, loaded_scope.2.clone(), term)
                     .await;
-            Some((selected_query, result))
+            Some((selected_query, loaded_scope, revision, result))
         },
     );
 
@@ -69,9 +74,9 @@ pub fn MediaImagePicker(on_pick: Callback<String>, disabled: Signal<bool>) -> im
         <div class="space-y-2">
             <button type="button" class="rounded-md border px-3 py-1 text-sm"
                 aria-expanded=move || opened.get().to_string()
-                disabled=move || disabled.get()
+                disabled=move || disabled.get() || !scope.get().1
                 on:click=move |_| {
-                    if disabled.get_untracked() { return; }
+                    if disabled.get_untracked() || !scope.get_untracked().1 { return; }
                     if opened.get_untracked() { opened.set(false); }
                     else {
                         draft_search.set(String::new());
@@ -104,10 +109,11 @@ pub fn MediaImagePicker(on_pick: Callback<String>, disabled: Signal<bool>) -> im
                 <Suspense fallback=move || view! { <p role="status">{loading_label.get_value()}</p> }>
                     {move || library.get().map(|result| {
                         let (empty_label, previous_label, next_label) = labels.get_value();
-                        let Some((loaded_query, result)) = result else {
+                        let Some((loaded_query, loaded_scope, revision, result)) = result else {
                             return ().into_any();
                         };
-                        if loaded_query != query.get() {
+                        if loaded_query != query.get() || loaded_scope != scope.get() || !loaded_scope.1
+                            || revision != retry.get() {
                             return view! { <p role="status">{loading_label.get_value()}</p> }.into_any();
                         }
                         let library = match result {
@@ -124,8 +130,7 @@ pub fn MediaImagePicker(on_pick: Callback<String>, disabled: Signal<bool>) -> im
                             }.into_any(),
                         };
                         let current = loaded_query.0;
-                        let has_next = u64::from(current as u32) * u64::from(PAGE_SIZE as u32) < library.total
-                            && current < i32::MAX;
+                        let has_next = media_has_next_page(current, PAGE_SIZE, library.total);
                         let images = library.items.into_iter().filter(pickable_image).collect::<Vec<_>>();
                         view! {
                             <div class="rounded-md border p-3 space-y-3">
@@ -138,6 +143,7 @@ pub fn MediaImagePicker(on_pick: Callback<String>, disabled: Signal<bool>) -> im
                                             image.original_name
                                         };
                                         let loaded_query = loaded_query.clone();
+                                        let loaded_scope = loaded_scope.clone();
                                         view! {
                                             <li class="min-w-0">
                                                 <Button variant=ButtonVariant::Outline size=Size::Sm
@@ -145,7 +151,9 @@ pub fn MediaImagePicker(on_pick: Callback<String>, disabled: Signal<bool>) -> im
                                                     disabled
                                                     on_click=Box::new(move || {
                                                         if disabled.get_untracked() || !opened.get_untracked()
-                                                            || loaded_query != query.get_untracked() { return; }
+                                                            || loaded_query != query.get_untracked()
+                                                            || scope.try_get_untracked().as_ref() != Some(&loaded_scope)
+                                                            || revision != retry.get_untracked() { return; }
                                                         on_pick.run(image.id.clone());
                                                         opened.set(false);
                                                     })>
