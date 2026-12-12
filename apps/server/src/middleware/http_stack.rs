@@ -312,9 +312,17 @@ async fn enforce_request_timeout(
         // Do not resume admission or a handler after the deadline just
         // because its wake reached us before the timer wake.
         if tokio::time::Instant::now() >= deadline || timer.as_mut().poll(cx).is_ready() {
+            return Poll::Ready(timeout_response());
+        }
+
+        let outcome = response.as_mut().poll(cx);
+        // A single poll can run past the deadline without yielding (for
+        // example, while preparing a large synchronous response). Do not
+        // publish a late response or wait for another wake after expiry.
+        if tokio::time::Instant::now() >= deadline {
             Poll::Ready(timeout_response())
         } else {
-            response.as_mut().poll(cx)
+            outcome
         }
     })
     .await
@@ -721,6 +729,24 @@ mod tests {
         })
         .await;
         assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT);
+    }
+
+    #[tokio::test]
+    async fn handler_poll_that_crosses_deadline_cannot_publish_a_late_response() {
+        let polled = std::cell::Cell::new(false);
+        let response = enforce_request_timeout(Duration::from_millis(100), async {
+            polled.set(true);
+            // Deliberately do not yield to Tokio during this handler poll.
+            std::thread::sleep(Duration::from_millis(150));
+            (StatusCode::OK, "late success").into_response()
+        })
+        .await;
+
+        assert!(polled.get(), "handler must start before the deadline");
+        assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT);
+        let body = to_bytes(response.into_body(), 4096).await.unwrap();
+        let error: rustok_web::ErrorBody = serde_json::from_slice(&body).unwrap();
+        assert_eq!(error.code, "timeout");
     }
 
     #[tokio::test]
