@@ -21,7 +21,7 @@ pub mod entities;
 pub mod error;
 #[cfg(feature = "server")]
 pub mod graphql;
-#[cfg(feature = "server")]
+#[cfg(feature = "migrations")]
 pub mod migration;
 #[cfg(feature = "migrations")]
 pub mod migrations;
@@ -47,7 +47,7 @@ pub use dto::{
 pub use error::{WorkflowError, WorkflowResult};
 #[cfg(feature = "server")]
 pub use graphql::{WorkflowMutation, WorkflowQuery};
-#[cfg(feature = "server")]
+#[cfg(feature = "migrations")]
 pub use migration::{WorkflowPhase4Migration, WorkflowsMigration};
 #[cfg(feature = "server")]
 pub use module::WorkflowModule;
