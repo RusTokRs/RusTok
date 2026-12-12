@@ -629,6 +629,17 @@ against an already committed external GC delete claim. The latter requires a
 separate durable hold/collection admission protocol. Regression assertions
 are authored but not executed; PostgreSQL concurrency remains unverified.
 
+### Artifact lifecycle command replay
+
+Activation, deactivation, direct/transition rollback and uninstall bind the
+durable receipt to the authenticated actor as well as the existing scope and
+operation preconditions. A different actor cannot replay the receipt by
+reusing its key. Trace, correlation and free-text reason remain audit data.
+Activation discovers only the scoped installation slug before acquiring
+the serving fence, then checks the receipt again before loading mutable
+admission facts. Exact retries return the original result without another
+event. No schema or receipt backfill.
+
 ### Transition-scoped rollback identity
 
 Transition rollback resolves the activation and current authorization terms

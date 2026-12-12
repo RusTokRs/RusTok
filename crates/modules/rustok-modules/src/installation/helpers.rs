@@ -27,6 +27,40 @@ pub(super) fn scope_kind_and_optional_tenant(
     }
 }
 
+// Only immutable identity may be discovered before the serving fence.
+pub(super) async fn load_scoped_installation_slug(
+    transaction: &DatabaseTransaction,
+    backend: SupportedBackend,
+    installation_id: Uuid,
+    scope: &ModuleInstallationScope,
+) -> Result<String, ModuleInstallationError> {
+    let (scope_kind, tenant_id) = scope_kind_and_optional_tenant(scope);
+    let scope_predicate = installation_scope_predicate(backend, 2, 3);
+    let row = transaction
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT installation.slug FROM module_artifact_installations installation \
+                 WHERE installation.installation_id = {} AND {scope_predicate}",
+                backend.placeholder(1),
+            ),
+            vec![
+                backend.uuid_value(installation_id),
+                scope_kind.into(),
+                backend.optional_uuid_value(tenant_id),
+            ],
+        ))
+        .await
+        .map_err(|error| ModuleInstallationError::Store(error.to_string()))?
+        .ok_or_else(|| {
+            ModuleInstallationError::AdmissionRevisionConflict(
+                "installation is absent or outside the requested scope".into(),
+            )
+        })?;
+    row.try_get("", "slug")
+        .map_err(|error| ModuleInstallationError::Store(error.to_string()))
+}
+
 pub(super) fn installation_scope_predicate(
     backend: SupportedBackend,
     scope_kind_index: usize,

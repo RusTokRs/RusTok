@@ -573,6 +573,15 @@ async fn rollback_replays_an_exact_command_after_the_source_state_changes() {
         .expect("activate predecessor");
     assert_eq!(predecessor_activation.predecessor_installation_id, None);
     assert_eq!(predecessor_activation.installation_revision, 2);
+    assert!(matches!(
+        store
+            .activate_artifact(ArtifactActivationRequest {
+                context: receipt_retry_as_different_actor(&predecessor_activation_request.context),
+                ..predecessor_activation_request.clone()
+            })
+            .await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(_))
+    ));
     assert_eq!(
         store
             .activate_artifact(predecessor_activation_request.clone())
@@ -891,9 +900,26 @@ async fn rollback_replays_an_exact_command_after_the_source_state_changes() {
     assert_eq!(result.target_installation_id, predecessor.installation_id);
     assert_eq!(result.source_revision, 3);
     assert_eq!(result.target_revision, 4);
+    assert!(matches!(
+        store
+            .rollback_artifact(ArtifactRollbackRequest {
+                context: receipt_retry_as_different_actor(&request.context),
+                ..request.clone()
+            })
+            .await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(_))
+    ));
     assert_eq!(
         store
-            .rollback_artifact(request.clone())
+            .rollback_artifact(ArtifactRollbackRequest {
+                context: ModuleCommandContext {
+                    trace_id: "test:retried-rollback".to_string(),
+                    correlation_id: Uuid::new_v4(),
+                    ..request.context.clone()
+                },
+                reason: "retry after a lost response".to_string(),
+                ..request.clone()
+            })
             .await
             .expect("idempotent rollback"),
         result
@@ -1061,6 +1087,15 @@ async fn test_transition_rollback_operation_resolves_and_recovers_predecessor() 
         .rollback_transition_operation(request.clone())
         .await
         .expect("rollback transition operation succeeds");
+    assert!(matches!(
+        store
+            .rollback_transition_operation(TransitionRollbackRequest {
+                context: receipt_retry_as_different_actor(&request.context),
+                ..request.clone()
+            })
+            .await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(_))
+    ));
     assert_eq!(
         store
             .rollback_transition_operation(request.clone())

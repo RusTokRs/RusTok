@@ -3054,6 +3054,10 @@ runtime admission or replay. Keep parallel same-key DB tests beside sequential r
   toggle the new revision changed the command fingerprint, so a retry conflicted
   with its own receipt. Blindly accepting the old receipt can also conceal a later
   opposite toggle.
+- **Artifact lifecycle:** Bind the receipt to the authenticated actor, not
+  just the scope and key. An activation retry rechecks the receipt after
+  acquiring the serving fence and before reading mutable admission facts.
+  Trace, correlation and free-text reason do not redefine the command.
 - **Canonical solution:** Recover the immutable revision from the owner's exact
   receipt and verify all command identity fields; fail when historical evidence
   is absent. Handle a same-key admission racing the initial lookup. If the caller

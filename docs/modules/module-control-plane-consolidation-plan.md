@@ -1941,8 +1941,9 @@ The owner boundary is fixed by the [module artifact rollback ADR](../../DECISION
   binding removal. It requires an active installation, rejects an active direct
   dependent in the same scope, transitions the admission to `inactive`, and
   writes its audit/outbox fact atomically without deleting CAS, data, or
-  rollback evidence. A replay must match the full immutable command
-  (installation, revision, actor, and reason), never merely an idempotency key.
+  rollback evidence. A replay must match the immutable command (scope,
+  installation, revision and actor), never merely an idempotency key.
+  Reason, trace and correlation are retained as audit evidence.
 - [x] Artifact tenant enablement and disable preserve installation and data.
   They write only tenant intent in a separate scoped lifecycle record through
   expected-revision CAS, record actor/reason/idempotency metadata, and publish
