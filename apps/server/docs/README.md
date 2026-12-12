@@ -1972,6 +1972,15 @@ tests for long chains and context-sensitive cycles are present but unrun.
   This is an observation fence, not a synchronous cross-replica freshness
   guarantee; focused failure and recovery regressions are unrun.
   Listener supervisors can report failure outside the async transition gate.
+  In Redis-configured mode, locale generation trust expires 35 seconds
+  after the start of the most recent successful observation (30-second
+  reconciliation cadence plus five seconds of I/O allowance). A live but
+  stalled listener cannot keep admitting cached locale snapshots beyond
+  that window. Existing middleware bypasses the cache and reads the owner;
+  successful recovery clears the old local entries before restoring trust.
+  Memory-only deployments retain event-driven readiness without an artificial
+  remote verification deadline. Focused mode/freshness regression authored,
+  not executed.
   A monotonic failure epoch now fences readiness publication from older
   in-flight observations. Recovering trust clears every local locale cache
   generation even when the durable generation is unchanged or the successful
