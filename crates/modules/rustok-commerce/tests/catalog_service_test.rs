@@ -124,16 +124,18 @@ async fn seed_test_variant_axis(
     (attribute_id, option_ids)
 }
 
+fn test_schema_service(db: &DatabaseConnection) -> ProductCatalogSchemaService {
+    ProductCatalogSchemaService::new(db.clone(), mock_transactional_event_bus()).with_taxonomy_port(
+        rustok_distribution::in_process_product_taxonomy_port(db.clone()),
+    )
+}
+
 async fn seed_test_structural_category(
     db: &DatabaseConnection,
     tenant_id: Uuid,
     code: &str,
 ) -> Uuid {
-    let event_bus = mock_transactional_event_bus();
-    let schema_service = ProductCatalogSchemaService::new(db.clone(), event_bus)
-        .with_taxonomy_port(rustok_distribution::in_process_product_taxonomy_port(
-            db.clone(),
-        ));
+    let schema_service = test_schema_service(db);
     let category = schema_service
         .create_category(
             tenant_id,
@@ -517,25 +519,25 @@ async fn test_update_product_success() {
         }]),
         seller_id: Patch::Keep,
         vendor: Patch::Set("Updated Vendor".to_string()),
-        product_type: Patch::Set("Digital".to_string()),
+        product_type: Patch::Set("Physical".to_string()),
         shipping_profile_slug: Patch::Keep,
         primary_category_id: Patch::Keep,
         brands: None,
         tags: None,
         status: Some(ProductStatus::Active),
         metadata: None,
-        expected_revision: None,
+        expected_revision: Some(product.revision),
     };
 
     let result = service
         .update_product(tenant_id, actor_id, product.id, update_input)
         .await;
 
-    assert!(result.is_ok());
+    assert!(result.is_ok(), "{result:?}");
     let updated = result.unwrap();
     assert_eq!(updated.translations[0].title, "Updated Product");
     assert_eq!(updated.vendor, Some("Updated Vendor".to_string()));
-    assert_eq!(updated.product_type, Some("Digital".to_string()));
+    assert_eq!(updated.product_type, Some("Physical".to_string()));
     assert_eq!(updated.status, ProductStatus::Active);
 }
 
@@ -1529,8 +1531,8 @@ async fn test_product_with_empty_vendor() {
 }
 
 #[tokio::test]
-async fn test_variant_digital_product() {
-    let (_db, service) = setup().await;
+async fn test_digital_product_is_refused_without_fulfillment_owner() {
+    let (db, service) = setup().await;
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
 
@@ -1541,10 +1543,16 @@ async fn test_variant_digital_product() {
 
     let result = service.create_product(tenant_id, actor_id, input).await;
 
-    assert!(result.is_ok());
-    let product = result.unwrap();
-    assert_eq!(product.product_type, Some("Digital".to_string()));
-    assert_eq!(product.variants[0].weight, None);
+    assert!(matches!(result, Err(CommerceError::Validation(message))
+        if message.contains("until digital fulfillment is supported")));
+    assert!(
+        entities::product::Entity::find()
+            .filter(entities::product::Column::TenantId.eq(tenant_id))
+            .all(&db)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -1755,6 +1763,8 @@ async fn update_product_refuses_a_stale_predecessor_revision() {
 #[tokio::test]
 async fn lifecycle_transitions_bump_the_revision_and_clear_patches_drop_shadows() {
     let (_db, service) = setup().await;
+    let service =
+        service.with_shipping_profile_port(std::sync::Arc::new(ShippingAdmission::default()));
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
 
@@ -1947,7 +1957,7 @@ async fn reattached_product_and_variant_values_cannot_be_cleared_as_detached() {
     let (db, service) = setup().await;
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
-    let schema = ProductCatalogSchemaService::new(db.clone(), mock_transactional_event_bus());
+    let schema = test_schema_service(&db);
     let category_id = seed_test_structural_category(&db, tenant_id, "value-category").await;
     let (attribute_id, _) = seed_test_variant_axis(&db, tenant_id, "material", &[]).await;
     db.execute_raw(sea_orm::Statement::from_sql_and_values(
@@ -2404,7 +2414,7 @@ async fn atomic_editor_create_publishes_with_required_locales_and_replays_one_re
             .await
             .expect("all initial values must precede the final publication gate");
     assert_eq!(created.status, ProductStatus::Active);
-    let schema = ProductCatalogSchemaService::new(db.clone(), mock_transactional_event_bus());
+    let schema = test_schema_service(&db);
     for (locale, text) in [("en", "cotton"), ("fr", "coton")] {
         let values = schema
             .load_product_attribute_values(tenant_id, created.id, locale)
@@ -2468,7 +2478,7 @@ async fn atomic_editor_update_commits_category_document_values_and_publication_t
         .await
         .unwrap();
     assert_eq!(replay.revision, updated.revision);
-    let schema = ProductCatalogSchemaService::new(db, mock_transactional_event_bus());
+    let schema = test_schema_service(&db);
     let values = schema
         .load_product_attribute_values(tenant_id, created.id, "en")
         .await
@@ -2509,13 +2519,16 @@ async fn atomic_editor_late_batch_failure_rolls_back_document_category_and_earli
             },
         )
         .await;
-    assert!(matches!(failed, Err(CommerceError::Validation(_))));
+    assert!(
+        matches!(failed, Err(CommerceError::Validation(_))),
+        "{failed:?}"
+    );
     let unchanged = service.get_product(tenant_id, created.id).await.unwrap();
     assert_eq!(
         serde_json::to_value(&unchanged).unwrap(),
         serde_json::to_value(&created).unwrap()
     );
-    let schema = ProductCatalogSchemaService::new(db, mock_transactional_event_bus());
+    let schema = test_schema_service(&db);
     assert!(
         schema
             .load_product_attribute_values(tenant_id, created.id, "en")
@@ -2539,10 +2552,11 @@ async fn atomic_editor_invalid_create_leaves_no_product_or_variant() {
         editor_value_batch("en", attribute_id, "first value"),
         editor_value_batch("en", attribute_id, "ambiguous duplicate"),
     ];
-    assert!(matches!(
-        service.create_product(tenant_id, actor_id, input).await,
-        Err(CommerceError::Validation(_))
-    ));
+    let result = service.create_product(tenant_id, actor_id, input).await;
+    assert!(
+        matches!(result, Err(CommerceError::Validation(_))),
+        "{result:?}"
+    );
     assert_eq!(
         entities::product::Entity::find()
             .filter(entities::product::Column::TenantId.eq(tenant_id))
@@ -2575,7 +2589,7 @@ async fn standalone_attribute_write_invalidates_an_older_atomic_document_draft()
         .create_product(tenant_id, actor_id, input)
         .await
         .unwrap();
-    let schema = ProductCatalogSchemaService::new(db.clone(), mock_transactional_event_bus());
+    let schema = test_schema_service(&db);
     schema
         .save_product_attribute_values(
             tenant_id,
@@ -3148,6 +3162,7 @@ async fn nullable_variant_patches_preserve_clear_set_and_replay_without_shipping
     assert_eq!(kept.weight, initial.weight);
     assert_eq!(kept.weight_unit, initial.weight_unit);
     let clear = UpdateVariantInput {
+        expected_revision: Some(kept.revision),
         sku: Patch::Clear,
         barcode: Patch::Clear,
         shipping_profile_slug: Patch::Clear,
@@ -3182,6 +3197,7 @@ async fn nullable_variant_patches_preserve_clear_set_and_replay_without_shipping
     );
     policy.mode.store(0, Ordering::SeqCst);
     let set = UpdateVariantInput {
+        expected_revision: Some(cleared.revision),
         sku: Patch::Set("NEW-SKU".into()),
         barcode: Patch::Set("0456".into()),
         shipping_profile_slug: Patch::Set(" EXPRESS ".into()),

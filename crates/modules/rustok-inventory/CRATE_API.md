@@ -449,6 +449,9 @@ positive Variant/product-parent/item identity. Parent tenant proof is structural
 eligibility; canonical tenant ownership is immutable and its read must not invert Product locks.
 Missing or ambiguous items/levels refuse; no legacy scalar,
 implicit identity creation, warehouse creation or first-level fallback supplies proof.
+Product must also pass the quantity snapshot observed by its caller. The shared writer
+compares it with the locked available quantity before admitting even a no-op. A quantity
+snapshot does not replace the separate Variant revision required for catalog edits.
 
 At most 4096 complete levels (plus one overflow sentinel) are discovered. Original tenant-owned
 locations, including the frozen current owner-default candidate, lock in UUID order before a

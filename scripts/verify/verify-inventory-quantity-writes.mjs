@@ -13,6 +13,9 @@ const repository = path.resolve(
 );
 export const files = {
   plan: "crates/modules/rustok-inventory/src/services/quantity.rs",
+  productReferences: "crates/modules/rustok-product/src/services/catalog_references.rs",
+  currentEventDigests: "crates/libs/rustok-events/contracts/event-contract-digests.json",
+  historicalEventDigests: "crates/modules/rustok-inventory/contracts/evidence/source-history-event-digests.json",
   pure: "crates/modules/rustok-inventory/src/services/quantity/tests.rs",
   native: "crates/modules/rustok-inventory/src/services/inventory.rs",
   bootstrap: "crates/modules/rustok-inventory/src/services/bootstrap.rs",
@@ -99,6 +102,28 @@ export function verifyInventoryQuantityWrites({ root = repository } = {}) {
       cursor = next;
     }
   };
+  for (const [name, marker] of [
+    ["variant_info_query", "product_variant::Column::TenantId.eq(tenant_id)"],
+    ["reservation_variant_query", "variant_info_query(tenant_id, variant_id)"],
+    ["reservation_variant_query", "query.lock_exclusive()"],
+    ["product_in_tenant", "product::Column::TenantId.eq(tenant_id)"],
+  ])
+    require(body(source.productReferences, name), marker, "owner-scoped Variant and parent proof");
+  ordered(
+    body(source.productReferences, "lock_variant_reference_with_parent_proof_in_tx"),
+    [
+      "reservation_variant_query(txn.get_database_backend(), tenant_id, variant_id)?",
+      "read_variant_reference(txn, query).await?",
+      "product_in_tenant(tenant_id, variant.product_id)",
+      "if parent_id != Some(variant.product_id)",
+      "return Ok(VariantLockLookup::ParentUnverified)",
+      "Ok(VariantLockLookup::Found(variant))",
+    ],
+    "prove the original tenant-owned parent before admitting the Variant",
+  );
+  require(body(source.plan, "ensure_expected_quantity_matches"),
+    "expected_quantity.is_some_and(|expected| expected != current_quantity)",
+    "reject a stale quantity snapshot");
   const load = body(source.plan, "load");
   for (const marker of [
     "MAX_QUANTITY_LEVELS: usize = 4096",
@@ -139,9 +164,8 @@ export function verifyInventoryQuantityWrites({ root = repository } = {}) {
   ordered(
     load,
     [
-      "product_variant::Column::TenantId.eq(tenant_id)",
-      "product::Column::TenantId.eq(tenant_id)",
-      "parent != Some(product_id)",
+      "lock_variant_reference_with_parent_proof_in_tx(txn, tenant_id, variant_id).await?",
+      "VariantLockLookup::ParentUnverified",
       "inventory_item_write_query",
       "level_query(item_id)",
       "find_default_location_in_tx",
@@ -149,6 +173,7 @@ export function verifyInventoryQuantityWrites({ root = repository } = {}) {
       "let levels = current_read",
       "Level::binding",
       "available_quantity",
+      "ensure_expected_quantity_matches(before, expected_quantity)?",
       "before == after",
       "candidate.ok_or",
       "stocked_target",
@@ -184,6 +209,8 @@ export function verifyInventoryQuantityWrites({ root = repository } = {}) {
       "event.validate()",
       "inventory_level::Entity::update_many()",
       "updated.rows_affected != 1",
+      "if saved != self.expected_levels",
+      "crate::source_history::record_changed(",
       ".publish_in_tx(",
     ],
     "no-op/preflight/exact-effect/publication",
@@ -229,15 +256,17 @@ export function verifyInventoryQuantityWrites({ root = repository } = {}) {
   ), "Change::Adjust(input.adjustment)", "native adjust delegation");
   const bootstrap = body(source.bootstrap, "update_initial_quantity_in_tx");
   for (const marker of [
-    "super::quantity::write_quantity",
+    "super::quantity::write_quantity_with_expected(",
     "txn, events, tenant_id, actor_id, variant_id",
-    "Change::Set(quantity)",
+    "Change::Set(quantity), Some(expected_quantity)",
   ])
     require(bootstrap, marker, "real Product owner hook");
   require(source.bootstrap, "txn: &sea_orm::DatabaseTransaction", "concrete caller transaction");
   for (const marker of ["Entity::", ".commit()", "return Ok(())"])
     forbid(bootstrap, marker, "no arbitrary first-level/silent hook");
-  require(source.commands, /update_initial_quantity_in_tx\(\s*&txn,\s*tenant_id,\s*actor_id,\s*variant_id,\s*quantity,?\s*\)/, "real Product current context");
+  require(body(source.commands, "update_variant"),
+    /update_initial_quantity_in_tx\(\s*&txn,\s*tenant_id,\s*actor_id,\s*variant_id,\s*quantity,\s*input\.expected_inventory_quantity\.ok_or_else/,
+    "Product passes the original quantity snapshot inside the caller transaction");
   ordered(
     body(source.commands, "update_variant"),
     [
@@ -250,7 +279,7 @@ export function verifyInventoryQuantityWrites({ root = repository } = {}) {
     "Product response is read and sealed on the caller transaction",
   );
   for (const marker of [
-    "port.load_available_quantities(conn.as_inventory_connection(), &variant_ids)",
+    "port.load_available_quantities( conn.as_inventory_connection(), tenant_id, &variant_ids,",
     "inventory_quantity: available_inventory",
   ])
     require(body(
@@ -331,13 +360,34 @@ export function verifyInventoryQuantityWrites({ root = repository } = {}) {
   const nodeDefinitions = (source.companion.match(/^test\(/gm) ?? []).length;
   if (nodeDefinitions !== 10)
     failures.push("missing Node regression definitions");
-  for (const [name, expected] of Object.entries(packet.preserved_hashes ?? {}))
-    if (
-      crypto.createHash("sha256").update(read(name)).digest("hex") !== expected
-    )
+  for (const [name, expected] of Object.entries(packet.preserved_hashes ?? {})) {
+    if (name === files.currentEventDigests) {
+      // The packet records a dirty-entry checksum and, separately, the verified
+      // historical canonical digest. Do not treat either as today's release digest.
+      if (expected !== "ffac583414ce80ce8a229f18f6ebc2399bd729fe5488c6c61f71ab6a88e367f0")
+        failures.push("historical dirty-entry checksum was rewritten");
+      continue;
+    }
+    if (crypto.createHash("sha256").update(read(name)).digest("hex") !== expected)
       failures.push(`preserved contract/migration changed: ${name}`);
-  if (Object.keys(packet.preserved_hashes ?? {}).length !== 14)
+  }
+  if (Object.keys(packet.preserved_hashes ?? {}).length !== 14 ||
+      !Object.hasOwn(packet.preserved_hashes ?? {}, files.currentEventDigests))
     failures.push("missing preserved event/migration hashes");
+  const historicalHash = crypto.createHash("sha256").update(source.historicalEventDigests).digest("hex");
+  if (historicalHash !== packet.static_checks?.canonical_event_digest_unchanged)
+    failures.push("verified historical canonical digest was rewritten");
+  // The release artifact can legitimately advance. Its exact contract digests
+  // are independently generated and checked by rustok-events/canonical_contracts.
+  try {
+    const release = JSON.parse(source.currentEventDigests);
+    if (release.format_version !== 1 || ![
+      "registry", "root_event", "root_envelope", "contract_payload", "contract_envelope",
+    ].every((key) => /^sha256:[0-9a-f]{64}$/.test(release[key])))
+      failures.push("invalid current Events release digest shape");
+  } catch {
+    failures.push("invalid current Events release digest JSON");
+  }
   for (const [key, text] of [
     ["inventory", source.registry],
     ["product", source.productRegistry],
@@ -353,6 +403,7 @@ export function verifyInventoryQuantityWrites({ root = repository } = {}) {
     tests_executed: false,
     runtime_verified: false,
     generic_index_complete: false,
+    dirty_entry_digest_verified: false,
   };
 }
 
@@ -366,6 +417,6 @@ if (
     process.exitCode = 1;
   } else
     console.log(
-      "✔ Inventory quantity source contract; 33 Rust/10 Node definitions unrun; compiler, SQL, concurrency, revisions and Index remain pending",
+      "✔ Inventory quantity source contract; historical canonical digest verified; dirty-entry digest bytes not attested; source guard does not certify runtime or Index",
     );
 }
