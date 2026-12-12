@@ -581,8 +581,10 @@ Production database validation now requires an explicit URL-authority host; a
 query-only `host` parameter cannot substitute for it. Authority hosts and
 query overrides are checked for loopback, socket and placeholder targets.
 These targets are rejected independently of the database name, including
-when only a query override points to a prohibited endpoint. Non-production
-endpoint policy is unchanged. Regression sources added; tests remain unrun.
+when only a query override points to a prohibited endpoint. IPv4-mapped IPv6
+addresses are classified by their canonical IPv4 identity, consistently with
+request trust. Non-production endpoint policy is unchanged. Regression sources
+added; tests remain unrun.
 
 SuperAdmin bootstrap, installer configuration, runtime host mode, event
 delivery profile and Alloy sandbox endpoint handling now fail closed on
@@ -1344,7 +1346,9 @@ The configured issuer string is preserved exactly in JWTs and discovery.
 JWT-only deployments retain their independent issuer policy.
 Unspecified bind addresses (IPv4 `0.0.0.0` and IPv6 `[::]`) are
 rejected even when supplied as explicit CORS entries: they are network
-listeners, not browser-authorized origins. Explicit environment and settings
+listeners, not browser-authorized origins. IPv4-mapped unspecified IPv6
+addresses are also rejected; other explicitly configured origins retain their
+existing policy. Explicit environment and settings
 entries reach the same origin validator without bind-host rewriting.
 Validation rejects raw non-origin components before URL normalization can
 erase them (including dot-segment paths, backslashes and control characters).
