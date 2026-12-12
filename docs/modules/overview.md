@@ -25,8 +25,8 @@ For platform modules, there are only two categories:
 - `Optional`
 
 The selected build manifest defines module membership. The tables below
-show the stock [modules.toml](../../modules.toml). The [Digital Keys profiles](module-presets-plan.md#current-pilot-and-digital-keys)
-select additional owners explicitly. Only the project variant selects DigiSeller.
+show the stock [modules.toml](../../modules.toml). The [Digital Case profile](module-presets-plan.md#current-pilot-and-digital-case)
+explicitly adds Digital Keys, Accounting, Media and DigiSeller to Core.
 
 It is important to distinguish:
 
@@ -72,6 +72,7 @@ The [Module presets ADR](../../DECISIONS/2026-12-08-module-presets.md) retains o
 | `search` | `rustok-search` | — |
 | `outbox` | `rustok-outbox` | — |
 | `events` | `rustok-events-module` | — |
+| `iggy_connector` | `rustok-iggy-connector` | — |
 | `tenant` | `rustok-tenant` | — |
 | `rbac` | `rustok-rbac` | — |
 | `translation` | `rustok-translation` | — |
@@ -135,7 +136,6 @@ The [Module presets ADR](../../DECISIONS/2026-12-08-module-presets.md) retains o
 | Slug | Crate | Runtime | Required |
 |---|---|---|---|
 | `ai` | `rustok-ai` | `extension` | false |
-| `iggy_connector` | `rustok-iggy-connector` | `extension` | false |
 <!-- @generated:module-topology-end -->
 
 Capability extensions are deployment-scoped, globally active when compiled and are

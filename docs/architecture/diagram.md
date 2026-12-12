@@ -38,6 +38,7 @@ graph TD
         CORE_SEARCH["search (rustok-search)"]
         CORE_OUTBOX["outbox (rustok-outbox)"]
         CORE_EVENTS["events (rustok-events-module)"]
+        CORE_IGGY_CONNECTOR["iggy_connector (rustok-iggy-connector)"]
         CORE_TENANT["tenant (rustok-tenant)"]
         CORE_RBAC["rbac (rustok-rbac)"]
         CORE_TRANSLATION["translation (rustok-translation)"]
@@ -63,13 +64,6 @@ graph TD
         OPT_PAYMENT["payment"]
         OPT_FULFILLMENT["fulfillment"]
         OPT_COMMERCE["commerce"]
-        OPT_MARKETPLACE_SELLER["marketplace_seller"]
-        OPT_MARKETPLACE_LISTING["marketplace_listing"]
-        OPT_MARKETPLACE_ALLOCATION["marketplace_allocation"]
-        OPT_MARKETPLACE_COMMISSION["marketplace_commission"]
-        OPT_MARKETPLACE_BALANCE["marketplace_balance"]
-        OPT_MARKETPLACE_PAYOUT["marketplace_payout"]
-        OPT_MARKETPLACE["marketplace"]
         OPT_ACCOUNTING["accounting"]
         OPT_MODERATION["moderation"]
         OPT_BLOG["blog"]
@@ -104,7 +98,6 @@ graph TD
 
     subgraph Extensions["Capability extensions (runtime = \"extension\")"]
         EXT_AI["ai (rustok-ai)"]
-        EXT_IGGY_CONNECTOR["iggy_connector (rustok-iggy-connector)"]
     end
 
     subgraph Foundations["Platform foundation & shared libraries"]
