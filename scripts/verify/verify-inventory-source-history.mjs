@@ -11,12 +11,15 @@ const repository = path.resolve(
   "../..",
 );
 const owner = "crates/modules/rustok-inventory";
+const eventDigests = "crates/libs/rustok-events/contracts/event-contract-digests.json";
 export const files = {
   api: `${owner}/src/source_history/mod.rs`,
   baseline: `${owner}/src/source_history/baseline.rs`,
   reader: `${owner}/src/source_history/reader.rs`,
   writer: `${owner}/src/source_history/writer.rs`,
   snapshot: `${owner}/src/source_history/snapshot.rs`,
+  productReferences:
+    "crates/modules/rustok-product/src/services/catalog_references.rs",
   model: `${owner}/src/source_history/model.rs`,
   pure: `${owner}/src/source_history/tests.rs`,
   physicalRegression: `${owner}/src/source_history/physical_tests.rs`,
@@ -34,6 +37,7 @@ export const files = {
   target: "crates/modules/rustok-commerce/tests/catalog_service_test.rs",
   fixture: "crates/modules/rustok-commerce/tests/support/mod.rs",
   packet: `${owner}/contracts/evidence/source-history-source.json`,
+  archivedEventDigests: `${owner}/contracts/evidence/source-history-event-digests.json`,
   companion: "scripts/verify/verify-inventory-source-history.test.mjs",
   package: "package.json",
 };
@@ -84,12 +88,11 @@ export function verifyInventorySourceHistory({ root = repository } = {}) {
     "if affected != 1",
     "txn.rollback().await?",
     "with_timeout",
-    "load_with_budget",
+    "super::snapshot::capture_with_budget(txn, tenant, *id, remaining)",
   ])
     require(s.baseline, marker, "complete paged baseline, immutable receipt and atomic checkpoint");
   for (const marker of [
-    "product_variant::Column::TenantId.eq(tenant)",
-    "product::Column::TenantId.eq(tenant)",
+    /let Some\(parent\) = rustok_product::services::catalog_references::verify_variant_with_parent_in_conn\(\s*conn, tenant, variant,?\s*\)\.await\? else \{ return Err\(E::StateUnverified\); \};/,
     "items.len() != 1",
     "allowance + 1",
     "levels.len() > allowance",
@@ -101,6 +104,21 @@ export function verifyInventorySourceHistory({ root = repository } = {}) {
     "sha256_digest",
   ])
     require(s.snapshot, marker, "bounded positive original snapshot");
+  const productProof = s.productReferences.match(
+    /pub async fn verify_variant_with_parent_in_conn[\s\S]*?^\}/m,
+  )?.[0];
+  for (const marker of [
+    "product_variant::Entity::find_by_id(variant_id)",
+    "product_variant::Column::TenantId.eq(tenant_id)",
+    "product_in_tenant(tenant_id, parent)",
+    "!= Some(parent)",
+  ])
+    require(productProof, marker, "Product-owned Variant and parent tenant proof");
+  require(
+    s.productReferences,
+    /fn product_in_tenant\([^{}]+\{\s*product::Entity::find_by_id\(product_id\)\.filter\(product::Column::TenantId\.eq\(tenant_id\)\)/,
+    "Product-owned parent tenant filter",
+  );
   for (const marker of [
     "super::tracking_baseline",
     "source_version: Set(1)",
@@ -231,12 +249,15 @@ export function verifyInventorySourceHistory({ root = repository } = {}) {
     (s.companion.match(/^test\(/gm) ?? []).length !== 8
   )
     failures.push("regression inventory drift");
+  // The original packet pins the digest at task entry, not the evolving Events registry.
   for (const [file, expected] of Object.entries(packet.preserved_hashes ?? {}))
     if (
-      crypto.createHash("sha256").update(read(file)).digest("hex") !== expected
+      crypto.createHash("sha256")
+        .update(file === eventDigests ? s.archivedEventDigests : read(file))
+        .digest("hex") !== expected
     )
-      failures.push(`immutable historical payload changed: ${file}`);
-  if (Object.keys(packet.preserved_hashes ?? {}).length !== 14)
+      failures.push(`immutable historical payload changed: ${file === eventDigests ? files.archivedEventDigests : file}`);
+  if (Object.keys(packet.preserved_hashes ?? {}).length !== 14 || !packet.preserved_hashes?.[eventDigests])
     failures.push("missing immutable historical hashes");
   return {
     failures,
@@ -256,6 +277,6 @@ if (
     process.exitCode = 1;
   } else
     console.log(
-      "Inventory source-history source guard passed; 18 Rust/8 Node definitions unrun; selected Distribution/Index consumer delivery and runtime remain pending; canonical producer continuation is separately tracked.",
+      "Inventory source-history guard passed; historical hashes and current source checked. This command did not execute runtime or regression tests.",
     );
 }

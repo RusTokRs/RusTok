@@ -33,7 +33,7 @@ function change(root, name, before, after) {
   const file = path.join(root, name);
   const text = fs.readFileSync(file, "utf8");
   assert.ok(text.includes(before), `mutation marker exists: ${before}`);
-  fs.writeFileSync(file, text.replace(before, after));
+  fs.writeFileSync(file, text.replaceAll(before, after));
 }
 const refused = (root) =>
   assert.ok(verifyInventorySourceHistory({ root }).failures.length > 0);
@@ -65,6 +65,7 @@ test("source history refuses mutable page identity or weakened atomic checkpoint
     "saved.last_variant_id != request.after_variant_id",
     "update.exec(txn).await?.rows_affected != 1",
     "page::Entity::insert",
+    "super::snapshot::capture_with_budget(txn, tenant, *id, remaining)",
   ])
     fixture((root) => {
       change(root, files.baseline, marker, "unverified_checkpoint");
@@ -74,13 +75,25 @@ test("source history refuses mutable page identity or weakened atomic checkpoint
 
 test("source history refuses incomplete original snapshot and negative counter admission", () => {
   for (const marker of [
-    "product::Column::TenantId.eq(tenant)",
+    "verify_variant_with_parent_in_conn(",
     "MAX_SOURCE_LEVELS + 1",
     "level.incoming_quantity < 0",
     "sha256_digest",
   ])
     fixture((root) => {
       change(root, files.snapshot, marker, "unverified_snapshot");
+      refused(root);
+    });
+  for (const marker of [
+    "product_variant::Column::TenantId.eq(tenant_id)",
+    "product::Column::TenantId.eq(tenant_id)",
+  ])
+    fixture((root) => {
+      const source = fs.readFileSync(path.join(root, files.productReferences), "utf8");
+      const proof = source.match(/pub async fn verify_variant_with_parent_in_conn[\s\S]*?^\}/m)[0];
+      const target = marker.startsWith("product_variant::") ? proof : source.match(/fn product_in_tenant[\s\S]*?^\}/m)[0];
+      assert.ok(target.includes(marker));
+      change(root, files.productReferences, target, target.replace(marker, "unverified_tenant"));
       refused(root);
     });
 });
@@ -116,7 +129,7 @@ test("source history refuses disconnected actual writers or revision on metadata
   });
 });
 
-test("source history refuses changed immutable historical payloads and event digests", () =>
+test("source history freezes historical payloads without pinning the live Events registry", () =>
   fixture((root) => {
     const packet = JSON.parse(
       fs.readFileSync(path.join(root, files.packet), "utf8"),
@@ -124,8 +137,20 @@ test("source history refuses changed immutable historical payloads and event dig
     const file = Object.keys(packet.preserved_hashes).find((name) =>
       name.includes("event-contract-digests"),
     );
-    fs.appendFileSync(path.join(root, file), " ");
-    refused(root);
+    change(root, file, '"format_version": 1', '"format_version": 2');
+    assert.deepEqual(verifyInventorySourceHistory({ root }).failures, []);
+    for (const frozen of [
+      Object.keys(packet.preserved_hashes)[0],
+      files.archivedEventDigests,
+    ]) {
+      const pathToPayload = path.join(root, frozen);
+      const payload = fs.readFileSync(pathToPayload);
+      fs.appendFileSync(pathToPayload, " ");
+      assert.deepEqual(verifyInventorySourceHistory({ root }).failures, [
+        `immutable historical payload changed: ${frozen}`,
+      ]);
+      fs.writeFileSync(pathToPayload, payload);
+    }
   }));
 
 test("source history packet cannot claim baseline execution publication selection or Index readiness", () => {

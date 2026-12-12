@@ -8,6 +8,7 @@ if [[ ${1:-} == --help && $# == 1 ]]; then
     'Uses a temporary PostgreSQL cluster (initdb, pg_ctl, psql), or the explicitly' \
     'supplied RUSTOK_INDEX_TEST_DATABASE_URL for a disposable PostgreSQL database.' \
     'Without an option, runs commerce and independent-store checks on disposable PostgreSQL.' \
+    'Runs the Inventory source-history checks with Node.js unless using --price.' \
     'For an explicit test URL, full runs also require CREATE DATABASE on that stand.' \
     '--commerce-load adds parallel Product/Pricing/Inventory/Marketplace cursor journeys.' \
     '--scale also runs the 100k-row Index storage benchmark on temporary PostgreSQL.' \
@@ -59,6 +60,16 @@ cleanup() {
 }
 trap cleanup EXIT
 
+if [[ $scope != price ]]; then
+  phase='Inventory source-history checks'
+  printf '\n=== %s ===\n' "$phase" | tee "$log"
+  {
+    node scripts/verify/verify-inventory-source-history.mjs
+    node --test scripts/verify/verify-inventory-source-history.test.mjs
+  } 2>&1 | tee "$output/inventory-source-history.log" | tee -a "$log"
+fi
+
+phase='PostgreSQL setup'
 if command -v pg_config >/dev/null 2>&1; then
   export PATH="$(pg_config --bindir):$PATH"
 fi
@@ -118,7 +129,7 @@ if [[ ! $profile =~ ^[0-9]+\|.+$ ]] || (( ${profile%%|*} < 160000 )); then
   echo 'The price evidence runner requires PostgreSQL 16 or newer.' >&2
   exit 2
 fi
-printf 'PostgreSQL version number and collation: %s\n' "$profile" | tee "$log"
+printf 'PostgreSQL version number and collation: %s\n' "$profile" | tee -a "$log"
 
 run_phase() {
   phase="$1"
