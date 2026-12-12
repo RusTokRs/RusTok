@@ -303,7 +303,7 @@ async fn advance_in(
     progress(&saved)
 }
 
-async fn begin(
+pub(super) async fn begin(
     db: &DatabaseConnection,
     context: &PortContext,
 ) -> Result<(DatabaseTransaction, Instant, Duration), E> {
@@ -315,12 +315,12 @@ async fn begin(
     Ok((txn, started, budget))
 }
 
-async fn finish(
+pub(super) async fn finish<T>(
     txn: DatabaseTransaction,
-    result: Result<InventoryBaselineProgress, E>,
+    result: Result<T, E>,
     started: Instant,
     budget: Duration,
-) -> Result<InventoryBaselineProgress, E> {
+) -> Result<T, E> {
     match result {
         Err(error) => {
             // Cleanup is awaited even if it exceeds the work budget. No known refusal precedes it.

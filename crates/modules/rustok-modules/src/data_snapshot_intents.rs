@@ -29,6 +29,8 @@ use crate::{
 pub enum SnapshotIntentError {
     #[error("Snapshot copy storage error: {0}")]
     Storage(String),
+    #[error("Snapshot PUT reconciliation authorization denied")]
+    AuthorizationDenied,
     #[error("Snapshot copy command is invalid")]
     InvalidCommand,
     #[error("Copy intent {0} has an invalid state")]
@@ -95,6 +97,73 @@ pub struct ReconciledSnapshotIntentsReceipt {
     pub retained_unresolved: u64,
 }
 
+/// Owner-derived immutable identity for external quiescence verification.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnapshotPutEffectIdentity {
+    pub effect_id: Uuid,
+    pub tenant_id: Uuid,
+    pub intent_id: Uuid,
+    pub data_owner_id: Uuid,
+    pub namespace_instance_id: Uuid,
+    pub source_namespace_instance_id: Uuid,
+    pub snapshot_id: Uuid,
+    pub operation_id: Uuid,
+    pub operation_kind: SnapshotCopyKind,
+    pub operation_request_digest: String,
+    pub target_storage_key: String,
+    pub source_storage_key: String,
+    pub digest_sha256: String,
+    pub size_bytes: u64,
+    pub started_at: chrono::DateTime<Utc>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SnapshotPutDisposition {
+    NeverDispatched,
+    TerminalNoFurtherEffects,
+}
+
+impl SnapshotPutDisposition {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::NeverDispatched => "never_dispatched",
+            Self::TerminalNoFurtherEffects => "terminal_no_further_effects",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SnapshotPutReconciliation {
+    pub tenant_id: Uuid,
+    pub effect_id: Uuid,
+    pub evidence_id: Uuid,
+    pub evidence_digest: String,
+    pub attestor_id: Uuid,
+    pub disposition: SnapshotPutDisposition,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnapshotPutReconciliationReceipt {
+    pub attestation: SnapshotPutReconciliation,
+    pub recorded_at: chrono::DateTime<Utc>,
+}
+
+/// Host-only port: independently authenticate the retained evidence and prove
+/// that the exact dispatch cannot start or cause further effects, including
+/// suspended workers and pending provider requests. Role or HEAD alone is
+/// insufficient. No permissive default is provided.
+#[async_trait::async_trait]
+pub trait SnapshotPutReconciliationAuthorizer: Send + Sync {
+    async fn authorize_reconciliation_on(
+        &self,
+        transaction: &sea_orm::DatabaseTransaction,
+        request: &SnapshotPutReconciliation,
+        identity: &SnapshotPutEffectIdentity,
+    ) -> Result<(), SnapshotIntentError>;
+}
+
 pub struct ArtifactDataSnapshotIntentService {
     db: DatabaseConnection,
     storage: StorageRuntime,
@@ -130,7 +199,8 @@ impl ArtifactDataSnapshotIntentService {
             return Err(SnapshotIntentError::InvalidCommand);
         }
         let request_digest = digest_json(&request).map_err(storage_error)?;
-        let transaction = self.db.begin().await.map_err(storage_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await.map_err(storage_error)?;
         configure_tenant_scope(&transaction, request.scope.tenant_id)
             .await
             .map_err(storage_error)?;
@@ -313,7 +383,7 @@ impl ArtifactDataSnapshotIntentService {
         let updated = transaction.execute_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!("UPDATE module_artifact_data_snapshot_put_effects SET returned_at={},outcome={}
-                WHERE tenant_id={} AND intent_id={} AND effect_id={} AND returned_at IS NULL",
+                WHERE tenant_id={} AND intent_id={} AND effect_id={} AND returned_at IS NULL AND reconciled_at IS NULL",
                 backend.now_sql(),backend.placeholder(1),backend.placeholder(2),backend.placeholder(3),backend.placeholder(4)),
             vec![outcome.into(),backend.uuid_value(intent.tenant_id),backend.uuid_value(intent.intent_id),backend.uuid_value(effect_id)],
         )).await.map_err(storage_error)?;
@@ -321,6 +391,98 @@ impl ArtifactDataSnapshotIntentService {
             return Err(SnapshotIntentError::InvalidIntentState(intent.intent_id));
         }
         transaction.commit().await.map_err(storage_error)
+    }
+
+    /// Record verified evidence, not a fabricated provider return. Exact
+    /// replay is authorized again. This command changes no bytes or holds.
+    pub async fn reconcile_put(
+        &self,
+        request: SnapshotPutReconciliation,
+        authorizer: &dyn SnapshotPutReconciliationAuthorizer,
+    ) -> Result<SnapshotPutReconciliationReceipt, SnapshotIntentError> {
+        if request.tenant_id.is_nil() || request.effect_id.is_nil()
+            || request.evidence_id.is_nil() || request.attestor_id.is_nil()
+            || !crate::installation::valid_digest(&request.evidence_digest)
+        {
+            return Err(SnapshotIntentError::InvalidCommand);
+        }
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await.map_err(storage_error)?;
+        configure_tenant_scope(&transaction, request.tenant_id).await.map_err(storage_error)?;
+        let backend = SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
+        let lock = if backend == SupportedBackend::Postgres { " FOR UPDATE OF effect" } else { "" };
+        let row = transaction.query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("SELECT intent.*, effect.effect_id,effect.started_at,
+                effect.returned_at IS NOT NULL AS returned,
+                effect.reconciled_at IS NOT NULL AS reconciled,
+                effect.reconciled_at,effect.evidence_id,effect.evidence_digest,
+                effect.attestor_id,effect.disposition
+                FROM module_artifact_data_snapshot_put_effects effect
+                JOIN module_artifact_data_snapshot_copy_intents intent
+                  ON intent.tenant_id=effect.tenant_id AND intent.intent_id=effect.intent_id
+                WHERE effect.tenant_id={} AND effect.effect_id={}{lock}",
+                backend.placeholder(1),backend.placeholder(2)),
+            vec![backend.uuid_value(request.tenant_id),backend.uuid_value(request.effect_id)],
+        )).await.map_err(storage_error)?.ok_or(SnapshotIntentError::InvalidCommand)?;
+        let intent = intent_from_row(&row, backend)?;
+        let identity = SnapshotPutEffectIdentity {
+            effect_id: request.effect_id,
+            tenant_id: intent.tenant_id,
+            intent_id: intent.intent_id,
+            data_owner_id: intent.data_owner_id,
+            namespace_instance_id: intent.namespace_instance_id,
+            source_namespace_instance_id: intent.source_namespace_instance_id,
+            snapshot_id: intent.snapshot_id,
+            operation_id: intent.operation_id,
+            operation_kind: intent.operation_kind,
+            operation_request_digest: intent.operation_request_digest,
+            target_storage_key: intent.target_storage_key,
+            source_storage_key: row.try_get("", "source_storage_key").map_err(storage_error)?,
+            digest_sha256: intent.digest_sha256,
+            size_bytes: intent.size_bytes,
+            started_at: backend.datetime_from_row(&row, "started_at").map_err(storage_error)?,
+        };
+        authorizer.authorize_reconciliation_on(&transaction, &request, &identity).await?;
+        let returned: bool = row.try_get("", "returned").map_err(storage_error)?;
+        let reconciled: bool = row.try_get("", "reconciled").map_err(storage_error)?;
+        if returned {
+            return Err(SnapshotIntentError::InvalidIntentState(identity.intent_id));
+        }
+        let recorded_at = if reconciled {
+            if backend.uuid_from_row(&row, "evidence_id").map_err(storage_error)? != request.evidence_id
+                || backend.uuid_from_row(&row, "attestor_id").map_err(storage_error)? != request.attestor_id
+                || row.try_get::<String>("", "evidence_digest").map_err(storage_error)? != request.evidence_digest
+                || row.try_get::<String>("", "disposition").map_err(storage_error)? != request.disposition.as_str()
+            {
+                return Err(SnapshotIntentError::IdempotencyConflict);
+            }
+            backend.datetime_from_row(&row, "reconciled_at").map_err(storage_error)?
+        } else {
+            let updated = transaction.execute_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!("UPDATE module_artifact_data_snapshot_put_effects
+                    SET reconciled_at={},evidence_id={},evidence_digest={},attestor_id={},disposition={}
+                    WHERE tenant_id={} AND effect_id={} AND returned_at IS NULL AND reconciled_at IS NULL",
+                    backend.now_sql(),backend.placeholder(1),backend.placeholder(2),backend.placeholder(3),
+                    backend.placeholder(4),backend.placeholder(5),backend.placeholder(6)),
+                vec![backend.uuid_value(request.evidence_id),request.evidence_digest.clone().into(),
+                    backend.uuid_value(request.attestor_id),request.disposition.as_str().into(),
+                    backend.uuid_value(request.tenant_id),backend.uuid_value(request.effect_id)],
+            )).await.map_err(storage_error)?;
+            if updated.rows_affected() != 1 {
+                return Err(SnapshotIntentError::InvalidIntentState(identity.intent_id));
+            }
+            let receipt = transaction.query_one_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!("SELECT reconciled_at FROM module_artifact_data_snapshot_put_effects
+                    WHERE tenant_id={} AND effect_id={}",backend.placeholder(1),backend.placeholder(2)),
+                vec![backend.uuid_value(request.tenant_id),backend.uuid_value(request.effect_id)],
+            )).await.map_err(storage_error)?.ok_or(SnapshotIntentError::InvalidCommand)?;
+            backend.datetime_from_row(&receipt, "reconciled_at").map_err(storage_error)?
+        };
+        transaction.commit().await.map_err(storage_error)?;
+        Ok(SnapshotPutReconciliationReceipt { attestation: request, recorded_at })
     }
 
     pub(crate) async fn record_staging_receipt(
@@ -643,7 +805,7 @@ pub(crate) async fn mark_copy_intent_committed_on<C: ConnectionTrait>(
     let unresolved = db.query_one_raw(Statement::from_sql_and_values(
         backend.db_backend(),
         format!("SELECT 1 FROM module_artifact_data_snapshot_put_effects
-            WHERE tenant_id={} AND intent_id={} AND returned_at IS NULL LIMIT 1",
+            WHERE tenant_id={} AND intent_id={} AND returned_at IS NULL AND reconciled_at IS NULL LIMIT 1",
             backend.placeholder(1),backend.placeholder(2)),
         vec![backend.uuid_value(intent.tenant_id),backend.uuid_value(intent.intent_id)],
     )).await.map_err(storage_error)?;

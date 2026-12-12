@@ -222,6 +222,68 @@ Do not introduce placeholder backend variants or automatic fallback.
 Source change only; scoped compile and full multi-owner PostgreSQL/broker
 verification remain pending.
 
+## Same-route delivery recovery
+
+Events now shares the stop-aware reopen admission between the WAL publisher
+and host module-topic workers. The resource is reopened on its existing
+admitted route and group. An opening operation is not cancelled mid-flight;
+after it settles, a stopped or closed watch refuses the replacement and
+closes it without resuming delivery. A previous publisher run/close failure
+or cursor close failure is superseded only by a successfully admitted
+replacement, not by a shutdown signal. Failed late cleanup retains both
+diagnostics. Durable replay identity, offsets and WAL checkpoints are
+unchanged. Source regressions are authored but unrun; live reconnect and
+restart evidence and cross-backend subscription restoration remain open.
+
+### Subscription restoration admission
+
+The Iggy connector observes the physical group around SDK cursor
+initialization and rejects a known group that changes or disappears during
+the join. Running successor-boundary verification uses the physical topic
+ID for offset reads, then revalidates the saved group and partition identity.
+Concurrent ordinary progress is allowed; neither check seeds or resets
+offsets. Generation 2 still uses the immutable released inventory, and
+generation 1 retains its deployment-owned first-join contract. Durable
+generation-1 identity after a lost group, metadata-preserving broker
+restores, and cross-backend subscription restoration are not solved by
+these observations. Source regressions are authored but unrun.
+
+The connector now retains a connection-local pin for the admitted physical
+group ID across cursor reopen attempts and verifies it before exposing
+delivery and before ACK. A known missing or changed group is refused
+rather than recreated. Concurrent successful joins must agree on the pin.
+An explicit connector reconnect or process restart loses this in-memory
+pin; it is not the generation-1 durable registry.
+
+The accepted [subscription identity contract](../../../../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md#subscription-identity-and-recovery)
+requires durable generation-1 admission and controlled historical adoption.
+The Iggy journal now has an immutable singleton first-generation inventory,
+an explicit offline fresh enrollment command, and runtime/settlement
+verification of enrolled groups. The command refuses nonempty publication
+or completion history and requires a stopped, drained journal plus pristine
+physical groups observed twice. Existing unregistered installations retain
+their deployment-owned startup contract during this staged rollout.
+Completion rows alone cannot establish group identity or prove that pending
+offsets survived.
+
+Historical adoption is now implemented in the supported server composition
+as a distinct immutable admission kind. Events requires exact non-host group
+coverage, checks Forum Search owner heads, Module Build settlement and the
+paused Social Graph receipt/drain observation, verifies all neutral receipts
+and exact host/WAL settlement, then re-observes the same broker before
+recording the existing physical groups and acknowledged tails. No target
+route, successor reservation or offset write is necessary. The stored
+historical tails become minimum offsets for future admission and settlement.
+Unknown owner groups and incomplete history refuse adoption. This records
+a new settled baseline; it does not prove an unrecorded original group ID.
+
+Next: integrate fresh enrollment before installer publication, then require
+the durable binding for every generation-1 startup after supported
+deployment adoption. Do not silently recreate a group. Generation-2 release
+evidence remains its own authority. Verify migration, restart, lost-group
+rejection and live multi-owner behavior; source regressions are authored
+but unrun.
+
 ## Host-global authority boundary
 
 Events delivery and Iggy connector controls are host-global. They must never

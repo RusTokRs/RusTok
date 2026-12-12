@@ -3,11 +3,11 @@
 use std::{collections::BTreeMap, fs::File, io::Read, path::Path, time::Duration};
 
 use async_trait::async_trait;
-use rustok_events_module::{OfflineContractBoundary, OfflineContractDrainObserver, OfflineIggyConfig, OfflineOwnerRouteSettlement};
+use rustok_events_module::{OfflineContractBoundary, OfflineContractDrainObserver, OfflineIggyConfig, OfflineOwnerRouteSettlement, OfflineSubscriptionSettlement};
 use rustok_modules::{MODULE_BUILD_CONSUMER_GROUP, SeaOrmModuleBuildService};
 use rustok_social_graph::{
     index_consumer::SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
-    index_dlq_receipt::SocialGraphIndexDlqReceiptStore,
+    index_dlq_receipt::{SocialGraphHistoricalSubscriptionSettlement, SocialGraphIndexDlqReceiptStore},
 };
 use sea_orm::{ConnectOptions, Database, DatabaseTransaction};
 use serde::Deserialize;
@@ -66,6 +66,40 @@ struct Manifest {
 
 struct ModuleBuildOfflineRouteSettlement {
     max_rows: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HistoricalSubscriptionManifest {
+    route: String,
+    config: OfflineIggyConfig,
+    #[serde(deserialize_with = "deserialize_group_inventory")]
+    required_groups: GroupInventory,
+    module_build_max_rows: u32,
+}
+
+#[async_trait]
+impl OfflineSubscriptionSettlement for ModuleBuildOfflineRouteSettlement {
+    fn subscription_topic(&self) -> &str {
+        rustok_iggy::MODULE_BUILD_TOPIC
+    }
+
+    fn group(&self) -> &str {
+        MODULE_BUILD_CONSUMER_GROUP
+    }
+
+    async fn verify_adoption_on(
+        &self,
+        txn: &DatabaseTransaction,
+        boundary: &OfflineContractBoundary,
+    ) -> rustok_core::Result<()> {
+        if boundary.topic() != self.subscription_topic() || boundary.group_name() != self.group() {
+            return Err(rustok_core::Error::Validation("Module Build historical group scope mismatch".into()));
+        }
+        SeaOrmModuleBuildService::verify_global_settlement_in_tx(txn, self.max_rows)
+            .await
+            .map_err(|error| rustok_core::Error::Validation(error.to_string()))
+    }
 }
 
 #[async_trait]
@@ -362,6 +396,44 @@ fn read_manifest(reader: impl Read) -> eyre::Result<Manifest> {
         return Err(eyre::eyre!("Preflight manifest must be at most 1 MiB"));
     }
     serde_json::from_slice(&bytes).map_err(|_| eyre::eyre!("Invalid preflight manifest JSON"))
+}
+
+/// Offline adoption of a fully settled first-generation journal. All
+/// supported owner adapters are required; unknown groups fail in Events.
+pub async fn adopt_historical_subscription_manifest(
+    path: &Path,
+    operator: uuid::Uuid,
+) -> eyre::Result<serde_json::Value> {
+    if operator.is_nil() {
+        return Err(eyre::eyre!("Historical subscription adoption requires a non-nil operator UUID"));
+    }
+    let file = File::open(path).map_err(|_| eyre::eyre!("Cannot open adoption manifest"))?;
+    let metadata = file.metadata().map_err(|_| eyre::eyre!("Cannot inspect adoption manifest"))?;
+    if !metadata.is_file() || metadata.len() > MAX_MANIFEST_BYTES {
+        return Err(eyre::eyre!("Adoption manifest must be a regular file of at most 1 MiB"));
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_MANIFEST_BYTES + 1).read_to_end(&mut bytes)
+        .map_err(|_| eyre::eyre!("Cannot read adoption manifest"))?;
+    if bytes.len() as u64 > MAX_MANIFEST_BYTES {
+        return Err(eyre::eyre!("Adoption manifest must be at most 1 MiB"));
+    }
+    let manifest: HistoricalSubscriptionManifest = serde_json::from_slice(&bytes)
+        .map_err(|_| eyre::eyre!("Invalid adoption manifest JSON"))?;
+    if manifest.route.trim().is_empty() || !(1..=4096).contains(&manifest.module_build_max_rows) {
+        return Err(eyre::eyre!("Invalid adoption route or Module Build inventory budget"));
+    }
+    let social = SocialGraphHistoricalSubscriptionSettlement;
+    let forum = ForumSearchOfflineRouteSettlement;
+    let build = ModuleBuildOfflineRouteSettlement { max_rows: manifest.module_build_max_rows };
+    let owners: [&dyn OfflineSubscriptionSettlement; 3] = [&social, &forum, &build];
+    let db = connect_writer_database().await?;
+    let observer = OfflineContractDrainObserver::connect(&db, manifest.config, &manifest.route).await?;
+    let result = observer.adopt_historical_subscriptions(
+        &db, &manifest.required_groups, &owners, operator,
+    ).await;
+    let shutdown = observer.shutdown().await;
+    finish_observation(result, Ok(()), shutdown, Some("Historical subscription adoption"))
 }
 
 pub async fn compact_retired_journal(

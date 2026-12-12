@@ -1,6 +1,7 @@
 //! Selected Inventory native-owner source and real generic Index consumers.
 //! All stock conversion stays here; source authority/state remain with Auth/Inventory.
 
+mod channel_projection;
 mod consumer;
 mod query_admission;
 mod schema;
@@ -17,6 +18,11 @@ use rustok_index::{
 };
 use sea_orm::DatabaseConnection;
 
+pub use channel_projection::{
+    ChannelStockRefresh, ChannelStockRefreshError, channel_stock_entity_id,
+    channel_stock_index_schema, refresh_channel_stock_index,
+    register_channel_stock_query_admission,
+};
 pub use query_admission::register_inventory_stock_query_admission;
 
 pub const INVENTORY_STOCK_INDEX_SOURCE: &str = "inventory-stock-primary";

@@ -49,8 +49,8 @@ if its selected broker route cannot initialize.
 The [standalone Iggy profile](../../../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md)
 is available in deployment configuration and Events for controlled activation.
 Its first activation needs an idle PostgreSQL slot, a durable initial checkpoint
-and an empty Iggy stream exclusively assigned to the journal. Subsequent startups
-verify the existing slot against the saved checkpoint. The **Outbox → Iggy**
+and a prepared immutable inventory on an empty, exclusively assigned Iggy
+stream. Subsequent startups verify the existing slot against the saved checkpoint. The **Outbox → Iggy**
 label remains visible only for a previously saved route during a controlled
 drain. See the
 [journal startup contract](../../../crates/modules/rustok-iggy/docs/README.md#postgresql-journal-startup).
@@ -59,8 +59,14 @@ The standalone host worker entrypoints supervise the WAL publisher and the
 module consumers separately. Consumer failure leaves the affected topic
 unready while its acknowledged offset is pending. The worker reopens its
 cursor and retries that delivery. Publisher recovery reopens the admitted
-PostgreSQL slot independently. During shutdown the host signals both workers
-and joins them before closing their shared connector.
+PostgreSQL slot independently. Both paths share the Events-owned retry
+admission: if stop arrives or the stop watch closes during a reopen, the
+unpublished replacement is closed before returning, without entering the
+delivery loop or restoring readiness. The publisher's previous run/close
+failure remains a drain failure until a replacement is actually admitted.
+A failed replacement close retains both errors when applicable. During
+shutdown the host signals both workers and joins them before closing their
+shared connector. No checkpoint or offset is reset.
 
 ## Operator workflow
 
@@ -366,10 +372,19 @@ old route's consumer obligations and run this preflight before initializing
 the new journal. Preserve the old rows and receipts for retention. Run
 [`rustok-iggy-journal initialize-checkpoint`](../../../crates/modules/rustok-iggy/docs/README.md#initialize-the-first-checkpoint)
 against the writer's primary while event writes are paused. The command
-prepares the PostgreSQL boundary. Host activation also requires the selected
-writer, publisher, and consumers to start together.
-The journal refuses new writes until the first publisher has verified and
-recorded the Iggy route.
+prepares the PostgreSQL boundary. Before starting the worker, provision
+the broker topology and all required groups, then run
+[`prepare-initial-subscriptions`](../../../crates/modules/rustok-iggy/docs/README.md#prepare-initial-subscriptions-before-publisher-startup).
+Include enabled Product Index, Forum Search and Social Graph workers where
+applicable, plus independently configured groups (including Module Build
+when deployed). The host uses the same owner inventory for first admission
+and reverse retirement. The first publisher refuses a missing or changed
+prepared inventory rather than joining/creating groups, and binds only
+while holding the verified replication slot at the untouched WAL floor.
+Preparation does not bind or admit new writes. Host activation still
+requires the selected writer, publisher and consumers to start together.
+Already bound unregistered installations still require a separate adoption
+rollout; this gate is mandatory for new first bindings only.
 
 ## Module-owned listeners
 
@@ -691,8 +706,62 @@ topic/partition incarnations and partition inventory, not just group name.
 Host delivery, standalone contract consumers and the independent build
 dispatcher check before joining and again before exposing the opened cursor;
 failed checks close the cursor without polling or committing offsets. The
-running-group observation does not reset positions and permits replicas.
-It is not a broker-issued lease against later administrative mutations.
+running-group observation reads offsets on the pinned physical topic and
+rechecks the saved group/topic/partition identity after those reads. It
+does not reset positions or require live tails to remain frozen, and permits
+replicas. The connector also checks the physical group ID around SDK
+initialization, pins the admitted ID across cursor reopens within the same
+connector connection, and checks it before exposing a delivery or committing
+an ACK. A known missing or changed group refuses reopen. Generation 1
+retains its existing deployment-owned first-join contract after a full
+connector/process restart; the in-memory pin is not durable authority.
+For an explicitly enrolled first-generation journal, the immutable
+PostgreSQL subscription inventory now also fences group admission across
+process restarts and first-generation settlement. See
+[Fresh subscription enrollment](../../../crates/modules/rustok-iggy/docs/README.md#enroll-a-fresh-first-generation-subscription-inventory).
+Unregistered installations retain their previous startup contract during
+the staged rollout. No automatic restoration of a lost group is supported.
+These observations are not a broker-issued lease against later
+administrative mutations. Source regressions are authored but unrun.
+
+### Historical subscription adoption
+
+The supported server composition (Forum and Social Graph features enabled)
+can explicitly adopt a fully settled, unregistered generation-1 standalone
+Iggy journal on its current route:
+
+```sh
+rustok-server adopt-historical-subscriptions manifest.json <operator-uuid> --attest-offline
+```
+
+Use `RUSTOK_JOURNAL_PREFLIGHT_DATABASE_URL` for the writer database. The
+bounded JSON manifest contains `route`, `config` (the exact Iggy
+configuration), `required_groups` (a topic-to-array-of-group-names map), and
+`module_build_max_rows` (1–4096). Include exactly the supported non-host
+owner groups for Forum Search, Social Graph Index and Module Build; Events
+adds the canonical host group on every journal topic. Any omitted, duplicate
+or unknown group refuses adoption. Protect manifest credentials.
+
+Close writer admission, completely drain WAL and every group, stop all
+participants and prevent broker administration. Social Graph must already
+have its canonical namespace paused and an exact recorded coordinated drain
+observation for that generation and physical boundary. The command checks
+Forum Search owner heads, Module Build settlement, Social Graph owner
+receipts, all neutral poison receipts, the host publication/completion
+bijection and full retained broker history under the existing maintenance
+fences. It repeats broker and WAL observations before committing.
+A non-pristine history is accepted only through this explicit historical
+path; no successor group, rebind or offset reset is performed.
+
+The immutable inventory records `admission_kind = historical` and the
+observed acknowledged tails as minimum future offsets. It establishes a
+settled baseline rather than proving an unrecorded past physical identity.
+Reopen owner and journal admission separately using their existing operator
+protocols only after verifying the record. A failed response after commit
+requires inspection, not another adoption attempt. The command cannot
+repair missing groups, incomplete retained history or unknown owner
+obligations. Mandatory startup enforcement, installer integration and live
+migration/restart evidence remain open.
 
 ### Released successor same-route lifecycle
 

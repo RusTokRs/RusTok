@@ -51,30 +51,10 @@ impl InventorySourceHistory {
         variants: &[Uuid],
     ) -> Result<Vec<InventorySourceRecord>, E> {
         let (tenant, _) = super::scope(context, false)?;
-        page_limit(variants.len())?;
-        let unique: BTreeSet<_> = variants.iter().copied().collect();
-        if unique.len() != variants.len() || unique.iter().any(Uuid::is_nil) {
-            return Err(E::InvalidRequest);
-        }
+        let unique = owner_keys(variants)?;
         super::read_budget(context, async {
             self.active(tenant, baseline_id).await?;
-            let rows = record::Entity::find()
-                .filter(record::Column::TenantId.eq(tenant))
-                .filter(record::Column::VariantId.is_in(unique.iter().copied()))
-                .all(&self.db)
-                .await?;
-            if rows.len() != unique.len() {
-                return Err(E::StateUnverified);
-            } // Missing is not absence.
-            let records = checked_rows(&self.db, rows, tenant, baseline_id).await?;
-            let mut by_id: BTreeMap<_, _> = records
-                .into_iter()
-                .map(|row| (row.variant_id, row))
-                .collect();
-            variants
-                .iter()
-                .map(|id| by_id.remove(id).ok_or(E::StateUnverified))
-                .collect()
+            load_records(&self.db, tenant, baseline_id, variants, unique).await
         })
         .await
     }
@@ -181,6 +161,40 @@ impl InventorySourceHistory {
     }
 }
 
+pub(super) async fn load_records<C: ConnectionTrait>(
+    conn: &C,
+    tenant: Uuid,
+    baseline_id: Uuid,
+    variants: &[Uuid],
+    unique: BTreeSet<Uuid>,
+) -> Result<Vec<InventorySourceRecord>, E> {
+    let rows = record::Entity::find()
+        .filter(record::Column::TenantId.eq(tenant))
+        .filter(record::Column::VariantId.is_in(unique.iter().copied()))
+        .all(conn)
+        .await?;
+    if rows.len() != unique.len() {
+        return Err(E::StateUnverified);
+    }
+    let mut by_id: BTreeMap<_, _> = checked_rows(conn, rows, tenant, baseline_id)
+        .await?
+        .into_iter()
+        .map(|row| (row.variant_id, row))
+        .collect();
+    variants
+        .iter()
+        .map(|id| by_id.remove(id).ok_or(E::StateUnverified))
+        .collect()
+}
+
+pub(super) fn owner_keys(variants: &[Uuid]) -> Result<BTreeSet<Uuid>, E> {
+    page_limit(variants.len())?;
+    let unique: BTreeSet<_> = variants.iter().copied().collect();
+    if unique.len() != variants.len() || unique.iter().any(Uuid::is_nil) {
+        return Err(E::InvalidRequest);
+    }
+    Ok(unique)
+}
 pub(super) fn page_limit(limit: usize) -> Result<(), E> {
     if !(1..=MAX_SOURCE_PAGE).contains(&limit) {
         return Err(E::LimitExceeded);

@@ -109,13 +109,22 @@ keys. Embedded fanout verifies the admitted topology even when primary
 publication is skipped on a committed checkpoint. An incompatible bound
 route is quarantined, not silently rewritten or resolved by ordinary DLQ replay.
 Broker credentials, message counts and offsets are not part of the fingerprint.
-Persistent consumer-group admission now checks the pinned topic before and
-after SDK initialization. The cursor checks the same observed incarnation
-after polling a message, before exposing its bytes, and before committing
-its exact checkpoint. Any failed cursor observation permanently invalidates
-that cursor; an unexposed delivery cannot be skipped by retrying receive.
-This adds a topic metadata read per delivered message and per ACK. It is an
-observational guard, not atomic broker fencing or a durable replay floor.
+Persistent consumer-group admission checks the pinned topic and the
+physical group ID around SDK initialization. An already observed group must
+retain its ID; an initially absent group is accepted only if the SDK opens
+a group that is subsequently observed with the expected name and partition
+count. The connector pins the first admitted group ID for each stream/topic/
+group within its connection lifecycle. Later opens reject a missing or
+different pinned group before SDK initialization; concurrent opens must
+agree when publishing the pin. An explicit connector reconnect clears this
+process-local inventory together with topic admission. This is not durable
+authority to recreate a previously used group after a process restart.
+A refused cursor is closed; if cleanup fails, both diagnostics are returned.
+The cursor checks the same observed topic and group identity after polling,
+before exposing bytes, and before committing its exact checkpoint. Any
+failed observation permanently invalidates that cursor. This adds topic and
+group metadata reads per delivered message and ACK. It is an observational
+guard, not atomic broker fencing or a durable replay floor.
 
 Metadata is an observed incarnation, not a cryptographic cluster identity,
 broker-issued fencing token or evidence of retained deduplication state.

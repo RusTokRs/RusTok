@@ -5,6 +5,10 @@ use rustok_inventory::services::public_channel::load_available_inventory_by_vari
 
 use super::*;
 
+#[cfg(feature = "mod-marketplace_listing")]
+#[path = "seller_stock_order.rs"]
+mod seller_stock_order;
+
 const CHANNEL_B: &str = "beta";
 const ALPHA_LOCATION: Uuid = Uuid::from_u128(720);
 const OTHER_LOCATION: Uuid = Uuid::from_u128(721);
@@ -185,6 +189,8 @@ pub(super) async fn compare(
         .await?;
     assert!(!page.has_more && page.next_cursor.is_none());
     assert_ids_ordered(page, &[PRODUCT_A_ID], 1);
+    #[cfg(feature = "mod-marketplace_listing")]
+    seller_stock_order::compare(database, port, query, visible, &eligible_products, &after).await?;
     Ok(())
 }
 

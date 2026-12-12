@@ -44,6 +44,37 @@ Index stock source, admit remote composition, or implement backorder policy.
 Use `--scale` for the same run plus the generic 100k-row Index storage
 benchmark on the runner's disposable cluster.
 
+With Marketplace selected for the stand, the combined test also intersects
+Listing's real buyer-seller match with the same in-stock Variant scope
+before Index computes price order, the cursor, and exact counts. A stocked
+competitor's cheaper Variant cannot count for the selected seller. This is
+bounded pre-pagination matching, not seller enrichment applied to an
+already paginated storefront response.
+
+Inventory's native `set_location_channel_visibility` now updates the exact
+tenant/location and records and publishes a fresh per-Variant source
+revision for each affected SKU in the same PostgreSQL transaction, even
+when all physical counters are unchanged. Delivery uses the existing
+Events → Index listener and original facts; an old projection is
+inadmissible until refreshed. The expected allowlist fences competing edits,
+and a retry of the desired allowlist publishes nothing. Without an active
+source baseline it cannot certify refreshed Index data. The command is
+bounded to 128 affected Variants and 4,096 verified levels: overflow or failed
+publication rolls back the complete warehouse edit. Larger changes need a
+separate bounded staging workflow. This adds no public command.
+
+The separate `refresh_channel_stock_index` operation persists one explicit
+Channel/Variant batch in the configured Index destination. In one native
+PostgreSQL snapshot it binds the active Channel ID and slug and reads
+Inventory's current revision and channel-visible quantity. The scope key
+includes the Channel ID and slug; refresh retries reuse the same delivery
+identity and retained deletions write tombstones. The opt-in query rule
+withholds an old scope when its Inventory revision changes or its Channel
+is disabled, even if the saved row still exists. A freshly observed zero
+remains a row. This is a non-serving materialization primitive, not an
+automatically discovered/backfilled source, public sellability promise, or
+durable cross-database channel refresh worker.
+
 ## Ownership and selection
 
 The actual Inventory module contributes `InventoryRuntimeSelected`. Only that selected marker

@@ -47,6 +47,65 @@ async fn verify_offline_source_settlement_on(
         }
 }
 
+/// Same-route historical adoption checks an existing owner's obligations
+/// without allocating or authorizing a successor group. The caller keeps
+/// all participants offline and retains the owner's SQL fences.
+#[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
+#[async_trait::async_trait]
+pub trait OfflineSubscriptionSettlement: Send + Sync {
+    fn subscription_topic(&self) -> &str;
+    fn group(&self) -> &str;
+
+    async fn verify_adoption_on(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+        boundary: &rustok_iggy::IggyCutoverBoundary,
+    ) -> rustok_core::Result<()>;
+}
+
+#[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
+fn require_historical_owner_inventory(
+    expected: &std::collections::BTreeSet<(&str, &str)>,
+    required: &std::collections::BTreeMap<String, Vec<String>>,
+    owners: &[(&str, &str)],
+) -> rustok_core::Result<()> {
+    use std::collections::BTreeSet;
+    let declared: BTreeSet<_> = required.iter()
+        .flat_map(|(topic, groups)| groups.iter().map(move |group| (topic.as_str(), group.as_str())))
+        .collect();
+    let claimed: BTreeSet<_> = owners.iter().copied().collect();
+    if &declared != expected || &claimed != expected || claimed.len() != owners.len()
+        || declared.len() != required.values().map(Vec::len).sum::<usize>()
+        || required.values().any(Vec::is_empty)
+    {
+        return Err(rustok_core::Error::Validation(
+            "Historical adoption requires exact owner coverage of every non-host group".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(all(test, feature = "iggy-worker", feature = "profile-read"))]
+#[test]
+fn historical_inventory_rejects_unknown_missing_and_duplicate_owner_claims() {
+    use std::collections::{BTreeMap, BTreeSet};
+    let expected = BTreeSet::from([("domain", "forum"), ("domain", "social")]);
+    let required = BTreeMap::from([("domain".into(), vec!["forum".into(), "social".into()])]);
+    let owners = [("domain", "forum"), ("domain", "social")];
+    assert!(require_historical_owner_inventory(&expected, &required, &owners).is_ok());
+    assert!(require_historical_owner_inventory(&expected, &required, &owners[..1]).is_err());
+    assert!(require_historical_owner_inventory(&expected, &required,
+        &[owners[0], owners[1], owners[1]]).is_err());
+    assert!(require_historical_owner_inventory(&expected, &required,
+        &[owners[0], ("domain", "unknown")]).is_err());
+    let mut duplicate = required.clone();
+    duplicate.get_mut("domain").unwrap().push("forum".into());
+    assert!(require_historical_owner_inventory(&expected, &duplicate, &owners).is_err());
+    let mut empty = required;
+    empty.insert("system".into(), Vec::new());
+    assert!(require_historical_owner_inventory(&expected, &empty, &owners).is_err());
+}
+
 /// Owner-specific read-only settlement port for one physical group pair.
 /// Implementations must inspect their own durable authority on the supplied
 /// READ COMMITTED transaction, acquire any required write-exclusion locks
@@ -724,6 +783,107 @@ impl OfflineContractDrainObserver {
     /// owner group drain cannot authorize rebinding the shared checkpoint.
     /// The deployment must keep every publisher, worker and administrator
     /// quiescent and supply the complete old/new required group inventories.
+    /// Adopt an existing first-generation inventory only after full same-route
+    /// owner, neutral receipt, WAL and host settlement. No route transition
+    /// or admission reopening is performed.
+    pub async fn adopt_historical_subscriptions(
+        &self,
+        db: &sea_orm::DatabaseConnection,
+        required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        owners: &[&dyn OfflineSubscriptionSettlement],
+        operator: uuid::Uuid,
+    ) -> rustok_core::Result<serde_json::Value> {
+        use rustok_core::Error;
+        use rustok_iggy::postgres_journal::{PostgresJournalTransport, JOURNAL_MODULE_GROUP};
+        use sea_orm::{ConnectionTrait, DatabaseBackend, TransactionTrait};
+        use std::collections::{BTreeMap, BTreeSet};
+
+        if operator.is_nil() || db.get_database_backend() != DatabaseBackend::Postgres
+            || self.profile != EventDeliveryProfile::Iggy
+        {
+            return Err(Error::Validation("Historical subscription adoption requires standalone Iggy and an operator".into()));
+        }
+        let observe = || async {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(30),
+                PostgresJournalTransport::observe_offline_journal_groups(
+                    &self.broker, required_groups, false,
+                ),
+            ).await.map_err(|_| Error::Validation("Historical subscription observation timed out".into()))?
+        };
+        let boundaries = observe().await?;
+        let expected: BTreeSet<_> = boundaries.iter()
+            .filter(|boundary| boundary.group_name() != JOURNAL_MODULE_GROUP)
+            .map(|boundary| (boundary.topic(), boundary.group_name())).collect();
+        let claimed: Vec<_> = owners.iter()
+            .map(|owner| (owner.subscription_topic(), owner.group())).collect();
+        require_historical_owner_inventory(&expected, required_groups, &claimed)?;
+        let mut owners = owners.to_vec();
+        owners.sort_by(|a, b| (a.subscription_topic(), a.group()).cmp(&(b.subscription_topic(), b.group())));
+        let route = self.broker.route_fingerprint();
+        let txn = db.begin().await?;
+        let result = async {
+            txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
+            txn.execute_unprepared("SET LOCAL row_security = off").await?;
+            txn.execute_unprepared("SET LOCAL lock_timeout = '5s'").await?;
+            for owner in owners {
+                let boundary = boundaries.iter()
+                    .find(|b| b.topic() == owner.subscription_topic() && b.group_name() == owner.group())
+                    .ok_or_else(|| Error::Validation("Missing historical owner boundary".into()))?;
+                owner.verify_adoption_on(&txn, boundary).await?;
+            }
+
+            let mut tails = BTreeMap::new();
+            let groups = boundaries.iter().map(|b| b.group_name().to_owned()).collect();
+            for boundary in &boundaries {
+                for (&partition, &tail) in boundary.offsets() {
+                    if let Some(tail) = tail {
+                        let key = (boundary.group_name().to_owned(), boundary.stream().to_owned(),
+                            boundary.topic().to_owned(), partition);
+                        if tails.insert(key, tail).is_some() {
+                            return Err(Error::Validation("Duplicate historical drain coordinate".into()));
+                        }
+                    }
+                }
+            }
+            // There is no predecessor/target transfer here. Every neutral
+            // receipt must be terminal and covered by the same live route.
+            rustok_iggy_connector::migrations::ConsumerPoisonReceiptStore::verify_released_rebind_receipts_on(
+                &txn, &BTreeMap::new(), &tails, &groups,
+            ).await.map_err(|error| Error::Validation(error.to_string()))?;
+            let source = self.verify_offline_contract_source_drain_on(&txn, route).await?;
+            let wal = PostgresJournalTransport::verify_offline_route_rebind_readiness_on(
+                &txn, route, &boundaries, required_groups,
+            ).await?;
+            if source.get("wal") != Some(&wal) || observe().await? != boundaries
+                || PostgresJournalTransport::verify_offline_wal_drain_on(&txn, route).await? != wal
+            {
+                return Err(Error::Validation("Historical adoption evidence changed during settlement".into()));
+            }
+            PostgresJournalTransport::record_historical_subscription_inventory_on(
+                &txn, route, operator, &boundaries, required_groups,
+            ).await?;
+            Ok(serde_json::json!({
+                "kind": "historical_subscription_adoption",
+                "route": route,
+                "operator_id": operator,
+                "boundaries": boundaries,
+                "source": source,
+                "admission_reopened": false,
+            }))
+        }.await;
+        match result {
+            Ok(evidence) => {
+                txn.commit().await?;
+                Ok(evidence)
+            }
+            Err(error) => match txn.rollback().await {
+                Ok(()) => Err(error),
+                Err(cleanup) => Err(Error::External(format!("{error}; adoption rollback failed: {cleanup}"))),
+            },
+        }
+    }
+
     pub async fn verify_journal_source_rebind_readiness(
         &self,
         db: &sea_orm::DatabaseConnection,

@@ -2,7 +2,9 @@
 //! This journal is not broker delivery, Index storage, a global watermark or authorization.
 
 mod baseline;
+mod channel_snapshot;
 pub mod index_projection;
+mod location_visibility;
 mod model;
 mod publication;
 mod reader;
@@ -19,6 +21,10 @@ use uuid::Uuid;
 pub use rustok_events::{INVENTORY_SOURCE_CHANGED_EVENT_TYPE, InventorySourceEvent};
 
 pub use baseline::{InventoryBaselinePageRequest, InventoryBaselineProgress};
+pub use channel_snapshot::{InventoryChannelStockObservation, load_channel_stock_in_transaction};
+pub use location_visibility::{
+    StockLocationChannelVisibilityChange, StockLocationChannelVisibilityOutcome,
+};
 pub use reader::{InventorySourceChange, InventorySourcePage, InventorySourceRecord};
 pub(crate) use writer::{prepare_deletion, record_changed, record_created};
 

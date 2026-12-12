@@ -40,7 +40,12 @@ a cleanup failure is reported as a close failure, retaining the route error
 when both fail. The profile declares whether a SQL relay is required; the
 host uses this requirement for startup and readiness, rejecting missing or
 unexpected relay configuration. Focused regressions are authored but unrun.
-Full single-backend
+WAL publisher and host module-topic recovery share the same stop-aware
+reopen admission. An opening operation settles before stop is rechecked;
+a late replacement is closed and cannot restore readiness. Unrecovered
+publisher failures and cursor close failures survive shutdown, including
+failure to close a late replacement. Focused recovery regressions are
+authored but unrun. Full single-backend
 host/installer composition remains open. Future brokers must integrate behind Events;
 RabbitMQ is not currently implemented.
 

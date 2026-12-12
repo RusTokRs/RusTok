@@ -11,6 +11,14 @@
 - `services`: Domain services for stock adjustments, reservations, and public channel inventory projections.
 - `shipment_stock`: Shipment stock movement ports and consumption logic.
 
+`InventorySourceHistory::set_location_channel_visibility` is the native
+PostgreSQL write for an existing live location's channel allowlist. It requires
+an admitted Inventory manage context, expected and desired allowlists, and a
+transactional Events publisher when an active source baseline is tracking the
+tenant. An empty allowlist means all channels. The location change and at most
+128 affected Variant revisions commit together or not at all. No-op retries do
+not republish. This is not a public endpoint or a channel-specific projection.
+
 ## Platform Capability Bindings
 
 - `InventoryModule` implements `rustok_core::module::RusToKModule` and `MigrationSource`.

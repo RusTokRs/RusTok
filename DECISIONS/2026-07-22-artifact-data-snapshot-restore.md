@@ -1,7 +1,7 @@
 # Durable artifact-data snapshot and guarded restore
 
 - Date: 2026-07-22
-- Amended: 2026-08-09
+- Amended: 2026-12-12
 - Status: Accepted
 
 ## Context
@@ -63,6 +63,24 @@ scope and active-empty-only restore are implementation gaps. The release-safety
 cutover replaces their identity, snapshot rows, manifests, authorizers,
 retention roots, restore paths, fixtures, and callers atomically; no slug-based
 fallback or dual attach path remains.
+
+Standalone cancellation after copy admission must permanently close restore
+copy/PUT admission and retain the source hold. Separately authorized cleanup
+binds independently authenticated external writer-quiescence evidence to the
+exact manifest-bound inventory under the target/source/hold locks. The owner
+atomically abandons reserved physical identities and persists the immutable
+cleanup authorization before any physical deletion. The decision is not proof
+of physical absence or completed cancellation. Future deletion must resume
+only the authorized inventory; the source hold remains until a separately
+verified terminal cancellation. Post-purge recovery is excluded from this
+standalone path. Execute cleanup only against that durable authorization,
+recheck the manifest and abandoned keys before and after provider I/O,
+and preserve an immutable observation only after the entire inventory
+returns NotFound. Retry incomplete execution by rechecking the bounded
+inventory. This is logical object absence, not erasure of historical
+versions or power-loss-durable media reclamation; reappearance after an
+observation fails closed. Production external writer and storage-deployment
+evidence remain mandatory before final hold release.
 
 ## Consequences
 

@@ -79,6 +79,19 @@ pub struct IggyDrainObserver {
 
 impl IggyDrainObserver {
     pub async fn connect(config: IggyConfig, expected_route: &str) -> Result<Self> {
+        Self::connect_observed(config, Some(expected_route)).await
+    }
+
+    /// Read-only installation diagnostic. No route is admitted to PostgreSQL
+    /// and no topology or group is created by this observer.
+    pub async fn inspect_route(config: IggyConfig) -> Result<String> {
+        let observer = Self::connect_observed(config, None).await?;
+        let route = observer.route_fingerprint().to_owned();
+        observer.shutdown().await?;
+        Ok(route)
+    }
+
+    async fn connect_observed(config: IggyConfig, expected_route: Option<&str>) -> Result<Self> {
         config.validate().map_err(rustok_core::Error::External)?;
         let connector = ExternalConnector::new();
         // Preserve the original config for the route fingerprint; bundled
@@ -92,7 +105,7 @@ impl IggyDrainObserver {
             let observed = connector.verify_topology_identity().await
                 .map_err(|error| rustok_core::Error::External(error.to_string()))?;
             let route = IggyTransport::route_from_identity(&config, &observed);
-            if route != expected_route {
+            if expected_route.is_some_and(|expected| route != expected) {
                 return Err(rustok_core::Error::Validation("Iggy offline observer route mismatch".into()));
             }
             Ok(route)

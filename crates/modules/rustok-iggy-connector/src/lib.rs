@@ -76,7 +76,7 @@ pub const fn bundled_runtime_supported() -> bool {
 use futures_util::StreamExt;
 #[cfg(feature = "iggy")]
 use iggy::prelude::{
-    Checkpoint, Client, CommitPolicy, Consumer, ConsumerKind, Durability, Identifier, IggyClient,
+    Checkpoint, Client, CommitPolicy, Consumer, ConsumerGroupClient, ConsumerKind, Durability, Identifier, IggyClient,
     IggyConsumer, IggyError, IggyExpiry, MaxTopicSize, PollOptions, StreamClient,
     StreamCreateOptions, TopicClient, TopicCreateOptions, TopicUpdateOptions,
 };
@@ -1054,6 +1054,8 @@ pub struct ExternalConnector {
     replication_factor: Arc<RwLock<u8>>,
     topic_options: Arc<RwLock<BTreeMap<String, TopicTopologyOptions>>>,
     admitted_topics: Arc<RwLock<BTreeMap<(String, String), TopicIncarnation>>>,
+    #[cfg(feature = "iggy")]
+    admitted_groups: RwLock<BTreeMap<(String, String, String), u32>>,
     connected: Arc<RwLock<bool>>,
 }
 
@@ -1076,6 +1078,8 @@ impl ExternalConnector {
             replication_factor: Arc::new(RwLock::new(1)),
             topic_options: Arc::new(RwLock::new(BTreeMap::new())),
             admitted_topics: Arc::new(RwLock::new(BTreeMap::new())),
+            #[cfg(feature = "iggy")]
+            admitted_groups: RwLock::new(BTreeMap::new()),
             connected: Arc::new(RwLock::new(false)),
         }
     }
@@ -1483,6 +1487,7 @@ impl IggyConnector for ExternalConnector {
             *self.replication_factor.write().await = config.replication_factor;
             *self.topic_options.write().await = config.topic_options.clone();
             self.admitted_topics.write().await.clear();
+            self.admitted_groups.write().await.clear();
 
             let client = Self::create_and_connect(&remote_config).await?;
             *self.client.write().await = Some(client);
@@ -1638,6 +1643,13 @@ impl IggyConnector for ExternalConnector {
                 ))?;
             let partitions = *self.partitions.read().await;
             verify_consumer_topic(client, stream, topic, partitions, &expected).await?;
+            let group_key = (stream.to_owned(), topic.to_owned(), group_name.to_owned());
+            let previous_group = observe_consumer_group_id(
+                client, stream, group_name, partitions, &expected,
+            ).await?;
+            if let Some(pinned) = self.admitted_groups.read().await.get(&group_key).copied() {
+                require_joined_group(Some(pinned), previous_group)?;
+            }
             let mut consumer = client
                 .consumer_group(group_name, stream, topic)
                 .map_err(|error: IggyError| ConnectorError::Subscribe(error.to_string()))?
@@ -1651,12 +1663,33 @@ impl IggyConnector for ExternalConnector {
                 .await
                 .map_err(|error: IggyError| ConnectorError::Subscribe(error.to_string()))?;
 
-            if let Err(error) = verify_consumer_topic(client, stream, topic, partitions, &expected).await {
-                if let Err(close_error) = consumer.shutdown().await {
-                    tracing::warn!(%close_error, "Failed to close unadmitted Iggy consumer cursor");
+            let checked = async {
+                verify_consumer_topic(client, stream, topic, partitions, &expected).await?;
+                let joined_group = observe_consumer_group_id(
+                    client, stream, group_name, partitions, &expected,
+                ).await?;
+                require_joined_group(previous_group, joined_group)?;
+                let joined_group = joined_group.ok_or_else(|| ConnectorError::Topology(
+                    "Iggy consumer group missing after cursor initialization".into(),
+                ))?;
+                verify_consumer_topic(client, stream, topic, partitions, &expected).await?;
+                // Serialize only admission publication, not remote I/O.
+                // A concurrent join must agree with the first admitted ID.
+                let mut groups = self.admitted_groups.write().await;
+                pin_consumer_group(&mut groups, group_key, joined_group)?;
+                Ok::<u32, ConnectorError>(joined_group)
+            }.await;
+            let group_id = match checked {
+                Ok(group_id) => group_id,
+                Err(error) => {
+                    if let Err(close_error) = consumer.shutdown().await {
+                        return Err(ConnectorError::Subscribe(format!(
+                            "{error}; failed to close unadmitted Iggy consumer cursor: {close_error}"
+                        )));
+                    }
+                    return Err(error);
                 }
-                return Err(error);
-            }
+            };
             tracing::info!(
                 mode = "external",
                 stream,
@@ -1666,7 +1699,8 @@ impl IggyConnector for ExternalConnector {
             );
 
             return Ok(Box::new(ExternalConsumerGroupCursor::new(
-                consumer, stream, topic, Arc::clone(&self.client), partitions, expected,
+                consumer, stream, topic, group_name, group_id,
+                Arc::clone(&self.client), partitions, expected,
             )));
         }
 
@@ -1914,6 +1948,8 @@ pub struct ExternalConsumerGroupCursor {
     consumer: IggyConsumer,
     stream: String,
     topic: String,
+    group_name: String,
+    group_id: u32,
     client: Arc<RwLock<Option<IggyClient>>>,
     partitions: u32,
     expected: TopicIncarnation,
@@ -1927,6 +1963,8 @@ impl ExternalConsumerGroupCursor {
         consumer: IggyConsumer,
         stream: &str,
         topic: &str,
+        group_name: &str,
+        group_id: u32,
         client: Arc<RwLock<Option<IggyClient>>>,
         partitions: u32,
         expected: TopicIncarnation,
@@ -1935,6 +1973,8 @@ impl ExternalConsumerGroupCursor {
             consumer,
             stream: stream.to_string(),
             topic: topic.to_string(),
+            group_name: group_name.to_owned(),
+            group_id,
             client,
             partitions,
             expected,
@@ -1943,18 +1983,24 @@ impl ExternalConsumerGroupCursor {
         }
     }
 
-    async fn verify_topic(&mut self) -> Result<(), ConnectorError> {
+    async fn verify_subscription(&mut self) -> Result<(), ConnectorError> {
         if self.invalidated {
             return Err(ConnectorError::Topology(
-                "Iggy consumer cursor lost topic admission; reopen after reconciliation".into(),
+                "Iggy consumer cursor lost subscription admission; reopen after reconciliation".into(),
             ));
         }
         let result = {
             let client = self.client.read().await;
             match client.as_ref() {
-                Some(client) => verify_consumer_topic(
-                    client, &self.stream, &self.topic, self.partitions, &self.expected,
-                ).await,
+                Some(client) => async {
+                    verify_consumer_topic(
+                        client, &self.stream, &self.topic, self.partitions, &self.expected,
+                    ).await?;
+                    let group = observe_consumer_group_id(
+                        client, &self.stream, &self.group_name, self.partitions, &self.expected,
+                    ).await?;
+                    require_joined_group(Some(self.group_id), group)
+                }.await,
                 None => Err(ConnectorError::NotConnected),
             }
         };
@@ -1964,6 +2010,70 @@ impl ExternalConsumerGroupCursor {
             self.invalidated = true;
         }
         result
+    }
+}
+
+// Observe the actual group ID on the pinned physical topic. A missing group
+// before first join is permitted by the existing deployment contract; a
+// known group must not be replaced while the SDK initializes the cursor.
+#[cfg(feature = "iggy")]
+async fn observe_consumer_group_id(
+    client: &IggyClient,
+    stream: &str,
+    group: &str,
+    partitions: u32,
+    expected: &TopicIncarnation,
+) -> Result<Option<u32>, ConnectorError> {
+    let stream = Identifier::try_from(stream.to_owned())
+        .map_err(|error| ConnectorError::Config(error.to_string()))?;
+    let topic = Identifier::numeric(expected.id)
+        .map_err(|error| ConnectorError::Config(error.to_string()))?;
+    let group_name = Identifier::try_from(group.to_owned())
+        .map_err(|error| ConnectorError::Config(error.to_string()))?;
+    let observed = client.get_consumer_group(&stream, &topic, &group_name)
+        .await
+        .map_err(|error| ConnectorError::Subscribe(error.to_string()))?;
+    match observed {
+        Some(observed) if observed.name == group && observed.partitions_count == partitions => {
+            Ok(Some(observed.id))
+        }
+        Some(_) => Err(ConnectorError::Topology(
+            "Iggy consumer group name or partition inventory changed".into(),
+        )),
+        None => Ok(None),
+    }
+}
+
+// Process-local identity only. A new connector/process still needs the
+// journal's durable admission evidence to distinguish a lost group.
+#[cfg(any(feature = "iggy", test))]
+fn pin_consumer_group(
+    groups: &mut BTreeMap<(String, String, String), u32>,
+    key: (String, String, String),
+    group_id: u32,
+) -> Result<(), ConnectorError> {
+    match groups.entry(key) {
+        std::collections::btree_map::Entry::Occupied(entry) => {
+            require_joined_group(Some(*entry.get()), Some(group_id))
+        }
+        std::collections::btree_map::Entry::Vacant(entry) => {
+            entry.insert(group_id);
+            Ok(())
+        }
+    }
+}
+
+#[cfg(any(feature = "iggy", test))]
+fn require_joined_group(
+    previous: Option<u32>,
+    joined: Option<u32>,
+) -> Result<(), ConnectorError> {
+    match (previous, joined) {
+        (None, Some(_)) => Ok(()),
+        (Some(expected), Some(actual)) if expected == actual => Ok(()),
+        _ => Err(ConnectorError::Topology(
+            "Iggy consumer group missing or changed during cursor initialization".into(),
+        )),
     }
 }
 
@@ -2035,7 +2145,7 @@ impl ConsumerCursor for ExternalConsumerGroupCursor {
 
         if self.invalidated {
             return Err(ConnectorError::Topology(
-                "Iggy consumer cursor lost topic admission; reopen after reconciliation".into(),
+                "Iggy consumer cursor lost subscription admission; reopen after reconciliation".into(),
             ));
         }
         let received = match self.consumer.next().await {
@@ -2044,8 +2154,8 @@ impl ConsumerCursor for ExternalConsumerGroupCursor {
             None => return Ok(None),
         };
         // Do not expose polled bytes to an owner if the broker's admitted
-        // topic or partition incarnation changed while this cursor was open.
-        self.verify_topic().await?;
+        // topic, partition or group identity changed while this cursor was open.
+        self.verify_subscription().await?;
         // `current_offset` tracks the cursor's polling state. Commit the
         // message header offset instead, because that is the exact delivery
         // acknowledged by this cursor.
@@ -2073,7 +2183,7 @@ impl ConsumerCursor for ExternalConsumerGroupCursor {
         let broker_partition = broker_partition_id(partition).ok_or_else(|| {
             ConnectorError::Receive("invalid connector partition number".to_owned())
         })?;
-        self.verify_topic().await?;
+        self.verify_subscription().await?;
         self.consumer
             .commit(checkpoint)
             .await
@@ -2691,6 +2801,36 @@ mod tests {
         let mut changed_policy = original.clone();
         changed_policy.policy_fingerprint = "different-policy".to_string();
         assert_ne!(original, changed_policy);
+    }
+
+    #[test]
+    fn recovered_subscription_cannot_replace_a_pinned_physical_group() {
+        let mut groups = BTreeMap::new();
+        let key = ("stream".into(), "topic".into(), "group".into());
+        pin_consumer_group(&mut groups, key.clone(), 7).unwrap();
+        pin_consumer_group(&mut groups, key.clone(), 7).unwrap();
+        assert!(pin_consumer_group(&mut groups, key.clone(), 8).is_err());
+        assert_eq!(groups.get(&key), Some(&7));
+        assert!(require_joined_group(groups.get(&key).copied(), None).is_err());
+        pin_consumer_group(
+            &mut groups, ("stream".into(), "other".into(), "group".into()), 8,
+        ).unwrap();
+    }
+
+    #[test]
+    fn cursor_join_requires_existing_group_identity_and_confirmed_membership_target() {
+        assert!(require_joined_group(None, Some(7)).is_ok());
+        assert!(require_joined_group(Some(7), Some(7)).is_ok());
+        for (previous, joined) in [
+            (None, None),
+            (Some(7), None),
+            (Some(7), Some(8)),
+        ] {
+            assert!(matches!(
+                require_joined_group(previous, joined),
+                Err(ConnectorError::Topology(_))
+            ));
+        }
     }
 
     #[test]

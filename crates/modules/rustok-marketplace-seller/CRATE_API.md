@@ -7,6 +7,13 @@ It maintains tenant-scoped seller profiles, membership roles, and localized disp
 
 ## Public surface
 
+`MarketplaceSellerOperationalReadPort` supplies one tenant-scoped seller's
+operational status to an admitted service. It returns confirmed absence
+separately from unavailable storage or invalid state and does not load seller
+translations, legal details or administrative notes. The caller owns its
+buyer audience and deadline; this port has no public route.
+
+
 ### Primary Public Types
 
 - `MarketplaceSellerModule`: Native module struct implementing `RusToKModule` and `MigrationSource`.

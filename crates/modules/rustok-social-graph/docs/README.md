@@ -39,6 +39,19 @@
 - [Index poison receipt observer](./index-poison-receipt-observer.md)
 - [Receipt cleanup CLI](./receipt-cleanup-cli.md)
 
+### Historical journal subscription adoption
+
+For same-route generation-1 Events adoption, Social Graph exposes an
+offline owner settlement adapter. It requires the canonical group to remain
+paused at its exact route/admission generation, verifies owner and neutral
+receipt obligations and physical coordinates, and requires a saved
+coordinated drain observation matching the freshly observed broker
+boundary. It does not reserve a successor, retire the namespace or reopen
+admission. Events owns global settlement and the durable subscription
+inventory; Social Graph owns its own receipt and admission evidence.
+See [server adoption procedure](../../../../apps/server/docs/event-transport.md#historical-subscription-adoption).
+Live adoption verification remains pending.
+
 ### Live journal owner transition evidence
 
 The isolated `event-journal-postgres-evidence.yml` workflow includes

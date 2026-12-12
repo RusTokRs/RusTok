@@ -2287,6 +2287,12 @@ backend preflight.
   handle safety, retention/hold decisions, and terminal fences through the real
   settings recovery host. Execute the full crash, concurrency, and transport
   scenarios. The server currently fails closed without this composition.
+- [ ] Complete standalone restore cleanup: locked inventory authorization and
+  irreversible reserved-key abandonment, resumable provider deletion and
+  immutable logical absence observation are implemented in source. Production
+  quiescence verification, exact storage-deployment binding, physical
+  reclamation guarantees and final hold release remain open. Do not infer
+  physical erasure from a logical absence receipt. Runtime evidence is pending.
 - [x] Reserve durable per-copy snapshot/restore keys before publication, verify
   actual bytes, and commit the staging intent against exact parent metadata in
   the same transaction. Exact retry reuses the reserved key; stale reconciliation

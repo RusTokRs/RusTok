@@ -137,6 +137,35 @@ pub(crate) async fn record_changed(
     .map_err(E::into_db_error)
 }
 
+/// Location routing does not change counters or the saved physical binding.
+pub(super) async fn invalidate_unchanged_stock(
+    conn: &DatabaseTransaction,
+    events: &TransactionalEventBus,
+    tenant: Uuid,
+    baseline: Uuid,
+    snapshot: Snapshot,
+    actor: Option<Uuid>,
+) -> Result<(), E> {
+    let saved = live(conn, tenant, baseline, snapshot.variant_id).await?;
+    prove_binding(&saved, &snapshot)?;
+    if (saved.stocked, saved.reserved, saved.incoming)
+        != (snapshot.stocked, snapshot.reserved, snapshot.incoming)
+    {
+        return Err(E::StateUnverified);
+    }
+    update(
+        conn,
+        events,
+        saved,
+        snapshot.stocked,
+        snapshot.reserved,
+        snapshot.incoming,
+        false,
+        actor,
+    )
+    .await
+}
+
 /// Original live source proof must be captured before any level/item is deleted.
 /// Private, non-cloneable and consumed by the same concrete caller transaction.
 pub(crate) struct PreparedSourceDeletion<'a> {

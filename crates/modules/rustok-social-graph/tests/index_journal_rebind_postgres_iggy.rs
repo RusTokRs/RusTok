@@ -127,6 +127,16 @@ async fn social_graph_owner_rebind_preserves_projection_and_physical_admission()
 
     let store = SocialGraphIndexDlqReceiptStore::new(db.clone());
     let actor = Uuid::new_v4();
+    let preparation = rustok_iggy::IggyDrainObserver::connect(old_config.clone(), &old_route).await?;
+    let initial_groups = BTreeMap::from([(
+        SOCIAL_GRAPH_INDEX_TOPIC.to_owned(), vec![SOCIAL_GRAPH_INDEX_CONSUMER_GROUP.to_owned()],
+    )]);
+    let prepared = transport.prepare_initial_subscription_inventory(
+        &slot, &preparation, &initial_groups, actor,
+    ).await;
+    let closed = preparation.shutdown().await;
+    prepared?;
+    closed?;
     let operator = actor.to_string();
     let observation = Uuid::new_v4();
     let tenant = Uuid::new_v4();

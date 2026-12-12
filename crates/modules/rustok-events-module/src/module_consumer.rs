@@ -268,7 +268,8 @@ mod tests {
     use rustok_events::{ContractEventEnvelope, ContractEventPayload, EventEnvelope};
     use rustok_iggy::migrations::{
         EventEvidenceMigration, JournalCheckpointMigration, JournalDrainMigration,
-        JournalPublicationGenerationMigration, JournalRetirementMigration,
+        JournalFirstSubscriptionInventoryMigration, JournalPublicationGenerationMigration, JournalRetirementMigration,
+        JournalSubscriptionAdmissionKindMigration,
     };
     use rustok_iggy::postgres_journal::publication_hash;
     use rustok_iggy::{ExternalConfig, IggyConfig, IggyMode, TopologyConfig};
@@ -308,6 +309,8 @@ mod tests {
             JournalDrainMigration.up(&manager).await?;
             JournalRetirementMigration.up(&manager).await?;
             JournalPublicationGenerationMigration.up(&manager).await?;
+            JournalFirstSubscriptionInventoryMigration.up(&manager).await?;
+            JournalSubscriptionAdmissionKindMigration.up(&manager).await?;
             db.execute_raw(statement(
                 "INSERT INTO iggy_journal_checkpoint
                     (slot_name, system_id, database_oid, publication_oid, broker_route, initial_lsn, admitted_lsn)
@@ -427,6 +430,14 @@ mod tests {
                     .await?.shutdown().await?;
             }
         }
+
+        let preparation = rustok_iggy::IggyDrainObserver::connect(old_config.clone(), &old_route).await?;
+        let prepared = transport.prepare_initial_subscription_inventory(
+            &slot, &preparation, &groups, Uuid::new_v4(),
+        ).await;
+        let closed = preparation.shutdown().await;
+        prepared?;
+        closed?;
 
         let effects = Arc::new(RecordingEffects {
             unavailable: AtomicBool::new(false),
@@ -570,6 +581,8 @@ mod tests {
         JournalDrainMigration.up(&manager).await?;
         JournalRetirementMigration.up(&manager).await?;
         JournalPublicationGenerationMigration.up(&manager).await?;
+        JournalFirstSubscriptionInventoryMigration.up(&manager).await?;
+        JournalSubscriptionAdmissionKindMigration.up(&manager).await?;
         let route = "a".repeat(64);
         tx.execute_raw(statement(
             "INSERT INTO iggy_journal_checkpoint

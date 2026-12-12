@@ -5,7 +5,7 @@
 
 pub const POSTGRES_CURRENT_STOCK: &str = r#"
 SELECT stock.tenant_id, stock.variant_id, stock.baseline_id, stock.product_id,
-       stock.inventory_item_id, stock.source_version, stock.stocked, stock.reserved,
+       stock.inventory_item_id, stock.source_version, stock.last_change_id, stock.stocked, stock.reserved,
        stock.incoming, stock.stocked - stock.reserved AS available
 FROM inventory_source_records stock
 JOIN inventory_source_baselines baseline

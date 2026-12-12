@@ -120,7 +120,8 @@ pub(crate) async fn publish_private_object_key(
             format!(
                 "UPDATE module_artifact_data_physical_keys SET state = 'published'
                  WHERE storage_key = {} AND tenant_id = {} AND data_owner_id = {}
-                   AND namespace_instance_id = {} AND state = 'reserved' AND retired_at IS NULL",
+                   AND namespace_instance_id = {} AND state = 'reserved' AND retired_at IS NULL
+                   AND abandoned_at IS NULL",
                 backend.placeholder(1),
                 backend.placeholder(2),
                 backend.placeholder(3),
@@ -170,7 +171,7 @@ pub(crate) async fn publish_private_object_key_idempotent<C: ConnectionTrait>(
                         "UPDATE module_artifact_data_physical_keys SET state = 'published'
                          WHERE storage_key = {} AND tenant_id = {} AND data_owner_id = {}
                            AND namespace_instance_id = {} AND state = 'reserved'
-                           AND retired_at IS NULL",
+                           AND retired_at IS NULL AND abandoned_at IS NULL",
                         backend.placeholder(1),
                         backend.placeholder(2),
                         backend.placeholder(3),
@@ -196,6 +197,8 @@ pub(crate) async fn publish_private_object_key_idempotent<C: ConnectionTrait>(
     }
 }
 
+/// The boolean denotes terminal unavailability, including abandoned
+/// reservations which have never been published.
 pub(crate) async fn private_object_key_state<C: ConnectionTrait>(
     connection: &C,
     tenant_id: Uuid,
@@ -209,7 +212,7 @@ pub(crate) async fn private_object_key_state<C: ConnectionTrait>(
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT state, retired_at IS NOT NULL AS is_retired
+                "SELECT state, (retired_at IS NOT NULL OR abandoned_at IS NOT NULL) AS is_retired
                  FROM module_artifact_data_physical_keys
                  WHERE storage_key = {} AND tenant_id = {} AND data_owner_id = {}
                    AND namespace_instance_id = {}",

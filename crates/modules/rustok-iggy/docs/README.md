@@ -68,8 +68,10 @@ only after the heartbeat's commit is decoded in order. Heartbeats stay in
 PostgreSQL and carry no event or Iggy delivery obligation.
 
 The first reader records the admitted Iggy route while it holds the slot,
-before the journal accepts new writes or forwards events. Initializing the
-PostgreSQL checkpoint alone leaves writes closed. Once a reader has bound
+only after verifying the prepared immutable subscription inventory.
+Initializing the PostgreSQL checkpoint alone leaves writes closed.
+Preparation also leaves the checkpoint unbound; it cannot grant a writer
+authority to publish. Once a reader has bound
 the route, the writer can record events while the publisher is offline
 provided PostgreSQL retains the admitted WAL. The route includes the observed
 topic and partition incarnations. Later startups require the same route and a WAL
@@ -99,6 +101,59 @@ to their domain services while the deployment's Iggy publisher owns replication.
 An initialized checkpoint without an admitted broker keeps independent writers
 paused. Restart those processes on controlled profile changes.
 
+### Enroll a fresh first-generation subscription inventory
+
+Apply `JournalFirstSubscriptionInventoryMigration` through the journal
+migration list. The singleton PostgreSQL record retains the exact physical
+route and pristine group boundaries. Update, delete, truncate and a second
+enrollment are refused; generation 2 still uses its released inventory.
+
+The operator-only source command is:
+
+```sh
+rustok-iggy-journal enroll-fresh-subscriptions <slot> <publication> manifest.json <operator-uuid> --attest-offline
+```
+
+Use the same database environment variable as the other journal commands.
+The bounded JSON manifest has fields `route` (the admitted route fingerprint),
+`config` (the exact Iggy configuration), and `required_groups` (an array of
+objects with `topic` and `group` strings). Supply all required owner and
+external groups; the canonical host group is included automatically for
+each journal topic. Duplicate required pairs and unknown topics are refused.
+All groups must already exist. Keep manifest secrets protected.
+
+Enrollment requires an already bound generation-1 journal, closed admission,
+a stopped slot with the exact confirmed/admitted WAL boundary, synchronous
+commit, empty publication and host completion history, and an empty retained
+topic with absent committed offsets for every group. Keep all writers,
+consumers and broker administration offline. The observer does not start a
+broker or join groups. Two full inventory observations and the WAL evidence
+must agree before the record commits. This command does not reopen admission
+or reset positions. If commit is ambiguous, inspect the singleton rather
+than repeat the mutation.
+
+Once enrolled, runtime group checks require the saved group, route and
+partition identity, and first-generation settlement checks the complete
+inventory. Normal offset progress is allowed. This is an observational
+contract, not proof against metadata-preserving restore.
+
+Historical adoption is a separate Events operator operation documented in
+[server event transport](../../../../apps/server/docs/event-transport.md#historical-subscription-adoption).
+Apply both first-inventory and admission-kind migrations. A historical
+record retains the verified drained tail for each partition; its stored
+positions are minimum recovery offsets, not values to write back to the
+broker. Runtime reuses initialized-boundary verification, and settlement
+rejects a missing or lower tail. Existing fresh records retain their
+pristine meaning; generation-2 evidence is unchanged.
+
+Rollout remains incomplete for already bound, unregistered generation-1
+installations. They retain their prior deployment-owned startup contract
+until mandatory historical admission is enforced. New unbound checkpoints
+require the prepared inventory before the first publisher can bind.
+The separate fresh enrollment command above remains for a previously
+bound, drained but pristine journal; it is not the initial preparation path.
+No live adoption, enrollment or restart evidence has been obtained.
+
 ### Initialize the first checkpoint
 
 Use the `rustok-iggy-journal` binary with the `iggy` crate feature. Apply
@@ -116,8 +171,45 @@ rustok-iggy-journal initialize-checkpoint rustok_events rustok_events_pub
 
 Pass the slot and publication names provisioned for the deployment. The command
 only records the starting position in PostgreSQL. The normal publisher startup
-later binds the selected Iggy route. Run initialization once per journal.
-A repeat exits with an error and leaves the committed checkpoint intact.
+later binds the selected Iggy route only after initial subscription
+preparation. Run initialization once per journal. A repeat exits with an
+error and leaves the committed checkpoint intact.
+
+### Prepare initial subscriptions before publisher startup
+
+Apply the complete canonical journal schema, provision the dedicated broker
+topology and create all required groups before starting any journal writer
+or reader. The host group is required on every journal event topic; the
+manifest must declare every additional owner/external group exactly once.
+No broker group may have committed offsets or retained event history.
+Stop all consumers and prevent broker administration while preparing.
+
+Inspect the running broker's actual route using the exact Iggy configuration:
+
+```sh
+rustok-iggy-journal inspect-subscription-route iggy-config.json
+rustok-iggy-journal prepare-initial-subscriptions rustok_events rustok_events_pub manifest.json <operator-uuid> --attest-offline
+```
+
+The second command uses the same manifest shape as fresh enrollment above,
+including the observed route fingerprint and exact configuration.
+It verifies an idle, unbound generation-1 checkpoint at its untouched
+initial/admitted/confirmed WAL position, empty publication and completion
+history, open drain state (writes remain fenced by the unbound route),
+synchronous commit, and complete stable pristine group inventory.
+It records the inventory only, never binds the route or joins groups.
+Before binding, an identical retry with the original operator verifies
+the saved evidence without rewriting it; a changed group, route, WAL
+position, operator or inventory refuses preparation.
+
+The first real publisher re-observes all saved pristine boundaries before
+and after acquiring the slot and requires the exact WAL floor and saved
+fresh inventory when binding. The Events host additionally requires its
+configured owner groups to be included. Startup no longer creates missing
+groups; prepare them explicitly. This is the source-level installation
+boundary, not yet an automated step of the shared InstallPlan. Existing
+bound deployments follow historical/fresh enrollment as appropriate.
+The known live journal fixtures use this preparation path but are unrun.
 
 ### Reverse drain boundary
 

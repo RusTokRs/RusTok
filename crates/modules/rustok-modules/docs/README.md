@@ -2642,3 +2642,108 @@ rollout: historical unjournaled writes cannot be reconstructed. Operator
 reconciliation and post-copy cancellation remain open; do not delete reserved
 objects or release holds on the strength of this journal alone. Regressions
 are authored and unrun.
+
+### Snapshot PUT reconciliation
+
+Migration 000308 extends the existing effect row with immutable, separate
+reconciliation evidence. A host-only transaction-bound authorizer receives
+the owner-derived exact attempt and must independently authenticate retained
+evidence, prove dispatch cannot start again, and exclude pending provider-side
+effects. The owner cannot supply that proof; no default host composition or
+browser/guest endpoint is enabled. Provider return and reconciliation are
+mutually exclusive; exact authorized retries replay the original receipt,
+and conflicting/reused evidence fails closed. Reconciliation permits normal
+copy retry and integrity verification, never deletes objects or releases holds
+itself. Dispatches have no worker identity, so external proof must cover the
+relevant fleet instead of presuming one worker stopped. Drain old writers
+before migration. Post-copy cancellation and automatic recovery remain open.
+Regression sources are unrun.
+
+### Standalone restore cancellation drain
+
+Migration 000309 and begin_restore_cancellation persist an irreversible
+admission closure on the existing exact restore hold. Authorized replay
+returns the original drain timestamp; conflicting commands fail closed.
+The owner serializes target namespace, source snapshot and hold; copy and PUT
+insert guards reject closed holds, and restore commit rechecks admission.
+The drain keeps all source and destination bytes, and cannot release or delete
+its hold. It is not a terminal cancellation. A separately implemented cleanup
+phase must verify all external effects, exact reserved keys and reference
+absence, retire keys, confirm physical absence, and atomically record final
+cancellation before allowing release. Post-purge recovery targets remain
+excluded. Old writers must be stopped before rollout. Regressions are authored,
+not executed.
+
+### Restore cleanup SQL preflight
+
+The authorized read-only preflight binds the exact existing drain to the
+original restore, checks the source manifest and empty isolated target under
+owner locks, bounds intent enumeration, refuses unresolved PUTs, and checks
+reserved allocations and competing physical references. The digest is an
+advisory inventory, not deletion authority or a proof of fleet quiescence.
+Existing allocation constraints permit retirement only of published keys;
+never promote an abandoned reservation to published as a shortcut. A real
+reserved-key terminal transition must be designed across the allocation
+owner and all consumers, and recheck the inventory under the destructive
+claim. No objects or holds are changed by this preflight. Source regression
+covers pending effects and inconsistent source metadata; runtime unverified.
+
+### Terminal reserved physical identities
+
+Migration 000310 extends the permanent allocation ledger with abandoned_at,
+which is distinct from published-key retirement. The reservation remains
+reserved forever and cannot be promoted, reopened, replaced or deleted.
+The existing physical-key reader treats abandonment as terminal unavailability;
+copy and PUT admission reject abandoned identities, and generic GC continues
+to retain reserved keys. The SQL transition requires the exact closed restore
+hold, an uncommitted intent, no unresolved journaled PUT and no competing
+known physical references. These are minimum database conditions, not a
+complete external quiescence proof or a cleanup claim. The authorized owner
+command below performs the transition; no deletion,
+publication or hold release is introduced by this migration. Historical
+unjournaled writes require separate proof. Drain old writers before migration.
+Source regressions are unrun.
+
+### Restore cleanup authorization
+
+Migration 000311 and `authorize_restore_cleanup` bind independently
+verified quiescence evidence to the exact locked preflight inventory. The
+owner rechecks the target/source/hold, manifest, pending PUTs, competing
+references and canonical namespace restore paths in the same transaction
+that abandons every key and inserts an immutable tenant-scoped authorization.
+The stored ordered key list and inventory digest preserve the authorized
+scope, including an empty inventory. Exact authorized replay returns the
+original timestamp after rechecking the exact abandoned inventory; conflicting
+evidence is refused. Any failed allocation
+transition or receipt insert rolls back the entire decision. The host port
+must authenticate external evidence, including historical unjournaled
+writers and pending provider-side effects. No production verifier is wired.
+The authorization alone performs no deletion or hold release. Regression
+sources are unrun.
+
+### Restore cleanup execution and logical absence
+
+Migration 000312 and `execute_restore_cleanup` require an existing immutable
+authorization, current host verification and the same manifest-bound
+abandoned inventory under the target/source/hold locks. The executor uses
+only owner-derived keys, commits before storage I/O, skips keys already
+absent, and confirms the whole inventory with the existing collection
+absence helper. Only provider NotFound counts as absence; all other errors
+retain the hold and leave execution retryable. After provider I/O the owner
+rechecks the exact authorization, inventory and host evidence in a new
+transaction and inserts the immutable tenant-scoped absence observation.
+A crash after any delete or before observation commit resumes the bounded
+inventory; concurrent exact calls converge on one observation. Completed
+replays recheck absence and refuse unexpected reappearance rather than
+silently delete it or replace historical evidence. Empty inventories receive
+an explicit observation. No hold is released and no final cancellation is
+recorded.
+
+The observation proves only current logical absence through the configured
+ObjectStore, not erasure of S3 noncurrent versions, durability of Local
+unlinks across power loss, or external writer quiescence. The host must bind
+the evidence to the original storage deployment and retain its writer fence;
+no production verifier, backend binding authority or automatic worker is
+composed here. Reclamation/version policy and recovery reappearance must be
+handled before claiming stronger guarantees or releasing the hold. Source
+regressions are unrun.
