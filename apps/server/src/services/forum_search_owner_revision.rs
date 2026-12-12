@@ -76,6 +76,58 @@ impl ForumProjectionOwnerRevisionSourcePort for ServerForumProjectionOwnerRevisi
 /// No route binding, replay floor or runtime activation is established here.
 pub(crate) struct ForumSearchOfflineRouteSettlement;
 
+// Both same-route adoption and rebind use exactly the same owner ledger
+// proof. Only their physical boundary contracts differ.
+async fn verify_forum_search_owner_history_on(txn: &DatabaseTransaction) -> rustok_core::Result<()> {
+    use rustok_core::Error;
+    ForumEventService::lock_offline_projection_revision_source_on(txn).await
+        .map_err(|error| Error::Validation(error.stable_code().to_owned()))?;
+    let expected = rustok_search::ForumSearchContractIngress::lock_offline_owner_settlement_on(txn).await?;
+    let mut cursor = None;
+    let mut checked = 0_i64;
+    loop {
+        let page = ForumEventService::offline_projection_heads_page_on(txn, cursor).await
+            .map_err(|error| Error::Validation(error.stable_code().to_owned()))?;
+        if page.is_empty() {
+            break;
+        }
+        for (tenant, revision, event) in page {
+            if cursor.is_some_and(|previous| tenant <= previous) {
+                return Err(Error::Validation("Forum offline tenant scan did not advance".into()));
+            }
+            rustok_search::ForumSearchContractIngress::verify_offline_owner_head_on(
+                txn, tenant, revision, event,
+            ).await?;
+            cursor = Some(tenant);
+            checked = checked.checked_add(1)
+                .ok_or_else(|| Error::Validation("Forum offline checkpoint count overflow".into()))?;
+        }
+    }
+    if checked != expected {
+        return Err(Error::Validation("Forum Search contains checkpoints outside the owner ledger inventory".into()));
+    }
+    Ok(())
+}
+
+#[async_trait]
+impl rustok_events_module::OfflineSubscriptionSettlement for ForumSearchOfflineRouteSettlement {
+    fn subscription_topic(&self) -> &str { rustok_search::FORUM_SEARCH_CONTRACT_TOPIC }
+    fn group(&self) -> &str { rustok_search::FORUM_SEARCH_CONTRACT_CONSUMER_GROUP }
+
+    async fn verify_adoption_on(
+        &self,
+        txn: &DatabaseTransaction,
+        boundary: &rustok_events_module::OfflineContractBoundary,
+    ) -> rustok_core::Result<()> {
+        if boundary.topic() != rustok_search::FORUM_SEARCH_CONTRACT_TOPIC
+            || boundary.group_name() != rustok_search::FORUM_SEARCH_CONTRACT_CONSUMER_GROUP
+        {
+            return Err(rustok_core::Error::Validation("Forum Search historical group scope mismatch".into()));
+        }
+        verify_forum_search_owner_history_on(txn).await
+    }
+}
+
 #[async_trait]
 impl rustok_events_module::OfflineOwnerRouteSettlement for ForumSearchOfflineRouteSettlement {
     fn topic(&self) -> &str { rustok_search::FORUM_SEARCH_CONTRACT_TOPIC }
@@ -97,33 +149,7 @@ impl rustok_events_module::OfflineOwnerRouteSettlement for ForumSearchOfflineRou
         {
             return Err(Error::Validation("Forum Search offline group scope mismatch".into()));
         }
-        ForumEventService::lock_offline_projection_revision_source_on(txn).await
-            .map_err(|error| Error::Validation(error.stable_code().to_owned()))?;
-        let expected = rustok_search::ForumSearchContractIngress::lock_offline_owner_settlement_on(txn).await?;
-        let mut cursor = None;
-        let mut checked = 0_i64;
-        loop {
-            let page = ForumEventService::offline_projection_heads_page_on(txn, cursor).await
-                .map_err(|error| Error::Validation(error.stable_code().to_owned()))?;
-            if page.is_empty() {
-                break;
-            }
-            for (tenant, revision, event) in page {
-                if cursor.is_some_and(|previous| tenant <= previous) {
-                    return Err(Error::Validation("Forum offline tenant scan did not advance".into()));
-                }
-                rustok_search::ForumSearchContractIngress::verify_offline_owner_head_on(
-                    txn, tenant, revision, event,
-                ).await?;
-                cursor = Some(tenant);
-                checked = checked.checked_add(1)
-                    .ok_or_else(|| Error::Validation("Forum offline checkpoint count overflow".into()))?;
-            }
-        }
-        if checked != expected {
-            return Err(Error::Validation("Forum Search contains checkpoints outside the owner ledger inventory".into()));
-        }
-        Ok(())
+        verify_forum_search_owner_history_on(txn).await
     }
 
     async fn verify_released_on(
