@@ -44,6 +44,7 @@ pub(super) enum BootstrapPhase {
 }
 
 pub(super) struct BootstrapAttempt {
+    ctx: ServerRuntimeContext,
     progress: BootstrapProgress,
     target: BootstrapStatus,
     completed: bool,
@@ -95,6 +96,7 @@ impl BootstrapAttempt {
         };
         Ok((
             Self {
+                ctx: ctx.clone(),
                 progress,
                 target,
                 completed: false,
@@ -121,6 +123,35 @@ impl Drop for BootstrapAttempt {
                 .0
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = BootstrapStatus::Failed;
+
+            // A claimed bootstrap is terminal on failure, even when invoked
+            // directly rather than through the executable's lifecycle guard.
+            // Close worker admission synchronously before releasing the
+            // bootstrap mutex. The shared runtime drain joins published
+            // handles in their normal order, after this guard unwinds.
+            StopHandle::ensure(&self.ctx).request_stop();
+            match tokio::runtime::Handle::try_current() {
+                Ok(runtime) => {
+                    let ctx = self.ctx.clone();
+                    runtime.spawn(async move {
+                        if crate::services::app_lifecycle::shutdown_runtime_workers(&ctx)
+                            .await
+                            .is_err()
+                        {
+                            tracing::error!(
+                                failure_code = "bootstrap_shutdown_incomplete",
+                                "Runtime drain after failed bootstrap did not complete cleanly"
+                            );
+                        }
+                    });
+                }
+                Err(_) => {
+                    tracing::error!(
+                        failure_code = "bootstrap_shutdown_without_runtime",
+                        "Bootstrap failed outside a Tokio runtime; worker admission is closed but drain must be performed by the caller"
+                    );
+                }
+            }
         }
     }
 }
@@ -622,6 +653,7 @@ mod tests {
         });
         assert!(futures_util::poll!(&mut startup).is_pending());
         drop(startup);
+        assert!(super::StopHandle::ensure(&ctx).is_stopping());
         assert!(
             bootstrap_readiness_failure(&ctx)
                 .unwrap()
@@ -643,7 +675,51 @@ mod tests {
             sea_orm::DatabaseConnection::default(),
             super::RustokSettings::default(),
         );
-        assert!(BootstrapAttempt::begin(&fresh, BootstrapPhase::Runtime).is_ok());
+        BootstrapAttempt::begin(&fresh, BootstrapPhase::Runtime)
+            .unwrap()
+            .complete();
+        assert!(!super::StopHandle::ensure(&fresh).is_stopping());
+    }
+
+    #[tokio::test]
+    async fn failed_bootstrap_drains_published_workers_without_executable_guard() {
+        use super::{BootstrapAttempt, BootstrapPhase};
+        use crate::services::app_lifecycle::ModuleWorkSchedulerHandle;
+
+        let ctx = super::ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            super::RustokSettings::default(),
+        );
+        let stop = super::StopHandle::ensure(&ctx);
+        let initialization = super::ServerBootstrapInitializationLock::ensure(&ctx);
+        let guard = initialization.lock().await;
+        let attempt = BootstrapAttempt::begin(&ctx, BootstrapPhase::Runtime).unwrap();
+        let (finished_tx, finished_rx) = tokio::sync::oneshot::channel();
+        let mut stopped = stop.subscribe();
+        ctx.shared_insert(ModuleWorkSchedulerHandle::new(tokio::spawn(async move {
+            if !*stopped.borrow() {
+                let _ = stopped.changed().await;
+            }
+            let _ = finished_tx.send(());
+        })));
+
+        drop(attempt);
+        assert!(stop.is_stopping(), "admission closes before bootstrap unlocks");
+        drop(guard);
+        tokio::time::timeout(std::time::Duration::from_secs(2), finished_rx)
+            .await
+            .expect("published worker must be stopped")
+            .expect("published worker must finish");
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while ctx.shared_contains::<ModuleWorkSchedulerHandle>() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("runtime-owned drain must take the published worker");
+        crate::services::app_lifecycle::shutdown_runtime_workers(&ctx)
+            .await
+            .expect("repeated shutdown observes the same completed drain");
     }
 
     #[tokio::test]
@@ -671,6 +747,7 @@ mod tests {
         assert!(!ctx.shared_contains::<super::BootstrapProgress>());
         assert!(!ctx.shared_contains::<rustok_core::ModuleRegistry>());
         assert!(super::bootstrap_readiness_failure(&ctx).is_none());
+        assert!(!super::StopHandle::ensure(&ctx).is_stopping());
     }
 
     #[tokio::test]
