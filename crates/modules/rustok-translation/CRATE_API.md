@@ -19,7 +19,7 @@
   - `rustok-tenant::TenantLocalePolicyPort` — required; Translation never reads `tenant_locales` directly, validates source/target `TenantLocale` and `required_target_locales` against current Tenant locale-policy revision (AGENTS §5).
   - `rustok_core::events::TransactionalEventBus` — records `TranslationWorkflowEvent` atomically with workflow transitions.
   - `rustok-events` — canonical envelope and sealed `TranslationWorkflowEvent` family.
-  - `rustok-storage` (ObjectStorage, `StorageRuntime`) — optional/bounded; used only for `TranslationInterchangeArtifact` private object lifecycle (tenant-scoped keys, SHA256 integrity, expiry cleanup); absence fails that lifecycle closed without in-memory fallback.
+  - `rustok-storage` (ObjectStorage, `StorageRuntime`) — optional/bounded; used only for `TranslationInterchangeArtifact` private object lifecycle (exact owner-derived tenant-scoped keys, SHA256 integrity including post-PUT readback, expiry cleanup); absence fails that lifecycle closed without in-memory fallback.
 - **Layer 2 — Attached Capabilities**:
   - `rustok-ai-translation` (optional adapter) — bounded `MachineTranslationPort` SPI; AI routing/inference stays outside Translation.
   - `flex`, `rustok-media`, `rustok-taxonomy` etc. — **not** consumed; Translation dispatches to owner providers via neutral `rustok-translation-targets`.

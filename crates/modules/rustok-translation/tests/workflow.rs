@@ -1627,6 +1627,49 @@ async fn interchange_artifacts_are_tenant_scoped_expiring_and_report_conflicts()
     .with_claim(Permission::new(Resource::Translations, Action::Read).to_string())
     .with_role("manager")
     .with_deadline(Duration::from_secs(5));
+    // A valid document and matching checksum at a different tenant key
+    // still cannot be read or overwritten through this row.
+    let foreign_key = rustok_storage::ObjectKey::chronological(
+        "translation-exchange",
+        rustok_storage::ObjectZone::Objects,
+        rustok_storage::ObjectScope::Tenant(Uuid::new_v4()),
+        export_model.created_at.with_timezone(&Utc),
+        export_model.id,
+        "json",
+    ).unwrap();
+    storage.objects.put(foreign_key.as_path(), original.clone().into()).await.unwrap();
+    exchange_job::Entity::update_many()
+        .col_expr(exchange_job::Column::ObjectKey, Expr::value(foreign_key.to_string()))
+        .filter(exchange_job::Column::Id.eq(exported.id))
+        .exec(&database).await.unwrap();
+    let foreign_read = exchange.read_artifact(
+        reader.clone(),
+        ReadInterchangeArtifactInput { artifact_id: exported.id },
+    ).await.unwrap_err();
+    assert!(matches!(foreign_read, TranslationError::Provider {
+        code, retryable: false, ..
+    } if code == "translation.interchange.artifact_integrity"));
+    // Expiry must not write its zero-byte marker over that foreign object.
+    exchange_job::Entity::update_many()
+        .col_expr(exchange_job::Column::ExpiresAt,
+            Expr::value((Utc::now() - ChronoDuration::seconds(1)).fixed_offset()))
+        .filter(exchange_job::Column::Id.eq(exported.id))
+        .exec(&database).await.unwrap();
+    let cleanup = exchange.create_export_artifact(
+        write_context(tenant_id, "foreign-key-cleanup-fence"),
+        CreateInterchangeExportArtifactInput { job_id: job.id, max_items: 1, expires_in_seconds: 300 },
+    ).await.unwrap_err();
+    assert!(matches!(cleanup, TranslationError::Provider {
+        code, retryable: false, ..
+    } if code == "translation.interchange.artifact_integrity"));
+    assert_eq!(storage.objects.get(foreign_key.as_path()).await.unwrap().bytes().await.unwrap(), original);
+    exchange_job::Entity::update_many()
+        .col_expr(exchange_job::Column::ObjectKey, Expr::value(export_model.object_key.clone()))
+        .col_expr(exchange_job::Column::ExpiresAt, Expr::value(export_model.expires_at))
+        .filter(exchange_job::Column::Id.eq(exported.id))
+        .exec(&database).await.unwrap();
+    storage.objects.delete(foreign_key.as_path()).await.unwrap();
+
     storage
         .objects
         .put_opts(

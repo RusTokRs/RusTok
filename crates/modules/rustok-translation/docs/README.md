@@ -242,7 +242,13 @@ Expiry replaces the content with a zero-byte marker at the same key; it does
 not delete that key. `storage_deleted_at` records acknowledged content cleanup,
 not the physical absence of a marker. Retrying an interrupted create verifies
 the existing document against the registered length and checksum before
-publishing it.
+publishing it. Fresh PUT acknowledgements also require verified document
+readback before the row becomes ready. Read, write and expiry validate the
+exact canonical key derived from the recorded tenant, artifact ID, creation
+date and supported namespace. Noncanonical legacy metadata fails closed and
+needs operator repair; it is never rewritten automatically. Expiry also
+binds the selected key to the database transition and completion. The
+foreign-key regression covers both read and expiry isolation (not executed).
 
 Drain all older application instances and expiry workers before enabling
 instances that issue new keys. Older workers do not recognize markers as

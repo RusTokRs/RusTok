@@ -37,6 +37,7 @@ const ARTIFACT_PUT_TIMEOUT: Duration = Duration::from_secs(15);
 // Distinguish the new create-only protocol from historical overwrite keys
 // without changing the existing row schema.
 const FENCED_ARTIFACT_NAMESPACE: &str = "translation-exchange";
+const LEGACY_ARTIFACT_NAMESPACE: &str = "translation";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -242,6 +243,7 @@ impl TranslationExchangeService {
             verify_creation_replay(&existing, &context, &hash_manifest(&input)?)?;
             let status = active_artifact_status(&existing, Utc::now().fixed_offset())?;
             if has_published_document(&existing, status) {
+                artifact_path(&existing)?;
                 return artifact_record(existing);
             }
         }
@@ -539,6 +541,7 @@ impl TranslationExchangeService {
         bytes: Vec<u8>,
     ) -> TranslationResult<TranslationInterchangeArtifactRecord> {
         let status = active_artifact_status(&model, Utc::now().fixed_offset())?;
+        artifact_path(&model)?;
         if has_published_document(&model, status) {
             return artifact_record(model);
         }
@@ -568,6 +571,7 @@ impl TranslationExchangeService {
             .await?
             .ok_or(TranslationError::InterchangeArtifactNotFound)?;
         let status = active_artifact_status(&current, Utc::now().fixed_offset())?;
+        artifact_path(&current)?;
         if has_published_document(&current, status) {
             transaction.rollback().await?;
             return artifact_record(current);
@@ -633,7 +637,7 @@ impl TranslationExchangeService {
         artifact: &exchange_job::Model,
         bytes: Vec<u8>,
     ) -> TranslationResult<()> {
-        let path = Path::from(artifact.object_key.as_str());
+        let path = artifact_path(artifact)?;
         let fenced = is_fenced_artifact_key(&artifact.object_key);
         let mut options = self.storage.put_options("application/json");
         if fenced {
@@ -645,7 +649,11 @@ impl TranslationExchangeService {
             .put_opts(&path, Bytes::from(bytes).into(), options)
             .await
         {
-            Ok(_) => Ok(()),
+            Ok(_) => {
+                // A PUT acknowledgement is not the owner's byte evidence.
+                self.load_document(artifact).await?;
+                Ok(())
+            }
             Err(
                 object_store::Error::AlreadyExists { .. }
                 | object_store::Error::Precondition { .. },
@@ -926,7 +934,7 @@ impl TranslationExchangeService {
             .ok()
             .filter(|length| (1..=MAX_INTERCHANGE_ARTIFACT_BYTES as u64).contains(length))
             .ok_or_else(artifact_integrity_error)?;
-        let path = Path::from(model.object_key.as_str());
+        let path = artifact_path(model)?;
         // Check the metadata and range on the GET that supplies the body.
         // A separate HEAD can describe a different version of the key.
         let result = self
@@ -1011,6 +1019,9 @@ pub(crate) async fn expire_interchange_artifact(
     storage: &StorageRuntime,
     model: &exchange_job::Model,
 ) -> TranslationResult<()> {
+    // Reject foreign or malformed metadata before any expiry mutation.
+    // Never use a persisted string as authority to overwrite/delete bytes.
+    let path = artifact_path(model)?;
     let now = Utc::now().fixed_offset();
     let transition = exchange_job::Entity::update_many()
         .col_expr(
@@ -1028,6 +1039,7 @@ pub(crate) async fn expire_interchange_artifact(
         .col_expr(exchange_job::Column::UpdatedAt, Expr::value(now))
         .filter(exchange_job::Column::TenantId.eq(model.tenant_id))
         .filter(exchange_job::Column::Id.eq(model.id))
+        .filter(exchange_job::Column::ObjectKey.eq(model.object_key.as_str()))
         .filter(exchange_job::Column::ExpiresAt.lte(now))
         .filter(exchange_job::Column::StorageDeletedAt.is_null())
         .exec(database)
@@ -1035,7 +1047,6 @@ pub(crate) async fn expire_interchange_artifact(
     if transition.rows_affected == 0 {
         return Ok(());
     }
-    let path = Path::from(model.object_key.as_str());
     let cleared = tokio::time::timeout(ARTIFACT_PUT_TIMEOUT, async {
         if is_fenced_artifact_key(&model.object_key) {
             // Replace content, but keep the name occupied. A backend still
@@ -1067,6 +1078,7 @@ pub(crate) async fn expire_interchange_artifact(
                 .col_expr(exchange_job::Column::UpdatedAt, Expr::value(now))
                 .filter(exchange_job::Column::TenantId.eq(model.tenant_id))
                 .filter(exchange_job::Column::Id.eq(model.id))
+                .filter(exchange_job::Column::ObjectKey.eq(model.object_key.as_str()))
                 .exec(database)
                 .await?;
             observability::record_interchange_expiry_cleanup(true);
@@ -1074,6 +1086,29 @@ pub(crate) async fn expire_interchange_artifact(
         Ok(false) | Err(_) => observability::record_interchange_expiry_cleanup(false),
     }
     Ok(())
+}
+
+/// Only the exact owner-generated key for this row is a valid locator.
+/// Keep historical keys readable without treating arbitrary prefixes as
+/// authority to read, overwrite or delete an unrelated object.
+fn artifact_path(model: &exchange_job::Model) -> TranslationResult<Path> {
+    let namespace = match model.object_key.split('/').next() {
+        Some(FENCED_ARTIFACT_NAMESPACE) => FENCED_ARTIFACT_NAMESPACE,
+        Some(LEGACY_ARTIFACT_NAMESPACE) => LEGACY_ARTIFACT_NAMESPACE,
+        _ => return Err(artifact_integrity_error()),
+    };
+    let expected = ObjectKey::chronological(
+        namespace,
+        ObjectZone::Objects,
+        ObjectScope::Tenant(model.tenant_id),
+        model.created_at.with_timezone(&Utc),
+        model.id,
+        "json",
+    ).map_err(|_| artifact_integrity_error())?;
+    if model.object_key != expected.to_string() {
+        return Err(artifact_integrity_error());
+    }
+    Ok(expected.into_path())
 }
 
 fn is_fenced_artifact_key(key: &str) -> bool {
