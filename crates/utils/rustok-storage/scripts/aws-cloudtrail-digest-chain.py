@@ -290,6 +290,31 @@ def validate(directory, manifest_raw, expected, keys_raw, keys_expected, verify)
     return raw
 
 
+def analyze_verified_selection(directory, manifest_raw, expected, keys_raw, keys_expected,
+                               verify, selection_raw, selection_expected):
+    # This bridge never accepts a caller-provided "verified" report.
+    # Authenticate the chain again in the same operation, then check the
+    # complete selection before invoking the existing STS parser.
+    chain_raw = validate(directory, manifest_raw, expected, keys_raw, keys_expected, verify)
+    chain = obs.parse(chain_raw)
+    selection, _, _ = obs.validate_manifest(selection_raw, selection_expected)
+    require(selection["deployment_id"] == chain["deployment_id"]
+            and selection["accounts"] == [chain["account"]]
+            and sorted(selection["files"], key=lambda x: x["name"]) == chain["verified_log_files"],
+            "STS selection does not match complete authenticated log set")
+    # The existing parser rechecks each compressed byte hash, so replacement
+    # between verification and parsing cannot silently alter the observations.
+    sts_raw = obs.analyze(directory, selection_raw, selection_expected)
+    result = {"schema": "rustok-aws-cloudtrail-verified-sts-observation-v1",
+              "chain_report_digest": obs.digest(chain_raw), "chain": chain,
+              "sts_report_digest": obs.digest(sts_raw), "sts": obs.parse(sts_raw),
+              "historical_completeness_proven": False, "admission_authority": False,
+              "prior_sessions_revoked": False, "external_quiescence_proven": False}
+    raw = obs.canonical(result) + b"\n"
+    require(len(raw) <= MAX_REPORT, "combined observation exceeds evidence bound")
+    return raw
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive-dir", type=Path, required=True)
@@ -299,13 +324,23 @@ def main(argv=None):
     parser.add_argument("--trusted-keys-sha256", required=True)
     parser.add_argument("--openssl", type=Path, required=True)
     parser.add_argument("--openssl-sha256", required=True)
+    parser.add_argument("--sts-selection", type=Path)
+    parser.add_argument("--sts-selection-sha256")
     args = parser.parse_args(argv)
     try:
         require(sys.platform == "linux", "Linux reviewer host required")
         verify = OpenSslVerifier(args.openssl, args.openssl_sha256)
-        output = validate(args.archive_dir, obs.read_regular(args.manifest, obs.MAX_MANIFEST),
-                          args.manifest_sha256, obs.read_regular(args.trusted_keys, obs.MAX_MANIFEST),
-                          args.trusted_keys_sha256, verify)
+        require((args.sts_selection is None) == (args.sts_selection_sha256 is None),
+                "STS selection and its reviewed hash must be supplied together")
+        inputs = (args.archive_dir, obs.read_regular(args.manifest, obs.MAX_MANIFEST),
+                  args.manifest_sha256, obs.read_regular(args.trusted_keys, obs.MAX_MANIFEST),
+                  args.trusted_keys_sha256, verify)
+        if args.sts_selection is None:
+            output = validate(*inputs)
+        else:
+            output = analyze_verified_selection(*inputs,
+                        obs.read_regular(args.sts_selection, obs.MAX_MANIFEST),
+                        args.sts_selection_sha256)
         sys.stdout.buffer.write(output)
         sys.stdout.buffer.flush()
         print(obs.digest(output), file=sys.stderr)

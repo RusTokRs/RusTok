@@ -632,8 +632,14 @@ python3 -I -B aws-cloudtrail-digest-chain.py \
 
 Only successful exit and exact stdout-byte hash are accepted. The
 `verified_log_files` array binds the exact compressed names/digests that
-can be used in the STS selection; check equality rather than trusting an
-arbitrary subset. The report explicitly denies admission authority and
+can be used in the STS selection. Add both `--sts-selection "$PRIVATE_SELECTION"`
+and `--sts-selection-sha256 "$REVIEWED_SELECTION_SHA256"` to the same
+verification command to produce a combined chain/STS observation. The
+bridge verifies signatures first, rejects a different account, deployment
+or any differing file selection, and rechecks the exact compressed hashes
+during STS parsing. It never accepts an externally supplied "verified"
+report as authority. Its component hashes bind the exact component JSON
+bytes including the terminating newline. The report explicitly denies admission authority and
 historical completeness. See [AWS custom validation](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-log-file-custom-validation.html)
 and [digest structure](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-log-file-validation-digest-file-structure.html).
 No AWS network calls, mutations, signing or revocation. Regression source:

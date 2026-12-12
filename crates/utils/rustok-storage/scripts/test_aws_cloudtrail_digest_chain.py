@@ -113,6 +113,35 @@ class ChainTests(unittest.TestCase):
         with self.assertRaises(CHAIN.Error):
             self.validate()
 
+    def test_sts_bridge_requires_same_complete_selection(self):
+        raw, keys = OBS.canonical(self.value), OBS.canonical(self.keys)
+        selection = {"schema": OBS.MANIFEST, "deployment_id": self.value["deployment_id"],
+                     "accounts": [ACCOUNT], "start": START, "end": END,
+                     "files": [{"name": x["name"], "sha256": x["sha256"]} for x in self.value["logs"]]}
+
+        def run():
+            selected = OBS.canonical(selection)
+            return OBS.parse(CHAIN.analyze_verified_selection(
+                self.root, raw, OBS.digest(raw), keys, OBS.digest(keys),
+                self.fake_verify, selected, OBS.digest(selected)))
+
+        report = run()
+        self.assertEqual(report["sts"]["sessions"], [])
+        self.assertEqual(report["chain_report_digest"], OBS.digest(OBS.canonical(report["chain"]) + b"\n"))
+        self.assertEqual(report["sts_report_digest"], OBS.digest(OBS.canonical(report["sts"]) + b"\n"))
+        self.assertIs(report["admission_authority"], False)
+        self.assertIs(report["historical_completeness_proven"], False)
+        for field, replacement in (
+            ("accounts", ["999999999999"]),
+            ("deployment_id", "22222222-2222-4222-8222-222222222222"),
+            ("files", [{"name": "extra.json.gz", "sha256": self.value["logs"][0]["sha256"]}]),
+        ):
+            original = selection[field]
+            selection[field] = replacement
+            with self.assertRaises(CHAIN.Error):
+                run()
+            selection[field] = original
+
     def test_real_rsa_transport_rejects_changed_message(self):
         path = shutil.which("openssl")
         if not path:
