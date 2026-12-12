@@ -99,6 +99,49 @@ to their domain services while the deployment's Iggy publisher owns replication.
 An initialized checkpoint without an admitted broker keeps independent writers
 paused. Restart those processes on controlled profile changes.
 
+### Enroll a fresh first-generation subscription inventory
+
+Apply `JournalFirstSubscriptionInventoryMigration` through the journal
+migration list. The singleton PostgreSQL record retains the exact physical
+route and pristine group boundaries. Update, delete, truncate and a second
+enrollment are refused; generation 2 still uses its released inventory.
+
+The operator-only source command is:
+
+```sh
+rustok-iggy-journal enroll-fresh-subscriptions <slot> <publication> manifest.json <operator-uuid> --attest-offline
+```
+
+Use the same database environment variable as the other journal commands.
+The bounded JSON manifest has fields `route` (the admitted route fingerprint),
+`config` (the exact Iggy configuration), and `required_groups` (an array of
+objects with `topic` and `group` strings). Supply all required owner and
+external groups; the canonical host group is included automatically for
+each journal topic. Duplicate required pairs and unknown topics are refused.
+All groups must already exist. Keep manifest secrets protected.
+
+Enrollment requires an already bound generation-1 journal, closed admission,
+a stopped slot with the exact confirmed/admitted WAL boundary, synchronous
+commit, empty publication and host completion history, and an empty retained
+topic with absent committed offsets for every group. Keep all writers,
+consumers and broker administration offline. The observer does not start a
+broker or join groups. Two full inventory observations and the WAL evidence
+must agree before the record commits. This command does not reopen admission
+or reset positions. If commit is ambiguous, inspect the singleton rather
+than repeat the mutation.
+
+Once enrolled, runtime group checks require the saved group, route and
+partition identity, and first-generation settlement checks the complete
+inventory. Normal offset progress is allowed. This is an observational
+contract, not proof against metadata-preserving restore.
+
+Rollout remains incomplete: existing unregistered generation-1 installations
+retain their prior deployment-owned contract until historical adoption is
+implemented. Do not enroll them by treating an observed replacement group as
+original. The first-route installer must still integrate fresh enrollment
+before business publication; an installation with history cannot use this
+command. No live enrollment/restart evidence has been obtained.
+
 ### Initialize the first checkpoint
 
 Use the `rustok-iggy-journal` binary with the `iggy` crate feature. Apply
