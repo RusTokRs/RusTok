@@ -704,20 +704,18 @@ fn validate_database_deployment(database_uri: &str, production: bool) -> Result<
             || host.ends_with(".invalid")
             || host.ends_with(".test")
     });
-    let database_name = decode_percent_encoded_component(parsed.path().trim_matches('/'))
-        .ok_or_else(|| {
-            Error::BadRequest(
-                "Production database URI contains invalid percent-encoding".to_string(),
-            )
-        })?;
-    let uses_local_development_database =
-        host_is_local && database_name.eq_ignore_ascii_case("rustok_dev");
+    // Retain validation of the database path even though its name cannot
+    // make a prohibited production endpoint acceptable.
+    decode_percent_encoded_component(parsed.path().trim_matches('/')).ok_or_else(|| {
+        Error::BadRequest(
+            "Production database URI contains invalid percent-encoding".to_string(),
+        )
+    })?;
 
     if uses_development_credentials
         || uses_placeholder_credentials
-        || uses_local_development_database
+        || host_is_local
         || host_is_placeholder
-        || parsed.scheme().eq_ignore_ascii_case("sqlite")
     {
         return Err(Error::BadRequest(
             "Production database configuration must not use development credentials or local placeholders"
@@ -1889,6 +1887,23 @@ mod tests {
             let error = super::validate_database_deployment(uri, true)
                 .expect_err("unspecified addresses are not production database endpoints");
             assert!(error.to_string().contains("local placeholders"));
+        }
+    }
+
+    #[test]
+    fn production_rejects_local_database_hosts_independent_of_database_name() {
+        for uri in [
+            "postgres://app_user:strong-secret@localhost:5432/custom_db",
+            "postgres://app_user:strong-secret@127.0.0.2:5432/custom_db",
+            "postgres://app_user:strong-secret@localhost.localdomain/custom_db",
+            "postgres://app_user:strong-secret@db.localhost/custom_db",
+            "postgres://app_user:strong-secret@prod-db.internal/custom_db?host=127.0.0.1",
+        ] {
+            let error = super::validate_database_deployment(uri, true)
+                .expect_err("production endpoint policy is independent of database name");
+            assert!(error.to_string().contains("local placeholders"));
+            super::validate_database_deployment(uri, false)
+                .expect("development endpoint policy is unchanged");
         }
     }
 
