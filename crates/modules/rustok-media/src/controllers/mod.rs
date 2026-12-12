@@ -3,7 +3,7 @@ use std::{future::Future, time::Duration};
 use axum::{
     Json,
     body::Body,
-    extract::{DefaultBodyLimit, Multipart, Path, Query, State},
+    extract::{DefaultBodyLimit, Multipart, Path, Query, State, multipart::MultipartError},
     http::{
         HeaderMap, Response, StatusCode,
         header::{CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, ETAG, IF_NONE_MATCH, VARY},
@@ -56,6 +56,21 @@ async fn read_multipart_before<T>(
     })
 }
 
+fn multipart_error(error: MultipartError) -> HttpError {
+    match error.status() {
+        StatusCode::PAYLOAD_TOO_LARGE => HttpError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "media_file_too_large",
+            "Media upload request exceeds the body size limit",
+        ),
+        status if status.is_server_error() => {
+            tracing::warn!(error = %error, "Media multipart body could not be read");
+            HttpError::internal("Media upload body could not be read").with_retryable(true)
+        }
+        _ => HttpError::bad_request("media_bad_request", "Expected exactly one file"),
+    }
+}
+
 // Validate the complete single-file envelope before allowing owner persistence.
 async fn read_single_file(
     multipart: &mut Multipart,
@@ -64,7 +79,7 @@ async fn read_single_file(
     let invalid = || HttpError::bad_request("media_bad_request", "Expected exactly one file");
     let field = read_multipart_before(deadline, multipart.next_field())
         .await?
-        .map_err(|_| invalid())?
+        .map_err(multipart_error)?
         .ok_or_else(invalid)?;
     if field.name() != Some("file") {
         return Err(invalid());
@@ -73,10 +88,10 @@ async fn read_single_file(
     let mime = field.content_type().ok_or_else(invalid)?.to_string();
     let data = read_multipart_before(deadline, field.bytes())
         .await?
-        .map_err(|_| invalid())?;
+        .map_err(multipart_error)?;
     if read_multipart_before(deadline, multipart.next_field())
         .await?
-        .map_err(|_| invalid())?
+        .map_err(multipart_error)?
         .is_some()
     {
         return Err(invalid());
@@ -723,6 +738,27 @@ mod tests {
                 assert_eq!(bytes.as_ref(), b"image");
             }
         }
+    }
+
+    #[tokio::test]
+    async fn multipart_body_limit_preserves_payload_too_large_status() {
+        use axum::{body::Body, extract::{FromRequest, Multipart}, http::Request, response::IntoResponse};
+
+        // Multipart's default 2 MiB limit applies even without a route layer.
+        let mut body = b"--media-test\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.png\"\r\nContent-Type: image/png\r\n\r\n".to_vec();
+        body.extend(std::iter::repeat_n(b'x', 2 * 1024 * 1024));
+        body.extend_from_slice(b"\r\n--media-test--\r\n");
+        let request = Request::builder()
+            .header("content-type", "multipart/form-data; boundary=media-test")
+            .body(Body::from(body))
+            .unwrap();
+        let mut multipart = Multipart::from_request(request, &()).await.unwrap();
+        let error = super::read_single_file(
+            &mut multipart,
+            tokio::time::Instant::now() + std::time::Duration::from_secs(5),
+        ).await.expect_err("oversized multipart body must fail");
+        assert_eq!(error.body().code, "media_file_too_large");
+        assert_eq!(error.into_response().status(), axum::http::StatusCode::PAYLOAD_TOO_LARGE);
     }
 
     #[test]
