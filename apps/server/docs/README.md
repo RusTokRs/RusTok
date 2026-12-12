@@ -1919,6 +1919,14 @@ tests for long chains and context-sensitive cycles are present but unrun.
   contexts without a listener retain their existing local-cache contract.
   This is an observation fence, not a synchronous cross-replica freshness
   guarantee; focused failure and recovery regressions are unrun.
+  Listener supervisors can report failure outside the async transition gate.
+  A monotonic failure epoch now fences readiness publication from older
+  in-flight observations. Recovering trust clears every local locale cache
+  generation even when the durable generation is unchanged or the successful
+  observation is a duplicate or tenant-specific notification. This prevents
+  re-admission of entries held before known failure. Epoch exhaustion fails
+  closed. Focused failure-epoch and same-generation recovery regressions
+  are authored, not executed.
 - The global Event DLQ physical duplicate-alert scanner and identifier-free
   telemetry companion share a shutdown-aware registration lock. Their
   `shared_contains` / `shared_insert` race could spawn duplicate tasks,
