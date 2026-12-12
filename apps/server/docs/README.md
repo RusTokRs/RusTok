@@ -347,8 +347,14 @@ existing bootstrap lock. The router calls the internal runtime operation
 under its own phase claim rather than recursively acquiring that lock.
 Repeated calls fail before service publication; errors and cancellation
 after a phase claim permanently fail the bootstrap generation. A fresh
-context is required for another attempt, and the original owner must drain
-its workers. Partial publication is not rolled back; durable side effects
+context is required for another attempt. Dropping an unsuccessful claimed
+phase synchronously closes worker admission and schedules the existing
+runtime-owned ordered drain on the current Tokio runtime. Direct callers
+must still await shutdown to observe its outcome; without a live Tokio
+runtime they must initiate the drain themselves. The executable also awaits
+that same drain and preserves the original startup error. Rejected inputs
+before a phase claim and successful phases do not request shutdown.
+Partial publication is not rolled back; durable side effects
 retain owner recovery rules. Readiness reports an observed incomplete or
 failed bootstrap as critical. Contexts constructed by lower-level callers
 without a bootstrap claim retain their existing readiness contract.
