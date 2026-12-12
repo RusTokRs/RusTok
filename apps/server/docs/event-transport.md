@@ -609,7 +609,10 @@ commit, inspect the checkpoint and immutable transition before taking further
 action; do not retry as if it were an uncommitted observation. The server
 reports a confirmed observation, closed handover or successor release
 separately from a subsequent observer shutdown failure, including failures
-from both observers. A read-only diagnostic never claims a committed mutation.
+from both observers. Successor diagnostics and retirement also retain the
+primary failure if closing the target observer fails. If retirement committed
+but shutdown failed, inspect the persisted Outbox profile before retrying.
+A read-only diagnostic never claims a committed mutation.
 The scoped source regressions for these operator outcomes have not been run.
 
 #### Owner-coordinated closed handover

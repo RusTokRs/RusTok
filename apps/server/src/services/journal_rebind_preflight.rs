@@ -224,9 +224,7 @@ pub async fn verify_successor_host_manifest(path: &Path) -> eyre::Result<serde_j
     let (manifest, db) = load_manifest(path).await?;
     let target = OfflineContractDrainObserver::connect(&db, manifest.target_config, &manifest.target_route).await?;
     let result = target.verify_successor_host_settlement(&db, &manifest.target_required_groups).await;
-    let shutdown = target.shutdown().await;
-    let evidence = result?;
-    shutdown?;
+    let evidence = finish_observation(result, target.shutdown().await, Ok(()), None)?;
     require_settlement_routes(&evidence, &manifest.old_route, &manifest.target_route)?;
     Ok(evidence)
 }
@@ -290,12 +288,13 @@ async fn verify_successor_settlement_manifest(
     } else {
         target.verify_successor_owner_settlement(&db, &manifest.target_required_groups, &owners).await
     };
-    let shutdown = target.shutdown().await;
-    let evidence = result?;
-    if committing {
-        shutdown.map_err(|error| eyre::eyre!("Retirement committed; observer shutdown failed: {error}. Inspect the persisted Outbox profile."))?;
-    } else {
-        shutdown?;
+    let evidence = finish_observation(
+        result,
+        target.shutdown().await,
+        Ok(()),
+        committing.then_some("Retirement"),
+    )?;
+    if !committing {
         require_settlement_routes(&evidence, &manifest.old_route, &manifest.target_route)?;
     }
     Ok(evidence)
@@ -503,6 +502,33 @@ mod tests {
         assert!(!error.to_string().contains("committed"));
         let evidence = serde_json::json!({"verified": true});
         assert_eq!(finish_observation(Ok(evidence.clone()), Ok(()), Ok(()), None).unwrap(), evidence);
+    }
+
+    #[test]
+    fn successor_operations_report_target_shutdown_failure_without_hiding_outcome() {
+        let shutdown_error = || rustok_core::Error::Validation("broker unavailable".into());
+        for operation in [None, Some("Retirement")] {
+            let error = finish_observation(
+                Err(rustok_core::Error::Validation("owner refused".into())),
+                Err(shutdown_error()),
+                Ok(()),
+                operation,
+            )
+            .expect_err("operation and target shutdown both failed");
+            let message = error.to_string();
+            assert!(message.contains("owner refused"));
+            assert!(message.contains("target observer shutdown failed"));
+            assert!(!message.contains("Retirement committed"));
+        }
+        let error = finish_observation(
+            Ok(serde_json::json!({})),
+            Err(shutdown_error()),
+            Ok(()),
+            Some("Retirement"),
+        )
+        .expect_err("committed retirement with cleanup failure");
+        assert!(error.to_string().contains("Retirement committed"));
+        assert!(error.to_string().contains("target observer shutdown failed"));
     }
 
     #[test]
