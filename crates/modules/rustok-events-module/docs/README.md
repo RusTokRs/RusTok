@@ -59,6 +59,22 @@ and the save endpoint accept only those two profiles. A previously saved
 [event flow contract](../../../../docs/architecture/event-flow-contract.md)
 records the delivery routes and cutover status.
 
+## Known Limitations / Pending Implementation
+
+The released Iggy successor settlement coordinator now selects its destination
+through an internal, closed retirement-target contract. The only implemented
+destination is Outbox; it supplies relay-policy admission and local resume
+checks. The coordinator retains source/owner/neutral settlement and persists
+the admitted profile atomically with journal retirement. The explicit
+Outbox operator command and its evidence format remain unchanged.
+
+This is a source-level separation of the retirement destination, not a
+universal transport lifecycle or runtime-certified cutover. Subscription
+restoration and delivery continuation for other destinations require their
+own implemented contracts. Independent Module Build consumption still uses
+Iggy; Outbox retirement does not migrate it. The combined host feature and
+full live multi-owner transition verification remain open.
+
 ## Verification
 
 - The [server delivery fixture](../../../../apps/server/tests/event_bus_runtime_guard.rs)
