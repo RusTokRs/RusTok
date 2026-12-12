@@ -822,8 +822,6 @@ pub(crate) fn additional_runtime_worker_snapshots(
     snapshots
 }
 
-/// The caller owns the host worker startup reservation. The registration lock
-/// keeps the prepared consumer and relay from publishing after shutdown.
 /// Transfer a successfully started event worker to the host before the next
 /// asynchronous startup step. Losing the stop race returns ownership to the
 /// caller for cleanup; shutdown uses the same registration gate for its take.
@@ -847,6 +845,8 @@ where
     Ok(())
 }
 
+/// The caller owns the host worker startup reservation. The registration lock
+/// keeps the prepared consumer and relay from publishing after shutdown.
 async fn start_event_delivery_workers(ctx: &ServerRuntimeContext, stop: &StopHandle) -> Result<()> {
     let runtime = ctx
         .shared_get::<std::sync::Arc<EventRuntime>>()
