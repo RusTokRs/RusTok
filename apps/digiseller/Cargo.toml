@@ -14,18 +14,7 @@ workspace = true
 [dependencies]
 anyhow.workspace = true
 axum.workspace = true
-chrono.workspace = true
-hex.workspace = true
-html-escape.workspace = true
-quick-xml = { workspace = true, features = ["serialize"] }
-reqwest.workspace = true
-secrecy.workspace = true
-serde.workspace = true
-serde_json = { workspace = true, features = ["raw_value"] }
-sha2.workspace = true
-subtle.workspace = true
+rustok-digiseller-connector = { workspace = true, features = ["standalone"] }
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
-url.workspace = true
-uuid.workspace = true

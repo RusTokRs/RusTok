@@ -1,5 +1,8 @@
 # Digiseller adapter
 
+The protocol implementation lives in the [DigiSeller Connector](../../crates/modules/rustok-digiseller-connector/README.md).
+Keep this compatibility launcher until the native RusToK path passes cutover verification.
+
 The standalone `rustok-digiseller` process implements the JSON and UTF-8 XML
 [Digiseller Supplier API](https://my.digiseller.com/inside/api_supplier.asp).
 It verifies supplier signatures and confirms the invoice payment, product and

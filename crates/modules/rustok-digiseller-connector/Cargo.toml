@@ -16,9 +16,26 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
+anyhow.workspace = true
+axum.workspace = true
+chrono.workspace = true
+hex.workspace = true
+html-escape.workspace = true
+quick-xml = { workspace = true, features = ["serialize"] }
+reqwest.workspace = true
+secrecy.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+sha2.workspace = true
+subtle.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
+uuid.workspace = true
 async-trait.workspace = true
 rustok-core.workspace = true
 sea-orm-migration.workspace = true
 
 [features]
 default = []
+standalone = []

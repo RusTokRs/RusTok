@@ -3,26 +3,21 @@
 Optional DigiSeller channel for Digital Keys
 
 ## Purpose
-Native runtime module identity for DigiSeller Connector. No domain capability has been implemented yet.
-
-## Responsibilities
-- Own the module identity and its future domain contract.
-- Keep domain, persistence and transport implementation absent until an owner
-  operation and its invariants have been specified.
+Own DigiSeller Supplier API callbacks and marketplace payment verification.
+Digital Keys remains the owner of inventory, assignment and disclosure audit.
 
 ## Entry points
-- `DigisellerConnectorModule` implements `RusToKModule` and `MigrationSource`.
-- No services, persistence tables, business GraphQL/HTTP endpoints or event producers are declared.
-- No UI packages requested. No `[provides.*_ui]` live surface is declared.
+- The supplier router accepts signed JSON and UTF-8 XML stock and order callbacks.
+- The stock gateway interface is bound to one authorized Digital Keys seller and store.
+- The temporary standalone feature supplies the existing OAuth/REST gateway.
+  The old executable is now only a launcher for this same implementation.
+- The native module identity declares a Digital Keys dependency, with no
+  migrations, database, UI, or published native HTTP routes.
 
-## Interactions
-- Declares Digital Keys as its required runtime owner. No seller API or callback is active in this scaffold.
-
-## Known Limitations / Pending Implementation
-- Not selected in shipped manifests. Do not activate for an operator until the legacy adapter has been transferred and verified.
-- No live UI route is declared; any requested UI development package is unmounted.
-- Compilation, runtime composition and FBA/FFA readiness require separate evidence.
-- Track owner operations and verification in [the implementation plan](./docs/implementation-plan.md).
+## Deployment
+The connector is not yet mounted in RusToK or selected by shipped profiles.
+Keep the [standalone deployment](../../../apps/digiseller/README.md) until the
+native path and replay across cutover pass the consolidated verification.
 
 ## Verification
 - `cargo xtask module lint digiseller_connector`

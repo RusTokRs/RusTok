@@ -14,18 +14,20 @@ operation boundary for allocation and audit. Then retire the standalone
 app and update deployment instructions together. No Magento change.
 
 ## Current state
-- Runtime identity: scaffolded, not independently verified
-- Domain operations: not_started
-- Data schema and persistence: not_started
+- Runtime identity: the Cargo dependency is present only in opt-in server builds; native callback registration is pending.
+- Supplier implementation: shared signed stock/order routes, marketplace checks,
+  and a typed stock gateway. The standalone app is a compatibility launcher.
+- Native host composition and owner-side provider: pending.
+- Data schema and persistence: not applicable; the connector owns no tables.
 - UI surfaces: No UI packages requested.
 - UI readiness: not applicable; no UI packages or live UI routes
-- No business functionality or runtime transport parity is claimed.
+- Native runtime transport parity is not verified.
 
 ## FFA/FBA status
 
 - FFA status: `not_started`
 - FBA status: `not_started`
-- Evidence: No UI packages requested. No owner operations, native/GraphQL parity or live client parity are verified.
+- Evidence: No UI packages requested. Legacy callback coverage was moved with the supplier implementation; native admission and cutover are not verified.
 - Last verified at (UTC): not verified; record scoped execution evidence before promotion.
 - Owner: digiseller_connector module owner.
 
@@ -53,16 +55,20 @@ verify both execution profiles before promoting readiness.
 - Supported migration policy: none
 - Predecessor standby strategy: none
 - Rollback eligibility: `DeniedMaintenanceOnly`
-- Recovery invariants: no persistent state or mutation path exists; release execution,
-  predecessor retention and rollback are unverified. Specify epoch/idempotency
-  invariants when owner operations are implemented.
+- Recovery invariants: the connector stores no state; Digital Keys receipts retain
+  the same tenant, OAuth client and invoice identity across deployments. Release
+  execution, predecessor retention and rollback are unverified.
 
 ## Local work phases
 - [x] Define native module runtime metadata and contract tests.
-- [ ] Specify domain rules, owner service/DTO commands and typed context/errors.
-- [ ] Design real persistence and migrations if required.
-- [ ] Preserve the headless contract; add UI only if a real owner API and new product scope justify it.
-- [ ] Verify runtime, FBA/FFA evidence, registration and release readiness.
+- [x] Move supplier routes and behavior into the connector and leave a thin compatibility launcher.
+- [ ] Compose the native provider through the Digital Keys owner and canonical service
+  authorization; do not replace the existing OAuth client identity with a module ID.
+- [ ] Mount callbacks only with an enabled connector and an exact seller / tenant
+  binding. Opt the project build in without changing generic Digital Keys or Core.
+- [ ] Run one consolidated scenario: enabled/disabled, valid and invalid callbacks,
+  paid order, pending/insufficient stock, duplicate across cutover, and existing
+  receipt and disclosure audit continuity. Retire the launcher only after validation.
 
 ## Reference verification
 
@@ -92,7 +98,17 @@ do not add unused layers or dependencies to fill the reference checklist.
 - `cargo xtask module lint digiseller_connector`
 - `cargo xtask module validate digiseller_connector`
 - `cargo check -p rustok-digiseller-connector`
-- `cargo test -p rustok-digiseller-connector --lib`
+- `cargo test -p rustok-digiseller-connector --features standalone --lib`
+
+### Local static evidence (2026-12-12)
+
+- Passed: cargo check --offline -p rustok-digiseller.
+- Passed: cargo check --offline --locked -p rustok-digiseller-connector --no-default-features.
+- Passed: cargo check --offline --locked -p rustok-digiseller-connector --features standalone --tests.
+- Cargo dependency graph: absent for server mod-digital_key, present for server
+  mod-digiseller_connector. This checks compile-time selection, not mounted routes.
+- Stock manifest feature check passed. No test executed; callback execution and
+  native availability/disablement belong to the consolidated verification.
 
 ## Change rules
 Synchronize implementation, manifest, local contracts and central registry.

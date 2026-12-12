@@ -1,16 +1,19 @@
 # DigiSeller Connector native module
 
 ## Purpose
-Define the native runtime identity of the digiseller_connector module.
+Implement the signed DigiSeller callbacks independently of deployment.
 
 ## Responsibility Zone
-Only `src/module.rs` composes the module registration metadata.
-Digital Keys owns stock, assignment and disclosure. The connector must not create a second owner or store.
+The connector owns callback format, signature and seller payment verification.
+Its typed stock gateway leaves store admission, inventory and disclosure audit
+with Digital Keys. The legacy standalone launcher supplies the temporary
+OAuth/REST gateway. There is no copy of the protocol in the launcher.
 
 ## Integration
-The module can be registered by the platform runtime; it contributes no
-business transport, active UI routes, migrations, outbox producers or external capability adapters.
-No UI packages requested.
+The native registry can register the identity but does not mount its
+callbacks yet. There are no new UI routes, migrations or outbox producers.
+The native provider must preserve the tenant and public OAuth client UUID
+used by existing receipts. See the implementation plan for the cutover gate.
 
 ### Connecting a capability
 

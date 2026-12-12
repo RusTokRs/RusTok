@@ -15923,11 +15923,26 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "rustok-digiseller-connector",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "rustok-digiseller-connector"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "axum",
  "chrono",
  "hex",
  "html-escape",
  "quick-xml 0.41.0",
  "reqwest 0.13.5",
+ "rustok-core",
+ "sea-orm-migration",
  "secrecy",
  "serde",
  "serde_json",
@@ -15935,18 +15950,8 @@ dependencies = [
  "subtle",
  "tokio",
  "tracing",
- "tracing-subscriber",
  "url",
  "uuid",
-]
-
-[[package]]
-name = "rustok-digiseller-connector"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "rustok-core",
- "sea-orm-migration",
 ]
 
 [[package]]

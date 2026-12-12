@@ -20,8 +20,9 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::{
-    client::Upstream,
-    config::{Config, Product, Quantity},
+    client::SellerClient,
+    config::{Product, Quantity, SupplierConfig},
+    standalone::OAuthStockGateway,
     supplier,
 };
 
@@ -44,13 +45,8 @@ async fn start(app: Router) -> (Url, JoinHandle<()>) {
     (base, server)
 }
 
-fn config(origin: Url, pool: &str) -> Arc<Config> {
-    Arc::new(Config {
-        bind: "127.0.0.1:0".parse().unwrap(),
-        rustok_origin: origin,
-        client_id: Uuid::new_v4(),
-        client_secret: "test-oauth-secret".into(),
-        store_id: "digiseller:70".into(),
+fn config(pool: &str) -> Arc<SupplierConfig> {
+    Arc::new(SupplierConfig {
         seller_id: 70,
         seller_api_key: "test-api-key".into(),
         supplier_key: "test-supplier-key".into(),
@@ -244,9 +240,18 @@ async fn verifies_provider_invoice_and_replays_issued_keys_through_oauth() {
             .with_state(fixture.clone()),
     )
     .await;
-    let config = config(upstream_url.clone(), "POOL");
-    let upstream = Upstream::new(config.clone(), upstream_url).unwrap();
-    let (url, server) = start(supplier::router(config, upstream)).await;
+    let config = config("POOL");
+    let seller = SellerClient::new(config.clone(), upstream_url.clone()).unwrap();
+    let stock = Arc::new(
+        OAuthStockGateway::new(
+            upstream_url,
+            Uuid::new_v4(),
+            "test-oauth-secret".into(),
+            "digiseller:70".into(),
+        )
+        .unwrap(),
+    );
+    let (url, server) = start(supplier::router(config, seller, stock)).await;
     let http = reqwest::Client::builder().no_proxy().build().unwrap();
     let request = |invoice| {
         http.post(url.join("supplier/order").unwrap()).json(&json!({

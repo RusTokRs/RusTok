@@ -6,7 +6,7 @@ use axum::{
     extract::{DefaultBodyLimit, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::post,
 };
 use quick_xml::{Reader, events::Event, name::QName};
 use secrecy::ExposeSecret;
@@ -15,27 +15,46 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
 use crate::{
-    client::{Failure, MAX_QUANTITY, Upstream},
-    config::{Config, supplier_id},
+    client::{Failure, MAX_QUANTITY, SellerClient},
+    config::{SupplierConfig, supplier_id},
+    stock::{self, StockGateway},
 };
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(12);
 
 #[derive(Clone)]
 struct Supplier {
-    config: Arc<Config>,
-    upstream: Arc<Upstream>,
+    config: Arc<SupplierConfig>,
+    seller: Arc<SellerClient>,
+    stock: Arc<dyn StockGateway>,
 }
 
-pub fn router(config: Arc<Config>, upstream: Upstream) -> Router {
+/// Construct the signed supplier callbacks without mounting a listener.
+pub fn supplier_router(
+    config: SupplierConfig,
+    stock: Arc<dyn StockGateway>,
+) -> anyhow::Result<Router> {
+    let config = Arc::new(config);
+    let seller = SellerClient::new(
+        config.clone(),
+        url::Url::parse("https://api.digiseller.com/")?,
+    )?;
+    Ok(router(config, seller, stock))
+}
+
+pub(crate) fn router(
+    config: Arc<SupplierConfig>,
+    seller: SellerClient,
+    stock_gateway: Arc<dyn StockGateway>,
+) -> Router {
     Router::new()
-        .route("/healthz", get(|| async { StatusCode::NO_CONTENT }))
         .route("/supplier/stock", post(stock))
         .route("/supplier/order", post(order))
         .layer(DefaultBodyLimit::max(16 * 1024))
         .with_state(Supplier {
             config,
-            upstream: Arc::new(upstream),
+            seller: Arc::new(seller),
+            stock: stock_gateway,
         })
 }
 
@@ -95,10 +114,10 @@ async fn stock(
         .products
         .get(&input.product_id)
         .ok_or(StatusCode::NOT_FOUND)?;
-    let count = tokio::time::timeout(REQUEST_TIMEOUT, state.upstream.availability(&product.pool))
+    let count = tokio::time::timeout(REQUEST_TIMEOUT, state.stock.availability(&product.pool))
         .await
         .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
-        .map_err(upstream_status)?;
+        .map_err(|_| upstream_status(Failure::Rustok))?;
     reply(
         format,
         StockResponse {
@@ -126,8 +145,10 @@ async fn order(
         .get(&input.id)
         .ok_or(StatusCode::NOT_FOUND)?;
     let goods = tokio::time::timeout(REQUEST_TIMEOUT, async {
-        match state.upstream.check_purchase(input.inv, product).await {
-            Ok(purchase) => state.upstream.deliver(input.inv, product, purchase).await,
+        match state.seller.check_purchase(input.inv, product).await {
+            Ok(purchase) => {
+                stock::deliver(state.stock.as_ref(), input.inv, product, purchase).await
+            }
             Err(Failure::PurchasePending) => Ok(None),
             Err(error) => Err(error),
         }
@@ -145,7 +166,7 @@ async fn order(
     )
 }
 
-fn signed(config: &Config, product: &str, number: u64, signature: &str) -> bool {
+fn signed(config: &SupplierConfig, product: &str, number: u64, signature: &str) -> bool {
     let mut supplied = [0u8; 32];
     if hex::decode_to_slice(signature, &mut supplied).is_err() {
         return false;
