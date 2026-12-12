@@ -6,7 +6,19 @@
 
 ## First-party module catalog
 
-`ManifestManager::preview_initial_presets` builds a read-only first-party selection from the Modules owner policy and the same ordinary/co-requisite traversal used by native installation. It includes all required roots, exact local package versions and direct selection reasons, rejects explicit exclusions that would break closure and unreviewed advanced infrastructure, and reports current native feature-preflight blockers. It uses the supplied build topology only; no tenant defaults, active manifest or install state are changed. Exact version pins reject unavailable local versions rather than changing the package version. The preview's canonical SHA-256 review hash includes catalog policy/inventory, explicit intent, selected package facts and co-requisite ranges, build topology/features and the preflight outcome. `recheck_initial_preset_review` recomputes these facts and rejects a mismatched review; a matching review is not an approval or a build receipt, and may still be blocked. Unselected package releases, source bytes, seed intent and durable admission generations are not bound by this local review. This source API is not yet exposed by installer/CLI/HTTP/GraphQL or admin clients, does not support external artifact selection, and does not authorize any build or release. Verification is pending.
+`ManifestManager::preview_initial_presets` resolves first-party roots, ordinary
+dependencies and co-requisites without changing the serving manifest, tenant
+defaults or installation. It checks exact local pins, exclusions and advanced
+opt-ins. The SHA-256 review hash covers catalog policy and inventory, intent,
+selected package facts, co-requisite ranges, reasons, build topology, features
+and preflight outcome. `recheck_initial_preset_review` recomputes those facts.
+The review leaves source bytes, unselected releases, seed intent and durable
+admission generations unbound.
+
+Before setup completes, `POST /api/install/composition/preview` requires the
+setup token and returns module slugs, automatic connectors, the review hash
+and a build-blocked flag. Versions, reasons and blocker details remain internal.
+The endpoint cannot select external artifacts, approve a build or apply a release.
 
 The additive native preset preview retains exact installed entries and defaults, returns separate retained/new membership and local package versions, rejects unprotected Core, retained exclusions and version drift, and checks opt-in only for new advanced modules. The platform adapter reads an existing owner revision without bootstrapping, validates the serving registry, and rechecks the revision, active manifest hash and review hash. The trusted server confirmation adapter now admits an owner idempotency receipt, recalculates the review and queues one candidate through the existing revision/hash-locked owner transaction. It rejects empty additions, stale reviews and unsupported new membership (including transitive additions); no active composition is replaced or tenant defaults changed. Exact terminal retries reuse the existing receipt. This is not yet a transport or deployment/activation path: host authorization, local package/source evidence, full physical build coverage and admitted deployment remain prerequisites.
 
@@ -18,7 +30,9 @@ selected. The shared hydration/CSR feature planner follows AI membership,
 and Blog cannot enable AI UI by itself. AI's native lifecycle and other
 unconditional dependencies remain separate Core-only blockers.
 
-The selectable inventory is independent of installed composition. Built-in entries cover the shipped first-party modules, including AI, Iggy Connector and Alloy as optional deployment membership. Package manifests supply versions, dependencies and UI metadata; catalog presence does not assert native candidate support or runtime activation. The [module presets plan](../../docs/modules/module-presets-plan.md) tracks remaining composition and lifecycle work.
+The built-in inventory lists AI, Iggy Connector and Alloy independently of
+installed membership. Package manifests supply versions, dependencies and UI
+metadata. Native candidate admission and runtime activation have separate checks.
 
 The default native commerce composition now includes Tax, and Cart's package and distribution feature graph include Tax, Region and Fulfillment. Tax remains Optional outside the commerce composition. Existing deployment snapshots must be adopted through the reviewed release flow before running the new registry; this source change does not rewrite active snapshots.
 
@@ -336,6 +350,11 @@ matching BFFs and revoke pre-cutover sessions; bare cookies are rejected.
 
 ## Known Limitations / Pending Implementation
 
+- The shipped manifest includes `digital_key`, but the built-in catalog omits
+  it and the server only selects its runtime through explicit opt-in. The
+  Core-only target retains optional server features. HTTP apply currently
+  returns 503 before job creation because the rollout adapter is unavailable.
+  See the [preset blockers and acceptance checks](../../docs/modules/module-presets-plan.md#7-existing-blockers-to-carry-forward).
 - Atomic successor retirement and lossless retired host completion compaction
   are source-wired offline operations. Multi-owner PostgreSQL/broker runtime
   verification remains pending; owner and neutral poison receipts remain

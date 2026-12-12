@@ -33,6 +33,13 @@ It provides one canonical source of truth for both build-time tooling (`apps/ser
   AI admin UI is selected independently by membership, without enabling
   native AI membership candidate admission.
 
+## Known Limitations / Pending Implementation
+
+The native server selector filters a subset of Cargo defaults. Unmanaged
+optional roots survive even for the twelve-owner Core manifest, so the
+release preflight rejects it. The [composition review](../../../docs/modules/module-presets-plan.md#composition-review-on-2026-12-12)
+records the reproducer and the remaining graph, build and startup checks.
+
 ## Interactions
 
 - **`apps/server/build.rs`**: Consumes `rustok-manifest` as a fast build-dependency to generate Axum routes and GraphQL schemas.

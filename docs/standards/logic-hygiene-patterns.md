@@ -1185,6 +1185,31 @@ See the [static lifecycle projection](../../crates/modules/rustok-modules/src/li
 - **Verification:** Unit source tests cover gap, changed/unchanged
   reconciliation, unrelated tenant policies and malformed keys; unrun.
 
+### P-MANIFEST-PACKAGE-DISCOVERY — Resolve declared package paths
+
+**Build composition.** Preconditions and branch completeness.
+
+The [server feature check](../../scripts/ci/modules-manifest-features.mjs)
+guessed a directory from each slug and treated a failed read as absence of a
+runtime entry. The [preset review](../modules/module-presets-plan.md#composition-review-on-2026-12-12)
+found 15 skipped packages, including all four AI connectors. For example,
+`ai_blog_connector` lives in `rustok-ai-blog-connector`.
+
+Resolve each first-party path entry through its manifest path and verify the
+package slug. Fail on unreadable or invalid metadata before deciding whether
+the package declares a runtime entry. For a trusted workspace path, use the
+existing Manifest reader.
+
+```rust
+let package = rustok_manifest::load_module_package_manifest(
+    workspace.join(declared_path).join("rustok-module.toml"),
+)?;
+```
+
+Find directory guesses with `rg -n -F 'rustok-${slug}' scripts/ci`. In a
+negative fixture, remove one required connector feature from its Cargo group
+and require the diagnostic to name the missing connector.
+
 ### P-OPTIONAL-UI-FEATURE-PROPAGATION — Preserve optional module selection
 
 - **Category:** Build composition. **Logic dimensions:** Preconditions and branch completeness.

@@ -10,9 +10,11 @@ language: markdown
 ## Scope and checkpoint
 
 - Decision: [Module presets and installation defaults](../../DECISIONS/2026-12-08-module-presets.md).
-- Baseline reviewed: `412b3ef775e7d8968d226ff42b8869f5532c54d6` (2026-12-08).
-- Delivery progress: **0 / 10 acceptance stages**. MP-01 owner preset policy and discovery inventory matching the shipped manifest are source-implemented. Tax native membership and Cart dependency edges are source-implemented; Security and complete dependency verification remain open; compilation, scoped tests and owner review are pending. No install or runtime behavior is claimed.
-- Next stage: MP-01 verification/owner review; MP-02 shared selection preview remains open. Update this single plan after each integrated slice with its commit, evidence and remaining blockers. A source change without required verification does not close a stage.
+- Original planning baseline (2026-12-08) was `412b3ef775e7d8968d226ff42b8869f5532c54d6`.
+- **0 / 10 acceptance stages closed** as of 2026-12-12. The catalog, initial preview, four automatic AI connectors and a limited additive build queue exist. The release selector rejects the twelve-module Core target. HTTP and CLI apply still lack deployment support.
+- **Next work** starts with [P0 composition and Core isolation](#p0-make-the-selected-composition-buildable). Resolve the catalog and build checks before expanding the installer UI. The first [end-to-end scenario](#first-end-to-end-scenario) starts from a fresh Core deployment.
+- **Reducing modules and connectors.** Start with the [execution order](#83-execution-order). The target is zero separately installed first-party modules whose only job is to connect two owners. The current four AI connectors remain governed by the accepted decision until the replacement is approved and each operation is verified.
+- [Review evidence](#composition-review-on-2026-12-12) supersedes earlier checkpoint descriptions of current readiness. The ten MP stages remain the acceptance record. Priorities below sequence work within those stages.
 
 This is the separate feature plan for functional module sets, initial composition, optional infrastructure selection and demo content. It complements the [module control-plane plan](module-control-plane-consolidation-plan.md) and [installer owner plan](../../crates/utils/rustok-installer/docs/implementation-plan.md); it does not replace them, their lifecycle work, or any audit ledger. Track preset delivery here; owner plans link here rather than maintain competing checklists.
 
@@ -72,6 +74,8 @@ Offer an independent opt-in for demo content, preselected only in an explicitly 
 Use the existing installer seed ports, owner-local services, stable synthetic identifiers and durable tenant-scoped receipts. Retries must not duplicate records or restore deliberately removed examples. Explicit cleanup previews only demo-owned records, preserves user-created and user-modified data and referenced records, honors tenant scope/RBAC/retention, and reports blocked or partial cleanup. Do not truncate a table or infer ownership from a name prefix. Record seed/cleanup outcomes and recovery in existing owner workflow; no parallel installer state machine.
 
 ## 6. Delivery stages and acceptance gates
+
+Use the [open work by priority](#7-existing-blockers-to-carry-forward) to select the next change. Dated checkpoints below record the state at the time of each change.
 
 - [ ] **MP-01 — Preset catalog and module taxonomy.** Canonical typed preset roots, defaults and advanced choices, stable IDs, catalog validation and owner review. Align AI/Iggy target classification with Optional without treating a runtime packaging mode as a third category. Audit Alloy and bridge metadata and document current-vs-target limitations. Confirm all 12 core modules are present in required compositions. Gate: catalog fixtures, unknown/duplicate root rejection, exact defaults and no hardcoded UI graph.
 - [ ] **MP-02 — Complete dependency closure and preview.** Resolve from catalog and manifests, include all mandatory roots, deduplicate, enforce explicit exclusions, detect cycles/missing dependencies/conflicts and provide reasons. Reuse existing native/artifact dependency preview. Gate: empty/core-only, default AI, Website+Blog+Community overlap, Commerce+Marketplace overlap, exclusion and version-conflict cases; no writes on preview.
@@ -411,8 +415,10 @@ Use the existing installer seed ports, owner-local services, stable synthetic id
 
 On PostgreSQL 17.12 at source base
 `76624afe2a0adbde4106f4fa9281415894d7ff12`, the real server composition service
-reviewed Blog and Forum against a seeded serving composition with AI already
-present. Content, Events and Taxonomy retained their existing identities. The
+reviewed individual Blog and Forum additions. The [fixture](../../apps/server/tests/platform_composition_build_service.rs)
+started from the full manifest minus `blog`, `forum` and `ai_blog_connector`,
+with an empty preset list and explicit `include = ["blog", "forum"]`.
+AI and Media were already present. Content, Events and Taxonomy retained their existing identities. The
 candidate added only Blog, Forum and the derived AI ↔ Blog connector. Preview
 wrote no build; confirmation enqueued one build; an exact idempotency retry
 returned its existing ID; candidate export did not change the serving manifest
@@ -463,12 +469,699 @@ cargo test -p rustok-server --no-default-features --test platform_composition_bu
 
 ## 7. Existing blockers to carry forward
 
-At the reviewed baseline, module selection, seed profiles, shared installer, manifest validation and module lifecycle exist, but no complete functional preset workflow is verified. Current AI and Iggy are deployment-scoped extensions with Core runtime kind; no ordinary tenant toggle is safe for those globally active handles today. Current default enablement includes commerce and other modules independent of this proposed catalog. Native build candidate coverage is incomplete, and the installer owner plan reports unavailable desired/observed rollout adapters. Next.js is externally deployed. Core-only compilation, actual physical optional exclusion, full UI parity and durable lifecycle transitions have not been verified by this planning change.
+### P0. Make the selected composition buildable
 
-Preserve and close these gaps in the owning stages. Existing install/update/rollback/retention/security work remains in its owner plans. Do not expand this feature into unrelated architecture or audit work.
+1. **MP-01 and MP-02. Reconcile discovery and build checks.** The shipped
+   [manifest](../../modules.toml) includes `digital_key`. The [built-in catalog](../../apps/server/src/modules/manifest/validation.rs)
+   omits it and the [server](../../apps/server/Cargo.toml) puts its runtime feature
+   in `native-composition-opt-ins` outside Cargo defaults. Reconcile the shipped
+   selection, catalog and compiled registry. Verify a reduced deployment can still
+   discover every supported first-party package. Keep Security unavailable until
+   its owner review is complete.
+2. **MP-01 and MP-05. Close the CI blind spot.** The [feature check](../../scripts/ci/modules-manifest-features.mjs)
+   guesses package directories from slugs. It missed 15 entry-bearing packages,
+   including all four AI connectors, `page_builder` and `digital_key`. Read each
+   declared package path, expand feature groups and compare required and actual
+   membership in both directions. Verify that removing a connector from
+   `native-default-connectors`, losing a package file or adding an undeclared
+   runtime fails the check. Run the [catalog regression](../../apps/server/src/modules/manifest/tests.rs)
+   and validate the full compiled registry even when its count is smaller than
+   the manifest. The [current test](../../apps/server/src/modules/mod.rs) can skip that case.
+3. **MP-01, MP-03 and MP-05. Fix manifest validation for automatic connectors.**
+   `npm run verify:manifest` fails in [xtask](../../xtask/src/server_feature_contracts.rs).
+   It requires every optional dependency of a default-enabled connector to be
+   default-enabled too. This conflicts with the [tenant availability rule](../../DECISIONS/2026-12-08-module-presets.md#tenant-availability-of-a-stateless-connector).
+   Require both owners in the build and gate availability on their effective
+   policy. Preserve independent tenant defaults and explicit opt-out. Keep
+   strict dependency closure for ordinary consumers. Expand Cargo aliases
+   before checking server coverage. Test all shipped profiles, a dormant
+   connector, a missing build owner and a missing ordinary dependency.
+4. **MP-02 and MP-05. Derive features from the reviewed target.** The
+   [selector](../../crates/libs/rustok-manifest/src/native_build.rs) starts from
+   server defaults and filters only some optional roots. Start explicit builds
+   with the required backend and selected technical features, then add the
+   resolved owners, eligible bridges and requested surfaces. Reuse one rule
+   across preview, candidate, [release CLI](../../crates/libs/rustok-manifest/src/bin/rustok-release-composition.rs)
+   and [worker](../../crates/workers/rustok-static-distribution-worker/src/job/native_plan.rs).
+   The CLI currently calls `select` while the server and worker pass the
+   requested embedding flags to `composition_roots`. Check exact parity for
+   the same reviewed server role.
+   Keep live membership admission separate from feature selection. Automate the
+   [matrix below](#composition-review-on-2026-12-12) and require zero unexpected
+   or missing runtime features for supported targets. Test Admin and Storefront
+   independently as well as together. Break the unconditional
+   `embed-admin → richtext-assets → mod-content` edge while retaining editor
+   assets when needed.
+5. **MP-03 and MP-05. Prove Core isolation.** Trace the normal and build
+   dependency graphs beyond server aliases. The [server](../../apps/server/Cargo.toml)
+   links Flex and Iggy infrastructure, [Modules](../../crates/modules/rustok-modules/Cargo.toml)
+   selects the Events Iggy publisher, [MCP](../../crates/modules/rustok-mcp/Cargo.toml)
+   imports Alloy unconditionally and [AI server](../../crates/modules/rustok-ai/Cargo.toml)
+   selects Alloy. Gate owner implementations and workers on reviewed membership.
+   Keep the neutral sandbox, manual Translation and Outbox operational. Account
+   separately for contracts and migration-only features. Preserve historical
+   migrations and verify their ordering. Build and boot Core with exactly twelve
+   registered owners, then Core plus AI without provider credentials. Check
+   registry, routes, schema contributions, UI packages and worker registrations.
+   Prove no implicit provider traffic or Iggy route switch.
 
-## 8. Verification and handover
+### P1. Complete integrations and deployment
 
-Use focused crate tests for manifest, Modules and Installer; feature-neutral installer and exact composition checks; scoped server/native/GraphQL/CLI and both client checks; PostgreSQL lifecycle/replay and deployment evidence where applicable. Run repository documentation/ADR/manifest guards. Maintainer runs compilation and tests where agent execution is unavailable; report such evidence as pending, not passed.
+- **MP-02, MP-03 and MP-05. Reduce integration modules.** Follow the
+  [implementation sequence](#8-removing-unnecessary-connector-modules).
+  Capture the current four pairs before changing registration. Use the
+  [Digital Keys example](#84-digital-keys-and-accounting-in-one-table)
+  for an optional owner operation and the [editor example](#85-one-editor-action-for-blog-and-forum)
+  for a repeated feature. Both can proceed under current owner contracts.
+  Changing the four shipped module identities requires the decision in step 2.
+- **MP-03. Protect live work.** AI and Iggy retain deployment-wide Core
+  protection in the current runtime. Before changing it, prove admission stops,
+  in-flight work drains or settles safely, and retries and rollback preserve
+  accepted work. Test both owners independently absent, both present,
+  connector opt-out across owner disable/re-enable, and an ordinary dependent
+  blocking removal. Check tenant policy and permissions before inference and
+  again before persistence. Keep integration intent separate from build membership.
+- **MP-04 and MP-05. Bind preview to execution.** The setup-token-protected
+  [HTTP preview](../../apps/server/src/controllers/installer.rs) returns slugs,
+  connectors, a review hash and a blocked flag. Expose safe reasons, versions
+  and actionable blockers. Carry selection and review identity through the
+  [install plan](../../crates/utils/rustok-installer/src/plan.rs) and CLI.
+  Recheck under owner admission against the exact source, composition, surfaces,
+  seed intent and signed bundle. Reject stale, tampered or incompatible choices
+  before writes. Test concurrent confirmations and receipt replay.
+- **MP-05. Connect rollout.** The [server adapter](../../apps/server/src/installer_deployment.rs)
+  and [standalone adapter](../../crates/utils/rustok-installer-persistence/src/seaorm_ports.rs)
+  both report deployment unavailable. HTTP apply returns 503 before job creation
+  and [CLI apply](../../crates/utils/rustok-installer-cli/src/lib.rs) rejects
+  execution outside dry-run, including monolith installs. Keep these guards
+  until the deployment controller can apply one admitted role bundle, observe
+  convergence and recover the previous release on failure.
+- **MP-08. Add presets to a running Core deployment.** [Additive preview](../../apps/server/src/modules/manifest/dependency_preview.rs)
+  allows new Blog, Forum, Forms, Tax and reviewed automatic connectors.
+  Extend admission to the complete prerequisites of each supported selection,
+  including Content, Taxonomy, Comments and Media for the Blog preset. Expose
+  the authenticated operation through both admin clients. Test actual `blog`
+  and `community` preset IDs from Core, shared dependency reuse, independent
+  commands for the same pending candidate, failed builds and rollback. Show
+  installed status only after the deployment is observed.
 
-For each completed stage record date, main commit, changed owner contracts, verification evidence and any remaining blockers here. MP-01 source is available; run `cargo test -p rustok-modules --no-default-features --lib presets::tests` and repository documentation/ADR guards, review the actual catalog and finish acceptance before marking it complete.
+### P2. Finish operator workflows and documentation
+
+- **MP-06, MP-07 and MP-09.** Replace the [wizard's slug fields](../../apps/admin/src/pages/installer.rs)
+  as the primary selection UI with the shared catalog. Show locked Core,
+  combinable presets, editable Website and AI defaults, advanced Alloy/Iggy
+  opt-ins and individual overrides. Explain required additions, remaining
+  connector changes and newly available actions. Operators never assemble
+  pairs. Count only installed modules in module totals. Show surface
+  choices, demo opt-in, blockers, confirmation, progress and recovery. Exercise
+  the same selections and errors in Leptos, Next.js administration and CLI/HTTP.
+  Verify headless operation and server-side public access controls. Next.js
+  remains externally deployed.
+- **MP-04 and MP-10.** `SeedProfile::Dev` currently adds Content, Commerce,
+  Pages, Blog, Forum and Index to the requested enablement list. Separate demo
+  intent from activation, validate it against the reviewed enabled owners before
+  writes and test Core-only, partial and repeated installs. Preserve user edits
+  during cleanup and never resurrect removed examples.
+- **MP-01 and MP-05.** Reconcile [Distribution Profiles and Builds](../architecture/distribution-profiles.md)
+  with the manifest decision and the ten composable presets. It currently
+  describes six fixed profiles, omits Translation from Core and lists unavailable
+  `profile-*` features, manifest files and commands. Validate every replacement
+  example against the actual CLI and checked-in manifests.
+
+### First end-to-end scenario
+
+Use **individual module choices** for this sequence. The Blog preset already
+selects Media, which would hide the independent Media transition. Run once
+under the current contract and repeat after each conversion. For each pair
+still using a connector, expect its derived slug only while both owners are
+present. For each converted pair, expect the same authorized operation with
+zero additional module entries. Counts below are the final target.
+
+| Reviewed operation | Required observation after rollout and restart |
+| --- | --- |
+| Install Core with all optional choices cleared | Exactly twelve Core owners serve. No domain UI, AI, Alloy or Iggy delivery is active. |
+| Add AI alone | Core and AI boot without credentials. No domain connector or paid call appears. |
+| Add `blog` | 16 owners including AI, Content, Taxonomy and Blog. Draft creation becomes available under policy. Media remains absent. |
+| Add `media` | 17 owners. Verify authorized image storage, denial for a disabled integration and continued draft support. |
+| Explicitly remove `blog` | With dependencies retained, 16 owners remain. Draft creation is unavailable. AI, Media, image storage, shared dependencies and saved data survive. |
+| Exercise failed deployment and rollback | The previous admitted composition is restored. Verify tenant overrides, data, receipts and retry behavior after restart. |
+
+Repeat with the Blog and Community presets together. Verify deduplication and
+the refusal to remove Media while Forum or Profiles requires it. Clearing
+a preset checkbox must never perform a destructive uninstall.
+
+### Composition review on 2026-12-12
+
+Reviewed `33d0383b7f5ec494f316e208397e64b727f36a06`. Rechecked the selector
+inputs and local graph experiment on `d567218be3f5648f99c79a85c97596ae8c967a95`.
+The matrix covered all 1,024 subsets of the ten presets, each with AI off and
+on, with no manual extras, Alloy or Iggy. Resolve Core and preset roots, expand
+package dependencies and co-requisites, then reconcile automatic connectors.
+For each temporary manifest compare the expanded server `mod-*` features with
+the selected slugs. The release selector rejected all 2,048 cases. Alloy was
+the only extra feature common to every case.
+
+| Target | Selected modules including connectors | Unexpected module features |
+| --- | ---: | ---: |
+| Core | 12 | 40 |
+| Core + AI | 13 | 40 |
+| Website + AI | 22 | 34 |
+| Blog + AI | 20 | 37 |
+| Community + AI | 25 | 32 |
+| Blog + Community + AI | 27 | 32 |
+| CRM + AI | 20 | 35 |
+| Commerce + AI | 32 | 27 |
+| All ten presets + AI | 68 | 1 |
+
+As a control, explicitly adding Alloy to all ten presets plus AI passed
+feature selection. A separate local experiment started from `mod-translation`
+and `redis-cache`, added the selected optional features and the AI translation
+bridge when applicable, then expanded local aliases. All 2,048 headless targets
+had zero extra module features. With both Leptos hosts embedded, 256 still
+pulled Content through Admin. This experiment changed no repository code.
+It measured extra features only. Full Cargo unification, missing features,
+compilation, database startup, client assets and live deployment remain to verify.
+
+The review passed 40 Manifest tests, 12 isolated tests of `presets.rs`, six
+Node feature-check tests and seven removal-matrix tooling tests. The Modules
+crate test build was interrupted to release the shared Cargo lock. The matrix used temporary
+fixtures. MP-05 must turn it into a repeatable regression derived from the
+owner catalog.
+
+The Node check still passed after removing each AI connector feature from
+the default group in memory. Comparing declared paths with the checker's
+lookup found 15 missed packages. These were the four AI connectors,
+`product_relations`, `product_bundles`, `social_graph`, `page_builder`,
+`digital_key` and the six Marketplace owners for Seller, Listing, Allocation,
+Commission, Balance and Payout. Use the [package discovery pattern](../standards/logic-hygiene-patterns.md#p-manifest-package-discovery--resolve-declared-package-paths)
+to cover future slugs as well.
+
+On `d567218be3`, `npm run verify:manifest` rejected six default dependency
+edges on the four connectors. AI was outside tenant defaults for all four,
+and Blog and Media were outside the defaults of their respective connectors.
+The example and runtime-local manifests reproduced the same validation error
+in temporary fixtures. Adding AI, Blog and Media to a temporary copy's defaults
+exposed a second failure. The check missed all four features inside
+`native-default-connectors`. Preserve the shipped tenant choices when fixing
+both checks.
+
+Reproduce the Core failure using the checked-in twelve-owner fixture. The
+selector currently rejects 40 unexpected modules. After remediation it must
+accept the fixture with no optional runtime roots.
+
+```sh
+cargo run --locked -p rustok-manifest --bin rustok-release-composition -- \
+  server modules.browser-smoke.toml apps/server/Cargo.toml
+```
+
+## 8. Removing unnecessary connector modules
+
+**Operator outcome.** Choose Blog and AI. When both are available to the
+tenant, an authorized editor can use AI in Blog without installing, finding
+or enabling an extra module. Disable AI and ordinary Blog work continues.
+Re-enable AI and previous choices still apply. An action appearing on screen
+never sends content to a provider, posts a journal entry or saves a draft.
+
+This is work within MP-02, MP-03, MP-05, MP-08 and MP-09. The proposed
+retirement of the four identities changes the [automatic connector decision](../../DECISIONS/2026-12-08-module-presets.md#automatic-native-connectors).
+The decision still governs existing installations and tests. Follow the
+[execution order](#83-execution-order) before removing anything.
+
+### 8.1 Baseline and success criteria
+
+Count separately what an operator installs, what Cargo links, and which
+operations are available. At `d567218be3f5648f99c79a85c97596ae8c967a95` the
+first-party pair modules are `ai_order_connector`, `ai_blog_connector`,
+`ai_product_connector` and `ai_media_connector`. They contribute factories.
+The business records belong to Order, Blog, Product and Media. AI owns the
+runs. Tenant choices about these integrations are real state.
+
+| Checked-in profile | Current entries | Pair entries | Defaults for the pairs | Entries after only these removals |
+| --- | ---: | ---: | --- | ---: |
+| `modules.toml` | 71 | 4 | All four on | 67 |
+| `modules.toml.example` | 71 | 4 | Media pair off, other three on | 67 |
+| `modules.runtime-local.toml` | 56 | 4 | All four on | 52 |
+| `modules.local.toml` | 15 | 0 | None | 15 |
+| `modules.browser-smoke.toml` | 12 | 0 | None | 12 |
+
+The following arithmetic uses the [ten preset roots](#2-initial-preset-catalog-owner-source-pending-verification),
+Core, AI, transitive dependencies and co-requisites. No custom choices,
+Alloy or Iggy. The last column subtracts only the derived pairs. These
+are expectations from source metadata, independent of the failing release
+selector in [section 7](#composition-review-on-2026-12-12).
+
+| Selection with AI | Current | Pair operations to preserve | Target |
+| --- | ---: | --- | ---: |
+| No preset | 13 | None | 13 |
+| Website | 22 | Media | 21 |
+| Blog | 20 | Media, Blog | 18 |
+| Commerce | 32 | Media, Order, Product | 29 |
+| Marketplace | 40 | Media, Order, Product | 37 |
+| Community | 25 | Media | 24 |
+| CRM | 20 | Media | 19 |
+| Communications | 19 | Media | 18 |
+| Finance | 18 | Media | 17 |
+| Automation | 17 | Media | 16 |
+| Documents | 17 | Media | 16 |
+| Blog + Community | 27 | Media, Blog | 25 |
+| All ten presets | 68 | All four | 64 |
+
+For all 2,048 selections the expected reductions are zero for 1,025 cases,
+one for 127, two for 128, three for 384 and four for 384. The zero group
+includes every AI-off case and AI alone. **Compare sets**, since a missing
+owner and an extra connector can cancel out numerically. Derive the fixtures
+from [the catalog](../../crates/modules/rustok-modules/src/presets.rs) and
+resolved package paths. Refresh the baseline for unrelated owner changes.
+Never hardcode these totals into the resolver.
+
+The completion target for these four operations is **4 → 0 installable pair
+modules, 4 → 0 pair implementation crates, zero replacement pair features,
+zero extra operator steps, zero lost operations**. Count a renamed headless
+module, a hidden `runtime = "extension"` entry or four new support crates
+as failed reductions. A typed port, a small mapping function and a tenant's
+explicit refusal may still be necessary. Record why each survives.
+
+### 8.2 Choose the smallest implementation
+
+Review **all** selected packages through the paths in the manifest. Include
+entries without a connector suffix. For each candidate record its public
+operations, records, independent lifecycle, callers, affected settings and
+the smallest replacement. A real owner may be headless. A package with no
+UI and no tables still needs its consumers traced before removal.
+
+For each suspected dependency, omit the provider from the build, then test
+a second build with the provider present but disabled for one tenant. Name
+the first operation that can no longer succeed. Apply these distinctions
+using [manifest classification](manifest.md#dependency-classification),
+[owner ports](../../DECISIONS/2026-11-11-canonical-fba-owner-ports.md)
+and [integration settings](../architecture/settings.md).
+
+| Question | Action | Example and expected behavior |
+| --- | --- | --- |
+| Does the owner have no valid operating mode without the provider? | Keep `depends_on`, package dependencies and runtime declarations aligned. Block removal while required. | Forum currently requires Media. Removing Media under Forum fails. |
+| Must two owners be deployed together without introducing a cycle? | Check `co_requisites` and compatible versions separately from ordering. | Product requires Inventory and Pricing in the deployment. |
+| Is this only a convenient group at installation? | Select roots in the preset. | Blog preset includes Comments and Media. Individual Blog can omit both. |
+| Can a read omit extra information? | Inject an optional reader. Return the base record without unauthorized enrichment. | Customer without Profiles, SEO without Media, AI without Order facts. |
+| Does only one operation need the other owner? | Require its port for that operation. Leave unrelated work available. | Groups can operate without categories. A category assignment requires Taxonomy. Digital Keys needs Accounting only for posting and journal access. |
+| Does a user choice change the behavior? | Read the consumer's existing typed settings and check current provider policy. | Blog `comments_mode` stays `disabled` or `read_only` even if Comments becomes available. A re-enabled provider never overrides `use_reactions = false`. |
+| Is the same operation useful in several screens? | Use a shared control with an optional callback. Accept the smallest typed input and return a result to the caller. | Blog and Forum request a text suggestion. Neither needs a dedicated AI module. |
+| Is one owner accepting multiple contributions of the same shape? | Reuse its typed registration pattern. Validate keys before publishing extensions. | [SEO targets](../../crates/libs/rustok-seo-targets/src/lib.rs) accept providers from several owners and reject duplicate slugs. |
+| Does the capability own durable state, delivery guarantees or an independent operational lifecycle? | Keep the real owner and verify its own lifecycle. | AI owns providers and runs. Flex owns field definitions. `iggy_connector` owns delivery responsibilities and needs a drain. A suffix is insufficient evidence for deletion. |
+
+For a new pair, first try the existing provider port directly. If the
+request or reply differs, adapt it once at the [distribution boundary](../../crates/modules/rustok-distribution/src/lib.rs).
+Keep domain validation, authorization and transactions with the owner.
+A separate toggle alone can be a setting. A new module needs a concrete
+independent responsibility and evidence that the smaller options fail.
+
+**Example for a future Forum integration.** A suggested title needs the
+editor action in [section 8.5](#85-one-editor-action-for-blog-and-forum).
+Creating a topic requires Forum's authenticated create operation, validation
+and moderation. The suggestion grants no right to create a topic. Reuse the
+normal form submit if the operator accepts it. There is no reason to add a
+Forum writer to AI for this flow.
+
+Review package costs separately. Inspect `cargo tree` and actual callers of
+`rustok-ai-content`, `rustok-ai-media`, `rustok-ai-order`, `rustok-ai-product`
+and `rustok-ai-alloy`. For each, list its consumers, exported types, feature
+isolation and tests. Fold single-consumer forwarding code into its owner
+when that preserves independent builds. Keep a shared contract when removing
+it would link another runtime. [AI translation](../../crates/modules/rustok-ai-translation/README.md)
+already supplies machine translation without a module entry. Preserve manual
+translation when AI is absent. Verify the optional Athanor backend and the
+neutral sandbox independently. Avoid introducing an integration manager,
+another catalog, a table of enabled pairs, a generic event bus or runtime
+schema discovery to replace four small adapters.
+
+### 8.3 Execution order
+
+Check one box only after its evidence is recorded in this plan. The
+existing ten MP stages remain the acceptance record.
+
+1. [ ] **Capture the baseline.** Record main SHA, working diff, profiles,
+   versions, selected owners, package/features, public operations, defaults,
+   overrides and pending work. Run the [focused checks](#9-verification-and-handover).
+   Add failing cases for absent owners, stale tasks and lost opt-outs before
+   modifying registration. Fix [P0](#p0-make-the-selected-composition-buildable)
+   for supported builds. Keep checks for every still-shipped connector.
+2. [ ] **Resolve the architecture decision.** Prepare a superseding ADR for
+   the affected [preset rules](../../DECISIONS/2026-12-08-module-presets.md)
+   under [repository governance](../../AGENTS.md#11-architecture-decisions-and-implementation-plans).
+   Specify which operations become optional bindings, who owns intent and
+   profile defaults, how to migrate and reverse the change, the fate of
+   generic connector support and the approval conditions for any exception.
+   Preserve unrelated preset rules. Obtain acceptance before changing module
+   identity, persisted policy, manifest semantics or public preview contracts.
+   Until then retain all four current rules. The two pilots below can proceed
+   independently where existing contracts suffice.
+3. [ ] **Prove the two examples.** Implement and exercise [one inventory
+   table](#84-digital-keys-and-accounting-in-one-table) and [one editor action](#85-one-editor-action-for-blog-and-forum)
+   in both admin clients. Use their existing components. Extract only behavior
+   actually shared by the two editors. Neither pilot adds an installable module.
+4. [ ] **Protect dispatch and work in progress.** Implement the [AI checks](#86-converting-the-four-ai-integrations)
+   under the current identities. Demonstrate failure before inference on
+   missing required capabilities and safe settlement on removal.
+5. [ ] **Convert one pair at a time.** Start with the read-only Order path,
+   then Blog, Product and Media. For each, run the entire [cutover checklist](#87-cutover-checklist-for-each-pair)
+   including data, clients, packaging, rollback and tests. Expected remaining
+   pair counts are 3, 2, 1 and 0. Leave any blocked pair intact and record the
+   exact missing capability. A change to the checked-in catalog never silently
+   changes a running installation.
+6. [ ] **Remove unused machinery.** After the last consumer is gone, follow
+   [the final checks](#88-final-cleanup-and-regression-tests). Re-run all
+   preset combinations and the [first installation scenario](#first-end-to-end-scenario).
+   Record what still needs a separate lifecycle and why.
+
+### 8.4 Digital Keys and Accounting in one table
+
+**Existing behavior.** [Distribution](../../crates/modules/rustok-distribution/src/lib.rs)
+checks both Cargo features and both registry entries, then supplies
+`StockPostingPortFactory` through [the posting adapter](../../crates/modules/rustok-distribution/src/digital_key_accounting.rs).
+[Leptos](../../crates/modules/rustok-digital-key/admin/src/ui/leptos/mod.rs)
+and [Next.js](../../apps/next-admin/packages/digital-key/src/page.tsx)
+explicitly render the [journal below inventory](../../crates/modules/rustok-digital-key/docs/README.md#accounting-workspace).
+The current journal query can filter by one document ID. Neither client
+discovers arbitrary columns from other modules.
+
+**Proposed change.** Keep the full journal and add the relevant document
+links directly to the existing inventory grid. Implement the following in
+order.
+
+1. In the [Leptos grid](../../crates/modules/rustok-digital-key/admin/src/ui/leptos/inventory.rs)
+   and [Next.js table](../../apps/next-admin/packages/digital-key/src/inventory.tsx)
+   use the existing column definitions. Digital Keys owns row identity,
+   inventory filters and cursors. Accounting supplies document summaries.
+   With Accounting absent, disabled or unreadable, omit its columns and
+   requests. Receiving, lookup and issue must still work.
+2. For the visible page collect distinct batch IDs for `receive` and issue
+   receipt IDs for `issue`. Pass only the authorized source references to
+   Accounting. Never send codes, ciphertext, reveal responses or buyer data.
+   Define a bounded batch read with Accounting and expose it through its
+   public API. Check tenant and `accounting:read`. Charge one bounded lookup
+   per page, independent of row count. Reject oversized requests.
+3. Resolve correlation in [Accounting](../../crates/modules/rustok-accounting/src/services/journal.rs).
+   The posting rule has `operation_type`. The journal header projects
+   `document_type` and `document_id`. Establish an unambiguous mapping for
+   `digital_key`, including overlapping IDs, reversals and multiple entries.
+   Do not guess the operation from row order or treat absence in the first
+   25 [journal results](../../apps/next-admin/packages/digital-key/src/accounting-api.ts)
+   as proof of no posting. Report incomplete or ambiguous matches explicitly.
+4. Join summaries by reference without changing row order, count or cursor.
+   Show separate receipt and issue links, with access to all matches.
+   Keep sorting/filtering on those columns unavailable until the owning query
+   supports them over the full result. Distinguish a successful empty result
+   from a timeout. On a tenant, permission or page change discard stale
+   replies and clear old values. Keep the inventory usable during failures.
+5. With Flex available, load authorized [field definitions](../../crates/modules/rustok-accounting/CRATE_API.md#document-custom-fields)
+   once per relevant context. Open values for the selected journal UUID,
+   or batch them for explicitly chosen columns. Flex owns definitions and
+   validation. Accounting owns `accounting.document` values across document
+   types. Saving a supplier reference changes only that document's annotations.
+   Check read, update and definition-management grants separately. Adding a
+   key-specific field would require a Digital Keys owner contract.
+6. Preserve [explicit posting](../../crates/modules/rustok-digital-key/src/controllers/mod.rs)
+   with `digital_keys:execute`, `accounting:update` and configured posting
+   rules. Derive amounts from stock facts by currency. Retry returns the same
+   journal identity. Refresh affected rows after commit. Field editing, screen
+   load, module activation and demo seeding cannot trigger posting.
+
+**Fixture for both clients.** Use synthetic IDs below as labels for real UUIDs.
+Give two units the same batch, issue the second, and post that issue later.
+
+| Inventory row | Source references | Receipt column | Issue column |
+| --- | --- | --- | --- |
+| Unit A in stock | Batch B1 | Journal J1 | No issue |
+| Unit B issued | Batch B1, receipt R2 | Same J1 | No posting yet, then J2 |
+| Unit C issued | Batch B3, receipt R4 | J3 and its reversal | All matching documents for R4 |
+
+Verify one lookup for B1, no duplicated units, no accidental edit of J1
+while editing J2 and no cross-tenant match for identical external references.
+Repeat with Accounting only, Digital Keys only, both, both plus Flex,
+Flex disabled again and Accounting re-enabled. Saved values must survive.
+Test an operator who can read but cannot post and one who cannot read.
+A direct API request must respect the same restrictions.
+
+### 8.5 One editor action for Blog and Forum
+
+**Proposed user flow.** Select text, choose *Improve text*, review the
+suggestion, accept or discard, then use the normal editor save action.
+This operation is separate from `blog_draft`, which can write a Blog draft.
+
+1. Use the existing [Blog](../../crates/modules/rustok-blog/admin/src/ui/richtext.rs)
+   and [Forum](../../crates/modules/rustok-forum/admin/src/ui/richtext.rs)
+   wrappers around `RichTextEditorFrame` and the [Next.js editor](../../apps/next-admin/src/shared/ui/rich-text-editor.tsx)
+   used by the post, topic and reply forms. Give the control an optional
+   action supplied by the host. Keep AI SDKs and domain imports out of
+   shared editor code. A third editor should be able to opt in without an
+   AI handler, manifest entry, pair crate or new deployment feature.
+2. Only offer the action for an editable authorized selection under effective
+   owner, AI and tenant policy. Without AI, omit it. With missing credentials,
+   explain the configuration requirement to an authorized operator. Keep
+   ordinary editing available. Opening an editor causes zero inference calls.
+3. On explicit invocation, recheck access, classification, provider,
+   budget and egress rules. Send only the allowed selected text, language
+   and instruction. Exclude private metadata, unrelated content and hidden
+   moderation context. AI returns a suggestion without a Blog or Forum writer.
+4. Reject a stale response after tenant, document, locale, selection,
+   revision or access changes. Cancel, denial, timeout and discard leave
+   the draft unchanged. Accept changes only the unsaved selection and
+   preserves structured quotes, links and undo. The owner's ordinary save
+   enforces validation, moderation, revision checks and publication rules.
+
+Test Blog, Forum topic and reply, both locales used by the fixture, a
+read-only user, a late response after a tenant switch and save conflict.
+Use a deterministic provider double. Verify zero automatic writes or
+publication and no separate `ai_forum_connector`. Apply the same approach
+to Pages or product text only after proving those controls have matching
+semantics. Product catalog copy remains a distinct authorized operation.
+
+### 8.6 Converting the four AI integrations
+
+**Before the first conversion.** Inspect [direct dispatch](../../crates/modules/rustok-ai/src/direct.rs),
+[task execution](../../crates/modules/rustok-ai/src/service.rs),
+[factory lookup](../../crates/modules/rustok-ai/src/service/types.rs)
+and [task permissions](../../crates/modules/rustok-ai/src/service/helpers.rs).
+`DirectExecutionRegistry::with_defaults` builds a central list. A saved
+Blog draft has an explicit missing-port guard. Simply dropping a direct
+handler can let a saved task reach generic retrieval and inference.
+
+- [ ] Classify each task by its actual operation before dispatch. Required
+  writers for `blog_draft`, `product_copy` and `image_asset` must be available
+  and authorized **before** any provider call. Reject missing handlers with a
+  typed error. If a run exists, persist failure and publish its terminal stream
+  state. Test saved profiles, retries, resumed sessions and workflow calls.
+  Assert zero generic chat, retrieval, tool calls or provider charges on denial.
+- [ ] Keep advisory handlers usable without optional enrichment only where their
+  task contract allows it. Report skipped enrichment, exclude protected facts
+  and preserve the caller's task permissions. Never turn a failed write task
+  into advisory text silently.
+- [ ] Compose selected operations through the existing [runtime extensions](../../crates/libs/rustok-core/src/module.rs).
+  Replace unconditional domain registration with selected contributions.
+  Reuse one typed provider port directly where possible. Where adaptation is
+  necessary, bind the factory in Distribution only when both owners are
+  compiled, registered and compatible with the configured topology.
+  Keep business logic in owners. Avoid a new per-pair switch in `apps/server`.
+  Reject duplicate factories or task slugs before insertion. Both raw maps
+  can overwrite an earlier registration. Test both registration orders.
+- [ ] Recheck current tenant policy, effective actor permissions and target
+  revision at the last authorized read or write after inference. Reusing an
+  earlier permission slice cannot prove a grant is still valid. Test revocation
+  while a mock provider is paused. Account for completed inference even when
+  persistence is refused. Preserve run, trace, locale and idempotency context.
+
+For each pair start at `crates/modules/rustok-ai-<owner>-connector/src/integrations/mod.rs`
+and its `src/tests/` directory. Move behavioral tests to the surviving
+owner or Distribution before deleting the old test target.
+
+| Order of conversion | Binding and responsibility to preserve | Required positive and negative tests |
+| --- | --- | --- |
+| 1. `ai_order_connector` | Adapt the Order status reader to `order_analytics` and `order_ops_assistant`. Keep the embedded read-only path and bounded wait. | `status.rs`. Require `ORDERS_READ` and persisted tenant-wide scope. A customer with own-row access cannot supply status. With no reader, keep allowed advisory work free of protected facts. No buyer details, checkout or write access. |
+| 2. `ai_blog_connector` | Bind Blog draft create and locale edit through Blog's owner contract. Blog handles rich text, taxonomy, transactions and events. | `draft.rs`. Check persisted actor, read plus create or update permission, unscheduled draft state and predecessor version. Preserve other locales and `command_id = run_id`. Replays do not duplicate writes. Reject stale, published or scheduled posts and command rebinding. |
+| 3. `ai_product_connector` | Use Product's selected read and command ports. `product_copy` needs a common authority, either embedded or the same external service. `product_attributes` remains advisory. | `catalog.rs`. Keep AI text and Product update checks on both tasks, read authorization on enrichment. Mixed profiles cannot write. Preserve predecessor revision, `ai-product-copy:{product.id}:{expected_revision}` and other locales. Never change prices, attributes, publication or unrelated fields. |
+| 4. `ai_media_connector` | Bind the generated image sink for `image_asset` with the selected Media storage runtime. Media owns localized upload, translation, blob and receipt. | `image_storage.rs`. Require Media create and update before generation and on save. Missing storage prevents inference. Simulate lost acknowledgement after a successful upload. Prove reconciliation before retry to avoid a duplicate asset or paid regeneration. Block cutover if the result remains ambiguous. |
+
+Order, Blog and Media currently bind embedded services. A remote topology
+without the required published port must report unavailable. Never use
+local private tables as a fallback. Exercise Product's compatible remote
+path independently. AI retains provider selection, secrets, budgets, policy,
+cancellation and settlement in every case.
+
+### 8.7 Cutover checklist for each pair
+
+Use this checklist for **one** pair in a single complete change. Keep the
+other pairs working under their current contracts. The target behavior
+uses three separate decisions.
+
+| Decision | Authority | Example |
+| --- | --- | --- |
+| Can the binary perform the operation? | Reviewed composition, registered owners and a compatible port in Distribution | AI and Order can supply a reader. AI alone cannot pull Order into the build. |
+| Should this tenant see it? | Effective owner policy plus the consumer's integration intent and applicable channel/surface settings | Both owners are enabled, but a tenant's explicit off choice still wins. |
+| May this request run? | Current actor, resource scope, operation permissions and provider prerequisites | An editor can request a suggestion but cannot necessarily publish a post. |
+
+**Worked example for the first change.** Today `mod-ai_order_connector`
+selects `mod-ai` and `mod-order`. Retire the first feature. Use the two
+existing owner features together to compile the binding. At startup check
+both registry entries and supply `SharedAiOrderStatusReaderFactory` through
+`build_runtime_extensions` once. At request time resolve the current
+integration choice and Order read scope. A missing reader skips enrichment.
+An allowed reader returns the existing status projection. Neither path adds
+a module to the manifest. Compare with the existing Digital Keys binding.
+
+1. [ ] **Inventory references.** Search the slug, crate name, type names,
+   feature names, generated manifests, defaults, settings, permissions,
+   receipts, pending jobs and ordinary dependents. Identify active, desired
+   and rollback compositions. An ordinary dependent of a retiring slug blocks
+   removal until its owning contract is migrated. Preserve immutable release,
+   audit and migration history. Classify disposable fixtures separately.
+2. [ ] **Specify the intent mapping before changing storage.** Apply the
+   [settings decision](../../DECISIONS/2026-09-22-platform-module-settings-architecture.md).
+   For AI consuming an owner port, AI owns the meaning of the integration
+   choice. Modules owns static settings persistence, lifecycle claims and
+   revisions. Verify that the selected settings path works for a deployment
+   extension before relying on it. No second writer or independent enablement
+   table. Preserve the old profile default separately from each override.
+
+   | Source intent | New intent | When an owner disappears and returns |
+   | --- | --- | --- |
+   | Missing override or inherited value | Inherit the reviewed profile choice | Re-evaluate the same profile choice |
+   | Explicitly enabled | Explicit on, still subject to both owners and policy | Unavailable while absent, available again when allowed |
+   | Explicitly disabled | Explicit off | Stays off |
+   | Conflicting destination value, unknown stored settings or missing profile evidence | Block and report the affected operation | No inferred grant or discarded data |
+
+   Never convert a currently unavailable operation into a saved off choice.
+   Exercise an inherited Media choice in both `modules.toml.example` and
+   `modules.toml` and an explicit refusal in a second tenant. Re-enable
+   Media and verify the two inherited results still differ.
+3. [ ] **Prepare a reviewed transition.** Existing [additive preview](../../apps/server/src/modules/manifest/dependency_preview.rs)
+   retains installed entries. Provide an explicit owner-approved conversion
+   for a composition containing the retiring slug. Bind old and new manifest
+   digests, settings revisions, exact source, lock, role artifacts and affected
+   work to the existing review and [admission flow](../../apps/server/src/services/platform_composition.rs).
+   Reject stale reviews, mismatched workers, unsupported topologies and
+   concurrent toggles. No mutation on preview, restart or preset deselection.
+4. [ ] **Bind the surviving operation and migrate tests.** Follow the row
+   in [section 8.6](#86-converting-the-four-ai-integrations). Build each owner
+   independently and together. Remove connector-only registration, imports,
+   crate, feature, package manifest, dependencies, tests already relocated
+   and current documentation in the same change. No compatibility alias,
+   alternate task, parallel implementation or dual policy read/write.
+5. [ ] **Reconcile every projection in the change.** Use the file map below.
+   Test the selector, deployment worker and installer against the same exact
+   candidate. Where Admin is embedded, verify its build attempt and asset
+   inventory against that server build. Show the feature under its consumer's settings or screen when
+   supported. Preserve the user's ability to turn it off without disabling
+   either owner. Never count it as a third installed module.
+6. [ ] **Apply through the existing lifecycle.** Before switching a live
+   deployment, stop affected admissions, complete or safely settle accepted
+   jobs and reconcile external results. Under the [Modules lifecycle writer](../../crates/modules/rustok-modules/src/lifecycle_writer.rs)
+   fence, check claims, revisions and dormant settings. Transform canonical
+   intent once with a transaction and replay-safe operation receipt. Preserve
+   unrelated settings, owner data and history. Invalidate affected policy and
+   UI caches through existing revision propagation. Publish the new state
+   only after the admitted bundle is observed. Keep rollout blocked while
+   the [deployment paths](#p1-complete-integrations-and-deployment) are unavailable.
+7. [ ] **Rehearse recovery.** Interrupt before conversion, after persistence
+   and before observation. Replay the same operation without duplicate writes
+   or events. Reject a changed payload under the same identity. Exercise stale
+   sessions, concurrent toggle, worker restart and failed rollout. Restore a
+   compatible bundle and its matching intent under the same fences. If the
+   previous release cannot safely read restored state, require the existing
+   maintenance/recovery flow. Never promise automatic rollback from a local
+   test. Resume admission only once state and release agree.
+
+| Surface | Files to inspect and reconcile |
+| --- | --- |
+| Selection and defaults | Five profiles in section 8.1, package `rustok-module.toml` files, [Manifest](../../crates/libs/rustok-manifest/src/) types, validation, connector rules, native build and release CLI, [catalog and preview](../../apps/server/src/modules/manifest/) |
+| Cargo and execution | Workspace `Cargo.toml` and `Cargo.lock`, [server](../../apps/server/Cargo.toml), [Distribution](../../crates/modules/rustok-distribution/Cargo.toml) features and registry, [CLI registry](../../crates/utils/rustok-cli-registry/Cargo.toml), [worker](../../crates/workers/rustok-static-distribution-worker/src/job/) `native_plan.rs`, `native_server.rs` and `workspace.rs` |
+| Policy and transport | Modules `definition.rs`, `policy.rs` and lifecycle writer, [installer preview](../../apps/server/src/controllers/installer.rs), CLI, GraphQL [types](../../apps/server/src/graphql/types.rs) and [queries](../../apps/server/src/graphql/queries.rs), schema, generated operations and error messages |
+| Screens and guards | [Leptos dependency dialog](../../apps/admin/src/features/modules/components/composition_dependency_dialog.rs), [Next.js modules](../../apps/next-admin/src/features/modules/components/modules-list.tsx), localized labels, policy cache, API tests, task selectors, owner UI and GraphQL contracts |
+| Evidence | [Module registry](registry.md), package docs, affected owner plans, [architecture checks](../../scripts/verify/), FBA evidence including Blog rich text, AI Order, Product catalog read and gRPC, Leptos package selection, CI feature and removal fixtures |
+
+### 8.8 Final cleanup and regression tests
+
+- [ ] After the last conversion, trace `automatic_connector`,
+  `native-default-connectors`, `is_dependency_gated_connector`,
+  `addedConnectors`, `removedConnectors` and `--connector` from
+  [scaffolding](../../xtask/src/scaffold/) to validation, policy, preview,
+  GraphQL, CLI, both clients and tests. For machinery with no remaining
+  approved consumer, remove it under the decision in step 2. If a supported
+  external contract remains, identify the exact consumer, owner and test.
+  Preserve ordinary dependency checks and Iggy delivery controls.
+- [ ] Search for obsolete slugs, Rust import names and package paths.
+  Inspect matches individually. Retain historical evidence and required
+  migration input only. Update path-based guards to check the surviving
+  behavior and include a negative fixture for the old coupling. Do not
+  pass by deleting the assertions or excluding affected packages.
+- [ ] Run the 2,048 selections through the shared resolver and compare
+  old membership minus the converted pairs to new membership. Cover
+  headless, Admin only, Storefront only and both across feature selection.
+  Add manual choices for each owner alone, both together, neither,
+  conflicting exclusions and a required dependent. Check runtime crates,
+  ports, migrations and client assets separately. Require exact membership
+  on supported builds and an explicit blocker elsewhere.
+- [ ] Verify installation from Core, adding presets to an existing instance,
+  toggles, explicit removal, failed rollout and recovery through real entry
+  points. Compare previews, applied receipts, observed versions and available
+  actions across HTTP, CLI, Leptos and Next.js. A stale browser must not
+  bypass server policy. Verify no unrequested provider, billing, financial,
+  demo or Iggy activity.
+
+## 9. Verification and handover
+
+Run the relevant checks below from the repository root. These are execution
+instructions. The [dated review](#composition-review-on-2026-12-12) lists
+the evidence already collected. Capture failures before changing guards.
+
+**Inventory and composition**
+
+```sh
+rg -n 'automatic_connector|ai[_-](order|blog|product|media)[_-]connector|native-default-connectors|is_dependency_gated_connector' \
+  --glob '!*.md' --glob '!target/**'
+cargo test --locked -p rustok-manifest --lib
+cargo test --locked -p rustok-modules --no-default-features --lib presets::tests
+cargo test --locked -p rustok-modules --test policy_commit_guard_sqlite native_ai_connectors_follow_owner_toggles_and_preserve_opt_out
+node --test scripts/ci/modules-manifest-features.test.mjs
+node scripts/ci/modules-manifest-features.mjs --check
+python3 scripts/verify/test-native-module-removal-matrix.py
+npm run verify:manifest
+```
+
+**Pilot and pair checks**
+
+Run each existing connector test suite before
+removing that crate. In the same change run its relocated tests under the
+surviving owner with the appropriate features. Check the number and names
+of tests executed. A filter matching zero tests is a failure.
+
+```sh
+cargo test --locked -p rustok-distribution --lib --no-default-features \
+  --features mod-digital_key,mod-accounting posts_receipt_and_issue_through_tenant_rules_once
+node scripts/verify/verify-ui-digital-key-grid.mjs
+npm run verify:ui:grid-parity
+npm run verify:blog:admin-boundary
+npm run verify:forum:admin-boundary
+cargo test --locked -p rustok-ai --features server --lib direct::tests
+cargo test --locked -p rustok-ai-order-connector --lib
+cargo test --locked -p rustok-ai-blog-connector --lib
+cargo test --locked -p rustok-ai-product-connector --lib
+cargo test --locked -p rustok-ai-media-connector --lib
+npm run verify:server:ai-optional-dependency
+npm run verify:ai:fba-baseline
+npm run verify:ai-product:fba
+npm run verify:ai-media:fba
+npm run verify:blog:ai-richtext-boundary
+```
+
+Also run scoped checks for changed owner packages, the actual Installer,
+worker, GraphQL and CLI paths, mounted client behavior, PostgreSQL lifecycle
+and recovery. Use [the verification guide](../verification/README.md).
+Run `python3 scripts/architecture_dependency_guard.py` on boundary changes,
+`npm run verify:docs`, `npm run verify:adrs` and `git diff --check`.
+Update commands and test names here as their old targets disappear.
+
+For each conversion append evidence here using this format. Keep an open
+MP gate for missing runtime, client or rollout evidence.
+
+| Date and main SHA | Operation and MP stage | Before → after modules, crates and features | Saved intent and work reconciled | Commands, test counts and observed results | Blocker or next action |
+| --- | --- | --- | --- | --- | --- |
+| 2026-12-12, `d567218be3` | Baseline for MP-02/03/05 | Four AI pair modules and four pair crates remain | No conversion performed | Metadata counts in section 8.1 | P0, decision and behavior tests pending |
