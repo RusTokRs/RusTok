@@ -633,8 +633,17 @@ needed for Direct.
       fallback locales reach Product, an owner label change does not change the
       Index page, and a withdrawn row or unavailable owner refuses hydration.
       An owner-lock timeout must clear the database wait before the lock
-      is released. This does not admit a remote commerce predicate, a separate
-      pricing/stock write destination, or a serving route.
+      is released. A second comparison uses independent PostgreSQL databases for
+      Product/Pricing/Inventory and Index. The full bounded Product selection,
+      current channel stock and a frozen Pricing witness are read from the owners
+      before selection. Index checks the stored Price representations against
+      that witness in the same Index snapshot as page and exact count. A Variant
+      stocked only in another channel cannot affect the minimum; a location scope
+      edit can change the order without a quantity edit. Stale Price rejects the
+      comparison, and replay cannot undo a confirmed deletion. This comparison
+      uses test-only roots and one channel/currency. It does not prove a common
+      owner/Index snapshot, cross-store stock or Price-link publication, a live
+      federation transport for commerce, or a serving route.
 - [ ] **Gate marketplace separately.** Require a named buyer operation and audience
       contract. [Listing](../../rustok-marketplace-listing/src/service.rs) owns approval,
       terms and eligibility. Its [administrative API](../../rustok-marketplace-listing/src/graphql.rs)

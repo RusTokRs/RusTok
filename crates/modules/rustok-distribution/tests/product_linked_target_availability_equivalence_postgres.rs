@@ -220,15 +220,13 @@ async fn localized_m8_scope_uses_current_owner_links_in_a_query_only_runtime() -
 const EXTRA_VARIANT_ID: Uuid = Uuid::from_u128(203);
 const EXTRA_SKU: &str = "zz-unmatched-sku";
 
-async fn seed_m8_variant_and_translation(database: &TestDatabase) -> TestResult<()> {
+async fn seed_m8_variant_and_translation(db: &DatabaseConnection) -> TestResult<()> {
     let [attribute, axis, small, large] = [501, 502, 503, 504].map(Uuid::from_u128);
     let (first_value, extra_value) = (Uuid::from_u128(507), Uuid::from_u128(508));
     // Let the Product constraints derive both combination identities; inserting
     // two default variants or writing an invented identity is not a valid fixture.
-    database
-        .writer
-        .execute_unprepared(&format!(
-            r#"
+    db.execute_unprepared(&format!(
+        r#"
         BEGIN;
         INSERT INTO product_attributes (id, tenant_id, code, value_type, scope)
             VALUES ('{attribute}', '{TENANT_ID}', 'size', 'select', 'variant');
@@ -256,16 +254,16 @@ async fn seed_m8_variant_and_translation(database: &TestDatabase) -> TestResult<
             ('{}', '{PRODUCT_A_ID}', '{TENANT_ID}', 'it', 'Third_locale only', 'product-a-it');
         COMMIT;
     "#,
-            Uuid::from_u128(505),
-            Uuid::from_u128(506),
-            Uuid::from_u128(113)
-        ))
-        .await?;
+        Uuid::from_u128(505),
+        Uuid::from_u128(506),
+        Uuid::from_u128(113)
+    ))
+    .await?;
     Ok(())
 }
 
 async fn run_localized_m8_scenario(database: &TestDatabase) -> TestResult<()> {
-    seed_m8_variant_and_translation(database).await?;
+    seed_m8_variant_and_translation(&database.writer).await?;
     let runtime = build_runtime(database).await?;
     run_scheduler_until_idle(&runtime.scheduler, 40).await?;
     for product_id in [PRODUCT_A_ID, PRODUCT_B_ID] {
@@ -641,7 +639,7 @@ mod m8_base_price {
     }
 
     async fn exercise_pending_refresh(database: &TestDatabase) -> TestResult<()> {
-        seed_m8_variant_and_translation(database).await?;
+        seed_m8_variant_and_translation(&database.writer).await?;
         let manager = SchemaManager::new(&database.migration);
         for step in rustok_region::migrations::migrations() {
             step.up(&manager).await?;
@@ -1380,7 +1378,7 @@ mod m8_base_price {
             ProductVariantReplayScan,
         };
 
-        seed_m8_variant_and_translation(database).await?;
+        seed_m8_variant_and_translation(&database.writer).await?;
         let manager = SchemaManager::new(&database.migration);
         for step in rustok_region::migrations::migrations()
             .into_iter()
@@ -2111,7 +2109,7 @@ mod m8_base_price {
     }
 
     async fn exercise(database: &TestDatabase) -> TestResult<()> {
-        seed_m8_variant_and_translation(database).await?;
+        seed_m8_variant_and_translation(&database.writer).await?;
         let manager = SchemaManager::new(&database.migration);
         for step in rustok_region::migrations::migrations()
             .into_iter()

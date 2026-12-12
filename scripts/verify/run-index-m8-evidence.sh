@@ -7,7 +7,7 @@ if [[ ${1:-} == --help && $# == 1 ]]; then
   printf '%s\n' 'Usage: bash scripts/verify/run-index-m8-evidence.sh [--price | --inventory | --scale]' \
     'Uses a temporary PostgreSQL cluster (initdb, pg_ctl, psql), or the explicitly' \
     'supplied RUSTOK_INDEX_TEST_DATABASE_URL for a disposable PostgreSQL database.' \
-    'Without an option, runs price, Inventory, and two disposable databases for federation.' \
+    'Without an option, runs commerce and independent-store checks on disposable PostgreSQL.' \
     'For an explicit test URL, full runs also require CREATE DATABASE on that stand.' \
     '--scale also runs the 100k-row Index storage benchmark on temporary PostgreSQL.' \
     'Logs: target/verification/index-m8-*/ (override RUSTOK_INDEX_M8_OUTPUT_DIR).'
@@ -156,6 +156,8 @@ if [[ $scope != price ]]; then
 fi
 
 if [[ $scope == commerce ]]; then
+  grep -Fx 'test current_price_order::federated_commerce::standalone_index_compares_scoped_price_and_stock_before_pagination ... ok' \
+    "$output/price-chain.log" >/dev/null
   run_phase 'Product tag hydration with independent Product and Index databases' federation \
     cargo test --locked -p rustok-distribution --features mod-inventory --lib \
       postgres_federates_display_tags_over_separate_databases -- --ignored --test-threads=1
