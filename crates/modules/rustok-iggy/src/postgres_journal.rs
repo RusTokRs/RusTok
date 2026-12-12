@@ -843,7 +843,9 @@ impl PostgresJournalTransport {
         {
             return Err(Error::Validation("Iggy subscription enrollment journal mismatch".into()));
         }
-        require_first_generation_retirement(Self::consumer_generation(&txn, route).await?)?;
+        if Self::consumer_generation(&txn, route).await? != 1 {
+            return Err(Error::Validation("Fresh subscription enrollment requires generation 1".into()));
+        }
         txn.execute_unprepared(
             "LOCK TABLE iggy_event_publications, iggy_module_completions IN SHARE MODE NOWAIT",
         ).await?;
@@ -920,7 +922,8 @@ impl PostgresJournalTransport {
         if row.try_get::<String>("", "route")? != route {
             return Err(Error::Validation("Iggy first subscription inventory route mismatch".into()));
         }
-        let boundaries = serde_json::from_value(row.try_get::<serde_json::Value>("", "boundaries")?)?;
+        let boundaries: Vec<IggyCutoverBoundary> =
+            serde_json::from_value(row.try_get::<serde_json::Value>("", "boundaries")?)?;
         validate_fresh_subscription_inventory(route, &boundaries)?;
         Ok(Some(boundaries))
     }
@@ -1206,8 +1209,9 @@ impl PostgresJournalTransport {
         parse_journal_position(&row.try_get::<String>("", "floor")?)
     }
 
-    /// Check that the selected topic/group is in the released inventory.
-    /// Generation 1 keeps the existing deployment-owned group contract.
+    /// Check the admitted inventory for a selected topic/group. Generation 2
+    /// uses the released evidence. Generation 1 uses a sealed enrollment when
+    /// present; historical adoption is not yet mandatory or implemented.
     pub async fn consumer_group_generation(
         db: &impl ConnectionTrait, route: &str, group: &str, topic: &str,
     ) -> Result<i64> {
@@ -2483,6 +2487,83 @@ fn released_consumer_inventory_requires_exact_pristine_boundary() -> Result<()> 
             vec![fixture(7, offsets)?], &route, JOURNAL_MODULE_GROUP, "domain",
         ).is_err());
     }
+    Ok(())
+}
+
+#[cfg(test)]
+fn fresh_inventory_fixture(route: &str) -> Result<Vec<IggyCutoverBoundary>> {
+    let topics: BTreeSet<_> = rustok_events::event_schemas()
+        .map(|schema| crate::producer::event_topic(schema.event_type)).collect();
+    topics.into_iter().enumerate().map(|(index, topic)| {
+        Ok(serde_json::from_value(serde_json::json!({
+            "route": route,
+            "group": {
+                "stream": "rustok", "topic": topic, "group": JOURNAL_MODULE_GROUP,
+                "group_id": 7, "incarnation": {
+                    "id": index + 1, "created_at": 1, "partitions": [[0, 1]],
+                    "policy_fingerprint": "fixture"
+                },
+                "offsets": {"1": null}, "partition_incarnations": {"0": 1}
+            }
+        }))?)
+    }).collect()
+}
+
+#[cfg(test)]
+#[test]
+fn first_subscription_inventory_requires_all_unique_pristine_host_groups() -> Result<()> {
+    let route = "a".repeat(64);
+    let inventory = fresh_inventory_fixture(&route)?;
+    validate_fresh_subscription_inventory(&route, &inventory)?;
+    assert!(validate_fresh_subscription_inventory(&"b".repeat(64), &inventory).is_err());
+    let mut duplicate = inventory.clone();
+    duplicate.push(inventory[0].clone());
+    assert!(validate_fresh_subscription_inventory(&route, &duplicate).is_err());
+    let mut missing = inventory;
+    missing.pop();
+    assert!(validate_fresh_subscription_inventory(&route, &missing).is_err());
+    Ok(())
+}
+
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "requires RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
+async fn first_subscription_inventory_is_immutable_and_route_scoped() -> Result<()> {
+    use crate::migrations::{EventEvidenceMigration, JournalFirstSubscriptionInventoryMigration};
+    use sea_orm::Database;
+    use sea_orm_migration::MigrationTrait;
+
+    let url = std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL")
+        .map_err(|error| Error::Internal(error.to_string()))?;
+    let db = Database::connect(url).await?;
+    let txn = db.begin().await?;
+    let schema = format!("iggy_first_subscription_{}", Uuid::new_v4().simple());
+    txn.execute_unprepared(&format!("CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}")).await?;
+    let manager = SchemaManager::new(&txn);
+    EventEvidenceMigration.up(&manager).await?;
+    JournalFirstSubscriptionInventoryMigration.up(&manager).await?;
+    let route = "a".repeat(64);
+    assert!(PostgresJournalTransport::first_subscription_inventory(&txn, &route).await?.is_none());
+    let boundaries = fresh_inventory_fixture(&route)?;
+    txn.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO iggy_journal_first_subscription_inventory (route, operator_id, boundaries) VALUES ($1, $2, $3::jsonb)",
+        [route.as_str().into(), Uuid::new_v4().into(), serde_json::to_value(&boundaries)?.into()],
+    )).await?;
+    assert_eq!(PostgresJournalTransport::first_subscription_inventory(&txn, &route).await?, Some(boundaries));
+    assert!(PostgresJournalTransport::first_subscription_inventory(&txn, &"b".repeat(64)).await.is_err());
+    for statement in [
+        "UPDATE iggy_journal_first_subscription_inventory SET route = repeat('b', 64)",
+        "DELETE FROM iggy_journal_first_subscription_inventory",
+        "TRUNCATE iggy_journal_first_subscription_inventory",
+        "INSERT INTO iggy_journal_first_subscription_inventory (route, operator_id, boundaries)
+            SELECT route, operator_id, boundaries FROM iggy_journal_first_subscription_inventory",
+    ] {
+        let probe = txn.begin().await?;
+        assert!(probe.execute_unprepared(statement).await.is_err());
+        probe.rollback().await?;
+    }
+    txn.rollback().await?;
     Ok(())
 }
 
