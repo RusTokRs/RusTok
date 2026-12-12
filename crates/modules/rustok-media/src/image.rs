@@ -1,4 +1,4 @@
-use std::{io::Cursor, sync::Arc, time::Duration};
+use std::{io::Cursor, sync::{Arc, OnceLock}, time::Duration};
 
 use fast_image_resize::{IntoImageView, Resizer, images::Image};
 use image::{
@@ -394,16 +394,23 @@ pub struct ImageWorker {
 
 impl ImageWorker {
     pub fn production() -> Self {
-        let parallelism = std::thread::available_parallelism()
-            .map(usize::from)
-            .unwrap_or(2);
-        // INVARIANT: Concurrency is clamped to [1, 2] (> 0), timeout is 60s (> 0), and ImageProcessingLimits::default() is valid.
-        Self::new(
-            parallelism.div_ceil(2).clamp(1, 2),
-            Duration::from_secs(60),
-            ImageProcessingLimits::default(),
-        )
-        .expect("production image worker limits are valid")
+        // Services are constructed per request, so a per-instance semaphore
+        // does not bound process-wide decoding/encoding concurrency.
+        // Clone the shared worker; explicit custom workers remain isolated.
+        static PRODUCTION: OnceLock<ImageWorker> = OnceLock::new();
+        PRODUCTION.get_or_init(|| {
+            let parallelism = std::thread::available_parallelism()
+                .map(usize::from)
+                .unwrap_or(2);
+            // INVARIANT: concurrency is in [1, 2], timeout is positive,
+            // and the default image limits are valid.
+            Self::new(
+                parallelism.div_ceil(2).clamp(1, 2),
+                Duration::from_secs(60),
+                ImageProcessingLimits::default(),
+            )
+            .expect("production image worker limits are valid")
+        }).clone()
     }
 
     pub fn new(
@@ -775,6 +782,17 @@ mod tests {
         assert!(pixel[0] > 200);
         assert!(pixel[1] < 50);
         assert!(pixel[2] < 60);
+    }
+
+    #[test]
+    fn production_workers_share_process_concurrency_budget() {
+        let first = ImageWorker::production();
+        let second = ImageWorker::production();
+        let custom = ImageWorker::new(
+            1, Duration::from_secs(10), ImageProcessingLimits::default(),
+        ).unwrap();
+        assert!(Arc::ptr_eq(&first.permits, &second.permits));
+        assert!(!Arc::ptr_eq(&first.permits, &custom.permits));
     }
 
     #[test]
