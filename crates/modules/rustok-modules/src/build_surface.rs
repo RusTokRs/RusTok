@@ -55,6 +55,11 @@ pub enum PlatformBuildSurfaceValidationError {
 /// Validates deployment-facing surface semantics after the host decodes its
 /// manifest. Filesystem layout, environment loading, and frontend bootstrap
 /// remain host adapter concerns.
+/// Whether a storefront entry is configured as a separate application.
+pub fn is_standalone_storefront(embed_storefront: bool, stack: &str) -> bool {
+    !embed_storefront || stack == "next"
+}
+
 pub fn validate_platform_build_surface_contract(
     contract: &PlatformBuildSurfaceContract,
 ) -> Result<(), PlatformBuildSurfaceValidationError> {
@@ -89,8 +94,7 @@ pub fn validate_platform_build_surface_contract(
             ));
         }
 
-        let standalone = !contract.embed_storefront || storefront.stack == "next";
-        if !standalone {
+        if !is_standalone_storefront(contract.embed_storefront, &storefront.stack) {
             continue;
         }
         if storefront.public_url.trim().is_empty() {

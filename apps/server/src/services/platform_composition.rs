@@ -580,29 +580,45 @@ fn deployment_view(
                 Some(surfaces.embed_storefront),
             )
         });
+    let configured_profile = ManifestManager::deployment_profile(&snapshot.manifest).to_value();
     let build = snapshot.manifest.build;
+    let embed_storefront = build.server.embed_storefront;
     ModuleDeploymentView {
         composition_revision: snapshot.revision,
         host_mode,
         host_profile,
+        configured_profile,
         embedded_admin,
         embedded_storefront,
         admin: deployment_surface(
             "admin".to_owned(),
             &build.admin.stack,
             &build.admin.public_url,
+            !build.server.embed_admin && !build.admin.stack.is_empty(),
         ),
         storefronts: build
             .storefront
             .into_iter()
             .map(|storefront| {
-                deployment_surface(storefront.id, &storefront.stack, &storefront.public_url)
+                let standalone =
+                    rustok_modules::is_standalone_storefront(embed_storefront, &storefront.stack);
+                deployment_surface(
+                    storefront.id,
+                    &storefront.stack,
+                    &storefront.public_url,
+                    standalone,
+                )
             })
             .collect(),
     }
 }
 
-fn deployment_surface(id: String, stack: &str, public_url: &str) -> ModuleDeploymentSurfaceView {
+fn deployment_surface(
+    id: String,
+    stack: &str,
+    public_url: &str,
+    configured_standalone: bool,
+) -> ModuleDeploymentSurfaceView {
     let stack = match stack.trim().to_ascii_lowercase().as_str() {
         "leptos" => Some("Leptos".to_owned()),
         "next" => Some("Next.js".to_owned()),
@@ -619,6 +635,7 @@ fn deployment_surface(id: String, stack: &str, public_url: &str) -> ModuleDeploy
         id,
         stack,
         public_origin,
+        configured_standalone,
     }
 }
 
@@ -1074,6 +1091,8 @@ mod tests {
         assert_eq!(view.composition_revision, 7);
         assert_eq!(view.host_mode.as_deref(), Some("api"));
         assert_eq!(view.host_profile.as_deref(), Some("headless-api"));
+        assert_eq!(view.configured_profile, "monolith");
+        assert!(!view.admin.configured_standalone);
         assert_eq!(view.embedded_admin, Some(false));
         assert_eq!(view.embedded_storefront, Some(false));
         assert_eq!(view.admin.stack.as_deref(), Some("Next.js"));
@@ -1081,11 +1100,21 @@ mod tests {
         assert_eq!(view.storefronts.len(), 2);
         assert_eq!(view.storefronts[0].id, "retail");
         assert_eq!(view.storefronts[1].id, "wholesale");
+        assert!(!view.storefronts[0].configured_standalone);
+        assert!(view.storefronts[1].configured_standalone);
         assert!(view.storefronts[1].public_origin.is_none());
         let serialized = serde_json::to_string(&view).unwrap();
         assert!(!serialized.contains("secret") && !serialized.contains("owner-only"));
 
-        let unknown = deployment_view(snapshot, None);
+        let mut standalone = snapshot;
+        standalone.manifest.build.server.embed_admin = false;
+        standalone.manifest.build.server.embed_storefront = false;
+        let unknown = deployment_view(standalone, None);
+        assert_eq!(unknown.configured_profile, "headless-api");
+        assert!(unknown.admin.configured_standalone);
+        assert!(
+            unknown.storefronts.iter().all(|surface| surface.configured_standalone)
+        );
         assert!(unknown.host_mode.is_none() && unknown.host_profile.is_none());
         assert!(unknown.embedded_admin.is_none() && unknown.embedded_storefront.is_none());
     }

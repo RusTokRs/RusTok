@@ -1671,7 +1671,7 @@ pub async fn sync_app_connections(
 
     // 2. Standalone storefronts → FirstParty apps
     for sf in &manifest.build.storefront {
-        if !manifest.build.server.embed_storefront || sf.stack == "next" {
+        if rustok_modules::is_standalone_storefront(manifest.build.server.embed_storefront, &sf.stack) {
             upsert_first_party_app(
                 &tx,
                 tenant_id,

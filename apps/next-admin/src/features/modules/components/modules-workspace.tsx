@@ -105,7 +105,11 @@ function ModuleDeploymentPanel({
           : 'deployment.not-embedded'
     );
   const surfaceLabel = (surface: ModuleDeploymentSurface) =>
-    `${surface.stack ?? t('deployment.unknown')} · ${surface.publicOrigin ?? t('deployment.unknown')}`;
+    [
+      surface.stack ?? t('deployment.unknown'),
+      surface.publicOrigin ?? t('deployment.unknown'),
+      ...(surface.configuredStandalone ? [t('deployment.standalone')] : [])
+    ].join(' · ');
 
   return (
     <Card>
@@ -149,6 +153,12 @@ function ModuleDeploymentPanel({
                 ) : (
                   <p>{t('deployment.empty')}</p>
                 )}
+              </dd>
+            </div>
+            <div>
+              <dt className='font-medium'>{t('deployment.configured-profile')}</dt>
+              <dd>
+                <code>{deployment.configuredProfile}</code>
               </dd>
             </div>
             <div>

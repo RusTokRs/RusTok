@@ -221,12 +221,17 @@ fn ModuleDeploymentPanel(deployment: Option<ModuleDeploymentView>) -> impl IntoV
         Some(false) => not_embedded.clone(),
         None => unknown.clone(),
     };
-    let surface_label = |stack: Option<String>, origin: Option<String>| {
-        format!(
+    let surface_label = |stack: Option<String>, origin: Option<String>, standalone: bool| {
+        let label = format!(
             "{} · {}",
             stack.unwrap_or_else(|| unknown.clone()),
             origin.unwrap_or_else(|| unknown.clone())
-        )
+        );
+        if standalone {
+            format!("{label} · {}", i18n.translate("modules.deployment.standalone"))
+        } else {
+            label
+        }
     };
 
     let body = match deployment {
@@ -235,10 +240,14 @@ fn ModuleDeploymentPanel(deployment: Option<ModuleDeploymentView>) -> impl IntoV
             let profile = deployment.host_profile.unwrap_or_else(|| unknown.clone());
             let node_admin = mounted_label(deployment.embedded_admin);
             let node_storefront = mounted_label(deployment.embedded_storefront);
-            let admin = surface_label(deployment.admin.stack, deployment.admin.public_origin);
+            let admin = surface_label(
+                deployment.admin.stack,
+                deployment.admin.public_origin,
+                deployment.admin.configured_standalone,
+            );
             let storefronts_empty = deployment.storefronts.is_empty();
             let storefronts = deployment.storefronts.into_iter().map(|surface| {
-                let label = surface_label(surface.stack, surface.public_origin);
+                let label = surface_label(surface.stack, surface.public_origin, surface.configured_standalone);
                 view! { <li class="break-all"><strong>{surface.id}</strong>{format!(": {label}")}</li> }
             }).collect_view();
             view! {
@@ -264,6 +273,7 @@ fn ModuleDeploymentPanel(deployment: Option<ModuleDeploymentView>) -> impl IntoV
                             }}
                         </dd>
                     </div>
+                    <div><dt class="font-medium">{i18n.translate("modules.deployment.configured-profile")}</dt><dd><code>{deployment.configured_profile}</code></dd></div>
                     <div><dt class="font-medium">{i18n.translate("modules.deployment.revision")}</dt><dd>{deployment.composition_revision}</dd></div>
                 </dl>
             }.into_any()

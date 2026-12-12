@@ -25,12 +25,14 @@ export interface ModuleDeploymentSurface {
   id: string;
   stack: string | null;
   publicOrigin: string | null;
+  configuredStandalone: boolean;
 }
 
 export interface ModuleDeployment {
   compositionRevision: number;
   hostMode: string | null;
   hostProfile: string | null;
+  configuredProfile: string;
   embeddedAdmin: boolean | null;
   embeddedStorefront: boolean | null;
   admin: ModuleDeploymentSurface;
@@ -336,10 +338,11 @@ query ModuleDeployment {
     compositionRevision
     hostMode
     hostProfile
+    configuredProfile
     embeddedAdmin
     embeddedStorefront
-    admin { id stack publicOrigin }
-    storefronts { id stack publicOrigin }
+    admin { id stack publicOrigin configuredStandalone }
+    storefronts { id stack publicOrigin configuredStandalone }
   }
 }
 `;

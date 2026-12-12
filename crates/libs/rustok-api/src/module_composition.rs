@@ -20,6 +20,7 @@ pub struct ModuleDeploymentView {
     pub composition_revision: i64,
     pub host_mode: Option<String>,
     pub host_profile: Option<String>,
+    pub configured_profile: String,
     pub embedded_admin: Option<bool>,
     pub embedded_storefront: Option<bool>,
     pub admin: ModuleDeploymentSurfaceView,
@@ -32,6 +33,7 @@ pub struct ModuleDeploymentSurfaceView {
     pub id: String,
     pub stack: Option<String>,
     pub public_origin: Option<String>,
+    pub configured_standalone: bool,
 }
 
 /// Browser-safe description of one module present in the active static

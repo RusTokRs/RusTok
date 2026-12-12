@@ -841,6 +841,7 @@ pub struct ModuleDeployment {
     pub composition_revision: i64,
     pub host_mode: Option<String>,
     pub host_profile: Option<String>,
+    pub configured_profile: String,
     pub embedded_admin: Option<bool>,
     pub embedded_storefront: Option<bool>,
     pub admin: ModuleDeploymentSurface,
@@ -852,6 +853,7 @@ pub struct ModuleDeploymentSurface {
     pub id: String,
     pub stack: Option<String>,
     pub public_origin: Option<String>,
+    pub configured_standalone: bool,
 }
 
 impl From<ModuleDeploymentSurfaceView> for ModuleDeploymentSurface {
@@ -860,6 +862,7 @@ impl From<ModuleDeploymentSurfaceView> for ModuleDeploymentSurface {
             id: surface.id,
             stack: surface.stack,
             public_origin: surface.public_origin,
+            configured_standalone: surface.configured_standalone,
         }
     }
 }
@@ -870,6 +873,7 @@ impl From<ModuleDeploymentView> for ModuleDeployment {
             composition_revision: view.composition_revision,
             host_mode: view.host_mode,
             host_profile: view.host_profile,
+            configured_profile: view.configured_profile,
             embedded_admin: view.embedded_admin,
             embedded_storefront: view.embedded_storefront,
             admin: view.admin.into(),

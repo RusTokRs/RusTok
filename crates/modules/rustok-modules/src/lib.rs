@@ -355,7 +355,7 @@ pub use build::{
 pub use build_surface::{
     PlatformAdminBuildSurfaceContract, PlatformBuildSurfaceContract,
     PlatformBuildSurfaceValidationError, PlatformStorefrontBuildSurfaceContract,
-    validate_platform_build_surface_contract,
+    is_standalone_storefront, validate_platform_build_surface_contract,
 };
 pub use capability_events::{
     ArtifactEventCapabilityBroker, SeaOrmArtifactEventCapabilityBrokerResolver,

@@ -2292,7 +2292,9 @@ before the event forwarder. The Outbox relay supervisor directly owns and gracef
 Both module-management workspaces expose a read-only Deployment panel for
 platform operators. The `moduleDeployment` query reports the responding node's
 published role and embedding flags independently of the existing active
-composition's admin and storefront entries. It does not initialize a missing
+composition's configured profile, admin and storefront entries. Separate frontend
+apps are labeled according to the active configuration, even when the server also
+embeds a storefront. The query does not initialize a missing
 composition or check external hosts. Only HTTP(S) origins are exposed; URL paths,
 parameters, credentials and private manifest data are omitted.
 
