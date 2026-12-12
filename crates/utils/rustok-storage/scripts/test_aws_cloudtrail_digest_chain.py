@@ -142,6 +142,108 @@ class ChainTests(unittest.TestCase):
                 run()
             selection[field] = original
 
+    def coverage_fixture(self):
+        second = copy.deepcopy(self.value)
+        second.update(account="999999999999", region="us-west-2", home_region="us-west-2",
+                      prefix="AWSLogs/999999999999/")
+        log = second["logs"][0]
+        log["object"] = log["object"].replace(ACCOUNT, second["account"]).replace(REGION, second["region"])
+        log["name"] = "west-log.json.gz"
+        (self.root / log["name"]).write_bytes((self.root / "log.json.gz").read_bytes())
+        old, new = copy.deepcopy(self.old), copy.deepcopy(self.new)
+        for doc, end, start in ((old, MID, START), (new, END, MID)):
+            doc.update(awsAccountId=second["account"],
+                       digestS3Object=CHAIN.digest_path(second, OBS.timestamp(end)),
+                       previousDigestS3Object=CHAIN.digest_path(second, OBS.timestamp(start)))
+        old["logFiles"][0]["s3Object"] = log["object"]
+        old_raw = OBS.canonical(old)
+        new["previousDigestHashValue"] = hashlib.sha256(old_raw).hexdigest()
+        second["digests"] = [
+            self.write("west-new.json.gz", new["digestS3Object"], OBS.canonical(new)),
+            self.write("west-old.json.gz", old["digestS3Object"], old_raw)]
+        chains = [self.value, second]
+        manifest = {"schema": CHAIN.COVERAGE_SCHEMA, "deployment_id": self.value["deployment_id"],
+                    "delivery_start": START, "delivery_end": END,
+                    "expected_streams": [{k: chain[k] for k in CHAIN.STREAM_FIELDS} for chain in chains],
+                    "chains": chains}
+        keys = {"schema": CHAIN.REGIONAL_KEYS_SCHEMA,
+                "bundles": [self.keys, dict(self.keys, region=second["region"])]}
+        selection = {"schema": OBS.MANIFEST, "deployment_id": self.value["deployment_id"],
+                     "accounts": [ACCOUNT, second["account"]], "start": START, "end": END,
+                     "files": [{k: item[k] for k in ("name", "sha256")}
+                               for chain in chains for item in chain["logs"]]}
+        return manifest, keys, selection
+
+    def run_coverage(self, manifest, keys, selection=None):
+        raw, key_raw = OBS.canonical(manifest), OBS.canonical(keys)
+        selected = None if selection is None else OBS.canonical(selection)
+        return OBS.parse(CHAIN.analyze_coverage(
+            self.root, raw, OBS.digest(raw), key_raw, OBS.digest(key_raw), self.fake_verify,
+            selected, None if selected is None else OBS.digest(selected)))
+
+    def test_multi_account_region_coverage_and_exact_sts_union(self):
+        manifest, keys, selection = self.coverage_fixture()
+        report = self.run_coverage(manifest, keys, selection)
+        self.assertTrue(report["declared_ordinary_streams_contiguous"])
+        self.assertEqual(len(report["streams"]), 2)
+        self.assertEqual(len(self.calls), 4)
+        self.assertEqual(report["sts"]["accounts"], selection["accounts"])
+        self.assertEqual(report["verified_log_files"], selection["files"])
+        self.assertIs(report["historical_completeness_proven"], False)
+        self.assertIs(report["backfill_coverage_proven"], False)
+        self.assertIs(report["admission_authority"], False)
+        for stream in report["streams"]:
+            self.assertEqual(stream["report_digest"], OBS.digest(OBS.canonical(stream["report"]) + b"\n"))
+        selection["files"].pop()
+        with self.assertRaises(CHAIN.Error):
+            self.run_coverage(manifest, keys, selection)
+
+    def test_coverage_rejects_missing_duplicate_short_and_untrusted_streams(self):
+        manifest, keys, selection = self.coverage_fixture()
+        for change in ("missing", "duplicate", "short", "extra_expected", "missing_key"):
+            altered, altered_keys = copy.deepcopy(manifest), copy.deepcopy(keys)
+            if change == "missing":
+                altered["chains"].pop()
+            elif change == "duplicate":
+                altered["chains"][1] = altered["chains"][0]
+            elif change == "short":
+                altered["chains"][1]["delivery_start"] = MID
+            elif change == "extra_expected":
+                altered["expected_streams"][1]["trail"] = "other-trail"
+            else:
+                altered_keys["bundles"].pop()
+            with self.subTest(change=change), self.assertRaises(CHAIN.Error):
+                self.run_coverage(altered, altered_keys, selection)
+
+    def test_coverage_applies_aggregate_digest_and_decompressed_bounds(self):
+        from unittest.mock import patch
+        manifest, keys, selection = self.coverage_fixture()
+        with patch.object(CHAIN, "MAX_DIGESTS", 3), self.assertRaises(CHAIN.Error):
+            self.run_coverage(manifest, keys, selection)
+        one_stream_bytes = sum(len(gzip.decompress((self.root / item["name"]).read_bytes()))
+                               for item in self.value["digests"] + self.value["logs"])
+        with patch.object(CHAIN, "MAX_TOTAL", one_stream_bytes), self.assertRaises(CHAIN.Error):
+            self.run_coverage(manifest, keys, selection)
+
+    def test_verified_empty_log_selection_is_observation_only(self):
+        self.old["logFiles"] = []
+        old_raw = OBS.canonical(self.old)
+        self.new["previousDigestHashValue"] = hashlib.sha256(old_raw).hexdigest()
+        self.value["digests"] = [
+            self.write("new.json.gz", self.new["digestS3Object"], OBS.canonical(self.new)),
+            self.write("old.json.gz", self.old["digestS3Object"], old_raw)]
+        self.value["logs"] = []
+        raw, keys = OBS.canonical(self.value), OBS.canonical(self.keys)
+        selection = OBS.canonical({"schema": OBS.MANIFEST, "deployment_id": self.value["deployment_id"],
+                                  "accounts": [ACCOUNT], "start": START, "end": END, "files": []})
+        result = OBS.parse(CHAIN.analyze_verified_selection(
+            self.root, raw, OBS.digest(raw), keys, OBS.digest(keys), self.fake_verify,
+            selection, OBS.digest(selection)))
+        self.assertEqual(result["sts"]["files"], 0)
+        self.assertIs(result["historical_completeness_proven"], False)
+        with self.assertRaises(OBS.ObservationError):
+            OBS.analyze(self.root, selection, OBS.digest(selection))
+
     def test_real_rsa_transport_rejects_changed_message(self):
         path = shutil.which("openssl")
         if not path:

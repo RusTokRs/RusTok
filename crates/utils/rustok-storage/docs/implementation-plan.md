@@ -276,9 +276,15 @@ The offline ordinary CloudTrail chain verifier
 AWS RSA signatures against independently pinned regional public keys,
 predecessor locations/hashes, contiguous delivery intervals and every
 referenced uncompressed log hash. Its report binds the exact compressed
-log selection for historical STS analysis. The supported scope is one
-ordinary continuous account/region/trail chain; starting/restarted chains,
-backfill and missing objects fail closed. Original S3 provenance, backfill
-and event-time coverage, historical completeness, effective authorization
-and session revocation remain independent review requirements. The report
-never authorizes admission or proves provider quiescence.
+log selection for historical STS analysis. Explicit multi-stream ordinary
+coverage verifies one continuous chain per independently declared
+account/region/trail/location over the same reviewed delivery interval,
+with a separately pinned regional key collection and aggregate resource
+limits. STS analysis runs once over the exact authenticated union. Missing
+streams, shortened intervals and conflicting archive identities fail closed.
+Starting/restarted chains and backfill remain unsupported. Discovery of all
+historical stream configurations, original S3 provenance, backfill and
+event-time coverage, reconciliation with the current IAM registry,
+historical completeness, effective authorization and session revocation
+remain independent review requirements. The report never authorizes
+admission or proves provider quiescence. Source regressions authored, unrun.

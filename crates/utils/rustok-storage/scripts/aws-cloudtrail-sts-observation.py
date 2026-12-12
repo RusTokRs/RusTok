@@ -17,6 +17,7 @@ import re
 import stat
 import sys
 import uuid
+import zlib
 
 SCHEMA = "rustok-aws-cloudtrail-sts-observation-v1"
 MANIFEST = "rustok-aws-cloudtrail-archive-selection-v1"
@@ -123,7 +124,7 @@ def read_regular(path, limit, *, dir_fd=None):
         raise ObservationError("archive input unavailable") from exc
 
 
-def validate_manifest(raw, expected):
+def validate_manifest(raw, expected, *, allow_empty=False):
     if len(raw) > MAX_MANIFEST or not match(DIGEST, expected) or digest(raw) != expected:
         raise ObservationError("archive selection commitment mismatch")
     value = parse(raw)
@@ -137,7 +138,7 @@ def validate_manifest(raw, expected):
             or not isinstance(accounts, list) or not 1 <= len(accounts) <= 128
             or any(not match(ACCOUNT, a) for a in accounts)
             or len(set(accounts)) != len(accounts)
-            or not isinstance(files, list) or not 1 <= len(files) <= MAX_FILES):
+            or not isinstance(files, list) or not (0 if allow_empty else 1) <= len(files) <= MAX_FILES):
         raise ObservationError("invalid archive scope or bounds")
     names = set()
     for item in files:
@@ -153,7 +154,7 @@ def records(raw, remaining):
     try:
         with gzip.GzipFile(fileobj=io.BytesIO(raw)) as handle:
             decoded = handle.read(min(MAX_UNCOMPRESSED, remaining) + 1)
-    except (OSError, EOFError, ValueError) as exc:
+    except (OSError, EOFError, ValueError, zlib.error) as exc:
         raise ObservationError("invalid compressed CloudTrail log") from exc
     if len(decoded) > min(MAX_UNCOMPRESSED, remaining):
         raise ObservationError("decompressed archive exceeds bound")
@@ -225,8 +226,8 @@ def issuance(event, at):
     return (account, role_id, key, stamp(expiry)), None
 
 
-def analyze(directory, raw_manifest, expected):
-    manifest, start, end = validate_manifest(raw_manifest, expected)
+def analyze(directory, raw_manifest, expected, *, allow_empty=False):
+    manifest, start, end = validate_manifest(raw_manifest, expected, allow_empty=allow_empty)
     accounts = set(manifest["accounts"])
     events, sessions, uses, gaps, counts = {}, {}, {}, {}, {}
     total_bytes = 0

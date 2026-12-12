@@ -19,6 +19,7 @@ import re
 import sys
 import tempfile
 import time
+import zlib
 
 _DIR = Path(__file__).resolve().parent
 
@@ -36,6 +37,11 @@ Error = obs.ObservationError
 SCHEMA = "rustok-aws-cloudtrail-digest-chain-v1"
 KEY_SCHEMA = "rustok-aws-cloudtrail-public-keys-v1"
 REPORT_SCHEMA = "rustok-aws-cloudtrail-chain-observation-v1"
+COVERAGE_SCHEMA = "rustok-aws-cloudtrail-ordinary-coverage-v1"
+REGIONAL_KEYS_SCHEMA = "rustok-aws-cloudtrail-regional-keys-v1"
+COVERAGE_REPORT_SCHEMA = "rustok-aws-cloudtrail-ordinary-coverage-observation-v1"
+STREAM_FIELDS = ("account", "region", "trail", "home_region", "bucket", "prefix")
+MAX_STREAMS = 128
 MAX_DIGESTS = 1024
 MAX_KEYS = 128
 MAX_DIGEST_BYTES = 4 * 1024 * 1024
@@ -77,7 +83,7 @@ def unpack(raw, limit):
     try:
         with gzip.GzipFile(fileobj=io.BytesIO(raw)) as handle:
             result = handle.read(limit + 1)
-    except (OSError, EOFError, ValueError) as exc:
+    except (OSError, EOFError, ValueError, zlib.error) as exc:
         raise Error("invalid gzip archive") from exc
     require(len(result) <= limit, "decompressed input exceeds bound")
     return result
@@ -194,7 +200,7 @@ def previous_fields(document):
     return bucket, key, hashed, signature
 
 
-def validate(directory, manifest_raw, expected, keys_raw, keys_expected, verify):
+def validate(directory, manifest_raw, expected, keys_raw, keys_expected, verify, *, budget=None):
     value = committed(manifest_raw, expected)
     start, end = scope(value)
     keys = load_keys(keys_raw, keys_expected, value["region"])
@@ -203,14 +209,14 @@ def validate(directory, manifest_raw, expected, keys_raw, keys_expected, verify)
     authenticated = []
     current_end, signature = end, value["head_signature"]
     expected_previous_hash = None
-    total_bytes = 0
+    if budget is None:
+        budget = [MAX_TOTAL]
 
     def read_item(item, max_size):
-        nonlocal total_bytes
         raw = obs.read_regular(item["name"], obs.MAX_COMPRESSED, dir_fd=fd)
         require(obs.digest(raw) == item["sha256"], "compressed archive commitment mismatch")
-        decoded = unpack(raw, min(max_size, MAX_TOTAL - total_bytes))
-        total_bytes += len(decoded)
+        decoded = unpack(raw, min(max_size, budget[0]))
+        budget[0] -= len(decoded)
         return decoded
 
     fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -297,14 +303,14 @@ def analyze_verified_selection(directory, manifest_raw, expected, keys_raw, keys
     # complete selection before invoking the existing STS parser.
     chain_raw = validate(directory, manifest_raw, expected, keys_raw, keys_expected, verify)
     chain = obs.parse(chain_raw)
-    selection, _, _ = obs.validate_manifest(selection_raw, selection_expected)
+    selection, _, _ = obs.validate_manifest(selection_raw, selection_expected, allow_empty=True)
     require(selection["deployment_id"] == chain["deployment_id"]
             and selection["accounts"] == [chain["account"]]
             and sorted(selection["files"], key=lambda x: x["name"]) == chain["verified_log_files"],
             "STS selection does not match complete authenticated log set")
     # The existing parser rechecks each compressed byte hash, so replacement
     # between verification and parsing cannot silently alter the observations.
-    sts_raw = obs.analyze(directory, selection_raw, selection_expected)
+    sts_raw = obs.analyze(directory, selection_raw, selection_expected, allow_empty=True)
     result = {"schema": "rustok-aws-cloudtrail-verified-sts-observation-v1",
               "chain_report_digest": obs.digest(chain_raw), "chain": chain,
               "sts_report_digest": obs.digest(sts_raw), "sts": obs.parse(sts_raw),
@@ -312,6 +318,108 @@ def analyze_verified_selection(directory, manifest_raw, expected, keys_raw, keys
               "prior_sessions_revoked": False, "external_quiescence_proven": False}
     raw = obs.canonical(result) + b"\n"
     require(len(raw) <= MAX_REPORT, "combined observation exceeds evidence bound")
+    return raw
+
+
+def stream_id(value):
+    require(isinstance(value, dict) and all(isinstance(value.get(k), str) for k in STREAM_FIELDS),
+            "invalid expected stream identity")
+    return tuple(value[k] for k in STREAM_FIELDS)
+
+
+def analyze_coverage(directory, manifest_raw, expected, keys_raw, keys_expected, verify,
+                     selection_raw=None, selection_expected=None):
+    """Authenticate the declared ordinary stream matrix, not all AWS history."""
+    require(len(manifest_raw) <= obs.MAX_MANIFEST and len(keys_raw) <= obs.MAX_MANIFEST,
+            "coverage input exceeds bound")
+    value = committed(manifest_raw, expected)
+    require(shape(value, ("schema", "deployment_id", "delivery_start", "delivery_end",
+                          "expected_streams", "chains"))
+            and value["schema"] == COVERAGE_SCHEMA and obs.valid_uuid(value["deployment_id"]),
+            "invalid coverage manifest")
+    start, end = checked_time(value["delivery_start"]), checked_time(value["delivery_end"])
+    require(start < end, "invalid coverage interval")
+    streams, chains = value["expected_streams"], value["chains"]
+    require(isinstance(streams, list) and 1 <= len(streams) <= MAX_STREAMS
+            and isinstance(chains, list) and len(chains) == len(streams),
+            "missing or excessive ordinary streams")
+    expected_ids = set()
+    for stream in streams:
+        require(shape(stream, STREAM_FIELDS), "invalid expected stream")
+        identity = stream_id(stream)
+        require(identity not in expected_ids, "duplicate expected stream")
+        expected_ids.add(identity)
+    by_stream = {}
+    digest_count = log_count = 0
+    for chain in chains:
+        chain_start, chain_end = scope(chain)
+        identity = stream_id(chain)
+        require(identity in expected_ids and identity not in by_stream
+                and chain["deployment_id"] == value["deployment_id"]
+                and (chain_start, chain_end) == (start, end),
+                "unexpected, duplicate or incomplete ordinary stream")
+        by_stream[identity] = chain
+        digest_count += len(chain["digests"])
+        log_count += len(chain["logs"])
+    require(set(by_stream) == expected_ids and digest_count <= MAX_DIGESTS
+            and log_count <= obs.MAX_FILES, "coverage matrix or aggregate archive bound violated")
+
+    regional = committed(keys_raw, keys_expected)
+    require(shape(regional, ("schema", "bundles")) and regional["schema"] == REGIONAL_KEYS_SCHEMA
+            and isinstance(regional["bundles"], list)
+            and 1 <= len(regional["bundles"]) <= MAX_STREAMS, "invalid regional key collection")
+    bundles = {}
+    for bundle in regional["bundles"]:
+        require(shape(bundle, ("schema", "region", "keys")) and obs.match(REGION, bundle["region"])
+                and bundle["region"] not in bundles, "invalid or duplicate regional bundle")
+        raw = obs.canonical(bundle)
+        load_keys(raw, obs.digest(raw), bundle["region"])
+        bundles[bundle["region"]] = raw
+    require(set(bundles) == {chain["region"] for chain in chains}, "regional key coverage mismatch")
+
+    budget = [MAX_TOTAL]
+    reports, log_names, original_logs = [], {}, {}
+    for identity in sorted(by_stream):
+        chain = by_stream[identity]
+        raw, keys = obs.canonical(chain), bundles[chain["region"]]
+        report_raw = validate(directory, raw, obs.digest(raw), keys, obs.digest(keys), verify,
+                              budget=budget)
+        reports.append({"stream": dict(zip(STREAM_FIELDS, identity)),
+                        "report_digest": obs.digest(report_raw), "report": obs.parse(report_raw)})
+        for log in chain["logs"]:
+            name, hashed = log["name"], log["sha256"]
+            location = (chain["bucket"], log["object"])
+            require(name not in log_names or log_names[name] == hashed,
+                    "conflicting local log identity across streams")
+            require(location not in original_logs or original_logs[location] == (name, hashed),
+                    "conflicting original log identity across streams")
+            log_names[name] = hashed
+            original_logs[location] = (name, hashed)
+    verified_logs = [{"name": name, "sha256": log_names[name]} for name in sorted(log_names)]
+    accounts = sorted({chain["account"] for chain in chains})
+    result = {"schema": COVERAGE_REPORT_SCHEMA, "deployment_id": value["deployment_id"],
+              "accounts": accounts, "delivery_start": value["delivery_start"],
+              "delivery_end": value["delivery_end"], "coverage_manifest_digest": expected,
+              "regional_keys_digest": keys_expected, "streams": reports,
+              "verified_log_files": verified_logs,
+              "declared_ordinary_streams_contiguous": True,
+              "original_s3_provenance_proven": False, "backfill_coverage_proven": False,
+              "historical_completeness_proven": False, "prior_sessions_revoked": False,
+              "effective_permissions_proven": False, "external_quiescence_proven": False,
+              "admission_authority": False}
+    require((selection_raw is None) == (selection_expected is None),
+            "STS selection and commitment must be supplied together")
+    if selection_raw is not None:
+        selection, _, _ = obs.validate_manifest(selection_raw, selection_expected, allow_empty=True)
+        require(selection["deployment_id"] == value["deployment_id"]
+                and sorted(selection["accounts"]) == accounts
+                and sorted(selection["files"], key=lambda item: item["name"]) == verified_logs,
+                "STS selection does not match authenticated ordinary coverage")
+        sts_raw = obs.analyze(directory, selection_raw, selection_expected, allow_empty=True)
+        result["sts_report_digest"] = obs.digest(sts_raw)
+        result["sts"] = obs.parse(sts_raw)
+    raw = obs.canonical(result) + b"\n"
+    require(len(raw) <= MAX_REPORT, "coverage observation exceeds evidence bound")
     return raw
 
 
@@ -324,6 +432,8 @@ def main(argv=None):
     parser.add_argument("--trusted-keys-sha256", required=True)
     parser.add_argument("--openssl", type=Path, required=True)
     parser.add_argument("--openssl-sha256", required=True)
+    parser.add_argument("--ordinary-coverage", action="store_true",
+                        help="verify an explicit multi-stream ordinary coverage manifest")
     parser.add_argument("--sts-selection", type=Path)
     parser.add_argument("--sts-selection-sha256")
     args = parser.parse_args(argv)
@@ -335,12 +445,14 @@ def main(argv=None):
         inputs = (args.archive_dir, obs.read_regular(args.manifest, obs.MAX_MANIFEST),
                   args.manifest_sha256, obs.read_regular(args.trusted_keys, obs.MAX_MANIFEST),
                   args.trusted_keys_sha256, verify)
-        if args.sts_selection is None:
+        selection = (None if args.sts_selection is None else
+                     obs.read_regular(args.sts_selection, obs.MAX_MANIFEST))
+        if args.ordinary_coverage:
+            output = analyze_coverage(*inputs, selection, args.sts_selection_sha256)
+        elif selection is None:
             output = validate(*inputs)
         else:
-            output = analyze_verified_selection(*inputs,
-                        obs.read_regular(args.sts_selection, obs.MAX_MANIFEST),
-                        args.sts_selection_sha256)
+            output = analyze_verified_selection(*inputs, selection, args.sts_selection_sha256)
         sys.stdout.buffer.write(output)
         sys.stdout.buffer.flush()
         print(obs.digest(output), file=sys.stderr)

@@ -645,3 +645,36 @@ and [digest structure](https://docs.aws.amazon.com/awscloudtrail/latest/userguid
 No AWS network calls, mutations, signing or revocation. Regression source:
 `python3 -m unittest discover -s . -p 'test_aws_cloudtrail_digest_chain.py'`.
 Tests and live provider validation were not run during implementation.
+
+### Explicit multi-stream ordinary coverage
+
+Pass `--ordinary-coverage` with the existing command to verify several
+account/region/trail streams. The independently reviewed coverage manifest
+has exactly these fields:
+
+- `schema`: `rustok-aws-cloudtrail-ordinary-coverage-v1`.
+- `deployment_id`, `delivery_start`, `delivery_end`: same format as above.
+- `expected_streams`: independently established list (1–128), each with
+  exactly `account`, `region`, `trail`, `home_region`, `bucket`, `prefix`.
+- `chains`: inline ordinary v1 chain manifests, exactly one per expected
+  stream, spanning the complete declared delivery interval.
+
+The separately pinned trusted-keys file has exactly `schema`
+(`rustok-aws-cloudtrail-regional-keys-v1`) and `bundles` (one ordinary key
+bundle per required region, no duplicates or extra regions). Optional STS
+selection must contain the exact union of authenticated compressed logs and
+the exact account set. Identical local names/hashes shared across trails are
+deduplicated; conflicting local names or original locations fail closed.
+STS analysis runs once over the union, allowing cross-account correlation.
+Empty authenticated log unions can be analyzed; standalone unverified STS
+selection still requires at least one file.
+
+Aggregate digest count, log reference count and decompressed bytes are
+bounded by the single-chain limits. The output commits each component
+report, coverage manifest and regional key collection. Missing streams,
+shortened intervals and broken predecessors fail closed. This does not
+discover actual AWS trails or establish that every historical stream was
+declared. Disconnected/restarted chains, backfill, historical changes to
+the stream set, event-time coverage and comparison with the current IAM
+registry remain separate work. No admission authority or historical
+completeness is asserted. Source regressions authored, not executed.
