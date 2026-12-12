@@ -921,3 +921,25 @@ generations. It uses a separate disposable database and two dedicated
 streams; it deliberately checks owner omission and wrong observation refusal.
 The Social Graph result is pending, and the complete three-owner composition
 with Forum Search and Module Build remains to be exercised.
+
+### Forum Search owner handover evidence
+
+The ignored host test `forum_search_owner_rebind_requires_exact_settled_checkpoint`
+uses the actual server Forum revision and Taxonomy adapters, Forum category
+commands, transactional WAL publication, durable Search inbox and Search
+reconciliation. It requires a fresh disposable database named
+`journal_forum_owner` with logical WAL and the existing journal fixture
+environment variables. It checks that broker acknowledgement alone cannot
+settle an unresolved inbox, that the checkpoint contains the exact root event
+identity, that closed admission and a wrong observation refuse activation,
+and that the successor projects a second revision before global settlement.
+Both category documents and both terminal inbox identities must survive the
+handover. This is a Forum-only owner fixture, not full three-owner evidence.
+
+```sh
+cargo test --locked -p rustok-server --no-default-features --features mod-forum --lib forum_search_owner_rebind_requires_exact_settled_checkpoint -- --ignored --nocapture --test-threads=1
+```
+
+Source authored; compilation and execution are pending. The existing Social
+Graph CI run is independent. Do not use this unexecuted fixture as production
+release or retirement evidence.
