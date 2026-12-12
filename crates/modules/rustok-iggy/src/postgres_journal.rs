@@ -2623,6 +2623,27 @@ async fn first_subscription_inventory_is_immutable_and_route_scoped() -> Result<
     let route = "a".repeat(64);
     assert!(PostgresJournalTransport::first_subscription_inventory(&txn, &route).await?.is_none());
     let boundaries = fresh_inventory_fixture(&route)?;
+    // Historical enrollment must retain a nonzero floor; pristine
+    // enrollment must refuse the very same non-pristine record.
+    let mut historical = serde_json::to_value(&boundaries)?;
+    historical[0]["group"]["offsets"]["1"] = serde_json::json!(42);
+    let expected_historical: Vec<IggyCutoverBoundary> = serde_json::from_value(historical.clone())?;
+    for kind in ["historical", "fresh"] {
+        let probe = txn.begin().await?;
+        probe.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO iggy_journal_first_subscription_inventory (route, operator_id, boundaries, admission_kind)
+             VALUES ($1, $2, $3::jsonb, $4)",
+            [route.as_str().into(), Uuid::new_v4().into(), historical.clone().into(), kind.into()],
+        )).await?;
+        let result = PostgresJournalTransport::first_subscription_inventory(&probe, &route).await;
+        if kind == "historical" {
+            assert_eq!(result?, Some(expected_historical.clone()));
+        } else {
+            assert!(result.is_err());
+        }
+        probe.rollback().await?;
+    }
     txn.execute_raw(Statement::from_sql_and_values(
         DbBackend::Postgres,
         "INSERT INTO iggy_journal_first_subscription_inventory (route, operator_id, boundaries) VALUES ($1, $2, $3::jsonb)",
