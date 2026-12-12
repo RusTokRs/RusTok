@@ -1221,6 +1221,7 @@ where
     ) -> Result<crate::AwsRestoreVersionExecution, ArtifactDataError> {
         executor.verify_request(&request, &evidence, &attempt)?;
         executor.verify_installation().await?;
+        issuer.verify_fence_plan(&attempt, executor.raw_plan())?;
         let issuance_digest = issuer.request_digest(&attempt)?;
         let identity = self.reserve_restore_version_attempt(request, evidence, attempt, &executor,
             &issuer, &issuance_digest, authorizer).await?;

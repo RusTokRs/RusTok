@@ -171,3 +171,13 @@ leader PID retention until group signaling and explicit normal/error reaping.
 Other platforms fail closed. This is local cooperative containment, not a
 cgroup/service boundary or proof of provider quiescence; independent host
 containment and IAM/provider exclusion remain production obligations.
+
+The concrete restore STS issuer requires the reviewed S3 writer-fence plan.
+It binds the exact restore selection, role ARN/ID/trust, additive Denies and
+canonical fence digest before admission, then checks the entire live bucket
+policy before and after AssumeRole. Bootstrap requires read-only
+GetBucketPolicy on the target bucket. Policy drift consumes admission without
+dispatch. Canonical fence JSON is restricted to printable ASCII and integers;
+unsupported representations fail closed. Readback is not independent proof
+of propagation, administrator exclusion or retirement of old credentials.
+The independent authorizer remains mandatory.

@@ -562,3 +562,13 @@ reaping is explicit on normal/error paths, best effort on dropped futures.
 This does not contain processes that escape the group, prove remote requests
 stopped or survive abrupt host/process death. Independent deployment process
 containment, credential revocation and provider evidence remain required.
+
+The concrete restore STS issuer requires the reviewed S3 writer-fence plan.
+It binds the exact restore selection, role ARN/ID/trust, additive Denies and
+canonical fence digest before admission, then checks the entire live bucket
+policy before and after AssumeRole. Bootstrap requires read-only
+GetBucketPolicy on the target bucket. Policy drift consumes admission without
+dispatch. Canonical fence JSON is restricted to printable ASCII and integers;
+unsupported representations fail closed. Readback is not independent proof
+of propagation, administrator exclusion or retirement of old credentials.
+The independent authorizer remains mandatory.

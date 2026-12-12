@@ -1,6 +1,8 @@
 //! Concrete STS issuance for a single committed exact-version attempt.
 //! This is not a production IAM administrator or quiescence verifier.
 use super::*;
+mod restore_fence;
+use restore_fence::ReviewedFence;
 use crate::{ArtifactDataError, ArtifactDataRestoreVersionAttempt,
     ArtifactDataRestoreVersionIdentity, AwsRestoreVersionCredential};
 
@@ -26,11 +28,13 @@ pub struct AwsStsRestoreVersionIssuer {
     issuer_id: String,
     cli: AwsStsCli,
     bootstrap: AwsStsBootstrapCredentials,
+    fence: ReviewedFence,
 }
 
 impl AwsStsRestoreVersionIssuer {
     pub fn new(role_arn: String, role_id: String, issuer_arn: String,
-        issuer_id: String, cli: AwsStsCli, bootstrap: AwsStsBootstrapCredentials)
+        issuer_id: String, cli: AwsStsCli, bootstrap: AwsStsBootstrapCredentials,
+        fence_plan: Value)
         -> Result<Self, ArtifactDataError>
     {
         let (account, _) = role_parts(&role_arn).ok_or_else(denied)?;
@@ -40,7 +44,8 @@ impl AwsStsRestoreVersionIssuer {
         {
             return Err(denied());
         }
-        Ok(Self { role_arn, role_id, issuer_arn, issuer_id, cli, bootstrap })
+        let fence = ReviewedFence::new(fence_plan)?;
+        Ok(Self { role_arn, role_id, issuer_arn, issuer_id, cli, bootstrap, fence })
     }
 
     pub fn role_arn(&self) -> &str { &self.role_arn }
@@ -48,6 +53,13 @@ impl AwsStsRestoreVersionIssuer {
     pub fn issuer_arn(&self) -> &str { &self.issuer_arn }
     pub fn issuer_id(&self) -> &str { &self.issuer_id }
     pub fn executable_digest(&self) -> &str { &self.cli.executable_digest }
+    pub fn fence_plan(&self) -> &Value { self.fence.plan() }
+
+    pub(crate) fn verify_fence_plan(&self, attempt: &ArtifactDataRestoreVersionAttempt,
+        version_plan: &[u8]) -> Result<(), ArtifactDataError>
+    {
+        self.fence.verify(attempt, &self.role_arn, &self.role_id, &self.trust_policy(), version_plan)
+    }
 
     /// Exact single trusted issuer, pinned by both ARN and immutable ID.
     pub fn trust_policy(&self) -> Value {
@@ -101,10 +113,11 @@ impl AwsStsRestoreVersionIssuer {
     pub fn request_digest(&self, attempt: &ArtifactDataRestoreVersionAttempt)
         -> Result<String, ArtifactDataError>
     {
+        if self.fence.digest() != attempt.fence_digest { return Err(denied()); }
         Ok(digest(canonical_json(&json!([
-            "rustok.storage.aws-sts-restore-version-request.v1",
+            "rustok.storage.aws-sts-restore-version-request.v2",
             attempt, self.role_arn, self.role_id, self.issuer_arn, self.issuer_id,
-            self.cli.executable_digest, self.trust_policy(), SESSION_SECONDS,
+            self.cli.executable_digest, self.trust_policy(), self.fence.digest(), SESSION_SECONDS,
             self.session_policy(attempt)?
         ])).as_bytes()))
     }
@@ -133,6 +146,17 @@ impl AwsStsRestoreVersionIssuer {
         Ok(())
     }
 
+    async fn verify_live_fence(&self, attempt: &ArtifactDataRestoreVersionAttempt)
+        -> Result<(), ArtifactDataError>
+    {
+        let endpoint = format!("https://s3.{}.amazonaws.com", attempt.region);
+        let raw = self.call(&attempt.region, &endpoint, &[
+            "s3api", "get-bucket-policy", "--bucket", &attempt.bucket,
+            "--expected-bucket-owner", &attempt.bucket_owner,
+        ]).await?;
+        self.fence.verify_readback(&raw)
+    }
+
     fn verify_issuer(&self, raw: &[u8]) -> Result<(), ArtifactDataError> {
         #[derive(Deserialize)]
         #[serde(rename_all="PascalCase")]
@@ -158,6 +182,7 @@ impl AwsStsRestoreVersionIssuer {
         let caller = self.call(&attempt.region, &endpoint, &["sts","get-caller-identity"]).await?;
         self.verify_issuer(&caller)?;
         self.verify_role().await?;
+        self.verify_live_fence(attempt).await?;
         let session = format!("rustok-restore-{}", attempt.attempt_id.simple());
         let start = Utc::now();
         let raw = self.call(&attempt.region, &endpoint, &[
@@ -176,6 +201,7 @@ impl AwsStsRestoreVersionIssuer {
             return Err(uncertain());
         }
         self.verify_role().await?;
+        self.verify_live_fence(attempt).await?;
         AwsRestoreVersionCredential::new(attempt.attempt_id,
             SecretString::from(c.access_key_id), SecretString::from(c.secret_access_key),
             SecretString::from(c.session_token), c.expiration).map_err(|_| uncertain())
@@ -193,6 +219,7 @@ mod tests {
             "arn:aws:iam::123456789012:role/issuer".into(), "AROAQRSTUVWXYZABCDEF".into(),
             AwsStsCli::new("/fixture/aws".into(),format!("sha256:{}", "a".repeat(64))).unwrap(),
             AwsStsBootstrapCredentials::new("ASIAFIXTURE".into(),"secret".into(),"token".into()).unwrap(),
+            restore_fence::fixture_plan(),
         ).unwrap()
     }
     fn attempt() -> ArtifactDataRestoreVersionAttempt {
@@ -202,7 +229,7 @@ mod tests {
             region:"eu-west-1".into(), storage_key:"fixture/key".into(),
             version_id:"opaque+version/*?".into(), delete_marker:false,
             plan_digest:format!("sha256:{}", "a".repeat(64)),
-            fence_digest:format!("sha256:{}", "b".repeat(64)),
+            fence_digest:issuer().fence.digest().to_owned(),
             deployment_digest:format!("sha256:{}", "c".repeat(64)),
         }
     }
