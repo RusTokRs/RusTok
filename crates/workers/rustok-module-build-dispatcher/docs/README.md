@@ -11,8 +11,17 @@ digest. An active execution claim is not completion evidence; it leaves the
 offset uncommitted for redelivery after completion or lease expiry.
 Before it exposes a delivery, the adapter verifies every envelope
 identity, event type/schema version, and queued-event payload, then requires
-the payload tenant to equal the envelope tenant. A processing or acknowledgement failure leaves the offset uncommitted
-for redelivery.
+the payload tenant to equal the envelope tenant. A processing failure leaves
+the offset uncommitted; an uncertain ACK must be resolved by broker redelivery
+and exact owner-result replay.
+
+For the standalone journal, the captured generation is checked on both sides
+of every receive. The exact publication check is held in a SQL transaction
+through broker acknowledgement so offline settlement and retirement cannot
+race the ACK. The transaction does not span a remote build or idle polling.
+A confirmed broker ACK followed by fence commit failure is surfaced separately
+from a refused ACK. The shared PostgreSQL fence regression includes the exact
+publication path; full live Module Build handover evidence remains pending.
 
 The platform's broker provisioning must create the `module-build` topic before
 this dispatcher starts. There is no server-local polling or Cargo fallback.
@@ -36,8 +45,16 @@ variables:
 one minute. The external broker TLS setting is mandatory and cannot be disabled;
 the dispatcher carries broker credentials and has no plaintext transport mode.
 The binary validates worker readiness before it begins consuming.
-Processing, worker, owner-persistence, or acknowledgement errors leave the
-current broker offset uncommitted for redelivery. The dispatcher leaves its
+Processing, worker or owner-persistence errors occur before acknowledgement.
+An acknowledgement error can leave the broker outcome uncertain; the dispatcher
+stops, and any redelivery must recover the exact terminal owner result. The dispatcher leaves its
 consumer group before closing the broker transport on a controlled exit,
 including an exit after a delivery failure. Its deployment supervisor must
 restart it with bounded backoff so the replacement can receive that exact offset.
+
+The server's ignored `module_build_owner_rebind_preserves_terminal_results`
+scenario composes this crate through its public delivery source, consumer and
+cursor shutdown API with the actual Module Build owner and global settlement
+adapter. It uses a deterministic terminal-result worker port rather than a
+remote build process. See the [event transport operator guide](../../../../apps/server/docs/event-transport.md)
+for fixture setup and the scoped command. Compilation and execution pending.

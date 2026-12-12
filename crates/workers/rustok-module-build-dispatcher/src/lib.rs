@@ -5,7 +5,7 @@ pub mod host;
 use async_trait::async_trait;
 use rustok_events::{ContractEventEnvelope, DomainEvent, EventEnvelope, ValidateEvent};
 use rustok_iggy::postgres_journal::{PostgresEventJournal, PostgresJournalTransport};
-use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, TransactionTrait};
 use rustok_iggy::{ConsumedEvent, IggyTransport, MODULE_BUILD_TOPIC, PersistentConsumerGroup};
 use rustok_modules::{
     ModuleBuildProtocolError, ModuleBuildResultRecord, ModuleBuildWorker, SeaOrmModuleBuildService,
@@ -57,7 +57,18 @@ struct JournalDeliveryScope {
 }
 
 impl JournalDeliveryScope {
-    async fn verify(&self, envelope: &EventEnvelope) -> Result<(), String> {
+    async fn verify_generation(&self) -> Result<(), String> {
+        let generation = PostgresJournalTransport::consumer_generation(&self.db, &self.route)
+            .await.map_err(|error| error.to_string())?;
+        if generation != self.generation {
+            return Err("Iggy dispatcher cursor generation changed".to_owned());
+        }
+        Ok(())
+    }
+
+    // The caller decides when the admitted operation ends. In particular,
+    // the transaction must survive the actual broker acknowledgement.
+    async fn fence_publication(&self, envelope: &EventEnvelope) -> Result<DatabaseTransaction, String> {
         let envelope = ContractEventEnvelope::from_root_envelope(envelope.clone())
             .map_err(|error| error.to_string())?;
         let txn = self.db.begin().await.map_err(|error| error.to_string())?;
@@ -66,9 +77,9 @@ impl JournalDeliveryScope {
         match PostgresJournalTransport::verify_consumer_publication_on(
             &txn, &self.route, self.generation, &envelope,
         ).await {
-            Ok(()) => txn.commit().await.map_err(|error| error.to_string()),
+            Ok(()) => Ok(txn),
             Err(error) => {
-                txn.rollback().await.map_err(|rollback| rollback.to_string())?;
+                txn.rollback().await.map_err(|rollback| format!("{error}; journal fence rollback failed: {rollback}"))?;
                 Err(error.to_string())
             }
         }
@@ -144,7 +155,7 @@ impl IggyModuleBuildDeliverySource {
     }
 
     /// Releases the broker group without acknowledging an outstanding build.
-    pub(crate) async fn shutdown(&self) -> Result<(), String> {
+    pub async fn shutdown(&self) -> Result<(), String> {
         self.consumer
             .shutdown()
             .await
@@ -162,17 +173,22 @@ impl IggyModuleBuildDeliverySource {
                     .to_string(),
             );
         }
-        let Some(consumed) = self
-            .consumer
-            .receive()
-            .await
-            .map_err(|error| error.to_string())?
-        else {
+        // Do not retain a SQL transaction across idle polling. Check
+        // admission on both sides, including a poll with no delivery.
+        if let Some(journal) = &self.journal {
+            journal.verify_generation().await?;
+        }
+        let consumed = self.consumer.receive().await.map_err(|error| error.to_string())?;
+        if let Some(journal) = &self.journal {
+            journal.verify_generation().await?;
+        }
+        let Some(consumed) = consumed else {
             return Ok(None);
         };
         let delivery = parse_build_delivery(&consumed.envelope)?;
         if let Some(journal) = &self.journal {
-            journal.verify(&consumed.envelope).await?;
+            journal.fence_publication(&consumed.envelope).await?
+                .commit().await.map_err(|error| error.to_string())?;
         }
         *pending = Some((delivery.delivery_id, consumed));
         Ok(Some(delivery))
@@ -240,14 +256,31 @@ impl ModuleBuildDeliverySource for IggyModuleBuildDeliverySource {
             return Err("module-build delivery acknowledgement does not match the outstanding broker message"
                 .to_string());
         }
-        if let Some(journal) = &self.journal {
-            journal.verify(&consumed.envelope).await?;
+        let fence = match &self.journal {
+            Some(journal) => Some(journal.fence_publication(&consumed.envelope).await?),
+            None => None,
+        };
+        let acknowledged = self.consumer.acknowledge(consumed).await;
+        match acknowledged {
+            Ok(()) => {
+                // The broker committed the offset. Do not retain a stale
+                // pending token even if releasing the SQL fence fails.
+                *pending = None;
+                if let Some(txn) = fence {
+                    txn.commit().await.map_err(|error| format!(
+                        "Module-build broker ACK succeeded; journal fence commit failed: {error}"
+                    ))?;
+                }
+            }
+            Err(error) => {
+                if let Some(txn) = fence {
+                    txn.rollback().await.map_err(|rollback| format!(
+                        "{error}; journal fence rollback failed: {rollback}"
+                    ))?;
+                }
+                return Err(error.to_string());
+            }
         }
-        self.consumer
-            .acknowledge(consumed)
-            .await
-            .map_err(|error| error.to_string())?;
-        *pending = None;
         Ok(())
     }
 }

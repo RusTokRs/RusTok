@@ -19,8 +19,9 @@ use rustok_pricing::{
     PricingService, STOREFRONT_CARD_PRICE_READ_CLAIM, StorefrontVariantBasePriceSnapshot,
 };
 use rustok_product::{
-    PRODUCT_VARIANT_REPLAY_READ_CLAIM, PostgresProductVariantReplay, ProductVariantReplayPort,
-    ProductVariantReplayScan, ProductVariantReplayState,
+    CatalogService, FilteredPublishedProductsRequest, PRODUCT_VARIANT_REPLAY_READ_CLAIM,
+    PostgresProductVariantReplay, ProductCatalogReadPort, ProductVariantReplayPort,
+    ProductVariantReplayScan, ProductVariantReplayState, StorefrontProductListQuery,
 };
 use sea_orm::{DbErr, RuntimeErr, TransactionTrait};
 
@@ -43,6 +44,13 @@ async fn current_price_orders_products_by_the_matching_variant_minimum() -> Test
 
 async fn exercise(database: &TestDatabase) -> TestResult<()> {
     seed_m8_variant_and_translation(database).await?;
+    database
+        .writer
+        .execute_unprepared(&format!(
+            "UPDATE products SET status = 'active', published_at = CURRENT_TIMESTAMP,
+             metadata = '{{}}'::jsonb WHERE tenant_id = '{TENANT_ID}'"
+        ))
+        .await?;
     let manager = SchemaManager::new(&database.migration);
     for step in rustok_region::migrations::migrations()
         .into_iter()
@@ -63,6 +71,11 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
     .with_claim(STOREFRONT_CARD_PRICE_READ_CLAIM)
     .with_channel(CHANNEL)
     .with_deadline(Duration::from_secs(10));
+    let direct_catalog = CatalogService::new(
+        database.source.clone(),
+        TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
+    );
+    let direct_ids = || direct_product_ids(&direct_catalog, &context);
     let snapshot = || {
         owner.read_storefront_variant_base_price_snapshot(
             context.clone(),
@@ -548,6 +561,15 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
         build_stored_price_product_query(database, &context, &allowed).await?;
     assert_pages(&stored_port, stored_query.clone(), &expected).await?;
 
+    let visible = direct_ids().await?;
+    assert_eq!(visible, [PRODUCT_B_ID, PRODUCT_A_ID]);
+    assert_pages(
+        &stored_port,
+        restrict_to_direct_products(stored_query.clone(), &visible)?,
+        &expected,
+    )
+    .await?;
+
     let shadow = scoped_connection(
         &database.database_url,
         &database.schema_name,
@@ -608,6 +630,15 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
     );
     assert_pages(&port, query.clone(), &expected).await?;
     assert_pages(&stored_port, stored_query.clone(), &expected).await?;
+
+    let visible = direct_ids().await?;
+    assert_eq!(visible, [PRODUCT_B_ID, PRODUCT_A_ID]);
+    assert_pages(
+        &stored_port,
+        restrict_to_direct_products(stored_query.clone(), &visible)?,
+        &expected,
+    )
+    .await?;
 
     // The fixture links only the alpha/USD scope. An unfiltered aggregate also
     // keeps Products with no eligible price, sorting them after priced Products.
@@ -747,6 +778,24 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
     )
     .await?;
 
+    // Direct owns visibility. A zero-price Product hidden from alpha must not
+    // enter the composed comparison, even with all of its Index links current.
+    database
+        .writer
+        .execute_unprepared(&format!(
+            r#"UPDATE products
+               SET metadata = '{{"channel_visibility":{{"allowed_channel_slugs":["beta"]}}}}'
+               WHERE id = '{PRODUCT_B_ID}'"#
+        ))
+        .await?;
+    let visible = direct_ids().await?;
+    assert_eq!(visible, [PRODUCT_A_ID]);
+    let page = stored_port
+        .execute_query(restrict_to_direct_products(stored_query.clone(), &visible)?)
+        .await?;
+    assert!(!page.has_more && page.next_cursor.is_none());
+    assert_ids_ordered(page, &[PRODUCT_A_ID], 1);
+
     // Missing a live edge or an absence tombstone is unknown, not no price.
     let free_key = base_price_index_entity_id(VARIANT_B_ID, CHANNEL_A_ID, CHANNEL, CURRENCY);
     let absent_key = base_price_index_entity_id(VARIANT_A_ID, CHANNEL_A_ID, CHANNEL, CURRENCY);
@@ -775,6 +824,54 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
     ));
     fence.rollback().await?;
     Ok(())
+}
+
+// Direct has no price-sort option. Read its complete, deliberately tiny
+// selection via the Product catalog port; Pricing supplies the price oracle.
+async fn direct_product_ids(
+    catalog: &CatalogService,
+    context: &PortContext,
+) -> TestResult<Vec<Uuid>> {
+    let mut ids = Vec::new();
+    for page in 1..=2 {
+        let result = catalog
+            .list_filtered_published_products(
+                context.clone(),
+                FilteredPublishedProductsRequest {
+                    brand_id: None,
+                    locale: None,
+                    fallback_locale: None,
+                    public_channel_slug: Some(CHANNEL.to_owned()),
+                    query: StorefrontProductListQuery::default().with_pagination(page, 1),
+                },
+            )
+            .await?;
+        ids.extend(result.items.into_iter().map(|item| item.id));
+        if !result.has_next {
+            assert_eq!(ids.len() as u64, result.total);
+            assert_eq!(
+                ids.iter().copied().collect::<BTreeSet<_>>().len(),
+                ids.len()
+            );
+            return Ok(ids);
+        }
+    }
+    Err("Direct selection exceeded the fixture's bounded catalog".into())
+}
+
+fn restrict_to_direct_products(mut query: IndexQuery, ids: &[Uuid]) -> TestResult<IndexQuery> {
+    let scope = query
+        .filter
+        .take()
+        .ok_or("expected matching Variant scope")?;
+    query.filter = Some(FilterExpr::And(vec![
+        FilterExpr::In(
+            FieldPath::new(FieldName::new("id")?),
+            ids.iter().copied().map(IndexValue::Uuid).collect(),
+        ),
+        scope,
+    ]));
+    Ok(query)
 }
 
 // Build a disposable Product root from the real owner's Variant membership.

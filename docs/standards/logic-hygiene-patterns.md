@@ -5015,3 +5015,20 @@ PostgreSQL concurrency and SQLite exact transition regression sources authored, 
 - **Evidence:** [snapshot owner](../../crates/modules/rustok-modules/src/data_snapshot.rs),
   [database fence](../../crates/modules/rustok-modules/src/migrations/m20261212_000305_restore_cancel_before_copy.rs).
   This rule covers standalone pre-copy cancellation only.
+
+### P-JOURNAL-ACK-FENCE-LIFETIME — Retain authority through the external effect
+
+- **Category / dimensions:** event delivery, concurrency, operation ordering.
+- **Failure:** the independent Module Build dispatcher committed publication
+  verification before acknowledging the broker. Offline settlement could
+  acquire its conflicting locks between verification and ACK.
+- **Canonical correction:** return the transaction holding the existing
+  journal publication/maintenance fence to the broker adapter. Hold it
+  through the admitted ACK, then release it. Check generation on both sides
+  of idle polling without holding a transaction across the poll or remote
+  owner work. A confirmed ACK followed by SQL cleanup failure is not a
+  refused ACK.
+- **Detection:** `rg -n 'verify_consumer_publication_on|fence_consumer_operation_on|acknowledge\(' crates/workers/rustok-module-build-dispatcher/src crates/modules/rustok-events-module/src`.
+- **Evidence:** [dispatcher](../../crates/workers/rustok-module-build-dispatcher/src/lib.rs),
+  [shared PostgreSQL fence regression](../../crates/modules/rustok-iggy/tests/postgres_journal.rs).
+  Extended source regression authored, unrun.

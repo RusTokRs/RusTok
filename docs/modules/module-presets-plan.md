@@ -453,9 +453,10 @@ their connector feature roots. It is not a build of the full platform modules.
 The existing embedded Admin recipe now supports offline execution against a
 digest-pinned composition snapshot and immutable Cargo/npm locks. The
 preinstalled toolchain and dependency caches must already be available; the
-recipe cannot hydrate missing tools or packages in this mode. The promotion
-launcher is not the native orchestrator. Binding these assets to the trusted
-server build and signed role bundle, release admission and observed rollout
+recipe cannot hydrate missing tools or packages in this mode. The native
+server stage runs the recipe itself when embedding Admin and checks the resulting file inventory before and after compiling. The
+promotion launcher is not the native orchestrator. Full Storefront output,
+lease orchestration, signed role bundle, admission and observed rollout
 remain open. The checked-in Installer adapter does not provide rollout;
 a separate supported controller for the isolated stand is not yet verified.
 Do not install an unsigned or unmatched binary as a shortcut.

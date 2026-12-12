@@ -1,6 +1,24 @@
 # Selected Inventory → generic Index consumption
 
-Status: **source authored, uncompiled/unrun; recovery and readiness gates remain open**.
+Status: **isolated PostgreSQL evidence; live transport and serving readiness remain open**.
+
+From the repository root, run prices and Inventory together:
+
+```sh
+bash scripts/verify/run-index-m8-evidence.sh
+```
+
+Add `--inventory` to run the Inventory owner and bridge checks only. The runner
+starts temporary PostgreSQL (or uses an explicitly provided disposable
+`RUSTOK_INDEX_TEST_DATABASE_URL`) and keeps a log per phase. The PostgreSQL
+lifecycle scenario uses native Inventory baseline/quantity/deletion operations
+and original Outbox envelopes, the registered Index listener, the PostgreSQL
+replay runtime and Index queries. It drives the saved job across a worker
+restart, checks exact totals before/after changes, and verifies refused update
+delivery while the test service grant is revoked. Repeated delivery cannot
+duplicate a mutation or resurrect the deleted Variant. This drives saved
+envelopes directly into the listener; it does not certify a live broker ACK or
+real OAuth credential rotation.
 
 ## Ownership and selection
 
@@ -106,19 +124,17 @@ checks the retained job/checkpoint rather than adding an independent ACK ledger.
 
 ## Known Limitations / Pending Implementation
 
-- **Failed-job retry/recovery is not wired.** The current runner terminalizes page failures,
-  including retryable owner failures. Crash/expired lease and successful yield resume the original
-  checkpoint; a failed/cancelled original parks and activation redelivery refuses replacement.
-  Lease attempts include normal yielded acquisitions, not only failures. Do not call the retry
-  store after terminalization or claim automatic backoff/operator recovery is complete.
+- **Failed-job recovery is not covered by the Inventory evidence.** The scenario
+  resumes a bounded yield under the same original job; it does not prove
+  recovery from a crashed process or exhausted retry attempts.
 - Do not start an unrelated manual Full replay for this new scope before its original activation
   job is enqueued: an independently created job identity conflicts and must not be substituted.
 - Missing/corrupt retained selected job metadata fails closed and needs explicit owner recovery;
   it is not silently skipped, acknowledged or reset. Removed/unselected source jobs stay retained
   and are excluded from this deployment's discovery so they cannot starve selected sources.
-- No compiler, tests, SQL, migrations, credentials, runtime, broker, concurrency or restart scenario
-  was executed. Test fixtures/doubles and lexical guards do not establish real OAuth/secret
-  rotation, PostgreSQL locking or transport ACK behavior.
+- Test Product identities and the service-context provider are fixtures. They
+  do not establish real OAuth/secret rotation, cross-process locking or
+  transport ACK behavior.
 - Full native/HTTP/GraphQL/Next/Leptos operator recovery remains pending. No new transport/UI
   capability or storefront/public-stock readiness is exposed by this source slice.
 - Older active baselines may lack canonical facts. No historical publication/backfill/reset is

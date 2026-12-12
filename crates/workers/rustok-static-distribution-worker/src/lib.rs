@@ -11,7 +11,7 @@ pub use executor::{
     StaticDistributionJobReceipt, StaticDistributionJobRequest, StaticDistributionWorker,
 };
 pub use job::{
-    NativeCandidateServerArtifact, PreparedNativeCandidateWorkspace,
+    NativeAdminToolchain, NativeCandidateServerArtifact, PreparedNativeCandidateWorkspace,
     PreparedStaticDistributionWorkspace, StaticDistributionJobConfig, StaticDistributionJobError,
     StaticDistributionJobPaths, StaticDistributionPublicationReceipt,
     StaticDistributionPublisherRequest, StaticDistributionTestEvidence,

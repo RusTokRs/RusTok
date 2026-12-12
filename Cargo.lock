@@ -19054,6 +19054,7 @@ dependencies = [
  "rustok-messenger",
  "rustok-migrations",
  "rustok-moderation",
+ "rustok-module-build-dispatcher",
  "rustok-modules",
  "rustok-navigation",
  "rustok-newsletter",

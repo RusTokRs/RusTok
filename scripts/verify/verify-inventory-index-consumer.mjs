@@ -395,7 +395,7 @@ export function verifyInventoryIndexConsumer({ root = repository } = {}) {
     require(source, "FROM index_entities", "regression SQL must use the canonical derived table");
   }
   require(all.regression, "SELECT is_deleted FROM index_entities", "regression tombstone column matches canonical storage");
-  require(all.docs, "Failed-job retry/recovery is not wired", "explicit pending recovery boundary");
+  require(all.docs, "Failed-job recovery is not covered by the Inventory evidence", "explicit pending recovery boundary");
   require(all.docs, "RUSTOK_WORKER_SERVICE_TOKENS_JSON", "actual credential setup documentation");
   require(all.metadata, "source-index-consumer-source.json", "owner source evidence link");
   require(all.package, '"verify:inventory:index-consumer"', "focused direct verifier entry");

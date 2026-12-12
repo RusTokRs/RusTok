@@ -1,4 +1,6 @@
-//! Focused regression definitions. No test execution is claimed by the source-only handoff.
+//! Inventory → Index contract and isolated PostgreSQL evidence.
+
+mod owner_lifecycle;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -212,6 +214,12 @@ impl Fixture {
     }
 
     async fn on(db: DatabaseConnection) -> Self {
+        let fixture = Self::empty(db).await;
+        fixture.seed_baseline().await;
+        fixture
+    }
+
+    async fn empty(db: DatabaseConnection) -> Self {
         let tenant_type = if db.get_database_backend() == DbBackend::Postgres {
             "UUID"
         } else {
@@ -230,17 +238,19 @@ impl Fixture {
             })
             .expect("canonical I027 migration must remain available");
         history.up(&manager).await.unwrap();
-        let fixture = Self {
+        Self {
             db,
             authority: CurrentAuthority::default(),
-        };
+        }
+    }
+
+    async fn seed_baseline(&self) {
         // An empty, genuinely finalized baseline has a matching retained final-page receipt.
         let now = chrono::Utc::now().fixed_offset();
-        fixture.exec("INSERT INTO inventory_source_baselines (tenant_id, baseline_id, actor_id, active, record_count, last_page_id, last_page_limit, created_at, updated_at) VALUES ($1,$2,$3,TRUE,0,$4,128,$5,$6)",
+        self.exec("INSERT INTO inventory_source_baselines (tenant_id, baseline_id, actor_id, active, record_count, last_page_id, last_page_limit, created_at, updated_at) VALUES ($1,$2,$3,TRUE,0,$4,128,$5,$6)",
             vec![TENANT.into(), BASELINE.into(), Uuid::from_u128(99).into(), Uuid::from_u128(6).into(), now.into(), now.into()]).await;
-        fixture.exec("INSERT INTO inventory_source_baseline_pages (tenant_id, page_id, baseline_id, page_limit, active, record_count, created_at) VALUES ($1,$2,$3,128,TRUE,0,$4)",
+        self.exec("INSERT INTO inventory_source_baseline_pages (tenant_id, page_id, baseline_id, page_limit, active, record_count, created_at) VALUES ($1,$2,$3,128,TRUE,0,$4)",
             vec![TENANT.into(), Uuid::from_u128(6).into(), BASELINE.into(), now.into()]).await;
-        fixture
     }
 
     async fn exec(&self, sql: &str, values: Vec<SqlValue>) {
@@ -603,6 +613,11 @@ async fn explicitly_empty_active_baseline_returns_an_empty_final_live_page_not_s
 // Each PostgreSQL definition gets one isolated schema on one pinned connection.
 // The authority fixture exercises the consumer boundary, not real OAuth/deployment readiness.
 async fn postgres_fixture() -> (Fixture, String) {
+    let (db, schema) = postgres_database().await;
+    (Fixture::on(db).await, schema)
+}
+
+async fn postgres_database() -> (DatabaseConnection, String) {
     let url = std::env::var("RUSTOK_INVENTORY_INDEX_DATABASE_URL")
         .expect("explicit isolated PostgreSQL test database is required");
     assert!(url.starts_with("postgres://") || url.starts_with("postgresql://"));
@@ -618,8 +633,7 @@ async fn postgres_fixture() -> (Fixture, String) {
     ))
     .await
     .unwrap();
-    let fixture = Fixture::on(db).await;
-    (fixture, schema)
+    (db, schema)
 }
 
 #[tokio::test]

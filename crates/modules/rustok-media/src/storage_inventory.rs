@@ -3,18 +3,19 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Utc};
 use object_store::{ObjectMeta, ObjectStoreExt, path::Path};
-use rustok_storage::{ObjectKey, ObjectScope, ObjectZone, StorageRuntime};
+use rustok_storage::{ObjectZone, StorageRuntime};
 use sea_orm::{ColumnTrait, Condition, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect};
 use serde::Serialize;
 use tokio_stream::StreamExt;
 use uuid::Uuid;
 
 use crate::{
-    entities::{blob, object_write_intent as intent, upload_session as session},
+    entities::{asset, blob, object_write_intent as intent, upload_session as session},
     error::{MediaError, Result},
     lifecycle::BlobState,
+    service::{owned_blob_path, owned_staging_path, parse_media_key},
 };
 
 const BATCH_SIZE: usize = 100;
@@ -96,23 +97,8 @@ impl MediaStorageInventory {
     }
 }
 
-// Historical pre-module keys remain recognizable. Rebuild the exact key
-// from its components rather than treating a prefix as ownership proof.
 fn canonical_id(tenant: Uuid, zone: ObjectZone, key: &str) -> Option<Uuid> {
-    let segments: Vec<_> = key.split('/').collect();
-    let (scope, year, month, day, file) = match segments.as_slice() {
-        ["media", _, "tenants", _, "modules", module, year, month, day, _, file] =>
-            (ObjectScope::TenantModule { tenant_id: tenant, module: (*module).to_string() }, *year, *month, *day, *file),
-        ["media", _, "tenants", _, year, month, day, _, file] =>
-            (ObjectScope::Tenant(tenant), *year, *month, *day, *file),
-        _ => return None,
-    };
-    let (id, extension) = file.split_once('.')?;
-    let id = Uuid::parse_str(id).ok()?;
-    let date = NaiveDate::from_ymd_opt(year.parse().ok()?, month.parse().ok()?, day.parse().ok()?)?
-        .and_hms_opt(0, 0, 0)?.and_utc();
-    let canonical = ObjectKey::chronological("media", zone, scope, date, id, extension).ok()?;
-    (canonical.as_path().as_ref() == key).then_some(id)
+    parse_media_key(tenant, zone, key).map(|key| key.id)
 }
 
 async fn inspect_batch(
@@ -150,6 +136,13 @@ async fn inspect_batch(
             .add(blob::Column::ObjectKey.is_in(keys.iter().cloned()))
             .add(blob::Column::Id.is_in(ids.iter().copied())))
         .all(db).await?;
+    let owners = if blobs.is_empty() {
+        Vec::new()
+    } else {
+        asset::Entity::find()
+            .filter(asset::Column::Id.is_in(blobs.iter().map(|row| row.asset_id)))
+            .all(db).await?
+    };
     let sessions = session::Entity::find()
         .filter(Condition::any()
             .add(session::Column::StagingKey.is_in(keys.iter().cloned()))
@@ -167,8 +160,12 @@ async fn inspect_batch(
             let staging = sessions.iter().find(|row| row.staging_key == raw);
             let foreign_or_wrong_id =
                 write.is_some_and(|row| row.tenant_id != report.tenant_id || id != Some(row.id))
-                || published.is_some_and(|row| row.tenant_id != report.tenant_id || id != Some(row.id))
-                || staging.is_some_and(|row| row.tenant_id != report.tenant_id || id != Some(row.id));
+                || published.is_some_and(|row| row.tenant_id != report.tenant_id
+                    || id != Some(row.id)
+                    || !owners.iter().any(|owner| owner.id == row.asset_id
+                        && owned_blob_path(row, owner).is_ok()))
+                || staging.is_some_and(|row| row.tenant_id != report.tenant_id
+                    || id != Some(row.id) || owned_staging_path(row).is_err());
             let identity_at_another_key = id.is_some_and(|id| {
                 intents.iter().any(|row| row.id == id && row.object_key != raw)
                     || blobs.iter().any(|row| row.id == id && row.object_key != raw)

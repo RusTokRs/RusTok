@@ -486,6 +486,13 @@ The single run verifies the Index engine's default checks, the PostgreSQL
 reference comparisons, and the end-to-end Product/Pricing packet. The latter
 reads live owner membership and prices and exercises refresh, delivery,
 saved links, freshness, sorting, continuation and count in PostgreSQL.
+The same scenario pages through the actual Direct Product catalog port for
+one public channel, then compares Index order, cursor and count over that
+bounded selection against current Pricing amounts before and after a price
+change. A Product hidden from the channel stays out of the comparison even
+with a current zero price. Direct supports timestamp sorts, not a price
+sort, so Product supplies visibility and Pricing supplies the price-order
+reference; the scenario does not claim mounted price-sort parity.
 A failed phase stops the run with its failure status. The combined log
 and PostgreSQL startup log are retained under
 `target/verification/index-m8-price/` (override with `RUSTOK_INDEX_M8_OUTPUT_DIR`).

@@ -28,8 +28,11 @@ The production dispatcher opens its broker cursor through
 has an admitted standalone journal, startup requires its active generation and
 exact verified broker route. Each decoded queue delivery and its acknowledgement
 are checked against the committed publication identity and captured generation.
-A refusal stops the dispatcher without acknowledging the message. Historical
-Outbox-backed delivery retains its existing path. These are short SQL checks,
-not a lease across the remote build or broker ACK: global route changes still
-require every dispatcher to be stopped. The second journal generation remains
-closed until the global activation protocol is installed.
+The dispatcher checks generation before and after polling, even for an empty
+poll. It holds the existing journal publication/maintenance fence through
+the actual broker ACK, not across idle polling or remote build execution.
+A refusal before ACK leaves the offset uncommitted. A confirmed broker ACK
+followed by a SQL fence commit error is reported distinctly; it is not proof
+of a failed broker ACK. Historical Outbox-backed delivery retains its existing
+path. Global route changes still require every dispatcher to be stopped.
+Generation 2 requires the immutable successor release and exact group admission.

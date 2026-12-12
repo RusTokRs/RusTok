@@ -225,28 +225,105 @@ const OBJECT_WRITE_PUBLICATION_GRACE_MINUTES: i64 = 15;
 const UPLOAD_FINALIZATION_LEASE_SECONDS: i64 = 60;
 const RENDITION_PROCESSING_LEASE_MINUTES: i64 = 5;
 
-// Reconstruct rather than trusting a string prefix. A malformed owner key
-// must never become deletion authority, even if its terminal UUID matches.
-fn canonical_write_intent_path(tenant_id: Uuid, id: Uuid, raw: &str) -> Option<Path> {
+// Syntax observation is distinct from owner-row authorization. Historical
+// tenant-only keys remain recognizable, but only the owner row can authorize
+// access to a published object.
+pub(crate) struct CanonicalMediaKey<'a> {
+    pub(crate) id: Uuid,
+    module: Option<&'a str>,
+    date: chrono::NaiveDate,
+    extension: &'a str,
+    path: Path,
+}
+
+pub(crate) fn parse_media_key(
+    tenant_id: Uuid,
+    zone: ObjectZone,
+    raw: &str,
+) -> Option<CanonicalMediaKey<'_>> {
     let segments: Vec<_> = raw.split('/').collect();
-    let ["media", "objects", "tenants", _tenant, "modules", module, year, month, day, _shard, file] =
-        segments.as_slice()
-    else {
-        return None;
+    let (module, year, month, day, file) = match segments.as_slice() {
+        ["media", _, "tenants", _, "modules", module, year, month, day, _, file] =>
+            (Some(*module), *year, *month, *day, *file),
+        ["media", _, "tenants", _, year, month, day, _, file] =>
+            (None, *year, *month, *day, *file),
+        _ => return None,
     };
-    let (_, extension) = file.split_once('.')?;
-    let date = chrono::NaiveDate::from_ymd_opt(year.parse().ok()?, month.parse().ok()?, day.parse().ok()?)?
-        .and_hms_opt(0, 0, 0)?
-        .and_utc();
-    let canonical = ObjectKey::chronological(
-        "media",
-        ObjectZone::Objects,
-        ObjectScope::TenantModule { tenant_id, module: (*module).to_string() },
-        date,
-        id,
-        extension,
+    let (id, extension) = file.split_once('.')?;
+    let id = Uuid::parse_str(id).ok()?;
+    let date = chrono::NaiveDate::from_ymd_opt(
+        year.parse().ok()?, month.parse().ok()?, day.parse().ok()?,
+    )?;
+    let scope = match module {
+        Some(module) => ObjectScope::TenantModule { tenant_id, module: module.to_string() },
+        None => ObjectScope::Tenant(tenant_id),
+    };
+    let path = ObjectKey::chronological(
+        "media", zone, scope, date.and_hms_opt(0, 0, 0)?.and_utc(), id, extension,
     ).ok()?.into_path();
-    (canonical.as_ref() == raw).then_some(canonical)
+    (path.as_ref() == raw).then_some(CanonicalMediaKey { id, module, date, extension, path })
+}
+
+fn canonical_write_intent_path(tenant_id: Uuid, id: Uuid, raw: &str) -> Option<Path> {
+    let key = parse_media_key(tenant_id, ObjectZone::Objects, raw)?;
+    // Write intents are generated only for module-scoped keys. Their
+    // created_at is the intent insertion time, not the key allocation time.
+    (key.id == id && key.module.is_some()).then_some(key.path)
+}
+
+fn validated_row_key(
+    tenant_id: Uuid,
+    id: Uuid,
+    zone: ObjectZone,
+    created_at: chrono::DateTime<chrono::FixedOffset>,
+    raw: &str,
+) -> Option<CanonicalMediaKey<'_>> {
+    let key = parse_media_key(tenant_id, zone, raw)?;
+    (key.id == id
+        && key.date == created_at.with_timezone(&Utc).date_naive()
+        && (zone != ObjectZone::Staging || key.extension == "upload"))
+        .then_some(key)
+}
+
+#[cfg(test)]
+fn canonical_row_path(
+    tenant_id: Uuid,
+    id: Uuid,
+    zone: ObjectZone,
+    created_at: chrono::DateTime<chrono::FixedOffset>,
+    raw: &str,
+) -> Option<Path> {
+    validated_row_key(tenant_id, id, zone, created_at, raw).map(|key| key.path)
+}
+
+fn invalid_object_identity() -> MediaError {
+    MediaError::Db(sea_orm::DbErr::Custom(
+        "Media object key does not match owner identity".to_string(),
+    ))
+}
+
+pub(crate) fn owned_blob_path(
+    row: &blob::Model,
+    asset: &crate::entities::asset::Model,
+) -> Result<Path> {
+    if row.tenant_id != asset.tenant_id || row.asset_id != asset.id {
+        return Err(invalid_object_identity());
+    }
+    let key = validated_row_key(
+        row.tenant_id, row.id, ObjectZone::Objects, row.created_at, &row.object_key,
+    ).ok_or_else(invalid_object_identity)?;
+    // Historical tenant-only keys predate owner_module. New keys must bind
+    // the module to independent asset metadata, not to the path itself.
+    if key.module.is_some_and(|module| module != asset.owner_module.as_str()) {
+        return Err(invalid_object_identity());
+    }
+    Ok(key.path)
+}
+
+pub(crate) fn owned_staging_path(row: &crate::entities::upload_session::Model) -> Result<Path> {
+    validated_row_key(
+        row.tenant_id, row.id, ObjectZone::Staging, row.created_at, &row.staging_key,
+    ).map(|key| key.path).ok_or_else(invalid_object_identity)
 }
 
 fn record_reconciliation_metrics(report: &MediaReconciliationReport) {
@@ -514,7 +591,7 @@ pub(crate) fn media_item_from_storage(
     storage: &StorageRuntime,
     asset: crate::entities::asset::Model,
     blob: blob::Model,
-) -> MediaItem {
+) -> Result<MediaItem> {
     // Resolves canonical public image URL via crate::public_image::public_image_path(asset.id, &blob.checksum_sha256)
     crate::public_image::media_item_from_storage(storage, asset, blob)
 }
@@ -1013,8 +1090,9 @@ impl MediaService {
                     reason: error.to_string(),
                 }
             })?;
+            let path = owned_staging_path(&existing)?;
             return self
-                .sign_upload_session(id, &existing.staging_key, existing.expires_at, expires_in)
+                .sign_upload_session(id, &path, existing.expires_at, expires_in)
                 .await;
         }
 
@@ -1061,7 +1139,7 @@ impl MediaService {
 
         self.sign_upload_session(
             id,
-            &key.to_string(),
+            key.as_path(),
             expires_at.fixed_offset(),
             input.expires_in,
         )
@@ -1071,13 +1149,13 @@ impl MediaService {
     async fn sign_upload_session(
         &self,
         id: Uuid,
-        staging_key: &str,
+        staging_key: &Path,
         expires_at: chrono::DateTime<chrono::FixedOffset>,
         expires_in: std::time::Duration,
     ) -> Result<PreparedUploadSession> {
         match self
             .storage
-            .signed_upload_url(&Path::from(staging_key), expires_in)
+            .signed_upload_url(staging_key, expires_in)
             .await
         {
             Ok(Some(endpoint)) => {
@@ -1124,6 +1202,7 @@ impl MediaService {
             rustok_telemetry::metrics::record_media_upload_session("reused");
             return self.get(tenant_id, asset.id).await;
         }
+        let staging_path = owned_staging_path(&session)?;
         let now = Utc::now().fixed_offset();
         let attempt_id = generate_id();
         let stale_before = now - chrono::Duration::seconds(UPLOAD_FINALIZATION_LEASE_SECONDS);
@@ -1140,6 +1219,7 @@ impl MediaService {
             )
             .filter(UploadSessionCol::Id.eq(session_id))
             .filter(UploadSessionCol::TenantId.eq(tenant_id))
+            .filter(UploadSessionCol::StagingKey.eq(&session.staging_key))
             .filter(Condition::any()
                 .add(UploadSessionCol::State.eq(UploadState::Pending.as_str()))
                 .add(Condition::all()
@@ -1188,7 +1268,7 @@ impl MediaService {
         let data = match self
             .storage
             .objects
-            .get(&Path::from(session.staging_key.as_str()))
+            .get(&staging_path)
             .await
         {
             Ok(result) => {
@@ -1351,6 +1431,7 @@ impl MediaService {
             .one(&transaction)
             .await?
             .ok_or(MediaError::NotFound(asset.id))?;
+        let source_path = owned_blob_path(&source_blob, &asset)?;
         if !source_blob.mime_type.starts_with("image/") {
             return Err(MediaError::UnsupportedMimeType(source_blob.mime_type));
         }
@@ -1365,7 +1446,7 @@ impl MediaService {
             .one(&transaction)
             .await?;
         let claimed = if let Some(existing) = existing {
-            if let Some(item) = self.ready_rendition_item_on(&transaction, &existing).await? {
+            if let Some(item) = self.ready_rendition_item_on(&transaction, &existing, &asset).await? {
                 transaction.commit().await?;
                 return Ok(item);
             }
@@ -1424,7 +1505,11 @@ impl MediaService {
         let rendition_id = claim.id;
         debug_assert_eq!(claim.attempt_id, Some(attempt_id));
 
-        let source_result: Result<bytes::Bytes> = async {
+        let output_format = input.recipe.output.extension();
+        let processing_started = std::time::Instant::now();
+        // Do not materialize the source while waiting for a worker slot.
+        // The loader is lazy and uses the same deadline as image processing.
+        let load_source = async {
             let expected = u64::try_from(source_blob.size)
                 .ok()
                 .filter(|size| (1..=DEFAULT_MAX_SIZE).contains(size))
@@ -1432,39 +1517,17 @@ impl MediaService {
                     declared: source_blob.mime_type.clone(),
                     reason: "rendition source size is outside the media limit".to_string(),
                 })?;
-            let result = self
-                .storage
-                .objects
-                .get(&Path::from(source_blob.object_key.as_str()))
-                .await?;
-            read_exact_media_body(result, expected, &source_blob.mime_type).await
-        }
-        .await;
-        let source = match source_result {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                self.mark_rendition_failed(input.tenant_id, rendition_id, attempt_id, &error.to_string())
-                    .await;
-                return Err(error);
+            let result = self.storage.objects.get(&source_path).await?;
+            let source = read_exact_media_body(result, expected, &source_blob.mime_type).await?;
+            if !hex::encode(Sha256::digest(&source)).eq_ignore_ascii_case(&source_blob.checksum_sha256) {
+                return Err(MediaError::InvalidMediaContent {
+                    declared: source_blob.mime_type.clone(),
+                    reason: "rendition source does not match immutable blob metadata".to_string(),
+                });
             }
+            Ok::<_, MediaError>(source)
         };
-        if i64::try_from(source.len()).ok() != Some(source_blob.size)
-            || !hex::encode(Sha256::digest(&source)).eq_ignore_ascii_case(&source_blob.checksum_sha256)
-        {
-            let error = MediaError::InvalidMediaContent {
-                declared: source_blob.mime_type.clone(),
-                reason: "rendition source does not match immutable blob metadata".to_string(),
-            };
-            self.mark_rendition_failed(input.tenant_id, rendition_id, attempt_id, &error.to_string()).await;
-            return Err(error);
-        }
-        let output_format = input.recipe.output.extension();
-        let processing_started = std::time::Instant::now();
-        let output = match self
-            .image_worker
-            .process(source.to_vec(), input.recipe)
-            .await
-        {
+        let output = match self.image_worker.process_loaded(load_source, input.recipe).await {
             Ok(output) => output,
             Err(error) => {
                 rustok_telemetry::metrics::record_media_rendition(
@@ -1474,7 +1537,7 @@ impl MediaService {
                 );
                 self.mark_rendition_failed(input.tenant_id, rendition_id, attempt_id, &error.to_string())
                     .await;
-                return Err(error.into());
+                return Err(error);
             }
         };
 
@@ -1596,7 +1659,7 @@ impl MediaService {
                         .await?
                         .ok_or(MediaError::NotFound(rendition_id))?;
                     if rendition.result_blob_id == Some(result_blob_id)
-                        && let Some(item) = self.ready_rendition_item_on(&self.db, &rendition).await?
+                        && let Some(item) = self.ready_rendition_item_on(&self.db, &rendition, &asset).await?
                     {
                         return Ok(item);
                     }
@@ -1655,6 +1718,7 @@ impl MediaService {
         &self,
         connection: &impl ConnectionTrait,
         rendition: &crate::entities::rendition::Model,
+        asset: &crate::entities::asset::Model,
     ) -> Result<Option<MediaRenditionItem>> {
         if rendition.state != RenditionState::Ready.as_str() {
             return Ok(None);
@@ -1671,7 +1735,7 @@ impl MediaService {
         else {
             return Ok(None);
         };
-        let path = Path::from(blob.object_key.as_str());
+        let path = owned_blob_path(&blob, asset)?;
         Ok(Some(MediaRenditionItem {
             id: rendition.id,
             asset_id: rendition.asset_id,
@@ -1748,7 +1812,7 @@ impl MediaService {
             .await?
             .ok_or(MediaError::NotFound(id))?;
         let blob = blob.ok_or(MediaError::NotFound(id))?;
-        Ok(self.to_item(asset, blob))
+        self.to_item(asset, blob)
     }
 
     /// Returns the opaque base-resource revision used by translation CAS.
@@ -1822,7 +1886,7 @@ impl MediaService {
         Ok((
             rows.into_iter()
                 .filter_map(|(asset, blob)| blob.map(|blob| self.to_item(asset, blob)))
-                .collect(),
+                .collect::<Result<Vec<_>>>()?,
             total,
         ))
     }
@@ -1862,7 +1926,7 @@ impl MediaService {
             .one(&self.db)
             .await?
             .ok_or(MediaError::NotFound(image_id))?;
-        Ok(self.to_item(asset, blob.ok_or(MediaError::NotFound(image_id))?))
+        self.to_item(asset, blob.ok_or(MediaError::NotFound(image_id))?)
     }
 
     pub async fn list_by_module(
@@ -1893,7 +1957,7 @@ impl MediaService {
         Ok((
             rows.into_iter()
                 .filter_map(|(asset, blob)| blob.map(|blob| self.to_item(asset, blob)))
-                .collect(),
+                .collect::<Result<Vec<_>>>()?,
             total,
         ))
     }
@@ -2665,6 +2729,7 @@ impl MediaService {
                 .filter(WriteIntentCol::Id.eq(intent.id))
                 .filter(WriteIntentCol::TenantId.eq(intent.tenant_id))
                 .filter(WriteIntentCol::State.eq(&intent.state))
+                .filter(WriteIntentCol::ObjectKey.eq(&intent.object_key))
                 .filter(WriteIntentCol::UpdatedAt.eq(intent.updated_at))
                 .exec(&self.db)
                 .await?;
@@ -2690,6 +2755,7 @@ impl MediaService {
                     let removed = WriteIntentEntity::delete_many()
                         .filter(WriteIntentCol::Id.eq(intent.id))
                         .filter(WriteIntentCol::TenantId.eq(intent.tenant_id))
+                        .filter(WriteIntentCol::ObjectKey.eq(&intent.object_key))
                         .filter(WriteIntentCol::State.eq(OBJECT_WRITE_CLEANUP_PENDING))
                         .exec(&self.db)
                         .await?;
@@ -2776,9 +2842,38 @@ impl MediaService {
         rows: Vec<blob::Model>,
     ) -> Result<MediaReconciliationReport> {
         let mut report = MediaReconciliationReport::default();
+        // Batch owner metadata lookups instead of one query per blob. Use
+        // bounded IN lists for both SQLite and PostgreSQL.
+        let mut owners = std::collections::HashMap::new();
+        for batch in rows.chunks(100) {
+            for asset in AssetEntity::find()
+                .filter(AssetCol::Id.is_in(batch.iter().map(|row| row.asset_id)))
+                .all(&self.db).await?
+            {
+                owners.insert(asset.id, asset);
+            }
+        }
         for row in rows {
             report.inspected += 1;
-            let path = Path::from(row.object_key.as_str());
+            let path = match owners.get(&row.asset_id)
+                .ok_or_else(invalid_object_identity)
+                .and_then(|asset| owned_blob_path(&row, asset))
+            {
+                Ok(path) => path,
+                Err(_) => {
+                    let error = object_store::Error::Generic {
+                        store: "Media",
+                        source: Box::new(std::io::Error::other(
+                            "Media object key does not match owner identity",
+                        )),
+                    };
+                    if self.record_blob_reconciliation_retry(&row, &error).await? {
+                        report.retry_later += 1;
+                        tracing::warn!(blob_id = %row.id, "Media reconciliation rejected invalid object identity");
+                    }
+                    continue;
+                }
+            };
             if row.state == BlobState::DeletePending.as_str() {
                 match self.delete_and_confirm_absence(&path).await {
                     Ok(()) => {
@@ -3038,6 +3133,22 @@ impl MediaService {
                 .one(&transaction)
                 .await?
                 .ok_or(MediaError::NotFound(candidate.id))?;
+            let path = match owned_staging_path(&session) {
+                Ok(path) => path,
+                Err(_) => {
+                    UploadSessionEntity::update_many()
+                        .col_expr(UploadSessionCol::UpdatedAt, sea_orm::sea_query::Expr::value(std::cmp::max(Utc::now().fixed_offset(), session.updated_at)))
+                        .col_expr(UploadSessionCol::LastError, sea_orm::sea_query::Expr::value(Some("Media staging key does not match owner identity".to_string())))
+                        .filter(UploadSessionCol::Id.eq(session.id))
+                        .filter(UploadSessionCol::TenantId.eq(session.tenant_id))
+                        .exec(&transaction)
+                        .await?;
+                    transaction.commit().await?;
+                    report.retry_later += 1;
+                    tracing::warn!(upload_session_id = %session.id, "Media staging cleanup rejected invalid object identity");
+                    continue;
+                }
+            };
             let completed = AssetEntity::find()
                 .filter(AssetCol::TenantId.eq(session.tenant_id))
                 .filter(AssetCol::UploadSessionId.eq(session.id))
@@ -3067,12 +3178,13 @@ impl MediaService {
             transaction.commit().await?;
 
             // No object-store I/O while holding the SQL write fence.
-            match self.delete_and_confirm_absence(&Path::from(session.staging_key.as_str())).await {
+            match self.delete_and_confirm_absence(&path).await {
                 Ok(()) => {
                     let deleted = UploadSessionEntity::update_many()
                         .col_expr(UploadSessionCol::StagingDeletedAt, sea_orm::sea_query::Expr::value(Some(Utc::now().fixed_offset())))
                         .filter(UploadSessionCol::Id.eq(session.id))
                         .filter(UploadSessionCol::TenantId.eq(session.tenant_id))
+                        .filter(UploadSessionCol::StagingKey.eq(&session.staging_key))
                         .filter(needs_cleanup())
                         .exec(&self.db)
                         .await?;
@@ -3093,7 +3205,7 @@ impl MediaService {
         Ok(report)
     }
 
-    fn to_item(&self, asset: crate::entities::asset::Model, blob: blob::Model) -> MediaItem {
+    fn to_item(&self, asset: crate::entities::asset::Model, blob: blob::Model) -> Result<MediaItem> {
         media_item_from_storage(&self.storage, asset, blob)
     }
 }
@@ -3263,6 +3375,43 @@ mod tests {
             "evil.png"
         );
         assert_eq!(normalize_original_name("...", "jpg"), "upload.jpg");
+    }
+
+    #[test]
+    fn row_locator_requires_exact_identity_zone_and_creation_date() {
+        use rustok_storage::{ObjectKey, ObjectScope, ObjectZone};
+        let tenant = Uuid::new_v4();
+        let id = Uuid::new_v4();
+        let now = Utc::now();
+        for scope in [
+            ObjectScope::Tenant(tenant),
+            ObjectScope::TenantModule { tenant_id: tenant, module: "general".into() },
+        ] {
+            let key = ObjectKey::chronological(
+                "media", ObjectZone::Staging, scope, now, id, "upload",
+            ).unwrap();
+            let raw = key.to_string();
+            let date = now.fixed_offset();
+            assert_eq!(
+                super::canonical_row_path(tenant, id, ObjectZone::Staging, date, &raw),
+                Some(key.into_path()),
+            );
+            assert!(super::canonical_row_path(
+                Uuid::new_v4(), id, ObjectZone::Staging, date, &raw,
+            ).is_none());
+            assert!(super::canonical_row_path(
+                tenant, Uuid::new_v4(), ObjectZone::Staging, date, &raw,
+            ).is_none());
+            assert!(super::canonical_row_path(
+                tenant, id, ObjectZone::Objects, date, &raw,
+            ).is_none());
+            assert!(super::canonical_row_path(
+                tenant, id, ObjectZone::Staging, date - chrono::Duration::days(1), &raw,
+            ).is_none());
+            assert!(super::canonical_row_path(
+                tenant, id, ObjectZone::Staging, date, &raw.replace(".upload", ".png"),
+            ).is_none());
+        }
     }
 
     #[test]

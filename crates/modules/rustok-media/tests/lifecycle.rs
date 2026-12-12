@@ -393,6 +393,88 @@ async fn reconciliation_marks_missing_blob_and_preserves_database_evidence() {
 }
 
 #[tokio::test]
+async fn corrupt_blob_locator_cannot_read_or_delete_another_tenants_object() {
+    use sea_orm::{ActiveModelTrait, Set};
+    let (database, storage, _directory) = test_runtime().await;
+    let tenant = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    seed_tenant(&database, tenant).await;
+    seed_tenant(&database, other).await;
+    let service = MediaService::new(database.clone(), storage.clone());
+    let own = service.upload(png_upload(tenant)).await.unwrap();
+    // The unique object-key constraint prevents assigning another tracked
+    // row's locator directly. Model a foreign physical object without a row.
+    let foreign_key = rustok_storage::ObjectKey::chronological(
+        "media", rustok_storage::ObjectZone::Objects,
+        rustok_storage::ObjectScope::Tenant(other), chrono::Utc::now(),
+        Uuid::new_v4(), "png",
+    ).unwrap();
+    let foreign_path = foreign_key.into_path();
+    storage.objects.put(&foreign_path, png_upload(other).data.into()).await.unwrap();
+    let own_blob = blob::Entity::find()
+        .filter(blob::Column::AssetId.eq(own.id))
+        .one(&database).await.unwrap().unwrap();
+    let checksum = own_blob.checksum_sha256.clone();
+    let id = own_blob.id;
+    let mut corrupt: blob::ActiveModel = own_blob.into();
+    corrupt.object_key = Set(foreign_path.to_string());
+    corrupt.update(&database).await.unwrap();
+
+    assert!(service.get(tenant, own.id).await.is_err());
+    let public = rustok_media::MediaPublicImageService::new(database.clone(), storage.clone());
+    assert!(public.read_public_image(tenant, own.id, &checksum).await.is_err());
+
+    assert!(storage.objects.head(&foreign_path).await.is_ok());
+    service.delete(tenant, own.id).await.unwrap();
+    let report = service.reconcile_storage(tenant, 100).await.unwrap();
+    assert!(report.retry_later > 0);
+    assert!(storage.objects.head(&foreign_path).await.is_ok());
+    let row = blob::Entity::find_by_id(id).one(&database).await.unwrap().unwrap();
+    assert_eq!(row.state, BlobState::DeletePending.as_str());
+    assert!(row.deleted_at.is_none());
+}
+
+#[tokio::test]
+async fn wrong_module_locator_is_not_delivery_or_cleanup_authority() {
+    use sea_orm::{ActiveModelTrait, Set};
+    use rustok_storage::{ObjectKey, ObjectScope, ObjectZone};
+
+    let (database, storage, _directory) = test_runtime().await;
+    let tenant = Uuid::new_v4();
+    seed_tenant(&database, tenant).await;
+    let service = MediaService::new(database.clone(), storage.clone());
+    let own = service.upload(png_upload(tenant)).await.unwrap();
+    let row = blob::Entity::find()
+        .filter(blob::Column::AssetId.eq(own.id))
+        .one(&database).await.unwrap().unwrap();
+    let id = row.id;
+    let checksum = row.checksum_sha256.clone();
+    let wrong = ObjectKey::chronological(
+        "media", ObjectZone::Objects,
+        ObjectScope::TenantModule { tenant_id: tenant, module: "other-module".into() },
+        row.created_at.with_timezone(&chrono::Utc), id, "png",
+    ).unwrap().into_path();
+    storage.objects.put(&wrong, png_upload(tenant).data.into()).await.unwrap();
+    let mut corrupt: blob::ActiveModel = row.into();
+    corrupt.object_key = Set(wrong.to_string());
+    corrupt.update(&database).await.unwrap();
+
+    assert!(service.get(tenant, own.id).await.is_err());
+    let public = rustok_media::MediaPublicImageService::new(database.clone(), storage.clone());
+    assert!(public.read_public_image(tenant, own.id, &checksum).await.is_err());
+    let inventory = service.inventory_storage(tenant, 10).await.unwrap();
+    assert!(inventory.counts.get(&rustok_media::storage_inventory::InventoryFinding::MetadataConflict)
+        .copied().unwrap_or_default() >= 1);
+    service.delete(tenant, own.id).await.unwrap();
+    let report = service.reconcile_storage(tenant, 100).await.unwrap();
+    assert!(report.retry_later > 0);
+    assert!(storage.objects.head(&wrong).await.is_ok());
+    let row = blob::Entity::find_by_id(id).one(&database).await.unwrap().unwrap();
+    assert_eq!(row.state, BlobState::DeletePending.as_str());
+    assert!(row.deleted_at.is_none());
+}
+
+#[tokio::test]
 async fn storage_inventory_is_read_only_and_scoped_even_with_small_sample_limit() {
     use rustok_media::{entities::object_write_intent, storage_inventory::{InventoryFinding, UnconfirmedPutObservation}};
     use rustok_storage::{ObjectKey, ObjectScope, ObjectZone};

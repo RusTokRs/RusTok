@@ -48,6 +48,10 @@ Index, connector and journal migrations, a disposable logical WAL slot
 and distinct broker streams. It projects one relation revision per generation
 through the selected physical group, checks refusal before the atomic release
 and for an incorrect observation, then verifies global successor settlement
-and retained owner completion evidence. The first run is pending; this is
-not evidence of a combined Forum/Module Build cutover or of Social Graph
-retirement yet.
+and retained owner completion evidence. [CI run 48961193322](https://github.com/RusTokRs/RusTok/actions/runs/48961193322)
+passed the ten existing cases but could not compile the source-route CLI:
+SHA-256 0.11 digest arrays do not implement `LowerHex`. The CLI now encodes
+individual bytes as two lowercase hexadecimal digits; the exact-byte digest
+regression remains applicable. The new live owner case has not yet executed.
+This is not evidence of a combined Forum/Module Build cutover or of Social
+Graph retirement.

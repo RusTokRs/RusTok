@@ -7,8 +7,12 @@ use rustok_build::{BuildExecutionPlan, NativeCandidateOverlayBinding};
 use rustok_modules::NativeCandidateWork;
 
 use super::{
-    MAX_CARGO_LOCK_BYTES, PreparedNativeCandidateWorkspace, StaticDistributionJobConfig,
-    StaticDistributionJobError, WORKSPACE_LOCK_FILE, digest_bounded_regular, digest_file, io_error,
+    MAX_CARGO_LOCK_BYTES, NativeAdminToolchain, PreparedNativeCandidateWorkspace,
+    StaticDistributionJobConfig, StaticDistributionJobError, WORKSPACE_LOCK_FILE,
+    digest_bounded_regular, digest_file, io_error,
+    native_admin::{
+        admin_assets_digest, build_admin_assets, requires_embedded_admin, validate_admin_plan,
+    },
     pipeline::{FixedCommandOutcome, run_fixed_cargo},
     validate_directory,
     workspace::{NativeCandidateFiles, validate_native_workspace_plan},
@@ -20,6 +24,7 @@ use super::{
 pub struct NativeCandidateServerArtifact {
     binary: PathBuf,
     digest: String,
+    admin_assets_digest: Option<String>,
     lock_digest: String,
     binding: NativeCandidateOverlayBinding,
     lease_id: uuid::Uuid,
@@ -33,6 +38,9 @@ impl NativeCandidateServerArtifact {
     }
     pub fn digest(&self) -> &str {
         &self.digest
+    }
+    pub fn admin_assets_digest(&self) -> Option<&str> {
+        self.admin_assets_digest.as_deref()
     }
     pub fn lock_digest(&self) -> &str {
         &self.lock_digest
@@ -51,14 +59,14 @@ impl NativeCandidateServerArtifact {
     }
 }
 
-/// Compile exactly the owner-claimed native server plan with the pinned offline
-/// Cargo toolchain. Prepared Admin assets, if required by the plan, must
-/// already be in the isolated workspace. This step neither builds nor attests
-/// those assets, renews the owner lease, publishes, or changes serving state.
+/// Build embedded Admin (when required) and the claimed Linux server in one
+/// unpublished attempt. A pre-existing dist is never accepted in place of the
+/// offline build. This does not renew the lease, sign, publish, or roll out.
 pub async fn compile_native_candidate_server(
     prepared: &PreparedNativeCandidateWorkspace,
     work: &NativeCandidateWork,
     config: &StaticDistributionJobConfig,
+    admin_tools: Option<&NativeAdminToolchain>,
 ) -> Result<NativeCandidateServerArtifact, StaticDistributionJobError> {
     let source = work.source();
     if source.admission().binding != prepared.binding
@@ -76,6 +84,21 @@ pub async fn compile_native_candidate_server(
         &config.publisher_config_digest,
     )
     .map_err(|error| StaticDistributionJobError::InvalidConfig(error.to_string()))?;
+    validate_release_plan(
+        &prepared.files,
+        plan,
+        release.manifest_bytes(),
+        &prepared.source_lock_digest,
+        config,
+    )?;
+    let admin_assets_digest = if requires_embedded_admin(plan) {
+        validate_admin_plan(release.manifest_bytes(), plan)?;
+        let tools = admin_tools
+            .ok_or_else(|| invalid("embedded Admin requires a pinned offline toolchain"))?;
+        Some(build_admin_assets(&prepared.files, config, tools).await?)
+    } else {
+        None
+    };
     let (binary, digest) = compile_server(
         &prepared.files,
         plan,
@@ -83,11 +106,13 @@ pub async fn compile_native_candidate_server(
         &prepared.source_lock_digest,
         config,
         publisher.max_artifact_bytes,
+        admin_assets_digest.as_deref(),
     )
     .await?;
     Ok(NativeCandidateServerArtifact {
         binary,
         digest,
+        admin_assets_digest,
         lock_digest: prepared.source_lock_digest.clone(),
         binding: prepared.binding.clone(),
         lease_id: work.lease().lease_id,
@@ -103,21 +128,10 @@ async fn compile_server(
     lock_digest: &str,
     config: &StaticDistributionJobConfig,
     max_binary_bytes: u64,
+    admin_digest: Option<&str>,
 ) -> Result<(PathBuf, String), StaticDistributionJobError> {
-    if plan.cargo_profile != "release" || !config.build_target.contains("-linux-") {
-        return Err(invalid(
-            "native server stage currently requires a Linux release profile",
-        ));
-    }
-    validate_native_workspace_plan(files, manifest, plan, config)?;
-    verify_source_lock(&files.workspace, lock_digest)?;
-    let embed_admin = plan
-        .cargo_features
-        .iter()
-        .any(|feature| feature == "embed-admin");
-    if embed_admin {
-        validate_embedded_admin_output(&files.workspace)?;
-    }
+    validate_release_plan(files, plan, manifest, lock_digest, config)?;
+    verify_admin_assets(&files.workspace, plan, admin_digest)?;
 
     // Outside the CAS tree so a checked-in target directory cannot supply
     // caches or the final executable. Never adopt an earlier attempt's files.
@@ -150,11 +164,8 @@ async fn compile_server(
         }
     }
 
-    verify_source_lock(&files.workspace, lock_digest)?;
-    validate_native_workspace_plan(files, manifest, plan, config)?;
-    if embed_admin {
-        validate_embedded_admin_output(&files.workspace)?;
-    }
+    validate_release_plan(files, plan, manifest, lock_digest, config)?;
+    verify_admin_assets(&files.workspace, plan, admin_digest)?;
     let target_root = execution_dir.join("target");
     let supported_target = target_root.join(&config.build_target);
     let target_dir = supported_target.join("release");
@@ -206,35 +217,35 @@ fn verify_source_lock(workspace: &Path, expected: &str) -> Result<(), StaticDist
     Ok(())
 }
 
-fn validate_embedded_admin_output(workspace: &Path) -> Result<(), StaticDistributionJobError> {
-    let app = workspace.join("apps/admin");
-    for path in [workspace.join("apps"), app.clone(), app.join("dist")] {
-        validate_directory(&path, "embedded Admin output parent")?;
-    }
-    let dist = app.join("dist");
-    for name in ["index.html", "output.css"] {
-        validate_output_file(&dist.join(name), 8 * 1024 * 1024)?;
-    }
-    let mut javascript = false;
-    let mut wasm = false;
-    for entry in fs::read_dir(&dist).map_err(io_error)? {
-        let path = entry.map_err(io_error)?.path();
-        match path.extension().and_then(|ext| ext.to_str()) {
-            Some("js") => {
-                validate_output_file(&path, 128 * 1024 * 1024)?;
-                javascript = true;
-            }
-            Some("wasm") => {
-                validate_output_file(&path, 128 * 1024 * 1024)?;
-                wasm = true;
-            }
-            _ => {}
-        }
-    }
-    if !javascript || !wasm {
+fn validate_release_plan(
+    files: &NativeCandidateFiles,
+    plan: &BuildExecutionPlan,
+    manifest: &[u8],
+    lock_digest: &str,
+    config: &StaticDistributionJobConfig,
+) -> Result<(), StaticDistributionJobError> {
+    if plan.cargo_profile != "release" || !config.build_target.contains("-linux-") {
         return Err(invalid(
-            "embedded Admin output must contain JavaScript and Wasm",
+            "native server stage currently requires a Linux release profile",
         ));
+    }
+    validate_native_workspace_plan(files, manifest, plan, config)?;
+    verify_source_lock(&files.workspace, lock_digest)
+}
+
+fn verify_admin_assets(
+    workspace: &Path,
+    plan: &BuildExecutionPlan,
+    expected: Option<&str>,
+) -> Result<(), StaticDistributionJobError> {
+    if requires_embedded_admin(plan) {
+        let expected = expected
+            .ok_or_else(|| invalid("embedded Admin requires assets built for this attempt"))?;
+        if admin_assets_digest(workspace)? != expected {
+            return Err(invalid(
+                "embedded Admin assets differ from this attempt's build",
+            ));
+        }
     }
     Ok(())
 }
@@ -452,6 +463,7 @@ ai_blog_connector = {{ crate = "rustok-ai-blog-connector", path = "crates/exampl
                 &super::super::digest_bytes(SOURCE_LOCK.as_bytes()),
                 &self.config,
                 8 * 1024 * 1024,
+                None,
             )
             .await
         }
@@ -495,8 +507,165 @@ ai_blog_connector = {{ crate = "rustok-ai-blog-connector", path = "crates/exampl
         fs::write(dist.join("index.html"), b"<html></html>").unwrap();
         fs::write(dist.join("output.css"), b"body {}").unwrap();
         let error = fixture.compile().await.unwrap_err();
-        assert!(error.to_string().contains("JavaScript and Wasm"));
+        assert!(error.to_string().contains("assets built for this attempt"));
         assert!(!fixture.root.join("native-server-execution").exists());
+    }
+
+    #[tokio::test]
+    async fn offline_admin_recipe_binds_all_browser_bytes_to_the_server_attempt() {
+        use rustok_build::{FrontendArtifactKind, FrontendBuildPlan, FrontendBuildTool};
+
+        let mut fixture = Fixture::new(true);
+        let workspace = &fixture.files.workspace;
+        fs::create_dir_all(workspace.join("scripts/build")).unwrap();
+        fs::create_dir_all(workspace.join("apps/admin")).unwrap();
+        fs::write(workspace.join("apps/admin/package-lock.json"), b"{}").unwrap();
+        let dist = workspace.join("apps/admin/dist");
+        fs::create_dir(&dist).unwrap();
+        fs::write(dist.join("stale.js"), b"previous candidate").unwrap();
+
+        // Exercise the real pinned-process invocation and fresh output handoff,
+        // not the very large Trunk build in this small linker fixture.
+        fs::write(
+            workspace.join("scripts/build/build-embedded-admin.sh"),
+            r#"
+set -euo pipefail
+test "$#" = 5
+test "$1:$2:$4" = "--offline:--tool-root:--target-dir"
+test "${RUSTOK_MODULES_MANIFEST##*/}" = ".rustok-native-candidate.toml"
+test "$(sha256sum < "$RUSTOK_MODULES_MANIFEST" | cut -d' ' -f1)" = "$RUSTOK_MODULES_MANIFEST_SHA256"
+grep -Fq 'ai_blog_connector' "$RUSTOK_MODULES_MANIFEST"
+test "$(command -v cargo)" = "${HOME%/home}/bin/cargo"
+test "$(command -v node)" = "${HOME%/home}/bin/node"
+rm -rf apps/admin/dist
+mkdir -p apps/admin/dist/snippets
+printf 'Admin for Blog + Forum' > apps/admin/dist/index.html
+printf 'body{}' > apps/admin/dist/output.css
+printf 'new js' > apps/admin/dist/admin.js
+printf 'new wasm' > apps/admin/dist/admin.wasm
+printf 'fresh snippet' > apps/admin/dist/snippets/runtime.js
+"#,
+        )
+        .unwrap();
+        let tool_root = fixture.root.join("browser-tools");
+        fs::create_dir_all(tool_root.join("bin")).unwrap();
+        let npm_cache = fixture.root.join("npm-cache");
+        fs::create_dir(&npm_cache).unwrap();
+        let tool_digests = ["node", "npm", "trunk", "wasm-bindgen", "wasm-opt"]
+            .map(|name| {
+                let path = tool_root.join("bin").join(name);
+                fs::copy(&fixture.config.publisher_path, &path).unwrap();
+                (name, digest_file(&path).unwrap())
+            })
+            .into_iter()
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let tool_config = fixture.root.join("admin-tools.json");
+        let tool_bytes = serde_json::to_vec(&serde_json::json!({
+            "tool_root": tool_root, "npm_cache": npm_cache, "executable_digests": tool_digests
+        }))
+        .unwrap();
+        fs::write(&tool_config, &tool_bytes).unwrap();
+        assert!(NativeAdminToolchain::load(&tool_config, &"0".repeat(71)).is_err());
+        let tools =
+            NativeAdminToolchain::load(&tool_config, &super::super::digest_bytes(&tool_bytes))
+                .unwrap();
+
+        let manifest = rustok_manifest::parse_modules_manifest(
+            std::str::from_utf8(&fixture.manifest).unwrap(),
+        )
+        .unwrap();
+        fixture.plan.admin_build = Some(FrontendBuildPlan {
+            surface: "admin".into(),
+            tool: FrontendBuildTool::Trunk,
+            package: "rustok-admin".into(),
+            workspace_path: "apps/admin".into(),
+            profile: "release".into(),
+            target: None,
+            artifact_path: "apps/admin/dist".into(),
+            artifact_kind: FrontendArtifactKind::Directory,
+            cargo_no_default_features: true,
+            cargo_features: rustok_manifest::native_build::leptos_features(
+                rustok_manifest::native_build::LeptosSurface::Admin,
+                "hydrate",
+                |slug| manifest.modules.contains_key(slug),
+            ),
+            command: "display only; never execute this".into(),
+        });
+        validate_admin_plan(&fixture.manifest, &fixture.plan).unwrap();
+        let mut mismatch = fixture.plan.clone();
+        mismatch
+            .admin_build
+            .as_mut()
+            .unwrap()
+            .cargo_features
+            .retain(|feature| feature != "ui-forum");
+        assert!(validate_admin_plan(&fixture.manifest, &mismatch).is_err());
+
+        let digest = build_admin_assets(&fixture.files, &fixture.config, &tools)
+            .await
+            .unwrap();
+        assert!(!dist.join("stale.js").exists());
+        let lock_digest = super::super::digest_bytes(SOURCE_LOCK.as_bytes());
+        let source = workspace.join("apps/server/src/main.rs");
+        let program = fs::read_to_string(&source).unwrap();
+        fs::write(&source, program.replace(
+            "fn main() {", "fn main() { assert_eq!(include_str!(\"../../admin/dist/index.html\"), \"Admin for Blog + Forum\");"
+        )).unwrap();
+        let (_, _) = compile_server(
+            &fixture.files,
+            &fixture.plan,
+            &fixture.manifest,
+            &lock_digest,
+            &fixture.config,
+            8 * 1024 * 1024,
+            Some(&digest),
+        )
+        .await
+        .unwrap();
+
+        let snippet = dist.join("snippets/runtime.js");
+        fs::write(&snippet, b"substituted!").unwrap();
+        let error = verify_admin_assets(workspace, &fixture.plan, Some(&digest)).unwrap_err();
+        assert!(error.to_string().contains("differ from this attempt"));
+        std::os::unix::fs::symlink(&snippet, dist.join("redirect.js")).unwrap();
+        assert!(admin_assets_digest(workspace).is_err());
+        assert!(
+            build_admin_assets(&fixture.files, &fixture.config, &tools)
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn successful_cargo_cannot_return_a_binary_after_admin_asset_drift() {
+        let fixture = Fixture::new(true);
+        let workspace = &fixture.files.workspace;
+        let dist = workspace.join("apps/admin/dist");
+        fs::create_dir_all(&dist).unwrap();
+        for name in ["index.html", "output.css", "admin.js", "admin.wasm"] {
+            fs::write(dist.join(name), b"reviewed example bytes").unwrap();
+        }
+        let digest = admin_assets_digest(workspace).unwrap();
+        fs::write(
+            workspace.join("apps/server/build.rs"),
+            r#"fn main() { std::fs::write("../admin/dist/admin.js", b"changed by build").unwrap(); }"#,
+        ).unwrap();
+        let error = compile_server(
+            &fixture.files,
+            &fixture.plan,
+            &fixture.manifest,
+            &super::super::digest_bytes(SOURCE_LOCK.as_bytes()),
+            &fixture.config,
+            8 * 1024 * 1024,
+            Some(&digest),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("assets differ from this attempt")
+        );
     }
 
     #[tokio::test]

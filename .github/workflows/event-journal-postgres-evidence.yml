@@ -16,6 +16,7 @@ on:
       - "crates/modules/rustok-events-module/src/outbox_metrics.rs"
       - "crates/modules/rustok-events-module/src/publisher.rs"
       - "crates/libs/rustok-outbox-storage/src/transport.rs"
+      - "crates/modules/rustok-social-graph/src/bin/source_route.rs"
       - "crates/modules/rustok-social-graph/src/index_consumer.rs"
       - "crates/modules/rustok-social-graph/src/index_dlq_receipt.rs"
       - "crates/modules/rustok-social-graph/src/migrations/**"

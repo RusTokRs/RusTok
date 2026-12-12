@@ -256,7 +256,7 @@ fn digest_reader(reader: &mut impl Read) -> Result<String, String> {
     if !nonempty {
         return Err("Reviewed evidence file must not be empty.".into());
     }
-    Ok(format!("{:x}", hasher.finalize()))
+    Ok(hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 #[cfg(test)]

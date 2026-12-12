@@ -922,8 +922,11 @@ publisher re-resolution. The next case exercises the actual Social Graph
 physical owner selection, release and Index projection through both journal
 generations. It uses a separate disposable database and two dedicated
 streams; it deliberately checks owner omission and wrong observation refusal.
-The Social Graph result is pending, and the complete three-owner composition
-with Forum Search and Module Build remains to be exercised.
+[CI run 48961193322](https://github.com/RusTokRs/RusTok/actions/runs/48961193322)
+passed the ten existing cases, but the Social Graph case did not start due to
+a SHA-256 0.11 formatting compilation error in the source-route CLI. The
+digest encoding is corrected; a successful new run is still required.
+The complete three-owner composition remains to be exercised.
 
 ### Forum Search owner handover evidence
 
@@ -943,6 +946,76 @@ handover. This is a Forum-only owner fixture, not full three-owner evidence.
 cargo test --locked -p rustok-server --no-default-features --features mod-forum --lib forum_search_owner_rebind_requires_exact_settled_checkpoint -- --ignored --nocapture --test-threads=1
 ```
 
-Source authored; compilation and execution are pending. The existing Social
+Source authored; compilation and execution are pending. The Social
 Graph CI run is independent. Do not use this unexecuted fixture as production
 release or retirement evidence.
+
+### Module Build cursor admission
+
+The independent dispatcher now checks journal generation before and after
+polling and retains the exact publication verification transaction through
+the actual broker ACK. Previously the transaction committed before the ACK,
+leaving an offline settlement race. The existing PostgreSQL
+`journal_consumer_operation_excludes_offline_settlement_and_retirement`
+regression now exercises the publication verification path with a real
+ModuleBuildQueued envelope and retained legacy publication hash. It checks
+both lock directions and retirement refusal. The fence does not span remote
+worker execution. Full live Module Build owner handover and the three-owner
+composition remain unverified.
+
+### Module Build owner handover evidence
+
+The ignored host test `module_build_owner_rebind_preserves_terminal_results`
+uses the real server settlement adapter, the two production queue migrations,
+the database-selected Events publisher, the production independent Iggy
+dispatcher and real PostgreSQL WAL. Only the remote build worker is replaced
+with a deterministic cancelled-result port; it checks that a live claim
+still blocks owner settlement before returning. The test uses distinct
+tenants and broker streams, verifies the queued/live/terminal owner
+lifecycle, idempotent submission and terminal redelivery, closed successor
+and wrong-observation refusal, exact host completions for queue and result
+events and global settlement. A deliberately undersized owner inventory
+must fail. It does not execute Cargo, test the remote mTLS worker, or retire
+the successor.
+
+Use a fresh disposable database named `journal_build_owner` and the
+existing journal fixture environment variables. The dispatcher is a
+server dev-dependency only; no production dependency is added.
+
+```sh
+cargo test --locked -p rustok-server --no-default-features --features mod-forum,mod-social_graph --lib module_build_owner_rebind_preserves_terminal_results -- --ignored --nocapture --test-threads=1
+```
+
+The source scenario has not yet been compiled or executed. It is not
+production cutover evidence or proof of the three-owner composition.
+
+### Three-owner journal retirement evidence
+
+The ignored server scenario `three_owners_rebind_release_retire_to_outbox`
+composes the actual three settlement adapters and exact manifest group
+inventory, with a single disposable PostgreSQL WAL slot and two broker
+streams. Each generation submits and settles a real Module Build queue
+request (deterministic remote worker port), publishes a Social Graph typed
+relation fact and executes a Forum category command through Taxonomy.
+Both domain consumers must account for unrelated events on their shared
+topic before the offline boundary is accepted.
+
+The scenario deliberately leaves the Forum inbox unresolved after broker
+drain in each generation. The first refusal must not commit a namespace
+transition; the second must not retire the journal or change the publisher
+profile. It also exercises every omitted owner, a too-small build inventory,
+closed admission, wrong observation, exact release, all-owner settlement,
+atomic retirement and bounded host compaction. It checks retained Social
+Graph physical completions, Forum documents and exact head, build results
+and permanent publication identities. It does not run an actual remote
+build or test post-retirement owner delivery under Outbox.
+
+Use a fresh disposable database named `journal_three_owners` and the
+existing journal fixture environment variables:
+
+```sh
+cargo test --locked -p rustok-server --no-default-features --features mod-forum,mod-social_graph --lib three_owners_rebind_release_retire_to_outbox -- --ignored --nocapture --test-threads=1
+```
+
+Source authored; compilation and execution remain pending. The scenario
+does not constitute successful live cutover or production retirement evidence.
