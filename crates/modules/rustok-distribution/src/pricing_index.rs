@@ -35,7 +35,10 @@ pub use link_plan::{
 };
 
 mod link_projection;
-pub use link_projection::{base_price_link_index_schema, publish_base_price_index_links};
+pub use link_projection::{
+    base_price_link_index_schema, publish_base_price_index_links,
+    publish_base_price_index_scope_to_separate_store,
+};
 
 mod query_admission;
 pub use query_admission::{

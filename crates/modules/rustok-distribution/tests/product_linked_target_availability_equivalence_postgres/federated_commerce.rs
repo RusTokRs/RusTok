@@ -1,9 +1,14 @@
 //! Bounded, non-serving comparison of owner stock and canonical Price rows on
-//! two databases. A frozen Pricing witness is checked before Index page/count;
-//! it is not a distributed snapshot or a remote publisher for Price links.
+//! two databases. Exercise fenced publication of canonical Price rows and
+//! links, then check the bounded owner witness before Index page/count.
+//! This is a comparison, not serving admission or a distributed snapshot.
 use std::{collections::HashMap, future, time::Instant};
 
-use rustok_index::IndexQueryExecutionError;
+use rustok_distribution::pricing_index::{
+    BasePriceIndexLinkFenceError, base_price_link_index_schema,
+    publish_base_price_index_scope_to_separate_store,
+};
+use rustok_index::{IndexQueryExecutionError, MutationApplyOutcome};
 use rustok_inventory::services::public_channel::load_available_inventory_by_variant_for_public_channel;
 use rustok_test_utils::{
     create_postgres_database, drop_postgres_database_if_exists, postgres_database_url,
@@ -64,7 +69,7 @@ async fn exercise(owner: &DatabaseConnection, index: &TestDatabase) -> TestResul
          INSERT INTO prices (id, variant_id, currency_code, amount, amount_decimal) VALUES
             ('{}', '{VARIANT_A_ID}', 'USD', 2250, 22.50),
             ('{PRICE_B}', '{VARIANT_B_ID}', 'USD', 1525, 15.25),
-            ('{}', '{EXTRA_VARIANT_ID}', 'USD', 100, 1.00);",
+            ('{}', '{EXTRA_VARIANT_ID}', 'USD', 0, 0.00);",
             Uuid::from_u128(758),
             Uuid::from_u128(760),
         ))
@@ -115,7 +120,82 @@ async fn exercise(owner: &DatabaseConnection, index: &TestDatabase) -> TestResul
         BTreeSet::from(VARIANTS),
         "the bounded comparison must cover the entire candidate set"
     );
-    apply_base_price_index_snapshot(&index.mutation, &initial).await?;
+    let storage = Uuid::from_u128(761);
+    index
+        .mutation
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO index_storage_identity (singleton, storage_id) VALUES (true, $1)",
+            [storage.into()],
+        ))
+        .await?;
+    let budget = Duration::from_secs(10);
+    let publish = async |snapshot: &StorefrontVariantBasePriceSnapshot| {
+        publish_base_price_index_scope_to_separate_store(
+            owner,
+            &index.mutation,
+            storage,
+            snapshot,
+            budget,
+        )
+        .await
+    };
+
+    assert!(matches!(
+        publish_base_price_index_scope_to_separate_store(
+            owner,
+            &index.mutation,
+            Uuid::new_v4(),
+            &initial,
+            budget,
+        )
+        .await,
+        Err(BasePriceIndexLinkFenceError::Destination(_))
+    ));
+    index
+        .mutation
+        .execute_unprepared(
+            "ALTER TABLE index_entities ADD CONSTRAINT refuse_test_price_link
+         CHECK (entity_name <> 'variant-base-price-link')",
+        )
+        .await?;
+    assert!(matches!(
+        publish(&initial).await,
+        Err(BasePriceIndexLinkFenceError::Preparation(_))
+    ));
+    for table in ["index_entities", "index_links", "index_inbox"] {
+        let count = index
+            .query
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                format!("SELECT count(*) AS count FROM {table}"),
+            ))
+            .await?
+            .ok_or("missing Index rollback count")?
+            .try_get::<i64>("", "count")?;
+        assert_eq!(
+            count, 0,
+            "failed link publication left partial effects in {table}"
+        );
+    }
+    index
+        .mutation
+        .execute_unprepared("ALTER TABLE index_entities DROP CONSTRAINT refuse_test_price_link")
+        .await?;
+    let first = publish(&initial).await?;
+    assert_eq!(first.len(), VARIANTS.len());
+    assert!(
+        first
+            .iter()
+            .all(|outcome| matches!(outcome, MutationApplyOutcome::Applied { .. }))
+    );
+    let retry = publish(&initial).await?;
+    assert_eq!(retry.len(), VARIANTS.len());
+    assert!(
+        retry
+            .iter()
+            .all(|outcome| matches!(outcome, MutationApplyOutcome::Duplicate { .. }))
+    );
     let (registry, query) = build_query(index, &initial).await?;
     let port = PostgresIndexQueryPort::new(index.query.clone(), Arc::clone(&registry));
 
@@ -147,7 +227,7 @@ async fn exercise(owner: &DatabaseConnection, index: &TestDatabase) -> TestResul
         &initial,
         &quantities,
         &[
-            (Decimal::ONE, PRODUCT_A_ID),
+            (Decimal::ZERO, PRODUCT_A_ID),
             (Decimal::new(1525, 2), PRODUCT_B_ID),
         ],
     )
@@ -179,7 +259,7 @@ async fn exercise(owner: &DatabaseConnection, index: &TestDatabase) -> TestResul
                 if details.contains(STALE_WITNESS)),
             "stale Price must prevent page and count: {stale:?}",
         );
-        apply_base_price_index_snapshot(&index.mutation, &current).await?;
+        publish(&current).await?;
         published
             .send(())
             .map_err(|_| "admitted comparison stopped before publication")?;
@@ -196,7 +276,7 @@ async fn exercise(owner: &DatabaseConnection, index: &TestDatabase) -> TestResul
     assert_eq!(
         CursorCodec::decode_scoped_for_query(&cursor, &stock_filtered, port.registry())?
             .order_values,
-        [IndexValue::Decimal(Decimal::ONE)],
+        [IndexValue::Decimal(Decimal::ZERO)],
     );
 
     // A fresh snapshot must no longer accept the old witness.
@@ -206,14 +286,17 @@ async fn exercise(owner: &DatabaseConnection, index: &TestDatabase) -> TestResul
             if details.contains(STALE_WITNESS)),
         "the old Price witness must not be reused: {stale:?}",
     );
-    // An older snapshot must not resurrect the deleted price.
-    apply_base_price_index_snapshot(&index.mutation, &initial).await?;
+    // An older snapshot cannot publish either the deleted price or its old link.
+    assert!(matches!(
+        publish(&initial).await,
+        Err(BasePriceIndexLinkFenceError::NotCurrent)
+    ));
     compare_pages(
         &port,
         &query,
         &current,
         &quantities,
-        &[(Decimal::ONE, PRODUCT_A_ID)],
+        &[(Decimal::ZERO, PRODUCT_A_ID)],
     )
     .await?;
 
@@ -249,6 +332,7 @@ async fn build_query(
 ) -> TestResult<(Arc<SchemaRegistry>, IndexQuery)> {
     let schema = comparison_schema("standalone-product-price")?;
     let price = base_price_index_schema()?;
+    let scope = base_price_link_index_schema()?;
     let link = LinkName::new("prices")?;
     let id = FieldName::new("id")?;
     let variant = FieldName::new("variant_id")?;
@@ -267,13 +351,13 @@ async fn build_query(
         links: vec![IndexLink {
             name: link.clone(),
             source_fields: vec![id.clone()],
-            target_schema: price.reference.clone(),
+            target_schema: scope.reference.clone(),
             target_fields: vec![variant],
             cardinality: LinkCardinality::Many,
         }],
     };
     let mut registry = SchemaRegistry::new();
-    registry.register_batch([root.clone(), price.clone()])?;
+    registry.register_batch([root.clone(), scope.clone(), price])?;
     PostgresSchemaRegistrationStore::new(index.mutation.clone())
         .register(TENANT_ID, &root)
         .await?;
@@ -283,7 +367,7 @@ async fn build_query(
             .entry(row.item.product_id)
             .or_default()
             .push(LinkedEntityKey {
-                schema: price.reference.clone(),
+                schema: scope.reference.clone(),
                 entity_id: base_price_index_entity_id(
                     row.item.variant_id,
                     snapshot.channel_id(),
@@ -330,7 +414,7 @@ async fn build_query(
         fields: vec![FieldPath::new(id)],
         filter: None,
         order_by: vec![OrderExpr {
-            field: FieldPath::linked([link], FieldName::new("amount")?),
+            field: FieldPath::linked([link, LinkName::new("price")?], FieldName::new("amount")?),
             direction: OrderDirection::MinAsc,
         }],
         pagination: Pagination::Cursor {
@@ -357,10 +441,17 @@ fn stock_query(query: &IndexQuery, quantities: &HashMap<Uuid, i32>) -> TestResul
     }
     query.filter = Some(FilterExpr::AnyLinked {
         link: link.clone(),
-        predicate: Box::new(FilterExpr::In(
-            FieldPath::linked([link], FieldName::new("variant_id")?),
-            eligible,
-        )),
+        predicate: Box::new(FilterExpr::And(vec![
+            FilterExpr::In(
+                FieldPath::linked([link.clone()], FieldName::new("variant_id")?),
+                eligible,
+            ),
+            // Match an actual eligible price, including zero, not a confirmed absent edge.
+            FilterExpr::Gte(
+                FieldPath::linked([link, LinkName::new("price")?], FieldName::new("amount")?),
+                IndexValue::Decimal(Decimal::ZERO),
+            ),
+        ])),
     });
     Ok(query)
 }
@@ -427,7 +518,39 @@ async fn page_after_witness(
                         ],
                     ))
                     .await?;
-                if matched.is_none() {
+                let link = tx.query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT source.entity_id FROM index_entities source
+                     WHERE source.tenant_id = $1 AND source.module_name = 'rustok-pricing'
+                       AND source.entity_name = 'variant-base-price-link'
+                       AND source.schema_version = $2 AND source.entity_id = $3 AND source.locale_key = ''
+                       AND source.source_version = $4 AND NOT source.is_deleted
+                       AND (SELECT count(*) FROM index_links edge WHERE edge.tenant_id = source.tenant_id
+                             AND edge.source_module = source.module_name
+                             AND edge.source_entity = source.entity_name
+                             AND edge.source_schema_version = source.schema_version
+                             AND edge.source_entity_id = source.entity_id AND edge.source_locale_key = ''
+                           ) = CASE WHEN $5 THEN 1 ELSE 0 END
+                       AND (NOT $5 OR EXISTS (
+                           SELECT 1 FROM index_links edge WHERE edge.tenant_id = source.tenant_id
+                             AND edge.source_module = source.module_name
+                             AND edge.source_entity = source.entity_name
+                             AND edge.source_schema_version = source.schema_version
+                             AND edge.source_entity_id = source.entity_id AND edge.source_locale_key = ''
+                             AND edge.source_version = source.source_version AND edge.link_name = 'price'
+                             AND edge.target_module = source.module_name AND edge.target_entity = 'variant-base-price'
+                             AND edge.target_schema_version = $2 AND edge.target_entity_id = $3
+                             AND edge.target_locale_key = ''
+                       ))",
+                    [
+                        snapshot.tenant_id().into(),
+                        i64::from(schema.reference.version.get()).into(),
+                        key.into(),
+                        row.base_price_revision.into(),
+                        row.item.price.is_some().into(),
+                    ],
+                )).await?;
+                if matched.is_none() || link.is_none() {
                     return Err(DbErr::Custom(STALE_WITNESS.into()));
                 }
             }

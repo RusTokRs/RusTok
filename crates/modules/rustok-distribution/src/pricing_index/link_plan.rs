@@ -101,6 +101,12 @@ pub fn plan_base_price_index_links(
 pub enum BasePriceIndexLinkFenceError {
     #[error("base-price link fencing requires native owners in PostgreSQL")]
     UnsupportedBackend,
+    #[error("separate-store base-price publication requires a budget of 1 ms to 30 seconds")]
+    InvalidPublicationBudget,
+    #[error("separate-store base-price publication deadline elapsed; retry the original scope")]
+    PublicationDeadline,
+    #[error("separate-store base-price publication does not admit retained SKU deletions")]
+    RetainedDeletions,
     #[error("base-price link fencing requires at least one observed SKU")]
     Empty,
     #[error("a Channel, Product/Variant identity or tracked Pricing revision is no longer current")]

@@ -1152,8 +1152,15 @@ Warehouse location edits now verify up to 1,024 affected Variants in bounded
 pages and retain the 4,096-level limit for the entire atomic edit. The combined
 PostgreSQL runner checks late-page rollback, stale channel rows during catch-up,
 and replay after refresh. Any larger warehouse edit still needs a staging
-workflow. Cross-store commerce publication and serving admission remain open;
-the mounted storefront stays Direct.
+workflow. An explicit non-serving Price publisher now fences one tracked
+live-Variant scope in the owner PostgreSQL database and commits the Price
+rows or tombstones, canonical Variant → Price links and their receipts in one
+transaction on a separately identified Index database. The combined runner
+exercises wrong-destination refusal, rollback after Price writes, idempotent
+retry, and stale owner revision rejection before page/count. This is not a
+distributed commit or a Pricing queue acknowledgement. Untracked absence,
+retained SKU deletion, cross-store Inventory/Marketplace publication and
+serving admission remain separate work. The mounted storefront stays Direct.
 
 Run `bash scripts/verify/run-index-m8-evidence.sh --commerce-load` for the
 broad suite plus the bounded combined-query profile. It uses native Product

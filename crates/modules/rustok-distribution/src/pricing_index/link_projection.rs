@@ -1,18 +1,23 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
 use rustok_index::{
     DomainError, EntityKey, EntityName, FieldName, IndexLink, IndexLinkValue, IndexMutation,
     IndexRecord, IndexSchema, IndexValue, LinkCardinality, LinkName, MutationApplyOutcome,
     MutationDelivery, PostgresMutationStore, SchemaRegistry, derive_index_schema_source_event_id,
+    lock_index_storage_identity,
 };
 use rustok_pricing::StorefrontVariantBasePriceSnapshot;
-use sea_orm::{DatabaseConnection, TransactionTrait};
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, Statement,
+    TransactionTrait,
+};
 use uuid::Uuid;
 
 use super::{
     BasePriceIndexApplyError, BasePriceIndexLinkFenceError, BasePriceIndexLinkPlan,
     apply_price_deliveries_in_transaction, base_price_index_entity_id, base_price_index_schema,
-    lock_delivered_base_price_index_link_plan,
+    lock_base_price_index_link_plan, lock_delivered_base_price_index_link_plan,
+    plan_base_price_index_links, snapshot_price_deliveries,
 };
 
 const SOURCE: &str = "pricing-variant-base-price-link-postgres";
@@ -94,6 +99,127 @@ pub async fn publish_base_price_index_links(
             Err(error)
         }
     }
+}
+
+/// Publish a bounded live-Variant price scope to a separately selected Index database.
+/// The current Product, Pricing and Channel rows are share-locked on the owner
+/// connection until the single Index transaction finishes. Price rows/tombstones
+/// and links either commit together at the destination or roll back together.
+/// The owner transaction changes nothing. This is not a distributed transaction:
+/// delivery may need to be retried after an ambiguous commit, and owners can
+/// change immediately afterward. It is not query admission or a Pricing queue ACK.
+/// Retained SKU deletions and initial untracked absence require separate owner work.
+pub async fn publish_base_price_index_scope_to_separate_store(
+    owner: &DatabaseConnection,
+    index: &DatabaseConnection,
+    expected_storage: Uuid,
+    snapshot: &StorefrontVariantBasePriceSnapshot,
+    budget: Duration,
+) -> Result<Vec<MutationApplyOutcome>, BasePriceIndexLinkFenceError> {
+    if owner.get_database_backend() != DbBackend::Postgres
+        || index.get_database_backend() != DbBackend::Postgres
+    {
+        return Err(BasePriceIndexLinkFenceError::UnsupportedBackend);
+    }
+    if budget < Duration::from_millis(1) || budget > Duration::from_secs(30) {
+        return Err(BasePriceIndexLinkFenceError::InvalidPublicationBudget);
+    }
+    if !snapshot.deleted_revisions().is_empty() {
+        return Err(BasePriceIndexLinkFenceError::RetainedDeletions);
+    }
+
+    let plan = plan_base_price_index_links(snapshot)?;
+    let price = base_price_index_schema().map_err(BasePriceIndexApplyError::from)?;
+    let scope = base_price_link_index_schema().map_err(BasePriceIndexApplyError::from)?;
+    let mut registry = SchemaRegistry::new();
+    registry
+        .register_batch([price.clone(), scope.clone()])
+        .map_err(BasePriceIndexApplyError::from)?;
+    let prices = snapshot_price_deliveries(snapshot, &price.reference, None, false)?;
+    let links = link_deliveries(&scope, &plan)?;
+
+    tokio::time::timeout(budget, async {
+        let owner_tx = owner.begin().await?;
+        let result = async {
+            cap_publication_statement_timeout(&owner_tx, budget).await?;
+            lock_base_price_index_link_plan(&owner_tx, &plan).await?;
+            let index_tx = index.begin().await?;
+            let publication = async {
+                cap_publication_statement_timeout(&index_tx, budget).await?;
+                lock_index_storage_identity(&index_tx, expected_storage).await?;
+                apply_price_deliveries_in_transaction(
+                    index,
+                    &index_tx,
+                    plan.tenant_id(),
+                    &price,
+                    &registry,
+                    &prices,
+                )
+                .await?;
+                if !PostgresMutationStore::lock_current_deliveries_in_transaction(
+                    &index_tx, &registry, &prices,
+                )
+                .await?
+                {
+                    return Err(BasePriceIndexLinkFenceError::NotDelivered);
+                }
+                let outcomes = apply_price_deliveries_in_transaction(
+                    index,
+                    &index_tx,
+                    plan.tenant_id(),
+                    &scope,
+                    &registry,
+                    &links,
+                )
+                .await?;
+                if !PostgresMutationStore::lock_current_deliveries_in_transaction(
+                    &index_tx, &registry, &links,
+                )
+                .await?
+                {
+                    return Err(BasePriceIndexLinkFenceError::LinksNotCurrent);
+                }
+                // The owner may have timed out while Index was busy. Refuse
+                // before the destination commit if the lock session is gone.
+                owner_tx.execute_unprepared("SELECT 1").await?;
+                Ok(outcomes)
+            }
+            .await;
+            match publication {
+                Ok(outcomes) => {
+                    index_tx.commit().await?;
+                    Ok(outcomes)
+                }
+                Err(error) => {
+                    index_tx.rollback().await?;
+                    Err(error)
+                }
+            }
+        }
+        .await;
+        owner_tx.rollback().await?;
+        result
+    })
+    .await
+    .map_err(|_| BasePriceIndexLinkFenceError::PublicationDeadline)?
+}
+
+async fn cap_publication_statement_timeout(
+    transaction: &DatabaseTransaction,
+    budget: Duration,
+) -> Result<(), sea_orm::DbErr> {
+    transaction
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT set_config(
+                'statement_timeout',
+                LEAST(COALESCE(NULLIF(setting::bigint, 0), $1::bigint), $1::bigint)::text,
+                true
+             ) FROM pg_settings WHERE name = 'statement_timeout'",
+            [(budget.as_millis() as i64).into()],
+        ))
+        .await?;
+    Ok(())
 }
 
 fn link_deliveries(
