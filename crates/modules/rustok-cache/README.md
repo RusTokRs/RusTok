@@ -73,6 +73,27 @@ instance is part of that identity, so two callers get the same backend exactly w
 the same backend — a caller with a stricter breaker policy is never handed a backend built for
 another one.
 
+## Deployment mode
+
+`CacheDeploymentMode` is the startup policy, not an indication of current
+connectivity. `CacheService::from_mode` selects its target once.
+
+- `auto` (default): explicit URL, then RUSTOK_REDIS_URL, then REDIS_URL,
+  then memory. Existing `from_url` and `from_env` calls retain auto semantics.
+- `memory`: no Redis target and no environment lookup; the host rejects
+  contradictory explicit URLs and enabled distributed rate limiting.
+- `redis`: requires a target (same URL precedence). The host rejects
+  missing targets at settings validation; a directly constructed runtime
+  with a missing/unusable client remains degraded, not healthy memory.
+
+Redis-backed ordinary values may still use the existing bounded fallback.
+Shared invalidation and generation operations with a required but absent
+client return errors, never a successful local-only operation. The legacy
+Redis status field/metric `url_present` denotes requested Redis, including
+explicit Redis mode without a target. Effective settings remain a
+memory/Redis projection of the selected runtime, not a live mode editor.
+Changing policy or target requires a new runtime/restart.
+
 ## Runtime settings projection
 
 `CacheSettings::for_resolved_target` describes the already selected
