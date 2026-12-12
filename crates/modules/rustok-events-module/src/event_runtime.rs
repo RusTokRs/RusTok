@@ -63,6 +63,49 @@ pub trait OfflineSubscriptionSettlement: Send + Sync {
     ) -> rustok_core::Result<()>;
 }
 
+#[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
+fn require_historical_owner_inventory(
+    expected: &std::collections::BTreeSet<(&str, &str)>,
+    required: &std::collections::BTreeMap<String, Vec<String>>,
+    owners: &[(&str, &str)],
+) -> rustok_core::Result<()> {
+    use std::collections::BTreeSet;
+    let declared: BTreeSet<_> = required.iter()
+        .flat_map(|(topic, groups)| groups.iter().map(move |group| (topic.as_str(), group.as_str())))
+        .collect();
+    let claimed: BTreeSet<_> = owners.iter().copied().collect();
+    if &declared != expected || &claimed != expected || claimed.len() != owners.len()
+        || declared.len() != required.values().map(Vec::len).sum::<usize>()
+        || required.values().any(Vec::is_empty)
+    {
+        return Err(rustok_core::Error::Validation(
+            "Historical adoption requires exact owner coverage of every non-host group".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(all(test, feature = "iggy-worker", feature = "profile-read"))]
+#[test]
+fn historical_inventory_rejects_unknown_missing_and_duplicate_owner_claims() {
+    use std::collections::{BTreeMap, BTreeSet};
+    let expected = BTreeSet::from([("domain", "forum"), ("domain", "social")]);
+    let required = BTreeMap::from([("domain".into(), vec!["forum".into(), "social".into()])]);
+    let owners = [("domain", "forum"), ("domain", "social")];
+    assert!(require_historical_owner_inventory(&expected, &required, &owners).is_ok());
+    assert!(require_historical_owner_inventory(&expected, &required, &owners[..1]).is_err());
+    assert!(require_historical_owner_inventory(&expected, &required,
+        &[owners[0], owners[1], owners[1]]).is_err());
+    assert!(require_historical_owner_inventory(&expected, &required,
+        &[owners[0], ("domain", "unknown")]).is_err());
+    let mut duplicate = required.clone();
+    duplicate.get_mut("domain").unwrap().push("forum".into());
+    assert!(require_historical_owner_inventory(&expected, &duplicate, &owners).is_err());
+    let mut empty = required;
+    empty.insert("system".into(), Vec::new());
+    assert!(require_historical_owner_inventory(&expected, &empty, &owners).is_err());
+}
+
 /// Owner-specific read-only settlement port for one physical group pair.
 /// Implementations must inspect their own durable authority on the supplied
 /// READ COMMITTED transaction, acquire any required write-exclusion locks
@@ -772,17 +815,9 @@ impl OfflineContractDrainObserver {
         let expected: BTreeSet<_> = boundaries.iter()
             .filter(|boundary| boundary.group_name() != JOURNAL_MODULE_GROUP)
             .map(|boundary| (boundary.topic(), boundary.group_name())).collect();
-        let declared: BTreeSet<_> = required_groups.iter()
-            .flat_map(|(topic, groups)| groups.iter().map(move |group| (topic.as_str(), group.as_str())))
-            .collect();
-        let claimed: BTreeSet<_> = owners.iter()
+        let claimed: Vec<_> = owners.iter()
             .map(|owner| (owner.subscription_topic(), owner.group())).collect();
-        if declared != expected || claimed != expected || claimed.len() != owners.len()
-            || declared.len() != required_groups.values().map(Vec::len).sum::<usize>()
-            || required_groups.values().any(Vec::is_empty)
-        {
-            return Err(Error::Validation("Historical adoption requires exact owner coverage of every non-host group".into()));
-        }
+        require_historical_owner_inventory(&expected, required_groups, &claimed)?;
         let mut owners = owners.to_vec();
         owners.sort_by(|a, b| (a.subscription_topic(), a.group()).cmp(&(b.subscription_topic(), b.group())));
         let route = self.broker.route_fingerprint();
