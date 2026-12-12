@@ -148,7 +148,7 @@ impl<'de> Deserialize<'de> for IndexValue {
 impl IndexValue {
     /// Index stores UTC RFC3339 timestamps with a four-digit year. This makes a bytewise comparison
     /// of the canonical seconds and fractional seconds lossless and independent of the DB timezone.
-    pub(crate) fn is_storable_scalar(&self) -> bool {
+    pub fn is_storable_scalar(&self) -> bool {
         match self {
             Self::Null | Self::List(_) => false,
             Self::Timestamp(value) => (0..=9999).contains(&value.year()),

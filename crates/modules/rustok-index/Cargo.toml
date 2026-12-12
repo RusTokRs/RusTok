@@ -17,6 +17,7 @@ workspace = true
 
 [dependencies]
 rustok-core.workspace = true
+rustok-index-ports.workspace = true
 rustok-runtime.workspace = true
 
 # Module metadata and M3 persistence
@@ -32,7 +33,6 @@ aes-gcm.workspace = true
 base64.workspace = true
 chrono.workspace = true
 hex.workspace = true
-icu_locale.workspace = true
 petgraph = "0.8.3"
 postcard.workspace = true
 rand_core = { version = "0.6", features = ["getrandom"] }

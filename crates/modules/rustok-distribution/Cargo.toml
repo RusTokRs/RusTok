@@ -102,6 +102,7 @@ rustok-channel.workspace = true
 rustok-channel-ports.workspace = true
 rustok-email.workspace = true
 rustok-index.workspace = true
+rustok-index-ports.workspace = true
 rustok-outbox.workspace = true
 rustok-events.workspace = true
 rustok-events-module.workspace = true

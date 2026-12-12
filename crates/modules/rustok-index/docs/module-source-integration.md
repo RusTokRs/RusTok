@@ -8,7 +8,17 @@ The Index engine is domain-neutral. It must not depend on the source module,
 read the source module's tables directly, or accept direct writes from the
 source module into Index-owned tables. The source module or its distribution
 bridge owns conversion from authoritative domain state into the generic Index
-contracts.
+contracts. Use [`rustok-index-ports`](../ports/README.md) for schema, record,
+mutation and `IndexSource` types. Import host registration and execution from
+`rustok-index` only in the trusted composition layer. Inventory's stock schema
+and replay source use the contract package through the existing Distribution bridge.
+
+For the native package boundary, run `cargo test -p rustok-index-ports --lib`
+and inspect `cargo tree -p rustok-index-ports --no-default-features -e normal,build`.
+The graph must not include the Index runtime, SeaORM, or a database driver. The
+host-side `cargo test -p rustok-index --test native_source_contract` checks source
+registration, scoped reads and planning for an independently declared field. It
+does not replace PostgreSQL or deployment verification.
 
 ## Important boundary: native modules versus standalone components
 
@@ -73,12 +83,12 @@ Every indexed entity requires a versioned `IndexSchema`. The complete schema
 identity consists of its module namespace, entity name, and schema version.
 
 ```rust
-use rustok_index::{
+use rustok_index_ports::{
     EntityName, FieldCardinality, FieldName, IndexField, IndexSchema,
     IndexValueType, LocaleMode, ModuleName, SchemaRef, SchemaVersion,
 };
 
-fn listing_schema_v1() -> Result<IndexSchema, rustok_index::DomainError> {
+fn listing_schema_v1() -> Result<IndexSchema, rustok_index_ports::DomainError> {
     let schema = IndexSchema {
         reference: SchemaRef {
             module: ModuleName::new("classifieds")?,

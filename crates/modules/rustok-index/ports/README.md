@@ -1,0 +1,15 @@
+# rustok-index-ports
+
+This package defines the native, storage-independent contract for publishing a
+versioned Index schema and implementing a bounded replay source. A provider
+declares its typed fields and links, produces `IndexMutation` values, and
+implements `IndexSource::scan` and `IndexSource::load`. It owns the meaning and
+visibility of its fields, but never writes Index storage directly.
+
+The trusted host still selects, authorizes and registers providers through the
+existing Index runtime. Request tenant/schema validation does not authenticate
+the caller. This package does not publish an arbitrary query endpoint, a WASI
+capability or a network protocol. Schema identities, fingerprints, mutation
+encoding, and cursor behavior are shared with the Index runtime.
+
+See the [native source integration guide](../docs/module-source-integration.md).

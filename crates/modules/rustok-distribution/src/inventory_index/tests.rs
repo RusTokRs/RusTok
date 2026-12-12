@@ -127,6 +127,33 @@ fn stock_projection_retains_original_uuid_owner_revision_and_signed_availability
     );
     assert_eq!(record.fields.len(), 8);
     assert!(record.links.is_empty());
+
+    let mut registry = rustok_index::SchemaRegistry::new();
+    registry.register_batch([stock_schema().unwrap()]).unwrap();
+    registry.validate_record(&record).unwrap();
+    let field = rustok_index::FieldPath::new(FieldName::new("available").unwrap());
+    let query = rustok_index::IndexQuery {
+        scope: rustok_index::IndexQueryScope {
+            tenant_id: TENANT,
+            locale: None,
+        },
+        schema: schema_ref().unwrap(),
+        fields: vec![field.clone()],
+        filter: Some(rustok_index::FilterExpr::Lt(
+            field.clone(),
+            IndexValue::Integer(0),
+        )),
+        order_by: vec![rustok_index::OrderExpr {
+            field,
+            direction: rustok_index::OrderDirection::Asc,
+        }],
+        pagination: rustok_index::Pagination::Cursor {
+            first: 10,
+            after: None,
+        },
+        include_exact_count: true,
+    };
+    assert_eq!(registry.plan_query(&query).unwrap().order_by.len(), 1);
 }
 
 #[test]

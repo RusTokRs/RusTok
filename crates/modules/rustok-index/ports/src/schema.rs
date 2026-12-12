@@ -242,7 +242,7 @@ fn value_type_tag(value: IndexValueType) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{EntityName, ModuleName, SchemaVersion};
+    use crate::{EntityName, ModuleName, SchemaVersion};
 
     fn schema_ref(entity: &str) -> SchemaRef {
         SchemaRef {

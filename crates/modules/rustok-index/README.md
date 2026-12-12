@@ -7,6 +7,11 @@ publish generic schemas, records, mutations, links, and bounded replay sources;
 Index materializes them into optimized storage and executes filtering, projection,
 sorting, counting, and pagination without runtime fan-out to source modules.
 
+Native source contracts live in [`rustok-index-ports`](ports/README.md). The
+Index runtime owns trusted registration, storage, query execution and replay
+orchestration. The package split is not evidence of serving readiness or
+support for a new transport.
+
 The [Query Graph decision](../../../DECISIONS/2026-12-03-index-query-graph.md)
 keeps planning inside Index, separate from its materialized executor. The first
 binding in the [delivery plan](docs/implementation-plan.md#query-graph-delivery)
