@@ -247,7 +247,12 @@ timestamp. This is a point-in-time observation, not a provider durability
 guarantee or a physical absence claim for a marker. Retrying an interrupted create verifies
 the existing document against the registered length and checksum before
 publishing it. Fresh PUT acknowledgements also require verified document
-readback before the row becomes ready. Read, write and expiry validate the
+readback before the row becomes ready. GET metadata and range must match the
+registered length; the body is collected incrementally, rejecting an excess
+chunk before copying it and a short stream before parsing. The owner buffer
+is bounded by the registered length and the 8 MiB artifact cap, independently
+of GET headers; transport-level chunk allocation remains backend-owned.
+Read, write and expiry validate the
 exact canonical key derived from the recorded tenant, artifact ID, creation
 date and supported namespace. Noncanonical legacy metadata fails closed and
 needs operator repair; it is never rewritten automatically. Expiry also

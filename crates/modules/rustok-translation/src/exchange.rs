@@ -930,9 +930,9 @@ impl TranslationExchangeService {
         &self,
         model: &exchange_job::Model,
     ) -> TranslationResult<TranslationInterchangeDocument> {
-        let expected = u64::try_from(model.content_length)
+        let expected = usize::try_from(model.content_length)
             .ok()
-            .filter(|length| (1..=MAX_INTERCHANGE_ARTIFACT_BYTES as u64).contains(length))
+            .filter(|length| (1..=MAX_INTERCHANGE_ARTIFACT_BYTES).contains(length))
             .ok_or_else(artifact_integrity_error)?;
         let path = artifact_path(model)?;
         // Check the metadata and range on the GET that supplies the body.
@@ -943,13 +943,8 @@ impl TranslationExchangeService {
             .get(&path)
             .await
             .map_err(storage_error)?;
-        if result.meta.size != expected || result.range != (0..expected) {
-            return Err(artifact_integrity_error());
-        }
-        let bytes = result.bytes().await.map_err(storage_error)?;
-        if u64::try_from(bytes.len()).ok() != Some(expected)
-            || hex::encode(Sha256::digest(&bytes)) != model.checksum_sha256
-        {
+        let bytes = read_artifact_bytes(result, expected).await?;
+        if hex::encode(Sha256::digest(&bytes)) != model.checksum_sha256 {
             return Err(artifact_integrity_error());
         }
         serde_json::from_slice(&bytes).map_err(TranslationError::from)
@@ -1192,6 +1187,33 @@ async fn due_interchange_artifacts(
         .await?)
 }
 
+/// Collect only the registered body length, rejecting an overlong chunk
+/// before copying it. A GET's advertised metadata is not a memory bound.
+async fn read_artifact_bytes(
+    result: object_store::GetResult,
+    expected: usize,
+) -> TranslationResult<Vec<u8>> {
+    if !(1..=MAX_INTERCHANGE_ARTIFACT_BYTES).contains(&expected)
+        || result.meta.size != expected as u64
+        || result.range != (0..expected as u64)
+    {
+        return Err(artifact_integrity_error());
+    }
+    let mut bytes = Vec::with_capacity(expected);
+    let mut stream = result.into_stream();
+    while let Some(chunk) = std::future::poll_fn(|cx| stream.as_mut().poll_next(cx)).await {
+        let chunk = chunk.map_err(storage_error)?;
+        if chunk.len() > expected - bytes.len() {
+            return Err(artifact_integrity_error());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    if bytes.len() != expected {
+        return Err(artifact_integrity_error());
+    }
+    Ok(bytes)
+}
+
 fn serialize_document(document: &TranslationInterchangeDocument) -> TranslationResult<Vec<u8>> {
     let bytes = serde_json::to_vec(document)?;
     if bytes.len() > MAX_INTERCHANGE_ARTIFACT_BYTES {
@@ -1424,5 +1446,54 @@ fn storage_unavailable() -> TranslationError {
         code: "translation.interchange.storage_unavailable".to_string(),
         message: "translation interchange storage is temporarily unavailable".to_string(),
         retryable: true,
+    }
+}
+
+#[cfg(test)]
+mod bounded_read_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn artifact_body_must_match_advertised_length() {
+        let store = object_store::memory::InMemory::new();
+        let path = Path::from("artifact.json");
+        store
+            .put(&path, Bytes::from_static(b"{}").into())
+            .await
+            .unwrap();
+
+        let exact = store.get(&path).await.unwrap();
+        assert_eq!(read_artifact_bytes(exact, 2).await.unwrap(), b"{}");
+
+        // Model a backend whose GET headers agree with owner metadata but
+        // whose stream contains either excess or insufficient bytes.
+        for advertised in [1usize, 3] {
+            let mut result = store.get(&path).await.unwrap();
+            result.meta.size = advertised as u64;
+            result.range = 0..advertised as u64;
+            let error = read_artifact_bytes(result, advertised).await.unwrap_err();
+            assert!(is_artifact_integrity_error(&error));
+        }
+    }
+
+    #[tokio::test]
+    async fn artifact_body_rejects_out_of_bounds_size_and_range() {
+        let store = object_store::memory::InMemory::new();
+        let path = Path::from("artifact.json");
+        store
+            .put(&path, Bytes::from_static(b"{}").into())
+            .await
+            .unwrap();
+        for expected in [0, MAX_INTERCHANGE_ARTIFACT_BYTES + 1] {
+            let mut result = store.get(&path).await.unwrap();
+            result.meta.size = expected as u64;
+            result.range = 0..expected as u64;
+            let error = read_artifact_bytes(result, expected).await.unwrap_err();
+            assert!(is_artifact_integrity_error(&error));
+        }
+        let mut result = store.get(&path).await.unwrap();
+        result.range = 1..2;
+        let error = read_artifact_bytes(result, 2).await.unwrap_err();
+        assert!(is_artifact_integrity_error(&error));
     }
 }
