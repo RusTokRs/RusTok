@@ -144,8 +144,12 @@ authority for that generation. Generation-1 admission needs an explicit
 durable binding of route, generation, topic, logical group and observed
 physical group/partition identity before an admitted cursor can resume
 delivery after a restart. This target contract is implemented for explicitly
-enrolled, pristine first-generation journals, but is not yet mandatory for
-existing unregistered deployments until controlled adoption is available.
+enrolled pristine journals and for controlled historical adoption in the
+supported owner composition. It is not yet mandatory for unregistered
+deployments until installer and startup enforcement are integrated.
+Historical adoption must settle the existing route and persist the
+observed acknowledged tails as recovery floors, not infer an unrecorded
+original physical identity or establish a successor.
 Do not infer a historical binding from a newly observed group name, current
 offsets, or owner receipts that lack physical
 group identity. A fresh subscription and adoption of existing history must
