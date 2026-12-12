@@ -13,7 +13,7 @@ fn every_channel_admin_permission_check_is_bound_to_the_resolved_tenant() {
         .count();
 
     assert_eq!(
-        scoped_calls, 20,
+        scoped_calls, 21,
         "all native channel admin endpoints must use the scoped guard"
     );
     assert_eq!(
@@ -25,6 +25,16 @@ fn every_channel_admin_permission_check_is_bound_to_the_resolved_tenant() {
         "every routed tenant must be bound to authenticated authority"
     );
     assert!(!SOURCE.contains("ensure_manage_permission(&auth.permissions)?;"));
+    // Totals alone can conceal a missing guard in one function and a duplicate
+    // in another. Verify admission within each individual server endpoint.
+    let endpoints = SOURCE.split("#[server").skip(1).collect::<Vec<_>>();
+    assert_eq!(endpoints.len(), scoped_calls);
+    for endpoint in endpoints {
+        assert_eq!(endpoint.matches("ensure_manage_permission(&auth, tenant.id)?;").count(), 1,
+            "each endpoint must apply its own scoped guard: {}", endpoint.lines().next().unwrap_or_default());
+        assert_eq!(endpoint.matches("leptos_axum::extract::<AuthContext>()").count(), 1);
+        assert_eq!(endpoint.matches("leptos_axum::extract::<TenantContext>()").count(), 1);
+    }
 }
 
 #[test]
