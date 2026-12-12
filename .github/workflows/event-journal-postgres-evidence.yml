@@ -89,11 +89,21 @@ jobs:
           done
           docker exec "$pg_container" psql -U postgres -Atc "SELECT current_setting('server_version'), current_setting('wal_level')" | tee "$evidence/postgres-version.txt"
 
+          failed=0
+          printf 'case\tresult\n' > "$evidence/results.tsv"
           run_case() {
             local name="$1"
             shift
-            cargo test --locked "$@" "$name" -- --ignored --nocapture --test-threads=1 2>&1 | tee "$evidence/$name.log"
-            grep -F 'test result: ok. 1 passed; 0 failed;' "$evidence/$name.log"
+            # Keep the remaining independent scenarios visible after a
+            # regression fails, but never turn failures or zero tests green.
+            if cargo test --locked "$@" "$name" -- --ignored --nocapture --test-threads=1 2>&1 | tee "$evidence/$name.log" &&
+               grep -F 'test result: ok. 1 passed; 0 failed;' "$evidence/$name.log"; then
+              printf '%s\tpassed\n' "$name" >> "$evidence/results.tsv"
+            else
+              printf '%s\tfailed\n' "$name" >> "$evidence/results.tsv"
+              echo "::error::Journal evidence failed: $name"
+              failed=$((failed + 1))
+            fi
           }
 
           export RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL=postgres://postgres:fixture-postgres@127.0.0.1:55433/journal_storage
@@ -120,6 +130,13 @@ jobs:
           export RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL=postgres://postgres:fixture-postgres@127.0.0.1:55433/module_live
           run_case module_consumer_delivery_and_graceful_shutdown -p rustok-events-module --features profile-control --lib
 
+          cat "$evidence/results.tsv"
+          if (( failed > 0 )); then
+            # Expose server-side SQL diagnostics alongside the Rust errors.
+            docker logs --tail 120 "$pg_container" 2>&1 || true
+            exit 1
+          fi
+
       - name: Archive scoped execution evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -127,4 +144,4 @@ jobs:
           name: event-journal-evidence-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/event-journal-evidence
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 3

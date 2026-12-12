@@ -868,3 +868,12 @@ ACK or send to DLQ afterwards and its broker offset is unchanged. It uses
 only disposable runner-local services, pinned images and the exact source SHA.
 This workflow does not yet execute the complete multi-owner successor cutover;
 its run must finish successfully before claiming even the scoped evidence.
+
+The scoped CI run at `4885efd4d1172857395ef7c7f2cfc7ed90d4fbfd`
+compiled the three test targets and passed the Outbox metrics check and both
+cross-profile UUID regressions on PostgreSQL 16.16 with logical WAL.
+The closed-rebind fixture then failed with SQLSTATE 25P02; the pre-release
+negative query is now isolated in a savepoint so an absent release relation
+does not abort the outer fixture. CI collects independent case results even
+when a case fails, while still failing the job overall. No complete cutover
+or subsequent test pass is asserted by this correction.

@@ -248,7 +248,13 @@ async fn closed_journal_rebind_retains_checkpoint_and_admission_fences() -> Test
     )).await?.ok_or("checkpoint missing")?;
     assert!(row.try_get::<bool>("", "exact")?);
     assert!(PostgresJournalTransport::consumer_generation(&tx, &old_route).await.is_err());
-    assert!(PostgresJournalTransport::consumer_generation(&tx, &target_route).await.is_err());
+    // Generation 2 cannot run before the successor-release migration exists.
+    // Its SQL lookup may raise undefined_table; isolate the expected error
+    // instead of poisoning the outer transaction with PostgreSQL 25P02.
+    let probe = tx.begin().await?;
+    let unavailable = PostgresJournalTransport::consumer_generation(&probe, &target_route).await;
+    probe.rollback().await?;
+    assert!(unavailable.is_err(), "successor admitted without its release schema");
     for mutation in [
         "UPDATE iggy_journal_admission SET drain_lsn = NULL WHERE singleton",
         "UPDATE iggy_journal_checkpoint SET admitted_lsn = '0/40' WHERE singleton",
