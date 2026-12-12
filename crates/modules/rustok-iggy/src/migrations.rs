@@ -16,6 +16,7 @@ pub fn journal_migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(JournalCompletionCompactionMigration),
         Box::new(JournalCheckpointFinalityMigration),
         Box::new(JournalFirstSubscriptionInventoryMigration),
+        Box::new(JournalSubscriptionAdmissionKindMigration),
     ]
 }
 
@@ -1063,6 +1064,49 @@ impl MigrationTrait for JournalFirstSubscriptionInventoryMigration {
             END;
             $$;
             DROP TABLE iggy_journal_first_subscription_inventory;",
+        ).await?;
+        Ok(())
+    }
+}
+
+
+/// Distinguish pristine enrollment from an explicitly settled historical
+/// baseline without rewriting the existing immutable inventory.
+pub struct JournalSubscriptionAdmissionKindMigration;
+
+impl MigrationName for JournalSubscriptionAdmissionKindMigration {
+    fn name(&self) -> &str {
+        "m20261212_000391_scope_iggy_subscription_admission_kind"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for JournalSubscriptionAdmissionKindMigration {
+    fn use_transaction(&self) -> Option<bool> { Some(true) }
+
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        if manager.get_database_backend() != DbBackend::Postgres { return Ok(()); }
+        manager.get_connection().execute_unprepared(
+            "ALTER TABLE iggy_journal_first_subscription_inventory
+                ADD COLUMN admission_kind text NOT NULL DEFAULT 'fresh'
+                    CHECK (admission_kind IN ('fresh', 'historical'));",
+        ).await?;
+        Ok(())
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        if manager.get_database_backend() != DbBackend::Postgres { return Ok(()); }
+        manager.get_connection().execute_unprepared(
+            "LOCK TABLE iggy_journal_first_subscription_inventory IN ACCESS EXCLUSIVE MODE;
+            DO $$
+            BEGIN
+                IF EXISTS (SELECT 1 FROM iggy_journal_first_subscription_inventory
+                           WHERE admission_kind <> 'fresh') THEN
+                    RAISE EXCEPTION 'Retain historical Iggy subscription admission evidence';
+                END IF;
+            END;
+            $$;
+            ALTER TABLE iggy_journal_first_subscription_inventory DROP COLUMN admission_kind;",
         ).await?;
         Ok(())
     }
