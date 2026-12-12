@@ -587,7 +587,7 @@ async fn test_base_bundle_install_happy_path_and_candidate_role_prestaging() {
 }
 
 #[tokio::test]
-async fn test_fresh_install_cleanup_on_pre_schema_failure() {
+async fn bootstrap_failure_after_owner_schema_requires_recovery() {
     let temp = std::env::temp_dir().join(format!("rustok-install-test-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&temp).unwrap();
 
@@ -606,9 +606,15 @@ async fn test_fresh_install_cleanup_on_pre_schema_failure() {
             .contains("simulated bootstrap import failure")
     );
 
-    // Verify state transitioned to FreshInstallCleaned
-    let states = ports.states.lock().unwrap().clone();
-    assert_eq!(states, vec![InstallState::FreshInstallCleaned]);
+    // Base-distribution import follows owner schema creation. A failure here
+    // must not claim that an already-mutated target was cleaned up.
+    assert!(ports.database_prepared.load(Ordering::Relaxed));
+    assert!(err.requires_recovery());
+    assert_eq!(
+        *ports.states.lock().unwrap(),
+        [InstallState::RecoveryRequired]
+    );
+    assert!(ports.receipts.lock().unwrap().is_empty());
 
     cleanup_temp_dir(&temp);
 }
