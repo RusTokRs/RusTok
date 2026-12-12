@@ -414,6 +414,54 @@ async fn invalid_prerequisites_do_not_prepare_the_root_or_database() {
 }
 
 #[tokio::test]
+async fn production_rejects_invalid_resolved_secret_values_before_any_target_write() {
+    for (field, value, code) in [
+        ("admin.password", "admin12345", "sample_secret"),
+        (
+            "database.url",
+            "postgres://postgres:postgres@localhost/rustok",
+            "sample_secret",
+        ),
+        ("admin.password", "   ", "empty_secret"),
+        ("database.url", "   ", "empty_secret"),
+    ] {
+        let temp = std::env::temp_dir().join(format!("rustok-install-test-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&temp).unwrap();
+        let root = temp.join("instance");
+        let file = temp.join("secret");
+        std::fs::write(&file, value).unwrap();
+        let mut plan = sample_plan(&root);
+        let resolved_from_file = SecretValue::Reference {
+            reference: SecretRef {
+                backend: "file".into(),
+                key: file.display().to_string(),
+            },
+        };
+        if field == "admin.password" {
+            plan.admin.password = resolved_from_file;
+        } else {
+            plan.database.url = resolved_from_file;
+        }
+
+        let ports = TestPorts::default();
+        let error = execute_install_apply(&ports, plan, InstallApplyOptions::default())
+            .await
+            .unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains(code), "{field}: {message}");
+        assert!(message.contains(field), "{field}: {message}");
+        assert!(
+            !message.contains(value),
+            "{field}: secret value was exposed"
+        );
+        assert!(!error.requires_recovery(), "{field}");
+        assert!(!ports.database_prepared.load(Ordering::Relaxed), "{field}");
+        assert!(!root.exists(), "{field}");
+        cleanup_temp_dir(&temp);
+    }
+}
+
+#[tokio::test]
 async fn test_base_bundle_install_happy_path_and_candidate_role_prestaging() {
     let temp = std::env::temp_dir().join(format!("rustok-install-test-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&temp).unwrap();

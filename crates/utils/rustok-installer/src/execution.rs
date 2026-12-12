@@ -331,6 +331,20 @@ where
         .map_err(|error| InstallExecutionError::new(error.to_string()))?;
     let password = crate::resolve_local_secret_value(&plan.admin.password, "admin password")
         .map_err(|error| InstallExecutionError::new(error.to_string()))?;
+    for (name, value) in [
+        ("database.url", database_url.as_str()),
+        ("admin.password", password.as_str()),
+    ] {
+        if let Some(issue) =
+            crate::preflight::check_install_secret_value(name, value, plan.environment)
+            && issue.severity == crate::PreflightSeverity::Error
+        {
+            return Err(InstallExecutionError::new(format!(
+                "{}: {}",
+                issue.code, issue.message
+            )));
+        }
+    }
     let layout_preparation = crate::prepare_instance_layout(&layout)
         .map_err(|error| InstallExecutionError::requiring_recovery(error.to_string()))?;
     let database = ports

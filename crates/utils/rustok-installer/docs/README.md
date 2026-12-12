@@ -237,7 +237,9 @@ to the checksummed plan. Configuring this pair together with
 environment inputs or matching `--base-distribution-*` options. The shared
 executor validates the session ID and resolves both the database URL and the
 administrator password before preparing the instance root or target database.
-Missing local secrets fail without a target session or recovery requirement.
+Missing or blank local secrets fail without a target session or recovery
+requirement. Production also rejects known sample values after resolving
+references; errors identify the affected setting without exposing its value.
 Once prepared, the executor applies the minimal owner schema, imports the signed receipt
 transactionally into the empty `rustok-modules` ledger, and only then runs the
 remaining canonical migrations. HTTP and CLI keep the public key outside the
