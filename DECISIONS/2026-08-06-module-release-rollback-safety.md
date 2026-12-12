@@ -599,6 +599,13 @@ transform executable. After that gate code rollback is unavailable
 unless the predecessor is proven compatible with the resulting value; an
 arbitrary artifact script or caller assertion has no authority.
 
+Once recorded, the transition's point-of-no-return checkpoint remains
+forward-only. A stale security epoch still blocks convergence under old
+authority, but the watchdog must not replace that checkpoint with ordinary
+intervention: ordinary intervention can admit predecessor recovery. Preserve
+the irreversible reason and fences for the operator; do not report a rollback
+or a new checkpoint outcome.
+
 A structured-record revision copier is not complete object-data migration
 evidence. When live objects exist, maintenance preflight rejects the revision
 change unless a broker-owned bounded plan inventories exact source digests,

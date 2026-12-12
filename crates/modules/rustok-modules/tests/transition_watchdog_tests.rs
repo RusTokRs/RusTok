@@ -252,6 +252,28 @@ async fn test_watchdog_epoch_preemption_requires_intervention_without_claiming_r
         .await
         .expect("save checkpoint");
 
+    let irreversible = ModuleTransitionCheckpoint {
+        operation_id: Uuid::new_v4(),
+        module_slug: "checkout".to_string(),
+        state: ModuleTransitionState::PointOfNoReturn {
+            reason: "irreversible migration was admitted".to_string(),
+            committed_at: Utc::now(),
+        },
+        fences: ConflictFenceSet::derive_point_of_no_return_fences(
+            "checkout",
+            None,
+            &["node-a".to_string()],
+        ),
+        ..checkpoint
+    };
+    TransitionCheckpointStore::save_checkpoint_for_test(&db, &irreversible)
+        .await
+        .expect("save irreversible checkpoint");
+    let committed = TransitionCheckpointStore::load_checkpoint(&db, irreversible.operation_id)
+        .await
+        .expect("read irreversible checkpoint before sweep")
+        .expect("irreversible checkpoint exists");
+
     let updated = evaluate_transition_watchdog(&db)
         .await
         .expect("evaluate watchdog");
@@ -272,4 +294,10 @@ async fn test_watchdog_epoch_preemption_requires_intervention_without_claiming_r
         other => panic!("expected InterventionRequired, got {other:?}"),
     }
     assert_eq!(updated[0].recovery_attempt_count, 0);
+    assert_eq!(
+        TransitionCheckpointStore::load_checkpoint(&db, irreversible.operation_id)
+            .await
+            .expect("read irreversible checkpoint after sweep"),
+        Some(committed)
+    );
 }

@@ -601,6 +601,15 @@ a storage-authority protocol that can safely resume interrupted claims.
 Regression tests are authored, not executed; PostgreSQL concurrency
 and migration execution remain unverified.
 
+### Irreversible checkpoint under watchdog preemption
+
+A transition past the point of no return remains visible and forward-only.
+The watchdog preserves its checkpoint revision, reason, and fences rather
+than moving it to ordinary intervention, which can permit explicit
+predecessor recovery. The owner also rejects a second point-of-no-return
+commit or generic intervention on that checkpoint. This does not bypass a
+stale epoch for finalization or repair previously rewritten checkpoints.
+
 ### Direct rollback predecessor uninstall fence
 
 Uninstall cannot retire an inactive installation while an active release in

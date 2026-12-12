@@ -4885,6 +4885,16 @@ Source: [manifest mutations](../../apps/server/src/modules/manifest/mod.rs),
 [Forum regression](../../apps/server/src/modules/manifest/tests.rs).
 Regression source authored, not executed.
 
+### P-IRREVERSIBLE-CHECKPOINT — preserve a forward-only state on preemption
+
+Category: module lifecycle. Dimensions: monotonic state and rollback admission.
+Do not replace a recorded point of no return with a generic recovery state:
+that state can admit predecessor rollback. Preserve the reason and fences;
+reject re-recording the boundary. Forward convergence still requires current
+authority. See [transition coordinator](../../crates/modules/rustok-modules/src/transition_coordinator.rs)
+and [watchdog regression](../../crates/modules/rustok-modules/tests/transition_watchdog_tests.rs).
+Regression sources authored, unrun.
+
 ### P-POISON-CHOICE-ATOMICITY — cross-store terminal choice before external send
 
 Category: durable consumers. Dimensions: concurrency, identity, external effects.

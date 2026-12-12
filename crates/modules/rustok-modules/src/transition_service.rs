@@ -878,6 +878,8 @@ impl SeaOrmModuleTransitionService {
     /// candidate through the installation owner if traffic must move. The
     /// only convergence path is the explicit, actor-authorized
     /// [`finalize`](Self::finalize) command before intervention is required.
+    /// After the point of no return, preserve the forward-only checkpoint:
+    /// generic intervention would incorrectly permit predecessor recovery.
     pub async fn evaluate_watchdog(
         &self,
     ) -> Result<Vec<ModuleTransitionCheckpoint>, ModuleTransitionServiceError> {
@@ -895,9 +897,12 @@ impl SeaOrmModuleTransitionService {
         for observed in active {
             // The unresolved listing deliberately includes
             // intervention-required checkpoints for operator discovery.
-            // Automatic actors must not rewrite or re-emit them on every
-            // sweep; only the explicit operator recovery path may move one.
-            if observed.state.requires_operator_attention() {
+            // Ordinary intervention is already waiting for an operator.
+            // A point-of-no-return checkpoint remains discoverable, but must
+            // never be replaced with rollback-capable intervention.
+            if observed.state.requires_operator_attention()
+                || matches!(&observed.state, ModuleTransitionState::PointOfNoReturn { .. })
+            {
                 continue;
             }
             let stale_epoch = security_registry

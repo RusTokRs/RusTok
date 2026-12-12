@@ -373,15 +373,7 @@ impl ModuleTransitionCoordinator {
             ));
         }
 
-        if let ModuleTransitionState::PointOfNoReturn { ref reason, .. } = self.checkpoint.state {
-            return Err(TransitionCoordinatorError::PastPointOfNoReturn(
-                self.checkpoint.operation_id,
-                format!(
-                    "Cannot trigger recovery past point of no return: {}",
-                    reason
-                ),
-            ));
-        }
+        self.ensure_before_point_of_no_return()?;
 
         // Single-attempt recovery invariant enforcement
         if self.checkpoint.recovery_attempt_count >= 1 {
@@ -424,6 +416,8 @@ impl ModuleTransitionCoordinator {
                 self.checkpoint.state.name().to_string(),
             ));
         }
+
+        self.ensure_before_point_of_no_return()?;
 
         let fences = ConflictFenceSet::derive_point_of_no_return_fences(
             &self.checkpoint.module_slug,
@@ -492,14 +486,26 @@ impl ModuleTransitionCoordinator {
     /// safely complete the required recovery command. The state deliberately
     /// does not claim that serving traffic returned to the predecessor or
     /// that the candidate stopped serving.
+    /// An irreversible checkpoint must retain its forward-only state.
     pub fn require_intervention(
         &mut self,
         failure_reason: String,
     ) -> Result<(), TransitionCoordinatorError> {
         self.ensure_active()?;
+        self.ensure_before_point_of_no_return()?;
         self.checkpoint.revision += 1;
         self.checkpoint.state = ModuleTransitionState::InterventionRequired { failure_reason };
         self.checkpoint.updated_at = Utc::now();
+        Ok(())
+    }
+
+    fn ensure_before_point_of_no_return(&self) -> Result<(), TransitionCoordinatorError> {
+        if let ModuleTransitionState::PointOfNoReturn { reason, .. } = &self.checkpoint.state {
+            return Err(TransitionCoordinatorError::PastPointOfNoReturn(
+                self.checkpoint.operation_id,
+                reason.clone(),
+            ));
+        }
         Ok(())
     }
 
