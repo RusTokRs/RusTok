@@ -726,3 +726,15 @@ not a readback of the live owner registry (including later admissions or
 retirements), proof of current authorization, or a signed admission.
 The Modules owner retains its own independent registry checks.
 Source regressions authored, not executed.
+
+The STS report classifies each identified session at its explicit event-time
+selection end: `observed_expiration_reached`, `potentially_unexpired`, or
+`unresolved` (unknown expiration, conflicting issuance/role or inconsistent
+observed use). The history comparison aggregates these observations and
+unmatched use for each proposed role, and retains the global archive gaps,
+including events with no resolvable role or access key. It does not use the
+review host clock, infer provider revocation or assume that zero observed
+sessions means none exist. This is a diagnostic, not an admission gate.
+Prior issuance exclusion and already accepted provider work must still be
+independently established by the operator; no automatic IAM mutation or
+waiting service is needed. Source regressions authored, not executed.

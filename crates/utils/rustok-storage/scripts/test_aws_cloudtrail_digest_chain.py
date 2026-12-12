@@ -316,7 +316,11 @@ class ChainTests(unittest.TestCase):
             return {"account": ACCOUNT, "role_id": role_id,
                     "identity_digest": OBS.role_digest(ACCOUNT, role_id)}
         sts = {"accounts": [ACCOUNT], "deployment_id": self.value["deployment_id"],
-               "observed_roles": [observed(old), observed(other)]}
+               "observed_roles": [observed(old), observed(other)],
+               "end": END, "gaps": {"observed_use_without_issuance": 1},
+               "sessions": [{"identity_digest": OBS.role_digest(ACCOUNT, role),
+                             "expiry_status_at_selection_end": "potentially_unexpired"}],
+               "unmatched_session_use": [{"identity_digest": OBS.role_digest(ACCOUNT, old)}]}
         inventory = {name: [] for name in CHAIN.transport.COLLECTIONS}
         inventory["RoleDetailList"] = [{"RoleId": other, "RoleName": "reused",
                                         "Arn": f"arn:aws:iam::{ACCOUNT}:role/reused"}]
@@ -334,6 +338,10 @@ class ChainTests(unittest.TestCase):
         self.assertEqual(report["unclassified_observed_roles"],
                          [dict(observed(other), present_in_iam_snapshot=True)])
         self.assertEqual(report["unclassified_current_iam_role_count"], 1)
+        self.assertEqual(report["session_assessment_at"], END)
+        self.assertEqual(set(report["roles_requiring_session_review"]),
+                         {OBS.role_digest(ACCOUNT, role), OBS.role_digest(ACCOUNT, old)})
+        self.assertEqual(report["unresolved_archive_gaps"], {"observed_use_without_issuance": 1})
         self.assertIs(report["admission_authority"], False)
         self.assertIs(report["owner_registry_state_proven"], False)
         self.assertTrue(any(row["role_id"] == old and row["observed_in_selected_sts_history"]

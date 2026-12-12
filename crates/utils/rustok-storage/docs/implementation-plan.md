@@ -300,3 +300,15 @@ observations without inferring storage ownership or eligibility from use.
 It does not read or replace the live Modules registry, infer revocation
 from absence, or sign an admission. The owner retains its existing
 transactional history and eligibility checks. Source regressions unrun.
+
+Identified STS sessions are classified at the explicit selected event-time
+end, separating observed expiration, potential remaining lifetime and
+unresolved evidence. Contradictory issuance or key/role observations cannot
+be reported as resolved expiration; missing credentials do not discard a
+known role identity. The existing history comparison reports per-role
+session counts and unresolved archive gaps. This is the bounded offline
+diagnostic, not a provider revocation check or proof that unobserved
+sessions do not exist. Actual provider fencing, evidence freshness and
+independent signed review remain deployment/operator obligations. No new
+runtime service or automatic IAM mutation is introduced. Source regressions
+authored, unrun.

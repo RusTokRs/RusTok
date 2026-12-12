@@ -550,14 +550,29 @@ def compare_principal_history(sts, history_raw, history_expected, iam_inputs):
     require(set(snapshots) == accounts, "IAM account coverage mismatch")
 
     observed = {row["identity_digest"]: row for row in sts["observed_roles"]}
+    session_counts = {}
+    def increment(identity, status):
+        counts = session_counts.setdefault(identity, {})
+        counts[status] = counts.get(status, 0) + 1
+    for session in sts["sessions"]:
+        increment(session["identity_digest"], session["expiry_status_at_selection_end"])
+    for usage in sts["unmatched_session_use"]:
+        increment(usage["identity_digest"], "use_without_observed_issuance")
     rows = []
     for identity, entry in sorted(registered.items()):
         rows.append({"identity_digest": identity, **entry,
                      "present_in_iam_snapshot": identity in current,
-                     "observed_in_selected_sts_history": identity in observed})
+                     "observed_in_selected_sts_history": identity in observed,
+                     "observed_session_counts_at_selection_end": session_counts.get(identity, {})})
     return {"history_request_digest": history_expected,
             "iam_observations": [snapshots[a] for a in sorted(snapshots)],
+            "session_assessment_at": sts["end"],
             "registered_roles": rows,
+            "roles_requiring_session_review": [
+                row["identity_digest"] for row in rows
+                if any(status != "observed_expiration_reached"
+                       for status in row["observed_session_counts_at_selection_end"])],
+            "unresolved_archive_gaps": sts["gaps"],
             "dispatch_allowed_missing_from_iam_snapshot": [
                 row["identity_digest"] for row in rows
                 if row["dispatch_allowed"] and not row["present_in_iam_snapshot"]],

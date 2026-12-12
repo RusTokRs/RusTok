@@ -122,6 +122,43 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(session["first_observed_at"], "2026-01-01T00:10:00.999999Z")
         self.assertEqual(session["last_observed_at"], "2026-01-01T01:00:00Z")
         self.assertEqual(report["gaps"]["session_use_at_or_after_observed_expiration"], 1)
+        self.assertEqual(session["expiry_status_at_selection_end"], "unresolved")
+
+    def test_expiry_assessment_uses_selection_end_not_host_time(self):
+        first, boundary, later, unknown = (issue() for _ in range(4))
+        for event, suffix, expiry in (
+            (boundary, "B", END), (later, "C", "2026-01-02T00:00:00.000001Z"),
+            (unknown, "D", "unknown"),
+        ):
+            credentials = event["responseElements"]["credentials"]
+            credentials.update(accessKeyId=KEY + suffix, expiration=expiry)
+        report = self.analyze(self.fixture([first, boundary, later, unknown]))
+        statuses = {row["access_key_digest"]: row["expiry_status_at_selection_end"]
+                    for row in report["sessions"]}
+        self.assertEqual(statuses[OBS.key_commitment(KEY)], "observed_expiration_reached")
+        self.assertEqual(statuses[OBS.key_commitment(KEY + "B")], "observed_expiration_reached")
+        self.assertEqual(statuses[OBS.key_commitment(KEY + "C")], "potentially_unexpired")
+        self.assertEqual(statuses[OBS.key_commitment(KEY + "D")], "unresolved")
+        self.assertIs(report["prior_sessions_revoked"], False)
+
+    def test_conflicting_issuance_cannot_become_expired_by_reordering_copies(self):
+        first, conflicting = issue(), issue()
+        conflicting["responseElements"]["credentials"]["expiration"] = END
+        repeat = dict(first, eventID=str(uuid.uuid4()))
+        for events in ([first, conflicting, repeat], [conflicting, repeat, first]):
+            report = self.analyze(self.fixture(events))
+            row = report["sessions"][0]
+            self.assertEqual(row["expiry_status_at_selection_end"], "unresolved")
+            self.assertIsNone(row["expires_at"])
+            self.assertEqual(report["gaps"]["conflicting_session_observation"], 1)
+
+    def test_role_identity_survives_missing_credentials_object(self):
+        first = issue()
+        del first["responseElements"]["credentials"]
+        report = self.analyze(self.fixture([first]))
+        self.assertEqual(report["observed_roles"][0]["role_id"], ROLE)
+        self.assertEqual(report["sessions"], [])
+        self.assertEqual(report["gaps"]["missing_issuance_details"], 1)
 
     def test_role_identity_survives_missing_access_key(self):
         first, caller = issue(), use()

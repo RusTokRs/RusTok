@@ -207,7 +207,7 @@ def issuance(event, at):
     if not isinstance(response, dict) or not isinstance(request, dict):
         return None, "missing_issuance_details"
     user, credentials = response.get("assumedRoleUser"), response.get("credentials")
-    if not isinstance(user, dict) or not isinstance(credentials, dict):
+    if not isinstance(user, dict):
         return None, "missing_issuance_details"
     identity = session_identity(user.get("assumedRoleId"), user.get("arn"))
     requested = match(ROLE_ARN, request.get("roleArn"))
@@ -217,6 +217,8 @@ def issuance(event, at):
     if (requested.groups() != (account, name)
             or ("roleSessionName" in request and request["roleSessionName"] != session)):
         return None, "conflicting_role_identity"
+    if not isinstance(credentials, dict):
+        return (account, role_id, None, None), "missing_issuance_details"
     key = key_commitment(credentials.get("accessKeyId"))
     if key is None:
         return (account, role_id, None, None), "missing_access_key_identity"
@@ -231,6 +233,7 @@ def analyze(directory, raw_manifest, expected, *, allow_empty=False):
     accounts = set(manifest["accounts"])
     events, sessions, uses, gaps, counts = {}, {}, {}, {}, {}
     observed_roles = {}
+    issuance_conflicts = set()
     total_bytes = 0
     total_events = 0
 
@@ -326,8 +329,14 @@ def analyze(directory, raw_manifest, expected, *, allow_empty=False):
                 if existing is None:
                     sessions[k] = row
                 elif existing != row:
-                    gap("conflicting_session_observation")
-                    existing["expires_at"] = None
+                    # Count one conflict per session, irrespective of log
+                    # ordering or how many copies of the issuance are seen.
+                    if k not in issuance_conflicts:
+                        gap("conflicting_session_observation")
+                        issuance_conflicts.add(k)
+                    # Retain a deterministic representative for diagnostics;
+                    # no conflicting issuance can support an expiry decision.
+                    sessions[k] = min((existing, row), key=canonical)
                 counts["issuance_events"] = counts.get("issuance_events", 0) + 1
     finally:
         os.close(dir_fd)
@@ -337,9 +346,9 @@ def analyze(directory, raw_manifest, expected, *, allow_empty=False):
     key_roles = {}
     for identity, key in set(sessions) | set(uses):
         key_roles.setdefault(key, set()).add(identity)
-    for identities in key_roles.values():
-        if len(identities) > 1:
-            gap("conflicting_access_key_role")
+    conflicting_keys = {key for key, identities in key_roles.items() if len(identities) > 1}
+    if conflicting_keys:
+        gaps["conflicting_access_key_role"] = len(conflicting_keys)
     # Keep the entire observed interval for known sessions as well. A
     # successful or failed API event is still an observation of key use,
     # not proof the provider accepted that key.
@@ -347,11 +356,25 @@ def analyze(directory, raw_manifest, expected, *, allow_empty=False):
         observed = uses.get(k)
         row["first_observed_at"] = stamp(observed[0]) if observed else None
         row["last_observed_at"] = stamp(observed[1]) if observed else None
+        expiry = timestamp(row["expires_at"])
+        inconsistent = k in issuance_conflicts or k[1] in conflicting_keys
         if observed:
             if observed[0] < timestamp(row["issued_at"]):
                 gap("session_use_before_observed_issuance")
-            if row["expires_at"] is not None and observed[1] >= timestamp(row["expires_at"]):
+                inconsistent = True
+            if expiry is not None and observed[1] >= expiry:
                 gap("session_use_at_or_after_observed_expiration")
+                inconsistent = True
+        if k in issuance_conflicts:
+            row["expires_at"] = None
+        # Only compare against the explicit event-time selection boundary,
+        # never the review host clock. Expiration is not revocation proof.
+        if inconsistent or expiry is None:
+            row["expiry_status_at_selection_end"] = "unresolved"
+        elif expiry <= end:
+            row["expiry_status_at_selection_end"] = "observed_expiration_reached"
+        else:
+            row["expiry_status_at_selection_end"] = "potentially_unexpired"
     unmatched = [{"identity_digest": k[0], "access_key_digest": k[1],
                   "first_observed_at": stamp(interval[0]), "last_observed_at": stamp(interval[1])}
                  for k, interval in sorted(uses.items()) if k not in sessions]
