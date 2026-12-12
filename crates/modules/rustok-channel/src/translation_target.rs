@@ -306,7 +306,11 @@ impl TranslationTargetProvider for ChannelTranslationTargetProvider {
     ) -> Result<TranslationTargetChangePage, PortError> {
         let tenant = read_tenant(&context)?;
         validated(request.validate())?;
-        let db = &self.0.db;
+        // Clock and journal must describe the same committed observation.
+        // In particular, a concurrent tenant deletion must not turn a missing
+        // page into a successful checkpoint at a now-unrelated high water.
+        let txn = self.0.begin_resolution_snapshot().await.map_err(owner_error)?;
+        let db = &txn;
         let highwater: i64 = db
             .query_one_raw(statement(
                 db,
@@ -325,11 +329,15 @@ impl TranslationTargetProvider for ChannelTranslationTargetProvider {
             .map(parse_change_cursor)
             .transpose()?
             .unwrap_or((0, 0));
+        if !(0..i64::MAX).contains(&highwater) {
+            return Err(missing_sql_row());
+        }
         if through > highwater {
             return Err(invalid_cursor());
         }
         let through = if through == after { highwater } else { through };
         if through == 0 {
+            txn.commit().await.map_err(database)?;
             return Ok(TranslationTargetChangePage {
                 changes: vec![],
                 next_cursor: None,
@@ -350,15 +358,26 @@ impl TranslationTargetProvider for ChannelTranslationTargetProvider {
             ))
             .await
             .map_err(database)?;
+        let expected = (through - after).min(i64::from(request.limit)) as usize;
+        if rows.len() != expected {
+            return Err(missing_sql_row());
+        }
         let mut changes = Vec::with_capacity(rows.len());
-        let mut last = through;
+        let mut last = after;
         for row in rows {
+            let position: i64 = row.try_get("", "position").map_err(database)?;
+            // The transactional clock allocates every position exactly once.
+            // Never advance a checkpoint past a missing or corrupt journal row.
+            if last.checked_add(1) != Some(position) {
+                return Err(missing_sql_row());
+            }
             let kind = row_kind(row.try_get("", "kind").map_err(database)?)?;
             let id = NameId(kind, row.try_get("", "resource_id").map_err(database)?);
-            last = row.try_get("", "position").map_err(database)?;
             let deleted = row.try_get("", "deleted").map_err(database)?;
-            changes.push(change(id, last + 1, deleted)?);
+            changes.push(change(id, position + 1, deleted)?);
+            last = position;
         }
+        txn.commit().await.map_err(database)?;
         Ok(TranslationTargetChangePage {
             changes,
             next_cursor: Some(change_cursor(through, last)?),

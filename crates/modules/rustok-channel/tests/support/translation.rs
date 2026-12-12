@@ -13,7 +13,7 @@ use rustok_translation_targets::{
     TranslationFieldPatch, TranslationPatchRequest, TranslationResourceLifecycle,
     TranslationTargetChangesRequest, TranslationTargetProgressRequest, translation_target_registry,
 };
-use sea_orm::DatabaseConnection;
+use sea_orm::{ConnectionTrait, DatabaseConnection, Statement};
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
 
@@ -463,5 +463,21 @@ pub async fn round_trip(
             .changes
             .is_empty()
     );
+
+    // A corrupt journal must not be acknowledged by a later cursor. Delete
+    // an interior position to exercise the same regression on both backends.
+    let backend = db.get_database_backend();
+    let sql = if backend == sea_orm::DbBackend::Postgres {
+        "DELETE FROM channel_translation_changes WHERE tenant_id = $1 AND position = 2"
+    } else {
+        "DELETE FROM channel_translation_changes WHERE tenant_id = ? AND position = 2"
+    };
+    db.execute_raw(Statement::from_sql_and_values(backend, sql, [tenant.into()])).await?;
+    let error = provider.read_changes(
+        context(tenant, "corrupt-journal"),
+        TranslationTargetChangesRequest { after: None, limit: 20 },
+    ).await.unwrap_err();
+    assert_eq!(error.kind, PortErrorKind::InvariantViolation);
+    assert_eq!(error.code, "channel.translation_storage_invalid");
     Ok(())
 }

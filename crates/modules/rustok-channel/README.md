@@ -201,7 +201,9 @@ stored as `und`, cannot start work. The workflow requires tenant-wide
 and manual-only; slugs, settings, predicates and routing bindings are excluded.
 The owner checks resource and locale revisions under the normal write lock,
 commits the locale, change cursor, index event (when enabled), and owner
-operation receipt atomically, and uses the same durable cache invalidation as
+operation receipt atomically. Journal pages read their clock and changes in one
+snapshot and reject missing positions instead of advancing an invalid cursor.
+The provider uses the same durable cache invalidation as
 an ordinary edit. Existing names are baselined by migration. The content-free
 journal orders changes by commit within each tenant.
 
