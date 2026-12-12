@@ -21,7 +21,22 @@ use crate::{
 };
 
 const BATCH_SIZE: usize = 100;
-const CHECKSUM_TIMEOUT: Duration = Duration::from_secs(30);
+const INVENTORY_IO_TIMEOUT: Duration = Duration::from_secs(30);
+
+// Bound each provider wait without imposing a total scan deadline or
+// mistaking a timed-out LIST for the end of the inventory.
+async fn inventory_io_before<T>(
+    timeout: Duration,
+    operation: impl std::future::Future<Output = object_store::Result<T>>,
+) -> object_store::Result<T> {
+    tokio::time::timeout(timeout, operation).await.map_err(|_| object_store::Error::Generic {
+        store: "Media",
+        source: Box::new(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "Media inventory storage operation timed out",
+        )),
+    })?
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -124,7 +139,7 @@ async fn verify_blob_checksum(
         return InventoryFinding::BlobChecksumInvalidMetadata;
     }
 
-    let observation = tokio::time::timeout(CHECKSUM_TIMEOUT, async {
+    let observation = tokio::time::timeout(INVENTORY_IO_TIMEOUT, async {
         let result = match storage.objects.get(&meta.location).await {
             Ok(result) => result,
             Err(_) => return InventoryFinding::BlobChecksumProbeError,
@@ -305,8 +320,11 @@ pub(crate) async fn inventory(
         let prefix = format!("{root}/");
         let mut stream = storage.objects.list(Some(&root));
         let mut batch = Vec::with_capacity(BATCH_SIZE);
-        while let Some(meta) = stream.next().await {
-            batch.push(meta?);
+        while let Some(meta) = inventory_io_before(
+            INVENTORY_IO_TIMEOUT,
+            async { stream.next().await.transpose() },
+        ).await? {
+            batch.push(meta);
             if batch.len() == BATCH_SIZE {
                 inspect_batch(db, storage, zone, &prefix, std::mem::take(&mut batch), &mut report).await?;
             }
@@ -332,7 +350,10 @@ pub(crate) async fn inventory(
         let observation = if !canonical {
             UnconfirmedPutObservation::NoncanonicalKey
         } else {
-            match storage.objects.head(&Path::from(row.object_key.as_str())).await {
+            match inventory_io_before(
+                INVENTORY_IO_TIMEOUT,
+                storage.objects.head(&Path::from(row.object_key.as_str())),
+            ).await {
                 Ok(_) => UnconfirmedPutObservation::Visible,
                 Err(object_store::Error::NotFound { .. }) => UnconfirmedPutObservation::NotFound,
                 Err(_) => UnconfirmedPutObservation::ProbeError,
@@ -347,4 +368,31 @@ pub(crate) async fn inventory(
     }
     report.finished_at = Utc::now();
     Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use object_store::memory::InMemory;
+
+    #[tokio::test]
+    async fn inventory_provider_wait_times_out_without_reporting_absence() {
+        let result = inventory_io_before(
+            Duration::from_millis(10),
+            std::future::pending::<object_store::Result<Option<ObjectMeta>>>(),
+        ).await;
+        assert!(matches!(result, Err(object_store::Error::Generic { .. })));
+
+        let store = InMemory::new();
+        let path = Path::from("missing");
+        let result = inventory_io_before(INVENTORY_IO_TIMEOUT, store.head(&path)).await;
+        assert!(matches!(result, Err(object_store::Error::NotFound { .. })));
+
+        let mut stream = store.list(None);
+        let end = inventory_io_before(
+            INVENTORY_IO_TIMEOUT,
+            async { stream.next().await.transpose() },
+        ).await.unwrap();
+        assert!(end.is_none());
+    }
 }

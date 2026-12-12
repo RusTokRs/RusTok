@@ -249,8 +249,11 @@ snapshot or total physical disk use. Identity matches at a different key are
 reported as metadata conflicts. Noncanonical unknown PUT keys are redacted
 from samples. The sample order
 is provider-dependent. The command returns an error on list or database failure
-rather than reporting a partial scan as complete. Unknown PUT HEAD errors are
-reported per sample. No object or metadata is modified by inventory itself.
+rather than reporting a partial scan as complete. Each LIST stream advancement
+and unknown PUT HEAD has a 30-second provider wait deadline, not a total scan
+deadline. A stalled LIST fails the scan; HEAD failures and timeouts are
+reported per sample as probe errors, never as absence. No object or metadata
+is modified by inventory itself.
 Normal runtime initialization may provision the configured Local root.
 
 Untracked candidates, visible deleted blobs or cleaned staging keys, metadata
