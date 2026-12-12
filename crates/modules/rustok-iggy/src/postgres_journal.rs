@@ -227,6 +227,7 @@ impl PostgresEventJournal {
         // for all SQL reads and the initial bind until the slot is active.
         let startup = db.begin().await?;
         startup.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
+        startup.execute_unprepared("SET LOCAL row_security = off").await?;
         startup.execute_unprepared(
             "LOCK TABLE iggy_journal_checkpoint IN ROW EXCLUSIVE MODE NOWAIT",
         ).await?;
@@ -480,9 +481,17 @@ impl PostgresEventJournal {
                  FROM pg_catalog.pg_replication_slots slot
                  WHERE slot.slot_name = checkpoint.slot_name AND slot.datoid = checkpoint.database_oid
                    AND slot.slot_name::text = $1 AND slot.active_pid = $2
-                   AND checkpoint.broker_route IS NULL
+                   AND checkpoint.broker_route IS NULL AND checkpoint.generation = 1
                    AND slot.wal_status IN ('reserved', 'extended')
-                   AND slot.confirmed_flush_lsn BETWEEN checkpoint.initial_lsn AND checkpoint.admitted_lsn
+                   AND checkpoint.initial_lsn = checkpoint.admitted_lsn
+                   AND slot.confirmed_flush_lsn = checkpoint.initial_lsn
+                   AND EXISTS (
+                       SELECT 1 FROM iggy_journal_first_subscription_inventory inventory
+                       WHERE inventory.singleton AND inventory.route = $3
+                         AND inventory.admission_kind = 'fresh'
+                   )
+                   AND NOT EXISTS (SELECT 1 FROM iggy_event_publications)
+                   AND NOT EXISTS (SELECT 1 FROM iggy_module_completions)
                    AND pg_catalog.current_setting('synchronous_commit') <> 'off'",
                 [self.slot.as_str().into(), pid.into(), route.into()],
             ))
