@@ -74,6 +74,7 @@ The same owner, DDL, journal entries and dependencies are used in both modes.
   Media service provisions those receipts and its own schema without `sys_events`.
 - Exposes its own GraphQL and REST adapters; `apps/server` acts only as a composition root and re-export shim for media transport entry points.
 - Exposes `mediaUsage` from the owner `MediaQuery`; `apps/server` only composes the module query.
+- General and profile REST uploads validate a complete multipart envelope containing exactly one named `file` with filename and content type before owner persistence. Extra or incomplete parts are rejected.
 - Media-library REST adapters require authenticated `AuthContext`; the public-image capability GET is intentionally unauthenticated and derives tenant authority from `TenantContext`, while an invalid id/checksum/tenant/lifecycle/MIME combination is indistinguishable as not found.
 - `rustok-seo`, Profiles, and owner SEO providers consume Media-owned image descriptors without raw media blob coupling.
 - Profiles revalidates tenant, uploader, and image MIME on the `MediaItem` returned alongside the descriptor; it never constructs the capability path.
@@ -129,7 +130,7 @@ The same owner, DDL, journal entries and dependencies are used in both modes.
 - Originals and renditions persist a Media-owned write intent before conditional object creation. Publication consumes the confirmed intent atomically with blob metadata; abandoned confirmed writes are fenced and reclaimed by reconciliation. Unknown PUT outcomes retain evidence for offline recovery.
 - Upload-session reconciliation removes completed or expired staging objects and preserves retryable failures. Repeating finalization returns the asset already bound to the session.
 - Public-image capability URLs bind the stable asset id to the active blob checksum. Changing the active blob changes the URL; deleting or failing the asset/blob makes the old URL unavailable.
-- The public image handler returns `Cache-Control: public, max-age=31536000, immutable`, a checksum ETag, `nosniff`, and the owner MIME/length. It never exposes storage keys in the URL or an error body.
+- The public image handler returns `Cache-Control: public, max-age=31536000, immutable`, a checksum ETag, `nosniff`, and the owner MIME/length. Conditional GET supports weak and repeated `If-None-Match` tags only after full body integrity validation. It never exposes storage keys in the URL or an error body.
 - Port calls require deadline semantics, UUID tenant context, non-retryable domain validation/access errors, and retryable unavailable errors for storage/database failures.
 
 ## Verification

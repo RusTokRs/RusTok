@@ -56,6 +56,57 @@ async fn read_multipart_before<T>(
     })
 }
 
+// Validate the complete single-file envelope before allowing owner persistence.
+async fn read_single_file(
+    multipart: &mut Multipart,
+    deadline: Instant,
+) -> HttpResult<(String, String, bytes::Bytes)> {
+    let invalid = || HttpError::bad_request("media_bad_request", "Expected exactly one file");
+    let field = read_multipart_before(deadline, multipart.next_field())
+        .await?
+        .map_err(|_| invalid())?
+        .ok_or_else(invalid)?;
+    if field.name() != Some("file") {
+        return Err(invalid());
+    }
+    let file_name = field.file_name().ok_or_else(invalid)?.to_string();
+    let mime = field.content_type().ok_or_else(invalid)?.to_string();
+    let data = read_multipart_before(deadline, field.bytes())
+        .await?
+        .map_err(|_| invalid())?;
+    if read_multipart_before(deadline, multipart.next_field())
+        .await?
+        .map_err(|_| invalid())?
+        .is_some()
+    {
+        return Err(invalid());
+    }
+    Ok((file_name, mime, data))
+}
+
+// If-None-Match uses weak comparison for GET, including repeated field lines.
+// Commas inside an opaque entity tag are not list separators.
+fn matches_if_none_match(headers: &HeaderMap, etag: &str) -> bool {
+    headers.get_all(IF_NONE_MATCH).iter().any(|value| {
+        let value = value.as_bytes().trim_ascii();
+        if value == b"*" {
+            return true;
+        }
+        let mut quoted = false;
+        value
+            .split(|byte| {
+                if *byte == b'"' {
+                    quoted = !quoted;
+                }
+                *byte == b',' && !quoted
+            })
+            .any(|candidate| {
+                let candidate = candidate.trim_ascii();
+                candidate.strip_prefix(b"W/").unwrap_or(candidate) == etag.as_bytes()
+            })
+    })
+}
+
 // The transport can retain or clone Bytes after the handler returns.
 // Attach admission to the backing allocation, not just to the handler.
 struct AdmittedImageBytes {
@@ -276,7 +327,7 @@ pub struct UploadQuery {
     pub module: Option<String>,
 }
 
-/// Upload a media file using multipart/form-data with a `file` field.
+/// Upload exactly one media file using multipart/form-data with a `file` field.
 pub async fn upload(
     State(runtime): State<MediaHttpRuntime>,
     tenant: TenantContext,
@@ -289,46 +340,20 @@ pub async fn upload(
     let deadline = Instant::now() + MULTIPART_READ_TIMEOUT;
     let service = MediaService::new(runtime.db_clone(), runtime.storage());
 
-    while let Some(field) = read_multipart_before(deadline, multipart.next_field()).await?.map_err(|error| {
-        HttpError::bad_request("media_bad_request", format!("Multipart error: {error}"))
-    })? {
-        let field_name = field.name().unwrap_or("").to_string();
-        if field_name != "file" {
-            continue;
-        }
+    let (file_name, content_type, data) = read_single_file(&mut multipart, deadline).await?;
+    let item = service
+        .upload(UploadInput {
+            tenant_id: tenant.id,
+            owner_module: query.module,
+            uploaded_by: auth.human_user_id(),
+            original_name: file_name,
+            content_type,
+            data,
+        })
+        .await
+        .map_err(media_error)?;
 
-        let file_name = field.file_name().unwrap_or("upload.bin").to_string();
-        let content_type = field
-            .content_type()
-            .unwrap_or("application/octet-stream")
-            .to_string();
-
-        let data = read_multipart_before(deadline, field.bytes()).await?.map_err(|error| {
-            HttpError::bad_request(
-                "media_bad_request",
-                format!("Failed to read upload: {error}"),
-            )
-        })?;
-
-        let item = service
-            .upload(UploadInput {
-                tenant_id: tenant.id,
-                owner_module: query.module,
-                uploaded_by: auth.human_user_id(),
-                original_name: file_name,
-                content_type,
-                data,
-            })
-            .await
-            .map_err(media_error)?;
-
-        return Ok((StatusCode::CREATED, Json(item)));
-    }
-
-    Err(HttpError::bad_request(
-        "media_bad_request",
-        "No `file` field found in multipart body".to_string(),
-    ))
+    Ok((StatusCode::CREATED, Json(item)))
 }
 
 /// Accept one small profile image from a human who already has Media create.
@@ -364,24 +389,7 @@ async fn upload_profile_image(
 
     let _permit = try_body_slot(&HTTP_UPLOAD_SLOTS)?;
     let deadline = Instant::now() + MULTIPART_READ_TIMEOUT;
-    let invalid = || HttpError::bad_request("media_bad_request", "Expected exactly one image file");
-    let field = read_multipart_before(deadline, multipart.next_field())
-        .await?
-        .map_err(|_| invalid())?
-        .ok_or_else(invalid)?;
-    if field.name() != Some("file") {
-        return Err(invalid());
-    }
-    let file_name = field.file_name().ok_or_else(invalid)?.to_string();
-    let mime = field.content_type().ok_or_else(invalid)?.to_string();
-    let data = read_multipart_before(deadline, field.bytes()).await?.map_err(|_| invalid())?;
-    if read_multipart_before(deadline, multipart.next_field())
-        .await?
-        .map_err(|_| invalid())?
-        .is_some()
-    {
-        return Err(invalid());
-    }
+    let (file_name, mime, data) = read_single_file(&mut multipart, deadline).await?;
     let item = MediaService::new(runtime.db_clone(), runtime.storage())
         .upload_profile_image(tenant.id, owner, file_name, mime, data)
         .await
@@ -456,16 +464,7 @@ pub async fn public_image(
     .map_err(public_image_error)?;
     let etag = image.etag();
 
-    if headers
-        .get(IF_NONE_MATCH)
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| {
-            value
-                .split(',')
-                .map(str::trim)
-                .any(|candidate| candidate == "*" || candidate == etag)
-        })
-    {
+    if matches_if_none_match(&headers, &etag) {
         return Response::builder()
             .status(StatusCode::NOT_MODIFIED)
             .header(ETAG, etag)
@@ -647,6 +646,59 @@ mod tests {
             std::future::pending::<()>(),
         ).await;
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn conditional_get_matches_weak_and_repeated_entity_tags() {
+        use axum::http::{HeaderMap, HeaderValue, header::IF_NONE_MATCH};
+
+        let etag = "\"sha256-current\"";
+        let mut headers = HeaderMap::new();
+        assert!(!super::matches_if_none_match(&headers, etag));
+        headers.append(IF_NONE_MATCH, HeaderValue::from_static("\"other,tag\", W/\"old\""));
+        assert!(!super::matches_if_none_match(&headers, etag));
+        headers.append(IF_NONE_MATCH, HeaderValue::from_static("W/\"sha256-current\""));
+        assert!(super::matches_if_none_match(&headers, etag));
+        headers.insert(IF_NONE_MATCH, HeaderValue::from_static("\"sha256-current\""));
+        assert!(super::matches_if_none_match(&headers, etag));
+        headers.insert(IF_NONE_MATCH, HeaderValue::from_static("*"));
+        assert!(super::matches_if_none_match(&headers, etag));
+        headers.insert(IF_NONE_MATCH, HeaderValue::from_static("\"W/sha256-current\""));
+        assert!(!super::matches_if_none_match(&headers, etag));
+    }
+
+    #[tokio::test]
+    async fn single_file_upload_rejects_extra_or_incomplete_parts() {
+        use axum::{body::Body, extract::{FromRequest, Multipart}, http::Request};
+
+        let file = "--media-test\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.png\"\r\nContent-Type: image/png\r\n\r\nimage\r\n";
+        let other = "--media-test\r\nContent-Disposition: form-data; name=\"other\"\r\n\r\nvalue\r\n";
+        let closing = "--media-test--\r\n";
+        for (body, valid) in [
+            (format!("{file}{closing}"), true),
+            (format!("{file}{file}{closing}"), false),
+            (format!("{file}{other}{closing}"), false),
+            (format!("{other}{file}{closing}"), false),
+            (file.to_string(), false),
+            (closing.to_string(), false),
+        ] {
+            let request = Request::builder()
+                .header("content-type", "multipart/form-data; boundary=media-test")
+                .body(Body::from(body))
+                .unwrap();
+            let mut multipart = Multipart::from_request(request, &()).await.unwrap();
+            let result = super::read_single_file(
+                &mut multipart,
+                tokio::time::Instant::now() + std::time::Duration::from_secs(5),
+            ).await;
+            assert_eq!(result.is_ok(), valid);
+            if valid {
+                let (name, mime, bytes) = result.unwrap();
+                assert_eq!(name, "a.png");
+                assert_eq!(mime, "image/png");
+                assert_eq!(bytes.as_ref(), b"image");
+            }
+        }
     }
 
     #[test]
