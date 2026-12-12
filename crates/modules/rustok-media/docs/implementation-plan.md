@@ -178,5 +178,4 @@ Media's read-only tenant inventory traverses both object and staging prefixes,
 compares exact owner metadata and journal identities, and samples unresolved PUT
 HEAD observations. It does not authorize deletion or claim a consistent cross-store
 snapshot. Sample limits bound returned data, not full traversal; provider listing
-and DB failures fail the command. Local physical staging and multipart inventory
-remain separate provider-specific work.
+and DB failures fail the command. Optional `--verify-checksums` adds sequential streaming SHA-256 for listed canonical size-matched Ready blobs, bounded per object by the existing size policy and a 30-second deadline. Digest mismatch, body/range mismatch, invalid metadata and failed probes are distinct read-only findings. No automatic repair or deletion; missing objects remain reconciliation's responsibility. Lifecycle and CLI regression sources authored, execution pending. Local physical staging and multipart inventory remain separate provider-specific work.

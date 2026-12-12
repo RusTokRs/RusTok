@@ -1,17 +1,19 @@
 //! Owner-local, read-only inventory of listed Media objects and unresolved PUTs.
 //! An observation is not a snapshot, quiescence certificate, or delete authority.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
 use chrono::{DateTime, Utc};
 use object_store::{ObjectMeta, ObjectStoreExt, path::Path};
 use rustok_storage::{ObjectZone, StorageRuntime};
 use sea_orm::{ColumnTrait, Condition, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use tokio_stream::StreamExt;
 use uuid::Uuid;
 
 use crate::{
+    dto::DEFAULT_MAX_SIZE,
     entities::{asset, blob, object_write_intent as intent, upload_session as session},
     error::{MediaError, Result},
     lifecycle::BlobState,
@@ -19,12 +21,18 @@ use crate::{
 };
 
 const BATCH_SIZE: usize = 100;
+const CHECKSUM_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InventoryFinding {
     BlobTracked,
     BlobSizeMismatch,
+    BlobChecksumVerified,
+    BlobChecksumMismatch,
+    BlobChecksumProbeError,
+    BlobChecksumBodyMismatch,
+    BlobChecksumInvalidMetadata,
     DeletedBlobVisible,
     WriteIntentTracked,
     StagingTracked,
@@ -63,6 +71,7 @@ pub struct UnconfirmedPut {
 pub struct MediaStorageInventory {
     pub tenant_id: Uuid,
     pub inspected: u64,
+    pub verify_checksums: bool,
     pub counts: BTreeMap<InventoryFinding, u64>,
     pub bytes_by_finding: BTreeMap<InventoryFinding, u64>,
     // Per-finding samples, capped independently; no reliance on list ordering.
@@ -83,7 +92,7 @@ impl MediaStorageInventory {
             *bytes = bytes.saturating_add(meta.size);
         }
         // Never expose a key returned outside the requested tenant prefix.
-        if matches!(finding, InventoryFinding::BlobTracked | InventoryFinding::StagingTracked | InventoryFinding::OutOfScope) {
+        if matches!(finding, InventoryFinding::BlobTracked | InventoryFinding::BlobChecksumVerified | InventoryFinding::StagingTracked | InventoryFinding::OutOfScope) {
             return;
         }
         let samples = self.samples.entry(finding).or_default();
@@ -101,8 +110,61 @@ fn canonical_id(tenant: Uuid, zone: ObjectZone, key: &str) -> Option<Uuid> {
     parse_media_key(tenant, zone, key).map(|key| key.id)
 }
 
+// Read only a canonical, size-matched Ready blob. A failed GET or timeout
+// is not evidence of a checksum mismatch or authority to change lifecycle.
+async fn verify_blob_checksum(
+    storage: &StorageRuntime,
+    meta: &ObjectMeta,
+    row: &blob::Model,
+) -> InventoryFinding {
+    if meta.size == 0 || meta.size > DEFAULT_MAX_SIZE
+        || row.checksum_sha256.len() != 64
+        || !row.checksum_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return InventoryFinding::BlobChecksumInvalidMetadata;
+    }
+
+    let observation = tokio::time::timeout(CHECKSUM_TIMEOUT, async {
+        let result = match storage.objects.get(&meta.location).await {
+            Ok(result) => result,
+            Err(_) => return InventoryFinding::BlobChecksumProbeError,
+        };
+        if result.meta.location != meta.location || result.meta.size != meta.size
+            || result.range != (0..meta.size)
+        {
+            return InventoryFinding::BlobChecksumBodyMismatch;
+        }
+
+        let mut digest = Sha256::new();
+        let mut remaining = meta.size;
+        let mut stream = result.into_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = match chunk {
+                Ok(chunk) => chunk,
+                Err(_) => return InventoryFinding::BlobChecksumProbeError,
+            };
+            let length = chunk.len() as u64;
+            if length > remaining {
+                return InventoryFinding::BlobChecksumBodyMismatch;
+            }
+            remaining -= length;
+            digest.update(&chunk);
+        }
+        if remaining != 0 {
+            return InventoryFinding::BlobChecksumBodyMismatch;
+        }
+        if hex::encode(digest.finalize()).eq_ignore_ascii_case(&row.checksum_sha256) {
+            InventoryFinding::BlobChecksumVerified
+        } else {
+            InventoryFinding::BlobChecksumMismatch
+        }
+    }).await;
+    observation.unwrap_or(InventoryFinding::BlobChecksumProbeError)
+}
+
 async fn inspect_batch(
     db: &DatabaseConnection,
+    storage: &StorageRuntime,
     zone: ObjectZone,
     prefix: &str,
     batch: Vec<ObjectMeta>,
@@ -184,6 +246,8 @@ async fn inspect_batch(
                     InventoryFinding::DeletedBlobVisible
                 } else if u64::try_from(row.size).ok() != Some(meta.size) {
                     InventoryFinding::BlobSizeMismatch
+                } else if report.verify_checksums && row.state == BlobState::Ready.as_str() {
+                    verify_blob_checksum(storage, &meta, row).await
                 } else {
                     InventoryFinding::BlobTracked
                 }
@@ -209,6 +273,7 @@ pub(crate) async fn inventory(
     storage: &StorageRuntime,
     tenant_id: Uuid,
     sample_limit: u64,
+    verify_checksums: bool,
 ) -> Result<MediaStorageInventory> {
     if tenant_id.is_nil() {
         return Err(MediaError::NilTenantId);
@@ -218,6 +283,7 @@ pub(crate) async fn inventory(
     let mut report = MediaStorageInventory {
         tenant_id,
         inspected: 0,
+        verify_checksums,
         counts: BTreeMap::new(),
         bytes_by_finding: BTreeMap::new(),
         samples: BTreeMap::new(),
@@ -242,11 +308,11 @@ pub(crate) async fn inventory(
         while let Some(meta) = stream.next().await {
             batch.push(meta?);
             if batch.len() == BATCH_SIZE {
-                inspect_batch(db, zone, &prefix, std::mem::take(&mut batch), &mut report).await?;
+                inspect_batch(db, storage, zone, &prefix, std::mem::take(&mut batch), &mut report).await?;
             }
         }
         if !batch.is_empty() {
-            inspect_batch(db, zone, &prefix, batch, &mut report).await?;
+            inspect_batch(db, storage, zone, &prefix, batch, &mut report).await?;
         }
     }
 

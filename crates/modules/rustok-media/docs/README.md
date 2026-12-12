@@ -254,9 +254,17 @@ reported per sample. No object or metadata is modified by inventory itself.
 Normal runtime initialization may provision the configured Local root.
 
 Untracked candidates, visible deleted blobs or cleaned staging keys, metadata
-conflicts, and size mismatches require operator review. The inventory does not
-verify body checksums, inspect hidden Local temporary files, list incomplete S3
-multipart uploads or scan other namespaces. A live publication or deletion may
+conflicts, and size mismatches require operator review. The default inventory does not
+verify body checksums. With `--verify-checksums`, canonical size-matched Ready blobs
+are read sequentially with streaming SHA-256, a positive size bounded by the existing
+Media maximum and a 30-second per-object GET/body deadline. Verified blobs are
+classified as `blob_checksum_verified`; same-size digest mismatch, range/body-size
+mismatch, invalid checksum metadata and provider/timeout failures have distinct
+findings. Non-Ready blobs, staging, unknown writes and conflicts are not body-read.
+The scan only verifies listed objects; missing objects remain reconciliation's
+responsibility. Read and egress costs scale with the tenant's Ready bytes. Neither
+mode inspects hidden Local temporary files, lists incomplete S3 multipart uploads
+or scans other namespaces. A live publication or deletion may
 change observations during the scan. Do not use the output as a deletion manifest:
 quiesce/fence all writers and provider requests, verify ownership and backups,
 and recheck exact metadata and storage before manual disposition. HEAD NotFound

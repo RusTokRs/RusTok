@@ -612,6 +612,41 @@ async fn storage_inventory_is_read_only_and_scoped_even_with_small_sample_limit(
 }
 
 #[tokio::test]
+async fn deep_inventory_detects_same_size_corruption_without_mutating_metadata() {
+    use rustok_media::storage_inventory::InventoryFinding;
+
+    let (database, storage, _directory) = test_runtime().await;
+    let tenant = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    seed_tenant(&database, tenant).await;
+    seed_tenant(&database, other).await;
+    let service = MediaService::new(database.clone(), storage.clone());
+    let published = service.upload(png_upload(tenant)).await.unwrap();
+    service.upload(png_upload(other)).await.unwrap();
+    let row = blob::Entity::find()
+        .filter(blob::Column::AssetId.eq(published.id))
+        .one(&database).await.unwrap().unwrap();
+    let path = object_store::path::Path::from(row.object_key.as_str());
+    let healthy = service.verify_storage_checksums(tenant, 1).await.unwrap();
+    assert!(healthy.verify_checksums);
+    assert_eq!(healthy.inspected, 1);
+    assert_eq!(healthy.counts.get(&InventoryFinding::BlobChecksumVerified), Some(&1));
+
+    let mut damaged = storage.objects.get(&path).await.unwrap().bytes().await.unwrap().to_vec();
+    damaged[0] ^= 1;
+    storage.objects.put(&path, Bytes::from(damaged.clone()).into()).await.unwrap();
+
+    let shallow = service.inventory_storage(tenant, 1).await.unwrap();
+    assert!(!shallow.verify_checksums);
+    assert_eq!(shallow.counts.get(&InventoryFinding::BlobTracked), Some(&1));
+    let deep = service.verify_storage_checksums(tenant, 1).await.unwrap();
+    assert_eq!(deep.counts.get(&InventoryFinding::BlobChecksumMismatch), Some(&1));
+    assert_eq!(deep.samples[&InventoryFinding::BlobChecksumMismatch][0].key, row.object_key);
+    assert_eq!(blob::Entity::find_by_id(row.id).one(&database).await.unwrap(), Some(row));
+    assert_eq!(storage.objects.get(&path).await.unwrap().bytes().await.unwrap().as_ref(), damaged.as_slice());
+}
+
+#[tokio::test]
 async fn reconciliation_reclaims_confirmed_unpublished_writes_but_preserves_unknown_puts() {
     use rustok_media::entities::object_write_intent;
     use rustok_storage::{ObjectKey, ObjectScope, ObjectZone};

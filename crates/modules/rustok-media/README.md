@@ -179,4 +179,4 @@ terminal. A replaced attempt cannot publish or settle its successor. Renditions 
 The owner CLI `media inventory --tenant-id <uuid> --limit <sample-count>` is
 read-only. It lists tenant object/staging prefixes, classifies exact metadata
 matches and untracked candidates, and reports unconfirmed PUT observations.
-The limit caps samples per finding (and unknown PUT samples), not traversal.
+The limit caps samples per finding (and unknown PUT samples), not traversal. Optional `--verify-checksums` streams SHA-256 for canonical, size-matched Ready blobs with a 30-second per-object deadline. This read-only mode reports checksum, stream/range, metadata and provider failures separately; it does not repair bytes or prove absence of unlisted objects.

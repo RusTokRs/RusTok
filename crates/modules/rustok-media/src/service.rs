@@ -2981,7 +2981,16 @@ impl MediaService {
         tenant_id: Uuid,
         sample_limit: u64,
     ) -> Result<crate::storage_inventory::MediaStorageInventory> {
-        crate::storage_inventory::inventory(&self.db, &self.storage, tenant_id, sample_limit).await
+        crate::storage_inventory::inventory(&self.db, &self.storage, tenant_id, sample_limit, false).await
+    }
+
+    /// Operator-only inventory with sequential, bounded body verification of listed Ready blobs.
+    pub async fn verify_storage_checksums(
+        &self,
+        tenant_id: Uuid,
+        sample_limit: u64,
+    ) -> Result<crate::storage_inventory::MediaStorageInventory> {
+        crate::storage_inventory::inventory(&self.db, &self.storage, tenant_id, sample_limit, true).await
     }
 
     #[tracing::instrument(skip(self), fields(tenant_id = %tenant_id, limit = limit))]
