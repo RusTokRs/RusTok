@@ -149,8 +149,12 @@ services. The [follow-up run](https://github.com/RusTokRs/RusTok/actions/runs/48
 again passed Product/ProductVariant on the real broker, but SalesChannel stopped
 before delivery because its truncated fixture lacked the journal generation
 column. The server fixture and the production installer now use the same
-ordered Events journal migrations. Fresh live SalesChannel evidence remains
-open until the updated run passes.
+ordered Events journal migrations. The [next run](https://github.com/RusTokRs/RusTok/actions/runs/48955069028)
+reached the SalesChannel completion assertion, but the old fixture assumed
+revision 1. The first Channel is promoted to the default before its create
+event, advancing the owner revision. The fixture now compares the actual
+committed owner revision and live Index row before accepting the broker
+offset. Fresh live SalesChannel evidence remains open until this run passes.
 
 ## Explicitly open
 

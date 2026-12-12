@@ -791,6 +791,15 @@ async fn check_configured_iggy_profile(
                 name: "Iggy SalesChannel".into(),
                 settings: None,
             }).await?;
+            // Creating the first channel also promotes it to the tenant's
+            // default. That owner's write advances the revision before publishing.
+            let owner = db.query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT index_revision, is_default FROM channels WHERE tenant_id = $1 AND id = $2",
+                [tenant_id.into(), channel.id.into()],
+            )).await?.ok_or("SalesChannel owner row missing")?;
+            let owner_revision: i64 = owner.try_get("", "index_revision")?;
+            assert!(owner.try_get::<bool>("", "is_default")? && owner_revision > 1);
             let refresh_topic = event_topic(rustok_events::SALES_CHANNEL_INDEX_REFRESH_EVENT_TYPE);
             let receipt = Statement::from_sql_and_values(
                 DbBackend::Postgres,
@@ -802,16 +811,20 @@ async fn check_configured_iggy_profile(
             );
             let indexed = Statement::from_sql_and_values(
                 DbBackend::Postgres,
-                "SELECT 1 FROM index_entities WHERE tenant_id = $1 AND entity_id = $2
+                "SELECT CAST(source_version AS BIGINT) AS revision, is_deleted
+                 FROM index_entities WHERE tenant_id = $1 AND entity_id = $2
                  AND module_name = 'rustok-channel' AND entity_name = 'sales_channel'
-                 AND schema_version = 1 AND locale_key = '' AND source_version = 1 AND NOT is_deleted",
+                 AND schema_version = 1 AND locale_key = ''",
                 [tenant_id.into(), channel.id.into()],
             );
             tokio::time::timeout(Duration::from_secs(10), async {
                 loop {
                     if let Some(row) = db.query_one_raw(receipt.clone()).await? {
-                        assert!(db.query_one_raw(indexed.clone()).await?.is_some(),
-                            "module delivery completed before the SalesChannel Index mutation");
+                        let index_row = db.query_one_raw(indexed.clone()).await?
+                            .ok_or("module delivery completed before the SalesChannel Index mutation")?;
+                        assert_eq!(index_row.try_get::<i64>("", "revision")?, owner_revision,
+                            "SalesChannel completion must cover the committed owner revision");
+                        assert!(!index_row.try_get::<bool>("", "is_deleted")?);
                         let group: String = row.try_get("", "consumer_group")?;
                         let partition = u32::try_from(row.try_get::<i64>("", "partition")?)?;
                         let offset = u64::try_from(row.try_get::<i64>("", "first_offset")?)?;
