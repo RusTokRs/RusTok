@@ -15,6 +15,7 @@ pub fn journal_migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(JournalSuccessorReleaseMigration),
         Box::new(JournalCompletionCompactionMigration),
         Box::new(JournalCheckpointFinalityMigration),
+        Box::new(JournalFirstSubscriptionInventoryMigration),
     ]
 }
 
@@ -1002,6 +1003,66 @@ impl MigrationTrait for JournalCheckpointFinalityMigration {
             $$;
             DROP TRIGGER iggy_checkpoint_finality_guard ON iggy_journal_checkpoint;
             DROP FUNCTION iggy_guard_checkpoint_finality();",
+        ).await?;
+        Ok(())
+    }
+}
+
+
+/// One immutable enrollment of the original journal's physical subscription
+/// inventory. Generation two continues to use the released rebind evidence.
+pub struct JournalFirstSubscriptionInventoryMigration;
+
+impl MigrationName for JournalFirstSubscriptionInventoryMigration {
+    fn name(&self) -> &str {
+        "m20261212_000390_create_iggy_first_subscription_inventory"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for JournalFirstSubscriptionInventoryMigration {
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
+
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        if manager.get_database_backend() != DbBackend::Postgres {
+            return Ok(());
+        }
+        manager.get_connection().execute_unprepared(
+            "CREATE TABLE iggy_journal_first_subscription_inventory (
+                singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+                route varchar(64) NOT NULL CHECK (route ~ '^[0-9a-f]{64}$'),
+                operator_id uuid NOT NULL CHECK (operator_id <> '00000000-0000-0000-0000-000000000000'),
+                recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+                boundaries jsonb NOT NULL CHECK ((
+                    jsonb_typeof(boundaries) = 'array' AND jsonb_array_length(boundaries) > 0
+                ) IS TRUE)
+            );
+            CREATE TRIGGER iggy_first_subscription_inventory_row_guard
+                BEFORE UPDATE OR DELETE ON iggy_journal_first_subscription_inventory
+                FOR EACH ROW EXECUTE FUNCTION iggy_guard_event_evidence();
+            CREATE TRIGGER iggy_first_subscription_inventory_truncate_guard
+                BEFORE TRUNCATE ON iggy_journal_first_subscription_inventory
+                FOR EACH STATEMENT EXECUTE FUNCTION iggy_guard_event_evidence();",
+        ).await?;
+        Ok(())
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        if manager.get_database_backend() != DbBackend::Postgres {
+            return Ok(());
+        }
+        manager.get_connection().execute_unprepared(
+            "LOCK TABLE iggy_journal_first_subscription_inventory IN ACCESS EXCLUSIVE MODE;
+            DO $$
+            BEGIN
+                IF EXISTS (SELECT 1 FROM iggy_journal_first_subscription_inventory) THEN
+                    RAISE EXCEPTION 'Retain the admitted Iggy subscription inventory';
+                END IF;
+            END;
+            $$;
+            DROP TABLE iggy_journal_first_subscription_inventory;",
         ).await?;
         Ok(())
     }
