@@ -16,6 +16,10 @@ on:
       - "crates/modules/rustok-events-module/src/outbox_metrics.rs"
       - "crates/modules/rustok-events-module/src/publisher.rs"
       - "crates/libs/rustok-outbox-storage/src/transport.rs"
+      - "crates/modules/rustok-social-graph/src/index_consumer.rs"
+      - "crates/modules/rustok-social-graph/src/index_dlq_receipt.rs"
+      - "crates/modules/rustok-social-graph/src/migrations/**"
+      - "crates/modules/rustok-social-graph/tests/index_journal_rebind_postgres_iggy.rs"
 
 permissions:
   contents: read
@@ -84,7 +88,7 @@ jobs:
             -e 'POSTGRES_INITDB_ARGS=--encoding=UTF8 --locale=C.UTF-8' \
             "$POSTGRES_IMAGE" -c wal_level=logical)"
           timeout 60s bash -c 'until docker exec "$1" pg_isready -q -h 127.0.0.1 -U postgres; do sleep 1; done' _ "$pg_container"
-          for database in journal_storage journal_live module_live journal_lifecycle; do
+          for database in journal_storage journal_live module_live journal_lifecycle journal_social_owner; do
             docker exec "$pg_container" createdb -U postgres "$database"
           done
           docker exec "$pg_container" psql -U postgres -Atc "SELECT current_setting('server_version'), current_setting('wal_level')" | tee "$evidence/postgres-version.txt"
@@ -131,6 +135,8 @@ jobs:
           run_case module_consumer_delivery_and_graceful_shutdown -p rustok-events-module --features profile-control --lib
           export RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL=postgres://postgres:fixture-postgres@127.0.0.1:55433/journal_lifecycle
           run_case live_host_journal_rebind_release_retire_to_outbox -p rustok-events-module --features profile-control --lib
+          export RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL=postgres://postgres:fixture-postgres@127.0.0.1:55433/journal_social_owner
+          run_case social_graph_owner_rebind_preserves_projection_and_physical_admission -p rustok-social-graph --features index-consumer --test index_journal_rebind_postgres_iggy
 
           cat "$evidence/results.tsv"
           if (( failed > 0 )); then

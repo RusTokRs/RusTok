@@ -38,3 +38,16 @@
 - [Implementation Plan](./implementation-plan.md)
 - [Index poison receipt observer](./index-poison-receipt-observer.md)
 - [Receipt cleanup CLI](./receipt-cleanup-cli.md)
+
+### Live journal owner transition evidence
+
+The isolated `event-journal-postgres-evidence.yml` workflow includes
+`social_graph_owner_rebind_preserves_projection_and_physical_admission`
+in `tests/index_journal_rebind_postgres_iggy.rs`. It uses real owner,
+Index, connector and journal migrations, a disposable logical WAL slot
+and distinct broker streams. It projects one relation revision per generation
+through the selected physical group, checks refusal before the atomic release
+and for an incorrect observation, then verifies global successor settlement
+and retained owner completion evidence. The first run is pending; this is
+not evidence of a combined Forum/Module Build cutover or of Social Graph
+retirement yet.

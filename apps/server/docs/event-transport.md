@@ -905,3 +905,14 @@ and the Outbox profile together, delivers a fresh local Outbox event, and
 checks bounded compaction and publisher re-resolution. This is host-only
 coverage with no specialized owner groups, not proof of Forum, Social Graph
 or module-build owner settlement. Its first run is pending.
+
+[CI run 48959374233](https://github.com/RusTokRs/RusTok/actions/runs/48959374233)
+at `cb6b2e746def33bf440142139b44f18afa44f574` passed all ten scoped cases.
+The live host-only lifecycle delivered both generations, released the
+successor, resumed local Outbox delivery, and verified compaction and
+publisher re-resolution. The next case exercises the actual Social Graph
+physical owner selection, release and Index projection through both journal
+generations. It uses a separate disposable database and two dedicated
+streams; it deliberately checks owner omission and wrong observation refusal.
+The Social Graph result is pending, and the complete three-owner composition
+with Forum Search and Module Build remains to be exercised.
