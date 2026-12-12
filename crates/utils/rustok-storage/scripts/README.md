@@ -400,3 +400,9 @@ Do not release holds on policy readback alone. See AWS
 and [bucket policy limitations](https://docs.aws.amazon.com/AmazonS3/latest/userguide/bucket-policies.html).
 Offline regression source (unrun):
 `python3 -m unittest discover -s crates/utils/rustok-storage/scripts -p test_aws_s3_restore_writer_fence.py`.
+
+The separate Modules owner exact-version journal is implemented in source,
+but this offline tool is not wired to it. Do not run the two admission
+paths concurrently or treat a local receipt as a distributed authorization.
+A trusted production executor and migration of prior attempt evidence are
+required before switching to distributed execution.

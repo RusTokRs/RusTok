@@ -2764,3 +2764,8 @@ The owner now supports distinct, permanent terminal-effect reconciliation
 attestations for uncertain logical DELETEs, without resubmission or synthetic
 provider returns. Production evidence authentication remains uncomposed;
 a present object needs separately reviewed external resolution.
+
+Modules has source-level distributed exact-version admission and independent
+settlement, with permanent physical identity uniqueness and one pending
+attempt per restore. Actual trusted dispatch, offline journal cutover,
+provider authentication and production completion remain open.

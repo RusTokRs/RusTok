@@ -141,3 +141,9 @@ Modules supports immutable independent reconciliation of uncertain logical
 DELETE effects, with a default-deny host verifier and no automatic resend.
 Production attestation authentication and distributed physical-version
 execution remain open.
+
+The owner database now has exact AWS version admission and settlement
+commands with global physical uniqueness and an unresolved-effect final
+hold gate. The offline operator is not connected to this journal; exclusive
+executor integration, legacy journal migration and production verification
+remain open.

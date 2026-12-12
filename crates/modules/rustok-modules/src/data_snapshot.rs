@@ -161,6 +161,49 @@ pub struct ArtifactDataRestoreDeleteReconciliationReceipt {
     pub recorded_at: DateTime<Utc>,
 }
 
+/// Commercial AWS, exact non-null physical version. Region, plan and
+/// executor are bound to the attempt but do not reset physical uniqueness.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArtifactDataRestoreVersionAttempt {
+    pub attempt_id: Uuid,
+    pub executor_id: Uuid,
+    pub bucket_owner: String,
+    pub bucket: String,
+    pub region: String,
+    pub storage_key: String,
+    pub version_id: String,
+    pub delete_marker: bool,
+    pub plan_digest: String,
+    pub fence_digest: String,
+    pub deployment_digest: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactDataRestoreVersionIdentity {
+    pub scope: ArtifactDataScope,
+    pub absence: ArtifactDataRestoreCleanupAbsence,
+    pub attempt: ArtifactDataRestoreVersionAttempt,
+    pub started_at: DateTime<Utc>,
+}
+
+/// Independently authenticated terminal observation, not a claim of erasure.
+/// Must prove the original executor cannot dispatch or cause further effects.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArtifactDataRestoreVersionSettlement {
+    pub evidence_id: Uuid,
+    pub evidence_digest: String,
+    pub attestor_id: Uuid,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactDataRestoreVersionReceipt {
+    pub identity: ArtifactDataRestoreVersionIdentity,
+    pub settlement: ArtifactDataRestoreVersionSettlement,
+    pub recorded_at: DateTime<Utc>,
+}
+
 /// Host-only authorization. Verify independently retained external evidence
 /// for the exact restore, inventory and keys, including older unjournaled
 /// dispatches and outstanding provider requests, bound to the same trusted
@@ -180,6 +223,33 @@ pub trait ArtifactDataRestoreCleanupAuthorizer: Send + Sync {
         target_keys: &[String],
         evidence: &ArtifactDataRestoreCleanupEvidence,
     ) -> Result<(), ArtifactDataError>;
+
+    /// Verify the exact reviewed provider plan, runtime/deployment, fence,
+    /// retention policy, executor identity and exclusive dispatch channel.
+    /// An offline CLI report or caller-selected role is not authorization.
+    async fn authorize_version_attempt_on(
+        &self,
+        _transaction: &DatabaseTransaction,
+        _storage: &StorageRuntime,
+        _scope: &ArtifactDataScope,
+        _absence: &ArtifactDataRestoreCleanupAbsence,
+        _attempt: &ArtifactDataRestoreVersionAttempt,
+    ) -> Result<(), ArtifactDataError> {
+        Err(ArtifactDataError::PolicyDenied)
+    }
+
+    /// Authenticate terminal effect evidence independently of the executor,
+    /// including paused dispatchers and in-flight provider requests. This
+    /// does not certify that all historical versions are absent.
+    async fn authorize_version_settlement_on(
+        &self,
+        _transaction: &DatabaseTransaction,
+        _storage: &StorageRuntime,
+        _identity: &ArtifactDataRestoreVersionIdentity,
+        _settlement: &ArtifactDataRestoreVersionSettlement,
+    ) -> Result<(), ArtifactDataError> {
+        Err(ArtifactDataError::PolicyDenied)
+    }
 
     /// Independently authenticate evidence that this exact original dispatch
     /// cannot start or cause any further provider effects, including a paused
@@ -994,6 +1064,7 @@ where
             &transaction, &request, &evidence, &restore_digest, &cancel_digest,
         ).await?.ok_or(ArtifactDataError::RestorePrecondition)?;
         ensure_restore_deletes_settled(&transaction, &request.restore).await?;
+        ensure_restore_versions_settled(&transaction, &request.restore).await?;
         let observed_at = load_restore_cleanup_absence_on(&transaction, &request.restore, &authorization)
             .await?.ok_or(ArtifactDataError::RestorePrecondition)?;
         authorizer.authorize_cleanup_on(
@@ -1035,6 +1106,7 @@ where
             &transaction, &request, &self.storage, &current.preflight, &keys, &evidence,
         ).await?;
         ensure_restore_deletes_settled(&transaction, &request.restore).await?;
+        ensure_restore_versions_settled(&transaction, &request.restore).await?;
         authorizer.authorize_finalization_on(
             &transaction, &request, &self.storage,
             &ArtifactDataRestoreCleanupAbsence { authorization: current, observed_at },
@@ -1082,6 +1154,180 @@ where
         ).await?.ok_or(ArtifactDataError::SnapshotIntegrity)?;
         transaction.commit().await.map_err(snapshot_storage_error)?;
         Ok(receipt)
+    }
+
+    /// Single-use admission for a trusted external executor. A replay, even
+    /// with the same attempt ID, never returns fresh dispatch permission.
+    /// Commit must succeed before dispatch. No AWS I/O occurs here.
+    pub async fn reserve_restore_version_attempt(
+        &self,
+        request: ArtifactDataRestoreCancelRequest,
+        evidence: ArtifactDataRestoreCleanupEvidence,
+        attempt: ArtifactDataRestoreVersionAttempt,
+        authorizer: &dyn ArtifactDataRestoreCleanupAuthorizer,
+    ) -> Result<ArtifactDataRestoreVersionIdentity, ArtifactDataError> {
+        validate_restore_version_attempt(&request.restore.target, &attempt)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await.map_err(snapshot_storage_error)?;
+        let absence = self.lock_version_cleanup_on(&transaction, &request, &evidence, authorizer).await?;
+        let backend = SupportedBackend::new(transaction.get_database_backend()).map_err(snapshot_storage_error)?;
+        let mark = |n| backend.placeholder(n);
+        // Serializes the whole restore inventory, not merely this version.
+        ensure_restore_versions_settled(&transaction, &request.restore).await?;
+        let allowed_key = self.load_version_key_on(&transaction, &request.restore, &attempt.storage_key).await?;
+        if !allowed_key {
+            return Err(ArtifactDataError::RestorePrecondition);
+        }
+        authorizer.authorize_version_attempt_on(
+            &transaction, &self.storage, &request.restore.target, &absence, &attempt,
+        ).await?;
+        let mut values = scope_values(&request.restore.target, backend)?;
+        values.extend([
+            backend.uuid_value(request.restore.context.idempotency_key),
+            backend.uuid_value(attempt.attempt_id), backend.uuid_value(attempt.executor_id),
+            attempt.bucket_owner.clone().into(), attempt.bucket.clone().into(), attempt.region.clone().into(),
+            attempt.storage_key.clone().into(), attempt.version_id.clone().into(), attempt.delete_marker.into(),
+            attempt.plan_digest.clone().into(), attempt.fence_digest.clone().into(), attempt.deployment_digest.clone().into(),
+        ]);
+        let placeholders = (1..=values.len()).map(mark).collect::<Vec<_>>().join(", ");
+        let inserted = transaction.execute_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("INSERT INTO module_artifact_data_restore_version_attempts
+                (tenant_id,data_owner_id,namespace_instance_id,restore_id,attempt_id,executor_id,
+                 bucket_owner,bucket,region,storage_key,version_id,delete_marker,
+                 plan_digest,fence_digest,deployment_digest,started_at)
+                VALUES ({placeholders},{})",backend.lease_now_sql()),
+            values,
+        )).await.map_err(snapshot_storage_error)?;
+        if inserted.rows_affected() != 1 {
+            return Err(ArtifactDataError::SnapshotIntegrity);
+        }
+        let row = load_restore_version_attempt_on(&transaction, &request.restore, attempt.attempt_id).await?;
+        if restore_version_attempt_from_row(&row, backend)? != attempt {
+            return Err(ArtifactDataError::SnapshotIntegrity);
+        }
+        let identity = ArtifactDataRestoreVersionIdentity {
+            scope: request.restore.target, absence, attempt,
+            started_at: datetime_from_row(&row, "started_at", backend)?,
+        };
+        transaction.commit().await.map_err(snapshot_storage_error)?;
+        Ok(identity)
+    }
+
+    /// Record independent terminal evidence, never an authorization to
+    /// resend the physical version. Exact receipt replay requires the active
+    /// drain and the same authenticated evidence.
+    pub async fn settle_restore_version_attempt(
+        &self,
+        request: ArtifactDataRestoreCancelRequest,
+        evidence: ArtifactDataRestoreCleanupEvidence,
+        attempt_id: Uuid,
+        settlement: ArtifactDataRestoreVersionSettlement,
+        authorizer: &dyn ArtifactDataRestoreCleanupAuthorizer,
+    ) -> Result<ArtifactDataRestoreVersionReceipt, ArtifactDataError> {
+        if attempt_id.is_nil() || settlement.evidence_id.is_nil() || settlement.attestor_id.is_nil()
+            || settlement.evidence_id == evidence.evidence_id
+            || settlement.evidence_digest == evidence.evidence_digest
+            || !crate::installation::valid_digest(&settlement.evidence_digest)
+        {
+            return Err(ArtifactDataError::RestorePrecondition);
+        }
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await.map_err(snapshot_storage_error)?;
+        let absence = self.lock_version_cleanup_on(&transaction, &request, &evidence, authorizer).await?;
+        let backend = SupportedBackend::new(transaction.get_database_backend()).map_err(snapshot_storage_error)?;
+        let row = load_restore_version_attempt_on(&transaction, &request.restore, attempt_id).await?;
+        let attempt = restore_version_attempt_from_row(&row, backend)?;
+        validate_restore_version_attempt(&request.restore.target, &attempt)?;
+        if !self.load_version_key_on(&transaction, &request.restore, &attempt.storage_key).await?
+            || settlement.attestor_id == attempt.executor_id
+            || [attempt.plan_digest.as_str(), attempt.fence_digest.as_str(), attempt.deployment_digest.as_str()]
+                .contains(&settlement.evidence_digest.as_str())
+        {
+            return Err(ArtifactDataError::RestorePrecondition);
+        }
+        let identity = ArtifactDataRestoreVersionIdentity {
+            scope: request.restore.target.clone(), absence, attempt,
+            started_at: datetime_from_row(&row, "started_at", backend)?,
+        };
+        authorizer.authorize_version_settlement_on(
+            &transaction, &self.storage, &identity, &settlement,
+        ).await?;
+        let recorded_at = if row.try_get::<bool>("", "settled").map_err(snapshot_storage_error)? {
+            verify_version_settlement_row(&row, backend, &settlement)?
+        } else {
+            let mark = |n| backend.placeholder(n);
+            let mut values = scope_values(&request.restore.target, backend)?;
+            values.extend([backend.uuid_value(request.restore.context.idempotency_key),
+                backend.uuid_value(attempt_id), backend.uuid_value(settlement.evidence_id),
+                settlement.evidence_digest.clone().into(), backend.uuid_value(settlement.attestor_id)]);
+            let updated = transaction.execute_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!("UPDATE module_artifact_data_restore_version_attempts SET settled_at={},
+                    settlement_evidence_id={},settlement_evidence_digest={},settlement_attestor_id={}
+                    WHERE tenant_id={} AND data_owner_id={} AND namespace_instance_id={}
+                      AND restore_id={} AND attempt_id={} AND settled_at IS NULL",
+                    backend.lease_now_sql(),mark(6),mark(7),mark(8),mark(1),mark(2),mark(3),mark(4),mark(5)),
+                values,
+            )).await.map_err(snapshot_storage_error)?;
+            if updated.rows_affected() != 1 {
+                return Err(ArtifactDataError::SnapshotIntegrity);
+            }
+            let saved = load_restore_version_attempt_on(&transaction, &request.restore, attempt_id).await?;
+            if restore_version_attempt_from_row(&saved, backend)? != identity.attempt
+                || datetime_from_row(&saved, "started_at", backend)? != identity.started_at
+            {
+                return Err(ArtifactDataError::SnapshotIntegrity);
+            }
+            verify_version_settlement_row(&saved, backend, &settlement)?
+        };
+        transaction.commit().await.map_err(snapshot_storage_error)?;
+        Ok(ArtifactDataRestoreVersionReceipt { identity, settlement, recorded_at })
+    }
+
+    async fn lock_version_cleanup_on(
+        &self,
+        transaction: &DatabaseTransaction,
+        request: &ArtifactDataRestoreCancelRequest,
+        evidence: &ArtifactDataRestoreCleanupEvidence,
+        authorizer: &dyn ArtifactDataRestoreCleanupAuthorizer,
+    ) -> Result<ArtifactDataRestoreCleanupAbsence, ArtifactDataError> {
+        if self.storage.verify_original_backend().map_err(snapshot_storage_error)? != rustok_storage::StorageKind::S3 {
+            return Err(ArtifactDataError::RestorePrecondition);
+        }
+        let (restore_digest, cancel_digest) = self.lock_restore_cleanup_on(transaction, request).await?;
+        let (authorization, keys) = self.load_restore_cleanup_authorization_on(
+            transaction, request, evidence, &restore_digest, &cancel_digest,
+        ).await?.ok_or(ArtifactDataError::RestorePrecondition)?;
+        ensure_restore_deletes_settled(transaction, &request.restore).await?;
+        let observed_at = load_restore_cleanup_absence_on(transaction, &request.restore, &authorization)
+            .await?.ok_or(ArtifactDataError::RestorePrecondition)?;
+        authorizer.authorize_cleanup_on(
+            transaction, request, &self.storage, &authorization.preflight, &keys, evidence,
+        ).await?;
+        Ok(ArtifactDataRestoreCleanupAbsence { authorization, observed_at })
+    }
+
+    async fn load_version_key_on(
+        &self,
+        transaction: &DatabaseTransaction,
+        restore: &ArtifactDataRestoreRequest,
+        key: &str,
+    ) -> Result<bool, ArtifactDataError> {
+        let backend = SupportedBackend::new(transaction.get_database_backend()).map_err(snapshot_storage_error)?;
+        let mark = |n| backend.placeholder(n);
+        let mut values = scope_values(&restore.target, backend)?;
+        values.push(backend.uuid_value(restore.context.idempotency_key));
+        let row = transaction.query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("SELECT target_keys_json FROM module_artifact_data_restore_cleanup_authorizations
+                WHERE tenant_id={} AND data_owner_id={} AND namespace_instance_id={} AND restore_id={}",
+                mark(1),mark(2),mark(3),mark(4)),
+            values,
+        )).await.map_err(snapshot_storage_error)?.ok_or(ArtifactDataError::SnapshotIntegrity)?;
+        let keys: Vec<String> = serde_json::from_str(&row.try_get::<String>("", "target_keys_json")
+            .map_err(snapshot_storage_error)?).map_err(snapshot_storage_error)?;
+        Ok(keys.iter().any(|candidate| candidate == key))
     }
 
     /// Settle an uncertain logical DELETE with independent terminal-effect
@@ -3995,6 +4241,104 @@ async fn load_restore_cleanup_finalization_on(
 }
 
 /// Load the original absence observation for exactly this authorization.
+fn validate_restore_version_attempt(
+    scope: &ArtifactDataScope,
+    attempt: &ArtifactDataRestoreVersionAttempt,
+) -> Result<(), ArtifactDataError> {
+    let bucket = attempt.bucket.as_bytes();
+    let alnum = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit();
+    let region = attempt.region.split('-').collect::<Vec<_>>();
+    let commercial_region = matches!(region.as_slice(), [area, name, number]
+        if ["us","eu","ap","sa","ca","me","af","il","mx"].contains(area)
+        && !name.is_empty() && name.bytes().all(|c| c.is_ascii_lowercase())
+        && !number.is_empty() && number.bytes().all(|c| c.is_ascii_digit()));
+    if attempt.attempt_id.is_nil() || attempt.executor_id.is_nil()
+        || attempt.bucket_owner.len() != 12 || !attempt.bucket_owner.bytes().all(|c| c.is_ascii_digit())
+        || !(3..=63).contains(&bucket.len()) || !alnum(bucket[0]) || !alnum(bucket[bucket.len()-1])
+        || !bucket.iter().all(|&c| alnum(c) || c == b'-')
+        || ["xn--","sthree-","amzn-s3-demo-"].iter().any(|p| attempt.bucket.starts_with(*p))
+        || ["-s3alias","--ol-s3","--x-s3","--table-s3"].iter().any(|p| attempt.bucket.ends_with(*p))
+        || !commercial_region || attempt.region.len() > 64
+        || !canonical_restore_cleanup_key(scope, &attempt.storage_key)
+        || attempt.version_id == "null" || !(1..=2048).contains(&attempt.version_id.len())
+        || !attempt.version_id.bytes().all(|c| (33..=126).contains(&c))
+        || [&attempt.plan_digest,&attempt.fence_digest,&attempt.deployment_digest].iter()
+            .any(|digest| !crate::installation::valid_digest(digest))
+    {
+        return Err(ArtifactDataError::RestorePrecondition);
+    }
+    Ok(())
+}
+
+async fn load_restore_version_attempt_on(
+    transaction: &DatabaseTransaction,
+    restore: &ArtifactDataRestoreRequest,
+    attempt_id: Uuid,
+) -> Result<sea_orm::QueryResult, ArtifactDataError> {
+    let backend = SupportedBackend::new(transaction.get_database_backend()).map_err(snapshot_storage_error)?;
+    let mark = |n| backend.placeholder(n);
+    let mut values = scope_values(&restore.target, backend)?;
+    values.extend([backend.uuid_value(restore.context.idempotency_key), backend.uuid_value(attempt_id)]);
+    transaction.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("SELECT *,settled_at IS NOT NULL AS settled FROM module_artifact_data_restore_version_attempts
+            WHERE tenant_id={} AND data_owner_id={} AND namespace_instance_id={}
+              AND restore_id={} AND attempt_id={}",mark(1),mark(2),mark(3),mark(4),mark(5)),
+        values,
+    )).await.map_err(snapshot_storage_error)?.ok_or(ArtifactDataError::RestorePrecondition)
+}
+
+fn restore_version_attempt_from_row(
+    row: &sea_orm::QueryResult,
+    backend: SupportedBackend,
+) -> Result<ArtifactDataRestoreVersionAttempt, ArtifactDataError> {
+    let field = |name| row.try_get::<String>("", name).map_err(snapshot_storage_error);
+    Ok(ArtifactDataRestoreVersionAttempt {
+        attempt_id: uuid_from_row(row,"attempt_id",backend)?,
+        executor_id: uuid_from_row(row,"executor_id",backend)?,
+        bucket_owner: field("bucket_owner")?, bucket: field("bucket")?, region: field("region")?,
+        storage_key: field("storage_key")?, version_id: field("version_id")?,
+        delete_marker: row.try_get("", "delete_marker").map_err(snapshot_storage_error)?,
+        plan_digest: field("plan_digest")?, fence_digest: field("fence_digest")?,
+        deployment_digest: field("deployment_digest")?,
+    })
+}
+
+fn verify_version_settlement_row(
+    row: &sea_orm::QueryResult,
+    backend: SupportedBackend,
+    settlement: &ArtifactDataRestoreVersionSettlement,
+) -> Result<DateTime<Utc>, ArtifactDataError> {
+    if uuid_from_row(row,"settlement_evidence_id",backend)? != settlement.evidence_id
+        || uuid_from_row(row,"settlement_attestor_id",backend)? != settlement.attestor_id
+        || row.try_get::<String>("", "settlement_evidence_digest").map_err(snapshot_storage_error)?
+            != settlement.evidence_digest
+    {
+        return Err(ArtifactDataError::IdempotencyConflict);
+    }
+    datetime_from_row(row, "settled_at", backend)
+}
+
+async fn ensure_restore_versions_settled(
+    transaction: &DatabaseTransaction,
+    restore: &ArtifactDataRestoreRequest,
+) -> Result<(), ArtifactDataError> {
+    let backend = SupportedBackend::new(transaction.get_database_backend()).map_err(snapshot_storage_error)?;
+    let mark = |n| backend.placeholder(n);
+    let mut values = scope_values(&restore.target, backend)?;
+    values.push(backend.uuid_value(restore.context.idempotency_key));
+    if transaction.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("SELECT 1 FROM module_artifact_data_restore_version_attempts
+            WHERE tenant_id={} AND data_owner_id={} AND namespace_instance_id={}
+              AND restore_id={} AND settled_at IS NULL LIMIT 1",mark(1),mark(2),mark(3),mark(4)),
+        values,
+    )).await.map_err(snapshot_storage_error)?.is_some() {
+        return Err(ArtifactDataError::RestorePrecondition);
+    }
+    Ok(())
+}
+
 async fn ensure_restore_deletes_settled(
     transaction: &DatabaseTransaction,
     restore: &ArtifactDataRestoreRequest,

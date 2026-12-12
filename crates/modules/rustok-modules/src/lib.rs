@@ -407,6 +407,8 @@ pub use data_snapshot::{
     ArtifactDataRestoreCleanupEvidence, ArtifactDataRestoreCleanupPreflight,
     ArtifactDataRestoreDeleteIdentity, ArtifactDataRestoreDeleteReconciliation,
     ArtifactDataRestoreDeleteReconciliationReceipt, ArtifactDataRestoreDrain, ArtifactDataRestoreRequest,
+    ArtifactDataRestoreVersionAttempt, ArtifactDataRestoreVersionIdentity,
+    ArtifactDataRestoreVersionSettlement, ArtifactDataRestoreVersionReceipt,
     ArtifactDataRestoreResult, ArtifactDataSnapshot,
     ArtifactDataSnapshotAuthorizer, ArtifactDataSnapshotCollectionAuthorizer,
     ArtifactDataSnapshotCollectionCandidate, ArtifactDataSnapshotCollectionPolicy,

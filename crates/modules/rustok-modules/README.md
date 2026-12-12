@@ -529,3 +529,9 @@ Uncertain logical DELETEs can now be settled by an independently verified
 terminal-effect attestation without recording a provider return or allowing
 resubmission. The host verifier remains default-deny and is not composed in
 production; distributed physical-version execution remains incomplete.
+
+The Modules owner exposes default-deny admission and independent settlement
+for exact AWS physical version effects after logical restore absence.
+A permanent global version identity and per-restore pending gate prevent
+cooperating executors from resubmitting. Production dispatch integration and
+provider evidence authentication remain open.

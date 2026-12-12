@@ -2827,3 +2827,17 @@ and never substitutes for logical absence or terminal completion evidence.
 A still-present key needs separately reviewed external resolution; no
 automatic resend exists. Production verifier composition and physical-version
 execution remain open. Regression sources unrun.
+
+The owner commands `reserve_restore_version_attempt` and
+`settle_restore_version_attempt` bind an exact commercial AWS owner/bucket/
+key/non-null VersionId, region, kind, reviewed plan, fence and deployment
+commitments, executor and independently authenticated settlement to the
+active cleanup authorization and logical absence. Global physical uniqueness
+ignores plan, region and executor; one pending attempt per restore serializes
+the inventory. No replay returns dispatch permission, and terminal hold
+release rejects unresolved attempts. A settlement is not proof of erasure;
+the completion verifier must still verify all required provider conditions.
+The ports default deny and require the original S3 runtime. No external
+worker, CLI integration, legacy journal migration or production verifier is
+composed. Do not mix the separate offline operator path with this journal.
+Regression sources unrun.

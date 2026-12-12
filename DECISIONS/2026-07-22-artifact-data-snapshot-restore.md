@@ -148,3 +148,13 @@ privileged administrator isolation; no terminal release follows from it.
   policy fails closed.
 - Full control-plane database disaster recovery, CAS reconstruction, and outbox
   replay drills remain the separate Phase 11 platform recovery scope.
+
+For distributed exact-version execution the Modules owner persists a
+single-use admission after logical absence and under the active drain,
+globally unique by commercial AWS account/bucket/key/version independent
+of plan or executor, with one pending attempt per restore. Separate
+independent terminal-effect evidence settles but never resets the identity.
+Unresolved attempts block terminal cancellation. The host must authenticate
+the exact reviewed plan, fence, deployment and exclusive executor, and
+prove terminal effects independently. No live executor or offline-journal
+integration is implied; the completion verifier remains mandatory.

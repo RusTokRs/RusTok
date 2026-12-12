@@ -1685,6 +1685,34 @@ async fn drained_restore_cleanup_authorization_abandons_exact_keys_atomically() 
         assert!(db.execute_unprepared(sql).await.is_err());
     }
 
+    // Exercise the SQL-side version journal guards with a synthetic provider
+    // identity; the actual runtime here is Local, not AWS.
+    let attempt_id = Uuid::new_v4();
+    let executor = Uuid::new_v4();
+    let insert = format!("INSERT INTO module_artifact_data_restore_version_attempts
+        (attempt_id,tenant_id,data_owner_id,namespace_instance_id,restore_id,executor_id,
+         bucket_owner,bucket,region,storage_key,version_id,delete_marker,plan_digest,fence_digest,deployment_digest,started_at)
+        SELECT '{}',tenant_id,data_owner_id,namespace_instance_id,restore_id,'{}',
+         '123456789012','fixture-bucket','eu-west-1','{}','version-fixture',FALSE,
+         'sha256:{}','sha256:{}','sha256:{}',authorized_at
+        FROM module_artifact_data_restore_cleanup_authorizations",
+        attempt_id,executor,key,"1".repeat(64),"2".repeat(64),"3".repeat(64));
+    db.execute_unprepared(&insert).await.expect("fixture version admission");
+    assert!(db.execute_unprepared(&insert.replace(&attempt_id.to_string(), &Uuid::new_v4().to_string())
+        .replace("version-fixture", "second-version")).await.is_err());
+    assert!(db.execute_unprepared(&insert.replace("INSERT INTO", "INSERT OR REPLACE INTO")).await.is_err());
+    assert!(service.finalize_restore_cleanup(request.clone(), evidence.clone(), completion.clone(), &allowed).await.is_err());
+    assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_snapshot_holds
+        WHERE holder_kind='restore' AND released_at IS NULL").await, 1);
+    let settle = format!("UPDATE module_artifact_data_restore_version_attempts SET
+        settled_at=started_at,settlement_evidence_id='{}',settlement_evidence_digest='sha256:{}',
+        settlement_attestor_id='{}'",Uuid::new_v4(),"4".repeat(64),Uuid::new_v4());
+    db.execute_unprepared(&settle).await.expect("fixture independent settlement");
+    assert!(db.execute_unprepared(&insert.replace(&attempt_id.to_string(), &Uuid::new_v4().to_string())
+        .replace("eu-west-1", "us-east-1")).await.is_err());
+    assert!(db.execute_unprepared("DELETE FROM module_artifact_data_restore_version_attempts").await.is_err());
+    assert!(db.execute_unprepared("UPDATE module_artifact_data_restore_version_attempts SET settled_at=NULL").await.is_err());
+
     // Recovery or a broken writer fence can reintroduce bytes. A previous
     // observation must never be presented as a fresh successful cleanup.
     storage.objects.put(&Path::from(key.as_str()), bytes.clone().into()).await.expect("simulate reappearance");
