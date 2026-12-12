@@ -125,9 +125,14 @@ impl StopHandle {
         self.stop_tx.subscribe()
     }
 
+    /// Publish the terminal signal without awaiting, including from Drop.
+    /// Returns true only for the first stop request.
+    pub(crate) fn request_stop(&self) -> bool {
+        !self.stop_tx.send_replace(true)
+    }
+
     pub async fn stop(&self) {
-        let was_stopping = self.stop_tx.send_replace(true);
-        if !was_stopping {
+        if self.request_stop() {
             // Yield so spawned tasks have a chance to notice the signal.
             tokio::task::yield_now().await;
         }
