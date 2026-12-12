@@ -114,7 +114,7 @@ struct RedisTargetIdentity {
 /// Typed error for Redis URL parsing and composition.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RedisUrlError {
-    #[error("redis_url '{url}' is not a valid URL: {error}")]
+    #[error("redis_url is not a valid URL: {error}")]
     InvalidUrl { url: String, error: String },
     #[error("redis_url must use one of the schemes {valid}, got '{actual}'")]
     InvalidScheme { valid: String, actual: String },
@@ -142,7 +142,9 @@ impl From<RedisUrlError> for String {
 
 fn parse_redis_url(url: &str) -> Result<url::Url, RedisUrlError> {
     let parsed = url::Url::parse(url).map_err(|error| RedisUrlError::InvalidUrl {
-        url: url.to_string(),
+        // Retain the existing typed error shape, but never the raw input:
+        // even an unparsable target can contain credentials.
+        url: "[redacted]".to_string(),
         error: error.to_string(),
     })?;
     if !VALID_URL_SCHEMES.contains(&parsed.scheme()) {
@@ -249,12 +251,13 @@ pub fn redis_url_has_password(url: &str) -> bool {
 /// Remove the password from a Redis URL, keeping any ACL username.
 ///
 /// This is the redaction policy for documents a client may see: a username is not a secret, the
-/// password always is. A URL that does not parse is returned unchanged (validation reports it), and
-/// a URL whose password cannot be removed yields an empty string — a document that is presented as
-/// credential-free must never carry a credential.
+/// password always is. Unparsable targets and failed password removal yield an
+/// empty string: a document presented as credential-free must never carry an
+/// unverified raw target. Validation and runtime health report malformed targets
+/// separately.
 pub fn redis_url_without_password(url: &str) -> String {
     let Ok(mut parsed) = parse_redis_url(url) else {
-        return url.to_string();
+        return String::new();
     };
     if parsed.password().is_none() {
         return parsed.to_string();
@@ -275,7 +278,7 @@ pub fn redis_url_without_password(url: &str) -> String {
 /// [`redis_url_without_password`].
 pub fn redis_url_without_credentials(url: &str) -> String {
     let Ok(mut parsed) = parse_redis_url(url) else {
-        return url.to_string();
+        return String::new();
     };
     if parsed.password().is_none() && parsed.username().is_empty() {
         return parsed.to_string();
@@ -287,7 +290,8 @@ pub fn redis_url_without_credentials(url: &str) -> String {
     parsed.to_string()
 }
 
-/// Strip the password from a Redis URL and report whether one was present.
+/// Mask the URL password, or drop an invalid URL. The boolean indicates
+/// whether the caller must replace its original value.
 fn redact_url_password(url: &str) -> (String, bool) {
     match parse_redis_url(url) {
         Ok(mut parsed) => {
@@ -304,7 +308,7 @@ fn redact_url_password(url: &str) -> (String, bool) {
             }
             (parsed.to_string(), true)
         }
-        Err(_) => (url.to_string(), false),
+        Err(_) => (String::new(), true),
     }
 }
 
@@ -776,10 +780,25 @@ mod tests {
 
         assert_eq!(redis_url_without_password(url), url);
         assert_eq!(redis_url_without_credentials(url), url);
-        // Unparsable input is returned unchanged: `validate` is the owner of parse errors, and
-        // silently rewriting an unknown document would hide them.
-        assert_eq!(redis_url_without_password("not a url"), "not a url");
-        assert_eq!(redis_url_without_credentials("not a url"), "not a url");
+        // Redaction is not validation: unknown input must not escape as an
+        // ostensibly credential-free URL.
+        assert_eq!(redis_url_without_password("not a url"), "");
+        assert_eq!(redis_url_without_credentials("not a url"), "");
+    }
+
+    #[test]
+    fn invalid_targets_cannot_leak_credentials_in_redaction_or_parse_errors() {
+        let raw = "redis://app:malformed-secret@cache.internal:invalid-port/0";
+        let settings = redis_settings(raw);
+        let errors = settings.validate().unwrap_err();
+        assert!(!errors.join(" ").contains("malformed-secret"));
+        assert!(!format!("{:?}", parse_redis_url(raw).unwrap_err()).contains("malformed-secret"));
+        assert_eq!(redis_url_without_password(raw), "");
+        assert_eq!(redis_url_without_credentials(raw), "");
+        let redacted = settings.redacted_for_client();
+        assert!(redacted.redis_url.is_empty());
+        assert_eq!(redacted.mode, DEFAULT_REDIS_MODE);
+        assert_eq!(settings.redis_url, raw);
     }
 
     #[test]
