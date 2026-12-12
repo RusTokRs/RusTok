@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - ci/cache-ports-764aa7c
   pull_request:
     branches:
       - "**"
