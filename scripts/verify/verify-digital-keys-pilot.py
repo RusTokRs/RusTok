@@ -60,7 +60,7 @@ def run(*args, env=None, output=False, cwd=ROOT):
 
 def build_servers(destination):
     env = os.environ.copy()
-    # Use the same target directory for both variants; copy each linked binary.
+    # Use the same target directory for all profiles; copy each linked binary.
     target = Path(env.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
     env.update(CARGO_TARGET_DIR=str(target))
     env.setdefault("CARGO_BUILD_JOBS", "2")
@@ -360,7 +360,7 @@ def main():
             require((bins / name).is_file(), f"missing server binary: {name}")
         with postgres(pg_bin, args.pg_share, work) as db:
             pilot(bins, work, db, work / "config")
-    print("PASS: Core (12), Digital Keys + Accounting (14), restart and exactly-one posting")
+    print("PASS: Core (12), Digital Keys (15), DigiSeller (16), restart, connector toggle and exactly-one posting")
 
 
 if __name__ == "__main__":
