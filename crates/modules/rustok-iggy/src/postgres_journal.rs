@@ -836,10 +836,35 @@ impl PostgresJournalTransport {
         required_groups: &BTreeMap<String, Vec<String>>,
         operator: Uuid,
     ) -> Result<()> {
+        self.prepare_initial_inventory(publication, broker, required_groups, operator, false).await
+    }
+
+    /// Explicit offline installation operation. Provision only missing
+    /// pristine groups before the first immutable enrollment. Once an
+    /// inventory exists this operation becomes verification-only.
+    pub async fn provision_initial_subscription_inventory(
+        &self,
+        publication: &str,
+        broker: &IggyDrainObserver,
+        required_groups: &BTreeMap<String, Vec<String>>,
+        operator: Uuid,
+    ) -> Result<()> {
+        self.prepare_initial_inventory(publication, broker, required_groups, operator, true).await
+    }
+
+    async fn prepare_initial_inventory(
+        &self,
+        publication: &str,
+        broker: &IggyDrainObserver,
+        required_groups: &BTreeMap<String, Vec<String>>,
+        operator: Uuid,
+        provision: bool,
+    ) -> Result<()> {
         validate_replication_identifier(publication)?;
         if operator.is_nil() {
             return Err(Error::Validation("Initial subscription preparation requires an operator".into()));
         }
+        let complete_groups = initial_subscription_groups(required_groups)?;
         let route = broker.route_fingerprint();
         let txn = self.db.begin().await?;
         let result = async {
@@ -876,6 +901,14 @@ impl PostgresJournalTransport {
             if fresh.is_none() {
                 return Err(Error::Validation("Initial subscription preparation requires the untouched WAL floor and empty journal history".into()));
             }
+            // Read the immutable authority before any remote creation. A
+            // missing group on a sealed route is never a provisioning request.
+            let saved = Self::first_subscription_inventory(&txn, route).await?;
+            if provision && saved.is_none() {
+                tokio::time::timeout(Duration::from_secs(60),
+                    broker.provision_initial_groups(&complete_groups))
+                    .await.map_err(|_| Error::Validation("Iggy initial group provisioning timed out; inspect the offline broker before retry".into()))??;
+            }
             let observe = || async {
                 tokio::time::timeout(Duration::from_secs(30),
                     Self::observe_offline_journal_groups(broker, required_groups, true))
@@ -887,7 +920,7 @@ impl PostgresJournalTransport {
             if observe().await? != boundaries || self.journal.read_slot(&txn, publication).await? != slot {
                 return Err(Error::Validation("Initial subscription preparation evidence changed".into()));
             }
-            if let Some(saved) = Self::first_subscription_inventory(&txn, route).await? {
+            if let Some(saved) = saved {
                 // A lost response can be retried only for the exact original
                 // operator, pristine inventory and unchanged physical groups.
                 let exact = txn.query_one_raw(Statement::from_sql_and_values(
@@ -2626,6 +2659,28 @@ async fn two_generation_host_history_rejects_cross_route_and_missing_evidence() 
     }
     txn.rollback().await?;
     Ok(())
+}
+
+fn initial_subscription_groups(
+    required: &BTreeMap<String, Vec<String>>,
+) -> Result<BTreeMap<String, Vec<String>>> {
+    let mut complete: BTreeMap<_, _> = rustok_events::event_schemas()
+        .map(|schema| (crate::producer::event_topic(schema.event_type).to_owned(), vec![JOURNAL_MODULE_GROUP.to_owned()]))
+        .collect();
+    for (topic, groups) in required {
+        let names = complete.get_mut(topic).ok_or_else(|| Error::Validation("Unknown initial Iggy group topic".into()))?;
+        if groups.is_empty() {
+            return Err(Error::Validation("Empty initial Iggy group declaration".into()));
+        }
+        for group in groups {
+            if group.trim().is_empty() || group.trim() != group || names.contains(group) {
+                return Err(Error::Validation("Invalid or duplicate initial Iggy group declaration".into()));
+            }
+            names.push(group.clone());
+        }
+        names.sort();
+    }
+    Ok(complete)
 }
 
 fn require_exact_initial_subscription_groups(
