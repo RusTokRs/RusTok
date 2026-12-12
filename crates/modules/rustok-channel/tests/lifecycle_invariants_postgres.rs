@@ -72,6 +72,8 @@ async fn channel_lifecycle_invariants_hold_on_postgres() -> TestResult {
         verify_policy_activation_locks_before_generation(&db, true).await?;
         verify_policy_rename_takes_generation_before_translation_clock(&db).await?;
         verify_resolution_reads_one_committed_snapshot(&db).await?;
+        verify_catalog_reads_one_committed_snapshot(&db, false).await?;
+        verify_catalog_reads_one_committed_snapshot(&db, true).await?;
         verify_up_invariants(&db).await?;
         verify_down_restores_the_retired_column(&db).await
     }
@@ -819,6 +821,95 @@ async fn verify_resolution_reads_one_committed_snapshot(db: &DatabaseConnection)
     assert_eq!(detail.module_bindings.len(), 1);
     assert!(detail.module_bindings[0].is_enabled);
     assert!(resolver.resolve(&facts).await?.detail.is_none());
+    Ok(())
+}
+
+async fn verify_catalog_reads_one_committed_snapshot(
+    db: &DatabaseConnection,
+    admin_catalog: bool,
+) -> TestResult {
+    let tenant = Uuid::new_v4();
+    let slug = if admin_catalog { "admin-snapshot" } else { "page-snapshot" };
+    seed_tenant(db, tenant, slug).await?;
+    let service = ChannelService::new(db.clone());
+    service.ensure_initial_default_channel(tenant).await?;
+    let channel_id = service
+        .get_default_channel(tenant)
+        .await?
+        .ok_or("missing default channel")?
+        .channel
+        .id;
+    let binding = service
+        .bind_module(
+            channel_id,
+            BindChannelModuleInput {
+                module_slug: "blog".into(),
+                is_enabled: true,
+                settings: None,
+            },
+        )
+        .await?;
+
+    let gate = db.begin().await?;
+    gate.execute_unprepared("LOCK TABLE channel_module_bindings IN ACCESS EXCLUSIVE MODE")
+        .await?;
+    let gate_pid: i32 = gate
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT pg_backend_pid() AS pid",
+        ))
+        .await?
+        .ok_or("missing gate backend")?
+        .try_get("", "pid")?;
+
+    let reader = service.clone();
+    let read = tokio::spawn(async move {
+        if admin_catalog {
+            let catalog = reader
+                .read_admin_catalog(tenant, rustok_channel::ChannelBootstrapRequest::default())
+                .await?;
+            Ok::<_, ChannelError>((catalog.channels, catalog.channel_page.total))
+        } else {
+            reader.list_channel_details_page(tenant, 1, 20, false).await
+        }
+    });
+    wait_for_blocked_backend(db, gate_pid, None).await?;
+
+    gate.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE channels SET is_active = FALSE, is_default = FALSE WHERE id = $1",
+        [channel_id.into()],
+    ))
+    .await?;
+    gate.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE channel_module_bindings SET is_enabled = FALSE WHERE id = $1",
+        [binding.id.into()],
+    ))
+    .await?;
+    gate.commit().await?;
+
+    let (old, total) = read.await??;
+    assert_eq!(total, 1);
+    assert_eq!(old.len(), 1);
+    assert_eq!(old[0].channel.id, channel_id);
+    assert!(old[0].channel.is_active);
+    assert_eq!(old[0].module_bindings.len(), 1);
+    assert!(old[0].module_bindings[0].is_enabled);
+
+    if admin_catalog {
+        let fresh = service
+            .read_admin_catalog(tenant, rustok_channel::ChannelBootstrapRequest::default())
+            .await?;
+        assert_eq!(fresh.channel_page.total, 1);
+        assert_eq!(fresh.channels.len(), 1);
+        assert!(!fresh.channels[0].channel.is_active);
+        assert!(!fresh.channels[0].module_bindings[0].is_enabled);
+    } else {
+        let (fresh, total) = service.list_channel_details_page(tenant, 1, 20, false).await?;
+        assert_eq!(total, 0);
+        assert!(fresh.is_empty());
+    }
     Ok(())
 }
 
