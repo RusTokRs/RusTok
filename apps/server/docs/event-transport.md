@@ -892,3 +892,16 @@ diagnostic introduced by generation admission. The fixture now requires that
 specific refusal and verifies the slot remains idle and its WAL position is
 unchanged. A new run must establish the remaining publisher evidence; the
 full multi-owner transition is still unverified.
+
+[CI run 48956101480](https://github.com/RusTokRs/RusTok/actions/runs/48956101480)
+at `7685ff296212a67a0ff35fdef683e236f5c8a44f` completed successfully:
+all nine scoped scenarios, including the real WAL publisher fixture, passed.
+The next evidence case, `live_host_journal_rebind_release_retire_to_outbox`,
+uses a fresh dedicated PostgreSQL database and two distinct Iggy streams.
+It installs the real journal, Outbox and connector storage migrations and a
+host profile fixture, performs two real WAL deliveries with host completion
+receipts, closes and releases the successor through Events, commits retirement
+and the Outbox profile together, delivers a fresh local Outbox event, and
+checks bounded compaction and publisher re-resolution. This is host-only
+coverage with no specialized owner groups, not proof of Forum, Social Graph
+or module-build owner settlement. Its first run is pending.

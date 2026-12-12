@@ -84,7 +84,7 @@ jobs:
             -e 'POSTGRES_INITDB_ARGS=--encoding=UTF8 --locale=C.UTF-8' \
             "$POSTGRES_IMAGE" -c wal_level=logical)"
           timeout 60s bash -c 'until docker exec "$1" pg_isready -q -h 127.0.0.1 -U postgres; do sleep 1; done' _ "$pg_container"
-          for database in journal_storage journal_live module_live; do
+          for database in journal_storage journal_live module_live journal_lifecycle; do
             docker exec "$pg_container" createdb -U postgres "$database"
           done
           docker exec "$pg_container" psql -U postgres -Atc "SELECT current_setting('server_version'), current_setting('wal_level')" | tee "$evidence/postgres-version.txt"
@@ -129,6 +129,8 @@ jobs:
           run_case committed_journal_messages_reach_iggy_without_outbox -p rustok-iggy --test postgres_journal
           export RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL=postgres://postgres:fixture-postgres@127.0.0.1:55433/module_live
           run_case module_consumer_delivery_and_graceful_shutdown -p rustok-events-module --features profile-control --lib
+          export RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL=postgres://postgres:fixture-postgres@127.0.0.1:55433/journal_lifecycle
+          run_case live_host_journal_rebind_release_retire_to_outbox -p rustok-events-module --features profile-control --lib
 
           cat "$evidence/results.tsv"
           if (( failed > 0 )); then
