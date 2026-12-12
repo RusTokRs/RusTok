@@ -56,33 +56,17 @@ fn module_slug_accepts_canonical_underscore_format() {
 
 #[test]
 #[serial]
-fn iggy_connector_entrypoint_is_excluded_from_the_static_module_registry() {
-    let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut manifest: ModulesManifest =
-        toml::from_str(include_str!("../../../../../modules.toml")).unwrap();
-    assert!(!manifest.modules.contains_key("iggy_connector"));
-    let mut connector = builtin_module_catalog().get("iggy_connector").unwrap().clone();
-    connector.path = Some(
-        workspace
-            .join(connector.path.unwrap())
-            .to_string_lossy()
-            .into_owned(),
-    );
-    manifest.modules = HashMap::from([("iggy_connector".to_string(), connector)]);
-
-    let resolved = super::resolve_module_specs(&manifest).unwrap();
-    assert!(resolved["iggy_connector"].entry_type.is_some());
-    let registry = rustok_core::ModuleRegistry::new();
+fn iggy_connector_is_required_and_registered_as_core() {
+    let mut manifest = manifest_with_modules(&["iggy_connector"]);
+    let registry = rustok_core::ModuleRegistry::new()
+        .register(rustok_iggy_connector::IggyConnectorModule);
     ManifestManager::validate_with_registry(&manifest, &registry).unwrap();
+    assert!(build_registry().is_core("iggy_connector"));
 
-    // Older stored composition snapshots did not serialize the runtime kind.
-    manifest.modules.get_mut("iggy_connector").unwrap().runtime = None;
-    ManifestManager::validate_with_registry(&manifest, &registry).unwrap();
-
-    manifest.modules.get_mut("iggy_connector").unwrap().required = true;
+    manifest.modules.get_mut("iggy_connector").unwrap().required = false;
     assert!(matches!(
         ManifestManager::validate_with_registry(&manifest, &registry),
-        Err(ManifestError::MissingInRegistry(slug)) if slug == "iggy_connector"
+        Err(ManifestError::RequiredMismatch(details)) if details.contains("iggy_connector")
     ));
 }
 
@@ -109,7 +93,7 @@ fn builtin_catalog_covers_shipped_inventory_and_all_preset_roots() {
     }
     assert!(!catalog.contains_key("security"), "Security is not admitted");
     let required = catalog.values().filter(|spec| spec.required).count();
-    assert_eq!(required, 12);
+    assert_eq!(required, 13);
     rustok_modules::module_preset_catalog()
         .validate_against(catalog.iter().map(|(slug, spec)| (*slug, spec.required)))
         .unwrap();
@@ -132,7 +116,6 @@ fn reduced_composition_keeps_optional_modules_discoverable() {
         .unwrap();
     for slug in [
         "ai",
-        "iggy_connector",
         "alloy",
         "pages",
         "page_builder",

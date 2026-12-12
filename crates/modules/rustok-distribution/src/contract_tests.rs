@@ -159,6 +159,7 @@ fn test_build_registry_contains_core_modules() {
     assert!(slugs.contains(&"search"));
     assert!(slugs.contains(&"outbox"));
     assert!(slugs.contains(&"events"));
+    assert!(slugs.contains(&"iggy_connector"));
     assert!(slugs.contains(&"tenant"));
     assert!(slugs.contains(&"rbac"));
     assert!(slugs.contains(&"translation"));
@@ -172,6 +173,7 @@ fn test_build_registry_contains_core_modules() {
         "search",
         "outbox",
         "events",
+        "iggy_connector",
         "tenant",
         "rbac",
         "translation",

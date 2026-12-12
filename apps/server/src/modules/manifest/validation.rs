@@ -1769,17 +1769,14 @@ pub fn builtin_module_catalog() -> HashMap<&'static str, ManifestModuleSpec> {
         ),
         (
             "iggy_connector",
-            ManifestModuleSpec {
-                runtime: Some("extension".to_owned()),
-                ..first_party_module(
-                    "rustok-iggy-connector",
-                    "crates/modules/rustok-iggy-connector",
-                    false,
-                    &[],
-                    &[],
-                    &[],
-                )
-            },
+            first_party_module(
+                "rustok-iggy-connector",
+                "crates/modules/rustok-iggy-connector",
+                true,
+                &[],
+                &[],
+                &[],
+            ),
         ),
     ]);
     for (slug, connector) in &shipped.modules {

@@ -14323,6 +14323,7 @@ dependencies = [
  "rustok-forum",
  "rustok-fulfillment",
  "rustok-groups",
+ "rustok-iggy-connector",
  "rustok-index",
  "rustok-inventory",
  "rustok-manifest",

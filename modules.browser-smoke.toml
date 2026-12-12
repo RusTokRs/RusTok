@@ -33,6 +33,7 @@ rbac = { crate = "rustok-rbac", source = "path", path = "crates/modules/rustok-r
 translation = { crate = "rustok-translation", source = "path", path = "crates/modules/rustok-translation", required = true }
 modules = { crate = "rustok-modules", source = "path", path = "crates/modules/rustok-modules", required = true }
 events = { crate = "rustok-events-module", source = "path", path = "crates/modules/rustok-events-module", required = true }
+iggy_connector = { crate = "rustok-iggy-connector", source = "path", path = "crates/modules/rustok-iggy-connector", required = true }
 
 [settings]
 default_enabled = []

@@ -12,7 +12,7 @@ language: markdown
 - Decision: [Module presets and installation defaults](../../DECISIONS/2026-12-08-module-presets.md).
 - Original planning baseline (2026-12-08) was `412b3ef775e7d8968d226ff42b8869f5532c54d6`.
 - **0 / 10 full acceptance stages closed** as of 2026-12-12. The catalog, initial preview, four automatic AI connectors and a limited additive build queue exist. All three pilot manifests pass server feature selection. HTTP and CLI apply still lack deployment support.
-- **Pilot and next target.** Follow [Core and Digital Keys](#current-pilot-and-digital-keys). Verify Core (12), generic Digital Keys (15) and the project variant (16) separately. The earlier 14-owner fixture cannot establish either current Digital Keys target.
+- **Pilot and next target.** Follow [Core and Digital Keys](#current-pilot-and-digital-keys). Verify Core (13), generic Digital Keys (16) and the project variant (17) separately. The earlier 14-owner fixture cannot establish either current Digital Keys target.
 - **Reducing modules and connectors.** Start with the [execution order](#83-execution-order). The target is zero separately installed first-party modules whose only job is to connect two owners. The current four AI connectors remain governed by the accepted decision until the replacement is approved and each operation is verified.
 - [Current selector results](#selector-recheck-for-the-seven-profiles) supersede the [initial review](#composition-review-on-2026-12-12) for feature selection. The ten MP stages remain the full acceptance record.
 
@@ -20,11 +20,11 @@ This is the separate feature plan for functional module sets, initial compositio
 
 ## Current pilot and Digital Keys
 
-**Digital Keys** is the selected build name for the digital-keys use case. Its target is the twelve Core owners plus `digital_key`, `accounting` and `media` (15 registered modules). Shared `rustok-storage` is host infrastructure, not a sixteenth module. Core stays at 12 without the Media runtime. Media is selected for supplier documents, cards and photographs. Attachments that contain redeemable keys must stay private and respect the owner's existing disclosure permissions; do not route them through public asset delivery. Selecting Media does not by itself implement attachment workflows.
+**Digital Keys** is the selected build name for the digital-keys use case. Its target is the thirteen Core owners plus `digital_key`, `accounting` and `media` (16 registered modules). Shared `rustok-storage` is host infrastructure, not a seventeenth module. Core stays at 13 without the Media runtime. Media is selected for supplier documents, cards and photographs. Attachments that contain redeemable keys must stay private and respect the owner's existing disclosure permissions; do not route them through public asset delivery. Selecting Media does not by itself implement attachment workflows.
 
 The [project variant](../../modules.digital-keys-digiseller.toml) adds the separate
-optional DigiSeller connector (16 registered modules). The
-[generic variant](../../modules.digital-keys.toml) selects 15 and omits it.
+optional DigiSeller connector (17 registered modules). The
+[generic variant](../../modules.digital-keys.toml) selects 16 and omits it.
 The server requires an explicit tenant and existing seller Service app
 binding before mounting callbacks. Keep the standalone process until the
 same receipts and disclosure audit have been verified across cutover.
@@ -38,13 +38,13 @@ Distribution posting adapter and external Magento integration unchanged.
 - [ ] **Repair the release regression.** The [CLI test](../../crates/libs/rustok-manifest/src/bin/rustok-release-composition.rs)
   `dedicated_keys_release_adds_only_two_modules_to_core` still expects
   14 entries and omits `mod-media`. Replace that assumption with three
-  exact-set assertions. Preserve all 12 Core specifications. Generic
+  exact-set assertions. Preserve all 13 Core specifications. Generic
   adds only `digital_key`, `accounting` and `media`. The project variant
   adds only `digiseller_connector` to generic. Verify both manifest slugs
   and selected features, including the absence of AI, Flex and DigiSeller
   from the generic selection. Verify callback routes separately in both
   deployments with and without an authorized seller binding.
-- [ ] **Fresh deployment acceptance:** build and start each reviewed target against a separate disposable PostgreSQL database. Verify the registry after migration and restart (12 Core, 15 generic, 16 project), Core auth and Outbox, no embedded storefront, and no active optional infrastructure. No demo data. Record failures before widening the test matrix.
+- [ ] **Fresh deployment acceptance:** build and start each reviewed target against a separate disposable PostgreSQL database. Verify the registry after migration and restart (13 Core, 16 generic, 17 project), Core auth and Outbox, no embedded storefront, and no active optional infrastructure. No demo data. Record failures before widening the test matrix.
 - [ ] **One business flow:** on the dedicated target, import synthetic keys, issue a test unit, post its document through the existing Accounting adapter, and replay posting to verify no duplicates. Verify the document in the existing Admin workspace. No live Magento, provider traffic or new connector module is needed for this first pass.
 - [ ] **Installer execution:** carry the reviewed composition into the existing owner-controlled bundle rollout and verify apply, convergence and recovery before calling this a supported installer path. Until then retain the HTTP/CLI refusal and use the documented explicit build for the pilot.
 
@@ -100,15 +100,12 @@ explicitly links both transports; this is not evidence that the Core
 executable is physically free of Iggy.
 
 Do not resume the consolidated PostgreSQL run as evidence of isolation while
-other unselected runtimes remain in the dependency graph. The pilot now refuses an Outbox-only Cargo graph that includes the Iggy SDK,
-transport feature, publisher, or workers. Iggy still enters through unconditional
-host transport wiring, including Events profile control, Outbox and the journal
-crates; this is an unresolved build dependency, not installed module membership.
-Keep integration state in Core without installing the optional connector, as
-specified in the [Events profile decision](../../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md#installation-boundary). Several older
-owners still expose their migration history only through their runtime package
-(e.g. Product, Pricing and Content). Keep upgrade history available when
-splitting those boundaries; do not remove migrations to trim a build.
+unselected domain runtimes remain in the dependency graph. Iggy Connector is
+now a Core capability; its SDK can be linked without provisioning a broker.
+Prove that the default Outbox deployment starts and restarts without a
+broker, not that it contains no SDK. Several older owners (e.g. Product,
+Pricing and Content) still expose migration history through runtime
+packages. Preserve their upgrade history while splitting those boundaries.
 
 ### Events transport dependency map
 
@@ -123,9 +120,9 @@ all three profiles before starting any server build.
 
 | Boundary | Current paths | Separation |
 | --- | --- | --- |
-| Startup and shutdown | [app runtime](../../apps/server/src/services/app_runtime.rs) → [event transport factory](../../apps/server/src/services/event_transport_factory.rs); starts the native Iggy profile and the legacy relay; [app lifecycle](../../apps/server/src/services/app_lifecycle.rs) admits and supervises background work | Keep ordinary startup on Events + Outbox; inject an explicitly installed transport adapter. The host supplies lifecycle and storage, not broker implementation. |
-| Profile changes and recovery | [delivery settings](../../apps/server/src/services/event_delivery_settings_service.rs) → Events retirement and [journal rebind](../../apps/server/src/services/journal_rebind_preflight.rs) | Keep the durable profile and integration state; require the optional adapter for broker-specific operations. Never silently redirect an admitted Iggy route to Outbox. |
-| Broker consumers and diagnostics | [Forum search](../../apps/server/src/services/forum_search_contract_consumer.rs), [Social Graph index](../../apps/server/src/services/social_graph_index_worker.rs), and [DLQ observer](../../apps/server/src/services/event_dlq_duplicate_alert_observer.rs) | Preserve owner handlers and evidence; register broker cursor drivers only with the adapter. Keep SQL queue health separate from Iggy health. |
+| Startup and shutdown | [app runtime](../../apps/server/src/services/app_runtime.rs) → [event transport factory](../../apps/server/src/services/event_transport_factory.rs); starts the native Iggy profile and the legacy relay; [app lifecycle](../../apps/server/src/services/app_lifecycle.rs) admits and supervises background work | Keep ordinary startup on Events + Outbox; open the Core connector only for an admitted broker profile. The host supplies lifecycle and storage, not broker implementation. |
+| Profile changes and recovery | [delivery settings](../../apps/server/src/services/event_delivery_settings_service.rs) → Events retirement and [journal rebind](../../apps/server/src/services/journal_rebind_preflight.rs) | Keep the durable profile and integration state; use the connector for broker-specific operations. Never silently redirect an admitted Iggy route to Outbox. |
+| Broker consumers and diagnostics | [Forum search](../../apps/server/src/services/forum_search_contract_consumer.rs), [Social Graph index](../../apps/server/src/services/social_graph_index_worker.rs), and [DLQ observer](../../apps/server/src/services/event_dlq_duplicate_alert_observer.rs) | Preserve owner handlers and evidence; start broker cursor drivers only for an admitted broker route. Keep SQL queue health separate from Iggy health. |
 | Configuration and admin | [Iggy settings](../../apps/server/src/services/iggy_connector_settings_service.rs), connector control and GraphQL status | Expose neutral Events state in Core; broker settings and readiness are optional adapter operations. |
 
 The host startup now separates broker-only setup into
@@ -135,26 +132,20 @@ under the existing shutdown fence. A broker-backed profile is refused before
 startup or a profile write unless the validated serving composition includes
 the connector. A registry-only host also refuses a database-pinned streaming
 writer without that module; it does not substitute Outbox. This is runtime
-admission, not compile-time isolation. The host no longer independently
-enables either the Iggy default feature or the Outbox Iggy bridge; Events
-profile-control remains the broker feature root. Making that adapter optional
-still requires moving the other host broker consumers behind the boundary.
-
-
-Business producers use the Events transactional writer; do not introduce a
-second bus, bypass the owner transaction, or remove historical migrations
-to trim the native build. Acceptance is absence of the broker SDK, Iggy
-publisher and worker features from Core's normal graph, plus a working
-Outbox restart and explicit refusal of an Iggy route without the adapter.
+admission, not compile-time isolation. The host no longer independently enables either the Iggy default feature or
+the Outbox Iggy bridge; Events profile control remains the owner of the
+broker-backed startup path. Continue moving direct host broker consumers
+behind the Events boundary. Business producers must use the Events
+transactional writer, not a second bus or a direct broker connection.
 
 ## 1. Accepted product rules
 
 There are exactly two module kinds: Core (system) and Optional. A preset is a selection aid, not a third kind, a module, an installation edition, a dependency owner or a lifecycle entity.
 
-The twelve mandatory backend modules remain `modules`, `auth`, `rbac`, `tenant`, `cache`, `channel`, `email`, `index`, `search`, `outbox`, `events`, `translation`. Their presence and backend activation cannot be removed by any preset, custom selection, direct API, CLI or build plan. User-facing UI availability does not change module kind.
+The thirteen mandatory backend modules are `modules`, `auth`, `rbac`, `tenant`, `cache`, `channel`, `email`, `index`, `search`, `outbox`, `events`, `iggy_connector`, `translation`. Their presence and backend activation cannot be removed by any preset, custom selection, direct API, CLI or build plan. User-facing UI availability does not change module kind.
 
-- **AI:** optional, preselected in every ordinary composition, including headless and CRM; explicitly deselectable/removable. The exact twelve-core-only composition remains available when AI and all other optional selections are explicitly excluded. Include supported AI provider adapters without requiring a paid subscription, credentials, inference, or external network access to boot. Domain-specific AI bridges are selected only when AI, the consumer and all actual prerequisites are selected. Do not silently include unrelated domain modules to satisfy an optional bridge. Missing credentials show a configuration-required state; manual Translation works without AI. External inference and billing require explicit configuration, authorization, egress and budget policy.
-- **Iggy Connector:** a separately installed optional module, not exposed by any preset or the initial build selector. Install it only after Core setup. Default Events delivery uses Outbox. Installing the connector does not switch Events profiles. Changes to an active Iggy delivery route require explicit deployment-wide transition and durable drain/reconciliation; no silent fallback or loss of accepted work. Respect the [Outbox/Iggy decision](../../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md).
+- **AI:** optional, preselected in every ordinary composition, including headless and CRM; explicitly deselectable/removable. The exact thirteen-core-only composition remains available when AI and all other optional selections are explicitly excluded. Include supported AI provider adapters without requiring a paid subscription, credentials, inference, or external network access to boot. Domain-specific AI bridges are selected only when AI, the consumer and all actual prerequisites are selected. Do not silently include unrelated domain modules to satisfy an optional bridge. Missing credentials show a configuration-required state; manual Translation works without AI. External inference and billing require explicit configuration, authorization, egress and budget policy.
+- **Iggy Connector:** included in Core, not an optional preset choice. Default Events delivery uses Outbox, without shipping or starting a broker. Configure an external endpoint or separately provision a local broker before explicitly selecting Iggy delivery. Changes to an active Iggy delivery route require explicit deployment-wide transition and durable drain/reconciliation; no silent fallback or loss of accepted work. Respect the [Outbox/Iggy decision](../../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md).
 - **Alloy:** optional infrastructure/authoring capability, individually selectable under advanced infrastructure, off by default. Do not automatically include it in Automation or AI. Preserve the neutral sandbox foundation and its security policy independently of Alloy; an absent Alloy runner must yield a typed unavailable capability for consumers that need it. Existing persisted scripts, jobs and artifact ownership require safe lifecycle handling. See [neutral sandbox](../../DECISIONS/2026-07-11-neutral-sandbox-foundation.md).
 - **Pages and Page Builder:** optional and selected in Website/CMS, with Content, Media and other dependencies. A CRM or headless deployment need not include them.
 - **Media:** optional shared asset owner, selected by every functional preset to provide a usable media library. It is not a mandatory kernel module. Selection is distinct from a hard owner dependency: asset-consuming domains retain their accepted owner-port and fail-closed/degraded semantics. Do not claim attachment support for a domain that has no implemented owner integration. Core-only selection and explicit custom exclusion remain possible subject to actual hard dependencies.
@@ -178,7 +169,7 @@ The following is a readable projection of the owner source in [presets.rs](../..
 | `automation` | Automation and low-code | `workflow`, `flex`, `media` |
 | `documents` | Documents and knowledge base | `docs`, `media` |
 
-Default first-run functional checkbox: Website and CMS (editable; no forced storefront). AI is a separate default-on option. Alloy appears under Advanced infrastructure, default-off. Iggy Connector is not a choice in the build selector; it has a separate post-setup installation action. These are ordinary Optional modules, never a new category. Custom selection can select none, some or all compatible modules. If an actual mandatory dependency requires an advanced optional module, explain the conflict and request an explicit reviewed choice rather than quietly activating it or bypassing dependency rules.
+Default first-run functional checkbox: Website and CMS (editable; no forced storefront). AI is a separate default-on option. Alloy appears under Advanced infrastructure, default-off. Iggy Connector is not a choice in the build selector; it is part of Core. AI and Alloy are ordinary Optional modules, never a new category. Custom selection can select none, some or all compatible modules. If an actual mandatory dependency requires an advanced optional module, explain the conflict and request an explicit reviewed choice rather than quietly activating it or bypassing dependency rules.
 
 The catalog should report unavailable/incomplete capabilities honestly; a preset label never certifies that all its modules are production-ready. The root paths and package presence were checked against the repository tree. The owner regression reads package slugs and all four shipped manifests; execution and final owner review are pending.
 
@@ -206,11 +197,11 @@ Use the existing installer seed ports, owner-local services, stable synthetic id
 
 Use the [open work by priority](#7-existing-blockers-to-carry-forward) to select the next change. Dated checkpoints below record the state at the time of each change.
 
-- [ ] **MP-01 — Preset catalog and module taxonomy.** Canonical typed preset roots, defaults and advanced choices, stable IDs, catalog validation and owner review. Align AI/Iggy target classification with Optional without treating a runtime packaging mode as a third category. Audit Alloy and bridge metadata and document current-vs-target limitations. Confirm all 12 core modules are present in required compositions. Gate: catalog fixtures, unknown/duplicate root rejection, exact defaults and no hardcoded UI graph.
+- [ ] **MP-01 — Preset catalog and module taxonomy.** Canonical typed preset roots, defaults and advanced choices, stable IDs, catalog validation and owner review. Keep AI Optional and Iggy Connector Core without treating a runtime packaging mode as a third category. Audit Alloy and bridge metadata and document current-vs-target limitations. Confirm all 13 core modules are present in required compositions. Gate: catalog fixtures, unknown/duplicate root rejection, exact defaults and no hardcoded UI graph.
 - [ ] **MP-02 — Complete dependency closure and preview.** Resolve from catalog and manifests, include all mandatory roots, deduplicate, enforce explicit exclusions, detect cycles/missing dependencies/conflicts and provide reasons. Reuse existing native/artifact dependency preview. Gate: empty/core-only, default AI, Website+Blog+Community overlap, Commerce+Marketplace overlap, exclusion and version-conflict cases; no writes on preview.
-- [ ] **MP-03 — Core protection and optional lifecycle.** Enforce required membership and backend activation in native/GraphQL/CLI/installer and both admin surfaces. Complete AI optional build and lifecycle, conditional provider/domain bridges, and safe AI job admission/drain/cancellation/settlement. Complete Iggy opt-in and safe route protection, Alloy opt-in and sandbox-independent execution. Check hidden hard dependencies (including Social Graph and Flex) without declaring extra core. Gate: bypass tests, no AI/Alloy/Iggy mandatory dependency, safe disable/re-enable/uninstall, no lost accepted work or accidental provider egress.
+- [ ] **MP-03 — Core protection and optional lifecycle.** Enforce required membership and backend activation in native/GraphQL/CLI/installer and both admin surfaces. Complete AI optional build and lifecycle, conditional provider/domain bridges, and safe AI job admission/drain/cancellation/settlement. Complete Iggy opt-in and safe route protection, Alloy opt-in and sandbox-independent execution. Check hidden hard dependencies (including Social Graph and Flex) without declaring extra core. Gate: bypass tests, no mandatory AI, Alloy or Iggy broker dependency, safe disable/re-enable/uninstall, no lost accepted work or accidental provider egress.
 - [ ] **MP-04 — Installation composition and immutable preview binding.** Add functional selection to existing installer contracts and CLI/HTTP preview, bind exact reviewed graph and selected surfaces. Preserve backward compatibility only through an explicit owner-approved cutover. Gate: stale revision, tampered inputs, concurrent mutations, retries and deterministic plan/receipt evidence.
-- [ ] **MP-05 — Actual native/distribution composition.** Generate candidate manifest and feature/UI selection from reviewed closure, use existing build/admission and desired/observed deployment flow; prove absent optional modules are not compiled/registered/mounted where applicable. Do not claim physical schema deletion for globally composed migrations. Gate: exact 12-core build; default AI-only addition; Website with builder; headless CRM; advanced Iggy/Alloy; matching registry, migration and admitted role artifacts. Resolve existing installer rollout blockers; unavailable build/deploy paths must fail closed.
+- [ ] **MP-05 — Actual native/distribution composition.** Generate candidate manifest and feature/UI selection from reviewed closure, use existing build/admission and desired/observed deployment flow; prove absent optional modules are not compiled/registered/mounted where applicable. Do not claim physical schema deletion for globally composed migrations. Gate: exact 13-core build; default AI-only addition; Website with builder; headless CRM; optional Iggy broker and Alloy; matching registry, migration and admitted role artifacts. Resolve existing installer rollout blockers; unavailable build/deploy paths must fail closed.
 - [ ] **MP-06 — First-run Leptos wizard.** Multi-select presets, editable defaults, advanced infrastructure, individual override, dependency explanation, surface choices, demo opt-in and real install status/recovery. Gate: localized accessible keyboard controls, empty selection, preview confirmation, rejected requests and resume/status behavior.
 - [ ] **MP-07 — Next.js and CLI/HTTP parity.** Share the same catalog/preview/confirmation semantics, enforce setup/auth boundaries, and support applicable external Next client selection without auto-provisioning Next. Gate: contract fixtures and mounted client/CLI tests for the same selected composition and error states.
 - [ ] **MP-08 — Post-install preset management.** Both admin module-management clients expose presets and derived statuses; install selected missing closure with one reviewed operation. Never remove shared modules implicitly. Gate: overlapping sets, partial installation, retry, stale preview, existing data preservation and rollback through owner flow.
@@ -727,7 +718,7 @@ zero additional module entries. Counts below are the final target.
 
 | Reviewed operation | Required observation after rollout and restart |
 | --- | --- |
-| Install Core with all optional choices cleared | Exactly twelve Core owners serve. No domain UI, AI, Alloy or Iggy delivery is active. |
+| Install Core with all optional choices cleared | Exactly thirteen Core owners serve. No domain UI, AI, Alloy or Iggy delivery is active. |
 | Add AI alone | Core and AI boot without credentials. No domain connector or paid call appears. |
 | Add `blog` | 16 owners including AI, Content, Taxonomy and Blog. Draft creation becomes available under policy. Media remains absent. |
 | Add `media` | 17 owners. Verify authorized image storage, denial for a disabled integration and continued draft support. |

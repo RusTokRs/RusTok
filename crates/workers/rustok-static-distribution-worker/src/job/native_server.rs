@@ -172,9 +172,11 @@ fn native_iggy_broker_input<'a>(
     if !manifest.modules.contains_key(IGGY_CONNECTOR_SLUG) {
         return Ok(None);
     }
-    let input = config.native_iggy_broker.as_ref().ok_or_else(|| {
-        invalid("Iggy Connector was selected but no pinned native broker was provisioned")
-    })?;
+    // Every Core candidate has the connector. Only explicit artifact input
+    // requests shipping a local broker; it never activates a delivery profile.
+    let Some(input) = config.native_iggy_broker.as_ref() else {
+        return Ok(None);
+    };
     if input.target != config.build_target {
         return Err(invalid(
             "native Iggy broker target does not match the release target",
@@ -415,7 +417,7 @@ mod tests {
     use std::{os::unix::fs::PermissionsExt, process::Command};
 
     #[test]
-    fn broker_is_staged_only_for_an_explicit_connector_and_keeps_the_reviewed_digest() {
+    fn broker_is_staged_only_with_explicit_input_and_keeps_the_reviewed_digest() {
         let mut fixture = Fixture::new(false);
         let with_iggy = br#"
 schema = 2
@@ -423,14 +425,14 @@ schema = 2
 crate = "rustok-iggy-connector"
 source = "path"
 path = "crates/modules/rustok-iggy-connector"
-runtime = "extension"
+required = true
 "#;
         assert!(
             native_iggy_broker_input(SOURCE_DEFAULT, &fixture.config)
                 .unwrap()
                 .is_none()
         );
-        assert!(native_iggy_broker_input(with_iggy, &fixture.config).is_err());
+        assert!(native_iggy_broker_input(with_iggy, &fixture.config).unwrap().is_none());
         let source = fixture.root.join("verified-iggy");
         let mut bytes = vec![0; 64];
         bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");

@@ -359,7 +359,7 @@ pub fn InstallerPage() -> impl IntoView {
                                 ]
                             />
                             <p class="text-sm text-muted-foreground">
-                                "Core uses Events and Outbox. Install Iggy separately after setup."
+                                "Core uses Events and Outbox. Configure an Iggy broker after setup."
                             </p>
                             <CheckboxField
                                 label="Create database if missing"

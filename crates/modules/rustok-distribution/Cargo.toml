@@ -105,6 +105,7 @@ rustok-index.workspace = true
 rustok-outbox.workspace = true
 rustok-events.workspace = true
 rustok-events-module.workspace = true
+rustok-iggy-connector.workspace = true
 rustok-rbac.workspace = true
 rustok-search.workspace = true
 rustok-tenant.workspace = true

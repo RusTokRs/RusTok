@@ -41,6 +41,7 @@ index = { crate = "rustok-index", source = "path", path = "crates/modules/rustok
 search = { crate = "rustok-search", source = "path", path = "crates/modules/rustok-search", required = true }
 outbox = { crate = "rustok-outbox", source = "path", path = "crates/modules/rustok-outbox", required = true }
 events = { crate = "rustok-events-module", source = "path", path = "crates/modules/rustok-events-module", required = true }
+iggy_connector = { crate = "rustok-iggy-connector", source = "path", path = "crates/modules/rustok-iggy-connector", required = true }
 tenant = { crate = "rustok-tenant", source = "path", path = "crates/modules/rustok-tenant", required = true }
 rbac = { crate = "rustok-rbac", source = "path", path = "crates/modules/rustok-rbac", required = true }
 translation = { crate = "rustok-translation", source = "path", path = "crates/modules/rustok-translation", required = true }

@@ -179,17 +179,16 @@ never renews the lease or writes serving state.
 
 ### Optional bundled Iggy payload
 
-Only a reviewed manifest that explicitly includes `iggy_connector` requires
-a bundled broker in the native candidate. The deployment-owned job config
-supplies `native_iggy_broker` with absolute `executable`, `digest`
+Core includes `iggy_connector`, but that alone does not ship a local broker.
+To include a broker in a reviewed native candidate, the deployment-owned job config
+explicitly supplies `native_iggy_broker` with absolute `executable`, `digest`
 (`sha256:<lowercase hex>`), and the identical `target`. Provision the
 reviewed Apache Iggy executable before starting the offline job; do not
 download or execute a broker at candidate-build time. The connector's
 evidence workflows identify the pinned upstream OCI artifact used to test
 the journal. The job verifies the executable's size, digest and Linux ELF
 target, writes it alongside this attempt's server output without replacing
-any file, and reports its path and digest as a companion asset. An Outbox
-candidate neither opens this input nor emits a broker. No delivery-profile
+any file, and reports its path and digest as a companion asset. Without this explicit input, a candidate does not emit a broker. No delivery-profile
 setting, broker data directory, or worker startup is changed.
 
 The native publication boundary now puts the server and optional broker in

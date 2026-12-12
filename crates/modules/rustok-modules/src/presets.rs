@@ -5,8 +5,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
 
-const SEPARATE_INSTALL_MODULES: &[&str] = &["iggy_connector"];
-
 /// Stable, language-neutral identifiers. Clients localize these identifiers;
 /// they never own a copy of the root membership.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
@@ -238,8 +236,6 @@ pub enum ModulePresetSelectionError {
     RetainedExcluded(String),
     #[error("advanced infrastructure module '{0}' requires explicit opt-in")]
     AdvancedOptInRequired(String),
-    #[error("module '{0}' must be installed separately after Core setup")]
-    SeparateInstallationRequired(String),
     #[error("version pin references unselected module '{0}'")]
     UnselectedVersionPin(String),
     #[error("invalid exact version pin '{version}' for module '{slug}'")]
@@ -297,17 +293,6 @@ impl ModulePresetCatalog {
                 return Err(ModulePresetSelectionError::UnknownModule(slug.clone()));
             }
         }
-        for slug in selection
-            .include
-            .iter()
-            .chain(selection.version_pins.keys())
-        {
-            if SEPARATE_INSTALL_MODULES.contains(&slug.as_str()) {
-                return Err(ModulePresetSelectionError::SeparateInstallationRequired(
-                    slug.clone(),
-                ));
-            }
-        }
         for slug in &selection.exclude {
             if known.get(slug.as_str()) == Some(&true) {
                 return Err(ModulePresetSelectionError::RequiredExcluded(slug.clone()));
@@ -361,11 +346,6 @@ impl ModulePresetCatalog {
         resolved: impl IntoIterator<Item = &'a str>,
     ) -> Result<(), ModulePresetSelectionError> {
         for slug in resolved {
-            if SEPARATE_INSTALL_MODULES.contains(&slug) {
-                return Err(ModulePresetSelectionError::SeparateInstallationRequired(
-                    slug.to_owned(),
-                ));
-            }
             if selection.exclude.contains(slug) {
                 return Err(ModulePresetSelectionError::ExcludedDependency(
                     slug.to_owned(),
@@ -595,7 +575,7 @@ mod tests {
 
     #[test]
     fn shipped_manifests_preserve_exact_core_membership() {
-        // Regression fixture for the accepted twelve-module kernel. Production
+        // Regression fixture for the thirteen-module kernel. Production
         // membership remains sourced from the authoritative manifest/catalog.
         let expected = BTreeSet::from([
             "modules",
@@ -609,6 +589,7 @@ mod tests {
             "search",
             "outbox",
             "events",
+            "iggy_connector",
             "translation",
         ]);
         for content in [
@@ -620,7 +601,6 @@ mod tests {
             include_str!("../../../../modules.digital-keys-digiseller.toml"),
         ] {
             let modules = manifest_modules(content);
-            assert!(!modules.contains_key("iggy_connector"));
             let actual: BTreeSet<_> = modules
                 .iter()
                 .filter(|(_, spec)| required(spec))
@@ -702,13 +682,16 @@ mod tests {
         );
         assert!(!roots.contains_key("seo"));
         assert!(!roots.contains_key("alloy"));
-        assert!(!roots.contains_key("iggy_connector"));
+        assert_eq!(
+            roots["iggy_connector"],
+            BTreeSet::from([ModulePresetReason::Required])
+        );
 
         selection.presets.clear();
-        assert_eq!(catalog.select_roots(&selection, facts()).unwrap().len(), 14);
+        assert_eq!(catalog.select_roots(&selection, facts()).unwrap().len(), 15);
         selection.include.clear();
         selection.exclude.insert("ai".to_owned());
-        assert_eq!(catalog.select_roots(&selection, facts()).unwrap().len(), 12);
+        assert_eq!(catalog.select_roots(&selection, facts()).unwrap().len(), 13);
     }
 
     #[test]
@@ -759,40 +742,21 @@ mod tests {
     }
 
     #[test]
-    fn iggy_never_enters_a_preset_but_remains_when_already_installed() {
+    fn iggy_connector_cannot_be_excluded_from_core() {
         let modules = manifest_modules(include_str!("../../../../modules.toml"));
-        let facts = || {
-            modules
-                .iter()
-                .map(|(slug, spec)| (slug.as_str(), required(spec)))
-                .chain([("iggy_connector", false)])
-        };
         let catalog = module_preset_catalog();
         let mut selection = catalog.initial_selection();
-        let denied =
-            ModulePresetSelectionError::SeparateInstallationRequired("iggy_connector".into());
-        selection.include.insert("iggy_connector".into());
+        selection.exclude.insert("iggy_connector".into());
         assert_eq!(
-            catalog.select_roots(&selection, facts()),
-            Err(denied.clone())
-        );
-        selection.include.clear();
-        selection
-            .version_pins
-            .insert("iggy_connector".into(), "0.1.0".into());
-        assert_eq!(
-            catalog.select_roots(&selection, facts()),
-            Err(denied.clone())
-        );
-        selection.version_pins.clear();
-        assert_eq!(
-            catalog.validate_resolved_selection(&selection, ["iggy_connector"]),
-            Err(denied)
-        );
-        let installed = BTreeSet::from(["iggy_connector".to_owned()]);
-        assert_eq!(
-            catalog.validate_additive_selection(&selection, &installed, ["blog"]),
-            Ok(())
+            catalog.select_roots(
+                &selection,
+                modules
+                    .iter()
+                    .map(|(slug, spec)| (slug.as_str(), required(spec))),
+            ),
+            Err(ModulePresetSelectionError::RequiredExcluded(
+                "iggy_connector".into()
+            ))
         );
     }
 
@@ -805,12 +769,6 @@ mod tests {
         assert_eq!(
             catalog.validate_additive_selection(&selection, &retained, ["blog"]),
             Ok(())
-        );
-        assert_eq!(
-            catalog.validate_additive_selection(&selection, &retained, ["iggy_connector"]),
-            Err(ModulePresetSelectionError::SeparateInstallationRequired(
-                "iggy_connector".into()
-            ))
         );
         selection.exclude.insert("media".to_owned());
         assert_eq!(

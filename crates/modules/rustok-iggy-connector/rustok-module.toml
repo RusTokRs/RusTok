@@ -4,8 +4,7 @@ name = "Iggy Connector"
 version = "0.1.0"
 description = "Selectable bundled or external Iggy connectivity for event delivery."
 ownership = "first_party"
-trust_level = "verified"
-runtime = "extension"
+trust_level = "core"
 ui_classification = "future_ui"
 
 [crate]

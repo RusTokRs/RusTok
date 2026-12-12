@@ -661,19 +661,19 @@ media = { version_req = "*" }
         let mut selection = module_preset_catalog().initial_selection();
         selection.presets.clear();
         let ai_only = ManifestManager::preview_initial_presets(&template, &selection).unwrap();
-        assert_eq!(ai_only.modules.len(), 13);
+        assert_eq!(ai_only.modules.len(), 14);
         assert!(ai_only.modules.contains_key("ai"));
         selection.include.clear();
         selection.exclude.insert("ai".to_owned());
         let core = ManifestManager::preview_initial_presets(&template, &selection).unwrap();
-        assert_eq!(core.modules.len(), 12);
+        assert_eq!(core.modules.len(), 13);
         assert!(core.modules.values().all(|spec| spec.required));
 
         selection
             .presets
             .extend([ModulePresetId::Commerce, ModulePresetId::Marketplace]);
         let preview = ManifestManager::preview_initial_presets(&template, &selection).unwrap();
-        assert_eq!(preview.modules.len(), 36);
+        assert_eq!(preview.modules.len(), 37);
         for preset in [ModulePresetId::Commerce, ModulePresetId::Marketplace] {
             assert!(preview.reasons["media"].contains(&ModulePresetReason::Preset(preset)));
         }
@@ -686,7 +686,7 @@ media = { version_req = "*" }
         );
         assert!(preview.modules.keys().eq(preview.reasons.keys()));
         assert!(!preview.modules.contains_key("alloy"));
-        assert!(!preview.modules.contains_key("iggy_connector"));
+        assert!(preview.modules["iggy_connector"].required);
         assert!(preview.build_blocker.is_some());
         assert_eq!(serde_json::to_value(&template).unwrap(), before);
 
@@ -932,7 +932,7 @@ media = { version_req = "*" }
             );
             assert!(!candidate.modules.contains_key("ai"));
             assert!(!candidate.modules.contains_key("alloy"));
-            assert!(!candidate.modules.contains_key("iggy_connector"));
+            assert!(candidate.modules["iggy_connector"].required);
         }
     }
 
@@ -1012,11 +1012,11 @@ media = { version_req = "*" }
                 .keys()
                 .all(|slug| market.modules.contains_key(slug))
         );
-        for slug in ["ai", "alloy", "iggy_connector"] {
+        for slug in ["ai", "alloy"] {
             assert!(!store.modules.contains_key(slug), "{slug}");
             assert!(!market.modules.contains_key(slug), "{slug}");
         }
-        assert_eq!(core.modules.len(), 12);
+        assert_eq!(core.modules.len(), 13);
     }
 
     #[test]

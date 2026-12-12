@@ -63,7 +63,7 @@ SCHEMA_ONLY_CRATES = {
 }
 
 
-def outbox_only_graph_violations(features, env):
+def optional_graph_violations(features, env):
     edges = run("cargo", "tree", "--locked", "-p", "rustok-server",
                 "--no-default-features", "--features", features,
                 "-e", "normal", "--prefix", "none", "--format", "{p}|{f}",
@@ -75,14 +75,6 @@ def outbox_only_graph_violations(features, env):
         active_features = set(active.removesuffix(" (*)").split(","))
         if crate in SCHEMA_ONLY_CRATES and active_features != {"migrations"}:
             violations.add(f"{crate} must be schema-only; found {active}")
-        if crate in {"rustok-iggy", "rustok-iggy-connector", "rustok-outbox"}:
-            if "iggy" in active_features:
-                violations.add(f"{crate}/iggy")
-        if crate == "rustok-events-module":
-            violations.update(f"{crate}/{feature}"
-                              for feature in active_features & {"iggy-publisher", "iggy-worker"})
-        if crate == "iggy":
-            violations.add("Iggy SDK")
     return sorted(violations)
 
 
@@ -106,7 +98,7 @@ def build_servers(destination):
         if name == "seller":
             expected |= {"mod-digiseller_connector"}
         require(set(features.split(",")) == expected, f"{name}: unexpected pilot feature set: {features}")
-        violations.extend(f"[{name}] {edge}" for edge in outbox_only_graph_violations(features, env))
+        violations.extend(f"[{name}] {edge}" for edge in optional_graph_violations(features, env))
         selections.append((name, features, env.copy()))
 
     require(not violations, "Unexpected optional dependencies before build:\n" + "\n".join(violations))
@@ -304,7 +296,21 @@ def pilot(bins, work, db, config):
     config.mkdir()
     source = (ROOT / "apps/server/config/browser-smoke.yaml").read_text()
     require(source.count("oauth_enabled: false") == 1, "smoke OAuth configuration changed")
-    (config / "browser-smoke.yaml").write_text(source.replace("oauth_enabled: false", "oauth_enabled: true"))
+    require(source.count("      delivery_profile: outbox") == 1, "smoke Events configuration changed")
+    # A deliberately absent, absolute broker path proves that this Core
+    # configuration can reach readiness and restart without a broker on PATH.
+    events = ("      delivery_profile: outbox\n"
+              "      iggy:\n"
+              "        mode: bundled\n"
+              "        bundled:\n"
+              f"          executable: {json.dumps(str(work / 'missing-iggy-server'))}\n"
+              f"          data_dir: {json.dumps(str(work / 'unused-iggy-data'))}\n"
+              "          tcp_port: 8090\n"
+              "          http_port: 3000")
+    (config / "browser-smoke.yaml").write_text(
+        source.replace("oauth_enabled: false", "oauth_enabled: true")
+        .replace("      delivery_profile: outbox", events)
+    )
     env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "LD_LIBRARY_PATH") if k in os.environ}
     env.update(RUSTOK_ENV="browser-smoke", RUSTOK_CONFIG_DIR=str(config),
                RUSTOK_JWT_KEYRING_FILE=str(jwt), JWT_ISSUER="https://pilot.example.invalid",
@@ -315,13 +321,16 @@ def pilot(bins, work, db, config):
     for name, filename in MANIFESTS.items():
         profile_env = env.copy()
         manifest = ROOT / filename
-        expected = set(tomllib.loads(manifest.read_text())["modules"])
+        modules = tomllib.loads(manifest.read_text())["modules"]
+        expected = set(modules)
         required = {"modules", "auth", "rbac", "tenant", "cache", "channel", "email",
-                    "index", "search", "outbox", "events", "translation"}
+                    "index", "search", "outbox", "events", "iggy_connector", "translation"}
         selected = required if name == "core" else required | {"digital_key", "accounting", "media"}
         if name == "seller":
             selected |= {"digiseller_connector"}
         require(expected == selected, f"{name}: unexpected pilot manifest membership")
+        require({slug for slug, spec in modules.items() if spec.get("required")} == required,
+                f"{name}: unexpected required membership")
         profile_env.update(DATABASE_URL=f"{db}/{name}", RUSTOK_MODULES_MANIFEST=str(manifest))
         if name != "core":
             profile_env["RUSTOK_DIGITAL_KEY_KEYRING"] = json.dumps({
@@ -397,7 +406,7 @@ def main():
             require((bins / name).is_file(), f"missing server binary: {name}")
         with postgres(pg_bin, args.pg_share, work) as db:
             pilot(bins, work, db, work / "config")
-    print("PASS: Core (12), Digital Keys (15), DigiSeller (16), restart, connector toggle and exactly-one posting")
+    print("PASS: Core (13), Digital Keys (16), DigiSeller (17), restart, connector toggle and exactly-one posting")
 
 
 if __name__ == "__main__":

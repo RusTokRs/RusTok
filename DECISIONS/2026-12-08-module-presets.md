@@ -14,13 +14,13 @@ RusToK serves CMS, commerce, community, CRM and headless deployments. A fixed de
 
 ## Decision
 
-Keep exactly two module kinds: Core and Optional. The twelve system modules remain modules, auth, cache, channel, email, index, search, outbox, events, tenant, rbac and translation. Pages, Page Builder and their content dependencies remain Optional.
+Keep exactly two module kinds: Core and Optional. The thirteen system modules are modules, auth, cache, channel, email, index, search, outbox, events, iggy_connector, tenant, rbac and translation. Pages, Page Builder and their content dependencies remain Optional.
 
 A module preset is a named, independently selectable collection of module roots. Operators may combine any compatible presets, choose individual modules, or select no functional presets. Presets do not own installed state. Default selection is distinct from mandatory membership: AI is Optional and preselected in all ordinary builds, with explicit removal/deselection available for exact core-only. Include compatible AI provider adapters and consumer-specific bridges only when their actual prerequisites are selected. AI absence or missing configuration cannot prevent core/manual Translation operation, and no provider calls or paid service are implicitly activated.
 
 Media remains Optional but is selected by all functional presets to provide a common media library. This is a product default, not a blanket hard dependency or proof of attachment support. Marketplace includes the Online Store root selection plus marketplace capabilities.
 
-Iggy Connector and Alloy are Optional and independently opt-in under advanced infrastructure, default-off. Installing Iggy does not switch Events delivery; the default is Outbox. Deployment-wide switching is governed by [Separate Outbox and Iggy delivery profiles](./2026-12-03-separate-outbox-and-iggy-profiles.md). Alloy is not required for neutral sandbox execution; retain the [neutral sandbox boundary](./2026-07-11-neutral-sandbox-foundation.md). Optional does not mean that an unsafe tenant toggle is allowed for deployment-wide infrastructure. Scope, active consumers, draining and release admission determine which lifecycle operations are currently safe; runtime packaging is not a third module kind.
+Iggy Connector is Core and not a preset choice. The broker is not required, and Events uses Outbox by default. Alloy is Optional and independently opt-in under advanced infrastructure, default-off. Deployment-wide switching is governed by [Separate Outbox and Iggy delivery profiles](./2026-12-03-separate-outbox-and-iggy-profiles.md). Alloy is not required for neutral sandbox execution; retain the [neutral sandbox boundary](./2026-07-11-neutral-sandbox-foundation.md). Optional does not mean that an unsafe tenant toggle is allowed for deployment-wide infrastructure. Scope, active consumers, draining and release admission determine which lifecycle operations are currently safe; runtime packaging is not a third module kind.
 
 Separate backend activation, admin visibility and storefront activation where supported. Core backend activation cannot be disabled. Public access controls enforce actual server-side policy. Demo content is an independent opt-in; production defaults to no demo data.
 
@@ -63,13 +63,13 @@ Custom profiles keep control of their tenant defaults.
 ### Allowed states
 
 - Any compatible union of presets and explicit module choices, with all mandatory roots and transitive dependencies.
-- AI default-on yet explicitly absent, Iggy/Alloy default-off yet independently admitted, or an exact twelve-core deployment.
+- AI default-on yet explicitly absent, Alloy default-off, Iggy broker opt-in, or an exact thirteen-core deployment without a broker.
 - A module installed but inactive, or backend active with an optional public surface disabled, subject to owner constraints.
 
 ### Forbidden states
 
 - Removing or disabling the Core backend; treating a preset as a module, installed authority, mandatory edition, or third kind.
-- Missing dependencies, duplicate installation, hidden compulsory AI/Alloy/Iggy, or unsafe infrastructure toggle.
+- Missing dependencies, duplicate installation, hidden compulsory AI, Alloy or Iggy broker, or unsafe infrastructure toggle.
 - Claiming physical installation or removal before exact bundle admission and observed deployment; hiding navigation as a substitute for authorization.
 - Automatically sending external inference requests, switching delivery profiles, deleting data or enabling demo effects merely because a preset is selected.
 

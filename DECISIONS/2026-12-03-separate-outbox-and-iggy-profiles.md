@@ -41,16 +41,17 @@ supports both profiles. SQLite supports the Outbox profile.
 
 ## Installation boundary
 
-Core includes Events, the SQL Outbox runtime, and durable delivery/integration
-state. Keeping compatibility schema or recovery evidence is not installation
-of a transport. Iggy Connector is an optional installation selected explicitly
-by an operator after Core setup, never a Core dependency or a choice in any preset or build selector. For an
-Outbox-only build the Iggy SDK, broker transport and workers are absent, not
-merely disabled at runtime. Keep any required historical migration inputs
-separate from the optional transport. Installing the connector does not
-activate an Iggy profile or change any existing delivery obligations. A
-deployment without the connector must refuse an Iggy profile change without
-modifying its durable route.
+Core includes Events, the SQL Outbox runtime, durable delivery/integration
+state and Iggy Connector. Connector membership neither selects a delivery
+profile nor ships, starts or connects to a broker. A new Core deployment
+uses Outbox without requiring broker configuration or a broker executable.
+An operator can configure an external broker or separately provision a
+local broker, then explicitly request an Iggy delivery profile. Changing
+the profile still requires the existing admission, recovery and drain
+checks. Failure to start or reach the selected broker must never silently
+redirect an admitted route to Outbox. Application code uses Events rather
+than opening independent broker connections; compatibility schema and
+recovery evidence remain available independently of the broker lifecycle.
 
 ## Sources of truth and ownership
 

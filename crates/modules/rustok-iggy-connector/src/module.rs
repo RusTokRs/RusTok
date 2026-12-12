@@ -38,9 +38,7 @@ impl RusToKModule for IggyConnectorModule {
     }
 
     fn kind(&self) -> ModuleKind {
-        // Runtime extensions are deployment-scoped; `ModuleKind` has only
-        // the two tenant-lifecycle variants. Like the AI extension, expose
-        // the non-toggleable variant when this trait is inspected.
+        // The connector is Core; starting a broker is a separate deployment choice.
         ModuleKind::Core
     }
 
@@ -54,7 +52,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn extension_trait_kind_is_non_toggleable() {
+    fn connector_is_core() {
         assert!(matches!(IggyConnectorModule.kind(), ModuleKind::Core));
     }
 }

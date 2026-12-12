@@ -174,6 +174,7 @@ pub fn build_registry() -> ModuleRegistry {
         .register(SearchModule)
         .register(OutboxModule)
         .register(EventsModule)
+        .register(rustok_iggy_connector::IggyConnectorModule)
         .register(TenantModule)
         .register(RbacModule)
         .register(rustok_translation::TranslationModule);
