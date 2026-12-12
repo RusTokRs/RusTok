@@ -6,13 +6,11 @@ mod contract_tests;
 use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
-use object_store::ObjectStoreExt;
 use rustok_build_publication::{
     CosignArtifactSigner, RegistryCredentialBroker, RegistryCredentialError,
     SignedOciArtifactPublicationError, SignedOciArtifactPublicationReceipt,
     publish_signed_oci_artifact,
 };
-use sha2::{Digest, Sha256};
 
 use rustok_modules::{
     ArtifactAdmissionLimits, MODULE_PUBLISH_ALLOY_WORKSPACE_MAX_BYTES,
@@ -623,30 +621,14 @@ impl RegistryValidationWorker {
         &self,
         work_item: &rustok_modules::ModuleValidationJobWorkItem,
     ) -> Result<Vec<u8>, String> {
-        let bytes = self
-            .storage
-            .objects
-            .get(&object_store::path::Path::from(
-                work_item.artifact_storage_key.as_str(),
-            ))
-            .await
-            .map_err(|error| error.to_string())?
-            .bytes()
-            .await
-            .map_err(|error| error.to_string())?;
-        if u64::try_from(bytes.len()).ok() != Some(work_item.artifact_size) {
-            return Err(
-                "registry validation artifact size does not match the claimed work item"
-                    .to_string(),
-            );
-        }
-        if hex::encode(Sha256::digest(&bytes)) != work_item.artifact_checksum_sha256 {
-            return Err(
-                "registry validation artifact checksum does not match the claimed work item"
-                    .to_string(),
-            );
-        }
-        Ok(bytes.to_vec())
+        rustok_modules::read_verified_publish_artifact(
+            &self.storage,
+            &work_item.artifact_storage_key,
+            work_item.artifact_size,
+            &work_item.artifact_checksum_sha256,
+        )
+        .await
+        .map_err(|_| "registry validation artifact failed bounded read or integrity validation".to_string())
     }
 }
 

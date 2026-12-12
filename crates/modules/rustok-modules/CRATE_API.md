@@ -476,3 +476,8 @@ only before finalization. Nonempty native Local cleanup performs exact-path
 preflight; terminal finalization explicitly syncs surviving directories before
 committing. The production host still owns independent writer/mount/provider
 verification.
+
+`read_verified_publish_artifact` is the owner read helper for already-authorized
+registry publication receipts. It enforces the existing publish-bundle byte
+limit, exact response size and SHA-256 before returning the body. It does not
+resolve authorization or provide general object-store access.

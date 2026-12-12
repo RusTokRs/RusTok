@@ -365,3 +365,9 @@ generation publication verification and legacy copy readback. Digest-only
 reads still depend on provider-declared size, not an independent memory cap;
 configurable admission bounds are unchanged. Source regression authored,
 unrun. No additional Storage abstraction.
+
+Registry review: the existing Modules publish-bundle envelope and receipt
+integrity check now apply consistently to the server buffered download and
+validation worker via one owner helper. Signed delivery remains metadata-only
+before redirect; independent validation is unchanged. No new generic Storage
+facade or dependencies. Source regression authored, not executed.

@@ -3921,3 +3921,11 @@ no new global limit or public API is introduced. Failed staging verification
 preserves the staging object and never publishes a digest. Regression source
 covers size and same-size digest drift, preservation and successful retry;
 execution pending.
+
+Registry consumer review: HTTP local/body delivery and independent validation
+worker reuse the Modules owner's bounded publish-artifact reader. The existing
+2 MiB bundle envelope and exact owner size constrain the response before
+buffering; SHA-256 is checked before delivery. Alloy retains its separate 1 MiB
+workspace validation. Signed delivery checks the envelope and HEAD size but
+cannot attest the downloaded body. Upload replay retains streaming comparison
+against existing input without allocating a second body. Source tests unrun.

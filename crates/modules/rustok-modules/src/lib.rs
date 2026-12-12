@@ -510,6 +510,7 @@ pub use external_prebuilt_ingress::{
     ExternalPrebuiltIngressReceipt, ExternalPrebuiltIngressService, ExternalProvenanceEvidence,
     ExternalPublisherEvidence, ExternalSbomEvidence, ExternalSignatureEvidence,
 };
+pub use governance::upload::read_verified_publish_artifact;
 pub use governance::{
     ALLOY_PUBLICATION_SMOKE_TEST_PATH, ModuleAlloyAuthoredStageCommand,
     ModuleAlloyAuthoredStageResult, ModuleAlloyPublicationSource,

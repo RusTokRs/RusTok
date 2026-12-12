@@ -410,6 +410,38 @@ impl SeaOrmModuleGovernanceService {
     }
 }
 
+/// Read an already-authorized registry publish artifact, using the immutable
+/// owner receipt. This is a bounded metadata/workspace bundle read, not
+/// executable CAS access or an authorization decision.
+pub async fn read_verified_publish_artifact(
+    storage: &StorageRuntime,
+    storage_key: &str,
+    expected_size: u64,
+    checksum_sha256: &str,
+) -> Result<Vec<u8>, ModuleGovernanceError> {
+    let integrity = || ModuleGovernanceError::PublishRequestArtifactReplayConflict;
+    if expected_size > crate::MODULE_PUBLISH_ARTIFACT_MAX_BYTES as u64 {
+        return Err(integrity());
+    }
+    let result = storage.objects.get(&Path::from(storage_key)).await.map_err(store_error)?;
+    if result.meta.size != expected_size {
+        return Err(integrity());
+    }
+    let size = usize::try_from(expected_size).map_err(|_| integrity())?;
+    let mut stream = result.into_stream();
+    let mut bytes = Vec::new();
+    while let Some(chunk) = stream.try_next().await.map_err(store_error)? {
+        if bytes.len().checked_add(chunk.len()).is_none_or(|end| end > size) {
+            return Err(integrity());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    if bytes.len() != size || hex::encode(Sha256::digest(&bytes)) != checksum_sha256 {
+        return Err(integrity());
+    }
+    Ok(bytes)
+}
+
 /// Create only an unattached slot, then verify the complete stored object.
 /// Compare incrementally to the already hashed upload to avoid allocating a
 /// second, potentially unbounded body supplied by a damaged storage backend.
@@ -459,6 +491,30 @@ async fn persist_verified_artifact(
 #[cfg(test)]
 mod storage_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn publish_artifact_read_checks_size_limit_and_checksum() {
+        let storage = StorageRuntime::in_memory();
+        let checksum = hex::encode(Sha256::digest(b"good"));
+        let key = registry_publish_artifact_storage_key(&checksum).unwrap();
+        let path = Path::from(key.as_str());
+        for corrupt in [b"longer".as_slice(), b"bad".as_slice(), b"evil".as_slice()] {
+            storage.objects.put(&path, bytes::Bytes::copy_from_slice(corrupt).into())
+                .await.unwrap();
+            assert!(matches!(
+                read_verified_publish_artifact(&storage, &key, 4, &checksum).await,
+                Err(ModuleGovernanceError::PublishRequestArtifactReplayConflict)
+            ));
+        }
+        storage.objects.put(&path, bytes::Bytes::from_static(b"good").into()).await.unwrap();
+        assert!(matches!(
+            read_verified_publish_artifact(
+                &storage, &key, crate::MODULE_PUBLISH_ARTIFACT_MAX_BYTES as u64 + 1, &checksum,
+            ).await,
+            Err(ModuleGovernanceError::PublishRequestArtifactReplayConflict)
+        ));
+        assert_eq!(read_verified_publish_artifact(&storage, &key, 4, &checksum).await.unwrap(), b"good");
+    }
 
     #[tokio::test]
     async fn verified_slot_preserves_immutable_bytes_and_refuses_missing_replay() {
