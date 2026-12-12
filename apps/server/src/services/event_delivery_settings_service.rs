@@ -1,12 +1,13 @@
+use std::sync::Arc;
+
 use rustok_events_module::{ProfileChange, desired_profile};
-use rustok_iggy::{
-    IggyTransport,
-    postgres_journal::{JournalRetirement, PostgresJournalTransport},
-};
+use rustok_iggy::postgres_journal::{JournalRetirement, PostgresJournalTransport};
 use uuid::Uuid;
 
 use crate::common::settings::EventDeliveryProfile;
-use crate::services::event_transport_factory::{IGGY_CONNECTOR_NOT_INSTALLED, iggy_connector_installed, outbox_relay_config};
+use crate::services::event_transport_factory::{
+    EventRuntime, IGGY_CONNECTOR_NOT_INSTALLED, iggy_connector_installed, outbox_relay_config,
+};
 use crate::services::server_runtime_context::ServerRuntimeContext;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,13 +101,13 @@ async fn prepare_outbox_return(
     let settings = ctx.settings().events.iggy_journal.as_ref().ok_or_else(|| {
         crate::error::Error::BadRequest("Iggy journal settings are missing".into())
     })?;
-    let broker = ctx
-        .shared_get::<std::sync::Arc<IggyTransport>>()
+    let runtime = ctx
+        .shared_get::<Arc<EventRuntime>>()
         .ok_or_else(|| {
             crate::error::Error::BadRequest("Run the reverse cutover on an active Iggy host".into())
         })?;
     let groups = required_iggy_consumer_groups(settings)?;
-    Ok(rustok_events_module::prepare_iggy_retirement(ctx.db(), settings, &broker, groups).await?)
+    Ok(runtime.prepare_iggy_retirement(ctx.db(), settings, groups).await?)
 }
 
 /// Use one host group inventory for initial admission and retirement. External

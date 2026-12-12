@@ -1,12 +1,11 @@
 //! Read-only physical DLQ observer for the historical Iggy delivery route.
 use std::env;
-use std::sync::Arc;
 use std::time::Duration;
 
 use rustok_iggy::{
     DlqDuplicateAlertPolicy, DlqDuplicateAlertRuntimePublisher, DlqDuplicateAlertRuntimeSnapshot,
     DlqDuplicateAlertRuntimeSubscriber, IggyDlqDuplicateAlertMovingWindowConfig,
-    IggyDlqDuplicateAlertObserver, IggyMode, IggyTransport,
+    IggyConfig, IggyDlqDuplicateAlertObserver, IggyMode,
 };
 use tokio::task::JoinHandle;
 
@@ -103,7 +102,6 @@ struct EventDlqDuplicateAlertObserverConfig {
 /// Inactive profiles never resolve the broker or read the scan configuration.
 pub fn start(
     runtime: Option<&EventRuntime>,
-    transport: impl FnOnce() -> Option<Arc<IggyTransport>>,
     stop_rx: tokio::sync::watch::Receiver<bool>,
 ) -> EventDlqDuplicateAlertObserverHandle {
     let enabled = match optional_bool_env(ENABLE_ENV, false) {
@@ -120,7 +118,12 @@ pub fn start(
     start_enabled(
         runtime.delivery_profile,
         runtime.iggy_mode.as_ref(),
-        transport,
+        || {
+            runtime
+                .iggy_consumer_runtime
+                .as_ref()
+                .map(|iggy| iggy.observer_config().clone())
+        },
         stop_rx,
     )
 }
@@ -128,7 +131,7 @@ pub fn start(
 fn start_enabled(
     profile: EventDeliveryProfile,
     iggy_mode: Option<&IggyMode>,
-    transport: impl FnOnce() -> Option<Arc<IggyTransport>>,
+    config: impl FnOnce() -> Option<IggyConfig>,
     stop_rx: tokio::sync::watch::Receiver<bool>,
 ) -> EventDlqDuplicateAlertObserverHandle {
     let mode = match observer_mode(profile, iggy_mode) {
@@ -147,10 +150,9 @@ fn start_enabled(
         return inactive(mode);
     }
 
-    let Some(transport) = transport() else {
+    let Some(iggy_config) = config() else {
         return record_startup_unavailable(STARTUP_RUNTIME_UNAVAILABLE);
     };
-    let iggy_config = transport.config().clone();
     let config = match EventDlqDuplicateAlertObserverConfig::from_env(&iggy_config) {
         Ok(config) => config,
         Err(_) => return record_startup_unavailable(STARTUP_CONFIGURATION_INVALID),

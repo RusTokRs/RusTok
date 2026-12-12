@@ -28,7 +28,7 @@ pub use profile_read::{EventDeliverySettingsError, desired_profile};
 mod profile_control;
 #[cfg(feature = "profile-control")]
 pub use profile_control::{
-    ProfileChange, compact_retired_journal_completions, prepare_iggy_retirement, save_profile,
+    ProfileChange, compact_retired_journal_completions, save_profile,
 };
 
 pub use module::EventsModule;

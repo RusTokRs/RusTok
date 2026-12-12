@@ -5,7 +5,6 @@ use rustok_events_module::event_dlq_duplicate_alert_observer::start;
 pub use rustok_events_module::event_dlq_duplicate_alert_observer::{
     EventDlqDuplicateAlertObserverHandle, EventDlqDuplicateAlertObserverMode,
 };
-use rustok_iggy::IggyTransport;
 
 use crate::services::app_lifecycle::{EventDlqObserverInitializationLock, StopHandle};
 use crate::services::event_transport_factory::EventRuntime;
@@ -14,11 +13,7 @@ use crate::services::server_runtime_context::ServerRuntimeContext;
 pub async fn start_event_dlq_duplicate_alert_observer(ctx: &ServerRuntimeContext) {
     register_observer(ctx, |stop| {
         let runtime = ctx.shared_get::<Arc<EventRuntime>>();
-        start(
-            runtime.as_deref(),
-            || ctx.shared_get::<Arc<IggyTransport>>(),
-            stop,
-        )
+        start(runtime.as_deref(), stop)
     });
 }
 

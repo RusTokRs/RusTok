@@ -2,7 +2,7 @@ use std::env;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rustok_iggy::{IggyConfig, IggyConsumerPositionObserver, IggyTransport};
+use rustok_events_module::{EventRuntime, IggyConsumerRuntime};
 use rustok_social_graph::index_consumer::{
     SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, SOCIAL_GRAPH_INDEX_TOPIC,
 };
@@ -107,13 +107,15 @@ pub async fn start_social_graph_index_position_observer_if_enabled(
         );
     }
 
-    let transport = ctx.shared_get::<Arc<IggyTransport>>().ok_or_else(|| {
-        Error::Message(
-            "Social Graph Index position observer requires the shared EventRuntime Iggy transport"
-                .to_string(),
-        )
-    })?;
-    let config = transport.config().clone();
+    let runtime = ctx
+        .shared_get::<Arc<EventRuntime>>()
+        .and_then(|runtime| runtime.iggy_consumer_runtime.clone())
+        .ok_or_else(|| {
+            Error::Message(
+                "Social Graph Index position observer requires an admitted Events Iggy runtime"
+                    .to_string(),
+            )
+        })?;
     let poll = match position_poll_interval() {
         Ok(poll) => poll,
         Err(error) => {
@@ -147,14 +149,14 @@ pub async fn start_social_graph_index_position_observer_if_enabled(
         "Starting read-only Social Graph Index consumer-position observer"
     );
     ctx.shared_insert(SocialGraphIndexPositionObserverHandle {
-        _handle: tokio::spawn(position_observer_loop(config, poll, stop_rx)),
+        _handle: tokio::spawn(position_observer_loop(runtime, poll, stop_rx)),
     });
     reservation.commit();
     Ok(())
 }
 
 async fn position_observer_loop(
-    config: IggyConfig,
+    runtime: IggyConsumerRuntime,
     poll: Duration,
     mut stop_rx: tokio::sync::watch::Receiver<bool>,
 ) {
@@ -166,12 +168,12 @@ async fn position_observer_loop(
         }
 
         if observer.is_none() {
-            match IggyConsumerPositionObserver::connect(
-                &config,
-                SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
-                SOCIAL_GRAPH_INDEX_TOPIC,
-            )
-            .await
+            match runtime
+                .open_position_observer(
+                    SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+                    SOCIAL_GRAPH_INDEX_TOPIC,
+                )
+                .await
             {
                 Ok(connected) => observer = Some(connected),
                 Err(error) => {

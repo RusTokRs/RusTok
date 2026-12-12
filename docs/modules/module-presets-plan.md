@@ -137,6 +137,9 @@ the Outbox Iggy bridge; Events profile control remains the owner of the
 broker-backed startup path. Continue moving direct host broker consumers
 behind the Events boundary. Business producers must use the Events
 transactional writer, not a second bus or a direct broker connection.
+Reverse cutover, external settings comparison, DLQ scanning and Social
+Graph position diagnostics now use the admitted Events runtime rather
+than looking up a second shared broker handle.
 
 ## 1. Accepted product rules
 

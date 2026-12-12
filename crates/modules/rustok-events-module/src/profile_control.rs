@@ -69,7 +69,7 @@ pub async fn save_profile(
 /// Prepare the journal retirement proof from the host's admitted broker and
 /// composed consumer groups. The private commit step revalidates the proof
 /// under the existing transaction fences.
-pub async fn prepare_iggy_retirement(
+pub(crate) async fn prepare_iggy_retirement(
     db: &DatabaseConnection,
     settings: &IggyJournalSettings,
     broker: &IggyTransport,

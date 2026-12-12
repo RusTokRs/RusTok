@@ -1207,6 +1207,23 @@ impl IggyConsumerRuntime {
         )))
     }
 
+    pub(crate) fn observer_config(&self) -> &IggyConfig {
+        self.transport.config()
+    }
+
+    /// Read-only diagnostic connection. Does not start a broker or join
+    /// the consumer group, and never mutates offsets.
+    pub async fn open_position_observer(
+        &self,
+        group: &str,
+        topic: &str,
+    ) -> std::result::Result<
+        rustok_iggy::IggyConsumerPositionObserver,
+        rustok_iggy::ConsumerPositionError,
+    > {
+        rustok_iggy::IggyConsumerPositionObserver::connect(self.observer_config(), group, topic).await
+    }
+
     async fn shutdown(&self) -> rustok_core::Result<()> {
         self.transport.shutdown().await
     }
@@ -1236,6 +1253,38 @@ pub struct EventRuntime {
 }
 
 impl EventRuntime {
+    #[cfg(feature = "iggy-worker")]
+    pub fn external_iggy_settings_changed(&self, desired: &IggyConfig) -> bool {
+        self.iggy_consumer_runtime.as_ref().is_some_and(|runtime| {
+            runtime.transport.config().external != desired.external
+        })
+    }
+
+    /// Prepare a reverse cutover using the broker attached to the admitted
+    /// journal runtime. The profile commit still revalidates the proof.
+    #[cfg(feature = "profile-control")]
+    pub async fn prepare_iggy_retirement(
+        &self,
+        db: &DatabaseConnection,
+        settings: &crate::IggyJournalSettings,
+        groups: std::collections::BTreeMap<String, Vec<String>>,
+    ) -> rustok_core::Result<(
+        rustok_iggy::postgres_journal::PostgresJournalTransport,
+        rustok_iggy::postgres_journal::JournalRetirement,
+    )> {
+        let runtime = self
+            .iggy_consumer_runtime
+            .as_ref()
+            .filter(|runtime| {
+                self.delivery_profile == EventDeliveryProfile::Iggy && runtime.journal_db.is_some()
+            })
+            .ok_or_else(|| {
+                rustok_core::Error::Validation("Run the reverse cutover on an active Iggy host".into())
+            })?;
+        crate::profile_control::prepare_iggy_retirement(db, settings, &runtime.transport, groups)
+            .await
+    }
+
     /// Observe the route of the transport used to open contract cursors.
     /// This is not a broker-issued incarnation lease or replay floor.
     #[cfg(feature = "iggy-worker")]
