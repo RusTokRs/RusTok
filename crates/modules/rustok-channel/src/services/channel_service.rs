@@ -636,12 +636,15 @@ impl ChannelService {
         if tenant_id.is_nil() || channel_id.is_nil() {
             return Err(ChannelError::NotFound(channel_id));
         }
+        let txn = self.begin_resolution_snapshot().await?;
         let model = channel::Entity::find_by_id(channel_id)
             .filter(channel::Column::TenantId.eq(tenant_id))
-            .one(&self.db)
+            .one(&txn)
             .await?
             .ok_or(ChannelError::NotFound(channel_id))?;
-        self.project_channel(&self.db, model).await
+        let response = self.project_channel(&txn, model).await?;
+        txn.commit().await?;
+        Ok(response)
     }
 
     /// Proves that a channel belongs to the caller's tenant and returns its model.
@@ -677,11 +680,14 @@ impl ChannelService {
         if channel_id.is_nil() {
             return Err(ChannelError::NotFound(channel_id));
         }
+        let txn = self.begin_resolution_snapshot().await?;
         let model = channel::Entity::find_by_id(channel_id)
-            .one(&self.db)
+            .one(&txn)
             .await?
             .ok_or(ChannelError::NotFound(channel_id))?;
-        self.project_channel(&self.db, model).await
+        let response = self.project_channel(&txn, model).await?;
+        txn.commit().await?;
+        Ok(response)
     }
 
     #[instrument(skip(self), fields(channel_id = %channel_id))]
@@ -707,10 +713,13 @@ impl ChannelService {
         tenant_id: Uuid,
         slug: &str,
     ) -> ChannelResult<Option<ChannelResponse>> {
-        match Self::find_channel_by_slug(&self.db, tenant_id, slug).await? {
-            Some(model) => Ok(Some(self.project_channel(&self.db, model).await?)),
-            None => Ok(None),
-        }
+        let txn = self.begin_resolution_snapshot().await?;
+        let response = match Self::find_channel_by_slug(&txn, tenant_id, slug).await? {
+            Some(model) => Some(self.project_channel(&txn, model).await?),
+            None => None,
+        };
+        txn.commit().await?;
+        Ok(response)
     }
 
     pub async fn get_channel_detail_by_slug(
@@ -873,10 +882,12 @@ impl ChannelService {
         }
         super::validate_channel_page(page, per_page)
             .map_err(|message| ChannelError::Validation(message.to_string()))?;
-        let paginator = channel_catalog(tenant_id).paginate(&self.db, per_page);
+        let txn = self.begin_resolution_snapshot().await?;
+        let paginator = channel_catalog(tenant_id).paginate(&txn, per_page);
         let total = paginator.num_items().await?;
         let models = paginator.fetch_page(page - 1).await?;
-        let items = self.project_channels(tenant_id, models).await?;
+        let items = self.project_channels(&txn, tenant_id, models).await?;
+        txn.commit().await?;
         Ok((items, total))
     }
 
@@ -905,18 +916,22 @@ impl ChannelService {
         } else {
             query.filter(channel::Column::IsActive.eq(true))
         };
-        let models = query.all(&self.db).await?;
-        self.project_channels(tenant_id, models).await
+        let txn = self.begin_resolution_snapshot().await?;
+        let models = query.all(&txn).await?;
+        let items = self.project_channels(&txn, tenant_id, models).await?;
+        txn.commit().await?;
+        Ok(items)
     }
 
     async fn project_channels(
         &self,
+        db: &impl ConnectionTrait,
         tenant_id: Uuid,
         models: Vec<channel::Model>,
     ) -> ChannelResult<Vec<ChannelResponse>> {
         let ids: Vec<_> = models.iter().map(|model| model.id).collect();
         let mut names = channel_names(
-            &self.db,
+            db,
             tenant_id,
             &ids,
             self.locale.as_ref(),
@@ -952,11 +967,13 @@ impl ChannelService {
         } else {
             query.filter(channel::Column::IsActive.eq(true))
         };
-        let paginator = query.paginate(&self.db, per_page);
+        let txn = self.begin_resolution_snapshot().await?;
+        let paginator = query.paginate(&txn, per_page);
         let total = paginator.num_items().await?;
         let models = paginator.fetch_page(page - 1).await?;
 
-        let items = self.build_channel_details(&self.db, models).await?;
+        let items = self.build_channel_details(&txn, models).await?;
+        txn.commit().await?;
         Ok((items, total))
     }
 
@@ -973,10 +990,11 @@ impl ChannelService {
             ));
         }
 
+        let txn = self.begin_resolution_snapshot().await?;
         let channel_query = channel_catalog(tenant_id);
         let channels = channel_query
             .clone()
-            .paginate(&self.db, u64::from(ADMIN_CATALOG_PAGE_SIZE));
+            .paginate(&txn, u64::from(ADMIN_CATALOG_PAGE_SIZE));
         let channel_page = admin_catalog_page(request.channel_page, channels.num_items().await?);
         let mut channel_models = channels
             .fetch_page(u64::from(channel_page.page - 1))
@@ -985,20 +1003,20 @@ impl ChannelService {
             && !channel_models.iter().any(|channel| channel.id == id)
             && let Some(model) = channel::Entity::find_by_id(id)
                 .filter(channel::Column::TenantId.eq(tenant_id))
-                .one(&self.db)
+                .one(&txn)
                 .await?
         {
             channel_models.push(model);
         }
         let channel_ids: Vec<_> = channel_models.iter().map(|channel| channel.id).collect();
-        let channels = self.build_channel_details(&self.db, channel_models).await?;
+        let channels = self.build_channel_details(&txn, channel_models).await?;
 
         let policy_sets = channel_resolution_policy_set::Entity::find()
             .filter(channel_resolution_policy_set::Column::TenantId.eq(tenant_id))
             .order_by_desc(channel_resolution_policy_set::Column::IsActive)
             .order_by_asc(channel_resolution_policy_set::Column::CreatedAt)
             .order_by_asc(channel_resolution_policy_set::Column::Id)
-            .paginate(&self.db, u64::from(ADMIN_CATALOG_PAGE_SIZE));
+            .paginate(&txn, u64::from(ADMIN_CATALOG_PAGE_SIZE));
         let policy_page = admin_catalog_page(request.policy_page, policy_sets.num_items().await?);
         let mut policy_models = policy_sets
             .fetch_page(u64::from(policy_page.page - 1))
@@ -1007,7 +1025,7 @@ impl ChannelService {
             && !policy_models.iter().any(|policy| policy.id == id)
             && let Some(model) = channel_resolution_policy_set::Entity::find_by_id(id)
                 .filter(channel_resolution_policy_set::Column::TenantId.eq(tenant_id))
-                .one(&self.db)
+                .one(&txn)
                 .await?
         {
             policy_models.push(model);
@@ -1015,13 +1033,14 @@ impl ChannelService {
         let policy_ids: Vec<_> = policy_models.iter().map(|policy| policy.id).collect();
         let legacy_names = self
             .admin_names_at(
+                &txn,
                 tenant_id,
                 &channel_ids,
                 &policy_ids,
                 rustok_api::UNKNOWN_PROVENANCE_LOCALE,
             )
             .await?;
-        let locale = self.write_locale(&self.db, tenant_id).await?;
+        let locale = self.write_locale(&txn, tenant_id).await?;
         let split = |rows: Vec<(Uuid, String, String)>| {
             rows.into_iter()
                 .map(|(id, name, revision)| {
@@ -1032,7 +1051,7 @@ impl ChannelService {
         };
         let (exact_channels, channel_revisions) = split(
             translation_journal::exact_names(
-                &self.db,
+                &txn,
                 tenant_id,
                 NameKind::Channel,
                 &channel_ids,
@@ -1042,7 +1061,7 @@ impl ChannelService {
         );
         let (policy_names, policy_set_revisions) = split(
             translation_journal::exact_names(
-                &self.db,
+                &txn,
                 tenant_id,
                 NameKind::Policy,
                 &policy_ids,
@@ -1057,17 +1076,17 @@ impl ChannelService {
             channel_revisions,
             policy_set_revisions,
         };
-        let policy_sets = self.build_policy_set_details(policy_models).await?;
+        let policy_sets = self.build_policy_set_details(&txn, policy_models).await?;
         let option_rows = channel_query
             .select_only()
             .column(channel::Column::Id)
             .column(channel::Column::Slug)
             .into_tuple::<(Uuid, String)>()
-            .all(&self.db)
+            .all(&txn)
             .await?;
         let option_ids: Vec<_> = option_rows.iter().map(|(id, _)| *id).collect();
         let mut names = channel_names(
-            &self.db,
+            &txn,
             tenant_id,
             &option_ids,
             self.locale.as_ref(),
@@ -1085,6 +1104,7 @@ impl ChannelService {
             })
             .collect();
 
+        txn.commit().await?;
         Ok(ChannelAdminCatalog {
             channels,
             channel_page,
@@ -1098,6 +1118,7 @@ impl ChannelService {
 
     async fn admin_names_at(
         &self,
+        db: &impl ConnectionTrait,
         tenant_id: Uuid,
         channel_ids: &[Uuid],
         policy_ids: &[Uuid],
@@ -1113,7 +1134,7 @@ impl ChannelService {
                 .filter(Column::Locale.eq(locale))
                 .filter(Column::ChannelId.is_in(channel_ids.iter().copied()))
                 .into_tuple::<(Uuid, String)>()
-                .all(&self.db)
+                .all(db)
                 .await?
                 .into_iter()
                 .map(|(id, name)| (id.to_string(), name))
@@ -1128,7 +1149,7 @@ impl ChannelService {
                 .filter(Column::Locale.eq(locale))
                 .filter(Column::PolicySetId.is_in(policy_ids.iter().copied()))
                 .into_tuple::<(Uuid, String)>()
-                .all(&self.db)
+                .all(db)
                 .await?
                 .into_iter()
                 .map(|(id, name)| (id.to_string(), name))
@@ -1187,18 +1208,10 @@ impl ChannelService {
         if channel_id.is_nil() {
             return Err(ChannelError::NotFound(channel_id));
         }
-        let channel = self.ensure_channel_exists(channel_id).await?;
-        if !channel.is_active {
-            return Ok(false);
-        }
-
-        let binding = channel_module_binding::Entity::find()
-            .filter(channel_module_binding::Column::ChannelId.eq(channel_id))
-            .filter(channel_module_binding::Column::ModuleSlug.eq(module_slug))
-            .one(&self.db)
-            .await?;
-
-        Ok(binding.map(|item| item.is_enabled).unwrap_or(true))
+        let module_slug = normalize_module_slug(module_slug)?;
+        self.read_module_availability(channel::Entity::find_by_id(channel_id), &module_slug)
+            .await?
+            .ok_or(ChannelError::NotFound(channel_id))
     }
 
     /// Verifies a set of channel slugs belongs to the selected tenant inside the
@@ -1256,22 +1269,40 @@ impl ChannelService {
         if tenant_id.is_nil() || channel_id.is_nil() {
             return Err(ChannelError::NotFound(channel_id));
         }
-        let channel = channel::Entity::find_by_id(channel_id)
-            .filter(channel::Column::TenantId.eq(tenant_id))
-            .one(&self.db)
+        let module_slug = normalize_module_slug(module_slug)?;
+        let query = channel::Entity::find_by_id(channel_id)
+            .filter(channel::Column::TenantId.eq(tenant_id));
+        self.read_module_availability(query, &module_slug)
             .await?
-            .ok_or(ChannelError::NotFound(channel_id))?;
-        if !channel.is_active {
-            return Ok(false);
-        }
+            .ok_or(ChannelError::NotFound(channel_id))
+    }
 
-        let binding = channel_module_binding::Entity::find()
-            .filter(channel_module_binding::Column::ChannelId.eq(channel.id))
-            .filter(channel_module_binding::Column::ModuleSlug.eq(module_slug))
+    /// Read the active flag and explicit binding in one SQL observation.
+    /// The caller supplies an already scoped channel selector.
+    async fn read_module_availability(
+        &self,
+        query: sea_orm::Select<channel::Entity>,
+        module_slug: &str,
+    ) -> ChannelResult<Option<bool>> {
+        use sea_orm::sea_query::{ExprTrait, Query};
+
+        let disabled = Query::select()
+            .column(channel_module_binding::Column::ChannelId)
+            .from(channel_module_binding::Entity)
+            .and_where(channel_module_binding::Column::ModuleSlug.eq(module_slug))
+            .and_where(channel_module_binding::Column::IsEnabled.eq(false))
+            .to_owned();
+        let state = query
+            .select_only()
+            .column(channel::Column::IsActive)
+            .expr_as(
+                Expr::col((channel::Entity, channel::Column::Id)).not_in_subquery(disabled),
+                "module_enabled",
+            )
+            .into_tuple::<(bool, bool)>()
             .one(&self.db)
             .await?;
-
-        Ok(binding.map(|item| item.is_enabled).unwrap_or(true))
+        Ok(state.map(|(active, enabled)| active && enabled))
     }
 
     /// Adds a target to a channel.
@@ -1473,17 +1504,7 @@ impl ChannelService {
             return Err(ChannelError::NotFound(channel_id));
         }
 
-        let module_slug = input.module_slug.trim().to_ascii_lowercase();
-        if module_slug.is_empty() {
-            return Err(ChannelError::Validation(
-                "module_slug must not be empty".to_string(),
-            ));
-        }
-        if module_slug.chars().count() > CHANNEL_MODULE_SLUG_MAX_CHARS {
-            return Err(ChannelError::Validation(format!(
-                "module_slug must not exceed {CHANNEL_MODULE_SLUG_MAX_CHARS} characters"
-            )));
-        }
+        let module_slug = normalize_module_slug(&input.module_slug)?;
 
         // The binding is upserted in one statement: `idx_channel_module_bindings_unique`
         // makes the database the arbiter, so two concurrent bind requests cannot
@@ -2191,11 +2212,14 @@ impl ChannelService {
         if policy_set_id.is_nil() {
             return Err(ChannelError::NotFound(policy_set_id));
         }
+        let txn = self.begin_resolution_snapshot().await?;
         let model = channel_resolution_policy_set::Entity::find_by_id(policy_set_id)
-            .one(&self.db)
+            .one(&txn)
             .await?
             .ok_or(ChannelError::NotFound(policy_set_id))?;
-        self.project_policy_set(&self.db, model).await
+        let response = self.project_policy_set(&txn, model).await?;
+        txn.commit().await?;
+        Ok(response)
     }
 
     #[instrument(skip(self), fields(tenant_id = %tenant_id, policy_set_id = %policy_set_id))]
@@ -2207,16 +2231,20 @@ impl ChannelService {
         if tenant_id.is_nil() || policy_set_id.is_nil() {
             return Err(ChannelError::NotFound(policy_set_id));
         }
+        let txn = self.begin_resolution_snapshot().await?;
         let model = channel_resolution_policy_set::Entity::find_by_id(policy_set_id)
             .filter(channel_resolution_policy_set::Column::TenantId.eq(tenant_id))
-            .one(&self.db)
+            .one(&txn)
             .await?
             .ok_or(ChannelError::NotFound(policy_set_id))?;
-        self.project_policy_set(&self.db, model).await
+        let response = self.project_policy_set(&txn, model).await?;
+        txn.commit().await?;
+        Ok(response)
     }
 
     async fn build_policy_set_details(
         &self,
+        db: &impl ConnectionTrait,
         policy_sets: Vec<channel_resolution_policy_set::Model>,
     ) -> ChannelResult<Vec<ChannelResolutionPolicySetDetailResponse>> {
         let policy_set_ids: Vec<Uuid> =
@@ -2228,7 +2256,7 @@ impl ChannelService {
                 .order_by_asc(channel_resolution_policy_rule::Column::Priority)
                 .order_by_asc(channel_resolution_policy_rule::Column::CreatedAt)
                 .order_by_asc(channel_resolution_policy_rule::Column::Id)
-                .all(&self.db)
+                .all(db)
                 .await?;
             for rule in rules {
                 let policy_set_id = rule.policy_set_id;
@@ -2243,7 +2271,7 @@ impl ChannelService {
         let mut names = if let Some(first) = policy_sets.first() {
             let ids: Vec<_> = policy_sets.iter().map(|model| model.id).collect();
             policy_names(
-                &self.db,
+                db,
                 first.tenant_id,
                 &ids,
                 self.locale.as_ref(),
@@ -3036,6 +3064,21 @@ async fn clear_primary_target(
 ///
 /// The channel slug is immutable and is the identity consumers persist, so the
 /// owner validates it in exactly one place.
+fn normalize_module_slug(raw: &str) -> ChannelResult<String> {
+    let slug = raw.trim().to_ascii_lowercase();
+    if slug.is_empty() {
+        return Err(ChannelError::Validation(
+            "module_slug must not be empty".into(),
+        ));
+    }
+    if slug.chars().count() > CHANNEL_MODULE_SLUG_MAX_CHARS {
+        return Err(ChannelError::Validation(format!(
+            "module_slug must not exceed {CHANNEL_MODULE_SLUG_MAX_CHARS} characters"
+        )));
+    }
+    Ok(slug)
+}
+
 fn normalize_channel_slug(raw: &str) -> ChannelResult<String> {
     let slug = raw.trim().to_ascii_lowercase();
     if slug.is_empty() {
@@ -3702,6 +3745,41 @@ mod tests {
             !first_after.is_primary,
             "previous primary target must be demoted"
         );
+    }
+
+    #[tokio::test]
+    async fn module_availability_uses_the_binding_slug_and_tenant() {
+        let db = setup_channel_db().await;
+        let tenant_id = Uuid::new_v4();
+        let other_tenant = Uuid::new_v4();
+        seed_tenant(&db, tenant_id, "tenant").await;
+        seed_tenant(&db, other_tenant, "other").await;
+        let service = ChannelService::new(db);
+        let channel_id = create_channel(&service, tenant_id, "web").await;
+        service
+            .bind_module(
+                channel_id,
+                crate::dto::BindChannelModuleInput {
+                    module_slug: " Pages ".into(),
+                    is_enabled: false,
+                    settings: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert!(!service.is_module_enabled(channel_id, " PAGES ").await.unwrap());
+        assert!(!service.is_module_enabled_for_tenant(tenant_id, channel_id, "PAGES").await.unwrap());
+        assert!(service.is_module_enabled_for_tenant(tenant_id, channel_id, "blog").await.unwrap());
+        assert!(matches!(
+            service.is_module_enabled_for_tenant(other_tenant, channel_id, "pages").await,
+            Err(ChannelError::NotFound(id)) if id == channel_id
+        ));
+        assert!(matches!(
+            service.is_module_enabled(channel_id, " ").await,
+            Err(ChannelError::Validation(_))
+        ));
+        service.set_channel_active(tenant_id, channel_id, false).await.unwrap();
+        assert!(!service.is_module_enabled_for_tenant(tenant_id, channel_id, "blog").await.unwrap());
     }
 
     #[tokio::test]

@@ -99,8 +99,14 @@ from a missing ID; unavailable explicit selections and policy targets continue
 through the original resolution order. Inactive candidates are not hydrated
 unless the read explicitly includes them.
 
-Uncached request resolution and single-channel detail lookups read one
-committed snapshot. Selector precedence, channel status, localized names
+Uncached request resolution, individual channel and policy reads, paginated
+catalog reads and the owner admin catalog all read one committed snapshot.
+The page count, rows, hydrated children, name revisions and selector options
+therefore cannot combine different commits. Module availability reads the
+channel status and binding in one SQL observation, through the same owner
+query for the public port and direct callers. Slug normalization matches the
+binding writer. Missing bindings retain existing domain availability semantics;
+this is not the Modules effective-policy decision. Selector precedence, channel status, localized names
 and bindings cannot mix data from opposite sides of a concurrent commit.
 An in-flight read can finish against the old snapshot; cache generation
 checks and cross-replica reconciliation still govern cache freshness.
