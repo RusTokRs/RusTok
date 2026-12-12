@@ -11908,9 +11908,9 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "playwright-rs"
-version = "0.20.1"
+version = "0.21.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "da16d75a7a31d13049a296ba721c9f9c13702467e68c5f2e0eeb845948ddc411"
+checksum = "e687b2d5cd541675ef07fb9bf19a1e018b14b5658be874742073079c73a077cd"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -11922,12 +11922,13 @@ dependencies = [
  "http-body",
  "http-body-util",
  "libc",
- "parking_lot 0.12.5",
+ "parking_lot 0.13.0",
  "playwright-rs-macros",
  "regex",
  "rustls",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "tar",
  "thiserror 2.0.21",
  "tokio",
