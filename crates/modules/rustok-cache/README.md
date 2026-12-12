@@ -94,8 +94,14 @@ for values that require Redis/Moka backend selection, shared namespace
 generations, and degraded-mode recovery. Use distributed coordination APIs
 where the shared primary is authoritative; do not substitute LocalCache.
 
-Locale and Channel in the server use this API. Storage isolation,
-coalescing/error and per-value TTL regressions are authored, not executed.
+Locale, Channel, Flex field definitions and RBAC permission snapshots in
+the server use this API. Synchronous owner invalidation boundaries can
+call `invalidate_all_now` after rotating their admission fence;
+`invalidate_all` also awaits pending maintenance. Neither operation drains
+in-flight owner loaders. `settle_maintenance` is for eviction/accounting,
+not authorization or generation validation.
+Storage isolation, coalescing/error, per-value TTL and synchronous-clear
+regressions are authored, not executed.
 
 ## Atomic compare-and-set
 
