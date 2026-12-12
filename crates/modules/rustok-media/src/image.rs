@@ -185,6 +185,30 @@ pub fn inspect_image(
     Ok((width, height))
 }
 
+// Upload admission decodes the primary raster, not merely its header.
+// Animated originals remain unchanged; this does not validate every later frame/page.
+fn validate_upload_image(
+    input: &[u8],
+    limits: ImageProcessingLimits,
+) -> Result<(u32, u32), ImageProcessingError> {
+    if input.is_empty() || input.len() > limits.max_input_bytes {
+        return Err(ImageProcessingError::InputBytesLimit {
+            actual: input.len(),
+            max: limits.max_input_bytes,
+        });
+    }
+    let mut reader = ImageReader::with_format(Cursor::new(input), image::guess_format(input)?);
+    let mut decoder_limits = image::Limits::default();
+    decoder_limits.max_alloc = Some(limits.max_decoded_bytes);
+    reader.limits(decoder_limits);
+    let decoder = reader.into_decoder()?;
+    let (width, height) = decoder.dimensions();
+    validate_dimensions(width, height, limits)?;
+    validate_decoded_bytes(decoder.total_bytes(), limits)?;
+    let decoded = DynamicImage::from_decoder(decoder)?;
+    Ok(decoded.dimensions())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImageOutput {
     pub bytes: Vec<u8>,
@@ -454,6 +478,16 @@ impl ImageWorker {
         self.process_loaded(async { Ok(bytes::Bytes::from(input)) }, recipe).await
     }
 
+    /// Validate the primary raster on the same bounded blocking pool as
+    /// renditions. The caller supplies its upload policy (including profiles).
+    pub(crate) async fn validate_upload(
+        &self,
+        input: bytes::Bytes,
+        limits: ImageProcessingLimits,
+    ) -> Result<(u32, u32), ImageProcessingError> {
+        self.run_loaded(async { Ok(input) }, move |input| validate_upload_image(&input, limits)).await
+    }
+
     /// Admit a rendition before polling its source loader. The same permit
     /// covers source buffering, hashing and blocking image processing.
     pub(crate) async fn process_loaded<E>(
@@ -464,6 +498,19 @@ impl ImageWorker {
     where
         E: From<ImageProcessingError>,
     {
+        let limits = self.limits;
+        self.run_loaded(load, move |input| process_image(&input, &recipe, limits)).await
+    }
+
+    async fn run_loaded<T, E>(
+        &self,
+        load: impl std::future::Future<Output = Result<bytes::Bytes, E>>,
+        process: impl FnOnce(bytes::Bytes) -> Result<T, ImageProcessingError> + Send + 'static,
+    ) -> Result<T, E>
+    where
+        T: Send + 'static,
+        E: From<ImageProcessingError>,
+    {
         let deadline = tokio::time::Instant::now() + self.timeout;
         let permit = tokio::time::timeout_at(deadline, self.permits.clone().acquire_owned())
             .await
@@ -472,10 +519,9 @@ impl ImageWorker {
         let input = tokio::time::timeout_at(deadline, load)
             .await
             .map_err(|_| E::from(ImageProcessingError::Timeout))??;
-        let limits = self.limits;
         let task = tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            process_image(&input, &recipe, limits)
+            process(input)
         });
         tokio::time::timeout_at(deadline, task)
             .await

@@ -38,7 +38,7 @@ use crate::{
         },
     },
     error::{MediaError, Result},
-    image::{ImageProcessingLimits, ImageWorker, inspect_image},
+    image::{ImageProcessingLimits, ImageWorker},
     lifecycle::{AssetState, BlobState, RenditionState, UploadState},
     translation_evidence::{TranslationChangeEvidence, record_translation_change_in_transaction},
 };
@@ -467,7 +467,10 @@ pub(crate) fn normalize_upload_content_type(declared: &str) -> Result<String> {
         .unwrap_or_default()
         .trim()
         .to_ascii_lowercase();
-    if !is_supported_declared_type(&normalized) {
+    if !is_supported_declared_type(&normalized)
+        || (normalized.starts_with("image/")
+            && !image::ImageFormat::from_mime_type(&normalized).is_some_and(|format| format.reading_enabled()))
+    {
         return Err(MediaError::UnsupportedMimeType(normalized));
     }
     Ok(normalized)
@@ -778,26 +781,23 @@ impl MediaService {
                 verified.mime_type.to_string(),
             ));
         }
-        inspect_image(
-            &data,
-            ImageProcessingLimits {
-                max_input_bytes: crate::PROFILE_IMAGE_MAX_BYTES as usize,
-                max_width: 2048,
-                max_height: 2048,
-                max_pixels: 2048 * 2048,
-                max_decoded_bytes: 32 * 1024 * 1024,
-                ..ImageProcessingLimits::default()
-            },
-        )?;
-        let image = self
-            .upload(UploadInput {
+        let limits = ImageProcessingLimits {
+            max_input_bytes: crate::PROFILE_IMAGE_MAX_BYTES as usize,
+            max_width: 2048,
+            max_height: 2048,
+            max_pixels: 2048 * 2048,
+            max_decoded_bytes: 32 * 1024 * 1024,
+            ..ImageProcessingLimits::default()
+        };
+        let (image, _) = self
+            .persist_upload(UploadInput {
                 tenant_id,
                 owner_module: Some("profiles".to_string()),
                 uploaded_by: Some(uploader_id),
                 original_name,
                 content_type: verified.mime_type.to_string(),
                 data,
-            })
+            }, None, None, limits)
             .await?;
         Ok(crate::OwnMediaImageChoice {
             id: image.id,
@@ -807,7 +807,7 @@ impl MediaService {
 
     /// Validate, store, and record a new media upload.
     pub async fn upload(&self, input: UploadInput) -> Result<MediaItem> {
-        self.persist_upload(input, None, None)
+        self.persist_upload(input, None, None, ImageProcessingLimits::default())
             .await
             .map(|(item, _)| item)
     }
@@ -826,7 +826,7 @@ impl MediaService {
             .locale
             .into_inner();
         let (item, localized) = self
-            .persist_upload(input, None, Some((translation, locale.clone())))
+            .persist_upload(input, None, Some((translation, locale.clone())), ImageProcessingLimits::default())
             .await?;
         let localized = localized.ok_or(MediaError::TranslationSourceNotFound {
             media_id: item.id,
@@ -928,6 +928,7 @@ impl MediaService {
         input: UploadInput,
         upload_claim: Option<(&crate::entities::upload_session::Model, Uuid)>,
         translation: Option<(UpsertTranslationInput, String)>,
+        image_limits: ImageProcessingLimits,
     ) -> Result<(MediaItem, Option<MediaTranslationItem>)> {
         if input.tenant_id.is_nil() {
             return Err(MediaError::NilTenantId);
@@ -961,7 +962,7 @@ impl MediaService {
         )?;
         let checksum_sha256 = hex::encode(Sha256::digest(input.data.as_ref()));
         let dimensions = if verified.mime_type.starts_with("image/") {
-            let (width, height) = inspect_image(&input.data, ImageProcessingLimits::default())?;
+            let (width, height) = self.image_worker.validate_upload(input.data.clone(), image_limits).await?;
             Some((width as i32, height as i32))
         } else {
             None
@@ -1507,6 +1508,7 @@ impl MediaService {
                 },
                 Some((&session, attempt_id)),
                 None,
+                ImageProcessingLimits::default(),
             )
             .await
         {
@@ -3618,7 +3620,7 @@ mod tests {
         assert!(verify_media_type("audio/mp4", b"\0\0\0\x08ftyp").is_err());
         assert!(verify_media_type("video/mp4", b"\0\0\0\x11ftypisom\0\0\0\0x").is_err());
         assert!(verify_media_type("video/quicktime", b"\0\0\0\x14ftypisom\0\0\0\0qt  ").is_ok());
-        assert!(verify_media_type("image/avif", b"\0\0\0\x01ftyp\0\0\0\0\0\0\0\x18avif\0\0\0\0").is_ok());
+        assert!(super::is_iso_bmff_brand(b"\0\0\0\x01ftyp\0\0\0\0\0\0\0\x18avif\0\0\0\0", &[b"avif"]));
     }
 
     #[test]

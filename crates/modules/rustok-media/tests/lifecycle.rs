@@ -134,6 +134,46 @@ fn webp_recipe() -> ImageRecipe {
 }
 
 #[tokio::test]
+async fn upload_decodes_primary_raster_and_supports_enabled_bmp_tiff() {
+    use rustok_media::{MediaAssetWritePort, MediaUploadRequest};
+    let (database, storage, _directory) = test_runtime().await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&database, tenant_id).await;
+    let service = MediaService::new(database.clone(), storage);
+    let mut broken = png_upload(tenant_id);
+    // Retain the PNG signature and IHDR but remove the image data.
+    broken.data = broken.data.slice(..33);
+    assert!(service.upload(broken).await.is_err());
+    assert_eq!(asset::Entity::find().count(&database).await.unwrap(), 0);
+    for (format, mime) in [(image::ImageFormat::Bmp, "image/bmp"), (image::ImageFormat::Tiff, "image/tiff")] {
+        let mut upload = png_upload(tenant_id);
+        let pixels = image::DynamicImage::ImageRgb8(image::ImageBuffer::from_pixel(3, 2, image::Rgb([10, 20, 30])));
+        let mut encoded = std::io::Cursor::new(Vec::new());
+        pixels.write_to(&mut encoded, format).unwrap();
+        upload.data = Bytes::from(encoded.into_inner());
+        upload.content_type = mime.into();
+        let item = service.upload(upload).await.unwrap();
+        assert_eq!(item.mime_type, mime);
+        assert_eq!((item.width, item.height), (Some(3), Some(2)));
+        let rendition = service.create_rendition(CreateRenditionInput {
+            tenant_id, asset_id: item.id, purpose: "preview".into(), recipe: webp_recipe(),
+        }).await.unwrap();
+        assert_eq!((rendition.width, rendition.height), (3, 2));
+    }
+    if !image::ImageFormat::Avif.reading_enabled() {
+        let error = service.prepare_upload(
+            PortContext::new(tenant_id.to_string(), PortActor::system(), "en", "avif-input")
+                .with_deadline(Duration::from_secs(5)).with_idempotency_key("avif-input"),
+            MediaUploadRequest {
+                original_name: "image.avif".into(), content_type: "image/avif".into(),
+                content_length: Some(100), owner_module: None,
+            },
+        ).await.unwrap_err();
+        assert_eq!(error.code, "media.unsupported_mime_type");
+    }
+}
+
+#[tokio::test]
 async fn upload_persists_asset_and_immutable_blob_then_deletes_through_tombstones() {
     let (database, storage, _directory) = test_runtime().await;
     let tenant_id = Uuid::new_v4();
