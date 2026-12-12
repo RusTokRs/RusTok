@@ -356,7 +356,7 @@ rig = { version = "=0.46.0", features = ["audio", "image"] }
 rig-bedrock = "=0.46.0"
 rig-fastembed = "=0.46.0"
 rig-gemini-grpc = "=0.46.0"
-rig-vertexai = "=0.46.0"
+rig-vertexai = "=0.47.2"
 
 # Internal crates
 rustok-core = { path = "crates/libs/rustok-core" }
