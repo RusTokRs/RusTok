@@ -387,6 +387,14 @@ mod composition {
     }
 
     impl InstallationSchema {
+        /// Compile-time schema capability, independent of database state.
+        pub const fn is_compiled(self) -> bool {
+            match self {
+                Self::Standard => true,
+                Self::Iggy => cfg!(feature = "iggy-schema"),
+            }
+        }
+
         fn owner_steps(self) -> &'static [&'static str] {
             match self {
                 Self::Standard => INSTALLER_OWNER_SCHEMA,
@@ -397,7 +405,7 @@ mod composition {
         pub fn inventory(
             self,
         ) -> Result<super::MigrationInventory, super::MigrationInventoryError> {
-            if self == Self::Iggy && !cfg!(feature = "iggy-schema") {
+            if !self.is_compiled() {
                 return Err(super::MigrationInventoryError::SchemaUnavailable("iggy"));
             }
             super::MigrationInventory::compose(

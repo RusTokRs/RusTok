@@ -47,7 +47,8 @@ pub use plan::{InstallDistributionRole, InstallDistributionRoleArtifact};
 pub use preflight::{
     DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE, DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE,
     PreflightIssue, PreflightReport, PreflightSeverity, evaluate_preflight,
-    evaluate_preflight_with_deployment,
+    evaluate_preflight_with_deployment, evaluate_preflight_with_host_capabilities,
+    EVENT_DELIVERY_UNAVAILABLE_CODE, EVENT_DELIVERY_UNAVAILABLE_MESSAGE,
 };
 #[cfg(feature = "host-runtime")]
 pub use receipt::VerifiedInstallBaseDistributionReceipt;

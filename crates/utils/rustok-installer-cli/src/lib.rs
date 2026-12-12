@@ -19,7 +19,7 @@ use rustok_installer::{
     redact_install_plan,
 };
 use rustok_installer_persistence::{
-    InstallerPersistenceService, SeaOrmInstallerApplyPorts, SeaOrmInstallerBootstrapPorts,
+    InstallerPersistenceService, SeaOrmInstallerApplyPorts, SeaOrmInstallerBootstrapPorts, SeaOrmInstallerPorts,
 };
 use rustok_runtime::{RuntimeComposition, db_clone};
 use uuid::Uuid;
@@ -260,8 +260,11 @@ impl InstallerCommandProvider {
             )));
         }
         let plan = parse_install_plan(args)?;
-        let report =
-            rustok_installer::evaluate_preflight_with_deployment(&plan, deployment_available);
+        let report = rustok_installer::evaluate_preflight_with_host_capabilities(
+            &plan,
+            deployment_available,
+            SeaOrmInstallerPorts::event_delivery_available(plan.topology.event_delivery),
+        );
         if dry_run {
             return Ok(
                 CommandOutcome::success("Installer apply dry run completed").with_data(
@@ -405,9 +408,10 @@ fn install_plan_command(args: &serde_json::Value) -> CliCoreResult<CommandOutcom
 
 fn install_preflight_command(args: &serde_json::Value) -> CliCoreResult<CommandOutcome> {
     let plan = parse_install_plan(args)?;
-    let report = rustok_installer::evaluate_preflight_with_deployment(
+    let report = rustok_installer::evaluate_preflight_with_host_capabilities(
         &plan,
         SeaOrmInstallerApplyPorts::distribution_deployment_available(),
+        SeaOrmInstallerPorts::event_delivery_available(plan.topology.event_delivery),
     );
     let message = if report.passed() {
         "Installer preflight passed"

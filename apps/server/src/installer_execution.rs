@@ -94,6 +94,10 @@ impl InstallDatabasePort for ServerInstallerPorts {
 
 #[async_trait::async_trait]
 impl InstallSchemaPort<DatabaseConnection> for ServerInstallerPorts {
+    fn supports_event_delivery(&self, profile: rustok_installer::InstallEventDelivery) -> bool {
+        SeaOrmInstallerPorts::event_delivery_available(profile)
+    }
+
     async fn apply_owner_schema(
         &self,
         runtime: &DatabaseConnection,

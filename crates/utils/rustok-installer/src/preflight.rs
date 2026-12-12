@@ -34,8 +34,26 @@ impl PreflightReport {
 pub const DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE: &str = "distribution_deployment_unavailable";
 pub const DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE: &str = "Installation requires the owner-controlled distribution rollout adapter for the exact role bundle.";
 
+pub const EVENT_DELIVERY_UNAVAILABLE_CODE: &str = "event_delivery_unavailable";
+pub const EVENT_DELIVERY_UNAVAILABLE_MESSAGE: &str =
+    "The selected event delivery installation schema is not available in this build.";
+
 pub fn evaluate_preflight(plan: &InstallPlan) -> PreflightReport {
     evaluate_preflight_with_deployment(plan, true)
+}
+
+/// Evaluate host capability as well as plan policy. The delivery capability
+/// is for the requested profile, not a claim that its database is prepared.
+pub fn evaluate_preflight_with_host_capabilities(
+    plan: &InstallPlan,
+    distribution_deployment_available: bool,
+    event_delivery_available: bool,
+) -> PreflightReport {
+    let mut report = evaluate_preflight_with_deployment(plan, distribution_deployment_available);
+    if !event_delivery_available {
+        report.issues.push(error(EVENT_DELIVERY_UNAVAILABLE_CODE, EVENT_DELIVERY_UNAVAILABLE_MESSAGE));
+    }
+    report
 }
 
 /// Evaluates installer policy with the deployment capability selected by a host.
@@ -259,6 +277,9 @@ mod tests {
         assert!(report.issues.iter().any(|i| i.code == "iggy_prepared_delivery_required"));
         assert_eq!(crate::redact_install_plan(&plan)["event_delivery"], "iggy");
         assert!(InstallEventDelivery::parse_cli_value("outbox_iggy").is_err());
+        let unavailable = evaluate_preflight_with_host_capabilities(&plan, true, false);
+        assert!(!unavailable.passed());
+        assert!(unavailable.issues.iter().any(|i| i.code == EVENT_DELIVERY_UNAVAILABLE_CODE));
     }
 
     #[test]

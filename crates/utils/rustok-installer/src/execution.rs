@@ -192,6 +192,12 @@ pub trait InstallDatabasePort: Send + Sync {
 
 #[async_trait::async_trait]
 pub trait InstallSchemaPort<R>: Send + Sync {
+    /// Compile-time support for this installation intent. The actual
+    /// target schema and writer must still be validated by the adapter.
+    fn supports_event_delivery(&self, profile: crate::InstallEventDelivery) -> bool {
+        profile == crate::InstallEventDelivery::Outbox
+    }
+
     /// Applies only the installer and release-owner schema required to create
     /// the durable operation and import a signed base distribution.
     async fn apply_owner_schema(&self, runtime: &R) -> Result<(), InstallExecutionError>;
@@ -322,9 +328,10 @@ where
         )));
     }
 
-    let report = crate::evaluate_preflight_with_deployment(
+    let report = crate::evaluate_preflight_with_host_capabilities(
         &plan,
         crate::InstallDeploymentPort::supports_distribution_deployment(ports),
+        ports.supports_event_delivery(plan.topology.event_delivery),
     );
     if !report.passed() {
         return Err(InstallExecutionError::new("installer preflight failed"));

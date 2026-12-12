@@ -108,6 +108,12 @@ fn deterministic_seed_identity(domain: &str, value: &str) -> Uuid {
 /// SeaORM implementation of database, schema and durable installer-state ports.
 pub struct SeaOrmInstallerPorts;
 
+impl SeaOrmInstallerPorts {
+    pub fn event_delivery_available(profile: InstallEventDelivery) -> bool {
+        installation_schema_for_profile(profile).is_compiled()
+    }
+}
+
 /// Complete SeaORM adapter for the standalone installer executor. It is
 /// intentionally independent of HTTP host state and verifies the same module
 /// defaults used by the typed installer seed profile.
@@ -143,6 +149,10 @@ impl InstallDatabasePort for SeaOrmInstallerApplyPorts<'_> {
 
 #[async_trait::async_trait]
 impl InstallSchemaPort<DatabaseConnection> for SeaOrmInstallerApplyPorts<'_> {
+    fn supports_event_delivery(&self, profile: InstallEventDelivery) -> bool {
+        SeaOrmInstallerPorts::event_delivery_available(profile)
+    }
+
     async fn apply_owner_schema(
         &self,
         runtime: &DatabaseConnection,
@@ -778,7 +788,11 @@ fn requested_event_profile(plan: &InstallPlan) -> EventDeliveryProfile {
 }
 
 fn requested_installation_schema(plan: &InstallPlan) -> rustok_migrations::InstallationSchema {
-    match plan.topology.event_delivery {
+    installation_schema_for_profile(plan.topology.event_delivery)
+}
+
+fn installation_schema_for_profile(profile: InstallEventDelivery) -> rustok_migrations::InstallationSchema {
+    match profile {
         InstallEventDelivery::Outbox => rustok_migrations::InstallationSchema::Standard,
         InstallEventDelivery::Iggy => rustok_migrations::InstallationSchema::Iggy,
     }
@@ -794,6 +808,9 @@ impl InstallDatabasePort for SeaOrmInstallerPorts {
         database_url: &str,
         options: &InstallApplyOptions,
     ) -> Result<InstallDatabaseReady<Self::Runtime>, InstallExecutionError> {
+        if !Self::event_delivery_available(plan.topology.event_delivery) {
+            return Err(InstallExecutionError::new(rustok_installer::EVENT_DELIVERY_UNAVAILABLE_MESSAGE));
+        }
         if plan.topology.event_delivery == InstallEventDelivery::Iggy
             && (plan.database.engine != DatabaseEngine::Postgres || plan.database.create_if_missing)
         {
@@ -842,6 +859,10 @@ impl InstallDatabasePort for SeaOrmInstallerPorts {
 
 #[async_trait::async_trait]
 impl InstallSchemaPort<DatabaseConnection> for SeaOrmInstallerPorts {
+    fn supports_event_delivery(&self, profile: InstallEventDelivery) -> bool {
+        Self::event_delivery_available(profile)
+    }
+
     async fn apply_owner_schema(
         &self,
         runtime: &DatabaseConnection,
