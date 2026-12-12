@@ -425,3 +425,7 @@ cursor, then resolves effective policy on the caller's transaction. The host
 adapts the locked manifest into registry-specific defaults and package
 co-requisites. Earlier tenant/identity fences and the final mutation/outbox
 commit remain the caller's responsibility.
+
+- Collection completion for Modules-owned CAS and artifact-data/snapshot GC
+  requires observed HEAD NotFound after accepted DELETE; visibility or probe
+  failure leaves the claim unresolved. This is not a physical deletion proof.

@@ -8,6 +8,7 @@ mod contract_tests;
 mod artifact;
 mod artifact_capability_router;
 mod artifact_cas;
+mod collection_absence;
 mod artifact_node_reconciliation;
 mod artifact_schema;
 mod artifact_settings;

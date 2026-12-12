@@ -1290,15 +1290,14 @@ where
             };
             let objects = self.load_snapshot_storage_keys(&work).await?;
             for storage_key in &objects {
-                match self
-                    .storage
-                    .objects
-                    .delete(&Path::from(storage_key.as_str()))
-                    .await
-                {
+                let path = Path::from(storage_key.as_str());
+                match self.storage.objects.delete(&path).await {
                     Ok(()) | Err(object_store::Error::NotFound { .. }) => {}
                     Err(error) => return Err(snapshot_storage_error(error)),
                 }
+                crate::collection_absence::confirm_absence(&self.storage, &path)
+                    .await
+                    .map_err(snapshot_storage_error)?;
             }
             self.finish_collection(&work, objects.len() as u64).await?;
             result.collected = result

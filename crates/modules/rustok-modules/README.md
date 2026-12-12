@@ -505,3 +505,7 @@ retain it through its own commit, avoid subsequent queue mutations, and roll
 back on any error. Cross-owner ordering and global operator composition are
 not yet proven or wired. This grants no independent broker acknowledgement
 or WAL checkpoint authority. Source regressions authored, unrun.
+
+Modules collection completion now requires HEAD NotFound after an accepted
+DELETE for CAS, object GC and snapshot collection. Exact claim authority and
+legacy no-retry behavior remain unchanged; see the owner documentation.
