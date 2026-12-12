@@ -5,11 +5,11 @@ use axum::{
     middleware::Next,
     response::Response,
 };
-use moka::{Expiry, future::Cache};
+use rustok_cache::LocalCache;
 use sha2::{Digest, Sha256};
 use std::{
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 use uuid::Uuid;
 
@@ -60,7 +60,7 @@ const CHANNEL_SLUG_MAX_CHARS: usize = 100;
 
 #[derive(Clone)]
 struct ChannelResolutionCache {
-    cache: Cache<ChannelCacheKey, CachedChannelResolution>,
+    cache: LocalCache<ChannelCacheKey, CachedChannelResolution>,
     versions: TenantCacheVersions,
 }
 
@@ -133,29 +133,6 @@ impl CachedChannelResolution {
     }
 }
 
-struct ChannelCacheExpiry;
-
-impl Expiry<ChannelCacheKey, CachedChannelResolution> for ChannelCacheExpiry {
-    fn expire_after_create(
-        &self,
-        _key: &ChannelCacheKey,
-        value: &CachedChannelResolution,
-        _created_at: Instant,
-    ) -> Option<Duration> {
-        Some(ChannelResolutionCache::ttl_for(value))
-    }
-
-    fn expire_after_update(
-        &self,
-        _key: &ChannelCacheKey,
-        value: &CachedChannelResolution,
-        _updated_at: Instant,
-        _duration_until_expiry: Option<Duration>,
-    ) -> Option<Duration> {
-        Some(ChannelResolutionCache::ttl_for(value))
-    }
-}
-
 impl ChannelResolutionCache {
     fn new() -> Self {
         Self::with_max_tenant_versions(CHANNEL_CACHE_MAX_TENANT_VERSIONS)
@@ -163,11 +140,11 @@ impl ChannelResolutionCache {
 
     fn with_max_tenant_versions(max_tenant_versions: usize) -> Self {
         Self {
-            cache: Cache::builder()
-                .expire_after(ChannelCacheExpiry)
-                .weigher(channel_cache_entry_weight)
-                .max_capacity(CHANNEL_CACHE_MAX_WEIGHT_BYTES)
-                .build(),
+            cache: LocalCache::weighted_with_value_ttl(
+                CHANNEL_CACHE_MAX_WEIGHT_BYTES,
+                channel_cache_entry_weight,
+                Self::ttl_for,
+            ),
             versions: TenantCacheVersions::new(max_tenant_versions),
         }
     }
@@ -185,15 +162,13 @@ impl ChannelResolutionCache {
 
     async fn invalidate_tenant(&self, tenant_id: Uuid) {
         if self.versions.invalidate(tenant_id).clear_all {
-            self.cache.invalidate_all();
-            self.cache.run_pending_tasks().await;
+            self.cache.invalidate_all().await;
         }
     }
 
     async fn invalidate_all(&self) {
         self.versions.invalidate_all();
-        self.cache.invalidate_all();
-        self.cache.run_pending_tasks().await;
+        self.cache.invalidate_all().await;
     }
 
     #[cfg(test)]
