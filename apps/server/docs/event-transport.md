@@ -701,9 +701,13 @@ running-group observation reads offsets on the pinned physical topic and
 rechecks the saved group/topic/partition identity after those reads. It
 does not reset positions or require live tails to remain frozen, and permits
 replicas. The connector also checks the physical group ID around SDK
-initialization. Generation 1 retains its existing deployment-owned group
-contract; there is no new durable generation-1 group ledger or automatic
-restoration of a lost group. These observations are not a broker-issued
+initialization, pins the admitted ID across cursor reopens within the same
+connector connection, and checks it before exposing a delivery or committing
+an ACK. A known missing or changed group refuses reopen. Generation 1
+retains its existing deployment-owned first-join contract after a full
+connector/process restart; the in-memory pin is not durable authority.
+There is no new durable generation-1 group ledger or automatic restoration
+of a lost group. These observations are not a broker-issued
 lease against later administrative mutations. Source regressions are
 authored but unrun.
 
