@@ -55,6 +55,42 @@ fn resolve_redis_url_from(
         .map(|value| value.trim().to_string())
         .find(|value| !value.is_empty())
 }
+/// Deployment policy, distinct from the admin document's effective mode.
+/// Auto preserves the historical explicit URL/environment precedence.
+/// Memory never consults Redis environment variables. Redis requires a
+/// shared primary, even if no usable target was supplied.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CacheDeploymentMode {
+    #[default]
+    Auto,
+    #[serde(alias = "in-memory", alias = "moka")]
+    Memory,
+    Redis,
+}
+
+impl CacheDeploymentMode {
+    pub fn resolve_url(self, explicit_url: Option<&str>) -> Option<String> {
+        self.resolve_url_from(explicit_url, |name| std::env::var(name).ok())
+    }
+
+    fn resolve_url_from(
+        self,
+        explicit_url: Option<&str>,
+        lookup: impl Fn(&str) -> Option<String>,
+    ) -> Option<String> {
+        match self {
+            Self::Memory => None,
+            Self::Auto | Self::Redis => resolve_redis_url_from(explicit_url, lookup),
+        }
+    }
+
+    /// Whether the selected policy requires a Redis primary.
+    pub fn requires_redis(self, resolved_url: Option<&str>) -> bool {
+        self == Self::Redis || (self == Self::Auto && resolved_url.is_some())
+    }
+}
+
 const VALID_URL_SCHEMES: [&str; 2] = ["redis", "rediss"];
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -601,6 +637,33 @@ mod tests {
             "resolved URLs are trimmed"
         );
         assert_eq!(resolve_redis_url_from(None, |_| Some(String::new())), None);
+    }
+
+    #[test]
+    fn deployment_mode_controls_resolution_without_changing_auto_precedence() {
+        let env = |name: &str| match name {
+            "RUSTOK_REDIS_URL" => Some("redis://environment:6379/0".to_string()),
+            _ => None,
+        };
+        assert_eq!(
+            CacheDeploymentMode::Memory.resolve_url_from(Some("redis://explicit:6379/0"), |_| {
+                panic!("memory policy must not read the Redis environment")
+            }),
+            None
+        );
+        for mode in [CacheDeploymentMode::Auto, CacheDeploymentMode::Redis] {
+            assert_eq!(
+                mode.resolve_url_from(Some(" redis://explicit:6379/0 "), env).as_deref(),
+                Some("redis://explicit:6379/0")
+            );
+            assert_eq!(
+                mode.resolve_url_from(Some(" "), env).as_deref(),
+                Some("redis://environment:6379/0")
+            );
+        }
+        assert!(!CacheDeploymentMode::Auto.requires_redis(None));
+        assert!(!CacheDeploymentMode::Memory.requires_redis(None));
+        assert!(CacheDeploymentMode::Redis.requires_redis(None));
     }
 
     fn redis_settings(url: &str) -> CacheSettings {
