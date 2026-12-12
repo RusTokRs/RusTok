@@ -235,6 +235,19 @@ diagnostics. Durable replay identity, offsets and WAL checkpoints are
 unchanged. Source regressions are authored but unrun; live reconnect and
 restart evidence and cross-backend subscription restoration remain open.
 
+### Subscription restoration admission
+
+The Iggy connector observes the physical group around SDK cursor
+initialization and rejects a known group that changes or disappears during
+the join. Running successor-boundary verification uses the physical topic
+ID for offset reads, then revalidates the saved group and partition identity.
+Concurrent ordinary progress is allowed; neither check seeds or resets
+offsets. Generation 2 still uses the immutable released inventory, and
+generation 1 retains its deployment-owned first-join contract. Durable
+generation-1 identity after a lost group, metadata-preserving broker
+restores, and cross-backend subscription restoration are not solved by
+these observations. Source regressions are authored but unrun.
+
 ## Host-global authority boundary
 
 Events delivery and Iggy connector controls are host-global. They must never
