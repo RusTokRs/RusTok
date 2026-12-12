@@ -32,6 +32,8 @@ pub const RUNTIME_DEPENDENCIES: &[&str] = &[
 ];
 
 #[cfg(feature = "server")]
+pub mod collection_membership;
+#[cfg(feature = "server")]
 mod collection_translation_changes;
 #[cfg(feature = "server")]
 mod collection_translation_progress;

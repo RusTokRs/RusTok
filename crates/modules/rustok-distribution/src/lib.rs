@@ -6,6 +6,8 @@
 //! module-local CLI adapters.
 
 mod channel_index;
+#[cfg(feature = "mod-commerce")]
+pub mod collection_index;
 #[cfg(all(
     feature = "mod-inventory",
     feature = "mod-marketplace_listing",

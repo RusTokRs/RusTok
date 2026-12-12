@@ -2,6 +2,9 @@
 //! two databases. Exercise fenced publication of canonical Price rows and
 //! links, then check the bounded owner witness before Index page/count.
 //! This is a comparison, not serving admission or a distributed snapshot.
+#[cfg(feature = "mod-commerce")]
+#[path = "federated_collections.rs"]
+mod collections;
 #[path = "federated_contextual_prices.rs"]
 mod contextual_prices;
 #[cfg(feature = "mod-marketplace_listing")]
@@ -357,6 +360,15 @@ async fn exercise(
     )
     .await?;
 
+    #[cfg(feature = "mod-commerce")]
+    collections::exercise(
+        owner,
+        index,
+        (&port, &query, &initial, &quantities),
+        &context,
+    )
+    .await?;
+
     #[cfg(feature = "mod-marketplace_listing")]
     let initial = {
         marketplace::exercise_offer_publication(
@@ -687,7 +699,7 @@ async fn build_query(
             nullable: false,
             cardinality: FieldCardinality::One,
             selectable: true,
-            filterable: false,
+            filterable: true,
             sortable: false,
         }],
         links: vec![IndexLink {

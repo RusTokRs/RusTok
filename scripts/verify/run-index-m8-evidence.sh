@@ -154,7 +154,7 @@ if [[ $scope != inventory ]]; then
     cargo test --locked -p rustok-index --lib postgres_reference_equivalence_tests -- --ignored --test-threads=1
   price_features=mod-pricing,mod-region
   if [[ $scope == commerce ]]; then
-    price_features+=,mod-inventory,mod-marketplace_listing
+    price_features+=,mod-inventory,mod-marketplace_listing,mod-commerce
   fi
   price_args=(--skip postgres_full_commerce_query_under_bounded_load)
   if [[ $commerce_load == true ]]; then

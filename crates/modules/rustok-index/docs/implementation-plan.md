@@ -1256,6 +1256,14 @@ layout. Neither is a production capacity or latency claim. See the
 
 - [ ] Add Pricing, Inventory, Category, Collection, Tags, Region/Currency, and
       Marketplace Seller schemas/sources.
+      For manual collections the simpler bounded owner selection is used:
+      Commerce intersects one known collection with the complete
+      Product-admitted batch. Distribution applies that membership to the
+      Index predicate before sorting, pagination and exact count. Membership
+      changes invalidate the previous query cursor when they change the
+      candidate set. Known empty is distinct from absent, deleted, foreign and
+      rule-based collections. No collection shadow schema or live route is
+      enabled; dynamic conditions require an owner evaluation contract.
 - [x] Filter the bounded embedded comparison by price, stock, category,
       channel, and seller before ordering, pagination and count. Product and
       Marketplace still supply the bounded category and seller selections.
