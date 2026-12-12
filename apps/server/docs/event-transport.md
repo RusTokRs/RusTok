@@ -710,11 +710,49 @@ For an explicitly enrolled first-generation journal, the immutable
 PostgreSQL subscription inventory now also fences group admission across
 process restarts and first-generation settlement. See
 [Fresh subscription enrollment](../../../crates/modules/rustok-iggy/docs/README.md#enroll-a-fresh-first-generation-subscription-inventory).
-Unregistered historical installations still use the previous contract until
-controlled adoption is implemented; no automatic restoration of a lost
-group is supported. These observations are not a broker-issued
-lease against later administrative mutations. Source regressions are
-authored but unrun.
+Unregistered installations retain their previous startup contract during
+the staged rollout. No automatic restoration of a lost group is supported.
+These observations are not a broker-issued lease against later
+administrative mutations. Source regressions are authored but unrun.
+
+### Historical subscription adoption
+
+The supported server composition (Forum and Social Graph features enabled)
+can explicitly adopt a fully settled, unregistered generation-1 standalone
+Iggy journal on its current route:
+
+```sh
+rustok-server adopt-historical-subscriptions manifest.json <operator-uuid> --attest-offline
+```
+
+Use `RUSTOK_JOURNAL_PREFLIGHT_DATABASE_URL` for the writer database. The
+bounded JSON manifest contains `route`, `config` (the exact Iggy
+configuration), `required_groups` (a topic-to-array-of-group-names map), and
+`module_build_max_rows` (1–4096). Include exactly the supported non-host
+owner groups for Forum Search, Social Graph Index and Module Build; Events
+adds the canonical host group on every journal topic. Any omitted, duplicate
+or unknown group refuses adoption. Protect manifest credentials.
+
+Close writer admission, completely drain WAL and every group, stop all
+participants and prevent broker administration. Social Graph must already
+have its canonical namespace paused and an exact recorded coordinated drain
+observation for that generation and physical boundary. The command checks
+Forum Search owner heads, Module Build settlement, Social Graph owner
+receipts, all neutral poison receipts, the host publication/completion
+bijection and full retained broker history under the existing maintenance
+fences. It repeats broker and WAL observations before committing.
+A non-pristine history is accepted only through this explicit historical
+path; no successor group, rebind or offset reset is performed.
+
+The immutable inventory records `admission_kind = historical` and the
+observed acknowledged tails as minimum future offsets. It establishes a
+settled baseline rather than proving an unrecorded past physical identity.
+Reopen owner and journal admission separately using their existing operator
+protocols only after verifying the record. A failed response after commit
+requires inspection, not another adoption attempt. The command cannot
+repair missing groups, incomplete retained history or unknown owner
+obligations. Mandatory startup enforcement, installer integration and live
+migration/restart evidence remain open.
 
 ### Released successor same-route lifecycle
 
