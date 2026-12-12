@@ -337,8 +337,9 @@ with exclusive host/operator control of the directory and its ancestors.
 Apply creates a permanent, exclusive intent keyed by bucket owner, bucket,
 key and version ID; it syncs the record and directory before DeleteObject.
 Only a matching response and exact absence observation permit a separate
-synced receipt. Missing receipts, partial intent files and failed syncs
-are not retry authority. Retain both records and the original reviewed plan;
+synced receipt. Missing receipts, partial intent files, receipt-only
+history and failed syncs are not retry authority. A nonblocking exclusive
+directory lock serializes cooperating apply and journal sealing operations. Retain both records and the original reviewed plan;
 never remove, replace or roll back an intent to retry. A revised plan cannot
 resend the same version through this journal. Run inspect and independently
 reconcile uncertain outcomes; a different directory or host is not a safe
@@ -406,6 +407,29 @@ but this offline tool is not wired to it. Do not run the two admission
 paths concurrently or treat a local receipt as a distributed authorization.
 A trusted production executor and migration of prior attempt evidence are
 required before switching to distributed execution.
+
+After revoking and draining all legacy dispatch authority and discovering
+every historical journal, seal and export each directory (no AWS calls):
+
+```sh
+umask 077
+python3 aws-s3-restore-version-maintenance.py seal-journal \
+  --journal-dir "$DURABLE_JOURNAL_DIR" > "$PRIVATE_DIR/journal-export.json"
+```
+
+The permanent seal blocks cooperating apply calls, including for new
+identities. Export is deterministic and repeatable; every intent or receipt
+filename contributes its physical identity SHA-256, even if the body is
+empty or partial. Exact file digest and byte size retain evidence without
+inferring settlement. Unknown files, unsafe file types and export bounds
+fail closed; a failed export does not remove the seal. The export is bounded
+to 8192 records, 64 KiB per record and the existing report size limit.
+Keep original journals, seals, plans and exports; authenticate completeness
+independently. Never delete a seal or a record to resume dispatch. An old
+binary or privileged operator can ignore this cooperative seal. The
+distributed import, durable cross-host identity deny gate and independent
+reconciliation of uncertain history are not implemented by this command.
+Do not enable the broker merely because export succeeds.
 
 The Modules offline owner broker now invokes this same algorithm using
 `--aws-executable /absolute/pinned/aws` and `--plan -` (bounded exact bytes

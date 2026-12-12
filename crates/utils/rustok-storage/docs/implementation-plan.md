@@ -151,4 +151,11 @@ remain open.
 The owner now has a concrete offline executor bridge to the existing Python
 version algorithm, with private commit-before-dispatch admission, raw-plan
 binding, pinned files, explicit temporary credentials and bounded transport.
-Legacy offline journal cutover and production verifier remain mandatory.
+Local journal cutover preparation now supports permanent cooperative sealing
+and deterministic bounded export of every intent/receipt filename identity,
+including receipt-only and partially written records. Exact record bytes are
+committed by digest; the export never settles an attempt. Apply refuses sealed
+journals and receipt-only history. Source regressions are unrun.
+Distributed ingestion, immutable global identity denial, completeness
+attestation across all historical journals, IAM isolation and production
+verification remain mandatory before broker activation.

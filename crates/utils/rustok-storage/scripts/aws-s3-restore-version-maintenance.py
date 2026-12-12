@@ -24,6 +24,10 @@ _SPEC.loader.exec_module(_i)
 Error = _i.Error
 MAX_PLAN = _i.MAX_REPORT
 SCHEMA = "rustok-aws-s3-restore-version-delete-v1"
+SEAL = ".migration-sealed"
+RECORD_NAME = re.compile(r"([0-9a-f]{64})\.(intent|receipt)\.json")
+MAX_JOURNAL_RECORDS = 8192
+MAX_JOURNAL_RECORD = 64 * 1024
 
 
 def protection(aws):
@@ -167,8 +171,16 @@ def open_journal(directory):
     # local filesystem. Never create or replace the journal root implicitly.
     if not all(hasattr(os, flag) for flag in ("O_DIRECTORY", "O_NOFOLLOW", "geteuid")):
         raise Error("durable journal requires a supported Unix host")
+    try:
+        import fcntl
+    except ImportError as exc:
+        raise Error("durable journal requires Unix file locking") from exc
     fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise Error("version already attempted or journal busy; never dispatch concurrently") from exc
         info = os.fstat(fd)
         if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
             raise Error("journal directory must be owned by the operator with mode 0700")
@@ -195,6 +207,62 @@ def journal_record(directory_fd, name, value):
     os.fsync(directory_fd)
 
 
+def journal_exists(directory_fd, name):
+    try:
+        os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+        return True
+    except FileNotFoundError:
+        return False
+
+
+def journal_file_digest(directory_fd, name):
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
+    with os.fdopen(fd, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1):
+            raise Error("journal record is not an exclusively owned private regular file")
+        raw = handle.read(MAX_JOURNAL_RECORD + 1)
+        if len(raw) > MAX_JOURNAL_RECORD or len(raw) != info.st_size:
+            raise Error("journal record exceeds bound or changed during export")
+        os.fsync(handle.fileno())
+        return "sha256:" + hashlib.sha256(raw).hexdigest(), len(raw)
+
+
+def seal_journal(directory):
+    """Irrevocably stop cooperating local writers and export every consumed stem.
+
+    A filename is the durable admission identity even when its body is empty,
+    truncated or unreadable as JSON. Never interpret a receipt as settlement.
+    External credential revocation and complete journal discovery are required.
+    """
+    directory_fd = open_journal(directory)
+    try:
+        if not journal_exists(directory_fd, SEAL):
+            journal_record(directory_fd, SEAL, {"schema": "rustok-aws-s3-journal-seal-v1"})
+        # A partial seal still blocks writers. Keep it and bind its exact bytes.
+        seal_digest, seal_size = journal_file_digest(directory_fd, SEAL)
+        os.fsync(directory_fd)
+        records = []
+        with os.scandir(directory_fd) as entries:
+            for entry in entries:
+                if entry.name == SEAL:
+                    continue
+                match = RECORD_NAME.fullmatch(entry.name)
+                if match is None:
+                    raise Error("unexpected journal entry; preserve and investigate before migration")
+                if len(records) >= MAX_JOURNAL_RECORDS:
+                    raise Error("journal export exceeds record bound; keep sealed")
+                digest, size = journal_file_digest(directory_fd, entry.name)
+                records.append({"identity_sha256": "sha256:" + match[1],
+                                "record": match[2], "record_digest": digest, "size": size})
+        records.sort(key=lambda record: (record["identity_sha256"], record["record"]))
+        return {"schema": "rustok-aws-s3-version-journal-export-v1",
+                "seal_digest": seal_digest, "seal_size": seal_size, "records": records}
+    finally:
+        os.close(directory_fd)
+
+
 def apply(aws, plan, journal_dir):
     validate_plan(aws, plan)
     # A plan is single-use in normal operation: an absent or altered version
@@ -210,6 +278,12 @@ def apply(aws, plan, journal_dir):
                   "plan_digest": shared.digest(plan)}
     directory_fd = open_journal(journal_dir)
     try:
+        if journal_exists(directory_fd, SEAL):
+            raise Error("journal sealed for migration; local dispatch permanently disabled")
+        # A receipt-only history (including a partial receipt) also consumes
+        # the physical identity. Check under the same exclusive journal lock.
+        if journal_exists(directory_fd, stem + ".receipt.json"):
+            raise Error("version already attempted or journal record exists; never resend")
         journal_record(directory_fd, stem + ".intent.json", commitment)
         result = aws.call("delete-object", [f"--key={plan['key']}", f"--version-id={plan['version_id']}"])
         if (not isinstance(result, dict) or result.get("VersionId") != plan["version_id"]
@@ -264,11 +338,15 @@ def main():
             command.add_argument("--exclusive-drain", action="store_true", required=True)
             command.add_argument("--owner-approved-abandonment", action="store_true", required=True)
             command.add_argument("--retention-reviewed", action="store_true", required=True)
+    command = sub.add_parser("seal-journal", help="seal local dispatch and export all consumed identities; no AWS calls")
+    command.add_argument("--journal-dir", required=True)
     args = parser.parse_args()
     try:
         if args.aws_executable != "aws" and not Path(args.aws_executable).is_absolute():
             raise Error("explicit AWS executable must be absolute")
-        if args.action == "plan":
+        if args.action == "seal-journal":
+            report = seal_journal(args.journal_dir)
+        elif args.action == "plan":
             selection = _i.read_selection(args.selection, args.confirm_selection_sha256)
             aws = _i._m.Aws(selection["target"], args.profile, executable=args.aws_executable)
             report = make_plan(aws, selection, args.confirm_selection_sha256, args.key, args.version_id, args.kind)
