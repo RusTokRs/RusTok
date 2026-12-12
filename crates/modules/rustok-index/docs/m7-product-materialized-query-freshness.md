@@ -404,8 +404,15 @@ The non-serving PostgreSQL owner fence checks and share-locks the exact active
 Channel ID/slug, tenant Variant and parent Product, and tracked Pricing
 revision in the caller's transaction. Contested row locks are refused without
 waiting. An untracked baseline absence has no counter to lock, so it is
-refused rather than authorized. The fixture checks that concurrent owner
-writes cannot pass the fence, a changed price or renamed Channel invalidates
+refused rather than authorized. The explicit native Pricing preparer can
+create that counter for a live SKU observed at revision 1, with no price.
+It validates the Channel and SKU parent, rejects a shadow Pricing schema,
+and never overwrites a counter. The first concurrent Price write waits and
+advances the counter after preparation; a stale snapshot cannot restore
+revision 1. The preparer does not certify absence, and an exact scoped Index
+tombstone and delivery receipt are still required. The fixture checks that
+concurrent owner writes cannot pass the fence, a changed price or renamed
+Channel invalidates
 the old plan, and a refreshed Pricing plan is accepted.
 
 The delivery fence uses the configured Index storage identity and the same

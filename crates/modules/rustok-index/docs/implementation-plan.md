@@ -578,8 +578,10 @@ needed for Direct.
       for both present and absent amounts. A non-serving PostgreSQL fence
       can verify and share-lock the active Channel, current Product/Variant
       ownership and tracked Pricing revisions in the caller's transaction.
-      Untracked baseline revisions are not lockable and are refused.
-      The same transaction can now require the configured Index destination
+      Untracked baseline revisions are refused by the fence. An explicit
+      Pricing operation can initialize untouched SKUs at revision 1 without
+      overwriting newer work. The fence still requires a scoped tombstone.
+      The same transaction can require the configured Index destination
       and hold each exact terminal receipt plus its matching current entity
       or tombstone. Embedded Price queries and the link fence reject owner
       tables resolved outside the selected PostgreSQL schema. Graph

@@ -130,6 +130,14 @@ a materialized amount. Distribution combines this relation with the
 tenant-owned live Variant and active Channel selectors. Scope, visibility,
 completeness and serving-route selection remain separate concerns.
 
+The optional native baseline operation can track revision 1 for a live SKU
+observed with no price. It checks Product and Channel ownership in the caller's
+PostgreSQL transaction and only inserts a missing counter. Existing counters
+win, including the first concurrent price write. This leaves Pricing work
+pending without certifying absence or writing to Index. A current scoped
+tombstone and receipt are still required; normal Pricing reads do not run
+this operation.
+
 ## Purpose
 
 The Product catalog-card `priceFrom` projection is a bounded base-price

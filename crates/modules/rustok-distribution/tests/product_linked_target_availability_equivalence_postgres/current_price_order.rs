@@ -64,7 +64,8 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
             CURRENCY.to_owned(),
         )
     };
-    let baseline = plan_base_price_index_links(&snapshot().await?)?;
+    let unpriced = snapshot().await?;
+    let baseline = plan_base_price_index_links(&unpriced)?;
     assert_eq!(baseline.variants().len(), 3);
     assert!(
         baseline
@@ -78,6 +79,59 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
         Err(BasePriceIndexLinkFenceError::NotCurrent)
     ));
     fence.rollback().await?;
+
+    let destination = Uuid::from_u128(902);
+    database
+        .mutation
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO index_storage_identity (singleton, storage_id) VALUES (true, $1)",
+            [destination.into()],
+        ))
+        .await?;
+    use rustok_pricing::index_projection::{
+        BasePriceBaselineError, provision_base_price_baselines,
+    };
+    let shadow = database.work.begin().await?;
+    shadow
+        .execute_unprepared(&format!(
+            r#"CREATE TEMP TABLE pricing_base_price_revisions
+           (LIKE "{}".pricing_base_price_revisions INCLUDING ALL)"#,
+            database.schema_name,
+        ))
+        .await?;
+    assert!(matches!(
+        provision_base_price_baselines(&shadow, &unpriced).await,
+        Err(BasePriceBaselineError::NotCurrent)
+    ));
+    shadow.rollback().await?;
+    let fence = database.work.begin().await?;
+    assert_eq!(provision_base_price_baselines(&fence, &unpriced).await?, 3);
+    assert_eq!(provision_base_price_baselines(&fence, &unpriced).await?, 0);
+    let first_price = Uuid::from_u128(705);
+    assert_owner_write_blocked(
+        database,
+        &format!(
+            "INSERT INTO prices (id, variant_id, currency_code, amount, amount_decimal)
+         VALUES ('{first_price}', '{VARIANT_B_ID}', 'USD', 1525, 15.25)"
+        ),
+    )
+    .await?;
+    fence.commit().await?;
+    let witness = database.work.begin().await?;
+    assert!(matches!(
+        lock_delivered_base_price_index_link_plan(&witness, destination, &unpriced).await,
+        Err(BasePriceIndexLinkFenceError::NotDelivered)
+    ));
+    witness.rollback().await?;
+    apply_base_price_index_snapshot(&database.mutation, &unpriced).await?;
+    let witness = database.work.begin().await?;
+    assert_eq!(
+        lock_delivered_base_price_index_link_plan(&witness, destination, &unpriced).await?,
+        baseline
+    );
+    witness.rollback().await?;
+
     let price_a = Uuid::from_u128(702);
     database.writer.execute_unprepared(&format!(
         r#"
@@ -97,6 +151,17 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
 
     let frozen = snapshot().await?;
     assert_eq!(frozen.items().len(), 3);
+    assert!(frozen.items().iter().all(|row| row.base_price_revision > 1));
+    let witness = database.work.begin().await?;
+    assert_eq!(
+        provision_base_price_baselines(&witness, &unpriced).await?,
+        0
+    );
+    assert!(matches!(
+        lock_delivered_base_price_index_link_plan(&witness, destination, &unpriced).await,
+        Err(BasePriceIndexLinkFenceError::NotCurrent)
+    ));
+    witness.rollback().await?;
 
     let mut admissions = PostgresIndexQueryAdmissionCatalog::new();
     let price_schema = base_price_index_schema()?;
@@ -151,15 +216,6 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
     for schema in &graph {
         registrations.register(TENANT_ID, schema).await?;
     }
-    let destination = Uuid::from_u128(902);
-    database
-        .mutation
-        .execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "INSERT INTO index_storage_identity (singleton, storage_id) VALUES (true, $1)",
-            [destination.into()],
-        ))
-        .await?;
     let witness = database.work.begin().await?;
     assert!(matches!(
         lock_delivered_base_price_index_link_plan(&witness, destination, &frozen).await,
@@ -198,28 +254,7 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
         format!("UPDATE product_variants SET sku = 'updated-sku' WHERE id = '{VARIANT_A_ID}'"),
         format!("UPDATE products SET metadata = '{{}}'::jsonb WHERE id = '{PRODUCT_A_ID}'"),
     ] {
-        let writer = database.writer.begin().await?;
-        writer
-            .execute_unprepared("SET LOCAL lock_timeout = '80ms'")
-            .await?;
-        let error = writer
-            .execute_unprepared(&statement)
-            .await
-            .expect_err("owner write must wait");
-        match error {
-            DbErr::Exec(RuntimeErr::SqlxError(driver))
-            | DbErr::Query(RuntimeErr::SqlxError(driver)) => {
-                assert_eq!(
-                    driver
-                        .as_database_error()
-                        .and_then(|error| error.code())
-                        .as_deref(),
-                    Some("55P03")
-                );
-            }
-            error => panic!("expected an owner row lock, got {error}"),
-        }
-        writer.rollback().await?;
+        assert_owner_write_blocked(database, &statement).await?;
     }
     fence.rollback().await?;
     let other_currency = owner
@@ -581,6 +616,32 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
         Err(BasePriceIndexLinkFenceError::NotCurrent)
     ));
     fence.rollback().await?;
+    Ok(())
+}
+
+async fn assert_owner_write_blocked(database: &TestDatabase, statement: &str) -> TestResult<()> {
+    let writer = database.writer.begin().await?;
+    writer
+        .execute_unprepared("SET LOCAL lock_timeout = '80ms'")
+        .await?;
+    let error = writer
+        .execute_unprepared(statement)
+        .await
+        .expect_err("owner write must wait");
+    match error {
+        DbErr::Exec(RuntimeErr::SqlxError(driver))
+        | DbErr::Query(RuntimeErr::SqlxError(driver)) => {
+            assert_eq!(
+                driver
+                    .as_database_error()
+                    .and_then(|error| error.code())
+                    .as_deref(),
+                Some("55P03")
+            );
+        }
+        error => panic!("expected an owner row lock, got {error}"),
+    }
+    writer.rollback().await?;
     Ok(())
 }
 
