@@ -1659,12 +1659,12 @@ impl ChannelService {
         tenant_id: Uuid,
         oauth_app_id: Uuid,
     ) -> ChannelResult<()> {
-        // Pin only the existing FK parent and its active/tenant admission.
+        // Pin the existing Auth identity and its active/unrevoked tenant admission.
         // Auth still owns application lifecycle. A key-share lock would allow
-        // an is_active update to commit before the binding.
+        // an admission-changing update to commit before the Channel write.
         let backend = txn.get_database_backend();
         let query =
-            "SELECT id FROM oauth_apps WHERE id = $1 AND tenant_id = $2 AND is_active = TRUE";
+            "SELECT id FROM oauth_apps WHERE id = $1 AND tenant_id = $2 AND is_active = TRUE AND revoked_at IS NULL";
         let sql = if backend == DbBackend::Postgres {
             format!("{query} FOR SHARE")
         } else {
@@ -1894,6 +1894,11 @@ impl ChannelService {
         }
         let (txn, tenant_id) = self.begin_policy_rule_write(policy_set_id).await?;
         let definition = input.definition.validated()?;
+        for predicate in &definition.predicates {
+            if let ResolutionPredicate::OAuthAppEquals(app_id) = predicate {
+                Self::lock_active_oauth_app(&txn, tenant_id, *app_id).await?;
+            }
+        }
         let action_channel_id = definition.action_channel_id();
         let action_channel = channel::Entity::find_by_id(action_channel_id)
             .one(&txn)
@@ -2064,6 +2069,9 @@ impl ChannelService {
                     &parse_optional_rule_oauth_app(edit.expected)?,
                 )?;
                 oauth_app_id = parse_optional_rule_oauth_app(edit.value)?;
+                if let Some(app_id) = oauth_app_id {
+                    Self::lock_active_oauth_app(&txn, tenant_id, app_id).await?;
+                }
             }
             if let Some(edit) = input.surface {
                 let expected = normalize_optional_patch_text(edit.expected)
@@ -3401,6 +3409,7 @@ mod tests {
                 slug TEXT NOT NULL,
                 app_type TEXT NOT NULL DEFAULT 'machine',
                 is_active BOOLEAN NOT NULL DEFAULT 1,
+                revoked_at TEXT NULL,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )
@@ -4078,6 +4087,73 @@ mod tests {
             .collect();
         assert_eq!(admin_ids, expected);
         assert_eq!(runtime_ids, expected);
+    }
+
+    #[tokio::test]
+    async fn oauth_rule_and_binding_admission_requires_active_unrevoked_tenant_app() {
+        let db = setup_channel_db().await;
+        let tenant = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        seed_tenant(&db, tenant, "tenant").await;
+        seed_tenant(&db, other, "other").await;
+        let service = ChannelService::new(db.clone());
+        let channel_id = create_channel(&service, tenant, "web").await;
+        let app = seed_oauth_app(&db, tenant, "app").await;
+        let foreign = seed_oauth_app(&db, other, "foreign").await;
+        let revoked = seed_oauth_app(&db, tenant, "revoked").await;
+        db.execute_raw(Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "UPDATE oauth_apps SET revoked_at = CURRENT_TIMESTAMP WHERE id = ?",
+            [revoked.into()],
+        )).await.unwrap();
+
+        let policy = service.create_resolution_policy_set(
+            CreateChannelResolutionPolicySetInput {
+                tenant_id: tenant,
+                slug: "policy".into(),
+                name: "Policy".into(),
+                is_active: true,
+            },
+        ).await.unwrap();
+        let rule_input = |id| CreateChannelResolutionRuleInput {
+            priority: 10,
+            is_active: true,
+            definition: ChannelResolutionRuleDefinition {
+                predicates: vec![ResolutionPredicate::OAuthAppEquals(id)],
+                action: ResolutionAction::ResolveToChannel { channel_id },
+            },
+        };
+        let rule = service.create_resolution_rule(policy.id, rule_input(app)).await.unwrap();
+        for denied in [foreign, revoked, Uuid::new_v4()] {
+            assert!(matches!(
+                service.create_resolution_rule(policy.id, rule_input(denied)).await,
+                Err(ChannelError::NotFound(id)) if id == denied
+            ));
+            let patch = UpdateChannelResolutionRuleInput {
+                priority: None,
+                is_active: None,
+                action_channel_id: None,
+                host_equals: None,
+                host_suffix: None,
+                oauth_app_id: Some(ChannelRuleFieldEdit::new(app.to_string(), denied.to_string())),
+                surface: None,
+                locale: None,
+            };
+            assert!(matches!(
+                service.update_resolution_rule(policy.id, rule.id, patch).await,
+                Err(ChannelError::NotFound(id)) if id == denied
+            ));
+            assert!(matches!(
+                service.bind_oauth_app(channel_id, crate::dto::BindChannelOauthAppInput {
+                    oauth_app_id: denied,
+                    role: None,
+                }).await,
+                Err(ChannelError::NotFound(id)) if id == denied
+            ));
+        }
+        let rules = service.list_active_resolution_rules(tenant).await.unwrap();
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].definition.predicates, vec![ResolutionPredicate::OAuthAppEquals(app)]);
     }
 
     #[tokio::test]

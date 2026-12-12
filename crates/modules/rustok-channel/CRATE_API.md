@@ -132,3 +132,9 @@ are unexecuted and mounted/provider/runtime evidence remains open.
 Channel-owned names as `channel/control_plane_copy`. The provider deals only
 with explicit, tenant-scoped locales and never reads runtime fallbacks as
 translations. Technical Channel and policy data is not part of this contract.
+
+OAuth app binding and new or explicitly edited OAuth rule predicates require an
+active, unrevoked app belonging to the same tenant. The owner checks that
+admission under the write transaction, using a shared parent-row lock on
+PostgreSQL. Existing historical predicates can still be removed or edited in
+unrelated fields after the app is revoked.

@@ -526,6 +526,7 @@ mod tests {
                 slug TEXT NOT NULL,
                 app_type TEXT NOT NULL DEFAULT 'machine',
                 is_active BOOLEAN NOT NULL DEFAULT 1,
+                revoked_at TEXT NULL,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )

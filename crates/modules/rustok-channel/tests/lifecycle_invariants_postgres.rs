@@ -110,6 +110,7 @@ async fn install_owner_schema(db: &DatabaseConnection) -> TestResult {
             slug text NOT NULL,
             app_type text NOT NULL DEFAULT 'machine',
             is_active boolean NOT NULL DEFAULT true,
+            revoked_at timestamptz NULL,
             created_at timestamptz NOT NULL DEFAULT now(),
             updated_at timestamptz NOT NULL DEFAULT now()
         )",
