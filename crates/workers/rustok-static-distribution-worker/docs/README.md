@@ -152,23 +152,35 @@ server Cargo roots, feature edges, profile or target, and records the digest
 of the archive's existing `Cargo.lock`. It does not regenerate that lock.
 
 `compile_native_candidate_server` requires the owner claim for that prepared
-input. It rechecks the manifest bytes, lock and server plan, then invokes the
-fixed, pinned `cargo build --locked --offline` for the explicit Linux release
-plan in a fresh attempt directory. Both promotion and native Cargo processes
-clear the worker environment and search only the job image’s fixed OS tool
-directories for the Linux linker. The candidate manifest path is provided
-only to that Cargo process. A plan with embedded Admin requires prepared HTML,
-CSS, JavaScript and Wasm in the workspace; this checks presence, not that the
-assets were built for the candidate. After compilation, the stage rechecks
-input bytes and returns a bounded executable and its digest, bound to the
-candidate, lock, target and toolchain. It never calls a signer or changes the
-queue or serving state.
+input. For embedded Admin, it first verifies the typed Trunk hydration plan
+against the staged manifest, then invokes the reviewed
+`scripts/build/build-embedded-admin.sh --offline` in a fresh attempt. It never
+takes the command from the candidate or consumes a prebuilt directory in place
+of executing the recipe. A headless plan does not invoke Admin tools.
 
-The existing promotion launcher does not call this native stage. Native
-orchestration still needs to make and renew the lease, build and attest the
-browser assets, run the release tests, publish the complete signed role bundle
-and hand it to Modules for admission. A native server build is not evidence
-that these later steps or a rollout happened.
+The embedded build needs `NativeAdminToolchain::load(path, expected_digest)`
+from deployment-owned configuration. The JSON contains absolute `tool_root`
+and `npm_cache` paths and `executable_digests` for exactly `node`, `npm`,
+`trunk`, `wasm-bindgen`, and `wasm-opt`, using `sha256:<lowercase hex>`.
+Provision regular executable files in `tool_root/bin` (including any npm
+wrapper within the pinned image), the wasm standard library, and both caches.
+Use a disk-backed attempt volume with adequate memory; compiling and binding
+a large Admin Wasm on the same RAM-backed target can exhaust worker memory.
+The stage clears the environment and uses only the independently pinned
+executables plus the fixed OS tools in the job image. Do not hand it user
+directories, unverified helper scripts or registry credentials.
+
+The worker hashes a bounded, sorted file inventory of the new Admin output,
+including nested browser files. It verifies this digest, the manifest and lock
+before and after the fixed offline Cargo server command, and records the digest
+with the unpublished server artifact. These checks reject substitutions; they
+are not a signature, browser run, or role-bundle attestation. The server stage
+never renews the lease or writes serving state.
+
+The promotion launcher does not call this native stage. Orchestration still
+needs to make and renew the lease, produce any required Storefront output,
+run release tests, publish the complete signed role bundle and hand it to
+Modules for admission. Installer rollout needs a separate supported controller.
 
 ## Verification
 

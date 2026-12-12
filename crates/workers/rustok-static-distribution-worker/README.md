@@ -55,10 +55,10 @@ receipt covering every required server/worker role, embedded Leptos artifact,
 generated registry, and browser asset. `rustok-modules` alone admits that
 receipt into a release and owns rollout or recovery. The current fixed publisher
 records the same native executable for its declared roles and does not provide
-separately built Leptos browser assets. A separate native stage can compile the
-claimed server plan without publishing, but the promotion launcher does not
-run that stage. Trusted native lease orchestration, browser asset execution,
-and complete signed role-bundle publication remain open. The existing signed
+separately built Leptos browser assets. A separate native stage can build
+embedded Admin and compile the claimed server plan with an asset digest
+without publishing, but the promotion launcher does not
+run that stage. Trusted native lease orchestration, required Storefront output and complete signed role-bundle publication remain open. The existing signed
 promotion evidence is not proof of Blog installation or removal.
 
 ## Interactions and entry points

@@ -16,8 +16,10 @@ use crate::{
     StaticDistributionJobReceipt, StaticDistributionJobRequest, executor::validate_evidence,
 };
 
+mod native_admin;
 mod native_plan;
 mod native_server;
+pub use native_admin::NativeAdminToolchain;
 pub use native_server::{NativeCandidateServerArtifact, compile_native_candidate_server};
 mod pipeline;
 mod workspace;
