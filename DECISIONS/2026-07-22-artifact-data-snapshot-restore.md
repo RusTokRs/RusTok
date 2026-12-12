@@ -93,7 +93,11 @@ Unix Local cleanup inspects the native handle/root and exact paths before
 deletion and syncs surviving directory ancestors before final release.
 These observations do not establish external writer or mount exclusion,
 S3 version erasure, or globally unique placement. The production verifier
-is not yet composed.
+is not yet composed. Read-only AWS exact-key inventory distinguishes live
+objects, historical versions, delete markers and multipart uploads with
+bounded complete scans. A reviewed selection and repeated observations are
+not authenticated deployment identity, external quiescence or reclamation
+proof, and must never independently authorize terminal release.
 
 ## Consequences
 

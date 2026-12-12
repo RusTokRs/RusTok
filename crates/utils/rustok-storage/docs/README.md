@@ -161,3 +161,11 @@ ancestors, establish actual deployment identity and prevent concurrent path
 or mount replacement. No physical-sector erasure or power-loss certification
 is claimed. The S3 path still requires independent provider-specific evidence.
 Regression sources are unrun.
+
+The [exact AWS restore cleanup inspection](../scripts/README.md#aws-s3-exact-restore-cleanup-inspection-read-only)
+provides read-only, digest-reviewed selection of abandoned restore keys and
+two bounded scans of current objects, historical versions, delete markers
+and multipart uploads. It is observation only, not an atomic snapshot,
+authenticated deployment identity, writer fence or terminal release authority.
+Multipart maintenance now requires ListParts NoSuchUpload rather than an
+empty successful part listing for absence. Regression sources are unrun.

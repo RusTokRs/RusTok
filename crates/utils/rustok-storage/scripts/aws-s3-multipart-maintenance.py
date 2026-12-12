@@ -233,7 +233,7 @@ def inspect(aws, plan):
     parts = list_parts(aws, key, upload_id)
     return {"target": aws.target, "upload": plan["upload"], "listed": listed is not None,
             "remaining_parts": parts, "remaining_bytes": None if parts is None else sum(p["size"] for p in parts),
-            "absence_observed": listed is None and (parts is None or not parts),
+            "absence_observed": listed is None and parts is None,
             "physical_reclamation_proven": False, "external_quiescence_proven": False}
 
 

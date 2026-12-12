@@ -2294,7 +2294,9 @@ backend preflight.
   completion verifiers, independently authenticated deployment identity and
   physical reclamation guarantees remain open. Actual runtime is passed to
   every cleanup verification; Unix Local exact-path preflight and explicit
-  directory sync are implemented. The default-deny completion port
+  directory sync are implemented. Read-only AWS exact-key version/current-object/
+  multipart inspection is implemented; it is not an external writer fence.
+  The default-deny completion port
   requires independent evidence; do not infer physical erasure from a
   logical absence receipt. Runtime evidence is pending.
 - [x] Reserve durable per-copy snapshot/restore keys before publication, verify

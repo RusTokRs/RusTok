@@ -73,6 +73,14 @@ class MultipartTests(unittest.TestCase):
             m.apply(aws, plan)
         self.assertFalse(m.inspect(aws, plan)["absence_observed"])
 
+    def test_empty_but_successful_list_parts_is_not_absence(self):
+        aws = Fake()
+        plan = m.make_plan(aws, PREFIX, KEY, ID)
+        aws.uploads = []
+        aws.parts = []
+        aws.leave_parts = True
+        self.assertFalse(m.inspect(aws, plan)["absence_observed"])
+
     def test_service_pagination_and_cycle_rejection(self):
         aws = Fake()
         page = {"Bucket": TARGET["bucket"], "Prefix": PREFIX, "Uploads": [ROW], "IsTruncated": True, "NextKeyMarker": KEY, "NextUploadIdMarker": ID}

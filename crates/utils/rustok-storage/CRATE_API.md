@@ -92,3 +92,7 @@ is a separate maintenance procedure, not a runtime API or owner lifecycle author
 
 The [AWS multipart maintenance operator tool](scripts/README.md#aws-s3-multipart-maintenance-commercial-aws-general-purpose-buckets)
 is a scoped deployment procedure, not a serving API or proof of reclamation.
+
+The [AWS exact restore cleanup inspection](scripts/README.md#aws-s3-exact-restore-cleanup-inspection-read-only)
+is an offline read-only observation procedure, not an owner authorization
+or serving API.

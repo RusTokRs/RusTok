@@ -107,3 +107,8 @@ Unix Local exact-key cleanup preflight and surviving-directory absence sync
 are implemented in source. Original native handle/root placement is checked;
 external mount/writer fencing and provider-specific S3 evidence remain open.
 No live or power-loss verification is claimed.
+
+Exact-key AWS restore cleanup inspection is implemented in source with
+bounded two-pass version/current-object/multipart listing and read-only
+configuration drift checks. Independent provider fencing, authenticated
+deployment binding and production verifier composition remain open.

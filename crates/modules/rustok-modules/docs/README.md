@@ -2782,3 +2782,14 @@ fail closed. This does not automatically authenticate historical deployments
 or establish exclusive host access; no production verifier is wired. S3
 versioning and provider durability require separate evidence. Regression
 sources are unrun.
+
+### AWS restore cleanup observation
+
+The Storage [read-only operator inspection](../../../utils/rustok-storage/scripts/README.md#aws-s3-exact-restore-cleanup-inspection-read-only)
+consumes the exact reviewed authorization key list, identity and evidence
+commitments. It distinguishes current objects, historical versions, delete
+markers and multipart uploads and refuses inconsistent/incomplete scans.
+It does not mutate storage or authenticate the selection provenance.
+The host verifier must independently establish the original deployment,
+writer exclusion, provider retention and durable completion; no automatic
+hold release is enabled by the report. Source regressions are unrun.
