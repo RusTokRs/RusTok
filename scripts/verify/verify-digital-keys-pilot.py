@@ -63,7 +63,7 @@ SCHEMA_ONLY_CRATES = {
 }
 
 
-def check_schema_only_edges(name, features, env):
+def check_outbox_only_graph(name, features, env):
     edges = run("cargo", "tree", "--locked", "-p", "rustok-server",
                 "--no-default-features", "--features", features,
                 "-e", "normal", "--prefix", "none", "--format", "{p}|{f}",
@@ -71,9 +71,20 @@ def check_schema_only_edges(name, features, env):
     for line in edges.splitlines():
         package, _, active = line.partition("|")
         crate = package.split(" ", 1)[0]
+        active_features = set(active.removesuffix(" (*)").split(","))
         if crate in SCHEMA_ONLY_CRATES:
-            require(set(active.removesuffix(" (*)").split(",")) == {"migrations"},
+            require(active_features == {"migrations"},
                     f"{name}: {crate} must be schema-only; found {active}")
+        if crate in {"rustok-iggy", "rustok-iggy-connector", "rustok-outbox"}:
+            require("iggy" not in active_features,
+                    f"{name}: {crate}/iggy is not allowed in an Outbox-only profile")
+        if crate == "rustok-events-module":
+            workers = active_features & {"iggy-publisher", "iggy-worker"}
+            require(not workers,
+                    f"{name}: optional Iggy Events workers selected: {sorted(workers)}")
+        require(crate != "iggy",
+                f"{name}: Iggy SDK is not allowed in an Outbox-only profile")
+
 
 
 def build_servers(destination):
@@ -94,7 +105,7 @@ def build_servers(destination):
         if name == "seller":
             expected |= {"mod-digiseller_connector"}
         require(set(features.split(",")) == expected, f"{name}: unexpected pilot feature set: {features}")
-        check_schema_only_edges(name, features, env)
+        check_outbox_only_graph(name, features, env)
         print(f"[{name}] building {features}", flush=True)
         run("cargo", "build", "--locked", "-p", "rustok-server", "--bin", "rustok-server",
             "--no-default-features", "--features", features, env=env)

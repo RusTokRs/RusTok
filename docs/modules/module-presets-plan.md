@@ -94,9 +94,12 @@ server feature for these owners. The three pilot profiles resolve only
 their migration features, not their server features.
 
 Do not resume the consolidated PostgreSQL run as evidence of isolation while
-other unselected runtimes remain in the dependency graph. Iggy still enters
-through unconditional host transport wiring, including Events profile control,
-Outbox and the journal crates; it is not just historical schema. Several older
+other unselected runtimes remain in the dependency graph. The pilot now refuses an Outbox-only Cargo graph that includes the Iggy SDK,
+transport feature, publisher, or workers. Iggy still enters through unconditional
+host transport wiring, including Events profile control, Outbox and the journal
+crates; this is an unresolved build dependency, not installed module membership.
+Keep integration state in Core without installing the optional connector, as
+specified in the [Events profile decision](../../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md#installation-boundary). Several older
 owners still expose their migration history only through their runtime package
 (e.g. Product, Pricing and Content). Keep upgrade history available when
 splitting those boundaries; do not remove migrations to trim a build.

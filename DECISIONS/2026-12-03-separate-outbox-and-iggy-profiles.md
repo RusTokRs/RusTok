@@ -39,6 +39,19 @@ publisher forwards committed messages to Iggy. The application keeps the
 existing synchronous owner transaction and typed event contracts. PostgreSQL
 supports both profiles. SQLite supports the Outbox profile.
 
+## Installation boundary
+
+Core includes Events, the SQL Outbox runtime, and durable delivery/integration
+state. Keeping compatibility schema or recovery evidence is not installation
+of a transport. Iggy Connector is an optional installation selected explicitly
+by an operator, never a Core dependency or a default preset member. For an
+Outbox-only build the Iggy SDK, broker transport and workers are absent, not
+merely disabled at runtime. Keep any required historical migration inputs
+separate from the optional transport. Installing the connector does not
+activate an Iggy profile or change any existing delivery obligations. A
+deployment without the connector must refuse an Iggy profile change without
+modifying its durable route.
+
 ## Sources of truth and ownership
 
 - Events defines the deployment-wide profile and publisher contract. The host
