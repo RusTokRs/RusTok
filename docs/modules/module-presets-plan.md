@@ -107,6 +107,34 @@ broker, not that it contains no SDK. Several older owners (e.g. Product,
 Pricing and Content) still expose migration history through runtime
 packages. Preserve their upgrade history while splitting those boundaries.
 
+### Why unselected Content, Pricing and Product compile
+
+The inverse normal Cargo graph for Core (also reproduced in both Digital
+Keys profiles) leads to the [shared migrator](../../crates/utils/rustok-migrations/Cargo.toml),
+not to a preset or Events. Server startup depends on `rustok-migrations`
+directly, and installer persistence enables its `composition` feature.
+The [migration inventory](../../crates/utils/rustok-migrations/src/lib.rs)
+takes domain module objects as migration sources even when those owners
+aren't selected in the runtime manifest.
+
+| Owner | Why Cargo compiles it |
+| --- | --- |
+| Content | Direct inventory source `ContentModule`. The dependency also builds unconditional Content services and rich-text code. |
+| Pricing | Direct inventory source `PricingModule`. The dependency also builds Pricing services and the Product adapter. |
+| Product | Direct inventory source `ProductModule`, plus five domain runtime edges from Pricing, Inventory, Marketplace Listing, Product Bundles and Product Relations. The migrator imports all five for schema history. |
+
+Use owner-local `migrations` features and dedicated migration source types
+as for Comments and Pages. Start with Content, then split Pricing and the
+four other inbound runtime paths before expecting Product to go schema-only.
+Keep the actual Product runtime contracts for selected domains. Product also
+has two historical data migrations that call the catalog service's
+`slugify`; share that exact normalization outside the service layer so the
+backfills don't change their output. One also needs the Product tag entity.
+Keep migration identities, descriptors, dependency order and schema behavior
+unchanged. Do not solve Cargo isolation by deleting modules from the migration
+inventory. Verify the inverse Cargo graph and migration inventory before
+the single consolidated PostgreSQL run.
+
 ### Events transport dependency map
 
 CodeGraph caller and implementation edges were checked against source and
