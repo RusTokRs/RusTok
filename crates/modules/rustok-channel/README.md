@@ -201,8 +201,11 @@ stored as `und`, cannot start work. The workflow requires tenant-wide
 and manual-only; slugs, settings, predicates and routing bindings are excluded.
 The owner checks resource and locale revisions under the normal write lock,
 commits the locale, change cursor, index event (when enabled), and owner
-operation receipt atomically. Journal pages read their clock and changes in one
-snapshot and reject missing positions instead of advancing an invalid cursor.
+operation receipt atomically. Each resource and inventory page enumerates both
+owner kinds and reads its exact names or revisions in one committed snapshot.
+Concurrent renames and deletions cannot mix page membership with a later name
+or revision. Journal pages read their clock and changes in one snapshot and
+reject missing positions instead of advancing an invalid cursor.
 The provider uses the same durable cache invalidation as
 an ordinary edit. Existing names are baselined by migration. The content-free
 journal orders changes by commit within each tenant.

@@ -74,6 +74,7 @@ async fn channel_lifecycle_invariants_hold_on_postgres() -> TestResult {
         verify_resolution_reads_one_committed_snapshot(&db).await?;
         verify_catalog_reads_one_committed_snapshot(&db, false).await?;
         verify_catalog_reads_one_committed_snapshot(&db, true).await?;
+        verify_translation_listing_reads_one_committed_snapshot(&db).await?;
         verify_up_invariants(&db).await?;
         verify_default_activity_migration_round_trip(&db).await
     }
@@ -943,6 +944,119 @@ async fn verify_catalog_reads_one_committed_snapshot(
         assert_eq!(total, 0);
         assert!(fresh.is_empty());
     }
+    Ok(())
+}
+
+async fn verify_translation_listing_reads_one_committed_snapshot(
+    db: &DatabaseConnection,
+) -> TestResult {
+    use rustok_api::{PortActor, PortContext, TenantLocale};
+    use rustok_channel::translation_target::register_channel_translation_target_provider;
+    use rustok_core::ModuleRuntimeExtensions;
+    use rustok_translation_targets::{
+        ListTranslationResourcesRequest, OwnerSlug, ResourceKind, translation_target_registry,
+    };
+
+    let tenant = Uuid::new_v4();
+    seed_tenant(db, tenant, "translation-list-snapshot").await?;
+    let service = ChannelService::new(db.clone())
+        .with_effective_locale(TenantLocale::new("en")?.into());
+    let channel = service
+        .create_channel(CreateChannelInput {
+            tenant_id: tenant,
+            slug: "shop".into(),
+            name: "Old name".into(),
+            settings: None,
+        })
+        .await?;
+    let policy = service
+        .create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
+            tenant_id: tenant,
+            slug: "policy".into(),
+            name: "Policy".into(),
+            is_active: false,
+        })
+        .await?;
+    let mut extensions = ModuleRuntimeExtensions::default();
+    register_channel_translation_target_provider(&mut extensions, service.clone())?;
+    let provider = translation_target_registry(&extensions)
+        .expect("translation target registry")
+        .get(&OwnerSlug::new("channel")?, &ResourceKind::new("control_plane_copy")?)
+        .expect("Channel translation provider");
+    let context = || {
+        PortContext::new(tenant.to_string(), PortActor::system(), "en", "list-snapshot")
+            .with_deadline(Duration::from_secs(30))
+    };
+    let request = ListTranslationResourcesRequest {
+        source_locale: TenantLocale::new("en")?,
+        target_locale: TenantLocale::new("fr")?,
+        cursor: None,
+        limit: 2,
+    };
+
+    // Pause the second owner-kind lookup, after the channel query has
+    // established the snapshot but before it hydrates the channel name.
+    let gate = db.begin().await?;
+    gate.execute_unprepared("LOCK TABLE channel_resolution_policy_sets IN ACCESS EXCLUSIVE MODE")
+        .await?;
+    let gate_pid: i32 = gate
+        .query_one_raw(Statement::from_string(DbBackend::Postgres, "SELECT pg_backend_pid() AS pid"))
+        .await?
+        .ok_or("missing gate backend")?
+        .try_get("", "pid")?;
+    let reader = provider.clone();
+    let read_context = context();
+    let read_request = request.clone();
+    let read = tokio::spawn(async move { reader.list_resources(read_context, read_request).await });
+    wait_for_blocked_backend(db, gate_pid, None).await?;
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        service.update_channel(
+            tenant,
+            channel.id,
+            UpdateChannelInput { name: Some("New name".into()), settings: None },
+        ),
+    ).await??;
+    gate.commit().await?;
+
+    let old = read.await??;
+    assert_eq!(old.resources.len(), 2);
+    assert_eq!(old.resources[0].display_label, "Old name");
+    assert!(old.next_cursor.is_none());
+    let fresh = provider.list_resources(context(), request.clone()).await?;
+    assert_eq!(fresh.resources[0].display_label, "New name");
+    assert_ne!(old.resources[0].resource_revision, fresh.resources[0].resource_revision);
+
+    // Inventory also spans the two owner tables. A deletion committed during
+    // the second lookup must not create a mixed-snapshot baseline page.
+    let gate = db.begin().await?;
+    gate.execute_unprepared("LOCK TABLE channel_resolution_policy_sets IN ACCESS EXCLUSIVE MODE")
+        .await?;
+    let gate_pid: i32 = gate
+        .query_one_raw(Statement::from_string(DbBackend::Postgres, "SELECT pg_backend_pid() AS pid"))
+        .await?
+        .ok_or("missing gate backend")?
+        .try_get("", "pid")?;
+    let reader = provider.clone();
+    let read_context = context();
+    let read_request = request.clone();
+    let read = tokio::spawn(async move {
+        reader.list_inventory_resources(read_context, read_request).await
+    });
+    wait_for_blocked_backend(db, gate_pid, None).await?;
+    gate.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "DELETE FROM channel_resolution_policy_sets WHERE tenant_id = $1 AND id = $2",
+        [tenant.into(), policy.id.into()],
+    )).await?;
+    gate.commit().await?;
+
+    let old = read.await??;
+    assert_eq!(old.changes.len(), 2);
+    assert!(old.next_cursor.is_none());
+    let fresh = provider.list_inventory_resources(context(), request).await?;
+    assert_eq!(fresh.changes.len(), 1);
+    assert_eq!(fresh.changes[0].identity, old.changes[0].identity);
     Ok(())
 }
 

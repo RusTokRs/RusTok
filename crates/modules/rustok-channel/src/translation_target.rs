@@ -135,27 +135,26 @@ impl TranslationTargetProvider for ChannelTranslationTargetProvider {
     ) -> Result<TranslationResourcePage, PortError> {
         let tenant = read_tenant(&context)?;
         validated(request.validate())?;
+        // The cursor, membership and exact names must describe one committed
+        // observation, even when a name is edited or deleted during the page read.
+        let txn = self.0.begin_resolution_snapshot().await.map_err(owner_error)?;
         let (entries, next_cursor) = self
-            .baseline(tenant, &request, Some(&request.source_locale))
+            .baseline(&txn, tenant, &request, Some(&request.source_locale))
             .await?;
         let mut resources = Vec::with_capacity(entries.len());
         for (id, _) in entries {
-            match self
+            let snapshot = self
                 .snapshot(
-                    &self.0.db,
+                    &txn,
                     tenant,
                     id,
                     &request.source_locale,
                     &request.target_locale,
                 )
-                .await
-            {
-                Ok(snapshot) => resources.push(snapshot.summary),
-                // The resource can disappear between bounded enumeration and read.
-                Err(error) if error.kind == rustok_api::PortErrorKind::NotFound => {}
-                Err(error) => return Err(error),
-            }
+                .await?;
+            resources.push(snapshot.summary);
         }
+        txn.commit().await.map_err(database)?;
         Ok(TranslationResourcePage {
             resources,
             next_cursor,
@@ -169,11 +168,13 @@ impl TranslationTargetProvider for ChannelTranslationTargetProvider {
     ) -> Result<TranslationTargetChangePage, PortError> {
         let tenant = read_tenant(&context)?;
         validated(request.validate())?;
-        let (entries, next_cursor) = self.baseline(tenant, &request, None).await?;
+        let txn = self.0.begin_resolution_snapshot().await.map_err(owner_error)?;
+        let (entries, next_cursor) = self.baseline(&txn, tenant, &request, None).await?;
         let changes = entries
             .into_iter()
             .map(|(id, rev)| change(id, rev, false))
             .collect::<Result<_, _>>()?;
+        txn.commit().await.map_err(database)?;
         Ok(TranslationTargetChangePage {
             changes,
             next_cursor,
