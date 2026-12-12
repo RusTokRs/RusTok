@@ -213,9 +213,12 @@ fn channel_cache(ctx: &ServerRuntimeContext) -> Arc<ChannelResolutionCache> {
 
 pub async fn resolve(
     State(ctx): State<ServerRuntimeContext>,
-    req: Request<Body>,
+    mut req: Request<Body>,
     next: Next,
 ) -> Result<Response, axum::http::StatusCode> {
+    // Only this resolution may attach the Channel context for the admitted
+    // tenant. A pre-existing extension must not survive a miss or bypass.
+    req.extensions_mut().remove::<ChannelContextExtension>();
     tracing::debug!(
         path_group = crate::middleware::http_stack::trace_path_family(req.uri().path()),
         "channel::resolve entry"

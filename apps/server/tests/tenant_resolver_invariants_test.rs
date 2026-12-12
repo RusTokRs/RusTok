@@ -10,7 +10,8 @@ use rustok_migrations::SqliteTestMigrator as Migrator;
 use rustok_server::{
     common::settings::{RustokSettings, TenantResolutionMode},
     extractors::tenant::CurrentTenant,
-    middleware::tenant,
+    context::{ChannelContext, ChannelContextExtension, ChannelResolutionSource, OptionalChannel},
+    middleware::{channel, tenant},
     services::{
         app_lifecycle::shutdown_runtime_workers, server_runtime_context::ServerRuntimeContext,
     },
@@ -28,6 +29,17 @@ async fn tenant_probe(CurrentTenant(tenant): CurrentTenant) -> Json<serde_json::
     }))
 }
 
+async fn tenant_channel_probe(
+    CurrentTenant(tenant): CurrentTenant,
+    OptionalChannel(channel): OptionalChannel,
+) -> Json<serde_json::Value> {
+    Json(serde_json::json!({
+        "tenant_id": tenant.id,
+        "channel_id": channel.as_ref().map(|channel| channel.id),
+        "channel_tenant_id": channel.as_ref().map(|channel| channel.tenant_id),
+    }))
+}
+
 async fn setup_tenant_router(
     settings: RustokSettings,
 ) -> (DatabaseConnection, ServerRuntimeContext, Router) {
@@ -42,6 +54,13 @@ async fn setup_tenant_router(
         .route("/tenant-probe", get(tenant_probe))
         .route("/api/graphql", get(tenant_probe))
         .route("/storefront/products", get(tenant_probe))
+        .route(
+            "/tenant-channel-probe",
+            get(tenant_channel_probe).layer(middleware::from_fn_with_state(
+                runtime_ctx.clone(),
+                channel::resolve,
+            )),
+        )
         .route_layer(middleware::from_fn_with_state(
             runtime_ctx.clone(),
             tenant::resolve,
@@ -165,6 +184,104 @@ async fn tenant_bound_http_transports_reject_attacker_controlled_identifier() {
             "{path} must reject malformed tenant identity"
         );
     }
+}
+
+#[tokio::test]
+#[serial]
+async fn channel_selectors_never_establish_or_replace_the_tenant() {
+    use rustok_channel::{ChannelService, CreateChannelInput, CreateChannelTargetInput};
+
+    let (db, _runtime_ctx, app) = setup_tenant_router(RustokSettings::default()).await;
+    let a = insert_tenant(&db, "boundary-a", None, true).await;
+    let b = insert_tenant(&db, "boundary-b", None, true).await;
+    let empty = insert_tenant(&db, "boundary-empty", None, true).await;
+    let service = ChannelService::new(db);
+    let create = |tenant_id| CreateChannelInput {
+        tenant_id,
+        slug: "store".into(),
+        name: "Store".into(),
+        settings: None,
+    };
+    let a_channel = service.create_channel(create(a.id)).await.unwrap();
+    let b_channel = service.create_channel(create(b.id)).await.unwrap();
+    service.add_target(b_channel.id, CreateChannelTargetInput {
+        target_type: "web_domain".into(),
+        value: "foreign-store.example.test".into(),
+        is_primary: true,
+        settings: None,
+    }).await.unwrap();
+
+    let request = |tenant_id: Option<Uuid>| {
+        let mut request = Request::builder()
+            .uri("/tenant-channel-probe?channel=store")
+            .header("X-Channel-ID", b_channel.id.to_string())
+            .header("X-Channel-Slug", "store")
+            .header("host", "foreign-store.example.test");
+        if let Some(tenant_id) = tenant_id {
+            request = request.header("X-Tenant-ID", tenant_id.to_string());
+        }
+        request.body(Body::empty()).unwrap()
+    };
+    assert_eq!(
+        app.clone().oneshot(request(None)).await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+    for (tenant_id, expected) in [(a.id, Some(a_channel.id)), (b.id, Some(b_channel.id)), (empty.id, None)] {
+        let mut request = request(Some(tenant_id));
+        // Simulate stale context from another host adapter. In particular,
+        // an empty tenant must never inherit a channel after a lookup miss.
+        request.extensions_mut().insert(ChannelContextExtension(ChannelContext {
+            id: b_channel.id,
+            tenant_id: b.id,
+            slug: "store".into(),
+            name: "Foreign store".into(),
+            is_active: true,
+            status: "active".into(),
+            target_type: None,
+            target_value: None,
+            settings: serde_json::json!({}),
+            resolution_source: ChannelResolutionSource::HeaderId,
+            resolution_trace: vec![],
+        }));
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["tenant_id"], serde_json::json!(tenant_id));
+        assert_eq!(payload["channel_id"], serde_json::json!(expected));
+        assert_eq!(payload["channel_tenant_id"], serde_json::json!(expected.map(|_| tenant_id)));
+    }
+}
+
+#[tokio::test]
+#[serial]
+async fn host_tenant_resolution_does_not_search_channel_targets() {
+    use rustok_channel::{ChannelService, CreateChannelInput, CreateChannelTargetInput};
+
+    let mut settings = RustokSettings::default();
+    settings.tenant.resolution = TenantResolutionMode::Host;
+    let (db, _runtime_ctx, app) = setup_tenant_router(settings).await;
+    let tenant = insert_tenant(&db, "boundary-host", Some("workspace.example.test"), true).await;
+    let service = ChannelService::new(db);
+    let channel = service.create_channel(CreateChannelInput {
+        tenant_id: tenant.id,
+        slug: "store".into(),
+        name: "Store".into(),
+        settings: None,
+    }).await.unwrap();
+    service.add_target(channel.id, CreateChannelTargetInput {
+        target_type: "web_domain".into(),
+        value: "storefront.example.test".into(),
+        is_primary: true,
+        settings: None,
+    }).await.unwrap();
+
+    let (status, slug) = request_host_tenant_slug(&app, "storefront.example.test").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(slug.is_none());
+    let (status, slug) = request_host_tenant_slug(&app, "workspace.example.test").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(slug.as_deref(), Some("boundary-host"));
 }
 
 #[tokio::test]

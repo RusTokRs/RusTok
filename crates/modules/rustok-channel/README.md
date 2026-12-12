@@ -20,7 +20,19 @@
 
 ## Purpose
 
-`rustok-channel` owns the canonical channel model and resolution pipeline for RusToK delivery surfaces.
+`rustok-channel` owns the canonical channel model and resolution pipeline for RusToK delivery surfaces **within an already admitted tenant**.
+
+[Tenant](../rustok-tenant/README.md) owns the isolated multi-user workspace,
+its identity, activation and locale policy. A Channel is not a tenant, user
+membership, authorization principal or deployment boundary. The host admits
+the tenant first, resolves tenant-scoped authentication and only then resolves
+a Channel. Channel selectors (including target hosts) cannot establish or
+switch the tenant, and a missing Channel does not invalidate a valid tenant.
+The two modules have separate runtime contracts and storage; the Channel's
+tenant foreign keys and read-only default-locale fallback are dependencies on
+the existing tenant namespace, not ownership of Tenant state. The host rejects
+Channel headers configured as Tenant header selectors and clears pre-existing
+Channel context before resolving a request.
 
 ## Responsibilities
 
