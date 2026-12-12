@@ -1821,6 +1821,18 @@ tests for long chains and context-sensitive cycles are present but unrun.
   Final publication shares a registration gate with shutdown's Iggy take, even
   if the async startup barrier expired. An unpublished Iggy connector gets up
   to five seconds for compensating shutdown. Delivery profiles are unchanged.
+  The shared Events initialization mutex now owns the preparation JoinHandle.
+  Cancellation of a bootstrap waiter releases the mutex but not the admitted
+  preparation task, so its connector setup, route admission and compensating
+  shutdown can settle. A later initializer joins the existing task instead of
+  opening another connector; a direct caller that cancels without requesting
+  stop may leave a successfully published runtime available for reuse. Host
+  shutdown closes admission and joins retained preparation under the shared
+  startup-publication deadline. Timeout or abnormal task exit is reported as
+  an incomplete drain; a timed-out task remains owned and final publication
+  still checks stop. This does not guarantee cleanup after forced process
+  termination, panic inside a connector, or a failed compensating close.
+  Focused retained-preparation regressions are authored, not executed.
 - The HTTP server bootstrap is serialized per `ServerRuntimeContext` and shares
   its initialization fence with shutdown. Shutdown signals workers first, then
   gives bootstrap and direct worker initializers one shared five-second
