@@ -400,7 +400,8 @@ proof. Generic Index's Inventory-owned source/revision/consumer and Product step
 
 `BootstrapService::delete_records_for_variants_in_tx` is the existing native Product lifecycle
 collaboration, not a new public stock-disposal API. Its admitted inputs are the caller's
-`DatabaseTransaction`, current nonnil tenant and at most 256 distinct nonnil Variant UUIDs.
+`DatabaseTransaction`, transactional Events bus, current nonnil tenant and at most 256
+distinct nonnil Variant UUIDs.
 It proves all tenant identities and shares native item locks before reading Inventory history.
 Every requested Variant needs a positive Inventory item identity; a missing item is not empty
 stock proof. An empty request alone is read-only.
@@ -420,10 +421,13 @@ transaction. The helper never commits independently.
 refusals. Product maps blockers without database text into its normal native/GraphQL error
 boundaries; stock/history requires Inventory reconciliation or Product archival, not automatic
 cleanup/retry. Additive history-reference indexes change no ledger identity or historical row.
-No stock/reservation event is emitted for removing proven empty bookkeeping; Product retains
-its existing lifecycle event transaction. This is not Inventory → generic Index convergence,
-and adds no revision/tombstone or authorization/replay receipt. Regression, migration, SQL,
-locking and compiler evidence remain unrun; see the [owner plan](docs/implementation-plan.md#catalog-deletion-safety-2026-11-01-source-only).
+No physical-stock or reservation event is emitted for removing proven empty bookkeeping.
+When Inventory source tracking has an active baseline, deletion proves and captures every
+original binding before the first write and records retained tombstones through Events in
+the same caller transaction. Missing proof or a failed tombstone write aborts the whole
+delete; Product retains its existing lifecycle event transaction. This path adds no public
+authorization or replay receipt. See the [owner plan](docs/implementation-plan.md#catalog-deletion-safety-2026-11-01-source-only)
+for the historical source-only packet.
 
 ## Tenant-scoped Product quantity projections (2026-11-25; source continuation)
 

@@ -451,6 +451,47 @@ async fn native_tenant_proof_precedes_any_other_owner_cleanup() {
     ));
     txn.rollback().await.unwrap();
     assert_eq!(snapshot(&db).await, before);
+
+    // The SKU itself still belongs to the caller, but its original parent does not.
+    let txn = db.begin().await.unwrap();
+    let mut parent = product::Entity::find_by_id(fixture.product)
+        .one(&txn)
+        .await
+        .unwrap()
+        .unwrap()
+        .into_active_model();
+    parent.tenant_id = Set(Uuid::new_v4());
+    parent.update(&txn).await.unwrap();
+    let error = BootstrapService::delete_records_for_variants_in_tx(
+        &txn,
+        &super::support::outbox_event_bus(&db),
+        fixture.tenant,
+        fixture.actor,
+        &[fixture.variant],
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        CatalogDeletionError::Rejected(CatalogDeletionBlocker::IdentityUnavailable)
+    ));
+    // Neither the wrong request nor the inconsistent parent is deletion authority.
+    assert!(
+        inventory_item::Entity::find_by_id(fixture.item)
+            .one(&txn)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        inventory_level::Entity::find_by_id(fixture.level)
+            .one(&txn)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    txn.rollback().await.unwrap();
+    assert_eq!(snapshot(&db).await, before);
 }
 
 #[tokio::test]
@@ -552,18 +593,20 @@ async fn complete_product_child_graph_is_required_and_later_sku_refusal_preserve
     counters(&db, &second, 0, 0, 1).await;
     assert_product_refused(&db, &service, &first, CatalogDeletionBlocker::StockPresent).await;
 
-    // Test-only corrupt graph: an older writer removed the catalog children. Even if
-    // their empty Inventory rows survived, root deletion must not call an empty native
-    // request and mistake that no-op for complete absence/cleanup proof.
-    counters(&db, &second, 0, 0, 0).await;
-    product_variant::Entity::delete_many()
-        .filter(product_variant::Column::ProductId.eq(first.product))
-        .exec(&db)
+    // Seed a malformed root without children, without disabling SQL foreign keys
+    // or removing the intact Product's Inventory and Pricing records.
+    let root_without_variants = Uuid::new_v4();
+    let mut root = product::Entity::find_by_id(first.product)
+        .one(&db)
         .await
-        .unwrap();
+        .unwrap()
+        .unwrap()
+        .into_active_model();
+    root.id = Set(root_without_variants);
+    root.insert(&db).await.unwrap();
     let before = snapshot(&db).await;
     let error = service
-        .delete_product(first.tenant, first.actor, first.product)
+        .delete_product(first.tenant, first.actor, root_without_variants)
         .await
         .unwrap_err();
     assert!(matches!(error, CommerceError::NoVariants));

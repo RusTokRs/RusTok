@@ -65,12 +65,19 @@ async fn setup() -> (DatabaseConnection, CatalogService) {
     let db = setup_test_db().await;
     support::ensure_inventory_events_schema(&db).await;
     let event_bus = mock_transactional_event_bus();
-    let service = CatalogService::new(db.clone(), event_bus).with_inventory_port(
-        rustok_inventory::in_process_product_inventory_port(
+    let owner_events = support::outbox_event_bus(&db);
+    let service = CatalogService::new(db.clone(), event_bus)
+        .with_inventory_port(rustok_inventory::in_process_product_inventory_port(
             db.clone(),
-            support::outbox_event_bus(&db),
-        ),
-    );
+            owner_events.clone(),
+        ))
+        .with_pricing_port(rustok_pricing::in_process_product_pricing_port(
+            db.clone(),
+            owner_events,
+        ))
+        .with_taxonomy_port(rustok_distribution::in_process_product_taxonomy_port(
+            db.clone(),
+        ));
     (db, service)
 }
 
@@ -123,7 +130,10 @@ async fn seed_test_structural_category(
     code: &str,
 ) -> Uuid {
     let event_bus = mock_transactional_event_bus();
-    let schema_service = ProductCatalogSchemaService::new(db.clone(), event_bus);
+    let schema_service = ProductCatalogSchemaService::new(db.clone(), event_bus)
+        .with_taxonomy_port(rustok_distribution::in_process_product_taxonomy_port(
+            db.clone(),
+        ));
     let category = schema_service
         .create_category(
             tenant_id,

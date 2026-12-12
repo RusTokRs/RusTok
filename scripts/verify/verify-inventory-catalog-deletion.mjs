@@ -17,6 +17,7 @@ export const sourceFiles = {
   pure: "crates/modules/rustok-inventory/src/services/bootstrap/deletion/tests.rs",
   inventoryRoot: "crates/modules/rustok-inventory/src/lib.rs",
   inventoryServices: "crates/modules/rustok-inventory/src/services/mod.rs",
+  productReferences: "crates/modules/rustok-product/src/services/catalog_references.rs",
   productError: "crates/modules/rustok-product/src/error.rs",
   productPublic: "crates/modules/rustok-product/src/public_error.rs",
   productCommandPort:
@@ -122,11 +123,11 @@ export function verifyInventoryCatalogDeletion({ root = repository } = {}) {
     if (a < 0 || b < 0 || a >= b) failures.push(`${label}: invalid ordering`);
   };
 
-  require(sources.bootstrap, /pub async fn delete_records_for_variants_in_tx\s*\(\s*txn:\s*&sea_orm::DatabaseTransaction,\s*tenant_id:\s*Uuid,/, "concrete transaction/current tenant");
+  require(sources.bootstrap, /pub async fn delete_records_for_variants_in_tx\s*\(\s*txn:\s*&sea_orm::DatabaseTransaction,\s*events:\s*&rustok_core::events::TransactionalEventBus,\s*tenant_id:\s*Uuid,/, "concrete transaction/current tenant");
   require(body(
     sources.bootstrap,
     "delete_records_for_variants_in_tx",
-  ), "deletion::delete_records(txn, tenant_id, actor_id, variant_ids).await", "single owner implementation");
+  ), "deletion::delete_records(txn, events, tenant_id, actor_id, variant_ids).await", "single owner implementation");
   for (const source of [runtime(sources.bootstrap), plan]) {
     for (const marker of [
       "reservation_item::Entity::delete",
@@ -156,7 +157,7 @@ export function verifyInventoryCatalogDeletion({ root = repository } = {}) {
   before(
     entry,
     "DeletionPlan::load",
-    "plan.apply(txn, tenant_id, actor_id)",
+    "plan.apply(txn, events, tenant_id, actor_id)",
     "whole plan before effects",
   );
   const request = body(plan, "validate_request");
@@ -178,8 +179,6 @@ export function verifyInventoryCatalogDeletion({ root = repository } = {}) {
   ), "query.lock_exclusive()", "shared current item/history/level locks");
   const load = body(plan, "load");
   for (const marker of [
-    "product_variant::Column::TenantId.eq(tenant_id)",
-    "variants.as_slice() != variant_ids",
     "items.len() != variant_ids.len()",
     "item_ids.len() != items.len()",
     "item_ids.iter().any(Uuid::is_nil)",
@@ -193,10 +192,25 @@ export function verifyInventoryCatalogDeletion({ root = repository } = {}) {
     require(load, marker, "complete owner plan");
   before(
     load,
-    "product_variant::Entity::find()",
+    /if !rustok_product::services::catalog_references::lock_variants_and_verify_parents_for_deletion_in_tx\(\s*txn,\s*tenant_id,\s*variant_ids,?\s*\)\.await\?\s*\{\s*return Err\(CatalogDeletionBlocker::IdentityUnavailable.into\(\)\);/,
     "inventory_item::Entity::find()",
     "tenant proof before Inventory",
   );
+  const owners = body(sources.productReferences, "lock_variants_and_verify_parents_for_deletion_in_tx");
+  for (const marker of [
+    "product_variant::Column::TenantId.eq(tenant_id)",
+    "product_variant::Column::Id.is_in(sorted_variant_ids.iter().copied())",
+    ".order_by_asc(product_variant::Column::Id)",
+    "query.lock_exclusive()",
+    "variants.len() != sorted_variant_ids.len()",
+    ".zip(sorted_variant_ids)",
+    ".all(|((actual, _), expected)| actual == expected)",
+    "return Ok(false)",
+    "product::Column::TenantId.eq(tenant_id)",
+    "product::Column::Id.is_in(parent_ids.iter().copied())",
+    "owned_parent_ids.into_iter().collect::<BTreeSet<_>>() == parent_ids",
+  ])
+    require(owners, marker, "complete Product Variant and parent proof");
   before(
     load,
     "inventory_item::Column::VariantId",
@@ -248,6 +262,8 @@ export function verifyInventoryCatalogDeletion({ root = repository } = {}) {
     "level_query",
   ), "limit((MAX_DELETE_LEVELS + 1) as u64)", "overflow sentinel not truncation");
   const apply = body(plan, "apply");
+  before(apply, "crate::source_history::prepare_deletion(", "inventory_level::Entity::delete_many()", "capture source proof before removing bindings");
+  before(apply, "inventory_item::Entity::delete_many()", "deletion.record_deleted(events).await?", "publish tombstone after exact owner effects");
   for (const marker of [
     "inventory_level::Column::Id.eq(level.id)",
     "inventory_level::Column::InventoryItemId.eq(level.inventory_item_id)",
@@ -305,7 +321,9 @@ export function verifyInventoryCatalogDeletion({ root = repository } = {}) {
     require(source, "CommerceError::InventoryDeletionBlocked(blocker)", `${file} exhaustive typed refusal`);
     require(source, "crate::error::inventory_deletion_port_error(&blocker)", `${file} canonical policy`);
   }
-  require(sources.storefront, "ProductError::InventoryDeletionBlocked(_)", "unexpected read failure is closed");
+  const storefrontPolicy = body(sources.storefront, "storefront_product_port_http_policy");
+  require(storefrontPolicy, 'PortErrorKind::InvariantViolation => ( StatusCode::INTERNAL_SERVER_ERROR, "commerce_store_product_failed",', "unexpected typed read failure is closed");
+  require(body(sources.storefront, "map_storefront_product_port_error"), "storefront_product_port_http_policy(&error.kind)", "storefront uses the closed typed read policy");
   require(sources.productPublic, "crate::error::inventory_deletion_public_policy(blocker)", "native public error policy");
   const reverse = body(
     runtime(sources.productError),
@@ -402,8 +420,8 @@ export function verifyInventoryCatalogDeletion({ root = repository } = {}) {
       failures.push(
         `expected 31 new Rust definitions, found ${rustDefinitions}`,
       );
-    if ((sources.companion.match(/^test\s*\(/gm) ?? []).length !== 10)
-      failures.push("expected 10 unrun companion definitions");
+    if ((sources.companion.match(/^test\s*\(/gm) ?? []).length < 10)
+      failures.push("expected at least the 10 historical companion definitions");
     for (const file of historicalMigrations) {
       const current = crypto
         .createHash("sha256")
@@ -422,7 +440,7 @@ export function verifyInventoryCatalogDeletion({ root = repository } = {}) {
     status: failures.length ? "failed" : "passed_source_only",
     failures,
     rust_definitions: rustDefinitions,
-    node_definitions: 10,
+    node_definitions: (sources.companion.match(/^test\s*\(/gm) ?? []).length,
     tests_executed: false,
     compiled: false,
     sql_executed: false,
@@ -441,6 +459,6 @@ if (
     process.exitCode = 1;
   } else
     console.log(
-      "✔ Inventory catalog deletion source contract; 31 Rust/10 Node definitions unrun; compiler, SQL, migration, concurrency and generic Index remain pending",
+      "✔ Inventory catalog deletion source contract; source guard does not certify runtime, SQL, concurrency or Index",
     );
 }

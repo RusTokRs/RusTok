@@ -173,3 +173,24 @@ test("new lookup indexes cannot justify changing historical migrations", () =>
     );
     refused(root);
   }));
+
+test("catalog deletion cannot admit a Variant whose original parent was not proved", () =>
+  fixture((root) => {
+    mutate(
+      root,
+      "productReferences",
+      "Ok(owned_parent_ids.into_iter().collect::<BTreeSet<_>>() == parent_ids)",
+      "Ok(true)",
+    );
+    assert.ok(verifyInventoryCatalogDeletion({ root }).failures.some(
+      (failure) => failure.includes("complete Product Variant and parent proof"),
+    ));
+  }));
+
+test("source tombstone must be recorded after exact Inventory deletion", () =>
+  fixture((root) => {
+    mutate(root, "plan", "deletion.record_deleted(events).await?;", "drop(deletion);");
+    assert.ok(verifyInventoryCatalogDeletion({ root }).failures.some(
+      (failure) => failure.includes("publish tombstone after exact owner effects"),
+    ));
+  }));
