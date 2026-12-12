@@ -4,10 +4,12 @@
 //! readiness, schema application, durable sessions, step receipts, and the
 //! reusable installer ports shared by the HTTP and CLI wrappers.
 
+mod distribution_observation;
 pub mod entities;
 mod persistence;
 mod seaorm_ports;
 
+pub use distribution_observation::observe_install_distribution_deployment;
 pub use entities::install_http_job::Model as InstallHttpJobModel;
 pub use persistence::{
     HTTP_INSTALL_JOB_RECOVERY_REQUIRED_MESSAGE, InstallStepReceiptItem, InstallerPersistenceService,

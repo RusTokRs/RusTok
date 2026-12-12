@@ -1214,6 +1214,98 @@ where
     }
 }
 
+/// A consistent owner-ledger snapshot, not an agent response and not a
+/// release activation authority. The caller must supply the rollout ID
+/// received for its own operation; this does not discover a rollout by bundle.
+pub struct ObservedStaticDistributionRollout {
+    rollout: ModuleStaticDistributionRollout,
+    release: ModuleStaticDistributionRelease,
+}
+
+impl ObservedStaticDistributionRollout {
+    pub fn rollout(&self) -> &ModuleStaticDistributionRollout {
+        &self.rollout
+    }
+
+    pub fn release(&self) -> &ModuleStaticDistributionRelease {
+        &self.release
+    }
+}
+
+/// Observe a specific operation without taking writer locks. A single
+/// snapshot prevents mixing a rollout's evidence with a newer release head.
+/// None means that the requested rollout is still desired but not converged.
+pub async fn observe_static_distribution_rollout(
+    db: &DatabaseConnection,
+    rollout_id: Uuid,
+    expected_release_id: Uuid,
+) -> Result<Option<ObservedStaticDistributionRollout>, ModuleStaticDistributionRolloutError> {
+    if rollout_id.is_nil() || expected_release_id.is_nil() {
+        return Err(ModuleStaticDistributionRolloutError::InvalidCommand);
+    }
+    let transaction = crate::backend::begin_snapshot_transaction(db)
+        .await
+        .map_err(store_error)?;
+    crate::backend::set_platform_scope(&transaction)
+        .await
+        .map_err(store_error)?;
+    let state = load_rollout_state(&transaction, false).await?;
+    if state.desired_id != Some(rollout_id) {
+        return Err(ModuleStaticDistributionRolloutError::StaleRollout);
+    }
+    let rollout = load_rollout(&transaction, rollout_id, false).await?;
+    if rollout.distribution_release_id != expected_release_id {
+        return Err(ModuleStaticDistributionRolloutError::ObservationIdentityMismatch);
+    }
+    match rollout.status {
+        ModuleStaticDistributionRolloutStatus::Preparing
+        | ModuleStaticDistributionRolloutStatus::Activating
+        | ModuleStaticDistributionRolloutStatus::Degraded => {
+            transaction.commit().await.map_err(store_error)?;
+            return Ok(None);
+        }
+        ModuleStaticDistributionRolloutStatus::Failed
+        | ModuleStaticDistributionRolloutStatus::Superseded => {
+            return Err(ModuleStaticDistributionRolloutError::TerminalRollout);
+        }
+        ModuleStaticDistributionRolloutStatus::Converged => {}
+    }
+
+    let release_state = load_release_state(&transaction, false).await.map_err(release_error)?;
+    let release = load_release_record(&transaction, expected_release_id, false)
+        .await
+        .map_err(release_error)?;
+    if state.converged_id() != Some(rollout_id)
+        || release_state.active_release_id != Some(expected_release_id)
+        || release.status != ModuleStaticDistributionReleaseStatus::Active
+        || !release.admission.admitted()
+        || release.release_revision != rollout.distribution_release_revision
+        || release.composition_revision != rollout.composition_revision
+        || release.composition_digest != rollout.composition_digest
+        || release.evidence.bundle_reference != rollout.bundle_reference
+        || release.evidence.bundle_root_digest != rollout.bundle_root_digest
+        || release.evidence.role_set_digest != rollout.role_set_digest
+        || rollout.assignments.is_empty()
+        || rollout.assignments.len() != usize::from(rollout.target_assignment_count)
+        || rollout.failure.is_some()
+        || rollout.assignments.iter().any(|assignment| {
+            assignment.phase != ModuleReconciliationPhase::Active
+                || assignment.failure.is_some()
+                || assignment.health_evidence.as_ref().is_none_or(|evidence| {
+                    !valid_reference(&evidence.reference) || !valid_digest(&evidence.digest)
+                })
+                || !release.evidence.roles.iter().any(|role| {
+                    role.role == assignment.role
+                        && role.artifact_digest == assignment.candidate_artifact_digest
+                })
+        })
+    {
+        return Err(ModuleStaticDistributionRolloutError::ObservationIdentityMismatch);
+    }
+    transaction.commit().await.map_err(store_error)?;
+    Ok(Some(ObservedStaticDistributionRollout { rollout, release }))
+}
+
 /// Invalidates desired and observed rollouts when their release is revoked.
 /// The caller must invoke this in the same transaction as release-head CAS.
 pub(crate) async fn revoke_rollouts_for_release(
