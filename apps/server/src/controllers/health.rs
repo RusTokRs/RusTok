@@ -27,7 +27,7 @@ use crate::middleware::tenant::{
     TenantInvalidationListenerStatus, tenant_invalidation_listener_snapshot,
 };
 use crate::services::app_lifecycle::{
-    RuntimeWorkerLifecycleState, StopHandle, runtime_worker_snapshots,
+    RuntimeWorkerLifecycleState, StopHandle, event_forwarder_snapshot, runtime_worker_snapshots,
     serving_runtime_worker_snapshots,
 };
 use crate::services::event_delivery_settings_service::EventDeliverySettingsService;
@@ -488,6 +488,18 @@ async fn finish_readiness_checks(
         } else {
             checks.push(worker_host_mode_check());
             checks.extend(check_serving_workers(ctx));
+        }
+    } else {
+        // Registry-only normally has no local publisher. If one was composed,
+        // its durability bridge is required just as on any other host.
+        let forwarder = event_forwarder_snapshot(ctx);
+        if forwarder.required {
+            checks.push(runtime_worker_check(
+                "worker:event_forwarder",
+                forwarder.required,
+                forwarder.finished,
+                ctx.shared_map::<StopHandle, _>(StopHandle::is_stopping).unwrap_or(false),
+            ));
         }
     }
 
@@ -1596,6 +1608,37 @@ mod tests {
                 .is_some_and(|reason| reason.contains("missing")),
             "a composed event bus without its forwarder must fail readiness"
         );
+    }
+
+    #[tokio::test]
+    async fn composed_event_forwarder_is_required_on_every_host_mode() {
+        use crate::common::settings::RuntimeHostMode;
+        for host_mode in [
+            RuntimeHostMode::Full,
+            RuntimeHostMode::Worker,
+            RuntimeHostMode::Api,
+            RuntimeHostMode::AdminSsr,
+            RuntimeHostMode::StorefrontSsr,
+            RuntimeHostMode::RegistryOnly,
+        ] {
+            let mut settings = RustokSettings::default();
+            settings.runtime.host_mode = host_mode;
+            let ctx = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
+            let profile = ReadinessProfile::from_settings(ctx.settings());
+            ctx.shared_insert(crate::services::event_bus::SharedEventBus(
+                Arc::new(rustok_core::EventBus::new()),
+            ));
+            let readiness = finish_readiness_checks(
+                &ctx, profile, vec![], vec![], vec![],
+                tokio::time::Instant::now() + Duration::from_secs(1),
+            ).await;
+            let checks: Vec<_> = readiness.checks.iter()
+                .filter(|check| check.name == "worker:event_forwarder")
+                .collect();
+            assert_eq!(checks.len(), 1, "{host_mode:?}");
+            assert_eq!(checks[0].criticality, DependencyCriticality::Critical);
+            assert_eq!(checks[0].status, ReadinessStatus::Unhealthy);
+        }
     }
 
     #[test]

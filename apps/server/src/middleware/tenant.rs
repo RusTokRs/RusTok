@@ -40,8 +40,6 @@ const TENANT_NEGATIVE_MAX_ENCODED_BYTES: usize = 64 * 1024;
 const TENANT_CACHE_LOADER_TIMEOUT: Duration = Duration::from_secs(10);
 const TENANT_CACHE_JITTER_PERCENT: u8 = 10;
 const TENANT_CACHE_GENERATION_STABILITY_ATTEMPTS: usize = 4;
-#[cfg(feature = "redis-cache")]
-const TENANT_CACHE_REDIS_OPERATION_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Copy, serde::Deserialize, serde::Serialize)]
 enum CachedTenantMiss {
@@ -412,7 +410,10 @@ fn normalize_identifier_value(kind: TenantIdentifierKind, value: &str) -> String
     }
 }
 
-#[derive(Clone)]
+/// Process-local counters, independent of the selected data cache backend.
+/// Prometheus aggregates replicas; do not switch counter authorities when
+/// Redis degrades or recovers, or add network I/O to tenant resolution.
+#[derive(Clone, Default)]
 struct TenantCacheMetricsStore {
     local_hits: Arc<AtomicU64>,
     local_misses: Arc<AtomicU64>,
@@ -420,131 +421,28 @@ struct TenantCacheMetricsStore {
     local_negative_misses: Arc<AtomicU64>,
     local_negative_inserts: Arc<AtomicU64>,
     coalesced_requests: Arc<AtomicU64>,
-    #[cfg(feature = "redis-cache")]
-    redis_client: Option<redis::Client>,
 }
 
 impl TenantCacheMetricsStore {
-    fn new(cache_service: &CacheService) -> Self {
-        #[cfg(not(feature = "redis-cache"))]
-        let _ = cache_service;
-
-        Self {
-            local_hits: Arc::new(AtomicU64::new(0)),
-            local_misses: Arc::new(AtomicU64::new(0)),
-            local_negative_hits: Arc::new(AtomicU64::new(0)),
-            local_negative_misses: Arc::new(AtomicU64::new(0)),
-            local_negative_inserts: Arc::new(AtomicU64::new(0)),
-            coalesced_requests: Arc::new(AtomicU64::new(0)),
-            #[cfg(feature = "redis-cache")]
-            redis_client: cache_service.redis_client().cloned(),
-        }
-    }
-
-    async fn incr(&self, key: &str, local: &AtomicU64) {
-        #[cfg(not(feature = "redis-cache"))]
-        let _ = key;
-
-        local.fetch_add(1, Ordering::Relaxed);
-
-        #[cfg(feature = "redis-cache")]
-        if let Some(client) = &self.redis_client {
-            let result = tenant_cache_redis_timeout(
-                "metrics connection",
-                client.get_multiplexed_async_connection(),
-            )
-            .await;
-            if let Ok(mut conn) = result {
-                let redis_key = format!("tenant_metrics:{}:{key}", TENANT_CACHE_VERSION);
-                if let Err(_error) = tenant_cache_redis_timeout(
-                    "metrics INCR",
-                    redis::cmd("INCR")
-                        .arg(redis_key)
-                        .query_async::<u64>(&mut conn),
-                )
-                .await
-                {
-                    tracing::debug!(
-                        error_code = "tenant_cache_metrics_incr_failed",
-                        "Best-effort Redis tenant metrics INCR failed"
-                    );
-                }
-            }
-        }
-    }
-
-    async fn snapshot(
+    fn snapshot(
         &self,
         base: rustok_core::CacheStats,
         negative: rustok_core::CacheStats,
     ) -> TenantCacheStats {
         TenantCacheStats {
-            hits: self.read_metric("hits", &self.local_hits).await,
-            misses: self.read_metric("misses", &self.local_misses).await,
+            hits: self.local_hits.load(Ordering::Relaxed),
+            misses: self.local_misses.load(Ordering::Relaxed),
             evictions: base.evictions,
-            negative_hits: self
-                .read_metric("negative_hits", &self.local_negative_hits)
-                .await,
-            negative_misses: self
-                .read_metric("negative_misses", &self.local_negative_misses)
-                .await,
+            negative_hits: self.local_negative_hits.load(Ordering::Relaxed),
+            negative_misses: self.local_negative_misses.load(Ordering::Relaxed),
             negative_evictions: negative.evictions,
             entries: base.entries,
             negative_entries: negative.entries,
-            negative_inserts: self
-                .read_metric("negative_inserts", &self.local_negative_inserts)
-                .await,
-            coalesced_requests: self
-                .read_metric("coalesced_requests", &self.coalesced_requests)
-                .await,
+            negative_inserts: self.local_negative_inserts.load(Ordering::Relaxed),
+            coalesced_requests: self.coalesced_requests.load(Ordering::Relaxed),
             invalidation_listener_status: 0,
         }
     }
-
-    async fn read_metric(&self, key: &str, local: &AtomicU64) -> u64 {
-        #[cfg(not(feature = "redis-cache"))]
-        let _ = key;
-
-        #[cfg(feature = "redis-cache")]
-        if let Some(client) = &self.redis_client
-            && let Ok(mut conn) = tenant_cache_redis_timeout(
-                "metrics connection",
-                client.get_multiplexed_async_connection(),
-            )
-            .await
-        {
-            let redis_key = format!("tenant_metrics:{}:{key}", TENANT_CACHE_VERSION);
-            if let Ok(Some(metric)) = tenant_cache_redis_timeout(
-                "metrics GET",
-                redis::cmd("GET")
-                    .arg(redis_key)
-                    .query_async::<Option<u64>>(&mut conn),
-            )
-            .await
-            {
-                return metric;
-            }
-        }
-
-        local.load(Ordering::Relaxed)
-    }
-}
-
-#[cfg(feature = "redis-cache")]
-async fn tenant_cache_redis_timeout<T, E, F>(operation: &str, future: F) -> Result<T, String>
-where
-    F: std::future::Future<Output = Result<T, E>>,
-    E: std::fmt::Display,
-{
-    tokio::time::timeout(TENANT_CACHE_REDIS_OPERATION_TIMEOUT, future)
-        .await
-        .map_err(|_| {
-            format!(
-                "tenant cache {operation} timed out after {} ms",
-                TENANT_CACHE_REDIS_OPERATION_TIMEOUT.as_millis()
-            )
-        })?
-        .map_err(|error| format!("tenant cache {operation} failed: {error}"))
 }
 
 impl TenantCacheInfrastructure {
@@ -586,7 +484,7 @@ impl TenantCacheInfrastructure {
                     TENANT_NEGATIVE_CACHE_MAX_WEIGHT_BYTES,
                 )
                 .await,
-            metrics: Arc::new(TenantCacheMetricsStore::new(cache_service)),
+            metrics: Arc::new(TenantCacheMetricsStore::default()),
             key_builder: TenantCacheKeyBuilder::new(TENANT_CACHE_VERSION),
             load_policy,
             negative_policy,
@@ -609,15 +507,11 @@ impl TenantCacheInfrastructure {
             .map_err(|error| TenantContextLoadError::CacheUnavailable(error.to_string()))?;
 
         if let Some(hit) = cached {
-            self.metrics
-                .incr("negative_hits", &self.metrics.local_negative_hits)
-                .await;
+            self.metrics.local_negative_hits.fetch_add(1, Ordering::Relaxed);
             return Ok(Some(hit.reason));
         }
 
-        self.metrics
-            .incr("negative_misses", &self.metrics.local_negative_misses)
-            .await;
+        self.metrics.local_negative_misses.fetch_add(1, Ordering::Relaxed);
         Ok(None)
     }
 
@@ -638,9 +532,7 @@ impl TenantCacheInfrastructure {
             )
             .await
             .map_err(|error| TenantContextLoadError::CacheUnavailable(error.to_string()))?;
-        self.metrics
-            .incr("negative_inserts", &self.metrics.local_negative_inserts)
-            .await;
+        self.metrics.local_negative_inserts.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
 
@@ -688,18 +580,14 @@ impl TenantCacheInfrastructure {
 
         match result.source {
             CacheLoadSource::Hit => {
-                self.metrics.incr("hits", &self.metrics.local_hits).await;
+                self.metrics.local_hits.fetch_add(1, Ordering::Relaxed);
             }
             CacheLoadSource::Filled | CacheLoadSource::Coalesced => {
-                self.metrics
-                    .incr("misses", &self.metrics.local_misses)
-                    .await;
+                self.metrics.local_misses.fetch_add(1, Ordering::Relaxed);
             }
         }
         if result.source == CacheLoadSource::Coalesced {
-            self.metrics
-                .incr("coalesced_requests", &self.metrics.coalesced_requests)
-                .await;
+            self.metrics.coalesced_requests.fetch_add(1, Ordering::Relaxed);
         }
 
         let context = TenantContext::from(result.value);
@@ -1025,7 +913,7 @@ pub async fn tenant_cache_stats(ctx: &ServerRuntimeContext) -> TenantCacheStats 
 
     let stats = infra.tenant_cache.stats();
     let negative_stats = infra.tenant_negative_cache.stats();
-    infra.metrics.snapshot(stats, negative_stats).await
+    infra.metrics.snapshot(stats, negative_stats)
 }
 
 fn core_error_to_load_error(error: CoreError) -> TenantContextLoadError {

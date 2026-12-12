@@ -485,6 +485,18 @@ pub(crate) struct RuntimeWorkerSnapshot {
     pub finished: Option<bool>,
 }
 
+/// A process-local publisher needs its forwarder regardless of whether
+/// this host also runs general background consumers.
+pub(crate) fn event_forwarder_snapshot(ctx: &ServerRuntimeContext) -> RuntimeWorkerSnapshot {
+    RuntimeWorkerSnapshot {
+        name: "event_forwarder",
+        required: ctx.shared_contains::<crate::services::event_bus::SharedEventBus>(),
+        finished: ctx.shared_map::<crate::services::event_bus::EventForwarderHandle, _>(
+            |worker| !worker.is_running(),
+        ),
+    }
+}
+
 pub(crate) fn serving_runtime_worker_snapshots(
     ctx: &ServerRuntimeContext,
 ) -> Vec<RuntimeWorkerSnapshot> {
@@ -492,6 +504,7 @@ pub(crate) fn serving_runtime_worker_snapshots(
     use crate::services::comments_provider_runtime::CommentsTcpListenerTask;
 
     vec![
+        event_forwarder_snapshot(ctx),
         #[cfg(feature = "mod-comments")]
         RuntimeWorkerSnapshot {
             name: "comments_tcp_listener",
@@ -615,7 +628,6 @@ pub(crate) fn additional_runtime_worker_snapshots(
 ) -> Vec<RuntimeWorkerSnapshot> {
     #[cfg(feature = "mod-comments")]
     use crate::services::comments_provider_runtime::CommentsTcpDelegationScheduleAuditHandoffWorkerHandle;
-    use crate::services::event_bus::EventForwarderHandle;
     #[cfg(feature = "mod-forum")]
     use crate::services::forum_search_inbox_worker::{
         ForumSearchContractConsumerWorkerHandle, ForumSearchInboxWorkerHandle,
@@ -672,11 +684,6 @@ pub(crate) fn additional_runtime_worker_snapshots(
                     .auth_retention_enabled,
             finished: ctx
                 .shared_map::<AuthRetentionWorkerHandle, _>(AuthRetentionWorkerHandle::is_finished),
-        },
-        RuntimeWorkerSnapshot {
-            name: "event_forwarder",
-            required: local && ctx.shared_contains::<crate::services::event_bus::SharedEventBus>(),
-            finished: ctx.shared_map::<EventForwarderHandle, _>(|worker| !worker.is_running()),
         },
         RuntimeWorkerSnapshot {
             name: "module_event_dispatcher",
@@ -1534,14 +1541,11 @@ async fn drain_runtime_workers(
         crate::services::event_transport_factory::EventRuntimeInitializationLock::ensure(
             runtime_ctx,
         );
-    match tokio::time::timeout_at(startup_deadline, event_initialization.lock()).await {
-        Ok(guard) => drop(guard),
-        Err(_) => {
-            failures.record("event runtime startup barrier");
-            tracing::warn!(
-                "Event runtime initialization did not quiesce within the shutdown startup barrier"
-            );
-        }
+    if !event_initialization.settle_for_shutdown(startup_deadline).await {
+        failures.record("event runtime startup barrier");
+        tracing::warn!(
+            "Event runtime preparation did not settle cleanly within the shutdown startup barrier"
+        );
     }
 
     // Router bootstrap holds the lock above, but this public startup function

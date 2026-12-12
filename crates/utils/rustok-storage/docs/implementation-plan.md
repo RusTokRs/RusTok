@@ -119,11 +119,9 @@ must be absent before marker removal. Protected/null-version buckets,
 authenticated writer fencing, replica/reclamation guarantees and production
 completion verifier composition remain open.
 
-Offline version execution now requires a private durable intent/receipt
-journal keyed by exact physical version independently of the reviewed plan.
-An uncertain attempt is not resubmitted through the same journal. The
-trusted journal root and exclusive operator control are host obligations;
-production distributed execution and authenticated writer fencing remain open.
+Historical offline intent/receipt journals must be sealed and imported.
+An uncertain physical identity is never resubmitted. Current exact-version
+mutation is owner-only; authenticated writer fencing remains open.
 
 An opt-in AWS abandoned-namespace writer policy plan/apply/inspect is
 implemented in source: no writer exception, exact cleanup role ARN and
@@ -142,20 +140,57 @@ DELETE effects, with a default-deny host verifier and no automatic resend.
 Production attestation authentication and distributed physical-version
 execution remain open.
 
-The owner database now has exact AWS version admission and settlement
-commands with global physical uniqueness and an unresolved-effect final
-hold gate. The offline operator is not connected to this journal; exclusive
-executor integration, legacy journal migration and production verification
-remain open.
+The owner database has exact AWS version admission and settlement commands
+with global physical uniqueness and an unresolved-effect final hold gate.
+Production credential issuance and verification remain open.
 
-The owner now has a concrete offline executor bridge to the existing Python
-version algorithm, with private commit-before-dispatch admission, raw-plan
-binding, pinned files, explicit temporary credentials and bounded transport.
+The owner has a concrete executor with private commit-before-dispatch
+admission, raw-plan binding, pinned files and bounded transport. Python
+performs read-only pre/post inspection; Rust alone dispatches exact deletion.
+A concrete pinned STS issuer supplies attempt-bound credentials only after
+its exact request commitment and physical admission commit. Host policy
+independently approves issuer/deployment/trust and defaults to deny. The
+session permits exact-version deletion and bucket metadata reads only;
+explicit denies constrain other actions, resources and version IDs. The direct CLI apply command and pre-issued
+executor credentials have been removed.
 Local journal cutover preparation now supports permanent cooperative sealing
 and deterministic bounded export of every intent/receipt filename identity,
 including receipt-only and partially written records. Exact record bytes are
-committed by digest; the export never settles an attempt. Apply refuses sealed
-journals and receipt-only history. Source regressions are unrun.
-Distributed ingestion, immutable global identity denial, completeness
-attestation across all historical journals, IAM isolation and production
-verification remain mandatory before broker activation.
+committed by digest; the export never settles an attempt. Source regressions
+are unrun.
+Distributed ingestion and global identity denial are implemented in source:
+Modules preserves bounded exact exports and all filename hashes, atomically
+commits an immutable platform-wide cutover and checks it before new version
+dispatch or S3 finalization. Import never establishes terminal evidence.
+Production completeness attestation, IAM isolation (including old binaries),
+process containment and verification remain mandatory before broker activation.
+
+The generation STS and exact-version restore CLI paths now share a Linux
+process-group transport with bounded I/O, cancellation/timeout group SIGKILL,
+leader PID retention until group signaling and explicit normal/error reaping.
+Other platforms fail closed. This is local cooperative containment, not a
+cgroup/service boundary or proof of provider quiescence; independent host
+containment and IAM/provider exclusion remain production obligations.
+
+The concrete restore STS issuer requires the reviewed S3 writer-fence plan.
+It binds the exact restore selection, role ARN/ID/trust, additive Denies and
+canonical fence digest before admission, then checks the entire live bucket
+policy before and after AssumeRole. Bootstrap requires read-only
+GetBucketPolicy on the target bucket. Policy drift consumes admission without
+dispatch. Canonical fence JSON is restricted to printable ASCII and integers;
+unsupported representations fail closed. Readback is not independent proof
+of propagation, administrator exclusion or retirement of old credentials.
+The independent authorizer remains mandatory.
+
+Storage IAM identity purposes are now globally permanent in the owner DB.
+Migration imports existing legacy/generation identity commitments, including
+retired registrations, and mirrors subsequent registrations atomically.
+Concrete AWS generation issuance claims a distinct generation issuer;
+restore admission binds distinct restore cleanup/issuer roles in its
+transaction. All use the same canonical account/immutable-role-ID digest.
+The registry is a non-serving classification, not provider authorization,
+retirement, or revocation. Pre-migration unrecorded issuer identities and
+noncanonical historical commitments require independently authenticated
+inventory; older binaries and external STS clients must remain fenced.
+A recreated role is a new immutable identity, not authorization to replace
+an existing reviewed ARN/RoleId fence or to inherit prior permissions.

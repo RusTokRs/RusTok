@@ -156,7 +156,7 @@ fn compile_localized_page(
     // projections. The anchor and any-locale filter remain independent.
     let projection_locale =
         (!query.localized_projection_fields.is_empty()).then_some(requested_locale);
-    let base = compile_base(query, plan, &mut bindings, projection_locale)?;
+    let mut base = compile_base(query, plan, &mut bindings, projection_locale)?;
     let mut select = vec![format!(
         "{}.entity_id AS {}",
         quote_identifier(ROOT_ALIAS),
@@ -189,7 +189,7 @@ fn compile_localized_page(
     }
 
     let many_relations = compile_many_projections(plan, &mut select, &mut bindings)?;
-    let order_keys = compile_order_keys(plan, &mut bindings)?;
+    let order_keys = compile_order_keys(plan, &mut base.from_sql, &mut bindings)?;
     for (index, (order, key)) in plan.order_by.iter().zip(&order_keys).enumerate() {
         let output_alias = format!("__order_{index}");
         select.push(format!(

@@ -93,6 +93,7 @@ const sql = requireMarkers(sqlPath, [
   'ManyOrderAggregate::Min => "MIN"',
   'ManyOrderAggregate::Max => "MAX"',
   'FROM index_links AS {link_alias}',
+  'CROSS JOIN LATERAL (SELECT {function}',
   'let wire_value = aggregate_order_wire_value(field.value_type, &scalar);',
   "jsonb_build_object('type', '{}', 'value', {wire_value})",
   'IndexValueType::Decimal => format!("to_jsonb(({scalar})::text)")',
@@ -118,7 +119,7 @@ requireMarkers('crates/modules/rustok-index/src/application/aggregate_ordering_t
   'aggregate_uuid_mode_fails_closed',
   'forged_plans_remain_fail_closed',
   'IndexValueType::Decimal',
-  "jsonb_build_object('type', 'decimal', 'value', to_jsonb(((SELECT MAX(",
+  "jsonb_build_object('type', 'decimal', 'value', to_jsonb((\\\"oa0\\\".sort_key)::text)",
   'assert!(!compiled',
   '.contains(" LEFT JOIN index_links AS \\"l1\\""));',
 ]);

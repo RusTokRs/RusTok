@@ -312,44 +312,23 @@ umask 077
 python3 aws-s3-restore-version-maintenance.py --profile maintenance plan \
   --selection "$PRIVATE_DIR/selection.json" --confirm-selection-sha256 "$REVIEWED_SELECTION_DIGEST" \
   --key "$EXACT_KEY" --version-id "$EXACT_VERSION_ID" --kind version > "$PRIVATE_DIR/version-plan.json"
-# Independently verify durable owner authorization, retention/legal obligations,
-# original deployment, writer/provider/admin exclusion and exact plan digest.
-python3 aws-s3-restore-version-maintenance.py --profile maintenance apply \
-  --plan "$PRIVATE_DIR/version-plan.json" --confirm-plan-sha256 "$REVIEWED_PLAN_DIGEST" \
-  --journal-dir "$DURABLE_JOURNAL_DIR" \
-  --exclusive-drain --owner-approved-abandonment --retention-reviewed
+# Submit the exact reviewed plan to the Modules owner; no direct apply command.
 python3 aws-s3-restore-version-maintenance.py --profile maintenance inspect \
   --plan "$PRIVATE_DIR/version-plan.json" --confirm-plan-sha256 "$REVIEWED_PLAN_DIGEST"
 ```
 
 For marker removal use a newly reviewed plan with `--kind delete_marker`
-only after no payload versions remain for that key. Apply checks the full
-reviewed inventory and bucket protection state again, submits exactly one
-version-specific DeleteObject, requires matching response identity and
-verifies the expected inventory difference with repeated listings. Other
-keys/versions must remain unchanged; the selected key may only change its
-latest marker designation when a marker is removed. An uncertain call,
-mismatched acknowledgement or partial outcome is not retry authority.
-Before apply, provision one durable, operator-owned mode-0700 directory
-on a trusted Unix local filesystem, outside temporary or restore storage.
-Every invocation targeting this AWS bucket must use that same journal,
-with exclusive host/operator control of the directory and its ancestors.
-Apply creates a permanent, exclusive intent keyed by bucket owner, bucket,
-key and version ID; it syncs the record and directory before DeleteObject.
-Only a matching response and exact absence observation permit a separate
-synced receipt. Missing receipts, partial intent files, receipt-only
-history and failed syncs are not retry authority. A nonblocking exclusive
-directory lock serializes cooperating apply and journal sealing operations. Retain both records and the original reviewed plan;
-never remove, replace or roll back an intent to retry. A revised plan cannot
-resend the same version through this journal. Run inspect and independently
-reconcile uncertain outcomes; a different directory or host is not a safe
-way to bypass the fence. This is a cooperative offline journal, not a
-distributed writer/credential fence or a production completion verifier. Inspect returns 2
-for unchanged listings, 0 for the exact expected absence observation, 1
-for failure or other drift. No deletion provenance is inferred from absence.
+only after no payload versions remain for that key. The Modules owner checks
+the full reviewed inventory and bucket protections before one exact DELETE,
+requires matching acknowledgement, and rechecks the expected inventory
+difference. The Python CLI cannot issue deletion. Inspect returns 2 for
+unchanged listings, 0 for exact expected absence and 1 for failure or drift.
+Neither an observation nor an uncertain response is retry or release authority.
 
-Operator flags acknowledge external obligations; they do not enforce writer,
-provider, mount, credential or policy exclusion. Existing replicas, backups,
+Retain all historical journals and original plans, including empty or partial
+intent/receipt files. Seal and export them for the immutable owner import below.
+Owner admission is not itself proof of external writer, provider, mount,
+credential or policy exclusion. Existing replicas, backups,
 in-flight requests, or physical allocation may survive. No finalization
 authority or production integration is supplied. Review the AWS
 [DeleteObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_DeleteObject.html),
@@ -402,12 +381,8 @@ and [bucket policy limitations](https://docs.aws.amazon.com/AmazonS3/latest/user
 Offline regression source (unrun):
 `python3 -m unittest discover -s crates/utils/rustok-storage/scripts -p test_aws_s3_restore_writer_fence.py`.
 
-The separate Modules owner exact-version journal is implemented in source,
-but this offline tool is not wired to it. Do not run the two admission
-paths concurrently or treat a local receipt as a distributed authorization.
-A trusted production executor and migration of prior attempt evidence are
-required before switching to distributed execution.
-
+The Modules owner is the sole repository-owned exact-version dispatch path.
+The historical local journal is only retained for sealed export and import.
 After revoking and draining all legacy dispatch authority and discovering
 every historical journal, seal and export each directory (no AWS calls):
 
@@ -417,8 +392,8 @@ python3 aws-s3-restore-version-maintenance.py seal-journal \
   --journal-dir "$DURABLE_JOURNAL_DIR" > "$PRIVATE_DIR/journal-export.json"
 ```
 
-The permanent seal blocks cooperating apply calls, including for new
-identities. Export is deterministic and repeatable; every intent or receipt
+The permanent seal records the cutover boundary; current code has no local
+apply path. Export is deterministic and repeatable; every intent or receipt
 filename contributes its physical identity SHA-256, even if the body is
 empty or partial. Exact file digest and byte size retain evidence without
 inferring settlement. Unknown files, unsafe file types and export bounds
@@ -427,18 +402,55 @@ to 8192 records, 64 KiB per record and the existing report size limit.
 Keep original journals, seals, plans and exports; authenticate completeness
 independently. Never delete a seal or a record to resume dispatch. An old
 binary or privileged operator can ignore this cooperative seal. The
-distributed import, durable cross-host identity deny gate and independent
-reconciliation of uncertain history are not implemented by this command.
-Do not enable the broker merely because export succeeds.
+distributed import and global identity deny gate are owned by Modules.
+Submit all exact raw exports and authenticated source identities in one
+complete inventory to the host-only import contract; production transport
+and verifier are not composed. Independent reconciliation remains required.
+Do not enable the broker merely because export or database import succeeds.
 
-The Modules offline owner broker now invokes this same algorithm using
-`--aws-executable /absolute/pinned/aws` and `--plan -` (bounded exact bytes
-on stdin; the raw SHA-256 is still mandatory). The broker commits its
-database admission before starting the process and still requires the
-private local journal directory. Direct `apply` is the legacy offline
-operator mode, not a distributed permit. Never issue cleanup-role sessions
-to direct CLI users during broker operation; exclusively migrate and account
-for all prior journals/attempts first. Interpreter and CLI dependencies,
-process containment, IAM isolation and independent verification are host
-obligations. A process timeout does not prove its descendants or provider
+The Modules owner broker calls the pinned Python inspector using
+`--aws-executable /absolute/pinned/aws` and `--plan -` (bounded raw plan bytes).
+It alone invokes the pinned AWS CLI for the exact version mutation, after
+durable owner admission and host-issued attempt-bound temporary credentials.
+The concrete pinned STS issuer checks the exact same-account issuer/cleanup
+role ARN and immutable IDs, single-issuer trust readback before/after issuance,
+900-second session and exact committed request. Its session policy explicitly
+denies other actions, resources, versions and resource accounts; reads are
+bucket-wide metadata only. IAM session-policy size is bounded to 2048 bytes;
+unrepresentable versions fail closed, not broadened. Host authorization is
+default-deny. Actual IAM provisioning, administrator exclusion, deployment-level
+process containment and independent verification remain production gates. Old deployed binaries and external AWS
+clients must be stripped of cleanup authority; removing a CLI command is not
+provider-side isolation. A timeout does not prove descendants or provider
 effects stopped.
+
+The owner subprocess transport requires Linux. Each AWS/Python invocation
+has an isolated process group, bounded output and group termination on
+timeout, cancellation, I/O failure and normal completion. The group leader
+is retained until the group is signaled, avoiding a signal to a recycled PID.
+Do not infer provider quiescence, session revocation or containment of a
+process that escapes the group. Host supervisors/cgroups and independent
+provider reconciliation remain necessary before production activation.
+
+The concrete restore STS issuer requires the reviewed S3 writer-fence plan.
+It binds the exact restore selection, role ARN/ID/trust, additive Denies and
+canonical fence digest before admission, then checks the entire live bucket
+policy before and after AssumeRole. Bootstrap requires read-only
+GetBucketPolicy on the target bucket. Policy drift consumes admission without
+dispatch. Canonical fence JSON is restricted to printable ASCII and integers;
+unsupported representations fail closed. Readback is not independent proof
+of propagation, administrator exclusion or retirement of old credentials.
+The independent authorizer remains mandatory.
+
+Storage IAM identity purposes are now globally permanent in the owner DB.
+Migration imports existing legacy/generation identity commitments, including
+retired registrations, and mirrors subsequent registrations atomically.
+Concrete AWS generation issuance claims a distinct generation issuer;
+restore admission binds distinct restore cleanup/issuer roles in its
+transaction. All use the same canonical account/immutable-role-ID digest.
+The registry is a non-serving classification, not provider authorization,
+retirement, or revocation. Pre-migration unrecorded issuer identities and
+noncanonical historical commitments require independently authenticated
+inventory; older binaries and external STS clients must remain fenced.
+A recreated role is a new immutable identity, not authorization to replace
+an existing reviewed ARN/RoleId fence or to inherit prior permissions.

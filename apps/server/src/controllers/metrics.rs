@@ -75,7 +75,6 @@ pub async fn metrics(
             payload.push_str(&render_tenant_activity_metrics(&ctx).await);
             payload.push_str(&render_tenant_locale_cache_metrics(&ctx).await);
             payload.push_str(&outbox.payload);
-            payload.push_str(&render_runtime_worker_metrics(&ctx));
             payload.push_str(&render_email_backend_metrics(&ctx));
             payload.push_str(&render_auth_lifecycle_metrics());
             payload.push_str(&render_rbac_metrics(&ctx).await);
@@ -84,6 +83,8 @@ pub async fn metrics(
             }
             payload.push_str(&render_runtime_guardrail_metrics(&ctx).await);
             payload.push_str(&render_jwt_operational_metrics(&ctx).await);
+            // Observe worker liveness after the awaited dependency scrapes.
+            payload.push_str(&render_runtime_worker_metrics(&ctx));
 
             Ok((
                 StatusCode::OK,
@@ -853,6 +854,30 @@ mod tests {
             payload.contains("rustok_runtime_worker_state{worker=\"product_index_refresh\"} -1\n")
         );
         assert!(payload.contains("rustok_runtime_worker_lifecycle_state{worker=\"product_index_refresh\",state=\"starting\"} 1\n"));
+    }
+
+    #[test]
+    fn composed_forwarder_is_not_disabled_in_surface_or_registry_metrics() {
+        use crate::common::settings::{RuntimeHostMode, RustokSettings};
+        use crate::services::server_runtime_context::ServerRuntimeContext;
+        for host_mode in [
+            RuntimeHostMode::Api,
+            RuntimeHostMode::AdminSsr,
+            RuntimeHostMode::StorefrontSsr,
+            RuntimeHostMode::RegistryOnly,
+        ] {
+            let mut settings = RustokSettings::default();
+            settings.runtime.host_mode = host_mode;
+            let ctx = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
+            assert!(super::render_runtime_worker_metrics(&ctx)
+                .contains("rustok_runtime_worker_state{worker=\"event_forwarder\"} 0\n"));
+            ctx.shared_insert(crate::services::event_bus::SharedEventBus(
+                std::sync::Arc::new(rustok_core::EventBus::new()),
+            ));
+            let payload = super::render_runtime_worker_metrics(&ctx);
+            assert!(payload.contains("rustok_runtime_worker_state{worker=\"event_forwarder\"} -1\n"));
+            assert_eq!(payload.matches("rustok_runtime_worker_state{worker=\"event_forwarder\"}").count(), 1);
+        }
     }
 
     #[tokio::test]

@@ -1023,6 +1023,13 @@ the worker starters, which may return a stopped-host no-op. Two focused
 registration and cancellation regressions are authored, not executed.
 Readiness and Prometheus use the same runtime snapshot for Outbox relay,
 Outbox retention, and remote-executor reaper, including host-mode admission.
+A composed process-local EventBus requires its EventForwarder in every
+host mode, including API/SSR and registry-only when that bus exists. This
+bridge persists local publications; it is not a general background
+consumer. Both readiness and Prometheus use the same requirement and
+liveness snapshot, and a missing required forwarder is not disabled.
+Prometheus samples worker liveness after awaited dependency scrapes.
+Focused cross-mode regressions are authored, not executed.
 The cache reconciliation workers retain their independent serving-profile
 requirements; they are not limited to general background-worker hosts.
 
@@ -1381,6 +1388,16 @@ When Redis rate limiting is enabled, startup accepts the same explicit
 `RUSTOK_REDIS_URL` / `REDIS_URL` environment fallback. A blank YAML value
 continues to defer to the environment resolver; rate limiting and cache
 construction therefore cannot disagree about whether a Redis target is configured.
+
+Tenant resolution data and negative entries continue to use the CacheService
+backend factories, including their generation and degradation policy.
+Tenant hit/miss, negative-cache and coalescing counters are now replica-local
+in every backend mode. They do not execute Redis INCR/GET or change counter
+authority during Redis failure and recovery. Aggregate these counters across
+replicas in Prometheus rather than summing a Redis-wide counter exposed by
+each replica. Existing backend occupancy/eviction stats retain their backend
+contract. No Redis data migration is needed. Focused counter regression
+authored, not executed.
 
 The module event dispatcher and its four startup-owned recovery workers
 (paid-order labels, marketplace financial, payment-provider events and
@@ -1821,6 +1838,28 @@ tests for long chains and context-sensitive cycles are present but unrun.
   Final publication shares a registration gate with shutdown's Iggy take, even
   if the async startup barrier expired. An unpublished Iggy connector gets up
   to five seconds for compensating shutdown. Delivery profiles are unchanged.
+  The shared Events initialization mutex now owns the preparation JoinHandle.
+  Cancellation of a bootstrap waiter releases the mutex but not the admitted
+  preparation task, so its connector setup, route admission and compensating
+  shutdown can settle. A later initializer joins the existing task instead of
+  opening another connector; a direct caller that cancels without requesting
+  stop may leave a successfully published runtime available for reuse. Host
+  shutdown closes admission and joins retained preparation under the shared
+  startup-publication deadline. Timeout or abnormal task exit is reported as
+  an incomplete drain; a timed-out task remains owned and final publication
+  still checks stop. This does not guarantee cleanup after forced process
+  termination, panic inside a connector, or a failed compensating close.
+  Focused retained-preparation regressions are authored, not executed.
+  The host startup registration's compensating close now returns its actual
+  result to a shared bounded cleanup helper. Close errors and timeouts after
+  connector construction record monotonic runtime shutdown failure evidence
+  and close worker admission, which also makes readiness unhealthy. This
+  includes stop immediately after opening, journal route refusal and later
+  event registration rollback. A successful close does not stop an otherwise
+  retryable initializer. The original startup error remains primary;
+  subsequent shutdown calls cannot report clean completion after an
+  unconfirmed close. Constructor-internal cleanup remains the connector
+  owner's contract. Two focused cleanup regressions are authored, not executed.
 - The HTTP server bootstrap is serialized per `ServerRuntimeContext` and shares
   its initialization fence with shutdown. Shutdown signals workers first, then
   gives bootstrap and direct worker initializers one shared five-second
@@ -1933,6 +1972,35 @@ tests for long chains and context-sensitive cycles are present but unrun.
   This is an observation fence, not a synchronous cross-replica freshness
   guarantee; focused failure and recovery regressions are unrun.
   Listener supervisors can report failure outside the async transition gate.
+  In Redis-configured mode, locale generation trust expires 35 seconds
+  after the start of the most recent successful observation (30-second
+  reconciliation cadence plus five seconds of I/O allowance). A live but
+  stalled listener cannot keep admitting cached locale snapshots beyond
+  that window. Existing middleware bypasses the cache and reads the owner;
+  successful recovery clears the old local entries before restoring trust.
+  Memory-only deployments retain event-driven readiness without an artificial
+  remote verification deadline.
+  Locale and Channel now use one host-owned bounded tenant-version fence
+  implementation, with independent instances per cache. Tokens are local
+  admission evidence, not distributed namespace generations. Rotation,
+  bounded registry eviction and exhaustion remain fail-closed; value storage,
+  coalescing, TTLs and durable invalidation contracts are unchanged.
+  A shared-fence isolation and exhaustion regression is authored, not run.
+  Locale and Channel value storage now uses the cache module's typed
+  LocalCache API rather than importing Moka. Locale keeps its 60-second
+  TTL and 8 MiB weight budget; Channel keeps 60-second positive and
+  10-second negative TTLs and a 16 MiB weight budget. Local tokens and
+  owner readiness checks remain mandatory and separate from physical
+  eviction. This API is deliberately process-local, not a Redis-backed
+  value cache. Shared adaptive backends remain owned by CacheService.
+  Flex field-definition and RBAC permission snapshot storage also use
+  LocalCache. Flex retains synchronous generation rotation and clear,
+  a 30-second TTL and a 16 MiB weight budget. RBAC retains its 60-second
+  TTL, 16 MiB weight budget, process-wide epoch stripes, typed owner
+  revision checks and request-scope invalidation. Storage migration does
+  not change either owner's authority or distributed recovery contract.
+  Focused mode/freshness and local-cache regressions are authored,
+  not executed.
   A monotonic failure epoch now fences readiness publication from older
   in-flight observations. Recovering trust clears every local locale cache
   generation even when the durable generation is unchanged or the successful

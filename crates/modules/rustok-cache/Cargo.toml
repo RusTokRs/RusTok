@@ -33,6 +33,7 @@ serde_json.workspace = true
 postcard.workspace = true
 uuid.workspace = true
 prometheus.workspace = true
+moka.workspace = true
 futures-util = { workspace = true, optional = true }
 url = { workspace = true }
 

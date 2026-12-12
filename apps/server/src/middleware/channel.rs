@@ -5,12 +5,11 @@ use axum::{
     middleware::Next,
     response::Response,
 };
-use moka::{Expiry, future::Cache};
+use rustok_cache::LocalCache;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    sync::Arc,
+    time::Duration,
 };
 use uuid::Uuid;
 
@@ -18,6 +17,7 @@ use crate::common::{RustokSettings, extract_effective_host, peer_ip_from_extensi
 use crate::context::{
     ChannelContext, ChannelContextExtension, ChannelResolutionSource, TenantContextExt,
 };
+use crate::services::cache_runtime::TenantCacheVersions;
 use crate::services::channel_cache_invalidation::ChannelCacheInvalidationListenerHandle;
 use crate::services::server_runtime_context::ServerRuntimeContext;
 use rustok_api::{
@@ -58,84 +58,10 @@ const CHANNEL_RESOLUTION_MAX_ATTEMPTS: usize = 3;
 // The bound is applied before the raw value can reach owner resolution or cached trace data.
 const CHANNEL_SLUG_MAX_CHARS: usize = 100;
 
-struct ChannelCacheVersionState {
-    next_version: u64,
-    default_version: u64,
-    tenant_versions: HashMap<Uuid, u64>,
-    exhausted: bool,
-}
-
-impl Default for ChannelCacheVersionState {
-    fn default() -> Self {
-        Self {
-            next_version: 1,
-            default_version: 1,
-            tenant_versions: HashMap::new(),
-            exhausted: false,
-        }
-    }
-}
-
-impl ChannelCacheVersionState {
-    fn token(&self, tenant_id: Uuid) -> Option<u64> {
-        if self.exhausted {
-            return None;
-        }
-        Some(
-            self.tenant_versions
-                .get(&tenant_id)
-                .copied()
-                .unwrap_or(self.default_version),
-        )
-    }
-
-    fn invalidate(&mut self, tenant_id: Uuid, maximum_tenants: usize) -> bool {
-        if self.exhausted {
-            return true;
-        }
-
-        let Some(next_version) = self.next_version.checked_add(1) else {
-            self.exhausted = true;
-            self.tenant_versions.clear();
-            return true;
-        };
-        self.next_version = next_version;
-
-        if !self.tenant_versions.contains_key(&tenant_id)
-            && self.tenant_versions.len() >= maximum_tenants.max(1)
-        {
-            self.default_version = next_version;
-            self.tenant_versions.clear();
-            self.tenant_versions.insert(tenant_id, next_version);
-            return true;
-        }
-
-        self.tenant_versions.insert(tenant_id, next_version);
-        false
-    }
-
-    fn invalidate_all(&mut self) {
-        if self.exhausted {
-            self.tenant_versions.clear();
-            return;
-        }
-
-        let Some(next_version) = self.next_version.checked_add(1) else {
-            self.exhausted = true;
-            self.tenant_versions.clear();
-            return;
-        };
-        self.next_version = next_version;
-        self.default_version = next_version;
-        self.tenant_versions.clear();
-    }
-}
-
 #[derive(Clone)]
 struct ChannelResolutionCache {
-    cache: Cache<ChannelCacheKey, CachedChannelResolution>,
-    versions: Arc<Mutex<ChannelCacheVersionState>>,
-    max_tenant_versions: usize,
+    cache: LocalCache<ChannelCacheKey, CachedChannelResolution>,
+    versions: TenantCacheVersions,
 }
 
 type ChannelCacheDigest = [u8; 32];
@@ -207,29 +133,6 @@ impl CachedChannelResolution {
     }
 }
 
-struct ChannelCacheExpiry;
-
-impl Expiry<ChannelCacheKey, CachedChannelResolution> for ChannelCacheExpiry {
-    fn expire_after_create(
-        &self,
-        _key: &ChannelCacheKey,
-        value: &CachedChannelResolution,
-        _created_at: Instant,
-    ) -> Option<Duration> {
-        Some(ChannelResolutionCache::ttl_for(value))
-    }
-
-    fn expire_after_update(
-        &self,
-        _key: &ChannelCacheKey,
-        value: &CachedChannelResolution,
-        _updated_at: Instant,
-        _duration_until_expiry: Option<Duration>,
-    ) -> Option<Duration> {
-        Some(ChannelResolutionCache::ttl_for(value))
-    }
-}
-
 impl ChannelResolutionCache {
     fn new() -> Self {
         Self::with_max_tenant_versions(CHANNEL_CACHE_MAX_TENANT_VERSIONS)
@@ -237,13 +140,12 @@ impl ChannelResolutionCache {
 
     fn with_max_tenant_versions(max_tenant_versions: usize) -> Self {
         Self {
-            cache: Cache::builder()
-                .expire_after(ChannelCacheExpiry)
-                .weigher(channel_cache_entry_weight)
-                .max_capacity(CHANNEL_CACHE_MAX_WEIGHT_BYTES)
-                .build(),
-            versions: Arc::new(Mutex::new(ChannelCacheVersionState::default())),
-            max_tenant_versions: max_tenant_versions.max(1),
+            cache: LocalCache::weighted_with_value_ttl(
+                CHANNEL_CACHE_MAX_WEIGHT_BYTES,
+                channel_cache_entry_weight,
+                Self::ttl_for,
+            ),
+            versions: TenantCacheVersions::new(max_tenant_versions),
         }
     }
 
@@ -255,49 +157,28 @@ impl ChannelResolutionCache {
     }
 
     fn tenant_version(&self, tenant_id: Uuid) -> Option<u64> {
-        self.versions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .token(tenant_id)
+        self.versions.token(tenant_id)
     }
 
     async fn invalidate_tenant(&self, tenant_id: Uuid) {
-        let invalidate_all = self
-            .versions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .invalidate(tenant_id, self.max_tenant_versions);
-        if invalidate_all {
-            self.cache.invalidate_all();
-            self.cache.run_pending_tasks().await;
+        if self.versions.invalidate(tenant_id).clear_all {
+            self.cache.invalidate_all().await;
         }
     }
 
     async fn invalidate_all(&self) {
-        self.versions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .invalidate_all();
-        self.cache.invalidate_all();
-        self.cache.run_pending_tasks().await;
+        self.versions.invalidate_all();
+        self.cache.invalidate_all().await;
     }
 
     #[cfg(test)]
     fn tracked_tenant_versions(&self) -> usize {
-        self.versions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .tenant_versions
-            .len()
+        self.versions.tracked_tenants()
     }
 
     #[cfg(test)]
     fn exhaust_versions(&self) {
-        let mut versions = self
-            .versions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        versions.next_version = u64::MAX;
+        self.versions.exhaust_versions();
     }
 }
 

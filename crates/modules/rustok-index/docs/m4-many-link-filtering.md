@@ -37,7 +37,11 @@ Independent atomic subqueries are intentional. For example,
 variants, matching the reference engine's flattened path-value semantics.
 The first M8 increment adds [an explicit one-child scope](../CRATE_API.md#domain)
 without changing this default. That scope reuses the same correlation and admission
-for page and count, but evaluates the whole predicate against one terminal row.
+for page and count, but evaluates the whole predicate against one bound child.
+A field path may continue from that child through singular links (for example
+`variants.price.amount`), without rebinding to the root or considering a sibling's
+price. Further many-links still need explicit nested scopes. The bound-child
+predicate also governs matching-chain aggregate order, including continuations.
 
 ## Operator semantics
 

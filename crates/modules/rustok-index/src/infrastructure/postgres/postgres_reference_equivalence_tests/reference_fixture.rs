@@ -5,8 +5,9 @@ use std::{cmp::Ordering, collections::BTreeMap};
 use crate::{
     CursorCodec, EntityKey, ExecutableQueryPlan, FieldPath, FilterExpr, IndexNestedRelationItem,
     IndexNestedRelationProjection, IndexProjectedValue, IndexQuery, IndexQueryItem, IndexQueryPage,
-    IndexRecord, IndexRelationIdentity, IndexValue, LinkCardinality, LinkName, ManyOrderAggregate, OrderDirection,
-    OrderExpr, Pagination, PlannedField, SchemaRegistry, application::matching_child_predicates,
+    IndexRecord, IndexRelationIdentity, IndexValue, LinkCardinality, LinkName, ManyOrderAggregate,
+    OrderDirection, OrderExpr, Pagination, PlannedField, SchemaRegistry,
+    application::matching_child_predicates,
 };
 
 pub(super) struct ReferenceFixture<'a> {
@@ -248,30 +249,41 @@ impl<'a> ReferenceFixture<'a> {
     }
 
     fn matches_filter(&self, record: &IndexRecord, filter: &FilterExpr) -> bool {
-        self.matches_filter_on(record, filter, false)
+        self.matches_filter_on(record, filter, 0)
     }
 
-    fn matches_filter_on(&self, record: &IndexRecord, filter: &FilterExpr, scoped: bool) -> bool {
+    fn matches_filter_on(
+        &self,
+        record: &IndexRecord,
+        filter: &FilterExpr,
+        scope_depth: usize,
+    ) -> bool {
         let values = |path: &FieldPath| {
-            if scoped {
-                record.fields.get(path.field()).into_iter().collect()
-            } else {
-                self.values_for_path(record, path)
-            }
+            self.relation_chains(record, &path.links()[scope_depth..])
+                .into_iter()
+                .filter_map(|chain| {
+                    chain
+                        .last()
+                        .copied()
+                        .unwrap_or(record)
+                        .fields
+                        .get(path.field())
+                })
+                .collect::<Vec<_>>()
         };
         match filter {
             FilterExpr::AnyLinked { link, predicate } => self
                 .relation_chains(record, std::slice::from_ref(link))
                 .iter()
                 .filter_map(|chain| chain.last())
-                .any(|target| self.matches_filter_on(target, predicate, true)),
+                .any(|target| self.matches_filter_on(target, predicate, scope_depth + 1)),
             FilterExpr::And(children) => children
                 .iter()
-                .all(|child| self.matches_filter_on(record, child, scoped)),
+                .all(|child| self.matches_filter_on(record, child, scope_depth)),
             FilterExpr::Or(children) => children
                 .iter()
-                .any(|child| self.matches_filter_on(record, child, scoped)),
-            FilterExpr::Not(child) => !self.matches_filter_on(record, child, scoped),
+                .any(|child| self.matches_filter_on(record, child, scope_depth)),
+            FilterExpr::Not(child) => !self.matches_filter_on(record, child, scope_depth),
             FilterExpr::Eq(path, expected) => {
                 values(path).into_iter().any(|value| value == expected)
             }
@@ -350,15 +362,23 @@ impl<'a> ReferenceFixture<'a> {
         let mut schema = &query.schema;
         let mut last_many_hop = 0;
         for (index, name) in order.field.links().iter().enumerate() {
-            let link = self.registry.get(schema).unwrap().schema.links.iter()
-                .find(|link| link.name == *name).unwrap();
+            let link = self
+                .registry
+                .get(schema)
+                .unwrap()
+                .schema
+                .links
+                .iter()
+                .find(|link| link.name == *name)
+                .unwrap();
             if link.cardinality == LinkCardinality::Many {
                 last_many_hop = index + 1;
             }
             schema = &link.target_schema;
         }
-        let predicates = matching_child_predicates(query.filter.as_ref(), &order.field, last_many_hop)
-            .expect("the reference query's scoped aggregate should validate");
+        let predicates =
+            matching_child_predicates(query.filter.as_ref(), &order.field, last_many_hop)
+                .expect("the reference query's scoped aggregate should validate");
         let values = self
             .relation_chains(record, order.field.links())
             .into_iter()
@@ -366,7 +386,10 @@ impl<'a> ReferenceFixture<'a> {
                 chain
                     .iter()
                     .zip(&predicates)
-                    .all(|(target, filter)| self.matches_filter_on(target, filter, true))
+                    .enumerate()
+                    .all(|(index, (target, filter))| {
+                        self.matches_filter_on(target, filter, index + 1)
+                    })
             })
             .filter_map(|chain| chain.last()?.fields.get(order.field.field()))
             .filter(|value| !matches!(value, IndexValue::Null));

@@ -4,11 +4,12 @@ set -euo pipefail
 umask 077
 
 if [[ ${1:-} == --help && $# == 1 ]]; then
-  printf '%s\n' 'Usage: bash scripts/verify/run-index-m8-evidence.sh [--price | --inventory | --scale]' \
+  printf '%s\n' 'Usage: bash scripts/verify/run-index-m8-evidence.sh [--price | --inventory | --scale | --commerce-load]' \
     'Uses a temporary PostgreSQL cluster (initdb, pg_ctl, psql), or the explicitly' \
     'supplied RUSTOK_INDEX_TEST_DATABASE_URL for a disposable PostgreSQL database.' \
     'Without an option, runs commerce and independent-store checks on disposable PostgreSQL.' \
     'For an explicit test URL, full runs also require CREATE DATABASE on that stand.' \
+    '--commerce-load adds parallel Product/Pricing/Inventory/Marketplace cursor journeys.' \
     '--scale also runs the 100k-row Index storage benchmark on temporary PostgreSQL.' \
     'Logs: target/verification/index-m8-*/ (override RUSTOK_INDEX_M8_OUTPUT_DIR).'
   exit 0
@@ -18,11 +19,14 @@ if (( $# > 1 )); then
   exit 2
 fi
 bench=false
+commerce_load=false
+unset RUSTOK_INDEX_M8_COMMERCE_LOAD
 case "${1:-}" in
   "") scope=commerce ;;
   --price) scope=price ;;
   --inventory) scope=inventory ;;
   --scale) scope=commerce; bench=true ;;
+  --commerce-load) scope=commerce; commerce_load=true ;;
   *) echo 'Unexpected argument; use --help.' >&2; exit 2 ;;
 esac
 
@@ -137,9 +141,14 @@ if [[ $scope != inventory ]]; then
   if [[ $scope == commerce ]]; then
     price_features+=,mod-inventory,mod-marketplace_listing
   fi
+  price_args=(--skip postgres_full_commerce_query_under_bounded_load)
+  if [[ $commerce_load == true ]]; then
+    export RUSTOK_INDEX_M8_COMMERCE_LOAD=1
+    price_args=(--show-output)
+  fi
   run_phase 'Product/Pricing owners, saved Price links, channel stock and seller match' price-chain \
     cargo test --locked -p rustok-distribution --features "$price_features" \
-      --test product_linked_target_availability_equivalence_postgres -- --include-ignored --test-threads=1
+      --test product_linked_target_availability_equivalence_postgres -- --include-ignored --test-threads=1 "${price_args[@]}"
   grep -Fx 'test current_price_order::current_price_orders_products_by_the_matching_variant_minimum ... ok' \
     "$output/price-chain.log" >/dev/null
 fi
@@ -165,6 +174,13 @@ if [[ $scope == commerce ]]; then
     cargo test --locked -p rustok-marketplace-listing --lib -- --include-ignored --test-threads=1
   grep -Fx 'test buyer_seller_match_tests::postgres_buyer_match_keeps_seller_scope_and_current_terms_separate_from_admin_reads ... ok' \
     "$output/marketplace-buyer.log" >/dev/null
+fi
+
+if [[ $commerce_load == true ]]; then
+  phase='M8 full commerce load results'
+  grep -E '^M8_COMMERCE_LOAD wave=(baseline|after_changes) ' "$output/price-chain.log" >"$output/commerce-load.txt"
+  [[ $(grep -c '^M8_COMMERCE_LOAD wave=baseline ' "$output/commerce-load.txt") == 1 ]]
+  [[ $(grep -c '^M8_COMMERCE_LOAD wave=after_changes ' "$output/commerce-load.txt") == 1 ]]
 fi
 
 if [[ $bench == true ]]; then

@@ -4,8 +4,10 @@ mod aws_sts;
 mod credential_broker;
 mod credential_issuance;
 mod principal_registry;
+pub(crate) mod principal_purpose;
 pub use aws_sts::{
     AwsStsBootstrapCredentials, AwsStsCli, AwsStsGenerationCredential, AwsStsGenerationPlan,
+    AwsStsRestoreVersionIssuer,
 };
 pub use credential_broker::{
     StorageCredentialDispatchOutcome, StorageCredentialDispatchRecord, StorageCredentialProvider,

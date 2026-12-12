@@ -98,17 +98,13 @@ class VersionTests(unittest.TestCase):
             with self.assertRaises(m.Error):
                 m.read_plan("-", digest)
 
-    def test_single_version_removal_and_no_blind_replay(self):
+    def test_read_only_inspection_distinguishes_unchanged_and_exact_absence(self):
         aws = Fake()
         plan = self.plan(aws)
-        self.assertEqual(m.apply(aws, plan, self.journal)["status"], "selected_version_absent")
-        self.assertEqual(aws.deletes(), [["--key="+KEY, "--version-id=v1"]])
-        self.assertEqual(len(aws.versions), 1)
-        self.assertEqual(len(aws.markers), 2)
+        self.assertEqual(m.inspect(aws, plan)["status"], "unchanged")
+        aws.versions = [row for row in aws.versions if row["VersionId"] != "v1"]
         self.assertEqual(m.inspect(aws, plan)["status"], "selected_version_absent")
-        with self.assertRaises(m.Error):
-            m.apply(aws, plan, self.journal)
-        self.assertEqual(len(aws.deletes()), 1)
+        self.assertFalse(aws.deletes())
 
     def test_markers_only_after_all_payload_versions(self):
         aws = Fake()
@@ -116,10 +112,12 @@ class VersionTests(unittest.TestCase):
             self.plan(aws, "m2", "delete_marker")
         aws.versions = []
         plan = self.plan(aws, "m1", "delete_marker")
-        report = m.apply(aws, plan, self.journal)
+        aws.markers.pop(0)
+        aws.markers[0]["IsLatest"] = True
+        report = m.inspect(aws, plan)
         self.assertEqual(report["status"], "selected_version_absent")
-        self.assertTrue(aws.markers[0]["IsLatest"])
         self.assertFalse(report["finalization_authority"])
+        self.assertFalse(aws.deletes())
 
     def test_protection_current_upload_and_null_fail_closed(self):
         for field, value in (
@@ -139,92 +137,36 @@ class VersionTests(unittest.TestCase):
         with self.assertRaises(m.Error):
             self.plan(aws, "null")
 
-    def test_drift_and_uncertain_result(self):
+    def test_drift_is_not_exact_absence(self):
         aws = Fake()
         plan = self.plan(aws)
-        aws.versions.append({"Key": KEY, "VersionId": "new", "IsLatest": False, "Size": 9})
+        aws.versions.append({"Key": KEY, "VersionId": "new", "IsLatest": False, "Size": 5})
         with self.assertRaises(m.Error):
-            m.apply(aws, plan, self.journal)
+            m.inspect(aws, plan)
         self.assertFalse(aws.deletes())
-        aws = Fake()
-        plan = self.plan(aws)
-        aws.uncertain = True
-        with self.assertRaises(m.Error):
-            m.apply(aws, plan, self.journal)
-        self.assertEqual(m.inspect(aws, plan)["status"], "selected_version_absent")
-        self.assertEqual(len(aws.deletes()), 1)
 
-    def test_uncertain_before_effect_blocks_same_version_even_with_new_plan(self):
-        aws = Fake()
-        plan = self.plan(aws)
-        original = aws.call
+    def test_cli_has_no_mutating_apply_action(self):
+        self.assertFalse(hasattr(m, "apply"))
+        with patch.object(m.sys, "argv", ["version-maintenance", "apply"]):
+            with self.assertRaises(SystemExit) as exc:
+                m.main()
+        self.assertEqual(exc.exception.code, 2)
 
-        def no_effect(op, options=(), absent=None):
-            if op == "delete-object":
-                aws.calls.append((op, list(options)))
-                raise m.Error("uncertain before effect")
-            return original(op, options, absent)
-
-        with patch.object(aws, "call", side_effect=no_effect):
-            with self.assertRaises(m.Error):
-                m.apply(aws, plan, self.journal)
-        self.assertEqual(m.inspect(aws, plan)["status"], "unchanged")
-        aws.versions.append({"Key": KEY, "VersionId": "v3", "IsLatest": False, "Size": 5})
-        revised = self.plan(aws)
-        self.assertNotEqual(plan, revised)
-        with self.assertRaisesRegex(m.Error, "already attempted"):
-            m.apply(aws, revised, self.journal)
-        self.assertEqual(len(aws.deletes()), 1)
-        self.assertEqual(len(list(self.journal.glob("*.intent.json"))), 1)
-        self.assertFalse(list(self.journal.glob("*.receipt.json")))
-
-    def test_intent_is_exclusive_and_precedes_provider_call(self):
-        aws = Fake()
-        plan = self.plan(aws)
-        original = aws.call
-
-        def competing(op, options=(), absent=None):
-            if op == "delete-object":
-                self.assertEqual(len(list(self.journal.glob("*.intent.json"))), 1)
-                with self.assertRaisesRegex(m.Error, "already attempted"):
-                    m.apply(aws, plan, self.journal)
-            return original(op, options, absent)
-
-        with patch.object(aws, "call", side_effect=competing):
-            m.apply(aws, plan, self.journal)
-        self.assertEqual(len(aws.deletes()), 1)
-        self.assertEqual(len(list(self.journal.glob("*.receipt.json"))), 1)
-
-    def test_failed_intent_sync_never_calls_aws_delete(self):
-        aws = Fake()
-        plan = self.plan(aws)
+    def test_seal_sync_failure_retains_seal(self):
         real_sync = m.os.fsync
 
         def sync(fd):
             if not m.stat.S_ISDIR(m.os.fstat(fd).st_mode):
-                raise OSError("intent sync failed")
+                raise OSError("seal sync failed")
             return real_sync(fd)
 
         with patch.object(m.os, "fsync", side_effect=sync):
             with self.assertRaises(OSError):
-                m.apply(aws, plan, self.journal)
-        self.assertFalse(aws.deletes())
-        with self.assertRaisesRegex(m.Error, "already attempted"):
-            m.apply(aws, plan, self.journal)
-        self.assertFalse(aws.deletes())
+                m.seal_journal(self.journal)
+        self.assertTrue((self.journal / m.SEAL).exists())
+        self.assertEqual(m.seal_journal(self.journal)["records"], [])
 
-    def test_receipt_only_history_blocks_dispatch(self):
-        aws = Fake()
-        plan = self.plan(aws)
-        stem = m._i._m._shared.digest(m.journal_identity(plan)).split(":", 1)[1]
-        receipt = self.journal / (stem + ".receipt.json")
-        receipt.touch(mode=0o600)
-        with self.assertRaisesRegex(m.Error, "already attempted"):
-            m.apply(aws, plan, self.journal)
-        self.assertFalse(aws.deletes())
-        self.assertFalse(list(self.journal.glob("*.intent.json")))
-
-    def test_seal_exports_partial_and_receipt_only_history_and_blocks_new_effects(self):
+    def test_seal_exports_partial_and_receipt_only_history(self):
         aws = Fake()
         plan = self.plan(aws)
         stem = m._i._m._shared.digest(m.journal_identity(plan)).split(":", 1)[1]
@@ -243,8 +185,6 @@ class VersionTests(unittest.TestCase):
         self.assertIn({"identity_sha256": "sha256:" + stem, "record": "intent",
                        "record_digest": "sha256:" + hashlib.sha256(b"").hexdigest(),
                        "size": 0}, exported["records"])
-        with self.assertRaisesRegex(m.Error, "sealed"):
-            m.apply(aws, self.plan(aws, "v2"), self.journal)
         self.assertFalse(aws.deletes())
 
     def test_seal_failure_is_fail_closed_and_preserves_records(self):
@@ -255,8 +195,6 @@ class VersionTests(unittest.TestCase):
             m.seal_journal(self.journal)
         self.assertTrue((self.journal / m.SEAL).exists())
         self.assertTrue(unknown.exists())
-        with self.assertRaisesRegex(m.Error, "sealed"):
-            m.apply(aws, self.plan(aws), self.journal)
         self.assertFalse(aws.deletes())
 
     def test_seal_rejects_symlink_and_concurrent_dispatch(self):
@@ -271,13 +209,10 @@ class VersionTests(unittest.TestCase):
             m.seal_journal(self.journal)
         self.assertTrue((self.journal / m.SEAL).exists())
 
-    def test_invalid_journal_directory_refuses_delete(self):
-        aws = Fake()
-        plan = self.plan(aws)
+    def test_invalid_journal_directory_refuses_export(self):
         self.journal.chmod(0o755)
         with self.assertRaises(m.Error):
-            m.apply(aws, plan, self.journal)
-        self.assertFalse(aws.deletes())
+            m.seal_journal(self.journal)
 
     def test_access_denial_is_not_absent_lock(self):
         aws = Fake()

@@ -90,7 +90,9 @@ pub enum QueryValidationError {
     },
     #[error("scoped filter requires a many-cardinality link: {0}")]
     ScopedFilterRequiresManyLink(LinkName),
-    #[error("field path {path:?} does not identify the current scope ending in {link}")]
+    #[error(
+        "field path {path:?} must stay within scope {link} and traverse only one-cardinality links beyond it"
+    )]
     ScopedFilterPath { link: LinkName, path: FieldPath },
     #[error("filter value does not match field {field} on schema {schema}")]
     InvalidFilterValue { schema: SchemaRef, field: FieldName },
@@ -297,7 +299,9 @@ impl SchemaRegistry {
     ) -> Result<(), QueryValidationError> {
         if let Some(link) = scope_path.last()
             && let Some(path) = filter.leaf_path()
-            && path.links() != scope_path
+            && (!path.links().starts_with(scope_path)
+                || (path.links().len() > scope_path.len()
+                    && self.resolve_field(root, path)?.last_many_hop > scope_path.len()))
         {
             return Err(QueryValidationError::ScopedFilterPath {
                 link: link.clone(),

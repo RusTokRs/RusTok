@@ -1,10 +1,9 @@
 use std::future::Future;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use async_trait::async_trait;
-use moka::Expiry;
-use moka::future::Cache;
+use rustok_cache::LocalCache;
 use rustok_core::ModuleRegistry;
 use sha2::{Digest, Sha256};
 
@@ -39,38 +38,6 @@ impl CachedRegistryModule {
     }
 }
 
-type RegistryModuleKey = String;
-
-struct RegistryModuleExpiry {
-    positive_ttl: Duration,
-    negative_ttl: Duration,
-}
-
-impl Expiry<RegistryModuleKey, Arc<CachedRegistryModule>> for RegistryModuleExpiry {
-    fn expire_after_create(
-        &self,
-        _key: &RegistryModuleKey,
-        value: &Arc<CachedRegistryModule>,
-        _created_at: Instant,
-    ) -> Option<Duration> {
-        Some(if value.module.is_some() {
-            self.positive_ttl
-        } else {
-            self.negative_ttl
-        })
-    }
-
-    fn expire_after_update(
-        &self,
-        _key: &RegistryModuleKey,
-        value: &Arc<CachedRegistryModule>,
-        _updated_at: Instant,
-        _duration_until_expiry: Option<Duration>,
-    ) -> Option<Duration> {
-        self.expire_after_create(_key, value, _updated_at)
-    }
-}
-
 fn cached_registry_module_weight(key: &str, value: &Arc<CachedRegistryModule>) -> u32 {
     key.len()
         .saturating_add(value.estimated_bytes)
@@ -82,7 +49,7 @@ fn cached_registry_module_weight(key: &str, value: &Arc<CachedRegistryModule>) -
 /// adding a bounded, single-flight cache for module-detail requests.
 pub struct HardenedRegistryMarketplaceProvider {
     inner: Arc<base::HardenedRegistryMarketplaceProvider>,
-    module_cache: Cache<String, Arc<CachedRegistryModule>>,
+    module_cache: LocalCache<String, Arc<CachedRegistryModule>>,
 }
 
 impl HardenedRegistryMarketplaceProvider {
@@ -114,16 +81,7 @@ impl HardenedRegistryMarketplaceProvider {
         negative_ttl: Duration,
         maximum_weight: u64,
     ) -> Self {
-        let positive_ttl = positive_ttl.max(Duration::from_millis(1));
-        let negative_ttl = negative_ttl.max(Duration::from_millis(1)).min(positive_ttl);
-        let module_cache = Cache::<String, Arc<CachedRegistryModule>>::builder()
-            .weigher(|key, value| cached_registry_module_weight(key, value))
-            .max_capacity(maximum_weight.max(1))
-            .expire_after(RegistryModuleExpiry {
-                positive_ttl,
-                negative_ttl,
-            })
-            .build();
+        let module_cache = registry_module_cache(positive_ttl, negative_ttl, maximum_weight);
         Self {
             inner: Arc::new(inner),
             module_cache,
@@ -171,8 +129,28 @@ impl MarketplaceCatalogProvider for HardenedRegistryMarketplaceProvider {
     }
 }
 
+fn registry_module_cache(
+    positive_ttl: Duration,
+    negative_ttl: Duration,
+    maximum_weight: u64,
+) -> LocalCache<String, Arc<CachedRegistryModule>> {
+    let positive_ttl = positive_ttl.max(Duration::from_millis(1));
+    let negative_ttl = negative_ttl.max(Duration::from_millis(1)).min(positive_ttl);
+    LocalCache::weighted_with_value_ttl(
+        maximum_weight,
+        |key: &String, value| cached_registry_module_weight(key, value),
+        move |value| {
+            if value.module.is_some() {
+                positive_ttl
+            } else {
+                negative_ttl
+            }
+        },
+    )
+}
+
 async fn load_module_detail<F, Fut>(
-    cache: &Cache<String, Arc<CachedRegistryModule>>,
+    cache: &LocalCache<String, Arc<CachedRegistryModule>>,
     cache_key: String,
     loader: F,
 ) -> anyhow::Result<Arc<CachedRegistryModule>>
@@ -320,15 +298,8 @@ mod wrapper_tests {
     fn detail_cache(
         positive_ttl: Duration,
         negative_ttl: Duration,
-    ) -> Cache<String, Arc<CachedRegistryModule>> {
-        Cache::<String, Arc<CachedRegistryModule>>::builder()
-            .weigher(|key, value| cached_registry_module_weight(key, value))
-            .max_capacity(1024 * 1024)
-            .expire_after(RegistryModuleExpiry {
-                positive_ttl,
-                negative_ttl,
-            })
-            .build()
+    ) -> LocalCache<String, Arc<CachedRegistryModule>> {
+        registry_module_cache(positive_ttl, negative_ttl, 1024 * 1024)
     }
 
     #[test]
@@ -400,7 +371,7 @@ mod wrapper_tests {
             .await
             .unwrap();
             tokio::time::sleep(Duration::from_millis(25)).await;
-            cache.run_pending_tasks().await;
+            cache.settle_maintenance().await;
         }
         assert_eq!(calls.load(Ordering::SeqCst), 2);
     }

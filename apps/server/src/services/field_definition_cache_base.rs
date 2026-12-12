@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures_util::FutureExt;
-use moka::future::Cache;
+use rustok_cache::LocalCache;
 use rustok_core::{EventBus, EventConsumerRuntime};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
@@ -37,7 +37,7 @@ struct FieldDefinitionCacheGenerationState {
 
 #[derive(Clone)]
 pub struct FieldDefinitionCache {
-    inner: Cache<(Uuid, String), FieldDefinitionCacheEntry>,
+    inner: LocalCache<(Uuid, String), FieldDefinitionCacheEntry>,
     generations: Arc<Mutex<FieldDefinitionCacheGenerationState>>,
 }
 
@@ -127,11 +127,11 @@ impl FieldDefinitionCache {
     }
 
     fn with_max_weight(max_weight_bytes: u64) -> Self {
-        let inner = Cache::builder()
-            .time_to_live(FIELD_DEFINITION_CACHE_TTL)
-            .weigher(field_definition_entry_weight)
-            .max_capacity(max_weight_bytes)
-            .build();
+        let inner = LocalCache::weighted(
+            FIELD_DEFINITION_CACHE_TTL,
+            max_weight_bytes,
+            field_definition_entry_weight,
+        );
 
         Self {
             inner,
@@ -212,7 +212,7 @@ impl FieldDefinitionCache {
             generations.cache_epoch = generations.cache_epoch.wrapping_add(1);
             generations.keys.clear();
         }
-        self.inner.invalidate_all();
+        self.inner.invalidate_all_now();
     }
 
     pub fn generation(&self, tenant_id: Uuid, entity_type: &str) -> u64 {
@@ -524,7 +524,7 @@ mod tests {
         row.description = Some(json!({"en": "x".repeat(2_048)}));
 
         cache.set(tenant_id, "user", vec![row]).await;
-        cache.inner.run_pending_tasks().await;
+        cache.inner.settle_maintenance().await;
 
         assert!(cache.get(tenant_id, "user").await.is_none());
     }

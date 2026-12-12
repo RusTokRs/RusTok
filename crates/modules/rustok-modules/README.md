@@ -536,8 +536,52 @@ A permanent global version identity and per-restore pending gate prevent
 cooperating executors from resubmitting. Production dispatch integration and
 provider evidence authentication remain open.
 
-The offline owner version broker now consumes a reviewed plan and pinned
-AWS/Python installation, commits the single-use admission privately, then
-invokes the existing exact-version script once using explicit temporary
-credentials. Its return is only a local observation; production verifier,
-credential isolation and legacy journal cutover remain open.
+The owner version broker consumes a reviewed plan and pinned AWS/Python
+installation, commits single-use admission, then requests attempt-bound
+temporary credentials from a concrete one-shot STS issuer, independently
+authorized by a default-deny host policy. Python only inspects;
+Rust alone submits the exact version DELETE and validates acknowledgement and
+expected absence. Its return is not settlement. The exact STS request digest is committed with admission. The session
+policy explicitly denies other actions/resources/versions; bucket metadata
+inspection remains bucket-wide, no payload reads. Production verifier,
+IAM deployment/administrator isolation and process containment remain open.
+
+Modules now imports the complete independently attested sealed inventory
+in one immutable global transaction. Every filename hash consumes its
+physical identity even for partial or receipt-only records. New physical
+dispatch and S3 finalization fail closed before import. Import never settles
+old effects or grants credentials. Production completeness attestation,
+owner-only database/credential isolation and provider verification remain
+open. Direct CLI apply is removed; old binaries still require IAM exclusion.
+
+The AWS generation and restore maintenance adapters share a Linux-only
+bounded subprocess transport. Each invocation owns a new process group;
+error, cancellation and timeout signal the group before the leader can be
+reaped, and successful calls also kill residual group members. Direct child
+reaping is explicit on normal/error paths, best effort on dropped futures.
+This does not contain processes that escape the group, prove remote requests
+stopped or survive abrupt host/process death. Independent deployment process
+containment, credential revocation and provider evidence remain required.
+
+The concrete restore STS issuer requires the reviewed S3 writer-fence plan.
+It binds the exact restore selection, role ARN/ID/trust, additive Denies and
+canonical fence digest before admission, then checks the entire live bucket
+policy before and after AssumeRole. Bootstrap requires read-only
+GetBucketPolicy on the target bucket. Policy drift consumes admission without
+dispatch. Canonical fence JSON is restricted to printable ASCII and integers;
+unsupported representations fail closed. Readback is not independent proof
+of propagation, administrator exclusion or retirement of old credentials.
+The independent authorizer remains mandatory.
+
+Storage IAM identity purposes are now globally permanent in the owner DB.
+Migration imports existing legacy/generation identity commitments, including
+retired registrations, and mirrors subsequent registrations atomically.
+Concrete AWS generation issuance claims a distinct generation issuer;
+restore admission binds distinct restore cleanup/issuer roles in its
+transaction. All use the same canonical account/immutable-role-ID digest.
+The registry is a non-serving classification, not provider authorization,
+retirement, or revocation. Pre-migration unrecorded issuer identities and
+noncanonical historical commitments require independently authenticated
+inventory; older binaries and external STS clients must remain fenced.
+A recreated role is a new immutable identity, not authorization to replace
+an existing reviewed ARN/RoleId fence or to inherit prior permissions.

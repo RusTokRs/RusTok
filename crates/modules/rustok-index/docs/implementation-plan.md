@@ -495,7 +495,9 @@ needed for Direct.
       and blue/42 the scoped red/42 query returns zero. Add red/42 and expect one
       product. A cheaper unmatched variant cannot determine its matching minimum price.
       Ordinary queries support `FilterExpr::AnyLinked` on a declared many-link
-      of the current entity, including nested scopes. They preserve independent
+      of the current entity, including nested scopes. Scalar predicates may
+      follow one-cardinality links from the bound child; further many-links
+      still require an explicit scope. They preserve independent
       `And`, match page and exact-count semantics, and keep projections
       unfiltered by the match. Explicit `MIN`/`MAX` uses values from the
       matching chain when every hop through the final many-link has one mandatory
@@ -662,6 +664,9 @@ needed for Direct.
       or keep a withdrawn listing in the result. This is a fixed comparison,
       not admission of a live buyer route or a Marketplace offer projection.
       Do not derive eligibility from the Product seller field.
+
+      See the [combined load profile](#m8---commerce-scale-slice) for the
+      bounded composition under concurrent readers.
 
 ### M9 after acceptance — admit extensions by use case
 
@@ -1139,21 +1144,39 @@ all active scoped rows before success. The server accepts explicit opt-in
 scopes, and an explicit backfill ID enrolls a channel in ModuleWork. The
 worker saves each bounded page and its durable checkpoint atomically and
 resumes that ID after restart; Events still covers changes behind the cursor.
-Large warehouse fan-out, separate stores and serving admission remain open;
-the mounted storefront stays Direct. The fixed Product owner
-category selection can be combined with channel, positive stock, selected
-seller and price order in the same comparison. For repeatable cardinality evidence use
-`bash scripts/verify/run-index-m8-evidence.sh --scale`: the same run adds
-the generic 100k-row PostgreSQL Index storage benchmark and retains its
-JSON report. This measures the selected Index layout with generated
-Product/Variant/Channel links, not production storefront load or the
-latency of a remote marketplace owner. See the proposed
+Large warehouse fan-out, cross-store commerce publication and serving admission
+remain open; the mounted storefront stays Direct.
+
+Run `bash scripts/verify/run-index-m8-evidence.sh --commerce-load` for the
+broad suite plus the bounded combined-query profile. It uses native Product
+category reads, current Marketplace terms, Inventory stock in the Index read
+snapshot, and persisted Pricing links. Index applies the exact Decimal
+ceiling through Variant → Price inside the same scope as seller and stock.
+The same current Price link drives filtering and ordering before pagination and
+exact count, in one market, channel and currency. Pricing publishes these
+base-price rows but does not prefilter the measured request.
+The disposable fixture runs `ANALYZE` after loading owner and Index tables:
+without current planner statistics the eight-client run hit Index's unchanged
+two-second page statement limit. Eight clients use independent PostgreSQL
+sessions, with 512 indexed Products and a complete 128-Variant category batch. Every journey checks exact totals, full
+ordering and Decimal cursor values. The second wave follows a price update,
+a seller listing suspension and a warehouse scope change with no quantity
+adjustment. These waves do not assert a shared snapshot across owner calls or
+pages. The `commerce-load.txt` report includes p50/p95 per complete cursor
+journey, not per HTTP request. The reference profile uses PostgreSQL 16.16 / C.UTF-8 with 80 journeys
+and 360 Index pages across the two waves. Exact totals were 61 and 77;
+journey p95 was 453 ms and 480 ms, respectively, on the reference stand
+after the compiler started reusing one aggregate sort key per Product.
+The separate `--scale` profile measures the generic 100k-row Index
+layout. Neither is a production capacity or latency claim. See the
 [M8 execution sequence](#m8-after-acceptance--preserve-combinations-and-test-other-strategies).
 
 - [ ] Add Pricing, Inventory, Category, Collection, Tags, Region/Currency, and
       Marketplace Seller schemas/sources.
-- [ ] Filter by price, stock, category, channel, and seller in one query.
-- [ ] Add cardinality and load benchmarks.
+- [x] Filter the bounded embedded comparison by price, stock, category,
+      channel, and seller before ordering, pagination and count. Product and
+      Marketplace still supply the bounded category and seller selections.
+- [x] Add cardinality and load benchmarks.
 
 ### M9 - Content, Flex, and extension schemas
 

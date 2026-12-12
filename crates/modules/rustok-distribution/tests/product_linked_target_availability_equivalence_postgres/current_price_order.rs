@@ -35,6 +35,10 @@ mod channel_stock_order;
 #[path = "federated_commerce.rs"]
 mod federated_commerce;
 
+#[cfg(all(feature = "mod-inventory", feature = "mod-marketplace_listing"))]
+#[path = "commerce_load.rs"]
+mod commerce_load;
+
 const CHANNEL: &str = "alpha";
 const CURRENCY: &str = "USD";
 
@@ -905,6 +909,42 @@ async fn build_stored_price_product_query(
     context: &PortContext,
     allowed: &[Uuid],
 ) -> TestResult<(PostgresIndexQueryPort, IndexQuery)> {
+    let product = PostgresProductVariantReplay::new(database.source.clone());
+    let owners = product
+        .scan_variant_replay(
+            context
+                .clone()
+                .with_claim(PRODUCT_VARIANT_REPLAY_READ_CLAIM),
+            ProductVariantReplayScan {
+                after_variant_id: None,
+                limit: 8,
+            },
+        )
+        .await?;
+    assert!(
+        owners.next_after_variant_id.is_none(),
+        "fixture membership must fit the owner page"
+    );
+    let mut members = Vec::new();
+    for row in owners.entries {
+        assert_eq!(row.tenant_id, TENANT_ID);
+        let ProductVariantReplayState::Live(owner_row) = row.state else {
+            return Err("fixture Variant must be live in Product".into());
+        };
+        members.push((owner_row.product_id, row.variant_id));
+    }
+    assert_eq!(
+        members.iter().map(|row| row.0).collect::<BTreeSet<_>>(),
+        BTreeSet::from([PRODUCT_A_ID, PRODUCT_B_ID]),
+    );
+    build_stored_price_product_query_for_members(database, allowed, members).await
+}
+
+async fn build_stored_price_product_query_for_members(
+    database: &TestDatabase,
+    allowed: &[Uuid],
+    members: Vec<(Uuid, Uuid)>,
+) -> TestResult<(PostgresIndexQueryPort, IndexQuery)> {
     let root_schema = comparison_schema("product-price-order")?;
     let scope_schema = base_price_link_index_schema()?;
     let scopes = LinkName::new("price_scopes")?;
@@ -939,46 +979,17 @@ async fn build_stored_price_product_query(
     PostgresSchemaRegistrationStore::new(database.mutation.clone())
         .register(TENANT_ID, &root)
         .await?;
-    let product = PostgresProductVariantReplay::new(database.source.clone());
-    let owners = product
-        .scan_variant_replay(
-            context
-                .clone()
-                .with_claim(PRODUCT_VARIANT_REPLAY_READ_CLAIM),
-            ProductVariantReplayScan {
-                after_variant_id: None,
-                limit: 8,
-            },
-        )
-        .await?;
-    assert!(
-        owners.next_after_variant_id.is_none(),
-        "fixture membership must fit the owner page"
-    );
     let mut products = BTreeMap::<Uuid, Vec<LinkedEntityKey>>::new();
-    for row in owners.entries {
-        assert_eq!(row.tenant_id, TENANT_ID);
-        let ProductVariantReplayState::Live(owner_row) = row.state else {
-            return Err("fixture Variant must be live in Product".into());
-        };
+    for (product_id, variant_id) in members {
         products
-            .entry(owner_row.product_id)
+            .entry(product_id)
             .or_default()
             .push(LinkedEntityKey {
                 schema: scope_schema.reference.clone(),
-                entity_id: base_price_index_entity_id(
-                    row.variant_id,
-                    CHANNEL_A_ID,
-                    CHANNEL,
-                    CURRENCY,
-                ),
+                entity_id: base_price_index_entity_id(variant_id, CHANNEL_A_ID, CHANNEL, CURRENCY),
                 locale: None,
             });
     }
-    assert_eq!(
-        products.keys().copied().collect::<Vec<_>>(),
-        [PRODUCT_A_ID, PRODUCT_B_ID]
-    );
     let store = PostgresMutationStore::new(database.mutation.clone());
     for (product_id, targets) in products {
         store
@@ -1018,7 +1029,7 @@ async fn build_stored_price_product_query(
         },
         schema: root_schema,
         fields: vec![FieldPath::new(id)],
-        filter: Some(stored_price_scope(scopes.clone(), allowed)?),
+        filter: Some(stored_price_scope(scopes.clone(), allowed, None)?),
         order_by: vec![OrderExpr {
             field: FieldPath::linked([scopes, price], FieldName::new("amount")?),
             direction: OrderDirection::MinAsc,
@@ -1039,25 +1050,39 @@ async fn build_stored_price_product_query(
     ))
 }
 
-fn stored_price_scope(scopes: LinkName, allowed: &[Uuid]) -> TestResult<FilterExpr> {
+fn stored_price_scope(
+    scopes: LinkName,
+    allowed: &[Uuid],
+    ceiling: Option<Decimal>,
+) -> TestResult<FilterExpr> {
     let field = |name| FieldName::new(name).map(|field| FieldPath::linked([scopes.clone()], field));
+    let mut predicates = vec![
+        FilterExpr::In(
+            field("variant_id")?,
+            allowed.iter().copied().map(IndexValue::Uuid).collect(),
+        ),
+        FilterExpr::Eq(field("channel_id")?, IndexValue::Uuid(CHANNEL_A_ID)),
+        FilterExpr::Eq(
+            field("channel_slug")?,
+            IndexValue::String(CHANNEL.to_owned()),
+        ),
+        FilterExpr::Eq(
+            field("currency_code")?,
+            IndexValue::String(CURRENCY.to_owned()),
+        ),
+    ];
+    if let Some(ceiling) = ceiling {
+        predicates.push(FilterExpr::Lte(
+            FieldPath::linked(
+                [scopes.clone(), LinkName::new("price")?],
+                FieldName::new("amount")?,
+            ),
+            IndexValue::Decimal(ceiling),
+        ));
+    }
     Ok(FilterExpr::AnyLinked {
-        link: scopes.clone(),
-        predicate: Box::new(FilterExpr::And(vec![
-            FilterExpr::In(
-                field("variant_id")?,
-                allowed.iter().copied().map(IndexValue::Uuid).collect(),
-            ),
-            FilterExpr::Eq(field("channel_id")?, IndexValue::Uuid(CHANNEL_A_ID)),
-            FilterExpr::Eq(
-                field("channel_slug")?,
-                IndexValue::String(CHANNEL.to_owned()),
-            ),
-            FilterExpr::Eq(
-                field("currency_code")?,
-                IndexValue::String(CURRENCY.to_owned()),
-            ),
-        ])),
+        link: scopes,
+        predicate: Box::new(FilterExpr::And(predicates)),
     })
 }
 

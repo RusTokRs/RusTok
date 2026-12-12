@@ -94,12 +94,7 @@ async fn tenant_cache_rejects_mismatched_and_disabled_payloads_on_real_hits() {
     let service = CacheService::from_url(None);
     // Use private in-memory backends, independently of runtime Redis and
     // process-wide generation state. The production typed loader is unchanged.
-    #[allow(unused_mut)]
-    let mut metrics = TenantCacheMetricsStore::new(&service);
-    #[cfg(feature = "redis-cache")]
-    {
-        metrics.redis_client = None;
-    }
+    let metrics = TenantCacheMetricsStore::default();
     let infra = TenantCacheInfrastructure {
         tenant_cache: service.memory_backend(TENANT_CACHE_TTL, 32),
         tenant_negative_cache: service.memory_backend(TENANT_NEGATIVE_CACHE_TTL, 32),
@@ -460,4 +455,21 @@ fn tenant_context_load_error_display_and_metrics() {
         let display = format!("{err}");
         assert!(!display.is_empty());
     }
+}
+
+#[test]
+fn tenant_cache_metrics_are_local_and_monotonic_across_clones() {
+    use super::*;
+    let metrics = TenantCacheMetricsStore::default();
+    let cloned = metrics.clone();
+    metrics.local_hits.fetch_add(1, Ordering::Relaxed);
+    cloned.local_hits.fetch_add(1, Ordering::Relaxed);
+    cloned.local_misses.fetch_add(1, Ordering::Relaxed);
+    let snapshot = metrics.snapshot(
+        rustok_core::CacheStats::default(),
+        rustok_core::CacheStats::default(),
+    );
+    assert_eq!(snapshot.hits, 2);
+    assert_eq!(snapshot.misses, 1);
+    assert_eq!(snapshot.negative_hits, 0);
 }

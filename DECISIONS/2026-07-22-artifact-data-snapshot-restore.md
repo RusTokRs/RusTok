@@ -109,18 +109,19 @@ is not yet composed. Read-only AWS exact-key inventory distinguishes live
 objects, historical versions, delete markers and multipart uploads with
 bounded complete scans. A reviewed selection and repeated observations are
 not authenticated deployment identity, external quiescence or reclamation
-proof, and must never independently authorize terminal release. An offline
-operator may remove an independently reviewed exact non-null version in a
+proof, and must never independently authorize terminal release. The Modules
+owner may remove an independently reviewed exact non-null version in a
 version-enabled, unprotected bucket only after the key is hidden and listed
 multipart effects are absent. Keep all delete markers until every payload
 version is absent; do not bypass protection, guess version identity, retry
 uncertain mutations automatically or treat the resulting listing as release
-authority. Offline version removal must persist an exclusive durable intent
-for the exact provider version before dispatch and retain it permanently;
-a separate durable receipt may record a confirmed expected observation.
+authority. Exact-version removal must persist exclusive durable owner admission
+before obtaining attempt-bound temporary credentials or dispatching. Python
+inspection is read-only; no autonomous apply path is permitted. Historical
+local journals must be sealed and imported, including partial records.
 An unresolved attempt is not resubmission authority even under a new plan.
-The local operator journal does not establish distributed admission,
-provider-side writer fencing or terminal completion authority.
+Neither a local receipt nor owner admission establishes provider-side writer
+fencing or terminal completion authority.
 An offline AWS namespace fence may add permanent explicit object-write
 Denies for an independently authorized irrevocably abandoned instance,
 with no writer exception and cleanup restricted by exact role ARN and

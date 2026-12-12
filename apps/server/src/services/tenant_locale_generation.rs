@@ -1,6 +1,6 @@
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::FutureExt;
 use rustok_cache::{
@@ -24,19 +24,32 @@ use crate::services::tenant_cache_generation::{
 
 const TENANT_LOCALE_LISTENER_RESTART_DELAY: Duration = Duration::from_secs(1);
 const TENANT_LOCALE_RECONCILE_INTERVAL: Duration = Duration::from_secs(30);
+// The shared generation read has bounded connection and command I/O.
+// Allow one reconciliation period plus a small I/O budget, not unlimited
+// trust in the last successful read while a supervisor remains alive.
+const TENANT_LOCALE_VERIFICATION_MAX_AGE: Duration =
+    TENANT_LOCALE_RECONCILE_INTERVAL.saturating_add(Duration::from_secs(5));
 
 #[derive(Default)]
 struct TenantLocaleGenerationHealth {
     state: RwLock<TenantLocaleGenerationVerification>,
+    verification_max_age: Option<Duration>,
 }
 
 #[derive(Default)]
 struct TenantLocaleGenerationVerification {
-    ready: bool,
+    verified_at: Option<Instant>,
     failure_epoch: u64,
 }
 
 impl TenantLocaleGenerationHealth {
+    fn new(redis_required: bool) -> Self {
+        Self {
+            verification_max_age: redis_required.then_some(TENANT_LOCALE_VERIFICATION_MAX_AGE),
+            ..Self::default()
+        }
+    }
+
     fn failure_epoch(&self) -> u64 {
         self.state
             .read()
@@ -44,14 +57,14 @@ impl TenantLocaleGenerationHealth {
             .failure_epoch
     }
 
-    fn mark_ready(&self, observed_epoch: u64) {
+    fn mark_ready(&self, observed_at: Instant, observed_epoch: u64) {
         let mut state = self.state
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         // Supervisor failure notifications can arrive outside the async
         // operation gate. A previously started observation cannot undo one.
         if state.failure_epoch == observed_epoch && observed_epoch != u64::MAX {
-            state.ready = true;
+            state.verified_at = Some(observed_at);
         }
     }
 
@@ -59,15 +72,24 @@ impl TenantLocaleGenerationHealth {
         let mut state = self.state
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        state.ready = false;
+        state.verified_at = None;
         state.failure_epoch = state.failure_epoch.saturating_add(1);
     }
 
     fn is_ready(&self) -> bool {
+        self.is_ready_at(Instant::now())
+    }
+
+    fn is_ready_at(&self, now: Instant) -> bool {
         self.state
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .ready
+            .verified_at
+            .is_some_and(|verified_at| {
+                self.verification_max_age.is_none_or(|max_age| {
+                    now.saturating_duration_since(verified_at) < max_age
+                })
+            })
     }
 }
 
@@ -145,9 +167,10 @@ impl TenantLocaleGenerationListener {
     async fn recover_if_advanced(&self) -> Result<u64> {
         let _operation_guard = self.operation_gate.lock().await;
         let observed_epoch = self.health.failure_epoch();
+        let observed_at = Instant::now();
         let result = self.recover_if_advanced_inner().await;
         match &result {
-            Ok(_) => self.health.mark_ready(observed_epoch),
+            Ok(_) => self.health.mark_ready(observed_at, observed_epoch),
             Err(_) => self.health.mark_failed(),
         }
         result
@@ -195,6 +218,7 @@ impl TenantLocaleGenerationListener {
     async fn handle_message(&self, message: CacheInvalidationMessage) -> Result<()> {
         let _operation_guard = self.operation_gate.lock().await;
         let observed_epoch = self.health.failure_epoch();
+        let observed_at = Instant::now();
         let result = async {
             let event = VersionedCacheInvalidation::from_message(&message)
                 .map_err(|error| Error::Cache(error.to_string()))?;
@@ -222,7 +246,7 @@ impl TenantLocaleGenerationListener {
         }
         .await;
         match &result {
-            Ok(()) => self.health.mark_ready(observed_epoch),
+            Ok(()) => self.health.mark_ready(observed_at, observed_epoch),
             Err(_) => self.health.mark_failed(),
         }
         result
@@ -488,7 +512,8 @@ pub async fn start_tenant_locale_generation_listener(
         return;
     }
 
-    let health = Arc::new(TenantLocaleGenerationHealth::default());
+    let redis_required = cache.redis_configuration_present();
+    let health = Arc::new(TenantLocaleGenerationHealth::new(redis_required));
     let listener =
         TenantLocaleGenerationListener::new(ctx.clone(), cache.clone(), Arc::clone(&health));
     let initial_local = cache
@@ -511,7 +536,6 @@ pub async fn start_tenant_locale_generation_listener(
         stop.subscribe(),
         supervise_local_listener(listener.clone(), initial_local, initial_recovery_succeeded),
     ));
-    let redis_required = cache.redis_configuration_present();
     let redis_task = cache.redis_client_initialized().then(|| {
         tokio::spawn(run_until_stopped(
             stop.subscribe(),
@@ -727,20 +751,42 @@ async fn run_periodic_reconciliation_with_interval(
 
 #[cfg(test)]
 mod health_tests {
-    use super::TenantLocaleGenerationHealth;
+    use super::{TenantLocaleGenerationHealth, TENANT_LOCALE_VERIFICATION_MAX_AGE};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn redis_verification_expires_but_memory_only_does_not_require_remote_refresh() {
+        let now = Instant::now();
+        let redis = TenantLocaleGenerationHealth::new(true);
+        let memory = TenantLocaleGenerationHealth::new(false);
+        for health in [&redis, &memory] {
+            assert!(!health.is_ready_at(now));
+            health.mark_ready(now, health.failure_epoch());
+            assert!(health.is_ready_at(now));
+        }
+        let deadline = now + TENANT_LOCALE_VERIFICATION_MAX_AGE;
+        assert!(redis.is_ready_at(deadline - Duration::from_millis(1)));
+        assert!(!redis.is_ready_at(deadline));
+        assert!(memory.is_ready_at(deadline));
+        // Completing an old, slow observation must not extend its lifetime.
+        redis.mark_ready(now, redis.failure_epoch());
+        assert!(!redis.is_ready_at(deadline));
+        redis.mark_ready(deadline, redis.failure_epoch());
+        assert!(redis.is_ready_at(deadline));
+    }
 
     #[test]
     fn older_observation_cannot_restore_readiness_after_worker_failure() {
         let health = TenantLocaleGenerationHealth::default();
-        health.mark_ready(health.failure_epoch());
+        health.mark_ready(Instant::now(), health.failure_epoch());
         assert!(health.is_ready());
 
         let before_failure = health.failure_epoch();
         health.mark_failed();
-        health.mark_ready(before_failure);
+        health.mark_ready(Instant::now(), before_failure);
         assert!(!health.is_ready());
 
-        health.mark_ready(health.failure_epoch());
+        health.mark_ready(Instant::now(), health.failure_epoch());
         assert!(health.is_ready());
     }
 }

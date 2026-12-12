@@ -57,7 +57,12 @@ implementations remain outside the engine core.
 `FilterExpr::AnyLinked { link, predicate }` matches a root only if one live,
 admitted child of the named many-link satisfies the entire predicate. A nested
 `AnyLinked` resolves its link on the currently bound child, not on the root.
-Field paths are always root-qualified and must end at the active scope. For example,
+Field paths are root-qualified. A predicate can read the active child or
+follow one-cardinality links from that child, for example
+`AnyLinked(variants, And(variants.in_stock == true, variants.price.amount <= 12.01))`.
+Another many-cardinality hop requires its own nested scope. Missing singular
+targets do not satisfy comparisons and are treated as null by `IsNull`, subject
+to any configured current-link admission. For example,
 `AnyLinked(variants, And(variants.color == "red", variants.size == 42))` does
 not match a Product with red/41 and blue/42 variants. Ordinary `And` still
 allows its independent linked comparisons to match different children.
@@ -66,8 +71,9 @@ existence. Projection keeps returning all admitted children, not only matches.
 Ordinary queries support nested scopes, exact totals, and existing root-ordered
 pagination. An explicit `MIN` or `MAX` order uses the terminal values from
 matching linked chains, for both offset and cursor pages. If its first link is
-scoped, every link on the order path must be bound by one mandatory positive
-scope (a direct scope or a conjunct under `And`) within its parent's scope.
+scoped, every hop through the final many-link must be bound by one mandatory
+positive scope (a direct scope or a conjunct under `And`) within its parent's
+scope. A trailing one-cardinality path does not need another scope.
 A missing, repeated, negated, or alternative scope on that chain is rejected.
 With no scope on the first link, the ordinary unscoped aggregate is unchanged.
 For roots that require current link targets, page and count verify every

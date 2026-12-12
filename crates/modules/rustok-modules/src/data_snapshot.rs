@@ -224,6 +224,19 @@ pub trait ArtifactDataRestoreCleanupAuthorizer: Send + Sync {
         evidence: &ArtifactDataRestoreCleanupEvidence,
     ) -> Result<(), ArtifactDataError>;
 
+    /// Independently verify the complete platform-wide sealed journal inventory,
+    /// exact export bytes and source identities, and that every legacy
+    /// dispatcher, credential and in-flight request is fenced. Empty inventory
+    /// requires proof that no historical dispatch exists. Tenant authority
+    /// and operator assertions alone are insufficient.
+    async fn authorize_version_history_import_on(
+        &self,
+        _transaction: &DatabaseTransaction,
+        _request: &crate::ArtifactDataRestoreVersionHistoryImport,
+    ) -> Result<(), ArtifactDataError> {
+        Err(ArtifactDataError::PolicyDenied)
+    }
+
     /// Verify the exact reviewed provider plan, runtime/deployment, fence,
     /// retention policy, executor identity and exclusive dispatch channel.
     /// An offline CLI report or caller-selected role is not authorization.
@@ -236,6 +249,22 @@ pub trait ArtifactDataRestoreCleanupAuthorizer: Send + Sync {
         _attempt: &ArtifactDataRestoreVersionAttempt,
         _installation: &crate::AwsRestoreVersionInstallation,
         _raw_plan: &[u8],
+    ) -> Result<(), ArtifactDataError> {
+        Err(ArtifactDataError::PolicyDenied)
+    }
+
+    /// Independently authorize the pinned concrete issuer, its exact role
+    /// trust, deployment and session policy commitment. Verify external IAM
+    /// administrator/legacy session exclusion, including historical issuer
+    /// identities not present in older database journals; readback alone is insufficient.
+    /// This callback cannot supply credentials or dispatch STS.
+    async fn authorize_version_issuer_on(
+        &self,
+        _transaction: &DatabaseTransaction,
+        _scope: &ArtifactDataScope,
+        _attempt: &ArtifactDataRestoreVersionAttempt,
+        _issuer: &crate::AwsStsRestoreVersionIssuer,
+        _issuance_digest: &str,
     ) -> Result<(), ArtifactDataError> {
         Err(ArtifactDataError::PolicyDenied)
     }
@@ -1067,6 +1096,9 @@ where
         ).await?.ok_or(ArtifactDataError::RestorePrecondition)?;
         ensure_restore_deletes_settled(&transaction, &request.restore).await?;
         ensure_restore_versions_settled(&transaction, &request.restore).await?;
+        if self.storage.verify_original_backend().map_err(snapshot_storage_error)? == rustok_storage::StorageKind::S3 {
+            crate::data_snapshot_version_history::ensure_cutover_on(&transaction).await?;
+        }
         let observed_at = load_restore_cleanup_absence_on(&transaction, &request.restore, &authorization)
             .await?.ok_or(ArtifactDataError::RestorePrecondition)?;
         authorizer.authorize_cleanup_on(
@@ -1158,6 +1190,23 @@ where
         Ok(receipt)
     }
 
+    /// Atomically consume the complete sealed offline inventory. Exact replay
+    /// requires fresh authorization. Import never grants provider authority
+    /// or establishes terminal effect evidence.
+    pub async fn import_restore_version_history(
+        &self,
+        request: crate::ArtifactDataRestoreVersionHistoryImport,
+        authorizer: &dyn ArtifactDataRestoreCleanupAuthorizer,
+    ) -> Result<(), ArtifactDataError> {
+        let prepared = crate::data_snapshot_version_history::prepare(&request)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await.map_err(snapshot_storage_error)?;
+        authorizer.authorize_version_history_import_on(&transaction, &request).await?;
+        crate::data_snapshot_version_history::persist_on(&transaction, prepared).await?;
+        transaction.commit().await.map_err(snapshot_storage_error)?;
+        Ok(())
+    }
+
     /// Offline owner broker: bind the actual reviewed plan and pinned
     /// executor before committing single-use admission. Only this broker
     /// calls the concrete adapter, once, after a successful commit.
@@ -1168,12 +1217,19 @@ where
         evidence: ArtifactDataRestoreCleanupEvidence,
         attempt: ArtifactDataRestoreVersionAttempt,
         executor: crate::AwsRestoreVersionExecutor,
+        issuer: crate::AwsStsRestoreVersionIssuer,
         authorizer: &dyn ArtifactDataRestoreCleanupAuthorizer,
     ) -> Result<crate::AwsRestoreVersionExecution, ArtifactDataError> {
         executor.verify_request(&request, &evidence, &attempt)?;
         executor.verify_installation().await?;
-        let identity = self.reserve_restore_version_attempt(request, evidence, attempt, &executor, authorizer).await?;
-        executor.execute_once(identity).await
+        issuer.verify_fence_plan(&attempt, executor.raw_plan())?;
+        let issuance_digest = issuer.request_digest(&attempt)?;
+        let identity = self.reserve_restore_version_attempt(request, evidence, attempt, &executor,
+            &issuer, &issuance_digest, authorizer).await?;
+        // The concrete issuer is consumed. No public resume/issuance entry
+        // point, and no arbitrary callback can return pre-issued credentials.
+        let credential = issuer.issue_once(&identity, &issuance_digest).await?;
+        executor.execute_once(identity, credential).await
     }
 
     /// Private single-use admission. Commit must succeed before dispatch.
@@ -1184,6 +1240,8 @@ where
         evidence: ArtifactDataRestoreCleanupEvidence,
         attempt: ArtifactDataRestoreVersionAttempt,
         executor: &crate::AwsRestoreVersionExecutor,
+        issuer: &crate::AwsStsRestoreVersionIssuer,
+        issuance_digest: &str,
         authorizer: &dyn ArtifactDataRestoreCleanupAuthorizer,
     ) -> Result<ArtifactDataRestoreVersionIdentity, ArtifactDataError> {
         validate_restore_version_attempt(&request.restore.target, &attempt)?;
@@ -1192,6 +1250,9 @@ where
         let absence = self.lock_version_cleanup_on(&transaction, &request, &evidence, authorizer).await?;
         let backend = SupportedBackend::new(transaction.get_database_backend()).map_err(snapshot_storage_error)?;
         let mark = |n| backend.placeholder(n);
+        // A historical filename hash consumes the physical version even
+        // when its original JSON body is empty or partial.
+        crate::data_snapshot_version_history::ensure_new_identity_on(&transaction, &attempt).await?;
         // Serializes the whole restore inventory, not merely this version.
         ensure_restore_versions_settled(&transaction, &request.restore).await?;
         let keys = self.load_version_keys_on(&transaction, &request.restore).await?;
@@ -1203,6 +1264,15 @@ where
             &transaction, &self.storage, &request.restore.target, &absence, &attempt,
             executor.installation(), executor.raw_plan(),
         ).await?;
+        authorizer.authorize_version_issuer_on(
+            &transaction, &request.restore.target, &attempt, issuer, issuance_digest,
+        ).await?;
+        // Global purpose claims commit together with the physical admission.
+        // Neither another tenant nor a later restore may repurpose a role.
+        let (cleanup_id, issuer_id) = issuer.principal_identity_digests()?;
+        crate::storage_cutover::principal_purpose::bind_restore_pair_on(
+            &transaction, backend, &cleanup_id, &issuer_id,
+        ).await.map_err(snapshot_storage_error)?;
         let mut values = scope_values(&request.restore.target, backend)?;
         values.extend([
             backend.uuid_value(request.restore.context.idempotency_key),
@@ -1222,6 +1292,19 @@ where
             values,
         )).await.map_err(snapshot_storage_error)?;
         if inserted.rows_affected() != 1 {
+            return Err(ArtifactDataError::SnapshotIntegrity);
+        }
+        // Bind the reviewed STS request in the same transaction as physical
+        // admission. No remote issuance can precede this permanent record.
+        let bound = transaction.execute_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("INSERT INTO module_artifact_data_restore_version_issuances
+                (attempt_id,tenant_id,issuance_digest,recorded_at) VALUES ({},{},{},{})",
+                mark(1),mark(2),mark(3),backend.lease_now_sql()),
+            vec![backend.uuid_value(attempt.attempt_id),
+                backend.uuid_value(request.restore.target.tenant_id), issuance_digest.to_owned().into()],
+        )).await.map_err(snapshot_storage_error)?;
+        if bound.rows_affected() != 1 {
             return Err(ArtifactDataError::SnapshotIntegrity);
         }
         let row = load_restore_version_attempt_on(&transaction, &request.restore, attempt.attempt_id).await?;

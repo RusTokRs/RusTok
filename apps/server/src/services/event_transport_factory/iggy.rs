@@ -4,7 +4,7 @@ use std::{sync::Arc, time::Duration};
 
 use rustok_cache::CacheService;
 use rustok_core::events::{EventBus, EventTransport, MemoryTransport, TransactionalEventBus};
-use rustok_events_module::{IggyConsumerRuntime, shutdown_unpublished_iggy};
+use rustok_events_module::IggyConsumerRuntime;
 use rustok_iggy::{IggyTransport, postgres_journal::ReplicationConfig};
 use rustok_modules::{
     ArtifactEventDeliveryConfig, ControlPlaneInfrastructure, ModuleControlPlane,
@@ -15,7 +15,7 @@ use super::{
     Error, EventDeliveryProfile, EventRuntime, EventStartupRegistration,
     OutboxRetentionRuntimeConfig, RelayConfig, RelayRuntimeConfig, Result, ServerRuntimeContext,
     ServerRuntimeContextLink, StopHandle, await_worker_startup_or_stop,
-    event_runtime_shutdown_error, with_delivery_effects,
+    event_runtime_shutdown_error, settle_startup_cleanup, with_delivery_effects,
 };
 use crate::common::settings::IggyJournalSettings;
 use crate::services::iggy_module_delivery_worker::{
@@ -37,8 +37,8 @@ impl EventStartupRegistration for IggyStartup {
         }
     }
 
-    async fn abort(&self) {
-        shutdown_unpublished_iggy(Some(&self.broker)).await;
+    async fn abort(&self) -> rustok_core::Result<()> {
+        self.broker.shutdown().await
     }
 }
 
@@ -61,10 +61,18 @@ async fn open_configured_iggy(
     .await
     .ok_or_else(event_runtime_shutdown_error)?
     .map_err(iggy_start_error)?;
-    rustok_events_module::open_iggy_transport(config, &stop.subscribe())
-        .await
-        .map_err(iggy_start_error)?
-        .ok_or_else(event_runtime_shutdown_error)
+    if stop.is_stopping() {
+        return Err(event_runtime_shutdown_error());
+    }
+    // The host-owned preparation task must let admitted setup settle.
+    // Keep post-open cleanup evidence rather than using a helper that logs
+    // the close failure and returns an indistinguishable stopped outcome.
+    let broker = Arc::new(IggyTransport::new(config).await.map_err(iggy_start_error)?);
+    if stop.is_stopping() {
+        settle_startup_cleanup(ctx, broker.shutdown(), Duration::from_secs(5)).await;
+        return Err(event_runtime_shutdown_error());
+    }
+    Ok(broker)
 }
 
 pub(super) async fn prepare_journal(
@@ -108,11 +116,11 @@ pub(super) async fn prepare_journal(
     )
     .await;
     if let Err(error) = admission {
-        shutdown_unpublished_iggy(Some(&broker)).await;
+        settle_startup_cleanup(ctx, broker.shutdown(), Duration::from_secs(5)).await;
         return Err(iggy_start_error(error));
     }
     if stop.is_stopping() {
-        shutdown_unpublished_iggy(Some(&broker)).await;
+        settle_startup_cleanup(ctx, broker.shutdown(), Duration::from_secs(5)).await;
         return Err(event_runtime_shutdown_error());
     }
     let listener_bus = MemoryTransport::with_capacity(channel_capacity).event_bus();

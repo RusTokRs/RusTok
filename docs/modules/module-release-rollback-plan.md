@@ -2770,7 +2770,45 @@ settlement, with permanent physical identity uniqueness and one pending
 attempt per restore. Actual trusted dispatch, offline journal cutover,
 provider authentication and production completion remain open.
 
-A concrete offline owner broker now dispatches the pinned existing AWS
-version operator after private durable admission. Production host wiring,
-exclusive credential isolation, prior offline journal migration and
-independent provider verification remain open.
+The owner broker invokes the pinned AWS CLI for exact deletion only after
+private durable admission and an attempt-bound concrete STS credential return.
+The request commitment is persisted atomically with admission; the adapter
+validates issuer and cleanup role identity, exact trust and scoped session
+policy. Host authorization remains default-deny.
+Python is read-only and direct apply is removed. Production host wiring,
+exclusive credential isolation and independent provider verification remain
+open. The owner now imports the complete independently attested offline
+inventory atomically, stores every consumed filename hash (even partial
+or receipt-only), and denies new version dispatch or S3 finalization before
+cutover. The host completeness verifier, production issuer, process containment
+and actual IAM/provider exclusion remain uncomposed.
+
+The owner AWS CLI adapters share Linux process-group supervision with
+bounded output and cancellation/error/timeout termination before leader
+reaping. Successful completion also terminates residual group members.
+This does not establish remote terminal effects, escaped-process containment
+or abrupt host failure recovery; external supervision and IAM exclusion
+remain required.
+
+The concrete restore STS issuer requires the reviewed S3 writer-fence plan.
+It binds the exact restore selection, role ARN/ID/trust, additive Denies and
+canonical fence digest before admission, then checks the entire live bucket
+policy before and after AssumeRole. Bootstrap requires read-only
+GetBucketPolicy on the target bucket. Policy drift consumes admission without
+dispatch. Canonical fence JSON is restricted to printable ASCII and integers;
+unsupported representations fail closed. Readback is not independent proof
+of propagation, administrator exclusion or retirement of old credentials.
+The independent authorizer remains mandatory.
+
+Storage IAM identity purposes are now globally permanent in the owner DB.
+Migration imports existing legacy/generation identity commitments, including
+retired registrations, and mirrors subsequent registrations atomically.
+Concrete AWS generation issuance claims a distinct generation issuer;
+restore admission binds distinct restore cleanup/issuer roles in its
+transaction. All use the same canonical account/immutable-role-ID digest.
+The registry is a non-serving classification, not provider authorization,
+retirement, or revocation. Pre-migration unrecorded issuer identities and
+noncanonical historical commitments require independently authenticated
+inventory; older binaries and external STS clients must remain fenced.
+A recreated role is a new immutable identity, not authorization to replace
+an existing reviewed ARN/RoleId fence or to inherit prior permissions.

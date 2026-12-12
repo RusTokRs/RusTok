@@ -33,6 +33,7 @@ pub mod data_post_purge_recovery;
 mod data_snapshot;
 mod data_snapshot_scan;
 mod data_snapshot_version_executor;
+mod data_snapshot_version_history;
 pub mod data_snapshot_intents;
 pub mod data_snapshot_readiness;
 pub mod data_upgrade;
@@ -140,6 +141,7 @@ mod static_settings_reader;
 mod static_settings_source_locale;
 pub mod static_settings_translation_read;
 mod storage_cutover;
+mod storage_process;
 pub mod translation;
 pub use static_settings_reader::{DatabaseStaticModuleSettingsReader, postgres_discovery_tenants};
 mod transition_coordinator;
@@ -402,7 +404,8 @@ pub use data::{
     SeaOrmArtifactDataSchemaValidator, SnapshotArtifactDataObjectRetentionPolicy,
     validate_artifact_data_key, validate_artifact_data_prefix,
 };
-pub use data_snapshot_version_executor::{AwsRestoreVersionExecution, AwsRestoreVersionExecutor, AwsRestoreVersionInstallation};
+pub use data_snapshot_version_executor::{AwsRestoreVersionCredential, AwsRestoreVersionExecution, AwsRestoreVersionExecutor, AwsRestoreVersionInstallation};
+pub use data_snapshot_version_history::{ArtifactDataRestoreVersionHistoryImport, ArtifactDataRestoreVersionJournalExport};
 pub use data_snapshot::{
     ArtifactDataRestoreCancelRequest, ArtifactDataRestoreCancellation,
     ArtifactDataRestoreCleanupAbsence, ArtifactDataRestoreCleanupAuthorization, ArtifactDataRestoreCleanupAuthorizer,
@@ -759,6 +762,7 @@ pub use static_settings_source_locale::{
 pub use storage_cutover::{
     ArtifactStorageCutoverPhase, ArtifactStorageCutoverService, ArtifactStorageCutoverStatus,
     AwsStsBootstrapCredentials, AwsStsCli, AwsStsGenerationCredential, AwsStsGenerationPlan,
+    AwsStsRestoreVersionIssuer,
     LegacyCasEffectIdentity, LegacyCasEffectKind, LegacyCasReconciliation,
     LegacyCasReconciliationDisposition, LegacyCasReconciliationReceipt,
     LegacyCredentialFenceAttestation, LegacyCredentialFencePlan, LegacyCredentialFencePlanReceipt,
