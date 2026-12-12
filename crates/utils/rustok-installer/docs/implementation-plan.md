@@ -214,7 +214,13 @@ performed afterwards.
    authenticate independently provisioned tools and confirm staged roles
    and the actual target's recovery point. Missing or mismatched evidence
    refuses apply; accepted evidence is recorded with the preflight receipt.
-   This does not enable HTTP or CLI apply until a real controller is wired.
+   The installer persistence adapter can project observed success from one
+   Modules-ledger snapshot: the session-bound desired rollout must be
+   converged, its exact release still active, and each role active with the
+   admitted artifact digest and health evidence. This is not a substitute
+   for the controller creating and binding an authenticated rollout.
+   HTTP and CLI apply remain unavailable until that hand-off and the
+   native role agent are wired.
 
    The missing rollout capability is checked before HTTP job admission and
    before CLI apply binds the target. CLI/HTTP module verification parity

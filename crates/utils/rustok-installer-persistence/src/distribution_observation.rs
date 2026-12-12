@@ -1,5 +1,7 @@
 //! Project the current Modules owner-ledger evidence into an installer receipt.
 
+use std::collections::HashSet;
+
 use rustok_installer::{
     InstallDistributionDeployment, InstallDistributionDeploymentRequest, InstallExecutionError,
     InstallRoleDeploymentObservation,
@@ -15,6 +17,21 @@ pub async fn observe_install_distribution_deployment(
     request: &InstallDistributionDeploymentRequest,
     rollout_id: Uuid,
 ) -> Result<Option<InstallDistributionDeployment>, InstallExecutionError> {
+    let binding = &request.distribution;
+    binding.validate().map_err(InstallExecutionError::new)?;
+    if request.roles.is_empty()
+        || request
+            .roles
+            .iter()
+            .map(|role| role.role.static_distribution_role())
+            .collect::<HashSet<_>>()
+            .len()
+            != request.roles.len()
+    {
+        return Err(InstallExecutionError::new(
+            "installer rollout requires exactly one assignment for each requested role",
+        ));
+    }
     let Some(observed) = rustok_modules::observe_static_distribution_rollout(
         db,
         rollout_id,
@@ -29,7 +46,6 @@ pub async fn observe_install_distribution_deployment(
     };
     let rollout = observed.rollout();
     let release = observed.release();
-    let binding = &request.distribution;
     if release.distribution_build_id != binding.preparation_id
         || release.evidence.bundle_reference != binding.bundle_reference
         || release.evidence.bundle_root_digest != binding.bundle_root_digest

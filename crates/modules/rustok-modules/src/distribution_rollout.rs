@@ -1275,6 +1275,7 @@ pub async fn observe_static_distribution_rollout(
     let release = load_release_record(&transaction, expected_release_id, false)
         .await
         .map_err(release_error)?;
+    release.evidence.validate().map_err(|_| ModuleStaticDistributionRolloutError::ObservationIdentityMismatch)?;
     if state.converged_id() != Some(rollout_id)
         || release_state.active_release_id != Some(expected_release_id)
         || release.status != ModuleStaticDistributionReleaseStatus::Active

@@ -6,9 +6,9 @@ use ed25519_dalek::{Signer, SigningKey};
 use rustok_installer::{
     AdminBootstrap, InstallBootstrapPort, InstallComposition, InstallDistributionBinding,
     InstallPlan, InstallSchemaPort, InstancePlacement, SecretValue, TenantBootstrap,
-    load_base_distribution_receipt,
+    distribution_deployment_request, load_base_distribution_receipt,
 };
-use rustok_installer_persistence::SeaOrmInstallerPorts;
+use rustok_installer_persistence::{SeaOrmInstallerPorts, observe_install_distribution_deployment};
 use rustok_migrations::{Migrator, verification::validate_journal};
 use rustok_modules::{
     MODULE_STATIC_DISTRIBUTION_BOOTSTRAP_RECEIPT_CONTRACT,
@@ -122,6 +122,20 @@ async fn postgres_signed_base_distribution_survives_install_schema() -> Result<(
             .map(|row| row.version)
             .collect();
         validate_journal(&journal, Migrator::inventory()?.migrations())?;
+        let install_request = distribution_deployment_request(
+            &plan,
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        )?;
+        let missing_rollout = observe_install_distribution_deployment(
+            &db,
+            &install_request,
+            Uuid::new_v4(),
+        )
+        .await
+        .expect_err("a signed and admitted release is not observed rollout evidence");
+        assert!(missing_rollout.to_string().contains("rollout is stale"));
+
         let replay = ports
             .import_base_distribution(&db, &plan, Some(&public_key))
             .await?
