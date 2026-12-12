@@ -122,7 +122,7 @@ contract across replicas.
 
 ### Two-company runtime smoke
 
-The [Rust-hosted Browser Smoke workflow](../../.github/workflows/rust-host-browser-smoke.yml)
+The [Tenant Isolation Smoke workflow](../../.github/workflows/tenant-isolation-smoke.yml)
 runs this scenario on its throwaway PostgreSQL database and loopback Rust host,
 with a generated per-run operator credential. To run it manually, use a
 **disposable** loopback host with `profile: multi_tenant` and
