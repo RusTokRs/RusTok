@@ -2673,3 +2673,17 @@ absence, retire keys, confirm physical absence, and atomically record final
 cancellation before allowing release. Post-purge recovery targets remain
 excluded. Old writers must be stopped before rollout. Regressions are authored,
 not executed.
+
+### Restore cleanup SQL preflight
+
+The authorized read-only preflight binds the exact existing drain to the
+original restore, checks the source manifest and empty isolated target under
+owner locks, bounds intent enumeration, refuses unresolved PUTs, and checks
+reserved allocations and competing physical references. The digest is an
+advisory inventory, not deletion authority or a proof of fleet quiescence.
+Existing allocation constraints permit retirement only of published keys;
+never promote an abandoned reservation to published as a shortcut. A real
+reserved-key terminal transition must be designed across the allocation
+owner and all consumers, and recheck the inventory under the destructive
+claim. No objects or holds are changed by this preflight. Source regression
+covers pending effects and inconsistent source metadata; runtime unverified.

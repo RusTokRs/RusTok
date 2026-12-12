@@ -1183,6 +1183,8 @@ async fn pre_copy_cancellation_is_terminal_and_releases_only_exact_hold() {
         restore: draining.clone(), context: context(), reason: "Close restore copy admission".into(),
     };
     let receipt = service.begin_restore_cancellation(request.clone()).await.expect("start drain");
+    assert_eq!(service.preflight_restore_cleanup(request.clone()).await,
+        Err(ArtifactDataError::RestorePrecondition));
     assert_eq!(service.begin_restore_cancellation(request.clone()).await, Ok(receipt));
     let mut wrong = request.clone();
     wrong.context.idempotency_key = Uuid::new_v4();
@@ -1196,6 +1198,10 @@ async fn pre_copy_cancellation_is_terminal_and_releases_only_exact_hold() {
     assert!(db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
         effect_sql,effect_values(Uuid::new_v4()))).await
         .expect_err("closed hold must reject new PUT").to_string().contains("Restore PUT admission is closed"));
+    // This synthetic intent has no matching source manifest entry. Even
+    // after settlement it is not an authorized cleanup target.
+    assert_eq!(service.preflight_restore_cleanup(request.clone()).await,
+        Err(ArtifactDataError::SnapshotIntegrity));
     assert!(service.cancel_restore_before_copy(request).await.is_err());
     assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_snapshot_holds
         WHERE holder_kind='restore' AND released_at IS NULL AND drain_cancel_id IS NOT NULL").await, 1);

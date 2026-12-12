@@ -402,7 +402,7 @@ pub use data::{
     validate_artifact_data_key, validate_artifact_data_prefix,
 };
 pub use data_snapshot::{
-    ArtifactDataRestoreCancelRequest, ArtifactDataRestoreCancellation, ArtifactDataRestoreDrain, ArtifactDataRestoreRequest,
+    ArtifactDataRestoreCancelRequest, ArtifactDataRestoreCancellation, ArtifactDataRestoreCleanupPreflight, ArtifactDataRestoreDrain, ArtifactDataRestoreRequest,
     ArtifactDataRestoreResult, ArtifactDataSnapshot,
     ArtifactDataSnapshotAuthorizer, ArtifactDataSnapshotCollectionAuthorizer,
     ArtifactDataSnapshotCollectionCandidate, ArtifactDataSnapshotCollectionPolicy,
