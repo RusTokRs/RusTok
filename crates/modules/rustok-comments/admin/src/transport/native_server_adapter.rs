@@ -1,9 +1,11 @@
 use leptos::prelude::*;
 
 use crate::core::{
-    CommentThreadDetailRequest, CommentThreadsRequest, ModerationCommand, ModerationOutcome, ModerationScope,
+    CommentThreadDetailRequest, CommentThreadsRequest, ModerationOutcome,
     ModerationSession, RetainedModeration,
 };
+#[cfg(feature = "ssr")]
+use crate::core::{ModerationCommand, ModerationScope};
 use rustok_comments::{
     CommentStatus, CommentThreadDetail, CommentThreadStatus,
 };

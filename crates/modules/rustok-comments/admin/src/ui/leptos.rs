@@ -133,14 +133,14 @@ pub fn CommentsAdmin() -> impl IntoView {
             let result = transport::fetch_moderation_session().await;
             if epoch.try_get_untracked() != Some(attempt)
                 || principal.try_get_untracked().as_ref() != Some(&owner)
-                || token.try_get_untracked() != Some(credential)
+                || token.try_get_untracked().as_ref() != Some(&credential)
             { return; }
             match result {
                 Ok(current) if current.scope.matches_actor(owner.0.as_deref()) => {
                     let saved = transport::moderation_journal::load(current.scope).await;
                     if epoch.try_get_untracked() != Some(attempt)
                         || principal.try_get_untracked().as_ref() != Some(&owner)
-                        || token.try_get_untracked() != Some(credential.clone())
+                        || token.try_get_untracked().as_ref() != Some(&credential)
                     { return; }
                     match saved {
                         Ok(saved) => {

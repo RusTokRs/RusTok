@@ -444,10 +444,15 @@ unpublished native server stage: fixed locked and offline Cargo, the exact
 owner-claimed manifest, the archive's unchanged dependency lock, and a fresh
 output directory. A fixture exercises real Cargo linking with Blog, Forum and
 their connector feature roots. It is not a build of the full platform modules.
-The promotion launcher is not the native orchestrator. Candidate browser asset
-generation, complete signed role-bundle publication, admission and observed
-rollout are not yet verified. Do not install an unsigned or unmatched binary
-as a shortcut.
+The existing embedded Admin recipe now supports offline execution against a
+digest-pinned composition snapshot and immutable Cargo/npm locks. The
+preinstalled toolchain and dependency caches must already be available; the
+recipe cannot hydrate missing tools or packages in this mode. The promotion
+launcher is not the native orchestrator. Binding these assets to the trusted
+server build and signed role bundle, release admission and observed rollout
+remain open. The checked-in Installer adapter does not provide rollout;
+a separate supported controller for the isolated stand is not yet verified.
+Do not install an unsigned or unmatched binary as a shortcut.
 
 ```sh
 # Set RUSTOK_PRESET_TEST_DATABASE_URL to a disposable PostgreSQL database first.

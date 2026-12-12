@@ -36,6 +36,18 @@ Blog and Forum Install/Uninstall queue candidates from their target snapshots.
 Build progress does not change the Installed list or the serving menu. A successful
 build is not activation; the running platform keeps its previous selection.
 
+For an isolated release build, run `scripts/build/build-embedded-admin.sh
+--offline --tool-root <preinstalled-trunk-root> --target-dir <fresh-target>`
+with an explicit `RUSTOK_MODULES_MANIFEST` and its lowercase
+`RUSTOK_MODULES_MANIFEST_SHA256`. This uses the same manifest resolver as the
+release recipe, stages a digest-checked snapshot, requires the installed
+`wasm32-unknown-unknown` standard library, and runs Cargo, npm and Trunk in
+offline mode. Provision Trunk 0.21.14, matching wasm-bindgen and wasm-opt,
+Node/npm and the dependency caches in the build image before execution. A
+cache miss is a build failure, not permission to fetch. Both dependency locks
+must remain unchanged. This builds the Admin browser output; it does not
+sign, publish, or activate a release.
+
 The platform Install/Uninstall controls request a dependency preview before
 confirmation. The read-only GraphQL query uses the same operator authorization
 as the write and calculates the impact from one saved composition revision.
