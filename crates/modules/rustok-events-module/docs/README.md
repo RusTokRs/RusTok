@@ -33,7 +33,14 @@ observer, enabled only for the historical `outbox_iggy` route; standalone
 Iggy is intentionally inactive and Outbox is not applicable. The host supplies
 the admitted connector lazily to this observer, registers its lifecycle handle
 and joins it on shutdown. Specialized consumer connector shutdown is performed
-through `EventRuntime` after consumer workers drain. Full single-backend
+through `EventRuntime` after consumer workers drain. Specialized cursor
+admission checks stop before route lookup and again after final generation
+verification. If admission is refused, Events closes the unpublished cursor;
+a cleanup failure is reported as a close failure, retaining the route error
+when both fail. The profile declares whether a SQL relay is required; the
+host uses this requirement for startup and readiness, rejecting missing or
+unexpected relay configuration. Focused regressions are authored but unrun.
+Full single-backend
 host/installer composition remains open. Future brokers must integrate behind Events;
 RabbitMQ is not currently implemented.
 
