@@ -203,6 +203,25 @@ installations: Outbox without an Iggy process or journal, and Iggy without
 Outbox queue tables or workers. Check the normal Cargo dependency graph for
 both builds as well as startup, rollback, and durable delivery after restart.
 
+## Released-successor retirement destination
+
+The shared settlement coordinator now delegates target execution-policy
+admission, local resume verification and profile selection to a closed
+internal target contract. Outbox is the sole implemented destination.
+The original source, owner, neutral receipt, profile and broker/WAL fences
+and the atomic retirement/profile write remain in the same order and
+transaction. This refactor does not add a selectable transport, change the
+operator command, migrate independent Module Build consumption away from
+Iggy, or certify the cutover.
+
+Remaining work: complete the selected backend lifecycle, explicitly admit
+and restore required subscriptions for any additional destination, verify
+delivery continuation after restart, and remove combined host/installer
+dependencies only when each supported profile has execution evidence.
+Do not introduce placeholder backend variants or automatic fallback.
+Source change only; scoped compile and full multi-owner PostgreSQL/broker
+verification remain pending.
+
 ## Host-global authority boundary
 
 Events delivery and Iggy connector controls are host-global. They must never
