@@ -1849,14 +1849,12 @@ impl ChannelService {
         // rules. Neither a patch nor a reorder can race against that cascade
         // or another owner command between its reads and writes.
         let txn = self.begin_lifecycle_tx(tenant_id).await?;
-        if find_set()
+        let policy_set = find_set()
             .filter(channel_resolution_policy_set::Column::TenantId.eq(tenant_id))
             .one(&txn)
             .await?
-            .is_none()
-        {
-            return Err(ChannelError::NotFound(policy_set_id));
-        }
+            .ok_or(ChannelError::NotFound(policy_set_id))?;
+        require_supported_policy_schema(&policy_set)?;
         Ok((txn, tenant_id))
     }
 
@@ -2204,6 +2202,7 @@ impl ChannelService {
         let tenant_id = policy_set.tenant_id;
         let txn = self.begin_lifecycle_tx(tenant_id).await?;
         let target = Self::load_policy_for_write(&txn, tenant_id, policy_set_id).await?;
+        require_supported_policy_schema(&target)?;
         let target = if target.is_active {
             target
         } else {
@@ -2388,6 +2387,12 @@ impl ChannelService {
                         rule.id
                     ))
                 })?;
+                if policy_set.schema_version != CHANNEL_RESOLUTION_POLICY_SCHEMA_VERSION {
+                    return Err(ChannelError::Database(DbErr::Custom(format!(
+                        "unsupported active Channel policy schema version {} for set '{}'",
+                        policy_set.schema_version, policy_set.id
+                    ))));
+                }
                 Ok(StoredChannelResolutionRule {
                     id: rule.id,
                     policy_set_id: rule.policy_set_id,
@@ -3081,6 +3086,18 @@ async fn clear_primary_target(
 ///
 /// The channel slug is immutable and is the identity consumers persist, so the
 /// owner validates it in exactly one place.
+fn require_supported_policy_schema(
+    policy_set: &channel_resolution_policy_set::Model,
+) -> ChannelResult<()> {
+    if policy_set.schema_version != CHANNEL_RESOLUTION_POLICY_SCHEMA_VERSION {
+        return Err(ChannelError::InvalidPolicyOperation(format!(
+            "unsupported policy schema version {}",
+            policy_set.schema_version
+        )));
+    }
+    Ok(())
+}
+
 fn normalize_module_slug(raw: &str) -> ChannelResult<String> {
     let slug = raw.trim().to_ascii_lowercase();
     if slug.is_empty() {

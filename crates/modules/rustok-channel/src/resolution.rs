@@ -859,6 +859,71 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn unsupported_policy_schema_cannot_be_evaluated_edited_or_activated() {
+        let db = setup_channel_db().await;
+        let tenant_id = Uuid::new_v4();
+        seed_tenant(&db, tenant_id, "tenant").await;
+        let default_id = create_channel(&db, tenant_id, "default").await;
+        let target_id = create_channel(&db, tenant_id, "policy").await;
+        add_policy_rule(
+            &db,
+            tenant_id,
+            target_id,
+            vec![ResolutionPredicate::LocaleEquals("en".into())],
+        )
+        .await;
+        let service = crate::ChannelService::new(db.clone());
+        let rule = service.list_active_resolution_rules(tenant_id).await.unwrap().remove(0);
+        let replacement = service
+            .create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
+                tenant_id,
+                slug: "replacement".into(),
+                name: "Replacement".into(),
+                is_active: false,
+            })
+            .await
+            .unwrap();
+
+        db.execute_raw(Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "UPDATE channel_resolution_policy_sets SET schema_version = 2 WHERE id = ?",
+            [rule.policy_set_id.into()],
+        ))
+        .await
+        .unwrap();
+        let facts = RequestFacts {
+            tenant_id,
+            locale: Some("en".into()),
+            ..Default::default()
+        };
+        let resolver = ChannelResolver::new(db);
+        assert!(matches!(
+            resolver.resolve(&facts).await,
+            Err(crate::ChannelError::Database(_))
+        ));
+        assert!(matches!(
+            service.create_resolution_rule(
+                rule.policy_set_id,
+                CreateChannelResolutionRuleInput {
+                    priority: 20,
+                    is_active: true,
+                    definition: rule.definition.clone(),
+                },
+            ).await,
+            Err(crate::ChannelError::InvalidPolicyOperation(_))
+        ));
+
+        service.set_active_resolution_policy_set(replacement.id).await.unwrap();
+        assert!(matches!(
+            service.set_active_resolution_policy_set(rule.policy_set_id).await,
+            Err(crate::ChannelError::InvalidPolicyOperation(_))
+        ));
+        let decision = resolver.resolve(&facts).await.unwrap();
+        assert_eq!(decision.source, Some(ChannelResolutionOrigin::Default));
+        assert_eq!(decision.detail.unwrap().channel.id, default_id);
+    }
+
+    #[tokio::test]
     async fn inconsistent_stored_action_is_rejected_until_explicitly_repaired() {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();

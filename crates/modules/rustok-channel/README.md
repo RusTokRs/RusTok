@@ -231,6 +231,11 @@ operator repair; resolution explicitly rejects those rules in its trace and
 continues to the next rule or default. New or edited definitions must pass
 strict runtime locale validation.
 
+Policy rule commands and activation reject an unsupported policy schema version.
+An active set containing rules with an unsupported schema fails resolution
+rather than interpreting unknown routing semantics or silently choosing a
+different channel. Operators can activate a supported replacement set.
+
 The rule's action foreign key and typed JSON action must agree. Resolution
 rejects inconsistent stored actions explicitly and continues through the
 remaining rules. An operator can repair the rule by explicitly selecting its
