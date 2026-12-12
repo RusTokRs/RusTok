@@ -2391,7 +2391,6 @@ impl MediaService {
         Ok(())
     }
 
-    #[tracing::instrument(skip(self), fields(tenant_id = %tenant_id, id = %id))]
     // Called under the owner asset write fence. Keep result_blob_id as
     // historical evidence, but invalidate every live claim and ready result.
     async fn invalidate_asset_renditions(
@@ -2417,6 +2416,7 @@ impl MediaService {
         Ok(())
     }
 
+    #[tracing::instrument(skip(self), fields(tenant_id = %tenant_id, id = %id))]
     pub async fn delete(&self, tenant_id: Uuid, id: Uuid) -> Result<()> {
         if tenant_id.is_nil() {
             return Err(MediaError::NilTenantId);
