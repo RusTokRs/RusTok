@@ -211,6 +211,12 @@ an ordinary edit. Existing names are baselined by migration. The content-free
 journal orders changes by commit within each tenant.
 
 
+The server's durable cache registration survives cancelled startup and shutdown
+handle extraction. During either gap, routing reads bypass the local cache;
+only hosts that never registered the durable listener retain local-only caching.
+Native policy-set deletion participates in the same post-mutation invalidation
+as other Channel commands.
+
 ## Catalog and policy ordering
 
 Paged owner catalog reads accept one-based pages of 1–250 channels and reject

@@ -237,6 +237,12 @@ impl ChannelCacheInvalidationListenerHandle {
 #[derive(Clone, Default)]
 struct ChannelCacheInvalidationListenerStartLock(Arc<tokio::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>>);
 
+/// Registration survives cancelled startup and shutdown's handle extraction.
+/// Only hosts that never attempted durable startup may use the local-only cache.
+pub(crate) fn channel_invalidation_runtime_required(ctx: &ServerRuntimeContext) -> bool {
+    ctx.shared_contains::<ChannelCacheInvalidationListenerStartLock>()
+}
+
 #[derive(Clone, Default)]
 struct AppliedChannelResolutionGeneration(Arc<RwLock<Option<u64>>>);
 

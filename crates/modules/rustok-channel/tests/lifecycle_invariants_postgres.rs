@@ -30,7 +30,7 @@ use rustok_channel::{
     ChannelResolutionRuleDefinition, ChannelResolver, ChannelRuleFieldEdit, ChannelService,
     CreateChannelInput, CreateChannelResolutionPolicySetInput, CreateChannelResolutionRuleInput,
     CreateChannelTargetInput, ReorderChannelResolutionRulesInput, RequestFacts, ResolutionAction,
-    ResolutionPredicate, UpdateChannelResolutionRuleInput, UpdateChannelTargetInput,
+    ResolutionPredicate, UpdateChannelInput, UpdateChannelResolutionRuleInput, UpdateChannelTargetInput,
 };
 use rustok_test_utils::{
     connect_postgres, create_postgres_database, drop_postgres_database_if_exists,

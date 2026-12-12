@@ -36,6 +36,7 @@ const NATIVE_CHANNEL_MUTATION_PATHS: &[&str] = &[
     "/api/fn/channel/create-resolution-policy-set",
     "/api/fn/channel/rename-resolution-policy-set",
     "/api/fn/channel/activate-resolution-policy-set",
+    "/api/fn/channel/delete-resolution-policy-set",
     "/api/fn/channel/create-resolution-rule",
     "/api/fn/channel/update-resolution-rule",
     "/api/fn/channel/reorder-resolution-rules",
@@ -89,6 +90,9 @@ mod wrapper_tests {
         ));
         assert!(is_native_channel_mutation(
             "/api/fn/channel/rename-resolution-policy-set"
+        ));
+        assert!(is_native_channel_mutation(
+            "/api/fn/channel/delete-resolution-policy-set"
         ));
         assert!(!is_native_channel_mutation("/api/fn/channel/bootstrap"));
         assert!(!is_native_channel_mutation("/api/channels/"));
