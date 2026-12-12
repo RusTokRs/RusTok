@@ -191,10 +191,16 @@ pub(crate) async fn execute_module_toggle(
         // owner's evidence gate by constructing a compensation directly.
         // Replay above is read-only, while a missing receipt must never start
         // another hook merely because an earlier claim was cleared.
-        let source = crate::recovery::module_operation_recovery_plan(db, source_id)
-            .await
-            .map_err(|error| ModuleLifecycleExecutionError::Persistence(error.to_string()))?;
-        if source.tenant_id != request.tenant_id || source.module_slug != request.module_slug {
+        let source =
+            crate::recovery::module_operation_recovery_plan(db, request.tenant_id, source_id)
+                .await
+                .map_err(|error| match error {
+                    crate::ModuleOperationRecoveryError::OperationNotFound => {
+                        ModuleLifecycleExecutionError::InvalidCommandIdentity
+                    }
+                    error => ModuleLifecycleExecutionError::Persistence(error.to_string()),
+                })?;
+        if source.module_slug != request.module_slug {
             return Err(ModuleLifecycleExecutionError::InvalidCommandIdentity);
         }
         if !source.retryable {
@@ -2248,7 +2254,7 @@ mod tests {
                 .await
                 .unwrap()
                 .remove(0);
-        let plan = crate::recovery::module_operation_recovery_plan(&db, original.id)
+        let plan = crate::recovery::module_operation_recovery_plan(&db, tenant_id, original.id)
             .await
             .unwrap();
         assert!(!plan.retryable && plan.hook_settings_digest_recorded);

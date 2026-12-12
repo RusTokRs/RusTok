@@ -1,6 +1,9 @@
+use std::collections::BTreeMap;
+
 use rustok_api::{ModuleOperationRecoveryPlanView, StaticModuleSettingsReader};
-use sea_orm::{ConnectionTrait, DatabaseConnection, Statement, TransactionTrait};
+use sea_orm::{ConnectionTrait, DatabaseConnection, QueryResult, Statement, TransactionTrait};
 use thiserror::Error;
+use uuid::Uuid;
 
 use crate::backend::SupportedBackend;
 use crate::claim_heartbeat::{
@@ -180,40 +183,58 @@ pub enum ModuleOperationRecoveryError {
 
 pub(crate) async fn module_operation_recovery_plan(
     db: &DatabaseConnection,
-    operation_id: uuid::Uuid,
+    tenant_id: Uuid,
+    operation_id: Uuid,
 ) -> Result<ModuleOperationRecoveryPlan, ModuleOperationRecoveryError> {
-    let operation = ModuleOperationJournal::find(db, operation_id)
+    let snapshot = crate::backend::begin_snapshot_transaction(db)
         .await
-        .map_err(|error| ModuleOperationRecoveryError::Persistence(error.to_string()))?
+        .map_err(recovery_persistence_error)?;
+    crate::backend::set_tenant_scope(&snapshot, tenant_id)
+        .await
+        .map_err(recovery_persistence_error)?;
+    let operation = ModuleOperationJournal::find_for_tenant(&snapshot, tenant_id, operation_id)
+        .await
+        .map_err(recovery_persistence_error)?
         .ok_or(ModuleOperationRecoveryError::OperationNotFound)?;
-    let override_state = operation_override_state(db, operation_id)
+    let mut states = operation_override_states(&snapshot, std::slice::from_ref(&operation))
         .await
-        .map_err(|error| ModuleOperationRecoveryError::Persistence(error.to_string()))?;
-    Ok(ModuleOperationRecoveryPlan::from_snapshot(
-        operation,
-        override_state,
-    ))
+        .map_err(recovery_persistence_error)?;
+    let plan = ModuleOperationRecoveryPlan::from_snapshot(operation, states.remove(&operation_id));
+    snapshot.commit().await.map_err(recovery_persistence_error)?;
+    Ok(plan)
 }
 
 pub(crate) async fn failed_module_operation_recovery_plans(
     db: &DatabaseConnection,
-    tenant_id: uuid::Uuid,
+    tenant_id: Uuid,
     module_slug: Option<&str>,
+    limit: usize,
 ) -> Result<Vec<ModuleOperationRecoveryPlan>, ModuleOperationRecoveryError> {
-    let operations = ModuleOperationJournal::failed_for_tenant(db, tenant_id, module_slug)
+    let snapshot = crate::backend::begin_snapshot_transaction(db)
         .await
-        .map_err(|error| ModuleOperationRecoveryError::Persistence(error.to_string()))?;
-    let mut plans = Vec::with_capacity(operations.len());
-    for operation in operations {
-        let override_state = operation_override_state(db, operation.id)
+        .map_err(recovery_persistence_error)?;
+    crate::backend::set_tenant_scope(&snapshot, tenant_id)
+        .await
+        .map_err(recovery_persistence_error)?;
+    let operations =
+        ModuleOperationJournal::failed_for_tenant_with_limit(&snapshot, tenant_id, module_slug, limit)
             .await
-            .map_err(|error| ModuleOperationRecoveryError::Persistence(error.to_string()))?;
-        plans.push(ModuleOperationRecoveryPlan::from_snapshot(
-            operation,
-            override_state,
-        ));
-    }
-    Ok(plans)
+            .map_err(recovery_persistence_error)?;
+    let mut states = operation_override_states(&snapshot, &operations)
+        .await
+        .map_err(recovery_persistence_error)?;
+    snapshot.commit().await.map_err(recovery_persistence_error)?;
+    Ok(operations
+        .into_iter()
+        .map(|operation| {
+            let state = states.remove(&operation.id);
+            ModuleOperationRecoveryPlan::from_snapshot(operation, state)
+        })
+        .collect())
+}
+
+fn recovery_persistence_error(error: impl std::fmt::Display) -> ModuleOperationRecoveryError {
+    ModuleOperationRecoveryError::Persistence(error.to_string())
 }
 
 /// Loads the settings owned by the definition's implementation class at
@@ -272,10 +293,11 @@ pub(crate) async fn retry_failed_post_hook_operation(
     if request.context.validate().is_err() {
         return Err(ModuleOperationRecoveryError::InvalidCommandIdentity);
     }
-    let plan = module_operation_recovery_plan(db, request.operation_id).await?;
-    if request.context.tenant_id != Some(plan.tenant_id) {
-        return Err(ModuleOperationRecoveryError::InvalidCommandIdentity);
-    }
+    let tenant_id = request
+        .context
+        .tenant_id
+        .ok_or(ModuleOperationRecoveryError::InvalidCommandIdentity)?;
+    let plan = module_operation_recovery_plan(db, tenant_id, request.operation_id).await?;
     let journal_request =
         retry_operation_request(&plan, &request.context, request.expected_revision);
     if let Some(operation) = ModuleOperationJournal::replay_idempotent(db, &journal_request)
@@ -447,20 +469,20 @@ async fn retry_failed_post_hook_operation_claimed(
     original_operation_id: uuid::Uuid,
     operation: ModuleOperationRecord,
 ) -> Result<ModuleOperationRecord, ModuleOperationRecoveryError> {
-    let plan = match module_operation_recovery_plan(db, original_operation_id).await {
-        Ok(plan) => plan,
-        Err(error) => {
-            return Err(mark_recovery_operation_failed(db, operation.id, error).await);
-        }
-    };
-    if request.context.tenant_id != Some(plan.tenant_id) {
+    let Some(tenant_id) = request.context.tenant_id else {
         return Err(discard_unstarted_recovery_operation(
             db,
             operation.id,
             ModuleOperationRecoveryError::InvalidCommandIdentity,
         )
         .await);
-    }
+    };
+    let plan = match module_operation_recovery_plan(db, tenant_id, original_operation_id).await {
+        Ok(plan) => plan,
+        Err(error) => {
+            return Err(mark_recovery_operation_failed(db, operation.id, error).await);
+        }
+    };
     if !plan.override_state_recorded {
         return Err(discard_unstarted_recovery_operation(
             db,
@@ -831,51 +853,64 @@ fn map_lifecycle_claim_error(
     }
 }
 
-pub(crate) async fn operation_override_state<C: ConnectionTrait>(
+// IDs come only from the tenant-filtered journal query in the same snapshot.
+async fn operation_override_states<C: ConnectionTrait>(
     db: &C,
-    operation_id: uuid::Uuid,
-) -> Result<Option<ModuleOperationOverrideState>, ModuleOperationStoreError> {
+    operations: &[ModuleOperationSnapshot],
+) -> Result<BTreeMap<Uuid, ModuleOperationOverrideState>, ModuleOperationStoreError> {
+    if operations.is_empty() {
+        return Ok(BTreeMap::new());
+    }
     let backend = SupportedBackend::new(db.get_database_backend()).map_err(store_database_error)?;
-    let sql = match backend {
-        SupportedBackend::Postgres => {
-            "SELECT previous_override_enabled, requested_override_enabled, hook_settings_digest \
-             FROM module_operation_override_states WHERE operation_id = $1 LIMIT 1"
-        }
-        SupportedBackend::Sqlite => {
-            "SELECT previous_override_enabled, requested_override_enabled, hook_settings_digest \
-             FROM module_operation_override_states WHERE operation_id = ?1 LIMIT 1"
-        }
-    };
-    db.query_one_raw(Statement::from_sql_and_values(
-        backend.db_backend(),
-        sql,
-        vec![operation_id.into()],
-    ))
-    .await
-    .map_err(store_database_error)?
-    .map(|row| {
-        let digest: Option<String> = row
-            .try_get("", "hook_settings_digest")
-            .map_err(store_database_error)?;
-        if digest
-            .as_deref()
-            .is_some_and(|digest| !crate::trust::is_sha256_digest(digest))
-        {
-            return Err(ModuleOperationStoreError::Database(
-                "invalid lifecycle hook settings digest".to_string(),
-            ));
-        }
-        Ok(ModuleOperationOverrideState {
-            previous_enabled: row
-                .try_get("", "previous_override_enabled")
-                .map_err(store_database_error)?,
-            requested_enabled: row
-                .try_get("", "requested_override_enabled")
-                .map_err(store_database_error)?,
-            hook_settings_digest_recorded: digest.is_some(),
+    let placeholders = (1..=operations.len())
+        .map(|index| backend.placeholder(index))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let rows = db
+        .query_all_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT operation_id, previous_override_enabled, requested_override_enabled, \
+                 hook_settings_digest FROM module_operation_override_states \
+                 WHERE operation_id IN ({placeholders})"
+            ),
+            operations.iter().map(|operation| operation.id.into()),
+        ))
+        .await
+        .map_err(store_database_error)?;
+    rows.into_iter()
+        .map(|row| {
+            let operation_id = backend
+                .uuid_from_row(&row, "operation_id")
+                .map_err(store_database_error)?;
+            Ok((operation_id, decode_override_state(&row)?))
         })
+        .collect()
+}
+
+fn decode_override_state(
+    row: &QueryResult,
+) -> Result<ModuleOperationOverrideState, ModuleOperationStoreError> {
+    let digest: Option<String> = row
+        .try_get("", "hook_settings_digest")
+        .map_err(store_database_error)?;
+    if digest
+        .as_deref()
+        .is_some_and(|digest| !crate::trust::is_sha256_digest(digest))
+    {
+        return Err(ModuleOperationStoreError::Database(
+            "invalid lifecycle hook settings digest".to_string(),
+        ));
+    }
+    Ok(ModuleOperationOverrideState {
+        previous_enabled: row
+            .try_get("", "previous_override_enabled")
+            .map_err(store_database_error)?,
+        requested_enabled: row
+            .try_get("", "requested_override_enabled")
+            .map_err(store_database_error)?,
+        hook_settings_digest_recorded: digest.is_some(),
     })
-    .transpose()
 }
 
 pub(crate) fn hook_settings_digest(

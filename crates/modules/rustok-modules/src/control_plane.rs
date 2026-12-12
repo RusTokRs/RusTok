@@ -937,6 +937,28 @@ impl ModuleControlPlane {
         SeaOrmArtifactSecretUseService::new(self.db.clone(), resolvers, authorizer, consumer)
     }
 
+    /// Reads tenant-owned recovery evidence without resolving the active distribution.
+    pub async fn recovery_plan(
+        &self,
+        tenant_id: uuid::Uuid,
+        operation_id: uuid::Uuid,
+    ) -> Result<crate::ModuleOperationRecoveryPlan, crate::ModuleOperationRecoveryError> {
+        crate::recovery::module_operation_recovery_plan(&self.db, tenant_id, operation_id).await
+    }
+
+    /// Lists failed operations in the same owner journal, bounded before loading evidence.
+    pub async fn failed_recovery_plans(
+        &self,
+        tenant_id: uuid::Uuid,
+        module_slug: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<crate::ModuleOperationRecoveryPlan>, crate::ModuleOperationRecoveryError> {
+        crate::recovery::failed_module_operation_recovery_plans(
+            &self.db, tenant_id, module_slug, limit,
+        )
+        .await
+    }
+
     pub fn lifecycle<'a>(
         &self,
         registry: &'a ModuleRegistry,

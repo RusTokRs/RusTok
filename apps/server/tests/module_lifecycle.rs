@@ -1360,7 +1360,6 @@ async fn retry_failed_post_hook_operation_retains_uncertain_hook_fence() {
 
     let plan = OwnerModuleLifecycleService::module_operation_recovery_plan(
         &db,
-        &registry,
         tenant_id,
         failed_operation.id,
     )
@@ -1375,7 +1374,6 @@ async fn retry_failed_post_hook_operation_retains_uncertain_hook_fence() {
     seed_tenant(&db, foreign_tenant_id).await;
     let foreign_plan = OwnerModuleLifecycleService::module_operation_recovery_plan(
         &db,
-        &registry,
         foreign_tenant_id,
         failed_operation.id,
     )
@@ -1440,6 +1438,73 @@ async fn retry_failed_post_hook_operation_retains_uncertain_hook_fence() {
 }
 
 #[tokio::test]
+async fn recovery_reads_remain_bounded_and_available_without_a_composition() {
+    let db = setup_db().await;
+    let tenant_id = Uuid::new_v4();
+    let other_tenant_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    seed_tenant(&db, other_tenant_id).await;
+
+    let registry = ModuleRegistry::new()
+        .register(FlakyPostHookModule::new("analytics"))
+        .register(TestModule::new("orders").with_enable_failure());
+    for (operation_tenant, module_slug) in [
+        (tenant_id, "analytics"),
+        (tenant_id, "orders"),
+        (other_tenant_id, "orders"),
+    ] {
+        let error =
+            toggle_with_fresh_command(&db, &registry, operation_tenant, module_slug, true)
+                .await
+                .expect_err("fixture lifecycle hook should fail");
+        assert!(matches!(
+            error,
+            ToggleModuleError::PreHookFailed(_) | ToggleModuleError::PostHookFailed(_)
+        ));
+    }
+
+    // Simulate unavailable active composition only after the owner has recorded failures.
+    db.execute_unprepared("DELETE FROM platform_state WHERE id = 'active'")
+        .await
+        .unwrap();
+    let plans =
+        OwnerModuleLifecycleService::failed_module_operation_recovery_plans(&db, tenant_id, None, 10)
+            .await
+            .unwrap();
+    assert_eq!(plans.len(), 2);
+    assert!(
+        plans
+            .iter()
+            .all(|plan| plan.tenant_id == tenant_id && !plan.retryable)
+    );
+    let bounded =
+        OwnerModuleLifecycleService::failed_module_operation_recovery_plans(&db, tenant_id, None, 1)
+            .await
+            .unwrap();
+    assert_eq!(bounded.as_slice(), &plans[..1]);
+    let analytics = plans
+        .iter()
+        .find(|plan| plan.module_slug == "analytics")
+        .unwrap();
+    assert!(analytics.override_state_recorded && analytics.hook_settings_digest_recorded);
+    assert_eq!(
+        &OwnerModuleLifecycleService::module_operation_recovery_plan(
+            &db, tenant_id, analytics.operation_id,
+        )
+        .await
+        .unwrap(),
+        analytics
+    );
+    assert!(matches!(
+        OwnerModuleLifecycleService::module_operation_recovery_plan(
+            &db, other_tenant_id, analytics.operation_id,
+        )
+        .await,
+        Err(ModuleOperationRecoveryError::OperationNotFound)
+    ));
+}
+
+#[tokio::test]
 async fn retry_failed_post_hook_operation_rejects_pre_hook_failures() {
     let db = setup_db().await;
     let tenant_id = uuid::Uuid::new_v4();
@@ -1461,7 +1526,6 @@ async fn retry_failed_post_hook_operation_rejects_pre_hook_failures() {
 
     let plan = OwnerModuleLifecycleService::module_operation_recovery_plan(
         &db,
-        &registry,
         tenant_id,
         failed_operation.id,
     )

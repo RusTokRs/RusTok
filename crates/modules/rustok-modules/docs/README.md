@@ -1754,6 +1754,11 @@ rule: the modules owner returns the exact module identity plus current operation
 or state facts, and the server maps them without a post-command
 `tenant_modules` or `module_operations` model read. New retry and compensation
 are currently denied by the owner due to missing execution and quiescence evidence.
+Recovery detail and list reads need no active composition. Modules filters the
+journal by authenticated tenant in SQL and reads it and its override evidence
+from one database snapshot. The list applies its bound before loading the
+selected operations' evidence in one batch. This diagnostic view neither
+changes operation state nor permits a recovery hook to run.
 Detail reads attach `ModuleGovernanceLifecycleSnapshot`, whose owner service
 derives moderation policy, validation gates, events, and available governance
 actions from durable registry state. A missing catalog handle or unsupported

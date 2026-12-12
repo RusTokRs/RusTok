@@ -2177,6 +2177,10 @@ let category = self.taxonomy()?
          .await?;
      ```
   2. Bound the batch size and index the results for lookup. Preserve the caller’s ordering, missing-ID behavior, and lock semantics when replacing per-item queries.
+  3. For bounded read projections, apply the caller's limit in the owner query
+     before loading related evidence. Keep both reads in one snapshot and
+     restrict the batch to the selected tenant-owned IDs. See
+     [Modules lifecycle recovery](../../crates/modules/rustok-modules/src/recovery.rs).
 
 ---
 

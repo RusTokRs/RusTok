@@ -3934,3 +3934,12 @@ CAS prefix admission now delegates to the canonical Storage digest-key
 constructor rather than maintaining a separate namespace grammar. Existing
 outer-slash normalization is preserved; invalid/reserved namespaces fail at
 construction rather than on the first object operation. Regression unrun.
+
+### Bounded lifecycle recovery diagnostics
+
+Recovery detail and list reads no longer resolve the active composition.
+Modules scopes the operation lookup to the tenant before reading evidence.
+The owner applies the list limit in SQL and loads the selected override
+evidence in one batch in the same snapshot. GraphQL and both admin clients
+keep the same contract; recovery writes still require their existing fences
+and evidence. No migration or new subsystem. Regression execution pending.
