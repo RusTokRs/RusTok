@@ -7,7 +7,7 @@ use rustok_distribution::pricing_index::{
     BasePriceIndexLinkFenceError, apply_base_price_index_snapshot, base_price_index_schema,
     lock_base_price_index_link_plan, lock_delivered_base_price_index_link_plan,
     plan_base_price_index_links, prepare_base_price_index_link_plan,
-    register_base_price_query_admission,
+    publish_base_price_index_links, register_base_price_query_admission,
 };
 use rustok_index::{
     CursorCodec, FieldCardinality, IndexField, IndexLink, IndexLinkValue, IndexRecord, IndexSchema,
@@ -159,6 +159,10 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
         .mutation
         .execute_unprepared("ALTER TABLE index_entities DROP CONSTRAINT fixture_block_price")
         .await?;
+    assert!(matches!(
+        publish_base_price_index_links(&database.mutation, destination, &unpriced).await,
+        Err(BasePriceIndexLinkFenceError::NotCurrent)
+    ));
     for _ in 0..2 {
         assert_eq!(
             prepare_base_price_index_link_plan(&database.mutation, destination, &unpriced).await?,
@@ -172,6 +176,19 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
     );
     witness.rollback().await?;
 
+    let outcomes =
+        publish_base_price_index_links(&database.mutation, destination, &unpriced).await?;
+    assert_eq!(
+        outcomes,
+        vec![MutationApplyOutcome::Applied { source_version: 1 }; 3]
+    );
+    assert_scope_edges(database, 3, 0).await?;
+    let repeated =
+        publish_base_price_index_links(&database.mutation, destination, &unpriced).await?;
+    assert_eq!(
+        repeated,
+        vec![MutationApplyOutcome::Duplicate { source_version: 1 }; 3]
+    );
     let price_a = Uuid::from_u128(702);
     database.writer.execute_unprepared(&format!(
         r#"
@@ -266,7 +283,19 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
         Err(BasePriceIndexLinkFenceError::NotDelivered)
     ));
     witness.rollback().await?;
+    assert!(matches!(
+        publish_base_price_index_links(&database.mutation, destination, &frozen).await,
+        Err(BasePriceIndexLinkFenceError::NotDelivered)
+    ));
+    assert_scope_edges(database, 3, 0).await?;
     apply_base_price_index_snapshot(&database.mutation, &frozen).await?;
+    publish_base_price_index_links(&database.mutation, destination, &frozen).await?;
+    assert_scope_edges(database, 3, 3).await?;
+    assert!(matches!(
+        publish_base_price_index_links(&database.mutation, destination, &unpriced).await,
+        Err(BasePriceIndexLinkFenceError::NotCurrent)
+    ));
+    assert_scope_edges(database, 3, 3).await?;
 
     let mutation_store = PostgresMutationStore::new(database.mutation.clone());
     let record = |schema: &SchemaRef, entity_id, name: LinkName, targets| IndexRecord {
@@ -370,9 +399,9 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
     // A persistent receipt cannot substitute for a missing or superseded entity.
     let price_key = usd_a.target.as_ref().ok_or("missing USD target")?.entity_id;
     for sql in [
-        format!("DELETE FROM index_entities WHERE entity_id = '{price_key}'"),
+        format!("DELETE FROM index_entities WHERE entity_name = 'variant-base-price' AND entity_id = '{price_key}'"),
         format!(
-            "UPDATE index_entities SET source_version = source_version + 1 WHERE entity_id = '{price_key}'"
+            "UPDATE index_entities SET source_version = source_version + 1 WHERE entity_name = 'variant-base-price' AND entity_id = '{price_key}'"
         ),
     ] {
         let witness = database.work.begin().await?;
@@ -570,6 +599,8 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
     ));
     witness.rollback().await?;
     apply_base_price_index_snapshot(&database.mutation, &absent).await?;
+    publish_base_price_index_links(&database.mutation, destination, &absent).await?;
+    assert_scope_edges(database, 3, 1).await?;
     assert_ids_ordered(
         port.execute_query(include_unpriced.clone()).await?,
         &[PRODUCT_B_ID],
@@ -660,6 +691,29 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
         Err(BasePriceIndexLinkFenceError::NotCurrent)
     ));
     fence.rollback().await?;
+    Ok(())
+}
+
+async fn assert_scope_edges(database: &TestDatabase, members: i64, links: i64) -> TestResult<()> {
+    let counts = database.query.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT
+          (SELECT count(*) FROM index_entities WHERE tenant_id = $1
+           AND module_name = 'rustok-pricing' AND entity_name = 'variant-base-price-link'
+           AND NOT is_deleted) AS members,
+          (SELECT count(*) FROM index_links WHERE tenant_id = $1
+           AND source_module = 'rustok-pricing' AND source_entity = 'variant-base-price-link'
+           AND link_name = 'price' AND target_module = 'rustok-pricing'
+           AND target_entity = 'variant-base-price' AND source_entity_id = target_entity_id) AS links",
+        [TENANT_ID.into()],
+    )).await?.ok_or("missing Price link counts")?;
+    assert_eq!(
+        (
+            counts.try_get::<i64>("", "members")?,
+            counts.try_get::<i64>("", "links")?
+        ),
+        (members, links)
+    );
     Ok(())
 }
 

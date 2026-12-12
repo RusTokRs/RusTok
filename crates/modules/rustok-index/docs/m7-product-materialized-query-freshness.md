@@ -441,5 +441,11 @@ a snapshot superseded by a first price cannot prepare the old absence.
 Success records preparation only. A later graph write must fence the owners
 and deliveries again in its own transaction.
 
-No live graph, catalog completeness, storefront pricing or production routing
-is implied.
+The explicit membership writer uses a separate
+`rustok-pricing/variant-base-price-link` schema. It holds the same owner and
+delivery fence in the transaction that registers the schema and applies the
+exact link revisions. A scoped row with no target means confirmed absence.
+A missing or stale row is not an absence proof. Repeated delivery does not
+duplicate membership, and a stale observation cannot restore an old edge.
+Product and Variant records are not rewritten. No worker, live query
+admission, catalog completeness or storefront routing is implied.

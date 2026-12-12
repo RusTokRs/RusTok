@@ -107,6 +107,8 @@ pub enum BasePriceIndexLinkFenceError {
     NotCurrent,
     #[error("Index does not hold all exact Price deliveries as current rows")]
     NotDelivered,
+    #[error("Index does not hold all exact Price link publications as current rows")]
+    LinksNotCurrent,
     #[error(transparent)]
     Destination(#[from] IndexStorageIdentityError),
     #[error(transparent)]

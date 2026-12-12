@@ -589,8 +589,10 @@ needed for Direct.
       tables resolved outside the selected PostgreSQL schema. Graph
       publication, completeness and deployment evidence remain pending.
       An explicit same-schema preparation can now commit baselines, Price
-      rows and exact receipts atomically before a separate graph publisher
-      acquires a fresh fence.
+      rows and exact receipts atomically. An explicit non-serving writer
+      acquires that fence again and publishes one Variant/Channel/currency
+      membership with one Price target or confirmed absence. It does not
+      modify Product/Variant records or register a query strategy.
       Contextual price-list, regional, quantity and time-window rules are not
       admitted.
 - [ ] **Qualify SQL join for a shared database.** Use a concrete Product/Channel

@@ -34,6 +34,9 @@ pub use link_plan::{
     plan_base_price_index_links, prepare_base_price_index_link_plan,
 };
 
+mod link_projection;
+pub use link_projection::{base_price_link_index_schema, publish_base_price_index_links};
+
 mod query_admission;
 pub use query_admission::register_base_price_query_admission;
 
