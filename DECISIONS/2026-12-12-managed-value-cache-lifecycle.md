@@ -110,6 +110,16 @@ Missing counters are separate evidence; aliased states require owner
 recovery instead of guessing their counter. The report does not establish
 fleet authority, arbitrary-key ACLs, later registry coverage, or generation
 write permissions. Revalidation under the cutover barrier remains necessary.
+Candidate transport validation shares the production Redis wire operations.
+The host declares exact invalidation channels using existing owner constants;
+tenant and tenant-locale consumers share one channel but retain separate
+recovery obligations. Preparation verifies SUBSCRIBE on the deduplicated
+declared channels, drops those temporary subscriptions, and verifies nonce
+delivery through a separate random reserved channel. No application event,
+local bus publication, owner callback, generation acknowledgement or worker
+startup occurs. The probe is bounded by the candidate deadline and reports
+point-in-time transport evidence only. Application PUBLISH ACLs, owner
+recovery, continuous listener readiness and handoff are not established.
 Cross-target atomic publication, owner-specific recovery and distributed
 subscriber coordination remain open.
 This decision does not expose administrative hot switching.

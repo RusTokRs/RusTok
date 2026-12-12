@@ -242,6 +242,7 @@ pub struct CacheService {
     // configuration independently. The serving target is still immutable.
     target: Arc<ResolvedCacheTarget>,
     candidate_preparation: Arc<AsyncMutex<()>>,
+    candidate_invalidation_channels: &'static [&'static str],
     default_backend_options: CacheBackendOptions,
     loaders: Arc<CacheLoadCoordinator>,
     invalidations: CacheInvalidationService,
@@ -288,6 +289,19 @@ impl CacheService {
         Self::from_mode_with_options(mode, url, CacheBackendOptions::default())
     }
 
+    /// Declare host-owned Redis invalidation channels before sharing the service.
+    /// All clones retain the declaration, including in memory mode.
+    /// This is candidate probe coverage, not a subscription or activation API.
+    pub fn from_mode_with_candidate_channels(
+        mode: CacheDeploymentMode,
+        url: Option<&str>,
+        channels: &'static [&'static str],
+    ) -> Self {
+        let mut service = Self::from_mode(mode, url);
+        service.candidate_invalidation_channels = channels;
+        service
+    }
+
     pub fn from_url_with_options(url: Option<&str>, options: CacheBackendOptions) -> Self {
         Self::from_mode_with_options(CacheDeploymentMode::Auto, url, options)
     }
@@ -314,6 +328,7 @@ impl CacheService {
         Self {
             target,
             candidate_preparation: Arc::new(AsyncMutex::new(())),
+            candidate_invalidation_channels: &[],
             default_backend_options: options,
             loaders: Arc::new(CacheLoadCoordinator::default()),
             invalidations,
@@ -350,6 +365,7 @@ impl CacheService {
         };
         let candidate = PreparedCacheTarget::prepare(
             mode, redis_url, self.default_backend_options(), &admission, revision, &prefixes,
+            self.candidate_invalidation_channels,
         ).await?;
         if admission.is_retired() {
             return Err(rustok_core::Error::Cache(VALUE_BACKENDS_RETIRED.into()));
@@ -1125,12 +1141,7 @@ impl CacheInvalidationService {
             return Err(CacheInvalidationTransportError::NotConfigured);
         };
 
-        let mut pubsub = redis_with_timeout(
-            "Redis invalidation pub/sub connection",
-            client.get_async_pubsub(),
-        )
-        .await?;
-        redis_with_timeout("Redis invalidation subscribe", pubsub.subscribe(channel)).await?;
+        let mut pubsub = open_redis_invalidation_subscription(client, channel).await?;
 
         ready().await;
 
@@ -1257,14 +1268,7 @@ impl CacheInvalidationService {
         message: &CacheInvalidationMessage,
     ) -> Result<(), CacheInvalidationTransportError> {
         let mut manager = self.publish_connection_manager(client).await?;
-        let published = redis_with_timeout(
-            "Redis invalidation PUBLISH",
-            redis::cmd("PUBLISH")
-                .arg(&message.channel)
-                .arg(&message.key)
-                .query_async::<i64>(&mut manager),
-        )
-        .await;
+        let published = publish_redis_invalidation_message(&mut manager, message).await;
 
         match published {
             // A zero receiver count is a successful publish: no peer happens to be subscribed.
@@ -1276,6 +1280,92 @@ impl CacheInvalidationService {
             }
         }
     }
+}
+
+// Shared wire operations for serving transport and isolated candidate probes.
+#[cfg(feature = "redis-cache")]
+async fn open_redis_invalidation_subscription(
+    client: &redis::Client,
+    channel: &str,
+) -> Result<redis::aio::PubSub, CacheBackendOperationError> {
+    let mut pubsub = redis_with_timeout(
+        "Redis invalidation pub/sub connection",
+        client.get_async_pubsub(),
+    ).await?;
+    redis_with_timeout("Redis invalidation subscribe", pubsub.subscribe(channel)).await?;
+    Ok(pubsub)
+}
+
+#[cfg(feature = "redis-cache")]
+async fn publish_redis_invalidation_message(
+    manager: &mut redis::aio::ConnectionManager,
+    message: &CacheInvalidationMessage,
+) -> Result<i64, CacheBackendOperationError> {
+    redis_with_timeout(
+        "Redis invalidation PUBLISH",
+        redis::cmd("PUBLISH")
+            .arg(&message.channel)
+            .arg(&message.key)
+            .query_async::<i64>(manager),
+    ).await
+}
+
+/// Probe without the active local bus, metrics, owner callbacks, or publication
+/// to real application channels. Dropping the future drops its subscriptions;
+/// no listener task is spawned.
+#[cfg(feature = "redis-cache")]
+pub(crate) async fn verify_candidate_invalidation_transport(
+    client: &redis::Client,
+    declared_channels: &[&str],
+) -> rustok_core::Result<usize> {
+    use futures_util::StreamExt;
+    use rustok_core::Error;
+
+    if declared_channels.len() > crate::DEFAULT_MAX_TRACKED_INVALIDATION_CHANNELS {
+        return Err(Error::Cache("candidate invalidation channel inventory exceeds capacity".into()));
+    }
+    let mut channels = declared_channels.to_vec();
+    channels.sort_unstable();
+    channels.dedup();
+    for channel in &channels {
+        CacheInvalidationMessage::try_new(*channel, "subscription-probe")
+            .map_err(|_| Error::Cache("invalid candidate application channel".into()))?;
+    }
+
+    // Verify exact SUBSCRIBE authorization, never publish a sentinel there.
+    for channel in &channels {
+        let subscription = open_redis_invalidation_subscription(client, channel).await
+            .map_err(|_| Error::Cache("candidate application subscription failed".into()))?;
+        drop(subscription);
+    }
+
+    // A dedicated random channel verifies both directions without affecting
+    // an application consumer or its generation.
+    let channel = format!("rustok-cache:activation-probe:{}", uuid::Uuid::new_v4().simple());
+    let key = uuid::Uuid::new_v4().simple().to_string();
+    let message = CacheInvalidationMessage::try_new(channel, key)
+        .map_err(|_| Error::Cache("invalid candidate transport probe".into()))?;
+    let mut pubsub = open_redis_invalidation_subscription(client, &message.channel).await
+        .map_err(|_| Error::Cache("candidate probe subscription failed".into()))?;
+    let mut manager = redis_with_timeout(
+        "Redis invalidation publish connection",
+        client.get_connection_manager(),
+    ).await.map_err(|_| Error::Cache("candidate publish connection failed".into()))?;
+    let receivers = publish_redis_invalidation_message(&mut manager, &message).await
+        .map_err(|_| Error::Cache("candidate transport publish failed".into()))?;
+    if receivers <= 0 {
+        return Err(Error::Cache("candidate transport did not reach a subscriber".into()));
+    }
+    let mut messages = pubsub.on_message();
+    let received = tokio::time::timeout(CACHE_REDIS_OPERATION_TIMEOUT, messages.next()).await
+        .map_err(|_| Error::Cache("candidate transport delivery timed out".into()))?
+        .ok_or_else(|| Error::Cache("candidate transport subscription closed".into()))?;
+    let payload: String = received.get_payload()
+        .map_err(|_| Error::Cache("candidate transport payload was invalid".into()))?;
+    if received.get_channel_name() != message.channel.as_str() || payload != message.key {
+        return Err(Error::Cache("candidate transport probe did not round trip".into()));
+    }
+    Ok(channels.len())
 }
 
 /// Failure of the cache invalidation fan-out.

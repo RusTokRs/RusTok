@@ -49,13 +49,17 @@ impl ResolvedCacheTarget {
 /// Point-in-time Redis preparation evidence, not activation authority.
 /// Counts refer only to the registered value-prefix inventory sampled by
 /// this preparation. Missing counters and domain-owned aliases need further
-/// recovery evidence; distributed coordination and subscriptions are untested.
+/// recovery evidence. Transport probes do not establish domain readiness.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CandidateRedisValidation {
     pub registered_value_prefixes: usize,
     pub generation_reads: usize,
     pub missing_generation_keys: usize,
     pub owner_recovery_required_prefixes: usize,
+    /// Exact declared channels that accepted SUBSCRIBE during the probe.
+    pub subscribed_application_channels: usize,
+    /// A separate random channel delivered the exact published nonce.
+    pub pubsub_roundtrip_verified: bool,
 }
 
 /// A successfully probed, unpublished target bound to its preparation owner
@@ -94,6 +98,7 @@ impl PreparedCacheTarget {
         owner: &Arc<ValueBackendAdmission>,
         revision: u64,
         prefixes: &[String],
+        invalidation_channels: &[&str],
     ) -> Result<Self> {
         // Do not resolve process environment again during an operational change.
         let url = url.map(str::trim).filter(|url| !url.is_empty());
@@ -116,7 +121,7 @@ impl PreparedCacheTarget {
         }
         let target = ResolvedCacheTarget::new(mode, url.map(str::to_owned));
         let redis_validation = tokio::time::timeout(
-            PREPARATION_TIMEOUT, verify_target(&target, options, prefixes),
+            PREPARATION_TIMEOUT, verify_target(&target, options, prefixes, invalidation_channels),
         ).await.map_err(|_| Error::Cache("cache candidate verification timed out".into()))??;
         Ok(Self { target, owner: Arc::downgrade(owner), revision, redis_validation })
     }
@@ -126,6 +131,7 @@ async fn verify_target(
     target: &ResolvedCacheTarget,
     options: &CacheBackendOptions,
     prefixes: &[String],
+    invalidation_channels: &[&str],
 ) -> Result<Option<CandidateRedisValidation>> {
     if target.redis_required() {
         #[cfg(feature = "redis-cache")]
@@ -139,6 +145,12 @@ async fn verify_target(
                 registered_value_prefixes: scopes.len(),
                 ..Default::default()
             };
+            // No domain recovery or publication on real invalidation channels.
+            report.subscribed_application_channels =
+                crate::service::verify_candidate_invalidation_transport(
+                    &client, invalidation_channels,
+                ).await?;
+            report.pubsub_roundtrip_verified = true;
             // When no application value backend exists, verify connectivity and
             // operations on the generic probe prefix, not a fabricated inventory.
             if scopes.is_empty() {
@@ -175,7 +187,7 @@ async fn verify_target(
         }
         #[cfg(not(feature = "redis-cache"))]
         {
-            let _ = (options, prefixes);
+            let _ = (options, prefixes, invalidation_channels);
             return Err(Error::Cache("Redis candidate is unsupported by this build".into()));
         }
     }

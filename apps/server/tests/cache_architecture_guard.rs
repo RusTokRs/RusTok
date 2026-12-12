@@ -756,6 +756,30 @@ fn memory_activation_uses_the_single_factory_and_keeps_cross_target_switch_close
 }
 
 #[test]
+fn candidate_transport_reuses_wire_contract_without_serving_publication() {
+    let service = source("crates/modules/rustok-cache/src/service.rs");
+    let target = source("crates/modules/rustok-cache/src/backend_target.rs");
+    let host = source("apps/server/src/services/cache_runtime.rs");
+    assert!(host.contains("CacheService::from_mode_with_candidate_channels("));
+    for channel in [
+        "CHANNEL_RESOLUTION_INVALIDATION_CHANNEL",
+        "RBAC_PERMISSION_INVALIDATION_CHANNEL",
+        "TENANT_CACHE_GENERATION_CHANNEL",
+    ] {
+        assert!(host.contains(channel));
+    }
+    assert!(target.contains("verify_candidate_invalidation_transport("));
+    assert!(service.contains("open_redis_invalidation_subscription(client, channel).await?"));
+    assert!(service.contains("publish_redis_invalidation_message(&mut manager, message).await"));
+    let probe = service.split("pub(crate) async fn verify_candidate_invalidation_transport(")
+        .nth(1).unwrap().split("/// Failure of the cache invalidation fan-out.").next().unwrap();
+    assert!(probe.contains("rustok-cache:activation-probe:"));
+    assert!(probe.contains("drop(subscription)"));
+    assert!(!probe.contains("self.local"));
+    assert!(!probe.contains("tokio::spawn"));
+}
+
+#[test]
 fn candidate_preparation_is_isolated_from_serving_generation() {
     let target = source("crates/modules/rustok-cache/src/backend_target.rs");
     let service = source("crates/modules/rustok-cache/src/service.rs");

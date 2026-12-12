@@ -576,6 +576,14 @@ Aliased states explicitly require domain-owner evidence; no guessed counter
 is read. The report is point-in-time only: future namespaces, real-key ACL
 patterns, generation writes, distributed coordination, and subscriber
 readiness still require separate cutover evidence.
+Candidate transport validation now shares the production Redis subscribe and
+publish wire operations. It checks SUBSCRIBE on the host-declared channel
+inventory (deduplicated, bounded, including memory deployments), then
+round-trips an exact nonce on a dedicated random probe channel. It drops
+temporary subscriptions without spawning workers or publishing application
+events, changing local bus metrics, or acknowledging recovery. This is
+transport evidence only: exact application PUBLISH ACLs, durable generation
+recovery, handoff readiness and fleet admission remain open.
 Live activation and fleet cutover remain open.
 The reversible local admission barrier now shares the terminal I/O lock:
 a single owner drains admitted futures within a bounded acquisition deadline;

@@ -54,6 +54,13 @@ rejects preparation without repairing it. Aliased states require owner
 recovery evidence. Successful probes are not activation authorization or proof
 of arbitrary key/channel ACLs; do not use them to skip replica restart.
 
+The candidate credential needs SUBSCRIBE on the declared application
+invalidation channels and SUBSCRIBE/PUBLISH on the reserved
+`rustok-cache:activation-probe:*` channel pattern. Probes never publish on
+application channels. A successful private round-trip does not prove PUBLISH
+permission on application channels, continuous connection health, or durable
+owner recovery. The old runtime remains active.
+
 To change the target:
 
 1. update the deployment configuration;

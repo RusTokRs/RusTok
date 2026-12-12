@@ -102,6 +102,12 @@ unique generation counters without catch-up or observation publication.
 The candidate exposes counts of sampled prefixes, reads, missing counters
 and aliased prefixes requiring owner recovery. This is not fleet or future
 namespace ACL evidence, subscriber readiness, or permission to activate.
+The host declares its invalidation channels even in memory mode. Candidate
+transport checks exact SUBSCRIBE authorization on the declared channels and
+round-trips a nonce over an isolated random probe channel. No application
+channel is published to, no local subscriber is notified, and no domain
+recovery runs. The report is not evidence of application PUBLISH permission
+or of durable listener readiness.
 Redis mode or endpoint changes remain unavailable.
 `wait_for_retired_value_backends` waits for admitted backend I/O and construction
 futures to settle; the host bounds this wait and records failure on timeout.

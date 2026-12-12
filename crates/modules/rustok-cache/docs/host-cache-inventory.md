@@ -44,9 +44,11 @@ capacity. Fixed-size counters may use entry-count capacity.
 Redis candidate preparation derives its value-prefix sample from the bounded
 runtime registry, not from a parallel list in the host. Aliased tenant
 positive/negative caches share domain-owned generation authority; probing
-their physical keys does not validate that authority. Explicit local caches,
-rate-limit counters, leases, and invalidation channels are separate
-capabilities and are not covered by the value-prefix report.
+their physical keys does not validate that authority. Explicit local caches, rate-limit counters and leases are separate
+capabilities. The separate candidate transport report checks the host's
+channel resolution, RBAC permission and shared tenant/tenant-locale channel
+SUBSCRIBE ACLs, plus a private publish/receive probe. Tenant and tenant-locale
+workers still need independent owner recovery before cutover.
 
 ## Compatibility paths that are not production cache owners
 

@@ -31,6 +31,8 @@ async fn candidate_probes_registered_prefixes_without_repairing_generations() {
     assert_eq!(report.generation_reads, 1);
     assert_eq!(report.missing_generation_keys, 1);
     assert_eq!(report.owner_recovery_required_prefixes, 1);
+    assert!(report.pubsub_roundtrip_verified);
+    assert_eq!(report.subscribed_application_channels, 0);
     assert_eq!(first.write_epoch(), before);
     assert_eq!(first.get("live").await.unwrap(), Some(vec![1]));
 
@@ -53,6 +55,7 @@ async fn candidate_cannot_pass_with_only_generic_probe_acl() {
     let password = uuid::Uuid::new_v4().simple().to_string();
     redis::cmd("ACL").arg("SETUSER").arg(&username).arg("on")
         .arg(format!(">{password}")).arg("~rustok-cache:activation-probe:*")
+        .arg("resetchannels").arg("&rustok-cache:activation-probe:*")
         .arg("+@all").query_async::<()>(&mut conn).await.unwrap();
     let mut restricted = url::Url::parse(&url).unwrap();
     restricted.set_username(&username).unwrap();
@@ -66,6 +69,51 @@ async fn candidate_cannot_pass_with_only_generic_probe_acl() {
     assert!(generic.is_ok());
     let Err(error) = scoped else { panic!("generic ACL incorrectly validated application namespace") };
     assert!(!error.to_string().contains(&password));
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated Redis 7 instance with ACL administration via RUSTOK_CACHE_REAL_REDIS_URL"]
+async fn candidate_transport_checks_declared_channels_without_live_publication() {
+    use futures_util::StreamExt;
+
+    const CHANNEL: &str = "candidate.test.application.invalidation";
+    let url = real_redis_url();
+    let client = redis::Client::open(url.as_str()).unwrap();
+    let mut conn = client.get_multiplexed_async_connection().await.unwrap();
+    let username = format!("candidate-transport-{}", uuid::Uuid::new_v4().simple());
+    let password = uuid::Uuid::new_v4().simple().to_string();
+    redis::cmd("ACL").arg("SETUSER").arg(&username).arg("on")
+        .arg(format!(">{password}")).arg("~rustok-cache:activation-probe:*")
+        .arg("resetchannels").arg("&rustok-cache:activation-probe:*")
+        .arg("+@all").query_async::<()>(&mut conn).await.unwrap();
+    let mut restricted = url::Url::parse(&url).unwrap();
+    restricted.set_username(&username).unwrap();
+    restricted.set_password(Some(&password)).unwrap();
+
+    let service = CacheService::from_mode_with_candidate_channels(
+        CacheDeploymentMode::Memory, None, &[CHANNEL, CHANNEL],
+    );
+    let bus = service.invalidations();
+    let mut local = bus.subscribe_local();
+    let stats = bus.stats();
+    let mut observer = client.get_async_pubsub().await.unwrap();
+    observer.subscribe(CHANNEL).await.unwrap();
+    let denied = service.prepare_value_backend_target(CacheDeploymentMode::Redis, Some(restricted.as_str())).await;
+    redis::cmd("ACL").arg("SETUSER").arg(&username)
+        .arg(format!("&{CHANNEL}")).query_async::<()>(&mut conn).await.unwrap();
+    let accepted = service.clone().prepare_value_backend_target(CacheDeploymentMode::Redis, Some(restricted.as_str())).await;
+    redis::cmd("ACL").arg("DELUSER").arg(&username).query_async::<i64>(&mut conn).await.unwrap();
+
+    let Err(error) = denied else { panic!("candidate accepted without application subscription ACL") };
+    assert!(!error.to_string().contains(&password));
+    let report = accepted.unwrap().redis_validation().unwrap();
+    assert!(report.pubsub_roundtrip_verified);
+    assert_eq!(report.subscribed_application_channels, 1);
+    assert_eq!(bus.stats(), stats);
+    assert!(matches!(local.try_recv(), Err(tokio::sync::broadcast::error::TryRecvError::Empty)));
+    let mut messages = observer.on_message();
+    assert!(tokio::time::timeout(Duration::from_millis(100), messages.next()).await.is_err());
+    assert_eq!(service.deployment_mode(), CacheDeploymentMode::Memory);
 }
 
 fn real_redis_url() -> String {
