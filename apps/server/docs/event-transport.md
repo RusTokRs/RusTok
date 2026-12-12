@@ -919,8 +919,11 @@ publisher re-resolution. The next case exercises the actual Social Graph
 physical owner selection, release and Index projection through both journal
 generations. It uses a separate disposable database and two dedicated
 streams; it deliberately checks owner omission and wrong observation refusal.
-The Social Graph result is pending, and the complete three-owner composition
-with Forum Search and Module Build remains to be exercised.
+[CI run 48961193322](https://github.com/RusTokRs/RusTok/actions/runs/48961193322)
+passed the ten existing cases, but the Social Graph case did not start due to
+a SHA-256 0.11 formatting compilation error in the source-route CLI. The
+digest encoding is corrected; a successful new run is still required.
+The complete three-owner composition remains to be exercised.
 
 ### Forum Search owner handover evidence
 
@@ -940,6 +943,19 @@ handover. This is a Forum-only owner fixture, not full three-owner evidence.
 cargo test --locked -p rustok-server --no-default-features --features mod-forum --lib forum_search_owner_rebind_requires_exact_settled_checkpoint -- --ignored --nocapture --test-threads=1
 ```
 
-Source authored; compilation and execution are pending. The existing Social
+Source authored; compilation and execution are pending. The Social
 Graph CI run is independent. Do not use this unexecuted fixture as production
 release or retirement evidence.
+
+### Module Build cursor admission
+
+The independent dispatcher now checks journal generation before and after
+polling and retains the exact publication verification transaction through
+the actual broker ACK. Previously the transaction committed before the ACK,
+leaving an offline settlement race. The existing PostgreSQL
+`journal_consumer_operation_excludes_offline_settlement_and_retirement`
+regression now exercises the publication verification path with a real
+ModuleBuildQueued envelope and retained legacy publication hash. It checks
+both lock directions and retirement refusal. The fence does not span remote
+worker execution. Full live Module Build owner handover and the three-owner
+composition remain unverified.

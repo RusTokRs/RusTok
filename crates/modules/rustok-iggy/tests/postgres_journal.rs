@@ -115,6 +115,21 @@ async fn journal_consumer_operation_excludes_offline_settlement_and_retirement()
     JournalCheckpointMigration.up(&manager).await?;
     JournalDrainMigration.up(&manager).await?;
     JournalRetirementMigration.up(&manager).await?;
+    // Legacy generation-1 publication: the exact digest is still required
+    // by the independent Module Build dispatcher's ACK fence.
+    let tenant = Uuid::new_v4();
+    let envelope = ContractEventEnvelope::from_root_envelope(EventEnvelope::new(
+        tenant, Some(Uuid::new_v4()),
+        DomainEvent::ModuleBuildQueued {
+            request_id: Uuid::new_v4(), tenant_id: tenant,
+            project_id: "journal-ack-fence".to_owned(), attempt: 1,
+        },
+    ))?;
+    fixture.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO iggy_event_publications (event_id, publication_hash) VALUES ($1, $2)",
+        [envelope.id().into(), rustok_iggy::postgres_journal::publication_hash(&envelope)?.into()],
+    )).await?;
     JournalPublicationGenerationMigration.up(&manager).await?;
     let route = "a".repeat(64);
     fixture.execute_unprepared(&format!(
@@ -134,7 +149,7 @@ async fn journal_consumer_operation_excludes_offline_settlement_and_retirement()
         // Closed writer admission is intentional: draining consumers must
         // still ACK, while the maintenance observer cannot settle in flight.
         let ack = open().await?;
-        PostgresJournalTransport::fence_consumer_operation_on(&ack, &route, 1).await?;
+        PostgresJournalTransport::verify_consumer_publication_on(&ack, &route, 1, &envelope).await?;
         let settlement = open().await?;
         assert!(settlement.execute_unprepared(
             "LOCK TABLE iggy_journal_admission IN SHARE MODE NOWAIT"
@@ -148,7 +163,7 @@ async fn journal_consumer_operation_excludes_offline_settlement_and_retirement()
             "LOCK TABLE iggy_journal_admission IN SHARE MODE NOWAIT"
         ).await?;
         let stale = open().await?;
-        assert!(PostgresJournalTransport::fence_consumer_operation_on(&stale, &route, 1).await.is_err());
+        assert!(PostgresJournalTransport::verify_consumer_publication_on(&stale, &route, 1, &envelope).await.is_err());
         stale.rollback().await?;
         settlement.rollback().await?;
 
@@ -166,7 +181,7 @@ async fn journal_consumer_operation_excludes_offline_settlement_and_retirement()
         )).await?;
         retire.commit().await?;
         let stale = open().await?;
-        assert!(PostgresJournalTransport::fence_consumer_operation_on(&stale, &route, 1).await.is_err());
+        assert!(PostgresJournalTransport::verify_consumer_publication_on(&stale, &route, 1, &envelope).await.is_err());
         stale.rollback().await?;
         Ok(())
     }.await;
