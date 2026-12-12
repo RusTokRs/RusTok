@@ -32,6 +32,13 @@ typed owner port for cross-owner reads and commands that need an immediate
 response. Publish a fact through Events when a named external consumer needs a
 durable asynchronous effect. [Owner-local operations ADR](../../DECISIONS/2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md)
 
+Search follows the same rule: Search and suggestion queries, ranking, facets
+and live authorization are direct Search/owner port operations, not event
+messages or consumer waits. Events delivers committed source changes and
+scoped refresh requests for Search/Index materialization. The Search owner
+defines query availability and freshness independently of the selected Events
+backend. See the [Search query boundary](../../crates/modules/rustok-search/README.md#query-and-event-delivery-boundary).
+
 ## Architecture boundary: Events first
 
 Events is the single required platform delivery capability. Domain publishers
