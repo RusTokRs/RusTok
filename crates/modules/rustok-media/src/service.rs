@@ -415,10 +415,15 @@ pub(crate) fn owned_staging_path(row: &crate::entities::upload_session::Model) -
 }
 
 fn staging_owner_condition(row: &crate::entities::upload_session::Model) -> Condition {
-    match &row.owner_module {
-        Some(module) => Condition::all().add(UploadSessionCol::OwnerModule.eq(module)),
-        None => Condition::all().add(UploadSessionCol::OwnerModule.is_null()),
-    }
+    let module = match &row.owner_module {
+        Some(module) => UploadSessionCol::OwnerModule.eq(module),
+        None => UploadSessionCol::OwnerModule.is_null(),
+    };
+    let actor = match row.actor_id {
+        Some(actor) => UploadSessionCol::ActorId.eq(actor),
+        None => UploadSessionCol::ActorId.is_null(),
+    };
+    Condition::all().add(module).add(actor)
 }
 
 fn record_reconciliation_metrics(report: &MediaReconciliationReport) {
@@ -1308,7 +1313,7 @@ impl MediaService {
         tenant_id: Uuid,
         session_id: Uuid,
         actor_id: Option<Uuid>,
-    ) -> Result<()> {
+    ) -> Result<crate::entities::upload_session::Model> {
         let session = UploadSessionEntity::find_by_id(session_id)
             .filter(UploadSessionCol::TenantId.eq(tenant_id))
             .one(&self.db)
@@ -1317,7 +1322,7 @@ impl MediaService {
         if session.actor_id != actor_id {
             return Err(MediaError::Forbidden);
         }
-        Ok(())
+        Ok(session)
     }
 
     /// Trusted owner-local lifecycle entry point; external adapters must
@@ -1338,6 +1343,25 @@ impl MediaService {
             .one(&self.db)
             .await?
             .ok_or(MediaError::NotFound(session_id))?;
+        self.complete_upload_session_claim(session).await
+    }
+
+    pub(crate) async fn complete_upload_session_for_actor(
+        &self,
+        tenant_id: Uuid,
+        session_id: Uuid,
+        actor_id: Option<Uuid>,
+    ) -> Result<MediaItem> {
+        let session = self.require_upload_session_actor(tenant_id, session_id, actor_id).await?;
+        self.complete_upload_session_claim(session).await
+    }
+
+    async fn complete_upload_session_claim(
+        &self,
+        session: crate::entities::upload_session::Model,
+    ) -> Result<MediaItem> {
+        let tenant_id = session.tenant_id;
+        let session_id = session.id;
         if let Some(asset) = AssetEntity::find()
             .filter(AssetCol::TenantId.eq(tenant_id))
             .filter(AssetCol::UploadSessionId.eq(session_id))
@@ -1379,6 +1403,14 @@ impl MediaService {
             .await?;
 
         if update_result.rows_affected == 0 {
+            let current = UploadSessionEntity::find_by_id(session_id)
+                .filter(UploadSessionCol::TenantId.eq(tenant_id))
+                .one(&self.db)
+                .await?
+                .ok_or(MediaError::NotFound(session_id))?;
+            if current.actor_id != session.actor_id {
+                return Err(MediaError::Forbidden);
+            }
             if let Some(asset) = AssetEntity::find()
                 .filter(AssetCol::TenantId.eq(tenant_id))
                 .filter(AssetCol::UploadSessionId.eq(session_id))
@@ -1388,11 +1420,6 @@ impl MediaService {
                 rustok_telemetry::metrics::record_media_upload_session("reused");
                 return self.get(tenant_id, asset.id).await;
             }
-            let current = UploadSessionEntity::find_by_id(session_id)
-                .filter(UploadSessionCol::TenantId.eq(tenant_id))
-                .one(&self.db)
-                .await?
-                .ok_or(MediaError::NotFound(session_id))?;
             if current.state == UploadState::Expired.as_str()
                 || current.expires_at <= Utc::now().fixed_offset()
             {

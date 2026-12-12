@@ -267,12 +267,13 @@ impl MediaAssetWritePort for MediaService {
                     let session_id = target.session_id.ok_or_else(|| PortError::invariant_violation(
                         "media.upload_receipt_invalid", "presigned receipt has no session ID",
                     ))?;
-                    self.require_upload_session_actor(tenant_id, session_id, actor_id)
+                    let session = self.require_upload_session_actor(tenant_id, session_id, actor_id)
                         .await.map_err(media_error_to_port_error)?;
                     let expires_at = target.expires_at.ok_or_else(|| PortError::invariant_violation(
                         "media.upload_receipt_invalid", "presigned receipt has no expiry",
                     ))?;
-                    if expires_at <= chrono::Utc::now() {
+                    let now = chrono::Utc::now();
+                    if expires_at <= now || session.expires_at.with_timezone(&chrono::Utc) <= now {
                         return Err(media_error_to_port_error(MediaError::UploadSessionExpired(session_id)));
                     }
                 }
@@ -348,7 +349,7 @@ impl MediaAssetWritePort for MediaService {
             WriteAdmission::ReplayError(error) => return Err(error),
         };
         let result = self
-            .complete_upload_session(tenant_id, session_id)
+            .complete_upload_session_for_actor(tenant_id, session_id, actor_id)
             .await
             .map_err(media_error_to_port_error);
         finish_lifecycle(self, lease, result).await

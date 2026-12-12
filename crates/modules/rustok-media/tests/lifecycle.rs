@@ -1009,9 +1009,22 @@ async fn presigned_write_port_enforces_user_session_ownership_before_completion_
     assert_eq!(first.uploaded_by, Some(user_id));
     assert_eq!(service.complete_upload(ctx(PortActor::user(user_id.to_string()), "owner-complete"), session_id).await.unwrap().id, first.id);
     assert_eq!(service.complete_upload(ctx(PortActor::user(other_id.to_string()), "after-completion"), session_id).await.unwrap_err().kind, PortErrorKind::Forbidden);
-    let service_target = service.prepare_upload(ctx(PortActor::service(user_id.to_string()), "service-prepare"), request).await.unwrap();
+    let service_context = || ctx(PortActor::service(user_id.to_string()), "service-prepare");
+    let service_target = service.prepare_upload(service_context(), request.clone()).await.unwrap();
     let service_session = upload_session::Entity::find_by_id(service_target.session_id.unwrap()).one(&database).await.unwrap().unwrap();
     assert!(service_session.actor_id.is_none());
+    assert_eq!(service.prepare_upload(service_context(), request.clone()).await.unwrap(), service_target);
+    // Persisted owner expiry is independently authoritative. No real sleep
+    // or test-clock support is needed to exercise rejection of a stale receipt.
+    upload_session::Entity::update_many()
+        .col_expr(upload_session::Column::ExpiresAt, sea_orm::sea_query::Expr::value(chrono::Utc::now().fixed_offset() - chrono::Duration::seconds(1)))
+        .filter(upload_session::Column::Id.eq(service_session.id))
+        .exec(&database).await.unwrap();
+    let expired = service.prepare_upload(service_context(), request.clone()).await.unwrap_err();
+    assert_eq!(expired.code, "media.upload_session_expired");
+    assert!(!expired.retryable);
+    let fresh = service.prepare_upload(ctx(PortActor::service(user_id.to_string()), "fresh-service-prepare"), request).await.unwrap();
+    assert_ne!(fresh.session_id, service_target.session_id);
 }
 
 #[tokio::test]

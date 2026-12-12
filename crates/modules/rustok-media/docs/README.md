@@ -201,9 +201,11 @@ instead of aborting a tenant or all-tenant batch. It never deletes that
 session's staging object automatically.
 A successful presigned prepare receipt
 never extends its original capability expiry: replay after that advertised
-expiry returns `media.upload_session_expired`; a new upload requires a new
-idempotency key. User actors must supply a non-nil UUID and can complete or
-replay only their own user-bound sessions. Trusted service/system actors
+expiry or the persisted session expiry returns `media.upload_session_expired`;
+a new upload requires a new idempotency key. User actors must supply a non-nil UUID and can complete or
+replay only their own user-bound sessions. Finalization rechecks the user
+binding after receipt admission and includes the observed actor in claim,
+refresh and publication predicates. Trusted service/system actors
 operate on the tenant-scoped non-user lane; their IDs are never persisted as
 user UUIDs. Direct owner-local finalization remains a trusted internal entry
 point. Service-to-service ownership within that non-user lane is not a separate
