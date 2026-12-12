@@ -117,9 +117,10 @@ fn media_error(error: MediaError) -> HttpError {
             "media_file_too_large",
             format!("File too large: {size} bytes (max {max} bytes)"),
         ),
-        MediaError::Storage(error) => HttpError::internal(error.to_string()),
-        MediaError::StorageKey(error) => HttpError::internal(error.to_string()),
-        MediaError::Db(error) => HttpError::internal(error.to_string()),
+        error @ (MediaError::Storage(_) | MediaError::StorageKey(_) | MediaError::Db(_)) => {
+            let error = crate::ports::media_error_to_port_error(error);
+            HttpError::internal(error.message).with_retryable(error.retryable)
+        }
         MediaError::InvalidFilenameSearch => HttpError::bad_request(
             "invalid_media_filename_search",
             MediaError::InvalidFilenameSearch.to_string(),
@@ -198,7 +199,10 @@ fn media_error(error: MediaError) -> HttpError {
         MediaError::ImageProcessing(error) => {
             HttpError::bad_request("media_image_processing_failed", error.to_string())
         }
-        MediaError::Json(error) => HttpError::internal(error.to_string()),
+        error @ MediaError::Json(_) => {
+            let error = crate::ports::media_error_to_port_error(error);
+            HttpError::internal(error.message).with_retryable(error.retryable)
+        }
         MediaError::MissingStorageRuntime => {
             HttpError::internal("media HTTP routes require StorageRuntime in HostRuntimeContext")
         }
@@ -547,9 +551,19 @@ pub fn axum_router(runtime: &HostRuntimeContext) -> Result<axum::Router, MediaEr
 
 #[cfg(test)]
 mod tests {
-    use super::{PUBLIC_IMAGE_VARY, require_media_permission};
+    use super::{PUBLIC_IMAGE_VARY, media_error, require_media_permission};
     use rustok_api::{Action, AuthContext, Permission, Resource, TenantContext};
     use uuid::Uuid;
+
+    #[test]
+    fn http_media_database_error_does_not_expose_diagnostics() {
+        let response = media_error(crate::MediaError::Db(sea_orm::DbErr::Custom(
+            "private diagnostic".to_string(),
+        )));
+        let body = response.body();
+        assert_eq!(body.code, "internal_error");
+        assert_eq!(body.message, "Media database is temporarily unavailable");
+    }
 
     fn tenant(id: Uuid) -> TenantContext {
         TenantContext {

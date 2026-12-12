@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::{MediaService, dto::UpsertTranslationInput};
 
-use super::{GqlMediaTranslation, MODULE_SLUG, UpsertMediaTranslationInput};
+use super::{GqlMediaTranslation, MODULE_SLUG, UpsertMediaTranslationInput, media_graphql_error};
 
 #[derive(Default)]
 pub struct MediaMutation;
@@ -32,7 +32,7 @@ impl MediaMutation {
         service
             .delete(tenant_id, id)
             .await
-            .map_err(|error| async_graphql::Error::new(error.to_string()))?;
+            .map_err(media_graphql_error)?;
         Ok(true)
     }
 
@@ -67,7 +67,7 @@ impl MediaMutation {
                 },
             )
             .await
-            .map_err(|error| async_graphql::Error::new(error.to_string()))?;
+            .map_err(media_graphql_error)?;
 
         Ok(translation.into())
     }

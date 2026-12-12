@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::{MediaService, load_media_usage_snapshot};
 
-use super::{GqlMediaItem, GqlMediaList, GqlMediaTranslation, MODULE_SLUG, MediaUsageStats};
+use super::{GqlMediaItem, GqlMediaList, GqlMediaTranslation, MODULE_SLUG, MediaUsageStats, media_graphql_error};
 
 #[derive(SimpleObject)]
 pub struct GqlOwnMediaImageChoice {
@@ -39,9 +39,7 @@ impl MediaQuery {
         let items = MediaService::new(db.clone(), storage.clone())
             .list_own_ready_images(tenant.id, auth.user_id)
             .await
-            .map_err(|_| {
-                <FieldError as GraphQLError>::internal_error("Image selection is unavailable")
-            })?;
+            .map_err(media_graphql_error)?;
         Ok(items
             .into_iter()
             .map(|item| GqlOwnMediaImageChoice {
@@ -58,7 +56,7 @@ impl MediaQuery {
         let db = ctx.data::<DatabaseConnection>()?;
         let usage = load_media_usage_snapshot(db, tenant_id)
             .await
-            .map_err(|error| async_graphql::Error::new(error.to_string()))?;
+            .map_err(media_graphql_error)?;
 
         Ok(MediaUsageStats {
             tenant_id: usage.tenant_id,
@@ -96,12 +94,7 @@ impl MediaQuery {
                 filename_search.as_deref(),
             )
             .await
-            .map_err(|error| match error {
-                crate::MediaError::InvalidFilenameSearch => {
-                    <FieldError as GraphQLError>::bad_user_input(&error.to_string())
-                }
-                _ => async_graphql::Error::new(error.to_string()),
-            })?;
+            .map_err(media_graphql_error)?;
 
         Ok(GqlMediaList {
             items: items.into_iter().map(Into::into).collect(),
@@ -130,7 +123,7 @@ impl MediaQuery {
         match service.get(tenant_id, id).await {
             Ok(item) => Ok(Some(item.into())),
             Err(crate::MediaError::NotFound(_)) => Ok(None),
-            Err(error) => Err(async_graphql::Error::new(error.to_string())),
+            Err(error) => Err(media_graphql_error(error)),
         }
     }
 
@@ -155,7 +148,7 @@ impl MediaQuery {
         let translations = service
             .get_translations(tenant_id, media_id)
             .await
-            .map_err(|error| async_graphql::Error::new(error.to_string()))?;
+            .map_err(media_graphql_error)?;
 
         Ok(translations.into_iter().map(Into::into).collect())
     }

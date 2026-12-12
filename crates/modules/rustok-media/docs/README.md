@@ -23,7 +23,7 @@
 - `MediaPublicImageService`, which turns only storage-relative image descriptors into `/api/media/public/images/{id}/{checksum_sha256}` capability URLs;
 - an unauthenticated Media-owned capability GET that derives tenant authority from `TenantContext`, verifies the active ready image blob and checksum, reads the object, and returns immutable bytes with ETag, content length/type, and `nosniff`;
 - `rustok-media-ports` tonic adapter and conformance sources for metadata/control and public-image descriptors. Binary bodies remain outside gRPC; current-revision execution and production deployment evidence are separate gates;
-- GraphQL and REST adapters of the module. GraphQL `media(publicImagesOnly: true)`
+- GraphQL and REST adapters of the module. GraphQL maps owner errors to canonical validation, not-found, forbidden, conflict and internal error codes. Technical database, object-store, storage-key and JSON errors are logged by the owner and return safe public messages through REST, GraphQL and the typed ports. GraphQL `media(publicImagesOnly: true)`
   and the admin native picker list active assets with ready, image-type active blobs;
   count and page use the same tenant-scoped predicate. Optional `filenameSearch` matches a
   literal substring of the original filename, not the storage key; blank terms clear the filter.

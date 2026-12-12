@@ -891,13 +891,21 @@ pub(crate) fn media_error_to_port_error(error: MediaError) -> PortError {
             PortError::validation("media.image_processing", source.to_string())
         }
         MediaError::Json(source) => {
-            PortError::unavailable("media.json_encoding", source.to_string())
+            tracing::error!(error = %source, "Media JSON encoding failed");
+            PortError::unavailable("media.json_encoding", "Media is temporarily unavailable")
         }
-        MediaError::Storage(source) => PortError::unavailable("media.storage", source.to_string()),
+        MediaError::Storage(source) => {
+            tracing::warn!(error = %source, "Media storage operation failed");
+            PortError::unavailable("media.storage", "Media storage is temporarily unavailable")
+        }
         MediaError::StorageKey(source) => {
-            PortError::unavailable("media.storage_key", source.to_string())
+            tracing::error!(error = %source, "Media storage identity is invalid");
+            PortError::unavailable("media.storage_key", "Media storage is temporarily unavailable")
         }
-        MediaError::Db(source) => PortError::unavailable("media.database", source.to_string()),
+        MediaError::Db(source) => {
+            tracing::warn!(error = %source, "Media database operation failed");
+            PortError::unavailable("media.database", "Media database is temporarily unavailable")
+        }
         MediaError::MissingStorageRuntime => {
             PortError::unavailable("media.storage_runtime", "media storage runtime is missing")
         }
@@ -1126,5 +1134,7 @@ mod tests {
         assert_eq!(database.kind, PortErrorKind::Unavailable);
         assert_eq!(database.code, "media.database");
         assert!(database.retryable);
+        assert_eq!(storage.message, "Media storage is temporarily unavailable");
+        assert_eq!(database.message, "Media database is temporarily unavailable");
     }
 }
