@@ -8,15 +8,16 @@ use rustok_events::{
     ContractEventEnvelope, ContractEventPayload, EventEnvelope, InventorySourceEvent,
 };
 use rustok_iggy::{
-    ExternalConfig, IggyConfig, IggyMode, IggyTransport, TopologyConfig,
+    ExternalConfig, IggyConfig, IggyDrainObserver, IggyMode, IggyTransport, TopologyConfig,
     migrations::{
         EventEvidenceMigration, JournalCheckpointMigration, JournalClosedRebindMigration,
         JournalDrainMigration, JournalPublicationGenerationMigration,
         JournalRebindObservationMigration, JournalRetirementMigration,
         JournalSuccessorReleaseMigration, JournalCompletionCompactionMigration,
-        JournalCheckpointFinalityMigration,
+        JournalCheckpointFinalityMigration, JournalFirstSubscriptionInventoryMigration,
+        JournalSubscriptionAdmissionKindMigration,
     },
-    postgres_journal::{PostgresEventJournal, PostgresJournalTransport},
+    postgres_journal::{JOURNAL_MODULE_GROUP, PostgresEventJournal, PostgresJournalTransport},
 };
 use sea_orm::{
     ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement, TransactionTrait,
@@ -758,6 +759,8 @@ async fn check_journal_delivery(mut config: IggyConfig) -> TestResult<()> {
         JournalDrainMigration.up(&SchemaManager::new(&db)).await?;
         JournalRetirementMigration.up(&SchemaManager::new(&db)).await?;
         JournalPublicationGenerationMigration.up(&SchemaManager::new(&db)).await?;
+        JournalFirstSubscriptionInventoryMigration.up(&SchemaManager::new(&db)).await?;
+        JournalSubscriptionAdmissionKindMigration.up(&SchemaManager::new(&db)).await?;
         let missing_slot = db.begin().await?;
         let no_retention = journal
             .append_root(&missing_slot, product_updated(Uuid::new_v4()))
@@ -815,6 +818,56 @@ async fn check_journal_delivery(mut config: IggyConfig) -> TestResult<()> {
             .expect_err("migration must preserve the active journal checkpoint");
         assert!(refused.to_string().contains("Retain the Iggy journal checkpoint"));
         rollback.rollback().await?;
+        let unprepared = transport.open_publisher(replication.clone(), broker.clone()).await;
+        match unprepared {
+            Err(rustok_core::Error::Validation(message)) => {
+                assert!(message.contains("Prepare the initial Iggy subscription inventory"), "{message}");
+            }
+            Err(error) => return Err(format!("unexpected unprepared publisher refusal: {error}").into()),
+            Ok(publisher) => {
+                publisher.shutdown().await?;
+                return Err("publisher admitted before subscription preparation".into());
+            }
+        }
+        assert_slot_idle(&db, &slot).await?;
+        let required = std::collections::BTreeMap::from([
+            ("domain".to_owned(), vec!["journal-fixture".to_owned(), "drain-domain-pending".to_owned()]),
+            ("system".to_owned(), vec!["drain-system-required".to_owned(), "drain-system-other".to_owned()]),
+        ]);
+        let topics: std::collections::BTreeSet<_> = rustok_events::event_schemas()
+            .map(|schema| rustok_iggy::producer::event_topic(schema.event_type)).collect();
+        for topic in topics {
+            for group in std::iter::once(JOURNAL_MODULE_GROUP)
+                .chain(required.get(topic).into_iter().flatten().map(String::as_str))
+            {
+                broker.open_persistent_contract_consumer_group(group, topic).await?.shutdown().await?;
+            }
+        }
+        let observer = IggyDrainObserver::connect(
+            broker.config().clone(), broker.admitted_route_fingerprint(),
+        ).await?;
+        let operator = Uuid::new_v4();
+        let prepared = async {
+            assert!(transport.prepare_initial_subscription_inventory(
+                &publication, &observer, &std::collections::BTreeMap::new(), operator,
+            ).await.is_err());
+            transport.prepare_initial_subscription_inventory(
+                &publication, &observer, &required, operator,
+            ).await?;
+            transport.prepare_initial_subscription_inventory(
+                &publication, &observer, &required, operator,
+            ).await?;
+            assert!(transport.prepare_initial_subscription_inventory(
+                &publication, &observer, &required, Uuid::new_v4(),
+            ).await.is_err());
+            Ok::<(), rustok_core::Error>(())
+        }.await;
+        let closed = observer.shutdown().await;
+        prepared?;
+        closed?;
+        assert_eq!(position(&db, &slot).await?, initial);
+        transport.verify_initial_subscription_inventory(&broker, &required).await?;
+
         let mut wrong_database = replication.clone();
         wrong_database.database = "template1".into();
         let mismatch = transport
@@ -1064,7 +1117,7 @@ async fn check_journal_delivery(mut config: IggyConfig) -> TestResult<()> {
         }
         let boundaries = transport.verify_topic_drain(&publication, drain, &broker, "system", &["drain-system-required"]).await?;
         assert_eq!(boundaries.iter().map(|boundary| boundary.group_name()).collect::<Vec<_>>(),
-            ["drain-system-other", "drain-system-required"]);
+            ["drain-system-other", "drain-system-required", JOURNAL_MODULE_GROUP]);
         let missing_group = transport.verify_topic_drain(&publication, drain, &broker, "system", &["drain-system-missing"])
             .await.expect_err("deployment group is missing");
         assert!(missing_group.to_string().contains("lacks a required consumer group"));
