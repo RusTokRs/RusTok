@@ -1,24 +1,38 @@
 use std::{error::Error, io::Write};
 
+use async_trait::async_trait;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::{Duration, Utc};
 use ed25519_dalek::{Signer, SigningKey};
 use rustok_installer::{
     AdminBootstrap, InstallBootstrapPort, InstallComposition, InstallDistributionBinding,
-    InstallPlan, InstallSchemaPort, InstancePlacement, SecretValue, TenantBootstrap,
+    InstallDistributionPreparation, InstallDistributionPreparationRequest, InstallPlan,
+    InstallSchemaPort, InstancePlacement, SecretValue, TenantBootstrap,
     distribution_deployment_request, load_base_distribution_receipt,
 };
-use rustok_installer_persistence::{SeaOrmInstallerPorts, observe_install_distribution_deployment};
+use rustok_installer_persistence::{
+    SeaOrmInstallerPorts, observe_install_distribution_deployment,
+    submit_install_distribution_rollout,
+};
 use rustok_migrations::{Migrator, verification::validate_journal};
 use rustok_modules::{
-    MODULE_STATIC_DISTRIBUTION_BOOTSTRAP_RECEIPT_CONTRACT,
-    ModuleCommandContext, ModuleStaticDistributionRolloutRequest,
+    MODULE_STATIC_DISTRIBUTION_BOOTSTRAP_RECEIPT_CONTRACT, ModuleCommandContext,
     ModuleStaticDistributionBootstrapPreparation, ModuleStaticDistributionBootstrapReceipt,
     ModuleStaticDistributionBootstrapReceiptPayload, ModuleStaticDistributionBuildEvidence,
     ModuleStaticDistributionExecutorMode, ModuleStaticDistributionItem,
     ModuleStaticDistributionReleaseAdmission, ModuleStaticDistributionRole,
-    ModuleStaticDistributionRoleArtifact, module_static_distribution_composition_digest,
-    resolve_static_distribution_install_binding,
+    ModuleStaticDistributionRoleArtifact, ModuleStaticDistributionRolloutRequest,
+    module_static_distribution_composition_digest, resolve_static_distribution_install_binding,
+};
+use rustok_modules::{
+    ModuleControlPlane, ModuleReconciliationEvidence, ModuleReconciliationPhase,
+    ModuleStaticDistributionAssignment, ModuleStaticDistributionAssignmentClaimCommand,
+    ModuleStaticDistributionAssignmentHeartbeatCommand, ModuleStaticDistributionAssignmentReport,
+    ModuleStaticDistributionRecoveryRequest, ModuleStaticDistributionRelease,
+    ModuleStaticDistributionRolloutAuthorizer, ModuleStaticDistributionRolloutError,
+    ModuleStaticDistributionRolloutStatus, ModuleStaticDistributionTopologyResolveError,
+    ModuleStaticDistributionTopologyResolver, ModuleStaticDistributionTopologySnapshot,
+    module_static_distribution_topology_digest,
 };
 use rustok_test_utils::db::{
     assert_postgres_table_missing, connect_postgres, create_postgres_database,
@@ -123,17 +137,28 @@ async fn postgres_signed_base_distribution_survives_install_schema() -> Result<(
             .map(|row| row.version)
             .collect();
         validate_journal(&journal, Migrator::inventory()?.migrations())?;
-        let install_request = distribution_deployment_request(
-            &plan,
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-        )?;
+        let preflight = InstallDistributionPreparationRequest {
+            session_id: Uuid::new_v4(),
+            placement: plan.placement.clone(),
+            topology: plan.topology.clone(),
+            plan_checksum: rustok_installer::checksum_json(
+                &rustok_installer::redact_install_plan(&plan),
+            )?,
+        };
+        let preparation = InstallDistributionPreparation {
+            request_checksum: preflight.checksum()?,
+            staging_reference: "fixture:staged".into(),
+            recovery_point_reference: "fixture:recovery".into(),
+        };
+        let install_request =
+            distribution_deployment_request(&plan, &preflight, preparation, Uuid::new_v4())?;
         let command = ModuleStaticDistributionRolloutRequest {
             distribution_release_id: release_id,
             expected_release_state_revision: 1,
             expected_distribution_release_revision: 1,
             expected_rollout_state_revision: 0,
             policy_revision: "fixture".into(),
+            installer_preparation_digest: None,
             context: ModuleCommandContext {
                 actor_id: Uuid::new_v4(),
                 tenant_id: None,
@@ -142,10 +167,36 @@ async fn postgres_signed_base_distribution_survives_install_schema() -> Result<(
                 idempotency_key: Uuid::new_v4(),
             },
         };
-        let missing_rollout = observe_install_distribution_deployment(&db, &install_request, command)
-            .await
-            .expect_err("a signed and admitted release is not observed rollout evidence");
-        assert!(missing_rollout.to_string().contains("rollout command has not been recorded"));
+        let command =
+            rustok_installer_persistence::bind_install_rollout_command(&install_request, command)?;
+        let owner = ModuleControlPlane::new(db.clone()).static_distribution_rollout(
+            FixtureAuthority(command.context.actor_id),
+            MonolithFixtureTopology,
+        );
+        let mut different_preparation = install_request.clone();
+        different_preparation.preparation.recovery_point_reference =
+            "fixture:different-recovery".into();
+        let mismatched = observe_install_distribution_deployment(
+            &owner,
+            &different_preparation,
+            command.clone(),
+        )
+        .await
+        .expect_err("a bound command cannot be redirected to another recovery point");
+        assert!(
+            mismatched
+                .to_string()
+                .contains("different staging or recovery evidence")
+        );
+        let missing_rollout =
+            observe_install_distribution_deployment(&owner, &install_request, command.clone())
+                .await
+                .expect_err("a signed and admitted release is not observed rollout evidence");
+        assert!(
+            missing_rollout
+                .to_string()
+                .contains("rollout command has not been recorded")
+        );
 
         let replay = ports
             .import_base_distribution(&db, &plan, Some(&public_key))
@@ -160,6 +211,89 @@ async fn postgres_signed_base_distribution_survives_install_schema() -> Result<(
         {
             return Err("schema completion changed the signed import or its binding".into());
         }
+        let submitted =
+            submit_install_distribution_rollout(&owner, &install_request, command.clone()).await?;
+        assert!(submitted.created);
+        // Discard the bound copy to exercise the durable replay check as well
+        // as the adapter's early rejection of a changed bound command.
+        let mut retry = command.clone();
+        retry.installer_preparation_digest = None;
+        let mismatch = submit_install_distribution_rollout(&owner, &different_preparation, retry)
+            .await
+            .expect_err("the recorded operation must reject changed recovery evidence");
+        assert!(mismatch.to_string().contains("idempotency"));
+        for (phase, status) in [
+            (
+                ModuleReconciliationPhase::Prepared,
+                ModuleStaticDistributionRolloutStatus::Preparing,
+            ),
+            (
+                ModuleReconciliationPhase::Healthy,
+                ModuleStaticDistributionRolloutStatus::Preparing,
+            ),
+            (
+                ModuleReconciliationPhase::Active,
+                ModuleStaticDistributionRolloutStatus::Activating,
+            ),
+        ] {
+            assert!(
+                observe_install_distribution_deployment(&owner, &install_request, command.clone())
+                    .await?
+                    .is_none()
+            );
+            let work = owner
+                .claim_assignment(ModuleStaticDistributionAssignmentClaimCommand {
+                    node_id: FIXTURE_NODE.into(),
+                    agent_id: FIXTURE_AGENT.into(),
+                })
+                .await?
+                .ok_or("owner did not issue the expected role claim")?;
+            assert_eq!(work.rollout.status, status);
+            assert_eq!(work.assignment.role, ModuleStaticDistributionRole::Monolith);
+            owner
+                .report(ModuleStaticDistributionAssignmentReport {
+                    claim_id: work.claim_id,
+                    rollout_id: work.rollout.rollout_id,
+                    node_id: work.assignment.node_id,
+                    role: work.assignment.role,
+                    candidate_artifact_digest: work.assignment.candidate_artifact_digest,
+                    expected_observation_revision: work.expected_observation_revision,
+                    phase,
+                    distribution_release_id: work.rollout.distribution_release_id,
+                    distribution_release_revision: work.rollout.distribution_release_revision,
+                    composition_revision: work.rollout.composition_revision,
+                    composition_digest: work.rollout.composition_digest,
+                    bundle_root_digest: work.rollout.bundle_root_digest,
+                    role_set_digest: work.rollout.role_set_digest,
+                    policy_revision: work.rollout.policy_revision,
+                    executor_mode: work.rollout.executor_mode,
+                    health_evidence: (phase != ModuleReconciliationPhase::Prepared).then(|| {
+                        ModuleReconciliationEvidence {
+                            reference: "fixture:monolith-observation".into(),
+                            digest: test_digest('e'),
+                        }
+                    }),
+                    failure: None,
+                    agent_id: FIXTURE_AGENT.into(),
+                    idempotency_key: Uuid::new_v4(),
+                })
+                .await?;
+        }
+        let observed =
+            observe_install_distribution_deployment(&owner, &install_request, command.clone())
+                .await?
+                .ok_or("active monolith was not projected into the installer receipt")?;
+        assert_eq!(observed.rollout_id, submitted.rollout_id);
+        assert_eq!(observed.distribution, install_request.distribution);
+        assert_eq!(observed.observations.len(), 1);
+        assert_eq!(
+            observed.observations[0].health_evidence_reference,
+            "fixture:monolith-observation"
+        );
+        let retry = submit_install_distribution_rollout(&owner, &install_request, command).await?;
+        assert!(!retry.created);
+        assert_eq!(retry.rollout_id, submitted.rollout_id);
+
         db.close().await?;
         Ok(())
     }
@@ -171,6 +305,95 @@ async fn postgres_signed_base_distribution_survives_install_schema() -> Result<(
         (Err(error), Ok(())) => Err(error),
         (Ok(()), Err(error)) => Err(error.into()),
         (Ok(()), Ok(())) => Ok(()),
+    }
+}
+
+const FIXTURE_NODE: &str = "fixture-monolith-node";
+const FIXTURE_AGENT: &str = "fixture-monolith-agent";
+
+struct FixtureAuthority(Uuid);
+
+fn fixture_scope(authorized: bool) -> Result<(), ModuleStaticDistributionRolloutError> {
+    if authorized {
+        Ok(())
+    } else {
+        Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+            "outside fixture scope".into(),
+        ))
+    }
+}
+
+#[async_trait]
+impl ModuleStaticDistributionRolloutAuthorizer for FixtureAuthority {
+    async fn authorize_request(
+        &self,
+        command: &ModuleStaticDistributionRolloutRequest,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        fixture_scope(command.context.actor_id == self.0)
+    }
+
+    async fn authorize_report(
+        &self,
+        command: &ModuleStaticDistributionAssignmentReport,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        fixture_scope(command.node_id == FIXTURE_NODE && command.agent_id == FIXTURE_AGENT)
+    }
+
+    async fn authorize_assignment_claim(
+        &self,
+        command: &ModuleStaticDistributionAssignmentClaimCommand,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        fixture_scope(command.node_id == FIXTURE_NODE && command.agent_id == FIXTURE_AGENT)
+    }
+
+    async fn authorize_assignment_heartbeat(
+        &self,
+        _: &ModuleStaticDistributionAssignmentHeartbeatCommand,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        fixture_scope(false)
+    }
+
+    async fn authorize_recovery(
+        &self,
+        _: &ModuleStaticDistributionRecoveryRequest,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        fixture_scope(false)
+    }
+}
+
+struct MonolithFixtureTopology;
+
+#[async_trait]
+impl ModuleStaticDistributionTopologyResolver for MonolithFixtureTopology {
+    async fn resolve(
+        &self,
+        release: &ModuleStaticDistributionRelease,
+        _: &str,
+    ) -> Result<
+        ModuleStaticDistributionTopologySnapshot,
+        ModuleStaticDistributionTopologyResolveError,
+    > {
+        let roles = &release.evidence.roles;
+        let [role] = roles.as_slice() else {
+            return Err(ModuleStaticDistributionTopologyResolveError::Unavailable(
+                "expected exactly one fixture role".into(),
+            ));
+        };
+        let topology_reference = "fixture:monolith".to_string();
+        let assignments = vec![ModuleStaticDistributionAssignment {
+            node_id: FIXTURE_NODE.into(),
+            role: role.role,
+            candidate_artifact_digest: role.artifact_digest.clone(),
+        }];
+        let topology_digest =
+            module_static_distribution_topology_digest(&topology_reference, &assignments).map_err(
+                |error| ModuleStaticDistributionTopologyResolveError::Store(error.to_string()),
+            )?;
+        Ok(ModuleStaticDistributionTopologySnapshot {
+            topology_reference,
+            topology_digest,
+            assignments,
+        })
     }
 }
 

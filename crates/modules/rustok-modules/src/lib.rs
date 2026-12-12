@@ -489,7 +489,6 @@ pub use distribution_rollout::{
     ModuleStaticDistributionTopologyResolver, ModuleStaticDistributionTopologySnapshot,
     ModuleStaticDistributionTransitionKind, ObservedStaticDistributionRollout,
     SeaOrmModuleStaticDistributionRolloutService, module_static_distribution_topology_digest,
-    observe_static_distribution_rollout,
 };
 pub use event_delivery::{
     ARTIFACT_EVENT_DELIVERY_WORKER, ArtifactEventDeliveryCompletion, ArtifactEventDeliveryConfig,

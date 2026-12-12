@@ -11,7 +11,8 @@ use uuid::Uuid;
 use crate::{
     InstallComposition, InstallDistributionBinding, InstallEnvironment, InstallExecutionError,
     InstallPersistencePort, InstallPlan, InstallReceipt, InstallRole, InstallRoleAssignment,
-    InstallSessionRecord, InstallState, InstallStep, InstallSurface, InstallTopology, InstancePlacement,
+    InstallSessionRecord, InstallState, InstallStep, InstallSurface, InstallTopology,
+    InstancePlacement,
 };
 
 /// One immutable hand-off for the complete admitted distribution role bundle.
@@ -24,6 +25,7 @@ pub struct InstallDistributionDeploymentRequest {
     pub composition: InstallComposition,
     pub distribution: InstallDistributionBinding,
     pub roles: Vec<InstallRoleAssignment>,
+    pub preparation: InstallDistributionPreparation,
 }
 
 /// Healthy observation for one role from the owner-controlled rollout.
@@ -92,6 +94,15 @@ pub struct InstallDistributionPreparation {
 }
 
 impl InstallDistributionPreparation {
+    /// Digest committed by the Modules owner when it records the install
+    /// rollout. A different staging or recovery reference is not a replay.
+    pub fn binding_digest(&self) -> Result<String, InstallExecutionError> {
+        self.validate_shape()?;
+        crate::checksum_json(self)
+            .map(|digest| format!("sha256:{digest}"))
+            .map_err(|error| InstallExecutionError::new(error.to_string()))
+    }
+
     pub(crate) fn validate_for(
         &self,
         request: &InstallDistributionPreparationRequest,
@@ -99,6 +110,15 @@ impl InstallDistributionPreparation {
         if self.request_checksum != request.checksum()? {
             return Err(InstallExecutionError::new(
                 "distribution preparation belongs to a different install request",
+            ));
+        }
+        self.validate_shape()
+    }
+
+    fn validate_shape(&self) -> Result<(), InstallExecutionError> {
+        if !valid_sha256_digest(&format!("sha256:{}", self.request_checksum)) {
+            return Err(InstallExecutionError::new(
+                "distribution preparation requires a canonical request checksum",
             ));
         }
         for reference in [&self.staging_reference, &self.recovery_point_reference] {
@@ -154,9 +174,21 @@ pub trait InstallDeploymentPort<R>: Send + Sync {
 /// inside the immutable bundle. Both use this owner-controlled deployment path.
 pub fn distribution_deployment_request(
     plan: &InstallPlan,
-    session_id: Uuid,
+    preflight: &InstallDistributionPreparationRequest,
+    preparation: InstallDistributionPreparation,
     tenant_id: Uuid,
 ) -> Result<InstallDistributionDeploymentRequest, InstallExecutionError> {
+    preparation.validate_for(preflight)?;
+    let plan_checksum = crate::checksum_json(&crate::redact_install_plan(plan))
+        .map_err(|error| InstallExecutionError::new(error.to_string()))?;
+    if preflight.session_id.is_nil()
+        || preflight.topology != plan.topology
+        || preflight.plan_checksum != plan_checksum
+    {
+        return Err(InstallExecutionError::new(
+            "deployment plan differs from the prepared install plan",
+        ));
+    }
     plan.topology
         .validate()
         .map_err(InstallExecutionError::new)?;
@@ -177,12 +209,13 @@ pub fn distribution_deployment_request(
     }
 
     Ok(InstallDistributionDeploymentRequest {
-        session_id,
+        session_id: preflight.session_id,
         tenant_id,
         environment: plan.environment,
         composition,
         distribution,
         roles,
+        preparation,
     })
 }
 
@@ -190,15 +223,19 @@ pub fn distribution_deployment_request(
 pub async fn execute_distribution_deployment<P, R>(
     ports: &P,
     runtime: &R,
-    plan: &InstallPlan,
     session: InstallSessionRecord,
-    tenant_id: Uuid,
+    request: InstallDistributionDeploymentRequest,
 ) -> Result<DistributionDeploymentOutput, InstallExecutionError>
 where
     P: InstallPersistencePort<R> + InstallDeploymentPort<R>,
     R: Send + Sync,
 {
-    let request = distribution_deployment_request(plan, session.id, tenant_id)?;
+    let preparation_digest = request.preparation.binding_digest()?;
+    if request.session_id != session.id || session.tenant_id != Some(request.tenant_id) {
+        return Err(InstallExecutionError::new(
+            "deployment request belongs to a different install session or tenant",
+        ));
+    }
     let session = ports
         .set_state(runtime, &session, InstallState::Deploying)
         .await?;
@@ -214,6 +251,7 @@ where
             "rollout_id": deployment.rollout_id,
             "deployment_reference": &deployment.deployment_reference,
             "observations": &deployment.observations,
+            "preparation_digest": preparation_digest,
         }),
     )
     .map_err(|error| InstallExecutionError::new(error.to_string()))?;
@@ -350,6 +388,7 @@ mod tests {
     };
 
     use super::{
+        InstallDistributionPreparation, InstallDistributionPreparationRequest,
         distribution_deployment_request, execute_distribution_deployment, validate_deployment,
     };
 
@@ -434,12 +473,31 @@ mod tests {
         }
     }
 
+    fn prepared_request(
+        plan: &InstallPlan,
+        session_id: Uuid,
+        tenant_id: Uuid,
+    ) -> InstallDistributionDeploymentRequest {
+        let preflight = InstallDistributionPreparationRequest {
+            session_id,
+            placement: plan.placement.clone(),
+            topology: plan.topology.clone(),
+            plan_checksum: crate::checksum_json(&crate::redact_install_plan(plan)).unwrap(),
+        };
+        let preparation = InstallDistributionPreparation {
+            request_checksum: preflight.checksum().unwrap(),
+            staging_reference: "fixture:staging".into(),
+            recovery_point_reference: "fixture:recovery".into(),
+        };
+        distribution_deployment_request(plan, &preflight, preparation, tenant_id).unwrap()
+    }
+
     #[test]
     fn distribution_request_contains_one_sorted_complete_bundle() {
         let mut plan = sample_plan();
         plan.topology.roles.reverse();
 
-        let request = distribution_deployment_request(&plan, Uuid::nil(), Uuid::nil()).unwrap();
+        let request = prepared_request(&plan, Uuid::new_v4(), Uuid::new_v4());
 
         assert_eq!(request.roles.len(), 4);
         assert_eq!(request.roles[0].role, InstallRole::Api);
@@ -454,7 +512,7 @@ mod tests {
             .bind_composition("distribution@1".to_string(), "a".repeat(64))
             .bind_distribution(monolith_distribution());
 
-        let request = distribution_deployment_request(&plan, Uuid::nil(), Uuid::nil()).unwrap();
+        let request = prepared_request(&plan, Uuid::new_v4(), Uuid::new_v4());
 
         assert_eq!(request.roles.len(), 1);
         assert_eq!(request.roles[0].role, InstallRole::Monolith);
@@ -463,8 +521,7 @@ mod tests {
 
     #[test]
     fn deployment_must_match_bundle_and_complete_role_set() {
-        let request =
-            distribution_deployment_request(&sample_plan(), Uuid::nil(), Uuid::nil()).unwrap();
+        let request = prepared_request(&sample_plan(), Uuid::new_v4(), Uuid::new_v4());
         let mut invalid = successful_deployment(&request);
         invalid.distribution.bundle_root_digest = format!("sha256:{}", "f".repeat(64));
         assert!(validate_deployment(&request, &invalid).is_err());
@@ -482,10 +539,18 @@ mod tests {
     async fn distribution_deployment_records_one_receipt() {
         let ports = FakePorts::default();
 
-        let output =
-            execute_distribution_deployment(&ports, &(), &sample_plan(), session(), Uuid::nil())
-                .await
-                .unwrap();
+        let mut session = session();
+        let tenant_id = Uuid::new_v4();
+        session.tenant_id = Some(tenant_id);
+        let request = prepared_request(&sample_plan(), session.id, tenant_id);
+        let preparation_digest = request.preparation.binding_digest().unwrap();
+        let output = execute_distribution_deployment(&ports, &(), session, request)
+            .await
+            .unwrap();
+        assert_eq!(
+            ports.receipts.lock().unwrap()[0].diagnostics["preparation_digest"],
+            preparation_digest,
+        );
 
         assert_eq!(output.receipt.deployment.distribution, distribution());
         assert_eq!(ports.receipts.lock().unwrap().len(), 1);

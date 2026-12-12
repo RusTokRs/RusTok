@@ -262,6 +262,14 @@ impl InstallDeploymentPort<()> for TestPorts {
         _runtime: &(),
         request: InstallDistributionDeploymentRequest,
     ) -> Result<InstallDistributionDeployment, InstallExecutionError> {
+        assert_eq!(
+            request.preparation.staging_reference,
+            "controller:all-roles-staged"
+        );
+        assert_eq!(
+            request.preparation.recovery_point_reference,
+            "controller:recovery-point"
+        );
         if *self.fail_at_deployment.lock().unwrap() {
             return Err(InstallExecutionError::new(
                 "simulated deployment rollout failure",

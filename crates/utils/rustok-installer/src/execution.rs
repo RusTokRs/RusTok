@@ -452,7 +452,7 @@ where
                 "mode": "apply",
                 "note": "preflight receipt recorded after owner-schema bootstrap and base-distribution import",
                 "base_distribution_import": bootstrap_import,
-                "distribution_preparation": preparation
+                "distribution_preparation": &preparation
             }),
         ),
     )
@@ -630,27 +630,17 @@ where
         ports.set_state(&database.runtime, &session, InstallState::AdminProvisioned),
     )
     .await?;
-    let output = match crate::execute_distribution_deployment(
-        ports,
-        &database.runtime,
-        &plan,
-        session.clone(),
-        seed_outcome.tenant_id,
-    )
-    .await
-    {
-        Ok(out) => out,
-        Err(error) => {
-            return Err(persist_failure_state(
-                ports,
-                &database.runtime,
-                &session,
-                InstallState::RecoveryRequired,
-                error,
-            )
-            .await);
-        }
-    };
+    let output = recoverable_stage(ports, &database.runtime, &session, async {
+        let request = crate::distribution_deployment_request(
+            &plan,
+            &preparation_request,
+            preparation,
+            seed_outcome.tenant_id,
+        )?;
+        crate::execute_distribution_deployment(ports, &database.runtime, session.clone(), request)
+            .await
+    })
+    .await?;
     session = output.session;
     let deployment_receipt = output.receipt;
     let verify_outcome = match ports

@@ -221,9 +221,15 @@ performed afterwards.
    for the controller creating and binding an authenticated rollout.
    The binding uses one stable operation key per install session. The
    controller must retain its original command and revision fences on
-   retry; observation reads the matching owner command receipt, not an
-   arbitrary rollout ID. Changing a release under the same session is not
-   permission to create another rollout.
+   retry; observation uses that same authenticated owner and reads the
+   matching command receipt, not an arbitrary rollout ID or a separate
+   database connection. Changing a release under the same session is not
+   permission to create another rollout. The deployment request carries the
+   same staging and recovery references accepted before mutation. Their digest
+   participates in the owner command's replay identity and is recorded in the
+   installer deploy receipt; changing either reference cannot replay success.
+   An owner-issued node claim now includes the aggregate rollout phase so an
+   agent can distinguish health checks from permission to activate.
    HTTP and CLI apply remain unavailable until that hand-off and the
    native role agent are wired.
 

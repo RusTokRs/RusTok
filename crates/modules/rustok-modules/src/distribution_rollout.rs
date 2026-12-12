@@ -164,6 +164,10 @@ pub struct ModuleStaticDistributionRolloutRequest {
     pub expected_distribution_release_revision: u64,
     pub expected_rollout_state_revision: u64,
     pub policy_revision: String,
+    /// Hash of exact verified staging and recovery evidence for installer
+    /// handoffs. Absent on ordinary rollout requests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installer_preparation_digest: Option<String>,
     pub context: ModuleCommandContext,
 }
 
@@ -242,6 +246,9 @@ pub struct ModuleStaticDistributionAssignmentWorkItem {
 pub struct ModuleStaticDistributionRolloutWorkIdentity {
     pub rollout_id: Uuid,
     pub rollout_revision: u64,
+    /// Aggregate phase under the owner lock when this claim was issued.
+    /// A healthy assignment is not granted traffic until Activating.
+    pub status: ModuleStaticDistributionRolloutStatus,
     pub distribution_release_id: Uuid,
     pub distribution_release_revision: u64,
     pub composition_revision: u64,
@@ -388,27 +395,40 @@ where
         command: ModuleStaticDistributionRolloutRequest,
         binding: &crate::ModuleStaticDistributionInstallBinding,
     ) -> Result<ModuleStaticDistributionRolloutReceipt, ModuleStaticDistributionRolloutError> {
-        if command.distribution_release_id != binding.distribution_release_id {
-            return Err(ModuleStaticDistributionRolloutError::ObservationIdentityMismatch);
-        }
-        let admitted = crate::resolve_static_distribution_install_binding(
-            &self.db,
-            command.distribution_release_id,
-        )
-        .await
-        .map_err(release_error)?;
-        if &admitted != binding {
-            return Err(ModuleStaticDistributionRolloutError::ObservationIdentityMismatch);
-        }
-        self.request(command).await
+        self.request_with_install_binding(command, Some(binding)).await
     }
 
     pub async fn request(
         &self,
         command: ModuleStaticDistributionRolloutRequest,
     ) -> Result<ModuleStaticDistributionRolloutReceipt, ModuleStaticDistributionRolloutError> {
+        self.request_with_install_binding(command, None).await
+    }
+
+    async fn request_with_install_binding(
+        &self,
+        command: ModuleStaticDistributionRolloutRequest,
+        binding: Option<&crate::ModuleStaticDistributionInstallBinding>,
+    ) -> Result<ModuleStaticDistributionRolloutReceipt, ModuleStaticDistributionRolloutError> {
         validate_request(&command)?;
         self.authorizer.authorize_request(&command).await?;
+        if command.installer_preparation_digest.is_some() != binding.is_some() {
+            return Err(ModuleStaticDistributionRolloutError::InvalidCommand);
+        }
+        if let Some(binding) = binding {
+            if command.distribution_release_id != binding.distribution_release_id {
+                return Err(ModuleStaticDistributionRolloutError::ObservationIdentityMismatch);
+            }
+            let admitted = crate::resolve_static_distribution_install_binding(
+                &self.db,
+                command.distribution_release_id,
+            )
+            .await
+            .map_err(release_error)?;
+            if &admitted != binding {
+                return Err(ModuleStaticDistributionRolloutError::ObservationIdentityMismatch);
+            }
+        }
         let request_digest =
             crate::idempotency::semantic_request_digest(&command).map_err(promotion_error)?;
         let principal_id = command.context.actor_id.to_string();
@@ -710,6 +730,7 @@ where
             expected_distribution_release_revision: target_release.release_revision,
             expected_rollout_state_revision: command.expected_rollout_state_revision,
             policy_revision: command.policy_revision,
+            installer_preparation_digest: None,
             context: command.context.clone(),
         };
         insert_rollout(
@@ -1220,6 +1241,20 @@ where
         Ok(receipt)
     }
 
+    /// Read install completion with the same database and authenticated
+    /// deployment principal used to submit the operation.
+    pub async fn observe_install_bound(
+        &self,
+        command: &ModuleStaticDistributionRolloutRequest,
+    ) -> Result<Option<ObservedStaticDistributionRollout>, ModuleStaticDistributionRolloutError> {
+        validate_request(command)?;
+        if command.installer_preparation_digest.is_none() {
+            return Err(ModuleStaticDistributionRolloutError::InvalidCommand);
+        }
+        self.authorizer.authorize_request(command).await?;
+        observe_static_distribution_rollout(&self.db, command).await
+    }
+
     pub async fn state(
         &self,
     ) -> Result<ModuleDesiredObservedState, ModuleStaticDistributionRolloutError> {
@@ -1258,11 +1293,10 @@ impl ObservedStaticDistributionRollout {
 /// Observe a specific operation without taking writer locks. A single
 /// snapshot prevents mixing a rollout's evidence with a newer release head.
 /// None means that the requested rollout is still desired but not converged.
-pub async fn observe_static_distribution_rollout(
+async fn observe_static_distribution_rollout(
     db: &DatabaseConnection,
     command: &ModuleStaticDistributionRolloutRequest,
 ) -> Result<Option<ObservedStaticDistributionRollout>, ModuleStaticDistributionRolloutError> {
-    validate_request(command)?;
     let request_digest =
         crate::idempotency::semantic_request_digest(command).map_err(promotion_error)?;
     let expected_release_id = command.distribution_release_id;
@@ -1538,6 +1572,10 @@ fn validate_request(
     if command.distribution_release_id.is_nil()
         || command.expected_release_state_revision == 0
         || command.expected_distribution_release_revision == 0
+        || command
+            .installer_preparation_digest
+            .as_deref()
+            .is_some_and(|digest| !valid_digest(digest))
         || !valid_text(&command.policy_revision, MAX_POLICY_REVISION_BYTES)
         || command.context.validate().is_err()
         || command.context.tenant_id.is_some()
@@ -2095,6 +2133,7 @@ fn rollout_work_identity(
     ModuleStaticDistributionRolloutWorkIdentity {
         rollout_id: rollout.rollout_id,
         rollout_revision: rollout.rollout_revision,
+        status: rollout.status,
         distribution_release_id: rollout.distribution_release_id,
         distribution_release_revision: rollout.distribution_release_revision,
         composition_revision: rollout.composition_revision,
@@ -2527,8 +2566,9 @@ fn replayable_assignment_claim(
 }
 
 /// Locks the next unclaimed (or expired) exact role assignment for one node.
-/// Assignment order is deterministic so crash recovery does not depend on
-/// process-local scheduling.
+/// Prioritize an exact lease replay, then assignments not yet healthy.
+/// Within each phase class, rotate least recently claimed work first so a
+/// node with multiple roles cannot starve higher ordinals.
 fn claimable_phases(rollout_status: ModuleStaticDistributionRolloutStatus) -> &'static str {
     // A failed assignment may be claimed again only while the rollout is
     // degraded: that fresh lease is what lets the agent re-prepare the
@@ -2574,7 +2614,9 @@ async fn load_next_assignment_for_node(
                    AND (active_claim_id IS NULL OR ({canonical} AND (claim_expires_at <= {}
                         OR (claimed_by_agent = {} AND claim_expires_at > {}))))
                  ORDER BY CASE WHEN claimed_by_agent = {} AND claim_expires_at > {} THEN 0 ELSE 1 END,
-                          ordinal
+                          CASE phase WHEN 'active' THEN 2 WHEN 'healthy' THEN 1 ELSE 0 END,
+                          CASE WHEN last_claimed_at IS NULL THEN 0 ELSE 1 END,
+                          last_claimed_at, ordinal
                  LIMIT 1{lock}",
                 backend.placeholder(1),
                 backend.placeholder(2),
@@ -3674,6 +3716,7 @@ mod tests {
             expected_distribution_release_revision: 1,
             expected_rollout_state_revision: 0,
             policy_revision: "policy-static-1".to_string(),
+            installer_preparation_digest: None,
             context: ModuleCommandContext {
                 actor_id: Uuid::new_v4(),
                 tenant_id: Some(Uuid::new_v4()),

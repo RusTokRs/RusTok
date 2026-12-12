@@ -81,7 +81,10 @@ tracks remaining automated provisioning and mandatory startup enforcement.
 ## PostgreSQL bootstrap test
 
 The signed base-distribution test uses the installer receipt loader, the real
-schema ports, and the Modules release ledger. Set
+schema ports, and the Modules release and rollout ledgers. A simulated
+monolith agent drives the real owner claim/report path and the test verifies
+that only the active rollout can produce an installer observation. It does
+not launch a native process. Set
 `RUSTOK_MIGRATION_SMOKE_ADMIN_URL` to an isolated PostgreSQL instance with
 permission to create and drop a fixture database before running the test.
 
