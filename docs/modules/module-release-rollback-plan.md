@@ -2857,7 +2857,9 @@ The signed compact JSON array is domain-separated by
 evidence ID, operation kind, exact canonical request digest, exact review
 bytes digest, issue and expiration Unix seconds. Validity is at most 900
 seconds, with no future-time tolerance; verification repeats in the owner
-authorization call. History order is normalized by immutable identity,
+authorization call. Both historical import and incremental changes acquire
+the same registry writer fence before invoking independent authorization;
+invalid incremental input is rejected before invoking the reviewer. History order is normalized by immutable identity,
 whereas any change in role, purpose or eligibility changes the request hash.
 The independent reviewer must retain the signed decision and exact review
 bytes in its evidence store and sign only after completing the actual

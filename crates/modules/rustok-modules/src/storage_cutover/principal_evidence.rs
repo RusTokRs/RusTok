@@ -183,6 +183,41 @@ mod tests {
         assert!(overlong.signing_bytes().is_err());
     }
 
+    #[tokio::test]
+    async fn principal_evidence_authorizer_binds_exact_operation() {
+        use sea_orm::{Database, TransactionTrait};
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let tx = db.begin().await.unwrap();
+        let key = SigningKey::from_bytes(&[44; 32]);
+        let deployment = Uuid::new_v4();
+        let raw = b"review fixture";
+        let request = AwsStoragePrincipalHistory {
+            evidence_id: Uuid::new_v4(), attestor_id: Uuid::new_v4(),
+            evidence_digest: crate::installation::sha256_digest(raw),
+            entries: vec![AwsStoragePrincipalHistoryEntry {
+                account: "123456789012".into(), role_id: "AROAABCDEFGHIJKLMNOP".into(),
+                purpose: AwsStoragePrincipalHistoryPurpose::GenerationIssuer, dispatch_allowed: true,
+            }],
+        };
+        let now = Utc::now().timestamp();
+        let evidence = AwsStoragePrincipalEvidence::for_history(deployment, &request, now-1, now+300).unwrap();
+        let signature = key.sign(&evidence.signing_bytes().unwrap()).to_bytes();
+        let verifier = AwsStoragePrincipalEvidenceVerifier::new(deployment, request.attestor_id,
+            key.verifying_key().to_bytes(), evidence, signature, raw).unwrap();
+        assert!(verifier.authorize_history_on(&tx, &request).await.is_ok());
+        let change = AwsStoragePrincipalChange {
+            evidence_id: request.evidence_id, attestor_id: request.attestor_id,
+            evidence_digest: request.evidence_digest.clone(), account: request.entries[0].account.clone(),
+            role_id: request.entries[0].role_id.clone(), purpose: request.entries[0].purpose,
+            action: AwsStoragePrincipalChangeAction::Admit,
+        };
+        assert!(verifier.authorize_change_on(&tx, &change).await.is_err());
+        let mut altered = request;
+        altered.entries[0].dispatch_allowed = false;
+        assert!(verifier.authorize_history_on(&tx, &altered).await.is_err());
+        tx.rollback().await.unwrap();
+    }
+
     #[test]
     fn principal_evidence_history_digest_is_order_independent_and_kind_bound() {
         let deployment = Uuid::new_v4();

@@ -108,20 +108,10 @@ pub(super) fn history_request_digest(request: &AwsStoragePrincipalHistory) -> Re
 async fn persist_on(tx:&DatabaseTransaction,backend:SupportedBackend,prepared:Prepared)
     ->Result<(),ModuleInstallationError>
 {
-    principal_purpose::visibility(tx,backend).await.map_err(store_error)?;
-    // Freeze registrations AND retirements before scanning. Retirement
-    // does not write the purpose table, so locking only purposes is insufficient.
-    // NOWAIT makes an overlapping writer fail closed rather than deadlock.
-    if backend==SupportedBackend::Postgres {
-        tx.execute_unprepared("LOCK TABLE module_artifact_storage_principals, module_artifact_storage_principal_retirements, module_artifact_storage_principal_purposes IN SHARE ROW EXCLUSIVE MODE NOWAIT")
-            .await.map_err(store_error)?;
-        let row=tx.query_one_raw(Statement::from_string(backend.db_backend(),
-            "SELECT row_security_active('module_artifact_storage_principal_history'::regclass) AS incomplete"))
-            .await.map_err(store_error)?.ok_or_else(||store_error("history visibility unavailable"))?;
-        if row.try_get::<bool>("","incomplete").map_err(store_error)?{
-            return Err(store_error("history visibility incomplete"));
-        }
-    }
+    // Use the same lock order as incremental changes, including the
+    // independent review boundary. No concurrent CAS or IAM change may
+    // establish a conflicting historical fact during the seal.
+    lock_changes_on(tx, backend, true).await.map_err(store_error)?;
     if let Some(row)=tx.query_one_raw(Statement::from_string(backend.db_backend(),
         "SELECT manifest_json,allowed_json FROM module_artifact_storage_principal_history WHERE singleton=1"))
         .await.map_err(store_error)?
@@ -173,6 +163,7 @@ impl ArtifactStorageCutoverService {
         authorizer:&dyn AwsStoragePrincipalHistoryAuthorizer)->Result<(),ModuleInstallationError>{
         let prepared=prepare(&request)?;
         let (tx,backend)=self.transaction().await?;
+        lock_changes_on(&tx, backend, true).await.map_err(store_error)?;
         authorizer.authorize_history_on(&tx,&request).await?;
         persist_on(&tx,backend,prepared).await?;
         tx.commit().await.map_err(store_error)?;
@@ -312,6 +303,8 @@ impl ArtifactStorageCutoverService {
     /// Offline owner only; exact replay reauthorizes and cannot reactivate a role.
     pub async fn change_aws_storage_principal(&self, request: AwsStoragePrincipalChange,
         authorizer: &dyn AwsStoragePrincipalChangeAuthorizer) -> Result<(), ModuleInstallationError> {
+        // Validate bounded owner input before calling an external reviewer.
+        change_manifest(&request)?;
         let (tx, backend) = self.transaction().await?;
         lock_changes_on(&tx, backend, true).await.map_err(store_error)?;
         authorizer.authorize_change_on(&tx, &request).await?;
