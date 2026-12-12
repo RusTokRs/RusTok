@@ -115,8 +115,8 @@ splitting those boundaries; do not remove migrations to trim a build.
 CodeGraph caller and implementation edges were checked against source and
 the normal Cargo feature graph. The current leak has three compile-time
 roots in [the server manifest](../../apps/server/Cargo.toml): direct
-\`rustok-iggy\` defaults, Events \`profile-control → iggy-worker → iggy-publisher\`,
-and Outbox's \`iggy\` feature (also enabled by \`profile-control\`). The direct
+`rustok-iggy` defaults, Events `profile-control → iggy-worker → iggy-publisher`,
+and Outbox's `iggy` feature (also enabled by `profile-control`). The direct
 Iggy Connector migration feature preserves schema; it is not sufficient to
 explain the broker SDK. The pilot preflight reports all detected edges for
 all three profiles before starting any server build.
