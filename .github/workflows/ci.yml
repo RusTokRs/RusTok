@@ -311,7 +311,9 @@ jobs:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - name: Verify the default build matches modules.toml
-        run: node scripts/ci/modules-manifest-features.mjs --check
+        run: |
+          node --test scripts/ci/modules-manifest-features.test.mjs
+          node scripts/ci/modules-manifest-features.mjs --check
       - name: Keep browser effects out of the default native SSR graph
         run: |
           graph="$(cargo tree --locked -p rustok-server --edges normal,features --invert reactive_graph)"

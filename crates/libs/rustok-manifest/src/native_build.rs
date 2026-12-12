@@ -51,9 +51,7 @@ impl ServerFeatureGraph {
                 }
             }
         }
-        // These modules are not Cargo defaults and this list does not admit a
-        // live membership change. A reviewed target that already selects one
-        // still needs its runtime feature in both candidate and release builds.
+        // Non-default native packages are selected only by reviewed membership.
         const OPT_INS: &str = "native-composition-opt-ins";
         if let Some(opt_ins) = self.features.get(OPT_INS) {
             for feature in opt_ins {
@@ -240,22 +238,8 @@ pub fn leptos_features(
         .collect()
 }
 
-// These default runtime roots follow reviewed build membership without admitting
-// live removal. Omitting their runtimes does not erase schema history.
-const BUILD_SELECTED_DEFAULTS: &[&str] = &[
-    "media",
-    "profiles",
-    "order",
-    "commerce",
-    "marketplace",
-    "marketplace_allocation",
-    "marketplace_commission",
-    "marketplace_balance",
-    "marketplace_payout",
-];
-
-/// Preserve unrelated defaults. Embedding and additional deployment surfaces are
-/// the caller's responsibility, independent of installed module membership.
+/// Keep technical roots; ordinary module features follow reviewed membership.
+/// This is not live membership admission.
 pub fn server_features(
     defaults: &[String],
     installed: impl Fn(&str) -> bool,
@@ -280,15 +264,7 @@ pub fn server_features(
             if matches!(feature.as_str(), "mod-ai" | "ai-translation") && !installed("ai") {
                 return false;
             }
-            if let Some(slug) = feature.strip_prefix("mod-")
-                && BUILD_SELECTED_DEFAULTS.contains(&slug)
-            {
-                return installed(slug);
-            }
-            MANAGED_MODULES
-                .iter()
-                .find(|module| module.server_feature == feature.as_str())
-                .is_none_or(|module| installed(module.slug))
+            feature.strip_prefix("mod-").is_none_or(&installed)
         })
         .cloned()
         .collect())

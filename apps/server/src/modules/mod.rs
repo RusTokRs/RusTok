@@ -11,10 +11,13 @@ pub use rustok_distribution::build_registry;
 
 #[cfg(test)]
 mod contract_tests {
-    use super::{ManifestManager, build_registry};
+    #[cfg(feature = "default")]
+    use super::ManifestManager;
+    use super::build_registry;
     use rustok_api::Permission;
     use rustok_api::{Action, Resource};
     use rustok_auth::AUTH_USER_PERMISSIONS;
+    #[cfg(feature = "default")]
     use serial_test::serial;
 
     const AUTH_README: &str = include_str!("../../../../crates/modules/rustok-auth/README.md");
@@ -281,17 +284,15 @@ mod contract_tests {
         }
     }
 
+    // Check the shipped composition in a default build, not a scoped feature
+    // build. Missing registry entries are failures, never a reason to skip.
+    #[cfg(feature = "default")]
     #[test]
     #[serial]
     fn runtime_registry_dependencies_match_modules_manifest() {
-        let manifest = ManifestManager::load().expect("modules.toml must load");
+        let manifest = toml::from_str(include_str!("../../../../modules.toml"))
+            .expect("shipped modules.toml must load");
         let registry = build_registry();
-
-        // When running in a partial/scoped build without all module features enabled,
-        // skip full manifest registry validation.
-        if registry.modules().count() < manifest.modules.len() {
-            return;
-        }
 
         ManifestManager::validate_with_registry(&manifest, &registry)
             .expect("runtime registry dependencies must match modules.toml");

@@ -1,0 +1,35 @@
+# Explicit Digital Keys + Accounting composition. Do not use the stock Cargo features.
+schema = 2
+app = "rustok-server"
+
+[build]
+target = "x86_64-unknown-linux-gnu"
+profile = "release"
+
+[build.server]
+embed_admin = false
+embed_storefront = false
+
+[build.admin]
+stack = "next"
+public_url = "http://localhost:3000"
+redirect_uris = ["http://localhost:3000/auth/callback"]
+
+[modules]
+auth = { crate = "rustok-auth", source = "path", path = "crates/modules/rustok-auth", required = true }
+cache = { crate = "rustok-cache", source = "path", path = "crates/modules/rustok-cache", required = true }
+channel = { crate = "rustok-channel", source = "path", path = "crates/modules/rustok-channel", required = true }
+email = { crate = "rustok-email", source = "path", path = "crates/modules/rustok-email", required = true }
+index = { crate = "rustok-index", source = "path", path = "crates/modules/rustok-index", required = true }
+search = { crate = "rustok-search", source = "path", path = "crates/modules/rustok-search", required = true }
+outbox = { crate = "rustok-outbox", source = "path", path = "crates/modules/rustok-outbox", required = true }
+tenant = { crate = "rustok-tenant", source = "path", path = "crates/modules/rustok-tenant", required = true }
+rbac = { crate = "rustok-rbac", source = "path", path = "crates/modules/rustok-rbac", required = true }
+translation = { crate = "rustok-translation", source = "path", path = "crates/modules/rustok-translation", required = true }
+modules = { crate = "rustok-modules", source = "path", path = "crates/modules/rustok-modules", required = true }
+events = { crate = "rustok-events-module", source = "path", path = "crates/modules/rustok-events-module", required = true }
+accounting = { crate = "rustok-accounting", source = "path", path = "crates/modules/rustok-accounting" }
+digital_key = { crate = "rustok-digital-key", source = "path", path = "crates/modules/rustok-digital-key" }
+
+[settings]
+default_enabled = ["accounting", "digital_key"]

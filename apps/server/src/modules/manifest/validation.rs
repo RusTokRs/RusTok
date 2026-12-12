@@ -1563,6 +1563,17 @@ pub fn builtin_module_catalog() -> HashMap<&'static str, ManifestModuleSpec> {
             ),
         ),
         (
+            "digital_key",
+            first_party_module(
+                "rustok-digital-key",
+                "crates/modules/rustok-digital-key",
+                false,
+                &[],
+                &[],
+                &[],
+            ),
+        ),
+        (
             "accounting",
             first_party_module(
                 "rustok-accounting",

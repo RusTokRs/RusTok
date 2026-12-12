@@ -28,12 +28,18 @@ fn features(args: &[OsString]) -> Result<Vec<String>, Box<dyn Error>> {
     validate_modules_manifest(&manifest)?;
     let installed = |slug: &str| manifest.modules.contains_key(slug);
     if let Some(server_cargo) = server_cargo {
-        return server_features_with_connectors(
+        let server = manifest
+            .build
+            .and_then(|build| build.server)
+            .unwrap_or_default();
+        return reviewed_server_features(
             &std::fs::read_to_string(server_cargo)?,
             installed,
             manifest.modules.iter().filter_map(|(slug, spec)| {
                 (spec.automatic_connector == Some(true)).then_some(slug.as_str())
             }),
+            server.embed_admin.unwrap_or(false),
+            server.embed_storefront.unwrap_or(false),
         );
     }
 
@@ -52,14 +58,24 @@ fn server_features(
     server_features_with_connectors(content, installed, std::iter::empty())
 }
 
+#[cfg(test)]
 fn server_features_with_connectors<'a>(
     content: &str,
     installed: impl Fn(&str) -> bool,
     connectors: impl IntoIterator<Item = &'a str>,
 ) -> Result<Vec<String>, Box<dyn Error>> {
+    reviewed_server_features(content, installed, connectors, false, false)
+}
+
+fn reviewed_server_features<'a>(
+    content: &str,
+    installed: impl Fn(&str) -> bool,
+    connectors: impl IntoIterator<Item = &'a str>,
+    embed_admin: bool,
+    embed_storefront: bool,
+) -> Result<Vec<String>, Box<dyn Error>> {
     let graph = native_build::ServerFeatureGraph::from_cargo_toml(content)?;
-    let mut roots = graph.select(&installed)?;
-    native_build::append_connector_features(&mut roots, connectors);
+    let roots = graph.composition_roots(&installed, connectors, embed_admin, embed_storefront)?;
     let effective = graph.effective_module_slugs(&roots)?;
     let unexpected = native_build::unexpected_module_features(&effective, installed);
     if !unexpected.is_empty() {
@@ -306,32 +322,30 @@ mod tests {
     }
 
     #[test]
-    fn release_preserves_explicit_digital_key_membership_without_making_it_default() {
-        let manifest =
-            rustok_manifest::parse_modules_manifest(include_str!("../../../../../modules.toml"))
-                .unwrap();
-        let server = include_str!("../../../../../apps/server/Cargo.toml");
-        let connectors = manifest.modules.iter().filter_map(|(slug, module)| {
-            (module.automatic_connector == Some(true)).then_some(slug.as_str())
-        });
-        let slug = "digital_key";
-        assert!(manifest.modules.contains_key(slug));
-        let with_keys = server_features_with_connectors(
-            server,
-            |name| manifest.modules.contains_key(name),
-            connectors.clone(),
-        )
-        .unwrap();
-        assert!(with_keys.iter().any(|name| name == "mod-digital_key"));
-
-        let without_keys = server_features_with_connectors(
-            server,
-            |name| name != slug && manifest.modules.contains_key(name),
-            connectors,
-        )
-        .unwrap();
-        assert!(!without_keys.iter().any(|name| name == "mod-digital_key"));
-        assert!(!native_build::supports_native_membership_candidate(slug));
+    fn dedicated_keys_release_adds_only_two_modules_to_core() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let args = |filename: &str| [
+            OsString::from("server"),
+            root.join(filename).into_os_string(),
+            root.join("apps/server/Cargo.toml").into_os_string(),
+        ];
+        let keys_path = "modules.digital-keys.toml";
+        let keys_manifest = load_modules_manifest(&root.join(keys_path)).unwrap();
+        let core_path = "modules.browser-smoke.toml";
+        let core_manifest = load_modules_manifest(&root.join(core_path)).unwrap();
+        assert_eq!(core_manifest.modules.len(), 12);
+        assert_eq!(keys_manifest.modules.len(), 14);
+        for (slug, spec) in &core_manifest.modules {
+            assert_eq!(keys_manifest.modules.get(slug), Some(spec), "{slug}");
+        }
+        let keys = features(&args(keys_path)).unwrap();
+        let core = features(&args(core_path)).unwrap();
+        assert_eq!(core, ["redis-cache", "mod-translation"]);
+        assert_eq!(
+            keys,
+            ["redis-cache", "mod-accounting", "mod-translation", "mod-digital_key"]
+        );
+        assert!(!native_build::supports_native_membership_candidate("digital_key"));
     }
 
     #[test]
@@ -355,7 +369,7 @@ mod-media = []
     }
 
     #[test]
-    fn release_filters_only_uninstalled_managed_modules() {
+    fn release_filters_unselected_runtime_features() {
         let defaults = r#"
 [features]
 default = ["embed-admin", "mod-blog", "mod-forum", "mod-forms", "mod-taxonomy", "embed-storefront", "mod-tax"]
@@ -369,31 +383,19 @@ mod-tax = []
 "#;
         assert_eq!(
             server_features(defaults, |slug| matches!(slug, "forum" | "taxonomy")).unwrap(),
-            [
-                "embed-admin",
-                "mod-forum",
-                "mod-taxonomy",
-                "embed-storefront"
-            ]
+            ["mod-forum", "mod-taxonomy"]
         );
         assert_eq!(
             server_features(defaults, |slug| matches!(slug, "blog" | "taxonomy")).unwrap(),
-            [
-                "embed-admin",
-                "mod-blog",
-                "mod-taxonomy",
-                "embed-storefront"
-            ]
+            ["mod-blog", "mod-taxonomy"]
         );
         assert_eq!(
             server_features(defaults, |_| true).unwrap(),
             [
-                "embed-admin",
                 "mod-blog",
                 "mod-forum",
                 "mod-forms",
                 "mod-taxonomy",
-                "embed-storefront",
                 "mod-tax"
             ]
         );

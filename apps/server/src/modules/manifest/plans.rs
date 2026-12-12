@@ -20,7 +20,7 @@ pub(super) fn server_feature_graph() -> &'static native_build::ServerFeatureGrap
     })
 }
 
-/// Preserve the unmanaged baseline with the explicitly requested deployment surfaces.
+/// Select reviewed runtime features and explicitly requested deployment surfaces.
 pub(super) fn server_composition_features(manifest: &ModulesManifest) -> Vec<String> {
     server_feature_graph()
         .composition_roots(

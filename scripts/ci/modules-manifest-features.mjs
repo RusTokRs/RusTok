@@ -36,50 +36,43 @@ export function manifestModules(source) {
   if (start < 0) throw new Error('manifest has no [modules] table');
   const modules = new Map();
   for (const line of lines.slice(start + 1)) {
-    const trimmed = line.trim();
+    const trimmed = stripComment(line).trim();
     if (trimmed.startsWith('[')) break;
-    if (!trimmed || trimmed.startsWith('#')) continue;
+    if (!trimmed) continue;
     const match = /^([A-Za-z0-9_-]+)\s*=\s*\{(.*)\}\s*$/.exec(trimmed);
-    if (!match) continue;
+    if (!match) throw new Error(`expected an inline module entry: ${trimmed}`);
+    if (modules.has(match[1])) throw new Error(`duplicate module entry: ${match[1]}`);
     modules.set(match[1], match[2]);
   }
   return modules;
 }
 
-/// Fields of an inline table body, as `key -> raw value`.
+// Only the repository's documented single-line module tables and Cargo feature arrays
+// are consumed here. Preserve strings while stripping comments and skipping list values.
+const stripComment = (line) =>
+  line.replace(/"(?:\\.|[^"\\])*"|'[^']*'|#.*$/g, (token) =>
+    token.startsWith('#') ? '' : token,
+  );
+
 function inlineFields(body) {
   const fields = new Map();
-  for (const part of body.split(',')) {
-    const match = /^\s*([A-Za-z0-9_-]+)\s*=\s*(.+?)\s*$/.exec(part);
-    if (match) fields.set(match[1], match[2]);
-  }
+  const entries = /(?:^|,)\s*([A-Za-z0-9_-]+)\s*=\s*("(?:\\.|[^"\\])*"|'[^']*'|\[(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\]"'])*\]|[^,\s]+)/g;
+  for (const [, name, value] of body.matchAll(entries)) fields.set(name, value);
   return fields;
 }
 
-const unquote = (value) => value.replace(/"/g, '').trim();
+const unquote = (value) => value.replace(/^(['"])(.*)\1$/, '$2');
 const featureName = (slug) => `mod-${slug}`;
 
-/// Whether the module package declares a runtime entry (`[crate] entry_type`).
-///
-/// This is what `apply_module_package_manifest` lifts into the spec the registry contract is
-/// checked against, so it — not the manifest line alone — decides whether the module is required
-/// in the compiled registry. A module without an entry (a capability extension) is never required.
-export function packageHasEntryType(slug) {
-  for (const directory of [`crates/modules/rustok-${slug}`, `crates/modules/${slug}`]) {
-    let source;
-    try {
-      source = readFileSync(path.join(repoRoot, directory, 'rustok-module.toml'), 'utf8');
-    } catch {
-      continue;
-    }
-    const lines = source.split(/\r?\n/);
-    const crateSection = lines.findIndex((line) => line.trim() === '[crate]');
-    if (crateSection < 0) return false;
-    for (const line of lines.slice(crateSection + 1)) {
-      if (line.trim().startsWith('[')) break;
-      if (/^\s*entry_type\s*=/.test(line)) return true;
-    }
-    return false;
+/// The declared package, not a directory guessed from the slug, owns its registry entry.
+function packageHasEntryType(packagePath) {
+  const source = readFileSync(path.resolve(repoRoot, packagePath, 'rustok-module.toml'), 'utf8');
+  const lines = source.split(/\r?\n/).map((line) => stripComment(line).trim());
+  const start = lines.indexOf('[crate]');
+  if (start < 0) return false;
+  for (const line of lines.slice(start + 1)) {
+    if (line.startsWith('[')) break;
+    if (/^entry_type\s*=\s*(?:"[^"]+"|'[^']+')$/.test(line)) return true;
   }
   return false;
 }
@@ -92,57 +85,77 @@ export function manifestSlugs(source) {
   return new Set(manifestModules(source).keys());
 }
 
-/// Whether the manifest entry is compiled from this workspace at all.
-///
-/// A `runtime = "extension"` entry is hosted by the runtime-extension seam and a non-`path` source
-/// is not built here; neither contributes a `mod-*` feature requirement.
-function compilesIntoRegistry(fields) {
-  if (unquote(fields.get('runtime') ?? '') === 'extension') return false;
-  return unquote(fields.get('source') ?? '"path"') === 'path';
-}
-
-/// Features that must be enabled to compile the manifest's modules.
-///
-/// Requesting a `mod-*` feature the server does not declare is a hard cargo error, so this reports
-/// only declared features and records a compiled manifest module that has none.
+/// Features required by workspace packages with a static registry entry.
 export function requiredFeatures(manifestSource, serverFeatureNames) {
   const required = new Set();
   const missingFeature = [];
+  const packageErrors = [];
   for (const [slug, body] of manifestModules(manifestSource)) {
     const fields = inlineFields(body);
-    if (!compilesIntoRegistry(fields)) continue;
-    if (!packageHasEntryType(slug)) continue;
-    // A `required = true` module is registered unconditionally by `rustok-distribution`.
-    if (unquote(fields.get('required') ?? '') === 'true') continue;
+    if (unquote(fields.get('source') ?? '"path"') !== 'path') continue;
+    const packagePath = unquote(fields.get('path') ?? '');
+    if (!packagePath) {
+      packageErrors.push({ slug, reason: 'path source has no package path' });
+      continue;
+    }
+    let hasEntryType;
+    try {
+      hasEntryType = packageHasEntryType(packagePath);
+    } catch (error) {
+      packageErrors.push({ slug, reason: error.message });
+      continue;
+    }
+    // Required kernel modules register unconditionally; extensions have their own seam.
+    if (!hasEntryType || fields.get('required') === 'true'
+        || unquote(fields.get('runtime') ?? '') === 'extension') continue;
     const feature = featureName(slug);
     if (serverFeatureNames.has(feature)) required.add(feature);
     else missingFeature.push(slug);
   }
-  return { required, missingFeature };
+  return { required, missingFeature, packageErrors };
 }
 
-/// The `default = [ ... ]` list of a Cargo.toml, plus every feature the file declares.
+/// Follow package-local aliases the same way Cargo reaches the effective roots.
+/// Dependency features (including weak edges) are not aliases in this package.
 export function serverFeatures(source) {
-  const declared = new Set();
-  for (const match of source.matchAll(/^([A-Za-z0-9_-]+)\s*=\s*\[/gm)) declared.add(match[1]);
-  const defaultMatch = /^default\s*=\s*\[([\s\S]*?)\]/m.exec(source);
-  if (!defaultMatch) throw new Error('apps/server/Cargo.toml has no default feature list');
-  const defaults = [...defaultMatch[1].matchAll(/"([^"]+)"/g)].map((match) => match[1]);
-  return { declared, defaults };
+  const lines = source.split(/\r?\n/).map(stripComment);
+  const start = lines.findIndex((line) => line.trim() === '[features]');
+  if (start < 0) throw new Error('apps/server/Cargo.toml has no [features] table');
+  const featureLines = [];
+  for (const line of lines.slice(start + 1)) {
+    if (/^\s*\[\[?[A-Za-z0-9_.'"-]+\]\]?\s*$/.test(line)) break;
+    featureLines.push(line);
+  }
+  const graph = new Map();
+  for (const [, name, body] of featureLines.join('\n').matchAll(/^([A-Za-z0-9_-]+)\s*=\s*\[([^\]]*)\]/gm)) {
+    graph.set(name, [...body.matchAll(/"([^"]+)"|'([^']+)'/g)].map((match) => match[1] ?? match[2]));
+  }
+  if (!graph.has('default')) throw new Error('apps/server/Cargo.toml has no default feature list');
+  const effective = new Set();
+  const pending = [...graph.get('default')];
+  while (pending.length) {
+    const feature = pending.pop();
+    if (effective.has(feature)) continue;
+    if (!graph.has(feature)) {
+      if (feature.startsWith('mod-')) throw new Error(`unknown local module feature: ${feature}`);
+      continue;
+    }
+    effective.add(feature);
+    pending.push(...graph.get(feature));
+  }
+  return { declared: new Set(graph.keys()), effective };
 }
 
 export function compare(manifestSource, serverSource) {
-  const { declared, defaults } = serverFeatures(serverSource);
-  const { required, missingFeature } = requiredFeatures(manifestSource, declared);
+  const { declared, effective } = serverFeatures(serverSource);
+  const { required, missingFeature, packageErrors } = requiredFeatures(manifestSource, declared);
   const slugs = manifestSlugs(manifestSource);
-  const defaultSet = new Set(defaults);
   return {
     required,
     missingFeature,
-    // In the manifest, entry-bearing, and not in the default build: the binary cannot start.
-    missingFromDefault: [...required].filter((feature) => !defaultSet.has(feature)).sort(),
-    // In the default build and never declared: startup validation rejects it.
-    absentFromManifest: [...defaultSet]
+    packageErrors,
+    missingFromDefault: [...required].filter((feature) => !effective.has(feature)).sort(),
+    absentFromManifest: [...effective]
       .filter((feature) => feature.startsWith('mod-'))
       .map((feature) => feature.slice('mod-'.length))
       .filter((slug) => !slugs.has(slug))
@@ -188,7 +201,19 @@ function main() {
     console.error(`cannot read ${manifestPath}: ${error.message}`);
     process.exit(2);
   }
-  const result = compare(manifestSource, read('apps/server/Cargo.toml'));
+  let result;
+  try {
+    result = compare(manifestSource, read('apps/server/Cargo.toml'));
+  } catch (error) {
+    console.error(`[modules-manifest-features] ${error.message}`);
+    process.exit(2);
+  }
+  if (result.packageErrors.length) {
+    for (const { slug, reason } of result.packageErrors) {
+      console.error(`[modules-manifest-features] ${slug}: ${reason}`);
+    }
+    process.exit(2);
+  }
 
   if (mode === 'print') {
     // A stable order keeps CI logs and cache keys identical between runs.

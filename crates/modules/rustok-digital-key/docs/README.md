@@ -14,9 +14,24 @@ Magento sells and sends emails using only the per-invoice delivery response.
 
 ## Host setup
 
-1. Build the RusToK host with the `mod-digital_key` feature and include
-   `digital_key` in the active composition. Apply the platform migrations
-   and enable the module for the intended tenant.
+1. For the dedicated Digital Keys and Accounting installation, use
+   [modules.digital-keys.toml](../../../../modules.digital-keys.toml).
+   It selects the twelve Core owners, Digital Keys and Accounting only,
+   with external Next.js Admin and no embedded storefront. The existing
+   Distribution posting adapter is available when both owners are present;
+   Magento remains a separately configured external client, not a server module.
+   The stock Cargo build does not include Digital Keys. From the workspace root:
+
+   ```sh
+   export RUSTOK_MODULES_MANIFEST="$PWD/modules.digital-keys.toml"
+   features=$(cargo run --locked -q -p rustok-manifest --bin rustok-release-composition -- \
+     server "$RUSTOK_MODULES_MANIFEST" apps/server/Cargo.toml) &&
+   cargo build --locked -p rustok-server --bin rustok-server --release \
+     --no-default-features --features "$features"
+   ```
+
+   Apply the platform migrations and configure the target tenant and external
+   Admin. A feature plan alone does not install or start a deployment.
 2. Provision distinct random 32-byte values encoded as 64 hex characters
    through the deployment secret provider. The process must have access to
    the values. Example keyring **references**:

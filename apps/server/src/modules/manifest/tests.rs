@@ -87,8 +87,8 @@ fn iggy_connector_entrypoint_is_excluded_from_the_static_module_registry() {
 
 #[test]
 fn builtin_catalog_covers_shipped_inventory_and_all_preset_roots() {
-    // The full shipped composition is a regression fixture, not runtime catalog
-    // input. A reduced deployment must not erase the selectable inventory.
+    // The shipped inventory is independent of the active deployment.
+    // Built-in projections must still agree with shipped package identity.
     let shipped: ModulesManifest =
         toml::from_str(include_str!("../../../../../modules.toml")).unwrap();
     let catalog = builtin_module_catalog();
@@ -106,6 +106,7 @@ fn builtin_catalog_covers_shipped_inventory_and_all_preset_roots() {
             "{slug}"
         );
     }
+    assert!(!catalog.contains_key("security"), "Security is not admitted");
     let required = catalog.values().filter(|spec| spec.required).count();
     assert_eq!(required, 12);
     rustok_modules::module_preset_catalog()
@@ -138,6 +139,7 @@ fn reduced_composition_keeps_optional_modules_discoverable() {
         "party",
         "deal",
         "marketplace",
+        "digital_key",
         "workflow",
         "finance",
     ] {
