@@ -1119,10 +1119,11 @@ channel stock and tombstones under the Channel identity and slug, and
 withholds stale revisions before pages and counts. With explicit tenant,
 Index destination and Channel scopes, the existing Events listener commits
 all active scoped rows before success. The server accepts explicit opt-in
-scopes, and internal orchestration can backfill each configured channel in
-bounded, repeatable PostgreSQL pages with a caller-owned checkpoint.
-Automatic backfill scheduling, large warehouse fan-out, separate stores and
-serving admission remain open; the mounted storefront stays Direct. The fixed Product owner
+scopes, and an explicit backfill ID enrolls a channel in ModuleWork. The
+worker saves each bounded page and its durable checkpoint atomically and
+resumes that ID after restart; Events still covers changes behind the cursor.
+Large warehouse fan-out, separate stores and serving admission remain open;
+the mounted storefront stays Direct. The fixed Product owner
 category selection can be combined with channel, positive stock, selected
 seller and price order in the same comparison. For repeatable cardinality evidence use
 `bash scripts/verify/run-index-m8-evidence.sh --scale`: the same run adds

@@ -132,8 +132,13 @@ non-nil; at most 256 tenants and 16 distinct Channel IDs/slugs per tenant
 are accepted, in at most 64 KiB. Unset or `[]` leaves the projection off
 on builds with Inventory; invalid configuration fails composition.
 The Index UUID must match the provisioned local Index identity, not a tenant
-or Channel UUID. The setting neither fills existing rows at startup nor
-switches storefront reads. See the
+or Channel UUID. Omitting a channel's optional `backfill_id` leaves initial
+fill off. A non-nil UUID enrolls that exact channel for background fill on
+worker-enabled roles, once its native Inventory baseline is active and
+its current `inventory-stock-primary` service authority is available.
+Keep the ID across restarts; use a new ID for an intentional rescan,
+for example after re-enabling a Channel. This does not switch storefront reads.
+See the
 [Inventory bridge](../../crates/modules/rustok-distribution/docs/inventory-index.md)
 for initial fill and replay requirements.
 

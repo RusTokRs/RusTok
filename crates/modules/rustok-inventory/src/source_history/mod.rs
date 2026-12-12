@@ -2,6 +2,7 @@
 //! This journal is not broker delivery, Index storage, a global watermark or authorization.
 
 mod baseline;
+mod channel_backfill;
 mod channel_snapshot;
 pub mod index_projection;
 mod location_visibility;
@@ -21,6 +22,9 @@ use uuid::Uuid;
 pub use rustok_events::{INVENTORY_SOURCE_CHANGED_EVENT_TYPE, InventorySourceEvent};
 
 pub use baseline::{InventoryBaselinePageRequest, InventoryBaselineProgress};
+pub use channel_backfill::{
+    InventoryChannelBackfill, InventoryChannelBackfillKey, InventoryChannelBackfillState,
+};
 pub use channel_snapshot::{
     InventoryChannelStockObservation, load_channel_stock_in_transaction,
     scan_channel_stock_keys_in_transaction,

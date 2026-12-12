@@ -6,6 +6,12 @@ Stock, reservation and source-history publishers receive the host-selected
 `rustok_core::events::TransactionalEventBus`. Source history uses the committed
 change or baseline UUID for the write-once event. See the [Events contract](../../../../docs/architecture/event-flow-contract.md).
 
+For the explicitly enrolled same-schema PostgreSQL stock backfill, Inventory
+stores a scope-bound checkpoint. It advances only in the transaction that
+commits the corresponding Index page, and it is not a delivery watermark
+or a new stock source. See the
+[Inventory–Index bridge](../../rustok-distribution/docs/inventory-index.md).
+
 Current prerequisite: [history-preserving Product/Variant deletion](./implementation-plan.md#catalog-deletion-safety-2026-11-01-source-only)
 with 31 Rust/10 Node definitions uncompiled/unrun, not SKU retirement or an Inventory Index
 source/tombstone. The [source packet](../contracts/evidence/catalog-deletion-source.json) records
