@@ -21,7 +21,7 @@
 //!
 //! - **Module Lifecycle & Registry**: [`module`] ([`RusToKModule`]) and [`registry`] ([`ModuleRegistry`])
 //!   provide registration, migration sources, and event listener hooks for domain modules.
-//! - **Runtime Context & Caching**: [`context`] ([`AppContext`], [`CacheBackend`], [`SearchBackend`])
+//! - **Runtime Context & Caching**: [`context`] ([`AppContext`], [`rustok_cache_ports::CacheBackend`], [`SearchBackend`])
 //!   and [`InMemoryCacheBackend`] provide multi-tenant runtime state and atomic CAS caching.
 //! - **Event Bus & Dispatching**: [`events`] ([`EventBus`], [`EventDispatcher`], [`MemoryTransport`])
 //!   and backpressure controls ([`BackpressureController`]) provide decoupled in-process messaging.
@@ -37,7 +37,6 @@
 //!   ([`Error`], [`RichError`]).
 
 pub mod async_utils;
-mod cache;
 mod cache_atomic;
 pub mod config;
 pub mod context;
@@ -72,13 +71,12 @@ pub use async_utils::{
     BackoffConfig, Coalescer, Debouncer, RetryError, Throttler, TimeoutError, batch, parallel,
     retry, timeout,
 };
-pub use cache::CacheStats;
 pub use cache_atomic::InMemoryCacheBackend;
 pub use config::{
     Config, ConfigError, ConfigLoader, ConfigSource, ConfigValue, DatabaseConfig, Secret,
     ServerConfig,
 };
-pub use context::{AppContext, CacheBackend, CacheCompareAndSetOutcome, SearchBackend};
+pub use context::{AppContext, SearchBackend};
 pub use error::{
     Error, ErrorContext, ErrorKind, ErrorResponse, FieldError, Result, RichError,
     ValidationErrorBuilder,
@@ -165,10 +163,7 @@ pub mod prelude {
     pub use crate::security_principal::security_context_from_access_token;
     pub use crate::typed_error::{DomainError, ErrorCode, TypedResult};
     pub use crate::types::{UserRole, UserStatus};
-    pub use crate::{
-        AppContext, CacheBackend, CacheCompareAndSetOutcome, CacheStats, InMemoryCacheBackend,
-        SearchBackend,
-    };
+    pub use crate::{AppContext, InMemoryCacheBackend, SearchBackend};
     pub use rustok_api::{Action, Permission, Resource};
     pub use uuid::Uuid;
 }

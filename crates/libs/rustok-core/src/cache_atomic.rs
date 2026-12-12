@@ -8,9 +8,7 @@ use moka::future::Cache;
 use moka::ops::compute::{CompResult, Op};
 use tokio::sync::Mutex as AsyncMutex;
 
-use crate::Result;
-use crate::cache::CacheStats;
-use crate::context::{CacheBackend, CacheCompareAndSetOutcome};
+use rustok_cache_ports::{CacheBackend, CacheCompareAndSetOutcome, CacheResult, CacheStats};
 
 const IN_MEMORY_WRITE_LOCK_STRIPES: usize = 64;
 
@@ -118,19 +116,19 @@ impl InMemoryCacheBackend {
 
 #[async_trait]
 impl CacheBackend for InMemoryCacheBackend {
-    async fn health(&self) -> Result<()> {
+    async fn health(&self) -> CacheResult<()> {
         Ok(())
     }
 
-    async fn get(&self, key: &str) -> Result<Option<Vec<u8>>> {
+    async fn get(&self, key: &str) -> CacheResult<Option<Vec<u8>>> {
         Ok(self.cache.get(key).await.map(|entry| entry.payload))
     }
 
-    async fn set(&self, key: String, value: Vec<u8>) -> Result<()> {
+    async fn set(&self, key: String, value: Vec<u8>) -> CacheResult<()> {
         self.set_with_ttl(key, value, self.default_ttl).await
     }
 
-    async fn set_with_ttl(&self, key: String, value: Vec<u8>, ttl: Duration) -> Result<()> {
+    async fn set_with_ttl(&self, key: String, value: Vec<u8>, ttl: Duration) -> CacheResult<()> {
         let _guard = self.write_lock(&key).lock().await;
         self.write_value_unlocked(key, value, ttl).await;
         Ok(())
@@ -142,7 +140,7 @@ impl CacheBackend for InMemoryCacheBackend {
         expected: &[u8],
         value: Vec<u8>,
         ttl: Option<Duration>,
-    ) -> Result<CacheCompareAndSetOutcome> {
+    ) -> CacheResult<CacheCompareAndSetOutcome> {
         let _guard = self.write_lock(key).lock().await;
         let ttl = ttl.unwrap_or(self.default_ttl);
         let expected = expected.to_vec();
@@ -182,7 +180,7 @@ impl CacheBackend for InMemoryCacheBackend {
         })
     }
 
-    async fn invalidate(&self, key: &str) -> Result<()> {
+    async fn invalidate(&self, key: &str) -> CacheResult<()> {
         let _guard = self.write_lock(key).lock().await;
         self.cache.invalidate(key).await;
         Ok(())

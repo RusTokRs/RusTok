@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use rustok_cache::{BoundedCacheEventDedupe, CacheNamespaceGenerationStore, CacheService};
-use rustok_core::CacheBackend;
+use rustok_cache_ports::CacheBackend;
 use rustok_pages::{
     PAGE_CACHE_SCOPES, PAGES_CACHE_NAMESPACE_FORMAT, PAGES_STOREFRONT_CACHE_MAX_CAPACITY,
     PageCacheError, PageCacheGenerationSnapshot, PageCacheInvalidationPort,

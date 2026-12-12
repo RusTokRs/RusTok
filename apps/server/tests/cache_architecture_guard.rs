@@ -230,7 +230,7 @@ fn shared_fallback_health_does_not_mask_primary_degradation() {
 
 #[test]
 fn stale_refresh_is_bounded_deduplicated_and_atomic() {
-    let core_context = source("crates/libs/rustok-core/src/context.rs");
+    let cache_port = source("crates/modules/rustok-cache/ports/src/lib.rs");
     let core_atomic = source("crates/libs/rustok-core/src/cache_atomic.rs");
     let refresh = source("crates/modules/rustok-cache/src/refresh.rs");
     let observability = source("crates/modules/rustok-cache/src/observability.rs");
@@ -261,11 +261,11 @@ fn stale_refresh_is_bounded_deduplicated_and_atomic() {
         "rejected stale refresh work must remain observable without key labels"
     );
     assert!(
-        core_context.contains("pub enum CacheCompareAndSetOutcome"),
+        cache_port.contains("pub enum CacheCompareAndSetOutcome"),
         "the backend contract must expose explicit CAS applied/mismatch outcomes"
     );
     assert!(
-        core_context.contains("atomic cache compare-and-set is not supported by this backend"),
+        cache_port.contains("atomic cache compare-and-set is not supported by this backend"),
         "unsupported CAS backends must fail closed instead of emulating GET plus SET"
     );
     assert!(

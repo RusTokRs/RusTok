@@ -4,7 +4,10 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use rustok_core::{CacheBackend, CacheCompareAndSetOutcome, CacheStats, InMemoryCacheBackend};
+use rustok_cache_ports::{
+    CacheBackend, CacheBackendError, CacheCompareAndSetOutcome, CacheResult, CacheStats,
+};
+use rustok_core::InMemoryCacheBackend;
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
 const MAX_DEGRADED_WRITE_KEYS: usize = 4_096;
@@ -53,10 +56,10 @@ impl DegradedWriteTracker {
         key: &str,
         expected: &[u8],
         fallback: &InMemoryCacheBackend,
-    ) -> rustok_core::Result<()> {
+    ) -> CacheResult<()> {
         validate_degraded_key(key, "write")?;
         if fallback.get(key).await?.as_deref() != Some(expected) {
-            return Err(rustok_core::Error::Cache(
+            return Err(CacheBackendError(
                 "degraded cache write bytes were not retained by the local fallback".to_string(),
             ));
         }
@@ -82,7 +85,7 @@ impl DegradedWriteTracker {
         }
 
         if state.keys.len() >= self.maximum_keys {
-            return Err(rustok_core::Error::Cache(format!(
+            return Err(CacheBackendError(format!(
                 "degraded cache write tracker reached capacity {}",
                 self.maximum_keys
             )));
@@ -126,14 +129,14 @@ impl PendingInvalidationTracker {
         self.keys.lock().await.is_empty()
     }
 
-    async fn insert(&self, key: &str) -> rustok_core::Result<()> {
+    async fn insert(&self, key: &str) -> CacheResult<()> {
         validate_degraded_key(key, "invalidation")?;
         let mut keys = self.keys.lock().await;
         if keys.contains(key) {
             return Ok(());
         }
         if keys.len() >= self.maximum_keys {
-            return Err(rustok_core::Error::Cache(format!(
+            return Err(CacheBackendError(format!(
                 "pending cache invalidation tracker reached capacity {}",
                 self.maximum_keys
             )));
@@ -143,9 +146,9 @@ impl PendingInvalidationTracker {
     }
 }
 
-fn validate_degraded_key(key: &str, operation: &str) -> rustok_core::Result<()> {
+fn validate_degraded_key(key: &str, operation: &str) -> CacheResult<()> {
     if key.len() > MAX_DEGRADED_WRITE_KEY_BYTES {
-        return Err(rustok_core::Error::Cache(format!(
+        return Err(CacheBackendError(format!(
             "degraded cache {operation} key is {} bytes; maximum is {MAX_DEGRADED_WRITE_KEY_BYTES}",
             key.len()
         )));
@@ -193,15 +196,15 @@ impl DegradationAwareFallbackBackend {
         }
     }
 
-    fn saturation_error() -> rustok_core::Error {
-        rustok_core::Error::Cache(
+    fn saturation_error() -> CacheBackendError {
+        CacheBackendError(
             "cache invalidation tombstone tracker saturated; cache reads and writes are suspended until \
              CacheBackend::reconcile_local_state() confirms a healthy shared primary"
                 .to_string(),
         )
     }
 
-    fn ensure_operation_allowed(&self) -> rustok_core::Result<()> {
+    fn ensure_operation_allowed(&self) -> CacheResult<()> {
         if self.tombstone_saturation.load(Ordering::Acquire) {
             return Err(Self::saturation_error());
         }
@@ -233,7 +236,7 @@ impl DegradationAwareFallbackBackend {
         }
     }
 
-    async fn mark_degraded_write(&self, key: &str, expected: &[u8]) -> rustok_core::Result<()> {
+    async fn mark_degraded_write(&self, key: &str, expected: &[u8]) -> CacheResult<()> {
         self.degraded_writes
             .insert(key, expected, &self.fallback)
             .await
@@ -247,7 +250,7 @@ impl DegradationAwareFallbackBackend {
         self.pending_invalidations.remove(key).await;
     }
 
-    async fn read_degraded_write(&self, key: &str) -> rustok_core::Result<Option<Vec<u8>>> {
+    async fn read_degraded_write(&self, key: &str) -> CacheResult<Option<Vec<u8>>> {
         if !self.degraded_writes.contains(key).await {
             return Ok(None);
         }
@@ -313,8 +316,8 @@ impl DegradationAwareFallbackBackend {
         &self,
         key: &str,
         expected: &[u8],
-        primary_error: rustok_core::Error,
-    ) -> rustok_core::Result<()> {
+        primary_error: CacheBackendError,
+    ) -> CacheResult<()> {
         if let Err(tracker_error) = self.mark_degraded_write(key, expected).await {
             self.discard_local_write_if_unchanged(key, expected).await;
             tracing::warn!(
@@ -347,7 +350,7 @@ impl DegradationAwareFallbackBackend {
         key: String,
         value: Vec<u8>,
         ttl: Option<Duration>,
-    ) -> rustok_core::Result<()> {
+    ) -> CacheResult<()> {
         // The lease is held across the primary call so operations on this key stay ordered: a slow
         // write cannot land after a later invalidation, and a concurrent writer cannot commit a
         // marker for bytes it no longer owns. Other keys are never affected.
@@ -387,7 +390,7 @@ impl DegradationAwareFallbackBackend {
         }
     }
 
-    async fn invalidate_locked(&self, key: &str) -> rustok_core::Result<()> {
+    async fn invalidate_locked(&self, key: &str) -> CacheResult<()> {
         if let Err(error) = self.fallback.invalidate(key).await {
             tracing::warn!(%error, key, "Failed to invalidate local cache fallback");
         }
@@ -453,12 +456,12 @@ impl Drop for KeyLockLease {
 
 #[async_trait]
 impl CacheBackend for DegradationAwareFallbackBackend {
-    async fn health(&self) -> rustok_core::Result<()> {
+    async fn health(&self) -> CacheResult<()> {
         self.ensure_operation_allowed()?;
         self.primary.health().await
     }
 
-    async fn get(&self, key: &str) -> rustok_core::Result<Option<Vec<u8>>> {
+    async fn get(&self, key: &str) -> CacheResult<Option<Vec<u8>>> {
         // A saturated backend must not serve anything: unmarked local bytes could be older than the
         // shared value, and shared bytes may be stale because an invalidation was never retained.
         let _lease = self.key_lock(key).await;
@@ -508,7 +511,7 @@ impl CacheBackend for DegradationAwareFallbackBackend {
         }
     }
 
-    async fn set(&self, key: String, value: Vec<u8>) -> rustok_core::Result<()> {
+    async fn set(&self, key: String, value: Vec<u8>) -> CacheResult<()> {
         self.write_with_ttl(key, value, None).await
     }
 
@@ -517,7 +520,7 @@ impl CacheBackend for DegradationAwareFallbackBackend {
         key: String,
         value: Vec<u8>,
         ttl: Duration,
-    ) -> rustok_core::Result<()> {
+    ) -> CacheResult<()> {
         if ttl.is_zero() {
             // Zero TTL is a deletion, not an availability-preserving write. A failed shared delete
             // remains visible to the caller while a bounded local tombstone prevents resurrection.
@@ -534,11 +537,11 @@ impl CacheBackend for DegradationAwareFallbackBackend {
         expected: &[u8],
         value: Vec<u8>,
         ttl: Option<Duration>,
-    ) -> rustok_core::Result<CacheCompareAndSetOutcome> {
+    ) -> CacheResult<CacheCompareAndSetOutcome> {
         let _lease = self.key_lock(key).await;
         self.ensure_operation_allowed()?;
         if self.has_unsynchronized_mutation(key).await {
-            return Err(rustok_core::Error::Cache(
+            return Err(CacheBackendError(
                 "cache compare-and-set rejected while local and shared state are unsynchronized"
                     .to_string(),
             ));
@@ -573,13 +576,13 @@ impl CacheBackend for DegradationAwareFallbackBackend {
         Ok(outcome)
     }
 
-    async fn invalidate(&self, key: &str) -> rustok_core::Result<()> {
+    async fn invalidate(&self, key: &str) -> CacheResult<()> {
         let _lease = self.key_lock(key).await;
         self.ensure_operation_allowed()?;
         self.invalidate_locked(key).await
     }
 
-    async fn reconcile_local_state(&self) -> rustok_core::Result<()> {
+    async fn reconcile_local_state(&self) -> CacheResult<()> {
         // Clearing fail-closed state on a bare health signal would hide an invalidation that never
         // happened, so reconciliation both confirms the shared primary and *replays* every retained
         // invalidation. Saturation is lifted only when the whole replay succeeded.
@@ -618,7 +621,7 @@ impl CacheBackend for DegradationAwareFallbackBackend {
 
         if replay_failures > 0 {
             self.tombstone_saturation.store(true, Ordering::Release);
-            return Err(rustok_core::Error::Cache(format!(
+            return Err(CacheBackendError(format!(
                 "cache fallback reconciliation replayed {} retained invalidation(s) unsuccessfully; \
                  fail-closed state is retained",
                 replay_failures
@@ -656,24 +659,24 @@ mod tests {
 
     #[async_trait]
     impl CacheBackend for HealthControlledBackend {
-        async fn health(&self) -> rustok_core::Result<()> {
+        async fn health(&self) -> CacheResult<()> {
             if self.healthy.load(Ordering::SeqCst) {
                 Ok(())
             } else {
-                Err(rustok_core::Error::Cache(
+                Err(CacheBackendError(
                     "shared primary unavailable".to_string(),
                 ))
             }
         }
 
-        async fn get(&self, _key: &str) -> rustok_core::Result<Option<Vec<u8>>> {
-            Err(rustok_core::Error::Cache(
+        async fn get(&self, _key: &str) -> CacheResult<Option<Vec<u8>>> {
+            Err(CacheBackendError(
                 "shared primary unavailable".to_string(),
             ))
         }
 
-        async fn set(&self, _key: String, _value: Vec<u8>) -> rustok_core::Result<()> {
-            Err(rustok_core::Error::Cache(
+        async fn set(&self, _key: String, _value: Vec<u8>) -> CacheResult<()> {
+            Err(CacheBackendError(
                 "shared primary unavailable".to_string(),
             ))
         }
@@ -683,7 +686,7 @@ mod tests {
             key: String,
             value: Vec<u8>,
             _ttl: Duration,
-        ) -> rustok_core::Result<()> {
+        ) -> CacheResult<()> {
             self.set(key, value).await
         }
 
@@ -693,14 +696,14 @@ mod tests {
             _expected: &[u8],
             _value: Vec<u8>,
             _ttl: Option<Duration>,
-        ) -> rustok_core::Result<CacheCompareAndSetOutcome> {
-            Err(rustok_core::Error::Cache(
+        ) -> CacheResult<CacheCompareAndSetOutcome> {
+            Err(CacheBackendError(
                 "shared primary unavailable".to_string(),
             ))
         }
 
-        async fn invalidate(&self, _key: &str) -> rustok_core::Result<()> {
-            Err(rustok_core::Error::Cache(
+        async fn invalidate(&self, _key: &str) -> CacheResult<()> {
+            Err(CacheBackendError(
                 "shared primary unavailable".to_string(),
             ))
         }
@@ -716,13 +719,13 @@ mod tests {
 
     #[async_trait]
     impl CacheBackend for MissThenFailBackend {
-        async fn health(&self) -> rustok_core::Result<()> {
+        async fn health(&self) -> CacheResult<()> {
             Ok(())
         }
 
-        async fn get(&self, _key: &str) -> rustok_core::Result<Option<Vec<u8>>> {
+        async fn get(&self, _key: &str) -> CacheResult<Option<Vec<u8>>> {
             if self.failing.load(Ordering::SeqCst) {
-                Err(rustok_core::Error::Cache(
+                Err(CacheBackendError(
                     "shared primary unavailable".to_string(),
                 ))
             } else {
@@ -730,7 +733,7 @@ mod tests {
             }
         }
 
-        async fn set(&self, _key: String, _value: Vec<u8>) -> rustok_core::Result<()> {
+        async fn set(&self, _key: String, _value: Vec<u8>) -> CacheResult<()> {
             Ok(())
         }
 
@@ -739,11 +742,11 @@ mod tests {
             _key: String,
             _value: Vec<u8>,
             _ttl: Duration,
-        ) -> rustok_core::Result<()> {
+        ) -> CacheResult<()> {
             Ok(())
         }
 
-        async fn invalidate(&self, _key: &str) -> rustok_core::Result<()> {
+        async fn invalidate(&self, _key: &str) -> CacheResult<()> {
             Ok(())
         }
 
@@ -759,17 +762,17 @@ mod tests {
 
     #[async_trait]
     impl CacheBackend for BlockingMissBackend {
-        async fn health(&self) -> rustok_core::Result<()> {
+        async fn health(&self) -> CacheResult<()> {
             Ok(())
         }
 
-        async fn get(&self, _key: &str) -> rustok_core::Result<Option<Vec<u8>>> {
+        async fn get(&self, _key: &str) -> CacheResult<Option<Vec<u8>>> {
             self.started.notify_one();
             self.release.notified().await;
             Ok(None)
         }
 
-        async fn set(&self, _key: String, _value: Vec<u8>) -> rustok_core::Result<()> {
+        async fn set(&self, _key: String, _value: Vec<u8>) -> CacheResult<()> {
             Ok(())
         }
 
@@ -778,11 +781,11 @@ mod tests {
             _key: String,
             _value: Vec<u8>,
             _ttl: Duration,
-        ) -> rustok_core::Result<()> {
+        ) -> CacheResult<()> {
             Ok(())
         }
 
-        async fn invalidate(&self, _key: &str) -> rustok_core::Result<()> {
+        async fn invalidate(&self, _key: &str) -> CacheResult<()> {
             Ok(())
         }
 
@@ -798,13 +801,13 @@ mod tests {
 
     #[async_trait]
     impl CacheBackend for RecoveringStaleBackend {
-        async fn health(&self) -> rustok_core::Result<()> {
+        async fn health(&self) -> CacheResult<()> {
             Ok(())
         }
 
-        async fn get(&self, _key: &str) -> rustok_core::Result<Option<Vec<u8>>> {
+        async fn get(&self, _key: &str) -> CacheResult<Option<Vec<u8>>> {
             if self.fail_writes.load(Ordering::SeqCst) {
-                return Err(rustok_core::Error::Cache(
+                return Err(CacheBackendError(
                     "shared primary unavailable".to_string(),
                 ));
             }
@@ -815,7 +818,7 @@ mod tests {
                 .clone())
         }
 
-        async fn set(&self, key: String, value: Vec<u8>) -> rustok_core::Result<()> {
+        async fn set(&self, key: String, value: Vec<u8>) -> CacheResult<()> {
             self.set_with_ttl(key, value, Duration::from_secs(30)).await
         }
 
@@ -824,9 +827,9 @@ mod tests {
             _key: String,
             value: Vec<u8>,
             _ttl: Duration,
-        ) -> rustok_core::Result<()> {
+        ) -> CacheResult<()> {
             if self.fail_writes.load(Ordering::SeqCst) {
-                return Err(rustok_core::Error::Cache(
+                return Err(CacheBackendError(
                     "shared primary unavailable".to_string(),
                 ));
             }
@@ -837,9 +840,9 @@ mod tests {
             Ok(())
         }
 
-        async fn invalidate(&self, _key: &str) -> rustok_core::Result<()> {
+        async fn invalidate(&self, _key: &str) -> CacheResult<()> {
             if self.fail_writes.load(Ordering::SeqCst) {
-                return Err(rustok_core::Error::Cache(
+                return Err(CacheBackendError(
                     "shared primary unavailable".to_string(),
                 ));
             }
@@ -919,11 +922,11 @@ mod tests {
 
     #[async_trait]
     impl CacheBackend for KeyBlockingBackend {
-        async fn health(&self) -> rustok_core::Result<()> {
+        async fn health(&self) -> CacheResult<()> {
             Ok(())
         }
 
-        async fn get(&self, key: &str) -> rustok_core::Result<Option<Vec<u8>>> {
+        async fn get(&self, key: &str) -> CacheResult<Option<Vec<u8>>> {
             if key == self.blocked_key {
                 self.started.notify_one();
                 self.release.notified().await;
@@ -931,7 +934,7 @@ mod tests {
             Ok(None)
         }
 
-        async fn set(&self, _key: String, _value: Vec<u8>) -> rustok_core::Result<()> {
+        async fn set(&self, _key: String, _value: Vec<u8>) -> CacheResult<()> {
             Ok(())
         }
 
@@ -940,11 +943,11 @@ mod tests {
             _key: String,
             _value: Vec<u8>,
             _ttl: Duration,
-        ) -> rustok_core::Result<()> {
+        ) -> CacheResult<()> {
             Ok(())
         }
 
-        async fn invalidate(&self, _key: &str) -> rustok_core::Result<()> {
+        async fn invalidate(&self, _key: &str) -> CacheResult<()> {
             Ok(())
         }
 

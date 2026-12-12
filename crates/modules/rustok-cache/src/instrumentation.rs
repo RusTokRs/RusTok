@@ -19,8 +19,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use rustok_core::context::CacheWriteEpoch;
-use rustok_core::{CacheBackend, CacheCompareAndSetOutcome, CacheStats};
+use rustok_cache_ports::{
+    CacheBackend, CacheCompareAndSetOutcome, CacheResult, CacheStats, CacheWriteEpoch,
+};
+#[cfg(test)]
+use rustok_cache_ports::CacheBackendError;
 
 /// Instrumentation wrapper shared by every cache backend factory.
 ///
@@ -48,11 +51,11 @@ impl InstrumentedCacheBackend {
 
 #[async_trait]
 impl CacheBackend for InstrumentedCacheBackend {
-    async fn health(&self) -> rustok_core::Result<()> {
+    async fn health(&self) -> CacheResult<()> {
         self.inner.health().await
     }
 
-    async fn get(&self, key: &str) -> rustok_core::Result<Option<Vec<u8>>> {
+    async fn get(&self, key: &str) -> CacheResult<Option<Vec<u8>>> {
         let value = self.inner.get(key).await?;
         if value.is_some() {
             self.hits.fetch_add(1, Ordering::Relaxed);
@@ -62,7 +65,7 @@ impl CacheBackend for InstrumentedCacheBackend {
         Ok(value)
     }
 
-    async fn set(&self, key: String, value: Vec<u8>) -> rustok_core::Result<()> {
+    async fn set(&self, key: String, value: Vec<u8>) -> CacheResult<()> {
         self.inner.set(key, value).await
     }
 
@@ -71,7 +74,7 @@ impl CacheBackend for InstrumentedCacheBackend {
         key: String,
         value: Vec<u8>,
         ttl: Duration,
-    ) -> rustok_core::Result<()> {
+    ) -> CacheResult<()> {
         self.inner.set_with_ttl(key, value, ttl).await
     }
 
@@ -85,7 +88,7 @@ impl CacheBackend for InstrumentedCacheBackend {
         key: String,
         value: Vec<u8>,
         ttl: Option<Duration>,
-    ) -> rustok_core::Result<()> {
+    ) -> CacheResult<()> {
         self.inner.set_at_epoch(epoch, key, value, ttl).await
     }
 
@@ -96,7 +99,7 @@ impl CacheBackend for InstrumentedCacheBackend {
         expected: &[u8],
         value: Vec<u8>,
         ttl: Option<Duration>,
-    ) -> rustok_core::Result<CacheCompareAndSetOutcome> {
+    ) -> CacheResult<CacheCompareAndSetOutcome> {
         self.inner.compare_and_set_at_epoch(epoch, key, expected, value, ttl).await
     }
 
@@ -106,18 +109,18 @@ impl CacheBackend for InstrumentedCacheBackend {
         expected: &[u8],
         value: Vec<u8>,
         ttl: Option<Duration>,
-    ) -> rustok_core::Result<CacheCompareAndSetOutcome> {
+    ) -> CacheResult<CacheCompareAndSetOutcome> {
         self.inner.compare_and_set(key, expected, value, ttl).await
     }
 
-    async fn invalidate(&self, key: &str) -> rustok_core::Result<()> {
+    async fn invalidate(&self, key: &str) -> CacheResult<()> {
         self.inner.invalidate(key).await?;
         // Only successful invalidations count: a failed one leaves the entry in place.
         self.invalidations.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
 
-    async fn reconcile_local_state(&self) -> rustok_core::Result<()> {
+    async fn reconcile_local_state(&self) -> CacheResult<()> {
         self.inner.reconcile_local_state().await
     }
 
@@ -155,16 +158,16 @@ mod tests {
 
     #[async_trait]
     impl CacheBackend for SelfCountingBackend {
-        async fn health(&self) -> rustok_core::Result<()> {
+        async fn health(&self) -> CacheResult<()> {
             Ok(())
         }
 
-        async fn get(&self, _key: &str) -> rustok_core::Result<Option<Vec<u8>>> {
+        async fn get(&self, _key: &str) -> CacheResult<Option<Vec<u8>>> {
             self.hits.fetch_add(1, Ordering::Relaxed);
             Ok(Some(b"value".to_vec()))
         }
 
-        async fn set(&self, _key: String, _value: Vec<u8>) -> rustok_core::Result<()> {
+        async fn set(&self, _key: String, _value: Vec<u8>) -> CacheResult<()> {
             Ok(())
         }
 
@@ -173,7 +176,7 @@ mod tests {
             key: String,
             value: Vec<u8>,
             _ttl: Duration,
-        ) -> rustok_core::Result<()> {
+        ) -> CacheResult<()> {
             self.set(key, value).await
         }
 
@@ -183,11 +186,11 @@ mod tests {
             _expected: &[u8],
             _value: Vec<u8>,
             _ttl: Option<Duration>,
-        ) -> rustok_core::Result<CacheCompareAndSetOutcome> {
+        ) -> CacheResult<CacheCompareAndSetOutcome> {
             Ok(CacheCompareAndSetOutcome::Applied)
         }
 
-        async fn invalidate(&self, _key: &str) -> rustok_core::Result<()> {
+        async fn invalidate(&self, _key: &str) -> CacheResult<()> {
             self.misses.fetch_add(1, Ordering::Relaxed);
             Ok(())
         }
@@ -252,15 +255,15 @@ mod tests {
 
         #[async_trait]
         impl CacheBackend for FailingInvalidation {
-            async fn health(&self) -> rustok_core::Result<()> {
+            async fn health(&self) -> CacheResult<()> {
                 Ok(())
             }
 
-            async fn get(&self, _key: &str) -> rustok_core::Result<Option<Vec<u8>>> {
+            async fn get(&self, _key: &str) -> CacheResult<Option<Vec<u8>>> {
                 Ok(None)
             }
 
-            async fn set(&self, _key: String, _value: Vec<u8>) -> rustok_core::Result<()> {
+            async fn set(&self, _key: String, _value: Vec<u8>) -> CacheResult<()> {
                 Ok(())
             }
 
@@ -269,7 +272,7 @@ mod tests {
                 key: String,
                 value: Vec<u8>,
                 _ttl: Duration,
-            ) -> rustok_core::Result<()> {
+            ) -> CacheResult<()> {
                 self.set(key, value).await
             }
 
@@ -279,12 +282,12 @@ mod tests {
                 _expected: &[u8],
                 _value: Vec<u8>,
                 _ttl: Option<Duration>,
-            ) -> rustok_core::Result<CacheCompareAndSetOutcome> {
+            ) -> CacheResult<CacheCompareAndSetOutcome> {
                 unreachable!("not exercised")
             }
 
-            async fn invalidate(&self, _key: &str) -> rustok_core::Result<()> {
-                Err(rustok_core::Error::Cache("invalidation failed".to_string()))
+            async fn invalidate(&self, _key: &str) -> CacheResult<()> {
+                Err(CacheBackendError("invalidation failed".to_string()))
             }
 
             fn stats(&self) -> CacheStats {

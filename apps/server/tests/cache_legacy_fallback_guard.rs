@@ -60,7 +60,7 @@ fn production_code_uses_only_the_canonical_degradation_aware_fallback() {
 
     let core_lib = std::fs::read_to_string(root.join("crates/libs/rustok-core/src/lib.rs"))
         .expect("rustok-core root source");
-    assert!(core_lib.contains("mod cache;"));
+    assert!(!core_lib.contains("mod cache;"));
     assert!(!core_lib.contains("pub mod cache;"));
     assert!(!core_lib.contains("pub use cache::RedisCacheBackend;"));
     assert!(!core_lib.contains("pub use cache_atomic::{FallbackCacheBackend"));

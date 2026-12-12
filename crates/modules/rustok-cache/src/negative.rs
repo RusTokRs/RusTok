@@ -4,7 +4,7 @@ use std::time::Duration;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use rustok_core::CacheBackend;
+use rustok_cache_ports::CacheBackend;
 
 use crate::{
     CacheEnvelope, CacheEnvelopeError, CacheEnvelopeFreshness, CachePolicyError, CacheService,
@@ -236,7 +236,7 @@ impl CacheService {
             .encode_with_limit(policy.max_encoded_bytes)
             .map_err(envelope_error_to_core)?;
 
-        backend.set_with_ttl(key, bytes, ttl).await
+        backend.set_with_ttl(key, bytes, ttl).await.map_err(Into::into)
     }
 
     pub async fn invalidate_negative(
@@ -245,7 +245,7 @@ impl CacheService {
         key: &str,
     ) -> rustok_core::Result<()> {
         validate_negative_key(key)?;
-        backend.invalidate(key).await
+        backend.invalidate(key).await.map_err(Into::into)
     }
 }
 

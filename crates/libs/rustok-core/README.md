@@ -4,8 +4,8 @@
 
 `rustok-core` is a Platform Foundation Crate (shared library), not a platform module (`RusToKModule`).
 It owns the minimal platform-wide runtime contracts used across RusToK.
-Transport-neutral module port contracts are owned by `rustok-api`; `rustok-core`
-does not define or re-export `Port*` types.
+Shared transport-neutral primitives are owned by `rustok-api`; domain contracts live in the owning ports packages.
+Core consumes `rustok-cache-ports` without re-exporting its backend contract.
 
 ## Responsibilities
 

@@ -13,6 +13,7 @@ invalidation transport and cache health for the host runtime.
 
 ## Scope
 
+- The native [`rustok-cache-ports`](../ports/README.md) backend contract, imported directly by consumers;
 - `CacheService`, `CacheBackendOptions` and backend selection logic;
 - count-limited and byte-weighted in-memory backends;
 - Redis lifecycle, operation timeouts and configurable circuit breaker settings;

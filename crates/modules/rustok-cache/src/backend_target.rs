@@ -6,7 +6,9 @@
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use rustok_core::{CacheBackend, CacheCompareAndSetOutcome, Error, InMemoryCacheBackend, Result};
+use rustok_cache_ports::{CacheBackend, CacheCompareAndSetOutcome};
+
+use rustok_core::{Error, InMemoryCacheBackend, Result};
 use uuid::Uuid;
 
 use crate::backend_lifecycle::ValueBackendAdmission;

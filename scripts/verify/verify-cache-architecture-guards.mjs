@@ -138,7 +138,7 @@ for (const rel of [
 
 // 9. stale_refresh_is_bounded_deduplicated_and_atomic
 {
-  const core_context = source('crates/libs/rustok-core/src/context.rs');
+  const cache_port = source('crates/modules/rustok-cache/ports/src/lib.rs');
   const core_atomic = source('crates/libs/rustok-core/src/cache_atomic.rs');
   const refresh = source('crates/modules/rustok-cache/src/refresh.rs');
   const observability = source('crates/modules/rustok-cache/src/observability.rs');
@@ -162,8 +162,8 @@ for (const rel of [
     assert(refresh.includes(required), `stale refresh resource contract must retain ${required}`);
   }
   assert(observability.includes('rustok_cache_refresh_rejected_total'), 'rejected stale refresh work must remain observable without key labels');
-  assert(core_context.includes('pub enum CacheCompareAndSetOutcome'), 'the backend contract must expose explicit CAS applied/mismatch outcomes');
-  assert(core_context.includes('atomic cache compare-and-set is not supported by this backend'), 'unsupported CAS backends must fail closed instead of emulating GET plus SET');
+  assert(cache_port.includes('pub enum CacheCompareAndSetOutcome'), 'the backend contract must expose explicit CAS applied/mismatch outcomes');
+  assert(cache_port.includes('atomic cache compare-and-set is not supported by this backend'), 'unsupported CAS backends must fail closed instead of emulating GET plus SET');
   assert(core_atomic.includes('IN_MEMORY_WRITE_LOCK_STRIPES'), 'in-memory CAS and ordinary writes must share bounded striped locks');
   assert(core_atomic.includes('.and_compute_with(move |current|'), 'local CAS must couple comparison and mutation in one Moka entry operation');
   assert(shared.includes('SHARED_REDIS_COMPARE_AND_SET_SCRIPT') && shared.includes('current ~= ARGV[1]') && shared.includes('PSETEX'), 'service-owned Redis CAS must use one binary-safe conditional Lua operation');

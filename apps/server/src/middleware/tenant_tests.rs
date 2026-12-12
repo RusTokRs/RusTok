@@ -466,8 +466,8 @@ fn tenant_cache_metrics_are_local_and_monotonic_across_clones() {
     cloned.local_hits.fetch_add(1, Ordering::Relaxed);
     cloned.local_misses.fetch_add(1, Ordering::Relaxed);
     let snapshot = metrics.snapshot(
-        rustok_core::CacheStats::default(),
-        rustok_core::CacheStats::default(),
+        rustok_cache_ports::CacheStats::default(),
+        rustok_cache_ports::CacheStats::default(),
     );
     assert_eq!(snapshot.hits, 2);
     assert_eq!(snapshot.misses, 1);

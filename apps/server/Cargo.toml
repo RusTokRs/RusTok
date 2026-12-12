@@ -190,6 +190,7 @@ rustok-build.workspace = true
 rustok-manifest = { workspace = true, default-features = false }
 rustok-auth = { workspace = true, features = ["graphql"] }
 rustok-cache = { workspace = true, features = ["redis-cache"] }
+rustok-cache-ports.workspace = true
 rustok-channel.workspace = true
 rustok-email.workspace = true
 rustok-events.workspace = true

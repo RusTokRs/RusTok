@@ -17,8 +17,8 @@ the write method is invoked.
 
 ## Decision and ownership
 
-Cache owns namespace identity and physical-key admission; Core exposes the
-neutral CacheBackend write-epoch contract. The token includes the trust bit so
+Cache owns namespace identity and physical-key admission; `rustok-cache-ports`
+exposes the neutral `CacheBackend` write-epoch contract. Core consumes it without re-exporting it. The token includes the trust bit so
 boot-to-trusted-zero is a rotation. Use it on the same retained backend handle,
 not as a durable revision or authorization credential. Outer instrumentation,
 recovery and CAS-observation wrappers forward it; unversioned backends retain

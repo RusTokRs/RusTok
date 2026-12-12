@@ -3,8 +3,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use rustok_core::context::CacheWriteEpoch;
-use rustok_core::{CacheBackend, CacheCompareAndSetOutcome, CacheStats, Result as CoreResult};
+use rustok_cache_ports::{
+    CacheBackend, CacheCompareAndSetOutcome, CacheResult, CacheStats, CacheWriteEpoch,
+};
 
 #[derive(Default)]
 struct CacheCompareAndSetCounters {
@@ -105,23 +106,23 @@ impl Drop for CasAttemptGuard {
 
 #[async_trait]
 impl CacheBackend for ObservedCacheBackend {
-    async fn health(&self) -> CoreResult<()> {
+    async fn health(&self) -> CacheResult<()> {
         self.backend.health().await
     }
 
-    async fn get(&self, key: &str) -> CoreResult<Option<Vec<u8>>> {
+    async fn get(&self, key: &str) -> CacheResult<Option<Vec<u8>>> {
         self.backend.get(key).await
     }
 
-    async fn set(&self, key: String, value: Vec<u8>) -> CoreResult<()> {
+    async fn set(&self, key: String, value: Vec<u8>) -> CacheResult<()> {
         self.backend.set(key, value).await
     }
 
-    async fn set_with_ttl(&self, key: String, value: Vec<u8>, ttl: Duration) -> CoreResult<()> {
+    async fn set_with_ttl(&self, key: String, value: Vec<u8>, ttl: Duration) -> CacheResult<()> {
         self.backend.set_with_ttl(key, value, ttl).await
     }
 
-    async fn reconcile_local_state(&self) -> CoreResult<()> {
+    async fn reconcile_local_state(&self) -> CacheResult<()> {
         self.backend.reconcile_local_state().await
     }
 
@@ -135,7 +136,7 @@ impl CacheBackend for ObservedCacheBackend {
         key: String,
         value: Vec<u8>,
         ttl: Option<Duration>,
-    ) -> CoreResult<()> {
+    ) -> CacheResult<()> {
         self.backend.set_at_epoch(epoch, key, value, ttl).await
     }
 
@@ -145,7 +146,7 @@ impl CacheBackend for ObservedCacheBackend {
         expected: &[u8],
         value: Vec<u8>,
         ttl: Option<Duration>,
-    ) -> CoreResult<CacheCompareAndSetOutcome> {
+    ) -> CacheResult<CacheCompareAndSetOutcome> {
         self.compare_and_set_at_epoch(self.write_epoch(), key, expected, value, ttl).await
     }
 
@@ -156,7 +157,7 @@ impl CacheBackend for ObservedCacheBackend {
         expected: &[u8],
         value: Vec<u8>,
         ttl: Option<Duration>,
-    ) -> CoreResult<CacheCompareAndSetOutcome> {
+    ) -> CacheResult<CacheCompareAndSetOutcome> {
         self.metrics
             .counters
             .attempted
@@ -195,7 +196,7 @@ impl CacheBackend for ObservedCacheBackend {
         result
     }
 
-    async fn invalidate(&self, key: &str) -> CoreResult<()> {
+    async fn invalidate(&self, key: &str) -> CacheResult<()> {
         self.backend.invalidate(key).await
     }
 
@@ -207,21 +208,20 @@ impl CacheBackend for ObservedCacheBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustok_core::Error;
 
     struct UnsupportedBackend;
 
     #[async_trait]
     impl CacheBackend for UnsupportedBackend {
-        async fn health(&self) -> CoreResult<()> {
+        async fn health(&self) -> CacheResult<()> {
             Ok(())
         }
 
-        async fn get(&self, _key: &str) -> CoreResult<Option<Vec<u8>>> {
+        async fn get(&self, _key: &str) -> CacheResult<Option<Vec<u8>>> {
             Ok(None)
         }
 
-        async fn set(&self, _key: String, _value: Vec<u8>) -> CoreResult<()> {
+        async fn set(&self, _key: String, _value: Vec<u8>) -> CacheResult<()> {
             Ok(())
         }
 
@@ -230,11 +230,11 @@ mod tests {
             _key: String,
             _value: Vec<u8>,
             _ttl: Duration,
-        ) -> CoreResult<()> {
+        ) -> CacheResult<()> {
             Ok(())
         }
 
-        async fn invalidate(&self, _key: &str) -> CoreResult<()> {
+        async fn invalidate(&self, _key: &str) -> CacheResult<()> {
             Ok(())
         }
 
@@ -249,15 +249,15 @@ mod tests {
 
     #[async_trait]
     impl CacheBackend for PendingCasBackend {
-        async fn health(&self) -> CoreResult<()> {
+        async fn health(&self) -> CacheResult<()> {
             Ok(())
         }
 
-        async fn get(&self, _key: &str) -> CoreResult<Option<Vec<u8>>> {
+        async fn get(&self, _key: &str) -> CacheResult<Option<Vec<u8>>> {
             Ok(None)
         }
 
-        async fn set(&self, _key: String, _value: Vec<u8>) -> CoreResult<()> {
+        async fn set(&self, _key: String, _value: Vec<u8>) -> CacheResult<()> {
             Ok(())
         }
 
@@ -266,7 +266,7 @@ mod tests {
             _key: String,
             _value: Vec<u8>,
             _ttl: Duration,
-        ) -> CoreResult<()> {
+        ) -> CacheResult<()> {
             Ok(())
         }
 
@@ -276,12 +276,12 @@ mod tests {
             _expected: &[u8],
             _value: Vec<u8>,
             _ttl: Option<Duration>,
-        ) -> CoreResult<CacheCompareAndSetOutcome> {
+        ) -> CacheResult<CacheCompareAndSetOutcome> {
             self.entered.notify_one();
-            std::future::pending::<CoreResult<CacheCompareAndSetOutcome>>().await
+            std::future::pending::<CacheResult<CacheCompareAndSetOutcome>>().await
         }
 
-        async fn invalidate(&self, _key: &str) -> CoreResult<()> {
+        async fn invalidate(&self, _key: &str) -> CacheResult<()> {
             Ok(())
         }
 
@@ -321,7 +321,7 @@ mod tests {
             .compare_and_set("key", b"old", b"new".to_vec(), None)
             .await
             .unwrap_err();
-        assert!(matches!(error, Error::Cache(_)));
+        assert!(error.to_string().contains("atomic cache compare-and-set is not supported"));
 
         assert_eq!(
             metrics.snapshot(),

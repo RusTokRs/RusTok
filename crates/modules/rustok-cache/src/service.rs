@@ -7,7 +7,8 @@ use tokio::sync::{Mutex as AsyncMutex, broadcast};
 
 #[cfg(feature = "redis-cache")]
 use rustok_core::CircuitBreakerConfig;
-use rustok_core::{CacheBackend, InMemoryCacheBackend};
+use rustok_cache_ports::{CacheBackend, CacheBackendError, CacheResult};
+use rustok_core::InMemoryCacheBackend;
 
 use crate::backend_lifecycle::{ManagedValueBackend, VALUE_BACKENDS_RETIRED, ValueBackendAdmission, ValueBackendQuiescence};
 use crate::backend_target::{PreparedCacheTarget, ResolvedCacheTarget};
@@ -178,22 +179,22 @@ impl SharedBackendRegistry {
 struct RejectedSharedBackend(&'static str);
 
 impl RejectedSharedBackend {
-    fn error(&self) -> rustok_core::Error {
-        rustok_core::Error::Cache(self.0.to_string())
+    fn error(&self) -> CacheBackendError {
+        CacheBackendError(self.0.to_string())
     }
 }
 
 #[async_trait::async_trait]
 impl CacheBackend for RejectedSharedBackend {
-    async fn health(&self) -> rustok_core::Result<()> {
+    async fn health(&self) -> CacheResult<()> {
         Err(self.error())
     }
 
-    async fn get(&self, _key: &str) -> rustok_core::Result<Option<Vec<u8>>> {
+    async fn get(&self, _key: &str) -> CacheResult<Option<Vec<u8>>> {
         Err(self.error())
     }
 
-    async fn set(&self, _key: String, _value: Vec<u8>) -> rustok_core::Result<()> {
+    async fn set(&self, _key: String, _value: Vec<u8>) -> CacheResult<()> {
         Err(self.error())
     }
 
@@ -202,7 +203,7 @@ impl CacheBackend for RejectedSharedBackend {
         _key: String,
         _value: Vec<u8>,
         _ttl: Duration,
-    ) -> rustok_core::Result<()> {
+    ) -> CacheResult<()> {
         Err(self.error())
     }
 
@@ -212,20 +213,20 @@ impl CacheBackend for RejectedSharedBackend {
         _expected: &[u8],
         _value: Vec<u8>,
         _ttl: Option<Duration>,
-    ) -> rustok_core::Result<rustok_core::CacheCompareAndSetOutcome> {
+    ) -> CacheResult<rustok_cache_ports::CacheCompareAndSetOutcome> {
         Err(self.error())
     }
 
-    async fn invalidate(&self, _key: &str) -> rustok_core::Result<()> {
+    async fn invalidate(&self, _key: &str) -> CacheResult<()> {
         Err(self.error())
     }
 
-    async fn reconcile_local_state(&self) -> rustok_core::Result<()> {
+    async fn reconcile_local_state(&self) -> CacheResult<()> {
         Err(self.error())
     }
 
-    fn stats(&self) -> rustok_core::CacheStats {
-        rustok_core::CacheStats::default()
+    fn stats(&self) -> rustok_cache_ports::CacheStats {
+        rustok_cache_ports::CacheStats::default()
     }
 }
 
@@ -658,14 +659,14 @@ impl CacheService {
         &self,
         timeout: Duration,
     ) -> rustok_core::Result<ValueBackendQuiescence> {
-        self.value_backend_admission().quiesce(timeout).await
+        Ok(self.value_backend_admission().quiesce(timeout).await?)
     }
 
     /// Wait for all admitted value-backend I/O and construction futures to
     /// settle after terminal retirement. The host owns the timeout.
     /// This is a local future drain, not proof that remote commands did not execute.
     pub async fn wait_for_retired_value_backends(&self) -> rustok_core::Result<()> {
-        self.value_backend_admission().wait_retired().await
+        Ok(self.value_backend_admission().wait_retired().await?)
     }
 
     /// Terminally retire all deployment-selected value backends, including handles
@@ -1666,7 +1667,7 @@ impl CacheHealthReport {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustok_core::{CacheCompareAndSetOutcome, CacheStats};
+    use rustok_cache_ports::{CacheCompareAndSetOutcome, CacheStats};
     use std::sync::atomic::AtomicUsize;
     use tokio::sync::{Barrier, oneshot};
 
@@ -1718,15 +1719,15 @@ mod tests {
 
     #[async_trait::async_trait]
     impl CacheBackend for FailingInvalidationBackend {
-        async fn health(&self) -> rustok_core::Result<()> {
+        async fn health(&self) -> CacheResult<()> {
             Ok(())
         }
 
-        async fn get(&self, _key: &str) -> rustok_core::Result<Option<Vec<u8>>> {
+        async fn get(&self, _key: &str) -> CacheResult<Option<Vec<u8>>> {
             Ok(None)
         }
 
-        async fn set(&self, _key: String, _value: Vec<u8>) -> rustok_core::Result<()> {
+        async fn set(&self, _key: String, _value: Vec<u8>) -> CacheResult<()> {
             Ok(())
         }
 
@@ -1735,12 +1736,12 @@ mod tests {
             _key: String,
             _value: Vec<u8>,
             _ttl: Duration,
-        ) -> rustok_core::Result<()> {
+        ) -> CacheResult<()> {
             Ok(())
         }
 
-        async fn invalidate(&self, _key: &str) -> rustok_core::Result<()> {
-            Err(rustok_core::Error::Cache(
+        async fn invalidate(&self, _key: &str) -> CacheResult<()> {
+            Err(CacheBackendError(
                 "simulated invalidation failure".to_string(),
             ))
         }
@@ -2531,7 +2532,7 @@ mod tests {
         assert!(second.set_at_epoch(Some(old_epoch), "key".into(), b"old".to_vec(), None).await.is_err());
         assert_eq!(
             second.compare_and_set_at_epoch(Some(old_epoch), "key", b"same", b"old".to_vec(), None).await.unwrap(),
-            rustok_core::CacheCompareAndSetOutcome::Mismatch
+            rustok_cache_ports::CacheCompareAndSetOutcome::Mismatch
         );
         assert_eq!(second.get("key").await.unwrap(), Some(b"same".to_vec()));
         assert!(service.wait_for_retired_value_backends().await.is_err());

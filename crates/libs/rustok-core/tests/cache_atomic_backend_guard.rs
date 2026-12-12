@@ -1,10 +1,30 @@
 #[test]
 fn root_cache_api_exposes_only_the_atomic_local_backend() {
     let lib = include_str!("../src/lib.rs");
-    let cache = include_str!("../src/cache.rs");
+    let context = include_str!("../src/context.rs");
+    let cache = include_str!("../../../modules/rustok-cache/ports/src/lib.rs");
     let atomic = include_str!("../src/cache_atomic.rs");
 
-    assert!(lib.contains("mod cache;"));
+    assert!(!lib.contains("mod cache;"));
+    for contract in [
+        "CacheBackend",
+        "CacheCompareAndSetOutcome",
+        "CacheStats",
+        "CacheWriteEpoch",
+    ] {
+        assert!(
+            !lib.lines()
+                .filter(|line| !line.starts_with("//!"))
+                .any(|line| {
+                    line.split(|ch: char| !ch.is_alphanumeric() && ch != '_')
+                        .any(|symbol| symbol == contract)
+                }),
+            "{contract} must not leak through the Core root or prelude"
+        );
+    }
+    assert!(!context.contains("pub trait CacheBackend"));
+    assert!(!context.contains("pub use rustok_cache_ports"));
+    assert!(cache.contains("pub trait CacheBackend"));
     assert!(!lib.contains("pub mod cache;"));
     assert!(lib.contains("mod cache_atomic;"));
     assert!(lib.contains("pub use cache_atomic::InMemoryCacheBackend;"));

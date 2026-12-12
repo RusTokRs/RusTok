@@ -132,7 +132,6 @@ pub use refresh::{
     CacheRefreshLoadOptions, CacheRefreshSchedule, CacheRefreshStats, MAX_CACHE_REFRESH_KEY_BYTES,
     StaleWhileRevalidateResult,
 };
-pub use rustok_core::CacheCompareAndSetOutcome;
 pub use service::{
     CacheBackendOperationError, CacheBackendOptions, CacheHealthReport, CacheInvalidationError,
     CacheInvalidationMessage, CacheInvalidationMessageError, CacheInvalidationOutcome,

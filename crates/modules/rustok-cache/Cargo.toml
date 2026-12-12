@@ -20,6 +20,7 @@ default = ["redis-cache"]
 redis-cache = ["rustok-core/redis-cache", "dep:redis", "dep:futures-util"]
 
 [dependencies]
+rustok-cache-ports.workspace = true
 rustok-core = { workspace = true }
 rustok-telemetry = { workspace = true }
 thiserror.workspace = true

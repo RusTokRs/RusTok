@@ -1,7 +1,7 @@
 use std::{cell::Cell, time::Duration};
 
 use rustok_cache::{CacheDeploymentMode, CacheService};
-use rustok_core::CacheBackend;
+use rustok_cache_ports::CacheBackend;
 
 struct BlockOwner {
     titles: [&'static str; 2],

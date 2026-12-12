@@ -3,8 +3,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use rustok_core::context::CacheWriteEpoch;
-use rustok_core::{CacheBackend, CacheCompareAndSetOutcome, CacheStats};
+use rustok_cache_ports::{
+    CacheBackend, CacheBackendError, CacheCompareAndSetOutcome, CacheResult, CacheStats, CacheWriteEpoch,
+};
 
 use crate::CacheService;
 use crate::backend_generation::{
@@ -277,23 +278,23 @@ pub(crate) struct CacheGenerationRecoveryReport {
 }
 
 impl GenerationRecoveryHealthBackend {
-    fn error(error: impl std::fmt::Display) -> rustok_core::Error {
-        rustok_core::Error::Cache(error.to_string())
+    fn error(error: impl std::fmt::Display) -> CacheBackendError {
+        CacheBackendError(error.to_string())
     }
 
-    fn ensure_owner(&self) -> rustok_core::Result<()> {
+    fn ensure_owner(&self) -> CacheResult<()> {
         match &self.owner_error {
             Some(error) => Err(Self::error(error)),
             None => Ok(()),
         }
     }
 
-    async fn recover_if_needed(&self) -> rustok_core::Result<()> {
+    async fn recover_if_needed(&self) -> CacheResult<()> {
         if self.state.snapshot().trusted {
             return Ok(());
         }
         let namespace = self.namespace.as_deref().ok_or_else(|| {
-            rustok_core::Error::Cache(
+            CacheBackendError(
                 "untrusted aliased cache generation requires domain-owned durable recovery"
                     .to_string(),
             )
@@ -304,7 +305,7 @@ impl GenerationRecoveryHealthBackend {
             .await
             .map_err(Self::error)?;
         if generation.source() != crate::CacheGenerationSource::SharedRedis {
-            return Err(rustok_core::Error::Cache(
+            return Err(CacheBackendError(
                 "cache backend generation recovery did not verify shared Redis state".to_string(),
             ));
         }
@@ -322,10 +323,10 @@ impl GenerationRecoveryHealthBackend {
 
 #[async_trait]
 impl CacheBackend for GenerationRecoveryHealthBackend {
-    async fn health(&self) -> rustok_core::Result<()> {
+    async fn health(&self) -> CacheResult<()> {
         self.ensure_owner()?;
         if !self.redis_client_initialized {
-            return Err(rustok_core::Error::Cache(
+            return Err(CacheBackendError(
                 "Redis is configured but its client is unavailable for cache generation recovery"
                     .to_string(),
             ));
@@ -334,12 +335,12 @@ impl CacheBackend for GenerationRecoveryHealthBackend {
         self.recover_if_needed().await
     }
 
-    async fn get(&self, key: &str) -> rustok_core::Result<Option<Vec<u8>>> {
+    async fn get(&self, key: &str) -> CacheResult<Option<Vec<u8>>> {
         self.ensure_owner()?;
         self.inner.get(key).await
     }
 
-    async fn set(&self, key: String, value: Vec<u8>) -> rustok_core::Result<()> {
+    async fn set(&self, key: String, value: Vec<u8>) -> CacheResult<()> {
         self.ensure_owner()?;
         self.inner.set(key, value).await
     }
@@ -349,7 +350,7 @@ impl CacheBackend for GenerationRecoveryHealthBackend {
         key: String,
         value: Vec<u8>,
         ttl: Duration,
-    ) -> rustok_core::Result<()> {
+    ) -> CacheResult<()> {
         self.ensure_owner()?;
         self.inner.set_with_ttl(key, value, ttl).await
     }
@@ -364,7 +365,7 @@ impl CacheBackend for GenerationRecoveryHealthBackend {
         key: String,
         value: Vec<u8>,
         ttl: Option<Duration>,
-    ) -> rustok_core::Result<()> {
+    ) -> CacheResult<()> {
         self.ensure_owner()?;
         self.inner.set_at_epoch(epoch, key, value, ttl).await
     }
@@ -376,7 +377,7 @@ impl CacheBackend for GenerationRecoveryHealthBackend {
         expected: &[u8],
         value: Vec<u8>,
         ttl: Option<Duration>,
-    ) -> rustok_core::Result<CacheCompareAndSetOutcome> {
+    ) -> CacheResult<CacheCompareAndSetOutcome> {
         self.ensure_owner()?;
         self.inner.compare_and_set_at_epoch(epoch, key, expected, value, ttl).await
     }
@@ -387,17 +388,17 @@ impl CacheBackend for GenerationRecoveryHealthBackend {
         expected: &[u8],
         value: Vec<u8>,
         ttl: Option<Duration>,
-    ) -> rustok_core::Result<CacheCompareAndSetOutcome> {
+    ) -> CacheResult<CacheCompareAndSetOutcome> {
         self.ensure_owner()?;
         self.inner.compare_and_set(key, expected, value, ttl).await
     }
 
-    async fn invalidate(&self, key: &str) -> rustok_core::Result<()> {
+    async fn invalidate(&self, key: &str) -> CacheResult<()> {
         self.ensure_owner()?;
         self.inner.invalidate(key).await
     }
 
-    async fn reconcile_local_state(&self) -> rustok_core::Result<()> {
+    async fn reconcile_local_state(&self) -> CacheResult<()> {
         self.ensure_owner()?;
         self.inner.reconcile_local_state().await
     }

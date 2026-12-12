@@ -13412,6 +13412,7 @@ dependencies = [
  "postcard",
  "prometheus",
  "redis",
+ "rustok-cache-ports",
  "rustok-core",
  "rustok-telemetry",
  "sea-orm-migration",
@@ -13444,6 +13445,15 @@ dependencies = [
  "serde",
  "serde_json",
  "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "rustok-cache-ports"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "thiserror 2.0.21",
  "uuid",
 ]
 
@@ -14081,6 +14091,7 @@ dependencies = [
  "reqwest 0.13.5",
  "rust_decimal",
  "rustok-api",
+ "rustok-cache-ports",
  "rustok-events",
  "rustok-telemetry",
  "sea-orm",
@@ -17320,6 +17331,7 @@ dependencies = [
  "rustok-brand",
  "rustok-build",
  "rustok-cache",
+ "rustok-cache-ports",
  "rustok-calendar",
  "rustok-calls",
  "rustok-cart",

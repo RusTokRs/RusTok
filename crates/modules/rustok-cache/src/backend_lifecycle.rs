@@ -7,8 +7,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use rustok_core::context::CacheWriteEpoch;
-use rustok_core::{CacheBackend, CacheCompareAndSetOutcome, CacheStats, Error, Result};
+use rustok_cache_ports::{
+    CacheBackend, CacheBackendError, CacheCompareAndSetOutcome, CacheResult, CacheStats, CacheWriteEpoch,
+};
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock, watch};
 use uuid::Uuid;
 
@@ -50,18 +51,18 @@ impl ValueBackendAdmission {
         self.retired.send_replace(true);
     }
 
-    fn ensure_active(&self) -> Result<()> {
+    fn ensure_active(&self) -> CacheResult<()> {
         if self.is_retired() {
-            return Err(Error::Cache(VALUE_BACKENDS_RETIRED.to_string()));
+            return Err(CacheBackendError(VALUE_BACKENDS_RETIRED.to_string()));
         }
         Ok(())
     }
 
-    pub(crate) fn admit(&self) -> Result<OwnedRwLockReadGuard<()>> {
+    pub(crate) fn admit(&self) -> CacheResult<OwnedRwLockReadGuard<()>> {
         self.ensure_active()?;
         let lease = Arc::clone(&self.operations)
             .try_read_owned()
-            .map_err(|_| Error::Cache("cache value backend admission is closed".to_string()))?;
+            .map_err(|_| CacheBackendError("cache value backend admission is closed".to_string()))?;
         self.ensure_active()?;
         Ok(lease)
     }
@@ -69,31 +70,31 @@ impl ValueBackendAdmission {
     /// Construction and invalidation wait for reversible admission rather than
     /// losing a retained handle or an invalidation on rollback. Retirement
     /// wakes queued callers even if the transition owner has not released its guard.
-    pub(crate) async fn admit_waiting(&self) -> Result<OwnedRwLockReadGuard<()>> {
+    pub(crate) async fn admit_waiting(&self) -> CacheResult<OwnedRwLockReadGuard<()>> {
         let mut retired = self.retired.subscribe();
         self.ensure_active()?;
         let lease = tokio::select! {
             biased;
-            _ = retired.changed() => return Err(Error::Cache(VALUE_BACKENDS_RETIRED.into())),
+            _ = retired.changed() => return Err(CacheBackendError(VALUE_BACKENDS_RETIRED.into())),
             lease = Arc::clone(&self.operations).read_owned() => lease,
         };
         self.ensure_active()?;
         Ok(lease)
     }
 
-    pub(crate) async fn quiesce(self: &Arc<Self>, timeout: Duration) -> Result<ValueBackendQuiescence> {
+    pub(crate) async fn quiesce(self: &Arc<Self>, timeout: Duration) -> CacheResult<ValueBackendQuiescence> {
         let mut retired = self.retired.subscribe();
         self.ensure_active()?;
         let transition = Arc::clone(&self.transition).try_lock_owned().map_err(|_| {
-            Error::Cache("another cache value backend transition is in progress".into())
+            CacheBackendError("another cache value backend transition is in progress".into())
         })?;
         // The fair writer reservation blocks new read leases while queued.
         // Cancellation or timeout releases both reservation and ownership.
         let exclusive = tokio::select! {
             biased;
-            _ = retired.changed() => return Err(Error::Cache(VALUE_BACKENDS_RETIRED.into())),
+            _ = retired.changed() => return Err(CacheBackendError(VALUE_BACKENDS_RETIRED.into())),
             result = tokio::time::timeout(timeout, Arc::clone(&self.operations).write_owned()) =>
-                result.map_err(|_| Error::Cache("cache value backend quiescence timed out".into()))?,
+                result.map_err(|_| CacheBackendError("cache value backend quiescence timed out".into()))?,
         };
         self.ensure_active()?;
         Ok(ValueBackendQuiescence {
@@ -104,9 +105,9 @@ impl ValueBackendAdmission {
     }
 
     /// Only terminally closed admission may be drained without an activation owner.
-    pub(crate) async fn wait_retired(&self) -> Result<()> {
+    pub(crate) async fn wait_retired(&self) -> CacheResult<()> {
         if !self.is_retired() {
-            return Err(Error::Cache("cache value backend admission is still active".to_string()));
+            return Err(CacheBackendError("cache value backend admission is still active".to_string()));
         }
         let _exclusive = self.operations.write().await;
         Ok(())
@@ -165,22 +166,22 @@ impl ManagedValueBackend {
         }
     }
 
-    fn target(&self) -> Result<AdmittedTarget> {
+    fn target(&self) -> CacheResult<AdmittedTarget> {
         self.target_with_lease(self.admission.admit()?)
     }
 
-    fn target_with_lease(&self, lease: OwnedRwLockReadGuard<()>) -> Result<AdmittedTarget> {
+    fn target_with_lease(&self, lease: OwnedRwLockReadGuard<()>) -> CacheResult<AdmittedTarget> {
         let target = self
             .target
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
-            .ok_or_else(|| Error::Cache(VALUE_BACKENDS_RETIRED.to_string()))?;
+            .ok_or_else(|| CacheBackendError(VALUE_BACKENDS_RETIRED.to_string()))?;
         self.admission.ensure_active()?;
         Ok(AdmittedTarget { target, _lease: lease })
     }
 
-    fn finish<T>(&self, result: Result<T>) -> Result<T> {
+    fn finish<T>(&self, result: CacheResult<T>) -> CacheResult<T> {
         self.admission.ensure_active()?;
         result
     }
@@ -216,22 +217,22 @@ impl ManagedValueBackend {
 
 #[async_trait]
 impl CacheBackend for ManagedValueBackend {
-    async fn health(&self) -> Result<()> {
+    async fn health(&self) -> CacheResult<()> {
         let admitted = self.target()?;
         self.finish(admitted.target.backend.health().await)
     }
 
-    async fn get(&self, key: &str) -> Result<Option<Vec<u8>>> {
+    async fn get(&self, key: &str) -> CacheResult<Option<Vec<u8>>> {
         let admitted = self.target()?;
         self.finish(admitted.target.backend.get(key).await)
     }
 
-    async fn set(&self, key: String, value: Vec<u8>) -> Result<()> {
+    async fn set(&self, key: String, value: Vec<u8>) -> CacheResult<()> {
         let admitted = self.target()?;
         self.finish(admitted.target.backend.set(key, value).await)
     }
 
-    async fn set_with_ttl(&self, key: String, value: Vec<u8>, ttl: Duration) -> Result<()> {
+    async fn set_with_ttl(&self, key: String, value: Vec<u8>, ttl: Duration) -> CacheResult<()> {
         let admitted = self.target()?;
         self.finish(admitted.target.backend.set_with_ttl(key, value, ttl).await)
     }
@@ -249,10 +250,10 @@ impl CacheBackend for ManagedValueBackend {
         key: String,
         value: Vec<u8>,
         ttl: Option<Duration>,
-    ) -> Result<()> {
+    ) -> CacheResult<()> {
         let admitted = self.target()?;
         let epoch = admitted.target.inner_epoch(epoch).ok_or_else(|| {
-            Error::Cache("cache backend activation changed; reload the source value".to_string())
+            CacheBackendError("cache backend activation changed; reload the source value".to_string())
         })?;
         self.finish(admitted.target.backend.set_at_epoch(Some(epoch), key, value, ttl).await)
     }
@@ -263,7 +264,7 @@ impl CacheBackend for ManagedValueBackend {
         expected: &[u8],
         value: Vec<u8>,
         ttl: Option<Duration>,
-    ) -> Result<CacheCompareAndSetOutcome> {
+    ) -> CacheResult<CacheCompareAndSetOutcome> {
         let admitted = self.target()?;
         self.finish(admitted.target.backend.compare_and_set(key, expected, value, ttl).await)
     }
@@ -275,7 +276,7 @@ impl CacheBackend for ManagedValueBackend {
         expected: &[u8],
         value: Vec<u8>,
         ttl: Option<Duration>,
-    ) -> Result<CacheCompareAndSetOutcome> {
+    ) -> CacheResult<CacheCompareAndSetOutcome> {
         let admitted = self.target()?;
         let Some(epoch) = admitted.target.inner_epoch(epoch) else {
             return self.finish(Ok(CacheCompareAndSetOutcome::Mismatch));
@@ -287,12 +288,12 @@ impl CacheBackend for ManagedValueBackend {
         )
     }
 
-    async fn invalidate(&self, key: &str) -> Result<()> {
+    async fn invalidate(&self, key: &str) -> CacheResult<()> {
         let admitted = self.target_with_lease(self.admission.admit_waiting().await?)?;
         self.finish(admitted.target.backend.invalidate(key).await)
     }
 
-    async fn reconcile_local_state(&self) -> Result<()> {
+    async fn reconcile_local_state(&self) -> CacheResult<()> {
         let admitted = self.target()?;
         self.finish(admitted.target.backend.reconcile_local_state().await)
     }
@@ -314,19 +315,19 @@ mod tests {
 
     #[async_trait]
     impl CacheBackend for BlockingRead {
-        async fn health(&self) -> Result<()> { Ok(()) }
+        async fn health(&self) -> CacheResult<()> { Ok(()) }
 
-        async fn get(&self, _key: &str) -> Result<Option<Vec<u8>>> {
+        async fn get(&self, _key: &str) -> CacheResult<Option<Vec<u8>>> {
             self.started.notify_one();
             self.release.notified().await;
             Ok(Some(vec![1]))
         }
 
-        async fn set(&self, _key: String, _value: Vec<u8>) -> Result<()> { Ok(()) }
+        async fn set(&self, _key: String, _value: Vec<u8>) -> CacheResult<()> { Ok(()) }
 
-        async fn set_with_ttl(&self, _key: String, _value: Vec<u8>, _ttl: Duration) -> Result<()> { Ok(()) }
+        async fn set_with_ttl(&self, _key: String, _value: Vec<u8>, _ttl: Duration) -> CacheResult<()> { Ok(()) }
 
-        async fn invalidate(&self, _key: &str) -> Result<()> { Ok(()) }
+        async fn invalidate(&self, _key: &str) -> CacheResult<()> { Ok(()) }
 
         fn stats(&self) -> CacheStats { CacheStats::default() }
     }

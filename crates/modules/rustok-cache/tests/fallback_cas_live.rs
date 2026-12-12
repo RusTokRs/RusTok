@@ -2,7 +2,8 @@ use std::net::TcpListener;
 use std::process::Stdio;
 use std::time::Duration;
 
-use rustok_cache::{CacheBackendOptions, CacheCompareAndSetOutcome, CacheService};
+use rustok_cache::{CacheBackendOptions, CacheService};
+use rustok_cache_ports::CacheCompareAndSetOutcome;
 use rustok_core::CircuitBreakerConfig;
 use tokio::process::{Child, Command};
 
@@ -70,7 +71,7 @@ fn fast_recovery_options() -> CacheBackendOptions {
     }
 }
 
-async fn wait_for_backend_health(backend: &dyn rustok_core::CacheBackend) {
+async fn wait_for_backend_health(backend: &dyn rustok_cache_ports::CacheBackend) {
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             if backend.health().await.is_ok() {

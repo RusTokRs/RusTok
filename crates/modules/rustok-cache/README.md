@@ -497,7 +497,8 @@ second, stricter-or-looser check; tenant scoping is enforced separately on both 
 
 ## Interactions
 
-- Depends on `rustok-core` for cache, atomic CAS and module contracts.
+- Owns the [`rustok-cache-ports`](ports/README.md) backend contract. Consumers import the port directly.
+- Uses Core for module contracts and the in-memory backend implementation.
 - Used by `apps/server` to build tenant, RBAC and other runtime caches.
 - Publishes a narrow admin surface (`admin/`: cache health plus the `cache` settings document)
   and no RBAC vocabulary of its own. Access is decided by the host contract

@@ -266,7 +266,7 @@ fn fast_recovery_options() -> CacheBackendOptions {
     }
 }
 
-async fn wait_for_backend_health(backend: &dyn rustok_core::CacheBackend) {
+async fn wait_for_backend_health(backend: &dyn rustok_cache_ports::CacheBackend) {
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             if backend.health().await.is_ok() {

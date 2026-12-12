@@ -3,9 +3,10 @@ use std::time::Duration;
 
 #[cfg(any(feature = "redis-cache", test))]
 use async_trait::async_trait;
-use rustok_core::{CacheBackend, InMemoryCacheBackend};
+use rustok_cache_ports::CacheBackend;
+use rustok_core::InMemoryCacheBackend;
 #[cfg(any(feature = "redis-cache", test))]
-use rustok_core::{CacheCompareAndSetOutcome, CacheStats};
+use rustok_cache_ports::{CacheBackendError, CacheCompareAndSetOutcome, CacheResult, CacheStats};
 
 #[cfg(feature = "redis-cache")]
 use rustok_core::{CircuitBreaker, CircuitBreakerConfig, CircuitBreakerError};
@@ -91,7 +92,7 @@ impl SharedClientRedisCacheBackend {
         })
     }
 
-    async fn connection_manager(&self) -> rustok_core::Result<redis::aio::ConnectionManager> {
+    async fn connection_manager(&self) -> CacheResult<redis::aio::ConnectionManager> {
         let mut state = self.manager.lock().await;
         if let Some(manager) = state.as_ref() {
             return Ok(manager.clone());
@@ -101,7 +102,7 @@ impl SharedClientRedisCacheBackend {
             .client
             .get_connection_manager()
             .await
-            .map_err(|error| rustok_core::Error::Cache(error.to_string()))?;
+            .map_err(|error| CacheBackendError(error.to_string()))?;
         *state = Some(manager.clone());
         Ok(manager)
     }
@@ -123,7 +124,7 @@ impl SharedClientRedisCacheBackend {
 #[cfg(feature = "redis-cache")]
 #[async_trait]
 impl CacheBackend for SharedClientRedisCacheBackend {
-    async fn health(&self) -> rustok_core::Result<()> {
+    async fn health(&self) -> CacheResult<()> {
         let timeout = self.operation_timeout;
         self.circuit_breaker
             .call(|| async move {
@@ -132,11 +133,11 @@ impl CacheBackend for SharedClientRedisCacheBackend {
                     let pong = redis::cmd("PING")
                         .query_async::<String>(&mut manager)
                         .await
-                        .map_err(|error| rustok_core::Error::Cache(error.to_string()))?;
+                        .map_err(|error| CacheBackendError(error.to_string()))?;
                     if pong == "PONG" {
                         Ok(())
                     } else {
-                        Err(rustok_core::Error::Cache(format!(
+                        Err(CacheBackendError(format!(
                             "unexpected Redis PING response: {pong}"
                         )))
                     }
@@ -151,7 +152,7 @@ impl CacheBackend for SharedClientRedisCacheBackend {
             .map_err(shared_circuit_error)
     }
 
-    async fn get(&self, key: &str) -> rustok_core::Result<Option<Vec<u8>>> {
+    async fn get(&self, key: &str) -> CacheResult<Option<Vec<u8>>> {
         let redis_key = self.redis_key(key);
         let timeout = self.operation_timeout;
         self.circuit_breaker
@@ -162,7 +163,7 @@ impl CacheBackend for SharedClientRedisCacheBackend {
                         .arg(redis_key)
                         .query_async::<Option<Vec<u8>>>(&mut manager)
                         .await
-                        .map_err(|error| rustok_core::Error::Cache(error.to_string()))
+                        .map_err(|error| CacheBackendError(error.to_string()))
                 })
                 .await;
                 if outcome.is_err() {
@@ -174,7 +175,7 @@ impl CacheBackend for SharedClientRedisCacheBackend {
             .map_err(shared_circuit_error)
     }
 
-    async fn set(&self, key: String, value: Vec<u8>) -> rustok_core::Result<()> {
+    async fn set(&self, key: String, value: Vec<u8>) -> CacheResult<()> {
         self.set_with_ttl(key, value, self.ttl).await
     }
 
@@ -183,7 +184,7 @@ impl CacheBackend for SharedClientRedisCacheBackend {
         key: String,
         value: Vec<u8>,
         ttl: Duration,
-    ) -> rustok_core::Result<()> {
+    ) -> CacheResult<()> {
         let Some(ttl_millis) = ttl_millis(ttl) else {
             return self.invalidate(&key).await;
         };
@@ -200,7 +201,7 @@ impl CacheBackend for SharedClientRedisCacheBackend {
                         .arg(ttl_millis)
                         .query_async::<()>(&mut manager)
                         .await
-                        .map_err(|error| rustok_core::Error::Cache(error.to_string()))
+                        .map_err(|error| CacheBackendError(error.to_string()))
                 })
                 .await;
                 if outcome.is_err() {
@@ -218,7 +219,7 @@ impl CacheBackend for SharedClientRedisCacheBackend {
         expected: &[u8],
         value: Vec<u8>,
         ttl: Option<Duration>,
-    ) -> rustok_core::Result<CacheCompareAndSetOutcome> {
+    ) -> CacheResult<CacheCompareAndSetOutcome> {
         let redis_key = self.redis_key(key);
         let expected = expected.to_vec();
         let ttl_millis = ttl_millis(ttl.unwrap_or(self.ttl)).unwrap_or(0);
@@ -236,11 +237,11 @@ impl CacheBackend for SharedClientRedisCacheBackend {
                         .arg(ttl_millis)
                         .query_async::<i64>(&mut manager)
                         .await
-                        .map_err(|error| rustok_core::Error::Cache(error.to_string()))?;
+                        .map_err(|error| CacheBackendError(error.to_string()))?;
                     match applied {
                         1 => Ok(CacheCompareAndSetOutcome::Applied),
                         0 => Ok(CacheCompareAndSetOutcome::Mismatch),
-                        other => Err(rustok_core::Error::Cache(format!(
+                        other => Err(CacheBackendError(format!(
                             "unexpected shared Redis compare-and-set response: {other}"
                         ))),
                     }
@@ -255,7 +256,7 @@ impl CacheBackend for SharedClientRedisCacheBackend {
             .map_err(shared_circuit_error)
     }
 
-    async fn invalidate(&self, key: &str) -> rustok_core::Result<()> {
+    async fn invalidate(&self, key: &str) -> CacheResult<()> {
         let redis_key = self.redis_key(key);
         let timeout = self.operation_timeout;
         self.circuit_breaker
@@ -266,7 +267,7 @@ impl CacheBackend for SharedClientRedisCacheBackend {
                         .arg(redis_key)
                         .query_async::<()>(&mut manager)
                         .await
-                        .map_err(|error| rustok_core::Error::Cache(error.to_string()))
+                        .map_err(|error| CacheBackendError(error.to_string()))
                 })
                 .await;
                 if outcome.is_err() {
@@ -429,9 +430,9 @@ fn ttl_millis(ttl: Duration) -> Option<u64> {
 }
 
 #[cfg(feature = "redis-cache")]
-async fn shared_redis_timeout<T, F>(timeout: Duration, future: F) -> rustok_core::Result<T>
+async fn shared_redis_timeout<T, F>(timeout: Duration, future: F) -> CacheResult<T>
 where
-    F: std::future::Future<Output = rustok_core::Result<T>>,
+    F: std::future::Future<Output = CacheResult<T>>,
 {
     let timeout_message = format!(
         "shared Redis cache operation timed out after {} ms",
@@ -441,20 +442,20 @@ where
         Ok(Ok(value)) => Ok(value),
         Ok(Err(error)) => {
             if error.to_string().to_lowercase().contains("timed out") {
-                Err(rustok_core::Error::Cache(timeout_message))
+                Err(CacheBackendError(timeout_message))
             } else {
                 Err(error)
             }
         }
-        Err(_) => Err(rustok_core::Error::Cache(timeout_message)),
+        Err(_) => Err(CacheBackendError(timeout_message)),
     }
 }
 
 #[cfg(feature = "redis-cache")]
-fn shared_circuit_error(error: CircuitBreakerError<rustok_core::Error>) -> rustok_core::Error {
+fn shared_circuit_error(error: CircuitBreakerError<CacheBackendError>) -> CacheBackendError {
     match error {
         CircuitBreakerError::Open => {
-            rustok_core::Error::Cache("Redis unavailable (circuit breaker open)".to_string())
+            CacheBackendError("Redis unavailable (circuit breaker open)".to_string())
         }
         CircuitBreakerError::Upstream(error) => error,
     }
@@ -469,15 +470,15 @@ mod tests {
 
     #[async_trait]
     impl CacheBackend for FailingInvalidationBackend {
-        async fn health(&self) -> rustok_core::Result<()> {
+        async fn health(&self) -> CacheResult<()> {
             Ok(())
         }
 
-        async fn get(&self, _key: &str) -> rustok_core::Result<Option<Vec<u8>>> {
+        async fn get(&self, _key: &str) -> CacheResult<Option<Vec<u8>>> {
             Ok(None)
         }
 
-        async fn set(&self, _key: String, _value: Vec<u8>) -> rustok_core::Result<()> {
+        async fn set(&self, _key: String, _value: Vec<u8>) -> CacheResult<()> {
             Ok(())
         }
 
@@ -486,12 +487,12 @@ mod tests {
             _key: String,
             _value: Vec<u8>,
             _ttl: Duration,
-        ) -> rustok_core::Result<()> {
+        ) -> CacheResult<()> {
             Ok(())
         }
 
-        async fn invalidate(&self, _key: &str) -> rustok_core::Result<()> {
-            Err(rustok_core::Error::Cache(
+        async fn invalidate(&self, _key: &str) -> CacheResult<()> {
+            Err(CacheBackendError(
                 "simulated invalidation failure".to_string(),
             ))
         }

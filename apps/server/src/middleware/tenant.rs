@@ -10,7 +10,8 @@ use rustok_cache::{
     CacheLoadPolicy, CacheLoadSource, CacheService, CacheTtlPolicy, NegativeCachePolicy,
     cache_backend_generation_snapshot,
 };
-use rustok_core::{CacheBackend, Error as CoreError};
+use rustok_cache_ports::CacheBackend;
+use rustok_core::Error as CoreError;
 use rustok_tenant::{
     PortActor, PortContext, PortError, PortErrorKind, TenantReadPort, TenantReadProjection,
     TenantReadRequest, TenantReadSelector, TenantService,
@@ -426,8 +427,8 @@ struct TenantCacheMetricsStore {
 impl TenantCacheMetricsStore {
     fn snapshot(
         &self,
-        base: rustok_core::CacheStats,
-        negative: rustok_core::CacheStats,
+        base: rustok_cache_ports::CacheStats,
+        negative: rustok_cache_ports::CacheStats,
     ) -> TenantCacheStats {
         TenantCacheStats {
             hits: self.local_hits.load(Ordering::Relaxed),
