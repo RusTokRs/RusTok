@@ -84,7 +84,7 @@ fn validated_cors_origin(configured: &str) -> Option<HeaderValue> {
     let url = url::Url::parse(&normalized).ok()?;
     if !matches!(url.scheme(), "http" | "https")
         || matches!(url.host(), Some(url::Host::Ipv4(ip)) if ip.is_unspecified())
-        || matches!(url.host(), Some(url::Host::Ipv6(ip)) if ip.is_unspecified())
+        || matches!(url.host(), Some(url::Host::Ipv6(ip)) if std::net::IpAddr::V6(ip).to_canonical().is_unspecified())
         || url.host().is_none()
         || !url.username().is_empty()
         || url.password().is_some()
@@ -539,6 +539,8 @@ mod tests {
             "0.0.0.0:5150",
             "http://0.0.0.0:5150",
             "http://[::]:5150",
+            "http://[::ffff:0.0.0.0]:5150",
+            "http://[::ffff:0:0]:5150",
         ] {
             assert!(
                 validated_cors_origin(invalid).is_none(),
@@ -551,6 +553,7 @@ mod tests {
                 .and_then(|value| value.to_str().ok()),
             Some("https://trusted.example.com")
         );
+        assert!(validated_cors_origin("http://[::ffff:127.0.0.1]:5150").is_some());
         assert_eq!(
             validated_cors_origin("localhost:3000")
                 .as_ref()
