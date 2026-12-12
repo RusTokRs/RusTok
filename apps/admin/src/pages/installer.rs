@@ -3,7 +3,7 @@ use leptos::task::spawn_local;
 #[cfg(target_arch = "wasm32")]
 use leptos_use::use_interval_fn;
 use rustok_installer::{
-    AdminBootstrap, DatabaseConfig, DatabaseEngine, InstallEnvironment, InstallEventDelivery, InstallPlan,
+    AdminBootstrap, DatabaseConfig, DatabaseEngine, InstallEnvironment, InstallPlan,
     InstallProfile, InstallTopology, InstallTopologyMode, InstancePlacement, ModuleSelection,
     SecretMode, SecretRef, SecretValue, SeedProfile, TenantBootstrap,
 };
@@ -34,7 +34,6 @@ pub fn InstallerPage() -> impl IntoView {
     let (environment, set_environment) = signal("local".to_string());
     let (profile, set_profile) = signal("dev_local".to_string());
     let (database_engine, set_database_engine) = signal("postgres".to_string());
-    let (event_delivery, set_event_delivery) = signal("outbox".to_string());
     let (database_url, set_database_url) = signal(String::new());
     let (database_secret_backend, set_database_secret_backend) = signal("env".to_string());
     let (database_secret_key, set_database_secret_key) = signal("DATABASE_URL".to_string());
@@ -133,7 +132,6 @@ pub fn InstallerPage() -> impl IntoView {
             environment: environment.get_untracked(),
             profile: profile.get_untracked(),
             database_engine: database_engine.get_untracked(),
-            event_delivery: event_delivery.get_untracked(),
             database_url: database_url.get_untracked(),
             database_secret_backend: database_secret_backend.get_untracked(),
             database_secret_key: database_secret_key.get_untracked(),
@@ -360,15 +358,9 @@ pub fn InstallerPage() -> impl IntoView {
                                     ("sqlite".to_string(), "SQLite".to_string()),
                                 ]
                             />
-                            <SelectField
-                                label="Events delivery"
-                                value=event_delivery
-                                set_value=set_event_delivery
-                                options=vec![
-                                    ("outbox".to_string(), "Outbox".to_string()),
-                                    ("iggy".to_string(), "Iggy (prepared journal required)".to_string()),
-                                ]
-                            />
+                            <p class="text-sm text-muted-foreground">
+                                "Core uses Events and Outbox. Install Iggy separately after setup."
+                            </p>
                             <CheckboxField
                                 label="Create database if missing"
                                 checked=create_database
@@ -752,7 +744,6 @@ struct BuildInstallPlanParams {
     environment: String,
     profile: String,
     database_engine: String,
-    event_delivery: String,
     database_url: String,
     database_secret_backend: String,
     database_secret_key: String,
@@ -814,8 +805,7 @@ fn build_install_plan(params: BuildInstallPlanParams) -> Result<InstallPlan, Str
             enable: parse_module_list(&params.enable_modules),
             disable: parse_module_list(&params.disable_modules),
         },
-        topology: InstallTopology::for_mode(InstallTopologyMode::Monolith)
-            .with_event_delivery(InstallEventDelivery::parse_cli_value(&params.event_delivery)?),
+        topology: InstallTopology::for_mode(InstallTopologyMode::Monolith),
         seed_profile: parse_seed_profile(&params.seed_profile)?,
         secrets_mode: parse_secret_mode(&params.secrets_mode)?,
     })

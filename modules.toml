@@ -106,7 +106,6 @@ ai_blog_connector = { crate = "rustok-ai-blog-connector", source = "path", path 
 # globally active when compiled and never tenant-toggled; the generic
 # runtime-extension host seam composes their handles and workers.
 ai = { crate = "rustok-ai", source = "path", path = "crates/modules/rustok-ai", runtime = "extension" }
-iggy_connector = { crate = "rustok-iggy-connector", source = "path", path = "crates/modules/rustok-iggy-connector", runtime = "extension" }
 
 [settings]
 default_enabled = ["content", "tax", "cart", "customer", "product", "ai_product_connector", "ai_blog_connector", "ai_media_connector", "product_relations", "brand", "product_bundles", "taxonomy", "region", "pricing", "inventory", "order", "ai_order_connector", "payment", "fulfillment", "commerce", "pages", "navigation", "page_builder", "forms", "messenger"]

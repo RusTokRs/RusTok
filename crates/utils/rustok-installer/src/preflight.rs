@@ -87,6 +87,13 @@ pub fn evaluate_preflight_with_deployment(
         ));
     }
 
+    if plan.modules.enable.iter().any(|slug| slug.trim() == "iggy_connector") {
+        issues.push(error(
+            "iggy_separate_installation_required",
+            "Iggy Connector is not part of Core setup. Install it separately after setup.",
+        ));
+    }
+
     if plan.topology.event_delivery == InstallEventDelivery::Iggy {
         if plan.database.engine != DatabaseEngine::Postgres {
             issues.push(error("iggy_requires_postgres", "Standalone Iggy installation requires PostgreSQL."));
@@ -255,6 +262,21 @@ mod tests {
         InstallTopology::for_mode(InstallTopologyMode::Monolith)
             .bind_composition("test".to_string(), "a".repeat(64))
             .bind_distribution(distribution())
+    }
+
+    #[test]
+    fn core_setup_does_not_install_the_separate_iggy_connector() {
+        let mut plan = production_plan(
+            DatabaseEngine::Postgres,
+            SecretValue::Reference {
+                reference: SecretRef { backend: "vault".into(), key: "admin".into() },
+            },
+        );
+        plan.modules.enable.push("iggy_connector".into());
+        assert!(evaluate_preflight(&plan).issues.iter().any(|issue| {
+            issue.code == "iggy_separate_installation_required"
+                && issue.severity == PreflightSeverity::Error
+        }));
     }
 
     #[test]

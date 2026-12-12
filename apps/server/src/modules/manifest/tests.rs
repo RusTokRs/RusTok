@@ -60,7 +60,8 @@ fn iggy_connector_entrypoint_is_excluded_from_the_static_module_registry() {
     let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut manifest: ModulesManifest =
         toml::from_str(include_str!("../../../../../modules.toml")).unwrap();
-    let mut connector = manifest.modules.remove("iggy_connector").unwrap();
+    assert!(!manifest.modules.contains_key("iggy_connector"));
+    let mut connector = builtin_module_catalog().get("iggy_connector").unwrap().clone();
     connector.path = Some(
         workspace
             .join(connector.path.unwrap())

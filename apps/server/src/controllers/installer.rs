@@ -958,6 +958,14 @@ async fn bind_host_install_plan(
     ctx: &ServerRuntimeContext,
     mut plan: InstallPlan,
 ) -> Result<InstallPlan> {
+    if plan.topology.event_delivery != rustok_installer::InstallEventDelivery::Outbox
+        || plan.modules.enable.iter().any(|slug| slug.trim() == "iggy_connector")
+    {
+        return Err(bad_request_error(
+            "Core setup uses Events and Outbox. Install Iggy separately after setup.",
+        ));
+    }
+
     let host_is_production = is_production_security_mode();
     if host_is_production && !plan.environment.is_production() {
         return Err(bad_request_error(

@@ -160,8 +160,10 @@ database may be created before a CLI runtime database exists.
 The typed InstallPlan records the requested Events delivery in
 `topology.event_delivery` (`outbox` by default or `iggy`). This is installation
 intent, not the authoritative persisted runtime profile. The redacted plan
-and receipts preserve the choice. CLI uses `--event-delivery outbox|iggy`;
-the Leptos setup page and HTTP plan carry the same typed choice. Historical
+and receipts preserve the choice. The first-run wizard and HTTP setup use Outbox only; Iggy is a separate
+post-setup install. The CLI can still explicitly validate a pre-admitted
+journal using `--event-delivery iggy`; this does not install the connector.
+Historical
 `outbox_iggy` is not selectable. An Iggy request needs PostgreSQL and must not
 request database creation. Iggy installation schema support is opt-in via
 the existing `iggy-schema` feature, forwarded by the server and platform CLI.
