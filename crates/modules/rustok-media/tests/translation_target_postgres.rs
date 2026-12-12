@@ -107,6 +107,60 @@ async fn concurrent_media_translation_upserts_advance_distinct_revisions() -> Te
     cleanup
 }
 
+#[tokio::test]
+#[ignore = "requires RUSTOK_MEDIA_TEST_POSTGRES_URL"]
+async fn media_usage_decodes_bigint_sum_and_isolates_tenants_postgres() -> TestResult<()> {
+    let database = TestDatabase::setup().await?;
+    let result = run_usage_contract(&database).await;
+    let cleanup = database.cleanup().await;
+    result?;
+    cleanup
+}
+
+async fn run_usage_contract(database: &TestDatabase) -> TestResult<()> {
+    let directory = tempfile::tempdir()?;
+    let storage = StorageRuntime::local(&LocalStorageConfig {
+        base_dir: directory.path().display().to_string(),
+        base_url: "/media".to_string(),
+        fsync: false,
+    })?;
+    let tenant_id = Uuid::new_v4();
+    let other_tenant = Uuid::new_v4();
+    let connection = database.connection().await?;
+    for id in [tenant_id, other_tenant] {
+        connection
+            .execute_raw(Statement::from_sql_and_values(
+                DatabaseBackend::Postgres,
+                "INSERT INTO tenants (id) VALUES ($1)",
+                [id.into()],
+            ))
+            .await?;
+    }
+    let service = MediaService::new(connection, storage);
+
+    let empty = service.usage_snapshot(tenant_id).await?;
+    assert_eq!((empty.file_count, empty.total_bytes), (0, 0));
+
+    let first = service.upload(png_upload(tenant_id)).await?;
+    let second = service.upload(png_upload(tenant_id)).await?;
+    let foreign = service.upload(png_upload(other_tenant)).await?;
+    let usage = service.usage_snapshot(tenant_id).await?;
+    assert_eq!(usage.tenant_id, tenant_id);
+    assert_eq!((usage.file_count, usage.total_bytes), (2, first.size + second.size));
+    let foreign_usage = service.usage_snapshot(other_tenant).await?;
+    assert_eq!((foreign_usage.file_count, foreign_usage.total_bytes), (1, foreign.size));
+
+    service.delete(tenant_id, first.id).await?;
+    let remaining = service.usage_snapshot(tenant_id).await?;
+    assert_eq!((remaining.file_count, remaining.total_bytes), (1, second.size));
+    service.delete(tenant_id, second.id).await?;
+    let empty = service.usage_snapshot(tenant_id).await?;
+    assert_eq!((empty.file_count, empty.total_bytes), (0, 0));
+    let foreign_usage = service.usage_snapshot(other_tenant).await?;
+    assert_eq!((foreign_usage.file_count, foreign_usage.total_bytes), (1, foreign.size));
+    Ok(())
+}
+
 async fn run_concurrent_upserts(database: &TestDatabase) -> TestResult<()> {
     let directory = tempfile::tempdir()?;
     let storage = StorageRuntime::local(&LocalStorageConfig {

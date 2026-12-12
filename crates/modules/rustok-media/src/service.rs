@@ -172,7 +172,13 @@ pub async fn load_media_usage_snapshot(
         .filter(BlobCol::TenantId.eq(tenant_id))
         .filter(BlobCol::State.eq(BlobState::Ready.as_str()))
         .select_only()
-        .column_as(sea_orm::sea_query::Expr::col(BlobCol::Size).sum(), "total")
+        // PostgreSQL SUM(bigint) returns numeric, not bigint. Keep the
+        // signed 64-bit public contract explicit on both database backends.
+        // An out-of-range sum must fail rather than truncate or saturate.
+        .column_as(
+            sea_orm::sea_query::Expr::cust("CAST(SUM(size) AS BIGINT)"),
+            "total",
+        )
         .into_tuple::<Option<i64>>()
         .one(db)
         .await?
