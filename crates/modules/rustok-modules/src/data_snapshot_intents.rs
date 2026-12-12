@@ -199,7 +199,8 @@ impl ArtifactDataSnapshotIntentService {
             return Err(SnapshotIntentError::InvalidCommand);
         }
         let request_digest = digest_json(&request).map_err(storage_error)?;
-        let transaction = self.db.begin().await.map_err(storage_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await.map_err(storage_error)?;
         configure_tenant_scope(&transaction, request.scope.tenant_id)
             .await
             .map_err(storage_error)?;

@@ -1151,6 +1151,34 @@ async fn pre_copy_cancellation_is_terminal_and_releases_only_exact_hold() {
     let mut draining = restore.clone();
     draining.context = context();
     execute(&db, hold_sql, hold(draining.context.idempotency_key, "restore")).await;
+    // Model an already admitted restore attempt. These are synthetic ledger
+    // rows, not a claim that an actual provider request has been sent.
+    let intent_id = Uuid::new_v4();
+    let effect_id = Uuid::new_v4();
+    let key = ObjectKey::chronological(
+        "module-artifact-data", ObjectZone::Objects,
+        ObjectScope::Namespace { tenant_id, owner_id, instance_id: draining.target.namespace_instance_id },
+        now, Uuid::new_v4(), "restore",
+    ).expect("reserved fixture key").to_string();
+    execute(&db, "INSERT INTO module_artifact_data_snapshot_copy_intents
+        (intent_id,tenant_id,data_owner_id,namespace_instance_id,source_namespace_instance_id,
+         snapshot_id,operation_id,operation_request_digest,request_digest,operation_kind,object_name,
+         source_storage_key,target_storage_key,digest_sha256,size_bytes,status,created_at)
+        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?8,'restore','object','private/source',?9,?8,1,'intent',?10)",
+        vec![intent_id.to_string().into(),tenant_id.to_string().into(),owner_id.to_string().into(),
+             draining.target.namespace_instance_id.to_string().into(),snapshot.scope.namespace_instance_id.to_string().into(),
+             snapshot.snapshot_id.to_string().into(),draining.context.idempotency_key.to_string().into(),
+             digest.clone().into(),key.clone().into(),now.into()]).await;
+    execute(&db, "INSERT INTO module_artifact_data_physical_keys
+        (storage_key,tenant_id,data_owner_id,namespace_instance_id,state)
+        VALUES (?1,?2,?3,?4,'reserved')",
+        vec![key.into(),tenant_id.to_string().into(),owner_id.to_string().into(),
+             draining.target.namespace_instance_id.to_string().into()]).await;
+    let effect_sql = "INSERT INTO module_artifact_data_snapshot_put_effects
+        (effect_id,tenant_id,intent_id,started_at) VALUES (?1,?2,?3,?4)";
+    let effect_values = |id: Uuid| vec![id.to_string().into(),tenant_id.to_string().into(),
+        intent_id.to_string().into(),now.into()];
+    execute(&db, effect_sql, effect_values(effect_id)).await;
     let request = ArtifactDataRestoreCancelRequest {
         restore: draining.clone(), context: context(), reason: "Close restore copy admission".into(),
     };
@@ -1160,6 +1188,14 @@ async fn pre_copy_cancellation_is_terminal_and_releases_only_exact_hold() {
     wrong.context.idempotency_key = Uuid::new_v4();
     assert_eq!(service.begin_restore_cancellation(wrong).await, Err(ArtifactDataError::IdempotencyConflict));
     assert_eq!(service.restore(draining.clone()).await, Err(ArtifactDataError::RestorePrecondition));
+    // Existing terminal settlement is allowed; only new admissions close.
+    assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_snapshot_put_effects
+        WHERE returned_at IS NULL AND reconciled_at IS NULL").await, 1);
+    execute(&db, "UPDATE module_artifact_data_snapshot_put_effects SET returned_at=?1,outcome='success'
+        WHERE effect_id=?2",vec![now.into(),effect_id.to_string().into()]).await;
+    assert!(db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+        effect_sql,effect_values(Uuid::new_v4()))).await
+        .expect_err("closed hold must reject new PUT").to_string().contains("Restore PUT admission is closed"));
     assert!(service.cancel_restore_before_copy(request).await.is_err());
     assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_snapshot_holds
         WHERE holder_kind='restore' AND released_at IS NULL AND drain_cancel_id IS NOT NULL").await, 1);
