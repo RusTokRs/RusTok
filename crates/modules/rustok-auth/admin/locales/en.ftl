@@ -399,3 +399,4 @@ users-invites-defaultRole = Default (Customer)
 users-invites-rolesLoading = Checking which roles can be invited…
 users-invites-rolesUnavailable = Role choices are unavailable. You can still request a default Customer invite.
 users-invites-roleUnavailable = This role is not available. Choose another role or reopen the form.
+users-detail-accessDenied = You do not have permission to read this user.

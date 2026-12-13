@@ -399,3 +399,4 @@ users-invites-defaultRole = По умолчанию (Customer)
 users-invites-rolesLoading = Проверяем, какие роли можно выдавать через приглашения…
 users-invites-rolesUnavailable = Список ролей недоступен. Можно запросить обычное приглашение для Customer.
 users-invites-roleUnavailable = Эта роль недоступна. Выберите другую роль или откройте форму заново.
+users-detail-accessDenied = У вас нет разрешения на просмотр этого пользователя.

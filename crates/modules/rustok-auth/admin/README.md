@@ -211,3 +211,5 @@ delivery is not inferred from a static status badge.
 ## Documentation
 
 - See [platform docs](../../../../docs/index.md).
+
+User details requires the effective `users:read` grant before issuing a read. The displayed result and edit/delete intents are bound to the exact requested route, ready Auth generation and observed tenant/session scope. A retained resource value from a previous route or generation cannot populate the current details page. These client checks are presentation and intent fences, not server authorization.

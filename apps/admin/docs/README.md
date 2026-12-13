@@ -394,3 +394,5 @@ invalid or duplicate route segments and duplicate component IDs. Invalid admin s
 Runtime registry registration rejects duplicate ownership rather than selecting the
 first registered route. Installed build selection and tenant availability remain
 separate; this does not convert hardwired packages to removable Cargo features.
+
+Direct authenticated Auth routes (`/users`, `/users/:id`, `/apps`, `/profile`, `/security`) use the same tenant module availability decision. A failed decision offers native document reload in scriptless SSR; owner permissions remain independently authoritative.
