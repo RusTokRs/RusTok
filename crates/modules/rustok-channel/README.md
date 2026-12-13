@@ -174,6 +174,11 @@ changing the default, generation or bindings. After Auth commits, retry the
 whole Channel command. The PostgreSQL contention regression is authored but
 not executed. These fences protect the named owner write paths; they do not
 certify arbitrary direct SQL or all cross-owner cascade orders.
+Embedded Pricing authoring uses the Channel-owned write-identity admission
+seam: PostgreSQL rechecks the observed tenant/UUID/slug and pins both parent
+identities with KEY SHARE NOWAIT until the consumer transaction settles.
+The read-only identity resolver remains nonlocking. This is not a permanent
+reference-retention policy; later Channel deletion is still permitted.
 Target create/update requests may supply the observed target state and primary
 identity. A stale target edit or promotion returns a conflict before DML;
 non-primary edits do not require an unchanged primary. Requests without the

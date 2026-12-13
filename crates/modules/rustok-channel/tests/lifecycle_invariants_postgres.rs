@@ -69,6 +69,7 @@ async fn channel_lifecycle_invariants_hold_on_postgres() -> TestResult {
         verify_tenant_parent_precedes_channel_locks(&db).await?;
         verify_oauth_bind_rechecks_app_after_deactivation(&db).await?;
         verify_channel_delete_rejects_pending_oauth_cascade(&db).await?;
+        verify_consumer_identity_write_fence(&db).await?;
         verify_binding_replay_preserves_generation(&db).await?;
         verify_policy_rule_write_order(&db).await?;
         verify_policy_activation_locks_before_generation(&db, false).await?;
@@ -750,6 +751,71 @@ async fn verify_channel_delete_rejects_pending_oauth_cascade(
             .id,
         successor_id
     );
+    Ok(())
+}
+
+async fn verify_consumer_identity_write_fence(db: &DatabaseConnection) -> TestResult {
+    let tenant = Uuid::new_v4();
+    seed_tenant(db, tenant, "consumer-identity-fence").await?;
+    let service = ChannelService::new(db.clone());
+    let channel_id = service
+        .create_channel(CreateChannelInput {
+            tenant_id: tenant,
+            slug: "consumer".into(),
+            name: "Consumer".into(),
+            settings: None,
+        })
+        .await?
+        .id;
+
+    let consumer = db.begin().await?;
+    let identity = ChannelService::resolve_channel_identity_for_write_in_tx(
+        &consumer, tenant, None, Some("consumer"),
+    )
+    .await?
+    .ok_or("missing admitted identity")?;
+    assert_eq!(identity.id, channel_id);
+    assert_eq!(identity.slug, "consumer");
+
+    // The consumer retains the referenced key through its own commit.
+    let competing = db.begin().await?;
+    let lock = competing.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT id FROM channels WHERE id = $1 FOR UPDATE NOWAIT",
+        [channel_id.into()],
+    )).await;
+    assert!(lock.is_err());
+    competing.rollback().await?;
+    consumer.commit().await?;
+
+    let deleting = db.begin().await?;
+    deleting.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "DELETE FROM channels WHERE id = $1",
+        [channel_id.into()],
+    )).await?;
+    let consumer = db.begin().await?;
+    assert!(ChannelService::resolve_channel_identity_for_write_in_tx(
+        &consumer, tenant, None, None,
+    ).await?.is_none());
+    let refused = tokio::time::timeout(
+        Duration::from_secs(3),
+        ChannelService::resolve_channel_identity_for_write_in_tx(
+            &consumer, tenant, Some(channel_id), Some("consumer"),
+        ),
+    ).await?;
+    assert!(matches!(refused, Err(ChannelError::Conflict(_))));
+    consumer.rollback().await?;
+    deleting.commit().await?;
+
+    let retry = db.begin().await?;
+    assert!(matches!(
+        ChannelService::resolve_channel_identity_for_write_in_tx(
+            &retry, tenant, Some(channel_id), None,
+        ).await,
+        Err(ChannelError::Validation(_))
+    ));
+    retry.rollback().await?;
     Ok(())
 }
 

@@ -685,7 +685,8 @@ impl PricingService {
         };
 
         let resolved_channel =
-            resolve_channel_identity(txn, tenant_id, channel_id, channel_slug.as_deref()).await?;
+            resolve_channel_identity_for_write(txn, tenant_id, channel_id, channel_slug.as_deref())
+                .await?;
         let scope = if price_list_id.is_none() {
             super::queries::base_price_channel_filter(resolved_channel.as_ref())
         } else {
@@ -872,7 +873,7 @@ impl PricingService {
             let normalized_currency = normalize_resolution_currency(&price_input.currency_code)?;
             let normalized_channel_slug =
                 normalize_channel_slug(price_input.channel_slug.as_deref());
-            let resolved_channel = resolve_channel_identity(
+            let resolved_channel = resolve_channel_identity_for_write(
                 &txn,
                 tenant_id,
                 price_input.channel_id,

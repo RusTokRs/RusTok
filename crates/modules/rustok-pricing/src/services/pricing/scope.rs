@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 use rustok_channel::{ChannelError, ChannelIdentity, ChannelService};
 use rustok_commerce_foundation::error::{CommerceError, CommerceResult};
+use rustok_core::error::{ErrorKind, RichError};
 
 use super::resolution::{self, ResolutionError};
 use super::types::normalize_channel_slug;
@@ -20,7 +21,7 @@ pub(crate) async fn resolve_channel_id_in_tx(
     channel_id: Option<Uuid>,
     channel_slug: Option<&str>,
 ) -> CommerceResult<Option<Uuid>> {
-    resolve_channel_identity(txn, tenant_id, channel_id, channel_slug)
+    resolve_channel_identity_for_write(txn, tenant_id, channel_id, channel_slug)
         .await
         .map(|channel| channel.map(|model| model.id))
 }
@@ -33,7 +34,7 @@ pub(crate) async fn resolve_channel_scope_in_tx(
     channel_id: Option<Uuid>,
     channel_slug: Option<&str>,
 ) -> CommerceResult<Option<(Uuid, String)>> {
-    resolve_channel_identity(txn, tenant_id, channel_id, channel_slug)
+    resolve_channel_identity_for_write(txn, tenant_id, channel_id, channel_slug)
         .await
         .map(|channel| channel.map(|model| (model.id, model.slug)))
 }
@@ -53,11 +54,36 @@ pub(crate) async fn resolve_channel_identity<C: ConnectionTrait>(
         normalized_slug.as_deref(),
     )
     .await
-    .map_err(|error| match error {
+    .map_err(map_channel_error)
+}
+
+/// Keep the owner identity alive until the Pricing write commits.
+pub(crate) async fn resolve_channel_identity_for_write(
+    txn: &DatabaseTransaction,
+    tenant_id: Uuid,
+    channel_id: Option<Uuid>,
+    channel_slug: Option<&str>,
+) -> CommerceResult<Option<ChannelIdentity>> {
+    let normalized_slug = normalize_channel_slug(channel_slug);
+    ChannelService::resolve_channel_identity_for_write_in_tx(
+        txn,
+        tenant_id,
+        channel_id,
+        normalized_slug.as_deref(),
+    )
+    .await
+    .map_err(map_channel_error)
+}
+
+fn map_channel_error(error: ChannelError) -> CommerceError {
+    match error {
         ChannelError::Validation(message) => CommerceError::Validation(message),
+        ChannelError::Conflict(message) => RichError::new(ErrorKind::Conflict, message)
+            .with_error_code("PRICING_CHANNEL_WRITE_CONFLICT")
+            .into(),
         ChannelError::Database(db_error) => CommerceError::Database(db_error),
         other => CommerceError::Validation(other.to_string()),
-    })
+    }
 }
 
 pub(crate) async fn validate_channel_scope_in_tx(

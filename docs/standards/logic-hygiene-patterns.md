@@ -1893,6 +1893,19 @@ The PostgreSQL regression holds an uncommitted Auth cascade, requires prompt
 conflict with unchanged committed default/generation/binding, then commits
 Auth and retries Channel deletion. Source regression authored, unrun.
 
+### P-LOCK-ORDER for consumer identity admission
+
+A consumer that stores a foreign owner identity must not treat a nonlocking
+lookup as a write-time guarantee. Pricing's co-located Channel reference
+admission rechecks the exact tenant/UUID/slug under PostgreSQL KEY SHARE
+NOWAIT on both tenant and Channel parents before persisting any scoped
+price. This prevents a concurrent destructive writer from invalidating the
+admission before commit while avoiding waits under Pricing's own locks.
+Ordinary reads stay nonlocking; later deletion remains an independent owner
+decision, not a new cascade. SQLite retains snapshot/write serialization.
+Detect with `rg -n 'resolve_channel_identity_for_write' crates/modules/rustok-{channel,pricing}/src`.
+PostgreSQL source contention regression authored, unrun.
+
 ### P-LOCK-ORDER in delivery profile changes
 
 An Outbox drain can succeed on a partially provisioned database. A separate

@@ -233,8 +233,14 @@ unscoped list still stores two NULLs. Existing price-list scopes are not
 rewritten by migration. A newly authored paired scope cannot silently match a
 new Channel UUID merely because its slug was reused after deletion. This is
 admission at write time, not a foreign-key cascade or a permanent Channel
-existence guarantee. Source regressions cover owner admission and scope
-propagation; execution remains pending.
+existence guarantee. PostgreSQL write admission now rechecks and pins the
+Channel identity and its tenant through commit, including direct single and
+batch base prices, inherited override scope and price-list create/scope
+changes. A concurrent key mutation or deletion is a whole-command
+`PRICING_CHANNEL_WRITE_CONFLICT`; unscoped writes and ordinary identity
+reads do not acquire this fence. SQLite retains its transaction snapshot
+and writer semantics. Source regressions cover owner admission, scope
+propagation and the Channel contention fence; execution remains pending.
 
 Direct embedded Pricing base-price authoring advances the Product-owned Variant
 predecessor using its co-located transaction seam; the exact PriceUpdated envelope

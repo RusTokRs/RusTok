@@ -3014,6 +3014,54 @@ impl ChannelService {
             .ok_or(ChannelError::NotFound(channel_id))
     }
 
+    /// Admits a Channel identity for a co-located consumer write transaction.
+    /// PostgreSQL pins both FK-parent identities until commit without waiting
+    /// for a competing destructive writer under the consumer's own row locks.
+    /// This guarantees admission through commit, not perpetual existence.
+    pub async fn resolve_channel_identity_for_write_in_tx(
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        channel_id: Option<Uuid>,
+        channel_slug: Option<&str>,
+    ) -> ChannelResult<Option<ChannelIdentity>> {
+        let identity =
+            Self::resolve_channel_identity_in_conn(txn, tenant_id, channel_id, channel_slug)
+                .await?;
+        let Some(identity) = identity else {
+            return Ok(None);
+        };
+        let backend = txn.get_database_backend();
+        if backend == DbBackend::Postgres {
+            // Recheck the entire observed identity under lock: the original
+            // nonlocking read may have raced with deletion or key movement.
+            txn.query_one_raw(Statement::from_sql_and_values(
+                backend,
+                "SELECT c.id FROM channels c JOIN tenants t ON t.id = c.tenant_id
+                 WHERE c.tenant_id = $1 AND c.id = $2 AND c.slug = $3
+                 FOR KEY SHARE OF t, c NOWAIT",
+                [tenant_id.into(), identity.id.into(), identity.slug.clone().into()],
+            ))
+            .await
+            .map_err(|error| {
+                if PostgresTransactionConflict::classify(backend, &error).is_some() {
+                    ChannelError::Conflict(
+                        "Channel identity is being modified. Retry the entire write.".into(),
+                    )
+                } else {
+                    ChannelError::Database(error)
+                }
+            })?
+            .ok_or_else(|| {
+                ChannelError::Conflict(
+                    "Channel identity changed before write admission. Reload and retry.".into(),
+                )
+            })?;
+        }
+        // SQLite cannot commit an upgrade of a read snapshot invalidated by a
+        // competing writer; existing consumer transactions retain that contract.
+        Ok(Some(identity))
+    }
+
     /// Resolves a tenant-scoped channel identity (`id`, `slug`) on any database connection
     /// or transaction without exposing `channel` entities to external modules.
     pub async fn resolve_channel_identity_in_conn<C: ConnectionTrait>(
