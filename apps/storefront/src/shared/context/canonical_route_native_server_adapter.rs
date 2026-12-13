@@ -1,11 +1,9 @@
 use leptos::prelude::*;
 
 use super::canonical_route::ResolvedCanonicalRoute;
-use crate::shared::api::configured_tenant_slug;
 
 #[server(prefix = "/api/fn", endpoint = "storefront/resolve-canonical-route")]
 pub(crate) async fn resolve_canonical_route(
-    tenant_slug: String,
     locale: String,
     route: String,
 ) -> Result<Option<ResolvedCanonicalRoute>, ServerFnError> {
@@ -14,24 +12,12 @@ pub(crate) async fn resolve_canonical_route(
         use leptos::prelude::expect_context;
         use rustok_content::SharedCanonicalRouteResolver;
         use rustok_core::ModuleRuntimeExtensions;
-        use rustok_tenant::TenantService;
 
-        let configured = configured_tenant_slug().ok_or_else(|| {
-            ServerFnError::new(
-                "storefront canonical-route server function requires a configured host tenant",
-            )
-        })?;
-        if tenant_slug.trim() != configured {
-            return Err(ServerFnError::new(
-                "storefront canonical-route tenant does not match the configured host tenant",
-            ));
-        }
-
-        let runtime = expect_context::<rustok_api::HostRuntimeContext>();
-        let tenant = TenantService::new(runtime.db_clone())
-            .get_tenant_by_slug(tenant_slug.as_str())
+        // Use the same middleware-resolved tenant as the storefront document and module policy.
+        let tenant = leptos_axum::extract::<rustok_api::TenantContext>()
             .await
             .map_err(ServerFnError::new)?;
+        let runtime = expect_context::<rustok_api::HostRuntimeContext>();
         let extensions = runtime
             .shared_get::<std::sync::Arc<ModuleRuntimeExtensions>>()
             .ok_or_else(|| {
@@ -62,7 +48,7 @@ pub(crate) async fn resolve_canonical_route(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (tenant_slug, locale, route);
+        let _ = (locale, route);
         Err(ServerFnError::new(
             "storefront/resolve-canonical-route requires the `ssr` feature",
         ))

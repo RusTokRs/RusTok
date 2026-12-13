@@ -312,10 +312,28 @@ fn build_request_facts(
     settings: &RustokSettings,
     extensions: &Extensions,
 ) -> Result<RequestFacts, axum::http::StatusCode> {
-    let oauth_app_id = extensions
-        .get::<crate::extractors::auth::HttpUserAdmission>()
-        .and_then(|admission| admission.current_user())
-        .and_then(|user| user.oauth_app_id());
+    // The host has already selected the tenant. Channel may consume Auth
+    // evidence from that scope, but must never reinterpret foreign evidence
+    // as a local routing hint, including on custom router paths.
+    if extensions
+        .get::<AuthContextExtension>()
+        .is_some_and(|auth| auth.0.tenant_id != tenant_id)
+    {
+        return Err(axum::http::StatusCode::FORBIDDEN);
+    }
+    let oauth_app_id = match extensions.get::<crate::extractors::auth::HttpUserAdmission>() {
+        Some(crate::extractors::auth::HttpUserAdmission::Authenticated {
+            user,
+            tenant_context_id,
+            ..
+        }) => {
+            if *tenant_context_id != Some(tenant_id) || user.user.tenant_id != tenant_id {
+                return Err(axum::http::StatusCode::FORBIDDEN);
+            }
+            user.oauth_app_id()
+        }
+        _ => None,
+    };
 
     build_request_facts_for_context(
         tenant_id,
@@ -565,7 +583,7 @@ fn cache_host_component(value: &str) -> ChannelCacheHost {
 
 fn bounded_channel_selector(value: &str) -> Option<String> {
     let value = value.trim();
-    if value.is_empty() || value.chars().count() > CHANNEL_SLUG_MAX_CHARS {
+    if value.is_empty() || value.contains('\0') || value.chars().count() > CHANNEL_SLUG_MAX_CHARS {
         return None;
     }
     Some(value.to_owned())

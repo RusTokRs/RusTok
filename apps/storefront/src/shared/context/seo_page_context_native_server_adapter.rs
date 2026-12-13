@@ -7,11 +7,9 @@ use super::seo_page_context::{
     ResolvedSeoStructuredDataBlock, ResolvedSeoTwitterCard, ResolvedSeoVerification,
     ResolvedSeoVerificationTag,
 };
-use crate::shared::api::configured_tenant_slug;
 
 #[server(prefix = "/api/fn", endpoint = "storefront/seo-page-context")]
 pub(crate) async fn resolve_seo_page_context(
-    tenant_slug: String,
     locale: String,
     route: String,
 ) -> Result<Option<ResolvedSeoPageContext>, ServerFnError> {
@@ -19,25 +17,15 @@ pub(crate) async fn resolve_seo_page_context(
     {
         use leptos::prelude::expect_context;
         use rustok_core::ModuleRuntimeExtensions;
-        use rustok_tenant::TenantService;
 
-        let configured = configured_tenant_slug().ok_or_else(|| {
-            ServerFnError::new("storefront SEO server function requires a configured host tenant")
-        })?;
-        if tenant_slug.trim() != configured {
-            return Err(ServerFnError::new(
-                "storefront SEO tenant does not match the configured host tenant",
-            ));
-        }
-
+        // Use the same middleware-resolved tenant as the storefront document and module policy.
+        let tenant = leptos_axum::extract::<rustok_api::TenantContext>()
+            .await
+            .map_err(ServerFnError::new)?;
         let runtime = expect_context::<rustok_api::HostRuntimeContext>();
         let request_context = leptos_axum::extract::<rustok_api::RequestContext>()
             .await
             .ok();
-        let tenant = TenantService::new(runtime.db_clone())
-            .get_tenant_by_slug(tenant_slug.as_str())
-            .await
-            .map_err(ServerFnError::new)?;
 
         let extensions = runtime
             .shared_get::<std::sync::Arc<ModuleRuntimeExtensions>>()
@@ -49,18 +37,9 @@ pub(crate) async fn resolve_seo_page_context(
         let service =
             rustok_seo::SeoRoutingService::from_runtime_extensions(runtime.db_clone(), &extensions)
                 .map_err(|err| ServerFnError::new(err.to_string()))?;
-        let default_locale = tenant.default_locale.clone();
         let resolved = service
             .resolve_page_context_for_channel(
-                &rustok_api::TenantContext {
-                    id: tenant.id,
-                    name: tenant.name,
-                    slug: tenant.slug,
-                    domain: tenant.domain,
-                    settings: tenant.settings,
-                    default_locale,
-                    is_active: tenant.is_active,
-                },
+                &tenant,
                 locale.as_str(),
                 route.as_str(),
                 request_context
@@ -177,7 +156,7 @@ pub(crate) async fn resolve_seo_page_context(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (tenant_slug, locale, route);
+        let _ = (locale, route);
         Err(ServerFnError::new(
             "storefront/seo-page-context requires the `ssr` feature",
         ))

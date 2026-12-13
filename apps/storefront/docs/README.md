@@ -74,10 +74,12 @@ route facade and perform only HTTP composition in the host.
   when that tenant changes. These values are public routing hints, never credentials or authority;
   the server still resolves and authorizes tenant scope. Missing, overlong or embedded-control
   configuration fails closed before mounting auth; other invalid slugs are rejected by the server.
-  A foreign browser auth tenant is not replaced. Native SSR continues using
-  its runtime environment and middleware-resolved tenant. Actual WASM build, GraphQL tenant routing,
-  auth mismatch, SSR, hydration and browser retry require verification. Distinct canonical route
-  resolution and module-owned route handlers are not covered.
+  A foreign browser auth tenant is not replaced. Native SEO and canonical-route reads use the
+  middleware-resolved `TenantContext`, just like the module policy; they do not accept a tenant
+  slug argument or select a tenant from the process environment. Missing request tenant context
+  fails the native read. The CSR GraphQL adapters still require the configured tenant routing hint.
+  Actual WASM build, GraphQL tenant routing, auth mismatch, SSR, hydration and browser retry
+  require verification, including cross-tenant SEO and redirect isolation.
 - Generated search mount uses host-owned `SearchStorefrontComposition`: the adapter checks tenant enablement of the `product` module, passes `UiRouteContext.locale` to a public-safe product metadata helper, and maps owner DTO to search props without moving product/search domain logic into the host.
 - Module-owned storefront packages must build generic module links through `UiRouteContext::module_route_base()`. Owner-specific canonical route families may be emitted by the owner module package when the route contract requires a different path.
 - Module-owned storefront packages do not define their own locale negotiation policy; the effective locale comes from the host/runtime contract.
@@ -142,6 +144,12 @@ The GraphQL path remains a working and supported headless contract for module-ow
 
 - Canonical and alias state is stored in backend/domain layers, not in the storefront host.
 - Storefront uses SEO preflight before rendering a generic module page: it first reads `SeoPageContext`, and the canonical-only path remains a fallback branch.
+- All host document redirects, including SEO 301/302/307/308 and canonical fallback, are
+  private/no-store: their decisions depend on the current tenant, channel, locale and owner
+  state. Invalid redirect status or HTTP Location values return private 503.
+  Generic shell/module HTML is also private/no-store, even without a CSP nonce.
+  Only the existing canonical Pages composition contract allows private revalidation
+  for eligible anonymous nonce-free documents. Static resources are unaffected.
 - Forum topic route admission is separate from SEO composition: `rustok-forum-storefront` returns only visibility-admitted `CANONICAL` or `REDIRECT` DTOs, and the host applies private `308`, `404` or `503` responses before rendering.
 - Forum `GONE` remains hidden and collapses to the same public `404` as missing or non-visible content until an owner-approved visibility snapshot exists.
 - Consume policy is build-profile-selected: Leptos monolith/hydrate uses native `#[server]`, headless/CSR uses GraphQL, and transport errors do not automatically switch from native execution to GraphQL.

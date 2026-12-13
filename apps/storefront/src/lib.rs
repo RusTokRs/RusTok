@@ -112,7 +112,7 @@ use axum::http::{
 #[cfg(feature = "ssr")]
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 #[cfg(feature = "ssr")]
-use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum::response::{Html, IntoResponse, Response};
 #[cfg(feature = "ssr")]
 use axum::{Extension, Router, extract::Path, routing::get};
 #[cfg(feature = "ssr")]
@@ -241,7 +241,7 @@ fn policy_document_response(
     csp_nonce: Option<&CspNonce>,
 ) -> Response {
     match result {
-        Ok(html) => storefront_html_response(html, csp_nonce.is_some()),
+        Ok(html) => storefront_html_response(html),
         Err(()) => {
             let mut response =
                 Html(render_policy_error_document(locale, csp_nonce)).into_response();
@@ -322,13 +322,10 @@ async fn render_shell_with_modules(
 }
 
 #[cfg(feature = "ssr")]
-fn storefront_html_response(html: String, has_nonce: bool) -> Response {
+fn storefront_html_response(html: String) -> Response {
+    // Only the canonical Pages composition path has an explicit revalidation contract.
     let mut response = Html(html).into_response();
-    if has_nonce {
-        response
-            .headers_mut()
-            .insert(CACHE_CONTROL, HeaderValue::from_static(PRIVATE_NO_STORE));
-    }
+    mark_private(&mut response);
     response
 }
 
@@ -585,7 +582,6 @@ async fn render_canonical_pages_response(
 ) -> Response {
     let seo_context = match fetch_seo_page_context(locale, route_segment, &query_params).await {
         Ok(Some(resolved)) => {
-            let _has_redirect = resolved.route.redirect.is_some();
             if let Some(redirect) = resolved.route.redirect.as_ref() {
                 return redirect_response(redirect.target_url.as_str(), Some(redirect.status_code));
             }
@@ -673,15 +669,7 @@ fn not_modified_composition_response(etag: &str) -> Response {
 
 #[cfg(feature = "ssr")]
 fn private_permanent_redirect(location: &str) -> Response {
-    (
-        StatusCode::PERMANENT_REDIRECT,
-        [
-            (LOCATION, location.to_string()),
-            (CACHE_CONTROL, PRIVATE_NO_STORE.to_string()),
-        ],
-        "",
-    )
-        .into_response()
+    redirect_response(location, Some(308))
 }
 
 #[cfg(feature = "ssr")]
@@ -779,10 +767,9 @@ async fn render_module_page_response(
         Err(err) => {
             tracing::warn!("failed to resolve SEO page context for storefront SSR: {err}");
             match fetch_canonical_route(locale, route_segment, &query_params).await {
-                Ok(Some(resolved)) if resolved.redirect_required => Redirect::permanent(
+                Ok(Some(resolved)) if resolved.redirect_required => private_permanent_redirect(
                     build_redirect_location(&resolved, locale_path_prefix, &query_params).as_str(),
-                )
-                .into_response(),
+                ),
                 _ => policy_document_response(
                     render_module_page_with_nonce(
                         locale,
@@ -803,20 +790,34 @@ async fn render_module_page_response(
 
 #[cfg(feature = "ssr")]
 fn redirect_response(location: &str, status_code: Option<i32>) -> Response {
-    match status_code.unwrap_or(308) {
-        301 => (
-            axum::http::StatusCode::MOVED_PERMANENTLY,
-            [(axum::http::header::LOCATION, location)],
-        )
-            .into_response(),
-        302 => (
-            axum::http::StatusCode::FOUND,
-            [(axum::http::header::LOCATION, location)],
-        )
-            .into_response(),
-        307 => Redirect::temporary(location).into_response(),
-        _ => Redirect::permanent(location).into_response(),
-    }
+    let status = match status_code.unwrap_or(308) {
+        301 => StatusCode::MOVED_PERMANENTLY,
+        302 => StatusCode::FOUND,
+        307 => StatusCode::TEMPORARY_REDIRECT,
+        308 => StatusCode::PERMANENT_REDIRECT,
+        _ => {
+            tracing::warn!("storefront received an unsupported redirect status");
+            return private_status_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Storefront redirect is temporarily unavailable",
+            );
+        }
+    };
+    let location = match HeaderValue::from_str(location) {
+        Ok(value) if !location.trim().is_empty() => value,
+        _ => {
+            tracing::warn!("storefront received an invalid redirect header");
+            return private_status_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Storefront redirect is temporarily unavailable",
+            );
+        }
+    };
+    // Redirects vary by current tenant, channel, locale and owner admission.
+    // Even permanent redirect status codes must not outlive that decision.
+    let mut response = (status, [(LOCATION, location)]).into_response();
+    mark_private(&mut response);
+    response
 }
 
 #[cfg(feature = "ssr")]
@@ -1303,6 +1304,34 @@ mod tests {
     use rustok_web::CspNonce;
     use std::collections::HashMap;
 
+    #[tokio::test]
+    async fn native_route_reads_reject_missing_request_tenant_before_runtime_access() {
+        use leptos::prelude::*;
+        use crate::shared::context::{
+            canonical_route::fetch_canonical_route_server,
+            seo_page_context::fetch_seo_page_context_server,
+        };
+
+        let owner = Owner::new();
+        let future = owner.with(|| {
+            let (parts, _) = axum::http::Request::new(()).into_parts();
+            provide_context(parts);
+            leptos::reactive::computed::ScopedFuture::new(async {
+                assert!(
+                    fetch_canonical_route_server("en".into(), "/modules/blog".into())
+                        .await
+                        .is_err()
+                );
+                assert!(
+                    fetch_seo_page_context_server("en".into(), "/modules/blog".into())
+                        .await
+                        .is_err()
+                );
+            })
+        });
+        future.await;
+    }
+
     fn route_decision(disposition: StorefrontPageRouteDisposition) -> StorefrontPageRouteDecision {
         StorefrontPageRouteDecision {
             disposition,
@@ -1436,6 +1465,35 @@ mod tests {
                 Some("private, no-store")
             );
         }
+    }
+
+    #[test]
+    fn storefront_redirects_preserve_status_and_never_allow_caching() {
+        for (code, status) in [
+            (Some(301), StatusCode::MOVED_PERMANENTLY),
+            (Some(302), StatusCode::FOUND),
+            (Some(307), StatusCode::TEMPORARY_REDIRECT),
+            (Some(308), StatusCode::PERMANENT_REDIRECT),
+            (None, StatusCode::PERMANENT_REDIRECT),
+        ] {
+            let response = super::redirect_response("/en/modules/blog", code);
+            assert_eq!(response.status(), status);
+            assert_eq!(response.headers()[LOCATION], "/en/modules/blog");
+            assert_eq!(response.headers()[CACHE_CONTROL], "private, no-store");
+        }
+        for (location, code) in [("", Some(308)), ("/bad\r\n", Some(301)), ("/ok", Some(200))] {
+            let response = super::redirect_response(location, code);
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+            assert!(!response.headers().contains_key(LOCATION));
+            assert_eq!(response.headers()[CACHE_CONTROL], "private, no-store");
+        }
+    }
+
+    #[test]
+    fn generic_storefront_documents_without_nonce_are_not_cacheable() {
+        let response = storefront_html_response("<html></html>".into());
+        assert_eq!(response.headers()[CACHE_CONTROL], "private, no-store");
+        assert!(!response.headers().contains_key(ETAG));
     }
 
     #[test]
@@ -1579,7 +1637,7 @@ mod tests {
         .await;
         assert_landing_nonce(&html, &nonce);
         assert!(!opening_tag(&html, "data-untrusted=\"true\"").contains("nonce="));
-        let response = storefront_html_response(html, true);
+        let response = storefront_html_response(html);
         assert_eq!(response.headers()[CACHE_CONTROL], "private, no-store");
         assert!(response.headers().get(ETAG).is_none());
     }
@@ -1636,7 +1694,7 @@ mod tests {
         assert!(!html.contains("data-render-error=\"true\""));
         assert_landing_nonce(&html, &nonce);
         assert!(html.contains("Ссылка для покупки неполна"));
-        let response = storefront_html_response(html, true);
+        let response = storefront_html_response(html);
         assert_eq!(response.headers()[CACHE_CONTROL], "private, no-store");
         assert!(response.headers().get(ETAG).is_none());
     }

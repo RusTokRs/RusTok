@@ -365,8 +365,17 @@ HttpOnly refresh envelope, with bounded same-operation retry. Admin SSR
 middleware uses the shared Auth SSR adapter, excludes Auth server functions,
 health/assets/installer and non-navigation reads, does not overwrite a
 handler's cookie update, and marks credential-bearing HTML private/no-store.
+The standalone security middleware also makes nonce-bearing HTML private/no-store
+regardless of credential or speculative-navigation state, removing validators.
+Static CSS/JS/WASM assets retain their own cache policy. Preview responses
+preserve existing Vary dimensions when adding Cookie and Authorization.
 Explicit Page Builder preview/intents and cookie-consuming native POST calls
 retain snapshot admission; explicit bearer requests never exchange the cookie.
+Cookie-consuming POST requests must have exactly one `Sec-Fetch-Site: same-origin`
+before the middleware exchanges a refresh credential. Missing, foreign or duplicate
+metadata cannot trigger rotation; handler-specific CSRF validation is still required.
+Native Auth login, registration, refresh and logout enforce the same origin admission
+inside the Auth-owned adapter before upstream IO.
 Old bare-cookie sessions require coordinated revocation and reauthentication.
 Mounted SSR/hydration, response-loss and out-of-order cookie tests are pending.
 See [Auth UI](../../../crates/modules/rustok-auth/ui/README.md).

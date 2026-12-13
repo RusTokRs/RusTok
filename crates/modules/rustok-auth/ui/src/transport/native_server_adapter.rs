@@ -31,9 +31,15 @@ use serde::Deserialize;
 
 #[cfg(feature = "ssr")]
 async fn request_headers() -> Result<axum::http::HeaderMap, ServerFnError> {
-    leptos_axum::extract::<axum::http::HeaderMap>()
+    let headers = leptos_axum::extract::<axum::http::HeaderMap>()
         .await
-        .map_err(ServerFnError::new)
+        .map_err(ServerFnError::new)?;
+    // These four native RPCs issue, rotate or clear the browser's BFF cookie.
+    // Check before upstream IO, including login/register with no existing cookie.
+    if !crate::ui::leptos::ssr::is_same_origin_rpc(&headers) {
+        return Err(ServerFnError::new("HTTP error: 403"));
+    }
+    Ok(headers)
 }
 
 #[cfg(feature = "ssr")]

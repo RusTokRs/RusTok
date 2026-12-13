@@ -535,6 +535,85 @@ async fn direct_writes_enforce_default_activity_and_target_tenant_scope() {
 }
 
 #[tokio::test]
+async fn rule_tenant_scope_migration_round_trip() {
+    let db = setup_channel_db().await;
+    let tenant = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    seed_tenant(&db, tenant, "rule-scope").await;
+    seed_tenant(&db, other, "rule-scope-other").await;
+    let service = ChannelService::new(db.clone());
+    let mut channels = Vec::new();
+    for (tenant_id, slug) in [(tenant, "default"), (tenant, "target"), (other, "foreign-default"), (other, "foreign-target")] {
+        channels.push(service.create_channel(CreateChannelInput {
+            tenant_id, slug: slug.into(), name: slug.into(), settings: None,
+        }).await.unwrap());
+    }
+    let target = channels[1].id;
+    let foreign = channels[3].id;
+    let policy = service.create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
+        tenant_id: tenant, slug: "policy".into(), name: "Policy".into(), is_active: false,
+    }).await.unwrap();
+    let foreign_policy = service.create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
+        tenant_id: other, slug: "foreign-policy".into(), name: "Policy".into(), is_active: false,
+    }).await.unwrap();
+    let rule = service.create_resolution_rule(policy.id, CreateChannelResolutionRuleInput {
+        priority: 10, is_active: true,
+        definition: ChannelResolutionRuleDefinition {
+            predicates: vec![ResolutionPredicate::HostEquals("rule.example.test".into())],
+            action: ResolutionAction::ResolveToChannel { channel_id: target },
+        },
+    }).await.unwrap();
+    for (sql, value, id) in [
+        ("UPDATE channel_resolution_policy_rules SET action_channel_id = ? WHERE id = ?", foreign, rule.id),
+        ("UPDATE channel_resolution_policy_rules SET policy_set_id = ? WHERE id = ?", foreign_policy.id, rule.id),
+        ("UPDATE channel_resolution_policy_rules SET tenant_id = ? WHERE id = ?", other, rule.id),
+        ("UPDATE channels SET tenant_id = ? WHERE id = ?", other, target),
+        ("UPDATE channel_resolution_policy_sets SET tenant_id = ? WHERE id = ?", other, policy.id),
+    ] {
+        let error = expect_rejected(&db, sql, vec![value.into(), id.into()]).await;
+        assert!(error.contains("fk_channel_rules_tenant_scope"), "{error}");
+    }
+    // A direct INSERT cannot bypass the shared scope either.
+    let error = expect_rejected(&db,
+        "INSERT INTO channel_resolution_policy_rules
+         (id, policy_set_id, tenant_id, priority, action_channel_id, definition)
+         SELECT ?, policy_set_id, tenant_id, priority, ?, definition
+         FROM channel_resolution_policy_rules WHERE id = ?",
+        vec![Uuid::new_v4().into(), foreign.into(), rule.id.into()],
+    ).await;
+    assert!(error.contains("fk_channel_rules_tenant_scope"), "{error}");
+
+    let manager = SchemaManager::new(&db);
+    let migration = rustok_channel::migrations::migrations().into_iter()
+        .find(|migration| migration.name() == "m20261213_000017_enforce_channel_rule_tenant_scope")
+        .expect("rule scope migration exists");
+    migration.down(&manager).await.unwrap();
+    // The former schema accepts a cross-tenant reference. Up must reject it
+    // transactionally, without deleting the rule or partially installing DDL.
+    let update = |channel_id: Uuid| Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "UPDATE channel_resolution_policy_rules SET action_channel_id = ? WHERE id = ?",
+        [channel_id.into(), rule.id.into()],
+    );
+    db.execute_raw(update(foreign)).await.unwrap();
+    assert!(migration.up(&manager).await.is_err());
+    db.execute_raw(update(target)).await.unwrap();
+    migration.up(&manager).await.unwrap();
+    let error = expect_rejected(&db,
+        "UPDATE channel_resolution_policy_rules SET action_channel_id = ? WHERE id = ?",
+        vec![foreign.into(), rule.id.into()],
+    ).await;
+    assert!(error.contains("fk_channel_rules_tenant_scope"), "{error}");
+
+    service.delete_channel(tenant, target).await.unwrap();
+    assert!(db.query_one_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "SELECT 1 FROM channel_resolution_policy_rules WHERE id = ?",
+        [rule.id.into()],
+    )).await.unwrap().is_none());
+}
+
+#[tokio::test]
 async fn only_one_active_policy_set_per_tenant() {
     let db = setup_channel_db().await;
     let tenant_id = Uuid::new_v4();

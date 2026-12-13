@@ -253,6 +253,14 @@ async fn present_blank_and_nil_selectors_refuse_before_lookup() {
             .await
             .is_err()
     );
+    assert_eq!(
+        provider
+            .read_selected_channel(context.clone(), Some(id), Some("web\0".into()))
+            .await
+            .unwrap_err()
+            .code,
+        "channel.slug_invalid"
+    );
     let mut nil_tenant = context;
     nil_tenant.tenant_id = Uuid::nil().to_string();
     assert!(

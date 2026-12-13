@@ -7,6 +7,8 @@ pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
     pub policy_set_id: Uuid,
+    /// Shared tenant of both foreign-key parents.
+    pub tenant_id: Uuid,
     pub priority: i32,
     pub is_active: bool,
     pub action_channel_id: Uuid,

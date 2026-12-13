@@ -738,10 +738,12 @@ impl ChannelService {
         tenant_id: Uuid,
         slug: &str,
     ) -> ChannelResult<Option<channel::Model>> {
-        let slug = slug.trim().to_ascii_lowercase();
-        if tenant_id.is_nil() || slug.is_empty() {
+        if tenant_id.is_nil() {
             return Ok(None);
         }
+        let Ok(slug) = normalize_channel_slug(slug) else {
+            return Ok(None);
+        };
         Ok(channel::Entity::find()
             .filter(channel::Column::TenantId.eq(tenant_id))
             .filter(channel::Column::Slug.eq(&slug))
@@ -1220,9 +1222,9 @@ impl ChannelService {
         }
         let requested = channel_slugs
             .iter()
-            .map(|slug| slug.trim().to_ascii_lowercase())
-            .filter(|slug| !slug.is_empty())
-            .collect::<std::collections::BTreeSet<_>>();
+            .filter(|slug| !slug.trim().is_empty())
+            .map(|slug| normalize_channel_slug(slug))
+            .collect::<ChannelResult<std::collections::BTreeSet<_>>>()?;
         if requested.is_empty() {
             return Ok(());
         }
@@ -1519,6 +1521,23 @@ impl ChannelService {
         // delete the row between the upsert and the read and turn a successful
         // bind into a spurious storage error.
         let (txn, _) = self.begin_channel_child_write(channel_id).await?;
+        // Decide replay under the same parent fence as every binding mutation.
+        // Even a redundant UPSERT fires the durable invalidation triggers.
+        let selection = channel_module_binding::Entity::find()
+            .filter(channel_module_binding::Column::ChannelId.eq(channel_id))
+            .filter(channel_module_binding::Column::ModuleSlug.eq(&module_slug));
+        if let Some(existing) = Self::lock_channel_child_selection(&txn, selection.clone())
+            .one(&txn)
+            .await?
+        {
+            if existing.is_enabled == input.is_enabled
+                && settings.as_ref().is_none_or(|value| value == &existing.settings)
+            {
+                let response = to_channel_module_binding_response(existing);
+                txn.commit().await?;
+                return Ok(response);
+            }
+        }
         let now = chrono::Utc::now().into();
         // On an existing binding omission is not a replacement. Let the
         // upsert preserve the stored document without a read/modify/write race.
@@ -1550,9 +1569,7 @@ impl ChannelService {
         // The upsert above either inserted or updated the row, so a missing row here
         // is an owner defect rather than a missing channel: report it as such
         // instead of answering `404` for a channel that does exist.
-        let model = channel_module_binding::Entity::find()
-            .filter(channel_module_binding::Column::ChannelId.eq(channel_id))
-            .filter(channel_module_binding::Column::ModuleSlug.eq(&module_slug))
+        let model = selection
             .one(&txn)
             .await?
             .ok_or(ChannelError::Database(DbErr::RecordNotInserted))?;
@@ -1609,6 +1626,11 @@ impl ChannelService {
             ));
         }
 
+        if input.role.as_ref().is_some_and(|role| role.contains('\0')) {
+            return Err(ChannelError::Validation(
+                "role must not contain a NUL character".into(),
+            ));
+        }
         if input
             .role
             .as_ref()
@@ -1620,6 +1642,22 @@ impl ChannelService {
         }
         let (txn, tenant_id) = self.begin_channel_child_write(channel_id).await?;
         Self::lock_active_oauth_app(&txn, tenant_id, input.oauth_app_id).await?;
+
+        // Recheck Auth admission even on an exact replay, then compare the
+        // stored association before any generation-advancing statement.
+        let selection = channel_oauth_app::Entity::find()
+            .filter(channel_oauth_app::Column::ChannelId.eq(channel_id))
+            .filter(channel_oauth_app::Column::OauthAppId.eq(input.oauth_app_id));
+        if let Some(existing) = Self::lock_channel_child_selection(&txn, selection.clone())
+            .one(&txn)
+            .await?
+        {
+            if existing.role == input.role {
+                let response = to_channel_oauth_app_response(existing);
+                txn.commit().await?;
+                return Ok(response);
+            }
+        }
 
         // Same upsert reasoning as `bind_module`: `idx_channel_oauth_apps_unique`
         // decides the winner, so a retried bind cannot create a duplicate row and
@@ -1643,9 +1681,7 @@ impl ChannelService {
         .exec_without_returning(&txn)
         .await?;
 
-        let model = channel_oauth_app::Entity::find()
-            .filter(channel_oauth_app::Column::ChannelId.eq(channel_id))
-            .filter(channel_oauth_app::Column::OauthAppId.eq(input.oauth_app_id))
+        let model = selection
             .one(&txn)
             .await?
             .ok_or(ChannelError::Database(DbErr::RecordNotInserted))?;
@@ -1737,6 +1773,11 @@ impl ChannelService {
         if slug.is_empty() {
             return Err(ChannelError::Validation(
                 "policy set slug must not be empty".to_string(),
+            ));
+        }
+        if slug.contains('\0') {
+            return Err(ChannelError::Validation(
+                "policy set slug must not contain a NUL character".into(),
             ));
         }
         if slug.chars().count() > CHANNEL_POLICY_SET_SLUG_MAX_CHARS {
@@ -1916,6 +1957,7 @@ impl ChannelService {
         let model = ChannelResolutionPolicyRuleActiveModel {
             id: Set(generate_id()),
             policy_set_id: Set(policy_set_id),
+            tenant_id: Set(tenant_id),
             priority: Set(input.priority),
             is_active: Set(input.is_active),
             action_channel_id: Set(action_channel_id),
@@ -2081,7 +2123,14 @@ impl ChannelService {
                     .transpose()?;
             }
             if let Some(edit) = input.locale {
-                locale = apply_rule_text_edit("locale", locale.as_deref(), edit)?;
+                // Invalid stored locale predicates remain visible for repair.
+                // Compare the exact catalog observation, not normalized text.
+                require_rule_field(
+                    "locale",
+                    &locale.as_deref().unwrap_or_default(),
+                    &edit.expected.as_str(),
+                )?;
+                locale = normalize_optional_patch_text(edit.value);
             }
 
             let mut predicates = Vec::new();
@@ -2781,9 +2830,9 @@ impl ChannelService {
             ));
         }
         let normalized_slug = channel_slug
-            .map(str::trim)
-            .filter(|slug| !slug.is_empty())
-            .map(str::to_ascii_lowercase);
+            .filter(|slug| !slug.trim().is_empty())
+            .map(normalize_channel_slug)
+            .transpose()?;
         match channel_id {
             Some(channel_id) => {
                 let row = channel::Entity::find_by_id(channel_id)
@@ -3189,6 +3238,11 @@ fn normalize_module_slug(raw: &str) -> ChannelResult<String> {
             "module_slug must not be empty".into(),
         ));
     }
+    if slug.contains('\0') {
+        return Err(ChannelError::Validation(
+            "module_slug must not contain a NUL character".into(),
+        ));
+    }
     if slug.chars().count() > CHANNEL_MODULE_SLUG_MAX_CHARS {
         return Err(ChannelError::Validation(format!(
             "module_slug must not exceed {CHANNEL_MODULE_SLUG_MAX_CHARS} characters"
@@ -3202,6 +3256,11 @@ fn normalize_channel_slug(raw: &str) -> ChannelResult<String> {
     if slug.is_empty() {
         return Err(ChannelError::Validation(
             "channel slug must not be empty".to_string(),
+        ));
+    }
+    if slug.contains('\0') {
+        return Err(ChannelError::Validation(
+            "channel slug must not contain a NUL character".into(),
         ));
     }
     if slug.chars().count() > CHANNEL_SLUG_MAX_CHARS {
@@ -3231,6 +3290,29 @@ fn normalize_channel_settings(settings: serde_json::Value) -> ChannelResult<serd
             "channel settings must not exceed {CHANNEL_SETTINGS_MAX_BYTES} bytes"
         )));
     }
+    // PostgreSQL jsonb rejects U+0000 in object keys and string values,
+    // although SQLite and serde_json accept it. Check decoded strings rather
+    // than searching serialized escapes (a literal "\\u0000" is valid text).
+    let mut pending = vec![&settings];
+    while let Some(value) = pending.pop() {
+        match value {
+            serde_json::Value::String(value) if value.contains('\0') => {
+                return Err(ChannelError::Validation(
+                    "channel settings must not contain a NUL character".into(),
+                ));
+            }
+            serde_json::Value::Object(object) => {
+                if object.keys().any(|key| key.contains('\0')) {
+                    return Err(ChannelError::Validation(
+                        "channel settings must not contain a NUL character".into(),
+                    ));
+                }
+                pending.extend(object.values());
+            }
+            serde_json::Value::Array(array) => pending.extend(array),
+            _ => {}
+        }
+    }
     Ok(settings)
 }
 
@@ -3239,6 +3321,11 @@ pub(crate) fn normalize_policy_set_name(name: &str) -> ChannelResult<String> {
     if name.is_empty() {
         return Err(ChannelError::Validation(
             "policy set name must not be empty".to_string(),
+        ));
+    }
+    if name.contains('\0') {
+        return Err(ChannelError::Validation(
+            "policy set name must not contain a NUL character".into(),
         ));
     }
     if name.chars().count() > CHANNEL_NAME_MAX_CHARS {
@@ -3254,6 +3341,11 @@ pub(crate) fn normalize_channel_name(raw: &str) -> ChannelResult<String> {
     if name.is_empty() {
         return Err(ChannelError::Validation(
             "channel name must not be empty".to_string(),
+        ));
+    }
+    if name.contains('\0') {
+        return Err(ChannelError::Validation(
+            "channel name must not contain a NUL character".into(),
         ));
     }
     if name.chars().count() > CHANNEL_NAME_MAX_CHARS {
@@ -3357,7 +3449,7 @@ fn map_unique_violation(error: DbErr, operation: &str) -> ChannelError {
 fn normalize_target_value(target_type: ChannelTargetType, raw: &str) -> Option<String> {
     target_type
         .normalize_value(raw)
-        .filter(|value| value.chars().count() <= CHANNEL_TARGET_VALUE_MAX_CHARS)
+        .filter(|value| !value.contains('\0') && value.chars().count() <= CHANNEL_TARGET_VALUE_MAX_CHARS)
 }
 
 fn validate_rule_permutation(expected: &[Uuid], desired: &[Uuid]) -> ChannelResult<()> {
@@ -3647,6 +3739,89 @@ mod tests {
             crate::read_resolution_invalidation_generation(&db).await.unwrap(),
             generation
         );
+    }
+
+    #[tokio::test]
+    async fn rejects_nul_in_channel_storage_values_before_mutation() {
+        use serde_json::json;
+
+        let db = setup_channel_db().await;
+        let tenant_id = Uuid::new_v4();
+        seed_tenant(&db, tenant_id, "nul-validation").await;
+        let service = ChannelService::new(db.clone());
+        let channel_id = create_channel(&service, tenant_id, "web").await;
+        let app_id = seed_oauth_app(&db, tenant_id, "app").await;
+        let generation = crate::read_resolution_invalidation_generation(&db).await.unwrap();
+        for (slug, name, settings) in [
+            ("bad\0slug", "Name", None),
+            ("other", "Bad\0name", None),
+            ("other", "Name", Some(json!({"nested": ["bad\0value"]}))),
+            ("other", "Name", Some(json!({"nested": {"bad\0key": true}}))),
+        ] {
+            assert!(matches!(
+                service.create_channel(CreateChannelInput {
+                    tenant_id,
+                    slug: slug.into(),
+                    name: name.into(),
+                    settings,
+                }).await,
+                Err(ChannelError::Validation(_))
+            ));
+        }
+        for (slug, name) in [("bad\0slug", "Name"), ("policy", "Bad\0name")] {
+            assert!(matches!(
+                service.create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
+                    tenant_id,
+                    slug: slug.into(),
+                    name: name.into(),
+                    is_active: true,
+                }).await,
+                Err(ChannelError::Validation(_))
+            ));
+        }
+        assert!(matches!(
+            service.bind_module(channel_id, crate::dto::BindChannelModuleInput {
+                module_slug: "bad\0module".into(),
+                is_enabled: true,
+                settings: None,
+            }).await,
+            Err(ChannelError::Validation(_))
+        ));
+        assert!(matches!(
+            service.bind_oauth_app(channel_id, BindChannelOauthAppInput {
+                oauth_app_id: app_id,
+                role: Some("bad\0role".into()),
+            }).await,
+            Err(ChannelError::Validation(_))
+        ));
+        assert!(matches!(
+            service.add_target(channel_id, CreateChannelTargetInput {
+                target_type: "mobile_app".into(),
+                value: "bad\0target".into(),
+                is_primary: false,
+                settings: None,
+            }).await,
+            Err(ChannelError::InvalidTargetValue(_))
+        ));
+        assert!(service.get_channel_by_slug(tenant_id, "web\0").await.unwrap().is_none());
+        assert!(matches!(
+            ChannelService::resolve_channel_identity_in_conn(&db, tenant_id, None, Some("web\0")).await,
+            Err(ChannelError::Validation(_))
+        ));
+        assert_eq!(
+            crate::read_resolution_invalidation_generation(&db).await.unwrap(),
+            generation
+        );
+
+        // A literal escape is not a NUL character and remains valid JSON.
+        let settings = json!({"value": "\\u0000"});
+        let channel = service.create_channel(CreateChannelInput {
+            tenant_id,
+            slug: "literal-escape".into(),
+            name: "Valid".into(),
+            settings: Some(settings.clone()),
+        }).await.unwrap();
+        assert_eq!(channel.settings, settings);
     }
 
     #[tokio::test]
@@ -4003,6 +4178,22 @@ mod tests {
         assert_eq!(updated.id, binding.id);
         assert!(!updated.is_enabled);
         assert_eq!(updated.settings, settings);
+        let generation = crate::read_resolution_invalidation_generation(&service.db)
+            .await
+            .unwrap();
+        for replay_settings in [None, Some(settings.clone())] {
+            let replay = service
+                .bind_module(channel_id, binding_input(false, replay_settings))
+                .await
+                .unwrap();
+            assert_eq!(replay, updated);
+            assert_eq!(
+                crate::read_resolution_invalidation_generation(&service.db)
+                    .await
+                    .unwrap(),
+                generation
+            );
+        }
 
         for invalid in [json!([]), json!(true), json!({"large": "x".repeat(64 * 1024)})] {
             assert!(matches!(
@@ -5286,6 +5477,39 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(error, ChannelError::Validation(message) if message.contains("role")));
+        let generation = crate::read_resolution_invalidation_generation(&db).await.unwrap();
+        let replay = service
+            .bind_oauth_app(
+                channel_id,
+                BindChannelOauthAppInput {
+                    oauth_app_id: active,
+                    role: Some(role.clone()),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(replay, binding);
+        assert_eq!(
+            crate::read_resolution_invalidation_generation(&db).await.unwrap(),
+            generation
+        );
+        db.execute_raw(Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "UPDATE oauth_apps SET is_active = FALSE WHERE id = ?",
+            [active.into()],
+        ))
+        .await
+        .unwrap();
+        assert!(matches!(
+            service.bind_oauth_app(
+                channel_id,
+                BindChannelOauthAppInput {
+                    oauth_app_id: active,
+                    role: Some(role.clone()),
+                },
+            ).await,
+            Err(ChannelError::NotFound(id)) if id == active
+        ));
         let removed = service
             .revoke_oauth_app_binding(channel_id, binding.id)
             .await

@@ -1030,7 +1030,7 @@ mod tests {
 
         // Simulate a definition accepted by the former locale parser.
         let definition = ChannelResolutionRuleDefinition {
-            predicates: vec![ResolutionPredicate::LocaleEquals("und".to_string())],
+            predicates: vec![ResolutionPredicate::LocaleEquals(" UND ".to_string())],
             action: ResolutionAction::ResolveToChannel {
                 channel_id: policy_channel_id,
             },
@@ -1087,21 +1087,25 @@ mod tests {
             service.update_resolution_rule(rule.policy_set_id, rule.id, toggle(false, true)).await,
             Err(crate::ChannelError::InvalidPolicyDefinition(_))
         ));
+        // Both REST and the native admin adapter use this DTO conversion.
+        let repair = |expected: &str| {
+            crate::update_resolution_rule_input(crate::UpdateResolutionRuleRequest {
+                priority: None,
+                is_active: Some(crate::ChannelRuleFieldEdit::new(false, true)),
+                action_channel_id: None,
+                host_equals: None,
+                host_suffix: None,
+                oauth_app_id: None,
+                surface: None,
+                locale: Some(crate::ChannelRuleFieldEdit::new(expected.into(), " EN ".into())),
+            })
+        };
+        assert!(matches!(
+            service.update_resolution_rule(rule.policy_set_id, rule.id, repair("und")).await,
+            Err(crate::ChannelError::Conflict(_))
+        ));
         service
-            .update_resolution_rule(
-                rule.policy_set_id,
-                rule.id,
-                crate::UpdateChannelResolutionRuleInput {
-                    priority: None,
-                    is_active: Some(crate::ChannelRuleFieldEdit::new(false, true)),
-                    action_channel_id: None,
-                    host_equals: None,
-                    host_suffix: None,
-                    oauth_app_id: None,
-                    surface: None,
-                    locale: Some(crate::ChannelRuleFieldEdit::new("und".into(), "en".into())),
-                },
-            )
+            .update_resolution_rule(rule.policy_set_id, rule.id, repair(" UND "))
             .await
             .expect("the operator can repair the invalid predicate");
         let decision = resolver.resolve(&facts).await.expect("repaired rule resolves");

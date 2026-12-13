@@ -67,6 +67,7 @@ async fn channel_lifecycle_invariants_hold_on_postgres() -> TestResult {
         verify_child_write_after_parent_delete(&db, false).await?;
         verify_child_write_after_parent_delete(&db, true).await?;
         verify_oauth_bind_rechecks_app_after_deactivation(&db).await?;
+        verify_binding_replay_preserves_generation(&db).await?;
         verify_policy_rule_write_order(&db).await?;
         verify_policy_activation_locks_before_generation(&db, false).await?;
         verify_policy_activation_locks_before_generation(&db, true).await?;
@@ -76,7 +77,8 @@ async fn channel_lifecycle_invariants_hold_on_postgres() -> TestResult {
         verify_catalog_reads_one_committed_snapshot(&db, true).await?;
         verify_translation_listing_reads_one_committed_snapshot(&db).await?;
         verify_up_invariants(&db).await?;
-        verify_default_activity_migration_round_trip(&db).await
+        verify_default_activity_migration_round_trip(&db).await?;
+        verify_rule_tenant_scope_migration_round_trip(&db).await
     }
     .await;
 
@@ -521,6 +523,66 @@ async fn verify_oauth_bind_rechecks_app_after_deactivation(db: &DatabaseConnecti
             .oauth_apps
             .is_empty()
     );
+    Ok(())
+}
+
+async fn verify_binding_replay_preserves_generation(db: &DatabaseConnection) -> TestResult {
+    use rustok_channel::read_resolution_invalidation_generation;
+
+    let tenant = Uuid::new_v4();
+    seed_tenant(db, tenant, "binding-replay").await?;
+    let service = ChannelService::new(db.clone());
+    service.ensure_initial_default_channel(tenant).await?;
+    let channel_id = service
+        .get_default_channel(tenant)
+        .await?
+        .ok_or("missing default")?
+        .channel
+        .id;
+    let app_id = Uuid::new_v4();
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO oauth_apps (id, tenant_id, name, slug) VALUES ($1, $2, 'App', 'app')",
+        [app_id.into(), tenant.into()],
+    ))
+    .await?;
+    let settings = serde_json::json!({"key": "value"});
+    let module_input = |is_enabled, settings| BindChannelModuleInput {
+        module_slug: "pages".into(),
+        is_enabled,
+        settings,
+    };
+    let oauth_input = |role: Option<&str>| BindChannelOauthAppInput {
+        oauth_app_id: app_id,
+        role: role.map(str::to_owned),
+    };
+    let module = service
+        .bind_module(channel_id, module_input(true, Some(settings.clone())))
+        .await?;
+    let oauth = service.bind_oauth_app(channel_id, oauth_input(Some("reader"))).await?;
+    let generation = read_resolution_invalidation_generation(db).await?;
+
+    for replay_settings in [None, Some(settings)] {
+        assert_eq!(
+            service.bind_module(channel_id, module_input(true, replay_settings)).await?,
+            module
+        );
+    }
+    assert_eq!(
+        service.bind_oauth_app(channel_id, oauth_input(Some("reader"))).await?,
+        oauth
+    );
+    assert_eq!(read_resolution_invalidation_generation(db).await?, generation);
+
+    let changed = service.bind_module(channel_id, module_input(false, None)).await?;
+    assert_eq!(changed.id, module.id);
+    assert!(!changed.is_enabled);
+    let next_generation = read_resolution_invalidation_generation(db).await?;
+    assert!(next_generation > generation);
+    let changed = service.bind_oauth_app(channel_id, oauth_input(None)).await?;
+    assert_eq!(changed.id, oauth.id);
+    assert!(changed.role.is_none());
+    assert!(read_resolution_invalidation_generation(db).await? > next_generation);
     Ok(())
 }
 
@@ -1283,6 +1345,84 @@ async fn verify_up_invariants(db: &DatabaseConnection) -> TestResult {
         "the composite FK and the channel FK must cascade target rows away with the channel"
     );
 
+    Ok(())
+}
+
+async fn verify_rule_tenant_scope_migration_round_trip(db: &DatabaseConnection) -> TestResult {
+    let tenant = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    seed_tenant(db, tenant, "rule-scope").await?;
+    seed_tenant(db, other, "rule-scope-other").await?;
+    let service = ChannelService::new(db.clone());
+    let mut channels = Vec::new();
+    for (tenant_id, slug) in [(tenant, "default"), (tenant, "target"), (other, "foreign-default"), (other, "foreign-target")] {
+        channels.push(service.create_channel(CreateChannelInput {
+            tenant_id, slug: slug.into(), name: slug.into(), settings: None,
+        }).await?);
+    }
+    let target = channels[1].id;
+    let foreign = channels[3].id;
+    let policy = service.create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
+        tenant_id: tenant, slug: "policy".into(), name: "Policy".into(), is_active: false,
+    }).await?;
+    let foreign_policy = service.create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
+        tenant_id: other, slug: "foreign-policy".into(), name: "Policy".into(), is_active: false,
+    }).await?;
+    let rule = service.create_resolution_rule(policy.id, CreateChannelResolutionRuleInput {
+        priority: 10, is_active: true,
+        definition: ChannelResolutionRuleDefinition {
+            predicates: vec![ResolutionPredicate::HostEquals("rule.example.test".into())],
+            action: ResolutionAction::ResolveToChannel { channel_id: target },
+        },
+    }).await?;
+    for (sql, value, id) in [
+        ("UPDATE channel_resolution_policy_rules SET action_channel_id = $1 WHERE id = $2", foreign, rule.id),
+        ("UPDATE channel_resolution_policy_rules SET policy_set_id = $1 WHERE id = $2", foreign_policy.id, rule.id),
+        ("UPDATE channel_resolution_policy_rules SET tenant_id = $1 WHERE id = $2", other, rule.id),
+        ("UPDATE channels SET tenant_id = $1 WHERE id = $2", other, target),
+        ("UPDATE channel_resolution_policy_sets SET tenant_id = $1 WHERE id = $2", other, policy.id),
+    ] {
+        let error = expect_rejected(db, sql, vec![value.into(), id.into()]).await;
+        assert!(error.contains("fk_channel_rules_tenant_"), "{error}");
+    }
+    // A direct INSERT cannot bypass the shared scope either.
+    let error = expect_rejected(db,
+        "INSERT INTO channel_resolution_policy_rules
+         (id, policy_set_id, tenant_id, priority, action_channel_id, definition)
+         SELECT $1, policy_set_id, tenant_id, priority, $2, definition
+         FROM channel_resolution_policy_rules WHERE id = $3",
+        vec![Uuid::new_v4().into(), foreign.into(), rule.id.into()],
+    ).await;
+    assert!(error.contains("fk_channel_rules_tenant_action"), "{error}");
+
+    let manager = SchemaManager::new(db);
+    let migration = rustok_channel::migrations::migrations().into_iter()
+        .find(|migration| migration.name() == "m20261213_000017_enforce_channel_rule_tenant_scope")
+        .expect("rule scope migration exists");
+    migration.down(&manager).await?;
+    // The former schema accepts a cross-tenant reference. Up must reject it
+    // transactionally, without deleting the rule or partially installing DDL.
+    let update = |channel_id: Uuid| Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "UPDATE channel_resolution_policy_rules SET action_channel_id = $1 WHERE id = $2",
+        [channel_id.into(), rule.id.into()],
+    );
+    db.execute_raw(update(foreign)).await?;
+    assert!(migration.up(&manager).await.is_err());
+    db.execute_raw(update(target)).await?;
+    migration.up(&manager).await?;
+    let error = expect_rejected(db,
+        "UPDATE channel_resolution_policy_rules SET action_channel_id = $1 WHERE id = $2",
+        vec![foreign.into(), rule.id.into()],
+    ).await;
+    assert!(error.contains("fk_channel_rules_tenant_action"), "{error}");
+
+    service.delete_channel(tenant, target).await?;
+    assert!(db.query_one_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "SELECT 1 FROM channel_resolution_policy_rules WHERE id = $1",
+        [rule.id.into()],
+    )).await?.is_none());
     Ok(())
 }
 

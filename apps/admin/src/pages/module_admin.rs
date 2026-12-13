@@ -69,8 +69,6 @@ pub fn ModuleAdminPage() -> impl IntoView {
                 };
 
                 let seg = route_segment.get();
-                let sub = module_subpath.get();
-                leptos::logging::log!("ModuleAdminPage view closure: seg={:?}, sub={:?}", seg, sub);
                 match lookup_page_for_route_segment(&seg, Some(&enabled)) {
                     AdminPageLookup::Found(page) => {
                         let route_segment_value = route_segment.get();

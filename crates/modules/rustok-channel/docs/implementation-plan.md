@@ -97,6 +97,18 @@ evidence before it can be called verified:
   regression scenarios cover concurrent partial patches and reorder after a
   channel cascade; SQLite covers a stale order after the last rule is removed.
   Runtime execution remains with the maintainer.
+  Locale repair compares the exact observed catalog value: both transports
+  preserve the original spelling, while the desired replacement passes normal
+  validation. The Leptos core preserves the same observation. Regression
+  sources cover a malformed stored locale, stale repair rejection and a
+  successful atomic repair/re-enable through the shared DTO.
+- **Policy rule tenant scope is structural.** Migration 000017 backfills the
+  shared tenant only after checking existing policy/action references. Composite
+  PostgreSQL FKs and equivalent SQLite guards reject cross-tenant rule inserts,
+  updates and parent moves; existing delete cascades remain intact. Both
+  database regression sources cover direct writes and rollback/reapply after
+  inconsistent legacy data. Execution is pending. OAuth binding schema scope
+  remains a separate cross-owner Auth/Channel migration boundary.
 - **Target writes share lifecycle admission.** PostgreSQL takes the tenant
   lifecycle lock before rechecking and locking the channel. Updates lock the
   candidate before demoting the old primary, since demotion also locks the
@@ -119,6 +131,21 @@ evidence before it can be called verified:
   check, not an OAuth app or token lifecycle; the transaction-aware Auth port
   remains follow-up work. PostgreSQL scenarios cover bind after a cascade and
   deactivation racing a bind; the SQLite owner test covers scope and role bounds.
+  Exact module and OAuth binding replays now return the locked existing row
+  without executing an UPSERT or advancing the durable resolution generation.
+  Omitted module settings preserve the existing document; explicit equal
+  settings are also a no-op. OAuth admission is still checked on every replay.
+  Actual binding changes retain transactional invalidation. SQLite and
+  PostgreSQL regression sources cover the replay behavior; execution remains
+  with the maintainer.
+- **Channel request facts cannot cross the admitted tenant boundary.** The
+  host rejects a foreign Auth context or a mismatched authenticated HTTP
+  admission before deriving the OAuth routing identity. The existing scoped
+  client-ID lookup remains a host concern. Tests cover the authenticated and
+  context-only paths; the obsolete OAuth fixture that bypassed the identity
+  lookup was removed in favor of the real transport regression. The inactive
+  channel fixture now uses the owner lifecycle command rather than violating
+  the default-active database constraint. No Tenant or Auth owner changes.
 - **A foreign identifier answers `404` everywhere.** The controller's OAuth-app
   guard now matches the channel and policy-set guards: a `400` for "belongs to
   another tenant" told the caller that the app exists elsewhere.
@@ -126,6 +153,11 @@ evidence before it can be called verified:
   reject anything that is not a JSON object, or that exceeds 64 KiB, with
   `ChannelError::Validation`. The content stays module-owned; only the shape the
   readers rely on is enforced at the write boundary.
+  PostgreSQL-incompatible NUL characters are rejected in Channel text fields,
+  nested settings keys/values and explicit saved selectors. HTTP percent-decoded
+  NUL selectors return a bad request rather than reaching SQL. Regression
+  sources cover storage validation, unchanged generation, literal escapes and
+  the HTTP/port input boundary; execution is pending.
 
 - **The PostgreSQL-only half of 000013 has its own opt-in suite.**
   `tests/lifecycle_invariants_postgres.rs` (ignored unless

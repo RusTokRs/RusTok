@@ -310,33 +310,29 @@ pub async fn fetch_seo_page_context(
     route_segment: &str,
     query_params: &HashMap<String, String>,
 ) -> Result<Option<ResolvedSeoPageContext>, ApiError> {
-    let Some(tenant_slug) = configured_tenant_slug() else {
-        return Ok(None);
-    };
-
     let route = build_module_route(route_segment, query_params);
     match selected_transport_path() {
         UiTransportPath::NativeServer => {
-            fetch_seo_page_context_server(tenant_slug, locale.to_string(), route).await
+            fetch_seo_page_context_server(locale.to_string(), route).await
         }
         UiTransportPath::Graphql => {
+            let tenant_slug = configured_tenant_slug().ok_or_else(|| {
+                ApiError::from(leptos::prelude::ServerFnError::new(
+                    "storefront route scope is missing",
+                ))
+            })?;
             fetch_seo_page_context_graphql(tenant_slug, locale.to_string(), route).await
         }
     }
 }
 
 pub async fn fetch_seo_page_context_server(
-    tenant_slug: String,
     locale: String,
     route: String,
 ) -> Result<Option<ResolvedSeoPageContext>, ApiError> {
-    super::seo_page_context_native_server_adapter::resolve_seo_page_context(
-        tenant_slug,
-        locale,
-        route,
-    )
-    .await
-    .map_err(ApiError::from)
+    super::seo_page_context_native_server_adapter::resolve_seo_page_context(locale, route)
+        .await
+        .map_err(ApiError::from)
 }
 
 pub async fn fetch_seo_page_context_graphql(

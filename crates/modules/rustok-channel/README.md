@@ -32,7 +32,11 @@ The two modules have separate runtime contracts and storage; the Channel's
 tenant foreign keys and read-only default-locale fallback are dependencies on
 the existing tenant namespace, not ownership of Tenant state. The host rejects
 Channel headers configured as Tenant header selectors and clears pre-existing
-Channel context before resolving a request.
+Channel context before resolving a request. The host also rejects Auth
+admission or Auth context from a different tenant before deriving OAuth routing
+facts. Channel does not resolve credentials, issue tokens, manage tenant
+membership, or own the tenant lifecycle. Multiple sales/delivery channels can
+coexist in a single-tenant installation without any additional tenant setup.
 
 ## Responsibilities
 
@@ -110,7 +114,11 @@ ID and slug lookups scope the base row to the request tenant before reading
 localized names, targets, or bindings. An out-of-tenant ID is indistinguishable
 from a missing ID; unavailable explicit selections and policy targets continue
 through the original resolution order. Inactive candidates are not hydrated
-unless the read explicitly includes them.
+unless the read explicitly includes them. Channel storage rejects NUL characters
+in slugs, names, target values, binding roles and JSON settings (including nested
+keys and strings) before DML, preserving PostgreSQL/SQLite parity. HTTP channel
+selectors containing a decoded NUL are rejected as malformed; owner slug
+lookups do not pass invalid selectors to SQL.
 
 Uncached request resolution, individual channel and policy reads, paginated
 catalog reads and the owner admin catalog all read one committed snapshot.
@@ -258,7 +266,9 @@ representation. Storage-only `und` is not a runtime locale. Existing rules with
 previously accepted but invalid runtime locale values remain visible for
 operator repair; resolution explicitly rejects those rules in its trace and
 continues to the next rule or default. New or edited definitions must pass
-strict runtime locale validation.
+strict runtime locale validation. A locale edit preserves the exact observed
+catalog text through both admin transports, so even noncanonical invalid
+values can be repaired without weakening the stale-field check.
 
 Policy rule commands and activation reject an unsupported policy schema version.
 An active set containing rules with an unsupported schema fails resolution
@@ -293,6 +303,11 @@ action identity, and rechecks any OAuth application for active, unrevoked
 admission. Invalid legacy rules can still be disabled, and repaired and enabled
 in one atomic patch. This does not require the target Channel to be active:
 the resolver still skips inactive targets at runtime.
+The database also enforces the shared tenant of every rule, its policy set
+and its action channel. PostgreSQL uses composite foreign keys; SQLite
+checks both child writes and parent key changes with triggers. Migration
+000017 backfills the tenant from the policy set and refuses inconsistent
+existing references rather than silently changing or removing a rule.
 Rule creation, edits, removal and reorder share transaction admission with
 channel deletion, which can remove rules through a cascade. Reorder takes the
 observed order and proposed order. Both must list the same rules exactly once;
