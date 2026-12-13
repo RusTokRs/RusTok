@@ -7,6 +7,8 @@ excluded from this public count.
 
 ## Public Modules
 
+`recovery_email`: trusted Auth admission, purpose-specific TTL constants and typed admission failure. The host injects the selected `TransactionalEventBus`; the owner commits or rolls back the intent and opaque event together.
+
 `admin_mutations`, `backfill`, `bootstrap`, `config`, `credentials`, `error`, `graphql`, `jwt`, `lifecycle`, `migrations`, `module`, `oauth_app_translation`, `rest`, `tenant_admission`.
 
 ## Platform Capability Bindings

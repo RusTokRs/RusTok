@@ -1065,8 +1065,8 @@ it must not be reconstructed or replaced by a replay worker. See the
 [Email implementation plan](../../rustok-email/docs/implementation-plan.md#auth-durable-delivery-staged-cutover-requirements)
 for the staged requirements. The accepted ADR now defines the opaque event
 and Auth storage contract; the additive migration establishes the ledger
-shape, but no writer, event publication, consumer or reconciliation path is
-active. Complete subject hard-delete/retention integration before selecting
+shape. Auth-owned admission and sealed Events publication are source-wired,
+but no production caller, consumer or reconciliation path is active. Complete subject hard-delete/retention integration before selecting
 admission, regenerate the Events digest with the canonical generator, and
 verify the PostgreSQL transaction and real SMTP boundary. The existing
 sender is unchanged; source migration and SQLite regression are unrun.

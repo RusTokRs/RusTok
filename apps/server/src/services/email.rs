@@ -553,11 +553,7 @@ impl BuiltInAuthEmailSender for TemplatedSmtpMailerAdapter {
 
 // ── Factory ──────────────────────────────────────────────────────────────────
 
-/// Verification-token lifetime shared by registration and resend flows.
-pub const EMAIL_VERIFICATION_TOKEN_TTL_SECS: u64 = 24 * 60 * 60;
-
-/// Password-reset token lifetime shared by REST and GraphQL flows.
-pub const PASSWORD_RESET_TOKEN_TTL_SECS: u64 = 15 * 60;
+pub use rustok_auth::recovery_email::{EMAIL_VERIFICATION_TOKEN_TTL_SECS, PASSWORD_RESET_TOKEN_TTL_SECS};
 
 /// Email-change confirmation challenges are short-lived and one-time.
 pub const EMAIL_CHANGE_TOKEN_TTL_SECS: u64 = 30 * 60;

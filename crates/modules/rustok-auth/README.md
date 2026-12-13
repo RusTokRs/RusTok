@@ -597,7 +597,9 @@ The [accepted Auth recovery delivery ADR](../../../DECISIONS/2026-12-13-auth-rec
 selects Auth-owned `auth_recovery_email_intents` and an opaque typed event through
 existing Events runtime. The additive migration enforces tenant-composite subject
 scope, immutable original expiry and bounded state shape; it stores no token or
-recipient. No writer or consumer is selected yet. Parent deletion/retention,
-transactional event publication, schema-digest release and SMTP reconciliation
+recipient. Auth's admission service now inserts the intent and publishes the sealed
+write-once event in one transaction. No production caller or consumer is
+selected yet. Parent deletion/retention,
+schema-digest release, fenced dispatch and SMTP reconciliation
 must be implemented and verified before cutover. The current host sender remains
 best-effort. Migration and test source are unrun.
