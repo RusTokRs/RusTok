@@ -2,7 +2,8 @@ use std::{future::Future, sync::Arc};
 
 use rustok_api::TenantLocale;
 use rustok_cache::{CacheEnvelope, CacheKeyBuilder, CacheKeyError, CacheLoadPolicy, CacheService};
-use rustok_core::{CacheBackend, Error};
+use rustok_cache_ports::CacheBackend;
+use rustok_core::Error;
 use uuid::Uuid;
 
 use crate::{__ENTITY__View, RecordError};

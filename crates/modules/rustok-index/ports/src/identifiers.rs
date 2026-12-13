@@ -1,7 +1,7 @@
 use std::fmt;
 
 use icu_locale::{Locale, LocaleCanonicalizer};
-use rustok_core::i18n::MAX_LOCALE_TAG_LEN;
+use rustok_api::locale::MAX_LOCALE_TAG_LEN;
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use uuid::Uuid;
 

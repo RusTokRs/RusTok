@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use rustok_api::{PortCallPolicy, PortContext, PortError, PortErrorKind};
+use rustok_api::{PortActorKind, PortCallPolicy, PortContext, PortError, PortErrorKind};
 use rustok_media_ports::{MediaAdminPort, MediaUsageSnapshot};
 use rustok_outbox_storage::idempotency;
 use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, TransactionTrait};
@@ -25,6 +25,7 @@ pub use rustok_media_ports::{
 
 const MAX_MEDIA_LIST_LIMIT: u64 = 100;
 const MAX_MEDIA_RECONCILIATION_LIMIT: u64 = 1_000;
+const PORT_UPLOAD_SESSION_TTL: std::time::Duration = std::time::Duration::from_secs(600);
 
 #[async_trait]
 impl MediaAdminPort for MediaService {
@@ -249,6 +250,7 @@ impl MediaAssetWritePort for MediaService {
         require_media_write_policy(&context)?;
         let tenant_id = parse_tenant_id(&context)?;
         validate_upload_request(&request)?;
+        let actor_id = upload_actor_id(&context)?;
         let lease = match admit_write(
             self,
             &context,
@@ -259,25 +261,42 @@ impl MediaAssetWritePort for MediaService {
         .await?
         {
             WriteAdmission::Run(lease) => lease,
-            WriteAdmission::Replay(value) => return decode_replay(value),
+            WriteAdmission::Replay(value) => {
+                let target: MediaUploadTarget = decode_replay(value)?;
+                if target.transport == MediaUploadTransport::PresignedObjectStore {
+                    let session_id = target.session_id.ok_or_else(|| PortError::invariant_violation(
+                        "media.upload_receipt_invalid", "presigned receipt has no session ID",
+                    ))?;
+                    let session = self.require_upload_session_actor(tenant_id, session_id, actor_id)
+                        .await.map_err(media_error_to_port_error)?;
+                    let expires_at = target.expires_at.ok_or_else(|| PortError::invariant_violation(
+                        "media.upload_receipt_invalid", "presigned receipt has no expiry",
+                    ))?;
+                    let now = chrono::Utc::now();
+                    if expires_at <= now || session.expires_at.with_timezone(&chrono::Utc) <= now {
+                        return Err(media_error_to_port_error(MediaError::UploadSessionExpired(session_id)));
+                    }
+                    self.validate_pending_upload_session(&session).map_err(media_error_to_port_error)?;
+                }
+                return Ok(target);
+            }
             WriteAdmission::ReplayError(error) => return Err(error),
         };
 
         let result = if self.supports_presigned_upload() {
-            let expiry = std::time::Duration::from_millis(
-                context.deadline_ms.unwrap_or(600_000).clamp(1_000, 900_000),
-            );
+            // The RPC deadline governs this control call, not the subsequent
+            // binary upload. Media owns a bounded session lifetime.
             let prepared = self
                 .prepare_upload_session_with_id(
                     lease.operation_id,
                     PrepareUploadSessionInput {
                         tenant_id,
                         owner_module: request.owner_module,
-                        actor_id: Uuid::parse_str(&context.actor.id).ok(),
+                        actor_id,
                         original_name: request.original_name,
                         content_type: request.content_type,
                         content_length: request.content_length,
-                        expires_in: expiry,
+                        expires_in: PORT_UPLOAD_SESSION_TTL,
                     },
                 )
                 .await
@@ -312,6 +331,11 @@ impl MediaAssetWritePort for MediaService {
         }
         require_media_write_policy(&context)?;
         let tenant_id = parse_tenant_id(&context)?;
+        let actor_id = upload_actor_id(&context)?;
+        // Authorize before consulting receipts, including historical successful
+        // receipts produced before the ownership check was introduced.
+        self.require_upload_session_actor(tenant_id, session_id, actor_id)
+            .await.map_err(media_error_to_port_error)?;
         let lease = match admit_write(
             self,
             &context,
@@ -326,7 +350,7 @@ impl MediaAssetWritePort for MediaService {
             WriteAdmission::ReplayError(error) => return Err(error),
         };
         let result = self
-            .complete_upload_session(tenant_id, session_id)
+            .complete_upload_session_for_actor(tenant_id, session_id, actor_id)
             .await
             .map_err(media_error_to_port_error);
         finish_lifecycle(self, lease, result).await
@@ -586,7 +610,16 @@ async fn finish_lifecycle<T: Serialize>(
     match result {
         Ok(value) => {
             let transaction = begin_write(service, lease).await?;
-            idempotency::complete(&transaction, lease, &value).await?;
+            if let Err(error) = idempotency::complete(&transaction, lease, &value).await {
+                // The owner checkpoint may already be committed. Release only
+                // after rolling back the failed receipt transaction, and never
+                // record a terminal operation failure for a successful mutation.
+                transaction.rollback().await.map_err(receipt_database_error)?;
+                if error.retryable {
+                    idempotency::release_retryable(service.database(), lease, &error).await?;
+                }
+                return Err(error);
+            }
             transaction.commit().await.map_err(receipt_database_error)?;
             Ok(value)
         }
@@ -722,6 +755,21 @@ fn require_media_write_policy(context: &PortContext) -> Result<(), PortError> {
     context.require_policy(PortCallPolicy::write())
 }
 
+// Only a trusted User actor represents a user-table identity. Service and
+// system actors use the tenant-scoped, non-user upload lane.
+fn upload_actor_id(context: &PortContext) -> Result<Option<Uuid>, PortError> {
+    match context.actor.kind {
+        PortActorKind::User => Uuid::parse_str(&context.actor.id)
+            .ok()
+            .filter(|id| !id.is_nil())
+            .map(Some)
+            .ok_or_else(|| PortError::validation(
+                "media.invalid_upload_actor", "upload user actor must be a non-nil UUID",
+            )),
+        PortActorKind::Service | PortActorKind::System => Ok(None),
+    }
+}
+
 fn validate_upload_request(request: &MediaUploadRequest) -> Result<(), PortError> {
     if request.original_name.trim().is_empty() {
         return Err(PortError::validation(
@@ -750,6 +798,11 @@ fn validate_upload_request(request: &MediaUploadRequest) -> Result<(), PortError
             format!("media upload content exceeds the {DEFAULT_MAX_SIZE}-byte limit"),
         ));
     }
+    // Both transports must admit the same metadata before writing a receipt.
+    crate::service::normalize_upload_content_type(&request.content_type)
+        .map_err(media_error_to_port_error)?;
+    crate::service::normalize_owner_module(request.owner_module.as_deref())
+        .map_err(media_error_to_port_error)?;
     Ok(())
 }
 
@@ -889,16 +942,33 @@ pub(crate) fn media_error_to_port_error(error: MediaError) -> PortError {
             "presigned upload is unavailable for the configured storage backend",
         ),
         MediaError::ImageProcessing(source) => {
-            PortError::validation("media.image_processing", source.to_string())
+            if source.is_operational() {
+                tracing::warn!(error = %source, "Media image processing unavailable");
+                if matches!(source, crate::image::ImageProcessingError::Timeout) {
+                    PortError::timeout("media.image_timeout", "Media image processing timed out")
+                } else {
+                    PortError::unavailable("media.image_unavailable", "Media image processing is temporarily unavailable")
+                }
+            } else {
+                PortError::validation("media.image_processing", source.to_string())
+            }
         }
         MediaError::Json(source) => {
-            PortError::unavailable("media.json_encoding", source.to_string())
+            tracing::error!(error = %source, "Media JSON encoding failed");
+            PortError::unavailable("media.json_encoding", "Media is temporarily unavailable")
         }
-        MediaError::Storage(source) => PortError::unavailable("media.storage", source.to_string()),
+        MediaError::Storage(source) => {
+            tracing::warn!(error = %source, "Media storage operation failed");
+            PortError::unavailable("media.storage", "Media storage is temporarily unavailable")
+        }
         MediaError::StorageKey(source) => {
-            PortError::unavailable("media.storage_key", source.to_string())
+            tracing::error!(error = %source, "Media storage identity is invalid");
+            PortError::unavailable("media.storage_key", "Media storage is temporarily unavailable")
         }
-        MediaError::Db(source) => PortError::unavailable("media.database", source.to_string()),
+        MediaError::Db(source) => {
+            tracing::warn!(error = %source, "Media database operation failed");
+            PortError::unavailable("media.database", "Media database is temporarily unavailable")
+        }
         MediaError::MissingStorageRuntime => {
             PortError::unavailable("media.storage_runtime", "media storage runtime is missing")
         }
@@ -1114,6 +1184,35 @@ mod tests {
     }
 
     #[test]
+    fn image_processing_operational_errors_are_retryable_and_hide_diagnostics() {
+        use crate::image::ImageProcessingError;
+
+        let timeout = media_error_to_port_error(MediaError::ImageProcessing(ImageProcessingError::Timeout));
+        assert_eq!(timeout.kind, PortErrorKind::Timeout);
+        assert_eq!(timeout.code, "media.image_timeout");
+        assert!(timeout.retryable);
+        for source in [
+            ImageProcessingError::WorkerClosed,
+            ImageProcessingError::WorkerJoin("private worker diagnostic".into()),
+            ImageProcessingError::Encoder("private encoder diagnostic".into()),
+            ImageProcessingError::RecipeEncoding("private recipe diagnostic".into()),
+            ImageProcessingError::InvalidLimits("private limits diagnostic".into()),
+        ] {
+            let error = media_error_to_port_error(MediaError::ImageProcessing(source));
+            assert_eq!(error.kind, PortErrorKind::Unavailable);
+            assert_eq!(error.code, "media.image_unavailable");
+            assert!(error.retryable);
+            assert!(!error.message.contains("private"));
+        }
+
+        let error = media_error_to_port_error(MediaError::ImageProcessing(
+            ImageProcessingError::InvalidRecipe("crop outside image".into()),
+        ));
+        assert_eq!(error.kind, PortErrorKind::Validation);
+        assert!(!error.retryable);
+    }
+
+    #[test]
     fn media_error_to_port_error_marks_storage_and_database_failures_retryable() {
         let storage =
             media_error_to_port_error(MediaError::Storage(object_store::Error::Generic {
@@ -1131,5 +1230,8 @@ mod tests {
         assert_eq!(database.kind, PortErrorKind::Unavailable);
         assert_eq!(database.code, "media.database");
         assert!(database.retryable);
+        // The shared PortError constructor owns technical message sanitization.
+        assert_eq!(storage.message, "the requested capability is temporarily unavailable");
+        assert_eq!(database.message, storage.message);
     }
 }

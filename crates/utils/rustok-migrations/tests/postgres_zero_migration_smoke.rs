@@ -1662,7 +1662,7 @@ CREATE TABLE tenants (
     for migration in rustok_outbox::OutboxModule
         .migrations()
         .into_iter()
-        .chain(rustok_taxonomy::TaxonomyModule.migrations())
+        .chain(rustok_taxonomy::migrations::TaxonomyMigrationSource.migrations())
     {
         migration.up(&manager).await?;
     }

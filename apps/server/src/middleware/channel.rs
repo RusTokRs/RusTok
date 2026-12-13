@@ -18,7 +18,9 @@ use crate::context::{
     ChannelContext, ChannelContextExtension, ChannelResolutionSource, TenantContextExt,
 };
 use crate::services::cache_runtime::TenantCacheVersions;
-use crate::services::channel_cache_invalidation::ChannelCacheInvalidationListenerHandle;
+use crate::services::channel_cache_invalidation::{
+    ChannelCacheInvalidationListenerHandle, channel_invalidation_runtime_required,
+};
 use crate::services::server_runtime_context::ServerRuntimeContext;
 use rustok_api::{
     ChannelResolutionOutcome, ChannelResolutionStage, ChannelResolutionTraceStep,
@@ -211,9 +213,12 @@ fn channel_cache(ctx: &ServerRuntimeContext) -> Arc<ChannelResolutionCache> {
 
 pub async fn resolve(
     State(ctx): State<ServerRuntimeContext>,
-    req: Request<Body>,
+    mut req: Request<Body>,
     next: Next,
 ) -> Result<Response, axum::http::StatusCode> {
+    // Only this resolution may attach the Channel context for the admitted
+    // tenant. A pre-existing extension must not survive a miss or bypass.
+    req.extensions_mut().remove::<ChannelContextExtension>();
     tracing::debug!(
         path_group = crate::middleware::http_stack::trace_path_family(req.uri().path()),
         "channel::resolve entry"
@@ -474,8 +479,10 @@ where
         let before = cache.tenant_version(tenant_id);
         let cached_version = before.filter(|_| channel_resolution_cache_usable(ctx));
         let result = resolve(cached_version).await;
-        if cache.tenant_version(tenant_id) != before
-            || (cached_version.is_some() && !channel_resolution_cache_usable(ctx))
+        // Read readiness before the final token check. A recovery can
+        // rotate the token and restore readiness between these observations.
+        if (cached_version.is_some() && !channel_resolution_cache_usable(ctx))
+            || cache.tenant_version(tenant_id) != before
         {
             continue;
         }
@@ -497,8 +504,9 @@ where
 /// state the middleware resolves against the owner on every request (correct, just
 /// slower) instead of taking the whole replica out of readiness.
 ///
-/// A missing handle is not a failure: embedded hosts and tests have no durable
-/// runtime, and there the local fence is the complete invalidation path.
+/// A missing handle is safe only for an embedded host that has never
+/// registered the durable runtime. Pending startup and retired listeners must
+/// bypass the cache rather than silently falling back to the embedded profile.
 fn channel_resolution_cache_usable(ctx: &ServerRuntimeContext) -> bool {
     match ctx.shared_get::<ChannelCacheInvalidationListenerHandle>() {
         Some(handle) => {
@@ -511,7 +519,7 @@ fn channel_resolution_cache_usable(ctx: &ServerRuntimeContext) -> bool {
             }
             ready
         }
-        None => true,
+        None => !channel_invalidation_runtime_required(ctx),
     }
 }
 
@@ -740,6 +748,44 @@ mod version_registry_tests {
     use crate::services::server_runtime_context::ServerRuntimeContext;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use uuid::Uuid;
+
+    #[tokio::test]
+    async fn channel_cache_bypasses_pending_and_retired_durable_runtime() {
+        use crate::services::cache_runtime::ensure_cache_service;
+        use crate::services::channel_cache_invalidation::{
+            start_channel_cache_invalidation_listener, take_listener_tasks_for_shutdown,
+        };
+        use sea_orm::{ConnectionTrait, Database, TransactionTrait};
+
+        let mut options = sea_orm::ConnectOptions::new("sqlite::memory:");
+        options.max_connections(1);
+        let db = Database::connect(options).await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE channel_resolution_invalidation_state (scope TEXT PRIMARY KEY, generation BIGINT NOT NULL)",
+        ).await.unwrap();
+        db.execute_unprepared(
+            "INSERT INTO channel_resolution_invalidation_state VALUES ('resolution', 1)",
+        ).await.unwrap();
+        let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+        assert!(super::channel_resolution_cache_usable(&ctx));
+        let cache = ensure_cache_service(&ctx);
+        let held = db.begin().await.unwrap();
+        let mut startup = Box::pin(start_channel_cache_invalidation_listener(&ctx, cache.clone()));
+        assert!(futures_util::poll!(&mut startup).is_pending());
+        assert!(!super::channel_resolution_cache_usable(&ctx));
+        drop(startup);
+        assert!(!super::channel_resolution_cache_usable(&ctx));
+        held.commit().await.unwrap();
+
+        start_channel_cache_invalidation_listener(&ctx, cache).await.unwrap();
+        assert!(super::channel_resolution_cache_usable(&ctx));
+        let tasks = take_listener_tasks_for_shutdown(&ctx).await;
+        assert!(!super::channel_resolution_cache_usable(&ctx));
+        for task in tasks {
+            task.abort();
+            let _ = task.await;
+        }
+    }
 
     #[tokio::test]
     async fn lookup_retries_after_invalidation_during_load() {

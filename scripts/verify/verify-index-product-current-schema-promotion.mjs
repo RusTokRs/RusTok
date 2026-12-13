@@ -95,7 +95,7 @@ requireMarkers('crates/modules/rustok-index/src/infrastructure/postgres/query_po
   'if status != "active"',
   'PersistedSchemaReadinessFailure::Inactive',
 ]);
-requireMarkers('crates/modules/rustok-index/src/application/source_event_id.rs', [
+requireMarkers('crates/modules/rustok-index/ports/src/source_event_id.rs', [
   'pub fn derive_index_schema_source_event_id(',
   'rustok-index-schema-source-event-id-v1',
 ]);

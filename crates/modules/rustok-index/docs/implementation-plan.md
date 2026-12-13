@@ -2,19 +2,19 @@
 
 ## Current state
 
-- Current milestone: `M8 - qualify shared PostgreSQL joins` (2026-12-12).
-- **Next change** — capture the Product/Channel reference result, then build the
-  [first live SQL comparison](#shared-postgresql-joins) on a disposable database.
-  In parallel, Search can [remove its retired table dependency](#search-independence).
 - **Serving today** — one Direct call to the selected Product catalog port for
   the filtered storefront list. Native and GraphQL share the binding. Product
   serves catalog facets separately. No request runs a second list for comparison.
 - **Evidence so far** — [M7](#m7---first-vertical-slice) passed its isolated Direct
-  and Events checks. [M8](#m8---commerce-scale-slice) exercised a bounded combination
-  of owner reads and stored links. Neither result qualifies a new serving strategy.
-- **Decision to make** — for each operation and deployment, can a candidate return
-  the entire authorized result within its cost and freshness limits? Keep Direct
-  wherever it meets the contract without a demonstrated reason to change.
+  and Events checks. The [bounded M8 stand acceptance](#m8-stand-acceptance)
+  passed. Deployment admission and M5/M6 delivery and recovery evidence remain open.
+- **Query Graph qualification** — capture the Product/Channel reference result
+  and build the [first live SQL comparison](#shared-postgresql-joins) on a
+  disposable database. Search can [remove its retired table dependency](#search-independence)
+  in parallel. Direct remains the only admitted strategy for the storefront list.
+- **M9 extension admission** — the first candidate, [public Pages lookup](#first-candidate-public-pages-lookup),
+  stays with the Pages owner.
+
 
 [Delivery order](#query-graph-delivery) · [Worked example](#one-product-one-matching-variant) ·
 [Release criteria](#release-evidence-and-withdrawal) · [Verification](#verification) ·
@@ -527,6 +527,7 @@ Admitted materialized read
 ```
 
 ```text
+crates/modules/rustok-index/ports/src/source_event_id.rs
 crates/modules/rustok-index/src/
   domain/
   application/
@@ -536,7 +537,6 @@ crates/modules/rustok-index/src/
     postgres_query_sql.rs
     postgres_query_result.rs
     query_port.rs
-    source_event_id.rs
     source_schema_registry.rs
     source_registry.rs
     source_replay.rs
@@ -792,9 +792,10 @@ needed for Direct.
 
 ### M8 after acceptance — preserve combinations and test other strategies
 
-These checkboxes cover the full operation. The evidence under each entry
-describes partial results. Follow the [live join steps](#shared-postgresql-joins)
-before expanding stored relations.
+The [bounded stand acceptance](#m8-stand-acceptance) covers these comparisons
+without admitting another serving strategy. The broader checklist below retains
+the conditions for expanding coverage or qualifying a deployed strategy.
+Follow the [live join steps](#shared-postgresql-joins) before expanding stored relations.
 
 - [ ] **Bind predicates to one child.** Extend [FilterExpr](../src/domain/query.rs)
       with an explicit scoped existential over a declared many link. Preserve independent
@@ -899,8 +900,9 @@ before expanding stored relations.
       The same transaction can require the configured Index destination
       and hold each exact terminal receipt plus its matching current entity
       or tombstone. Embedded Price queries and the link fence reject owner
-      tables resolved outside the selected PostgreSQL schema. Graph
-      publication, completeness and deployment evidence remain pending.
+      tables resolved outside the selected PostgreSQL schema. Publication for a
+      deployed Product graph, full-catalog completeness and deployment evidence
+      remain pending.
       An explicit same-schema preparation can now commit baselines, Price
       rows and exact receipts atomically. An explicit non-serving writer
       acquires that fence again and publishes one Variant/Channel/currency
@@ -919,8 +921,13 @@ before expanding stored relations.
       base-price evidence, not a serving gate: Direct has no price-sort
       contract, and the comparison roots are not a deployed relation.
       Keep inventory and other commerce inputs separate.
-      Contextual price-list, regional, quantity and time-window rules are not
-      admitted.
+      Contextual price-list, regional and quantity rules are not admitted to
+      the base-price Index schema. A bounded, non-serving comparison instead
+      resolves the entire already Product-admitted batch through native
+      Pricing, then applies the effective-price ceiling and minimum only to
+      eligible SKUs. It refuses the frozen order at the exact exclusive
+      price-list expiry, without needing a write. This does not authorize
+      serving or publish contextual prices; a new request must re-resolve.
 - [ ] **Qualify SQL join for a shared database.** Use a concrete Product/Channel
       selection as the first comparison if owner contracts expose all needed predicates.
       Distribution binds owner-published projections and parameter values. Prove a
@@ -957,9 +964,11 @@ before expanding stored relations.
       publishes the owner's deletion to Index. The in-flight page retains its
       original cursor and exact total; a fresh read refuses the old witness and
       sees the new total only with a matching witness. This comparison
-      uses test-only roots and one channel/currency. It does not prove a common
-      owner/Index snapshot, cross-store stock or Price-link publication, a live
-      federation transport for commerce, or a serving route.
+      uses test-only roots and one channel/currency. The first comparison did not
+      cover cross-store stock or Price-link publication; the later
+      [two-database composition](#m8---commerce-scale-slice) covers both.
+      Neither proves a distributed snapshot, live commerce transport or a
+      serving route.
 - [ ] **Gate marketplace separately.** Require a named buyer operation and audience
       contract. [Listing](../../rustok-marketplace-listing/src/service.rs) owns approval,
       terms and eligibility. Its [administrative API](../../rustok-marketplace-listing/src/graphql.rs)
@@ -976,8 +985,15 @@ before expanding stored relations.
       cursor and exact count; category admission stays with Product. An
       in-stock cheap rival offer cannot change the selected seller's order
       or keep a withdrawn listing in the result. This is a fixed comparison,
-      not admission of a live buyer route or a Marketplace offer projection.
-      Do not derive eligibility from the Product seller field.
+      not admission of a live buyer route. A separate publisher can stage
+      retained Listing identities in another Index database, including
+      withdrawal tombstones when the Seller is suspended without a terms change.
+      The explicit separate-Index matcher verifies the complete owner scope by
+      candidate SKU before ranking or counting. For each retained listing it
+      requires the exact current row or tombstone, stored payload and receipt.
+      Delayed updates or unverifiable owner facts fail the whole match, not a
+      subset or an empty page. Staged data does not establish Product buyer
+      visibility on its own. Do not derive eligibility from the Product seller field.
 
       See the [combined load profile](#m8---commerce-scale-slice) for the
       bounded composition under concurrent readers.
@@ -1497,8 +1513,68 @@ Warehouse location edits now verify up to 1,024 affected Variants in bounded
 pages and retain the 4,096-level limit for the entire atomic edit. The combined
 PostgreSQL runner checks late-page rollback, stale channel rows during catch-up,
 and replay after refresh. Any larger warehouse edit still needs a staging
-workflow. Cross-store commerce publication and serving admission remain open;
-the mounted storefront stays Direct.
+workflow. An explicit non-serving Price publisher fences one Variant scope in
+the owner PostgreSQL database and commits the Price rows, canonical
+Variant → Price links and their receipts in one transaction on a separately
+identified Index database. Retired SKUs require the retained Product deletion
+and the exact Pricing revision without any remaining base prices. They receive
+two tombstones, not an empty live link. Pricing advances its counter even when a
+tracked Variant had already lost its last price, and on reuse of a retired UUID. The combined runner
+exercises wrong-destination refusal, rollback after Price writes, idempotent
+retry, and stale owner revision rejection before page/count. The retirement comparison
+covers a zero-priced SKU and an already-unpriced SKU, rejection before
+publication, a late link-write failure and reuse of a retired UUID. This is not a
+distributed commit or a Pricing queue acknowledgement. For a never-priced live
+SKU, Pricing first commits a revision-1 baseline, then the publisher rechecks
+the exact owner revision under the normal fence. The combined run verifies that
+a failed destination write leaves this baseline pending but commits neither
+the Price tombstone nor the empty live link. A retry publishes both; a first
+real price invalidates the old absence and changes the filtered page and count.
+Serving admission remains separate work.
+An explicit Inventory publisher
+pins one Channel and up to 128 native SKU revisions, including retained
+deletions, while another PostgreSQL database commits the complete stock page
+and its receipts. It preserves a live zero, refuses unmatched storage, and
+does not acknowledge an event or advance a backfill checkpoint. Its explicit
+shadow reader requires a matching row (or retained tombstone), exact payload,
+and receipt for every selected SKU before returning the batch. A warehouse
+visibility change with unchanged physical stock invalidates old channel rows;
+untracked SKU, stale payload, missing receipt and unavailable owner state do
+not become a zero or a partial page. Listing and Seller now provide a native PostgreSQL revision fence for one bounded
+seller/market/channel batch. The non-serving Marketplace publisher holds both
+sets of owner locks while committing the entire batch and its receipts in the
+separate Index. Seller suspension, reactivation, changed terms and archival
+were compared with the buyer seller-match port in the same two-database fixture.
+Missing owner state never becomes a withdrawal. The explicit shadow matcher
+then verifies the separate Index against a complete, Product-admitted batch
+under one bounded call. The same two-database test proves that stale seller or
+Listing revisions, missing terms and a payload mismatch prevent a result;
+after publication the Index agrees with the native buyer match before Price
+ordering, cursor and exact count. That fixture also joins the verified
+channel-stock batch from the separate Index with the verified seller match
+and stored Price links by the same SKU, and compares against the native
+owners. A warehouse scope edit and seller suspension refuse a partial read
+until both projections catch up. An active offer without visible stock and a
+stocked zero-price rival do not enter the exact count. This is a bounded
+comparison, not a distributed Commerce snapshot or a storefront cutover.
+The two-database scenario pauses a buyer read after its Price witness, then
+changes Pricing, warehouse scope and Seller state on the owner side and
+publishes only Price first. A test-only revision fence rejects the provisional
+old page and count even though the Index read itself is snapshot-consistent.
+Fresh attempts refuse until Inventory and Marketplace also catch up, then
+show the correct zero total and recover the new order and cursor. The mounted
+storefront stays Direct. The explicit Price witness now checks the exact
+Price/link deliveries, receipts and physical outgoing edges on the same
+read-only Index snapshot as page/count. The broad run rejects a changed edge
+ordinal and missing receipts even if the entity and revision still match.
+A non-serving composition now verifies the Price, Inventory and buyer-offer
+batches on that same Index snapshot, while the native owner transaction
+holds their revisions. A mismatched tenant, Channel or incomplete SKU set
+cannot produce a buyer page. The two-database run compares the real page,
+cursor and total against native owners, verifies lock contention, and
+distinguishes an already-admitted in-flight snapshot from a fresh read after
+an Index change. It does not adopt a live route or treat Product visibility
+and completeness as decisions made by Index.
 
 Run `bash scripts/verify/run-index-m8-evidence.sh --commerce-load` for the
 broad suite plus the bounded combined-query profile. It uses native Product
@@ -1527,6 +1603,32 @@ The separate `--scale` profile measures the generic 100k-row Index
 layout. Neither is a production capacity or latency claim. See the
 [M8 execution sequence](#m8-after-acceptance--preserve-combinations-and-test-other-strategies).
 
+- [x] Verify bounded base-price, Inventory, Category, Collection, Tags and
+      Marketplace Seller inputs before ordering, pagination and exact count.
+      Verify region/currency and other contextual pricing separately through
+      native Pricing. This does not require copying each owner into Index.
+      For manual collections the simpler bounded owner selection is used:
+      Commerce intersects one known collection with the complete
+      Product-admitted batch. Distribution applies that membership to the
+      Index predicate before sorting, pagination and exact count. Membership
+      changes invalidate the previous query cursor when they change the
+      candidate set. Known empty is distinct from absent, deleted, foreign and
+      unsupported rule-based collections. Commerce also evaluates version 1
+      dynamic collections: exact primary category and/or exact Product type
+      (AND when both are supplied). A change to the Product alone changes
+      the admitted membership; the broad run checks a changed count and
+      cursor refusal. Commerce validates rules on creation/replacement and
+      refuses unknown or malformed persisted rules. No collection shadow
+      schema or live route is enabled; no category subtree or arbitrary
+      expression semantics are implied.
+      Tag membership that affects selection is separate from localized display
+      hydration. A bounded, native Product read intersects one canonical
+      Product tag UUID with the already admitted candidates; Distribution
+      applies it before price order, cursor, and exact count. A label edit
+      does not change membership; removing an attachment invalidates the old
+      cursor when it changes the admitted set. A tag from another tenant or
+      module cannot establish an empty selection. No Product schema promotion
+      or mounted filter is enabled by this comparison.
 - [ ] Qualify the [live Product/Channel comparison](#shared-postgresql-joins)
       before expanding the materialized graph.
 - [ ] Compare the [same-variant operation](#one-product-one-matching-variant)
@@ -1537,14 +1639,86 @@ layout. Neither is a production capacity or latency claim. See the
       Marketplace still supply the bounded category and seller selections.
 - [x] Add cardinality and load benchmarks.
 
+#### M8 stand acceptance
+
+Run the complete profile with one command:
+
+```sh
+bash scripts/verify/run-index-m8-evidence.sh --acceptance
+```
+
+This mode creates its own disposable PostgreSQL cluster. It runs the full
+Commerce suite (including independent stores), both concurrent cursor-load
+waves and the generic storage benchmark with 100,000 Product-locale rows.
+The evidence directory contains the phase logs, `commerce-load.txt` and
+`storage-100k.json`. The benchmark measures the generic layout, not the Commerce
+query at that scale.
+
+**Passed on PostgreSQL 16.16 / C.UTF-8.** The run based on `b1061bad` passed
+561 Rust tests and 8 Node checks. Eight clients completed 80 cursor journeys
+(360 pages); exact totals were 61 before the changes and 77 after. The JSONB
+layout matched the reference results for all six benchmark workloads on
+100,000 Product-locale rows.
+
+| Bounded comparison | What the stand verifies |
+| --- | --- |
+| Linked filters, locale, ordering | Conditions must match one Variant chain; only eligible Variants determine MIN/MAX. Localization, exact Decimal keys, cursor and count agree. |
+| Price and stock | Price distinguishes zero, confirmed absence and stale data. Pricing resolves contextual currency, region, list, quantity and exact expiry without writing contextual Index rows. Warehouse scope changes invalidate channel stock even without a quantity change. |
+| Buyer selection | Product supplies category visibility; Marketplace supplies current seller eligibility. Manual and v1 dynamic collections and canonical Product tags refine the admitted Product batch before sorting, pagination and exact count. |
+| Storage and freshness | Embedded stock, page and exact count share one PostgreSQL snapshot. Independent-store comparisons verify exact Price, Inventory and Listing evidence before ranking; an incomplete or stale batch cannot produce a partial result. Display-only tags also exercise independent stores over gRPC. |
+
+This is an isolated stand gate, not production admission. It does not claim
+unbounded catalog completeness, a distributed commit or snapshot, or production
+capacity. Keep contextual pricing, category/collection/tag selection and final
+business decisions with their owners. Add materialized fields and new source
+schemas only for a named consumer that needs them. The mounted storefront
+remains Direct; a non-Direct strategy would need its own parity, cost and
+recovery evidence under the accepted Query Graph ADR.
+
 ### M9 - Content, Flex, and extension schemas
 
 Use [consumer-driven admission](#m9-after-acceptance--admit-extensions-by-use-case).
+Do not enroll modules just because they exist.
 
-- [ ] Name one operation with a demonstrated need or record a deferral.
-- [ ] Exercise registration, revocation and removal without Index-core edits
-      for a justified extension. Apply ordinary schema registration to Flex
-      only when a consumer needs a materialized field.
+#### First candidate: public Pages lookup
+
+**Keep Direct.** The concrete consumers are the Pages storefront route resolver
+and GraphQL `pageBySlug`. Pages owns the public route claim and canonical Page
+UUID, scoped by tenant, locale and slug. Resolve current routes and retained
+redirects or deletion tombstones with the
+[Pages route owner](../../rustok-pages/src/services/page/route.rs).
+[Public Page reads](../../rustok-pages/src/services/page/read.rs) check
+publication and channel visibility before choosing an eligible translation.
+The published artifact, not the authoring body, supplies public content.
+
+This is an exact lookup, not a cross-owner list; it needs no global ordering or
+cursor. Serving a withdrawn publication or an old route disposition is not an
+acceptable lag. No measured bottleneck justifies another projection. Keep
+route changes and deletion with Pages and ranked discovery with Search.
+Do not add Index schema, subscriptions or a rebuild job for this operation.
+Reconsider only for a named consumer that needs a complete cross-owner result
+or a measured bottleneck the direct owner cannot address more simply.
+
+The Direct baseline passed 38 SQLite integration tests on `d697ff61` in one
+Pages test run: public HTTP and GraphQL, locale fallback, route redirects and
+deletion tombstones, plus Search projection. This checks owner behavior, not
+PostgreSQL performance or parity with a materialized Pages strategy.
+
+#### Registration-only evidence
+
+Keep the [scaffold fixture](../../../../xtask/src/scaffold/matrix/index_fixture.rs.in)
+as the opt-in test of a generated owner, not as a reason to enroll Pages,
+Content, Forum, Blog or Flex. The
+[scaffold matrix](../../../../scripts/ci/verify-scaffold-matrix.sh) covers
+generated registration and its PostgreSQL fixture when
+`RUSTOK_SCAFFOLD_TEST_POSTGRES_URL` points to a disposable test server.
+Its embedded fixture checks owner replay, publication and withdrawal, discovery
+gating and the public query path. Remote browse and separately deployed owner
+recovery are separate evidence; do not infer them from an embedded pass.
+
+For any justified extension, exercise registration, revocation and removal
+without Index-core edits. Apply ordinary schema registration to Flex when
+a consumer needs a materialized field.
 
 ### M10 - Horizontal scaling
 

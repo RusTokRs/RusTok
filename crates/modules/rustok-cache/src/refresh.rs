@@ -7,8 +7,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-use rustok_core::context::CacheWriteEpoch;
-use rustok_core::{CacheBackend, CacheCompareAndSetOutcome};
+use rustok_cache_ports::{CacheBackend, CacheCompareAndSetOutcome, CacheWriteEpoch};
 
 use crate::{
     CacheEnvelope, CacheEnvelopeFreshness, CacheLoadPolicy, CacheLoadSource, CacheService,

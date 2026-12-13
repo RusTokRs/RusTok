@@ -4,6 +4,8 @@
 //! approval workflows, lifecycle states, and deterministic eligibility projections.
 
 #[cfg(feature = "server")]
+pub mod buyer_offer_source;
+#[cfg(feature = "server")]
 mod buyer_seller_match;
 #[cfg(test)]
 #[cfg(feature = "server")]

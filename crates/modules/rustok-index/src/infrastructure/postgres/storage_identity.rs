@@ -16,13 +16,36 @@ pub async fn lock_index_storage_identity(
     tx: &DatabaseTransaction,
     expected: Uuid,
 ) -> Result<(), IndexStorageIdentityError> {
+    check_index_storage_identity(tx, expected, "FOR SHARE").await
+}
+
+/// Verify one expected destination without locking it. The caller must use a
+/// PostgreSQL transaction with one fixed snapshot for verification and reads.
+pub async fn verify_index_storage_identity_in_snapshot(
+    tx: &DatabaseTransaction,
+    expected: Uuid,
+) -> Result<(), IndexStorageIdentityError> {
+    check_index_storage_identity(
+        tx,
+        expected,
+        "AND current_setting('transaction_isolation') IN ('repeatable read', 'serializable')",
+    )
+    .await
+}
+
+async fn check_index_storage_identity(
+    tx: &DatabaseTransaction,
+    expected: Uuid,
+    suffix: &str,
+) -> Result<(), IndexStorageIdentityError> {
     if expected.is_nil() || !matches!(tx.get_database_backend(), DbBackend::Postgres) {
         return Err(IndexStorageIdentityError::Mismatch);
     }
     let row = tx
         .query_one_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "SELECT storage_id FROM index_storage_identity
+            format!(
+                "SELECT storage_id FROM index_storage_identity
          WHERE singleton AND storage_id = $1
            AND NOT EXISTS (
                 SELECT 1
@@ -32,7 +55,8 @@ pub async fn lock_index_storage_identity(
                    OR to_regclass(name) IS DISTINCT FROM
                       to_regclass(format('%I.%I', current_schema(), name))
            )
-         FOR SHARE",
+         {suffix}"
+            ),
             [expected.into()],
         ))
         .await

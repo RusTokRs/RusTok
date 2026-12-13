@@ -279,6 +279,7 @@ async fn source_history_native_and_product_changes_advance_but_stock_noops_do_no
             f.variant,
             UpdateVariantInput {
                 inventory_quantity: Some(9),
+                expected_inventory_quantity: Some(7),
                 ..Default::default()
             },
         )
@@ -928,14 +929,10 @@ async fn source_delivery_diagnostics_never_fabricate_missing_prior_activation_hi
         )
         .await
         .unwrap();
-    // Deliberately simulate an earlier binary that activated source state without publication.
-    f.db.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Sqlite,
-        "DELETE FROM sys_events WHERE id = ?",
-        vec![f.baseline.into()],
-    ))
-    .await
-    .unwrap();
+    // Simulate a reader whose restored Events snapshot lacks the activation.
+    // Preserve the real Outbox row and all its retention protections.
+    sql(&f, "ALTER TABLE sys_events RENAME TO fixture_prior_events").await;
+    sql(&f, "CREATE VIEW sys_events AS SELECT * FROM fixture_prior_events WHERE event_type <> 'inventory.source.baseline_activated'").await;
     assert!(
         history(&f)
             .baseline_status(&f.context)

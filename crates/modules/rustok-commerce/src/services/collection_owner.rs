@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use crate::{
     CommerceError, CommerceResult,
+    collection_membership::DynamicCollectionConditions,
     collection_translation_changes::{
         CollectionTranslationChangeLifecycle, record_collection_translation_lifecycle_change_in_tx,
     },
@@ -43,6 +44,7 @@ impl CollectionTranslationService {
     ) -> CommerceResult<Uuid> {
         validate_tenant(tenant_id)?;
         let collection_type = normalize_collection_type(&collection_type)?;
+        validate_membership_conditions(&collection_type, conditions.as_ref())?;
         let translations = normalize_translations(translations)?;
 
         let txn = self.database().begin().await?;
@@ -104,6 +106,22 @@ impl CollectionTranslationService {
             .into_iter()
             .find(|model| model.id == collection_id)
             .ok_or_else(|| CommerceError::Validation("collection_id was not found".to_owned()))?;
+        // Do not block copy-only edits to older records. New or replaced
+        // dynamic rule data, however, must follow the executable contract.
+        if collection_type
+            .as_ref()
+            .is_some_and(|kind| kind != &current.collection_type)
+            || conditions
+                .as_ref()
+                .is_some_and(|value| value != &current.conditions)
+        {
+            validate_membership_conditions(
+                collection_type
+                    .as_deref()
+                    .unwrap_or(&current.collection_type),
+                conditions.as_ref().unwrap_or(&current.conditions).as_ref(),
+            )?;
+        }
         let current_translations = load_translations(&txn, collection_id).await?;
 
         if let Some(translations) = translations.as_ref() {
@@ -220,6 +238,17 @@ fn validate_collection_id(collection_id: Uuid) -> CommerceResult<()> {
         return Err(CommerceError::Validation(
             "collection_id must not be nil".to_owned(),
         ));
+    }
+    Ok(())
+}
+
+fn validate_membership_conditions(
+    collection_type: &str,
+    conditions: Option<&Value>,
+) -> CommerceResult<()> {
+    if collection_type == "dynamic" {
+        DynamicCollectionConditions::parse(conditions)
+            .map_err(|reason| CommerceError::Validation(reason.to_owned()))?;
     }
     Ok(())
 }

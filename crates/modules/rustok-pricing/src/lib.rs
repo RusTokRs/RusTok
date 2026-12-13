@@ -47,11 +47,12 @@ pub use ports::{
     ActivePriceListProjectionRequest, ActivePriceListProjectionSnapshot,
     AdminProductPricingProjectionRequest, ApplyVariantDiscountRequest,
     MAX_PRICE_RESOLUTION_VARIANTS, PreviewVariantDiscountRequest, PriceListOwnerPort,
-    PriceListProjectionRequest, PriceListProjectionSnapshot, PricingReadPort, PricingWritePort,
-    ProductPriceResolutionSnapshot, ResolveProductPriceRequest, ResolveProductPricesRequest,
-    ResolvedProductPriceSnapshot, ResolvedProductPricesSnapshot, SetPriceListPercentageRuleRequest,
-    SetPriceListScopeRequest, StorefrontProductPricingListRequest,
-    StorefrontProductPricingProjectionRequest, UpsertVariantPriceRequest,
+    PriceListProjectionRequest, PriceListProjectionSnapshot, PricingComparisonSnapshot,
+    PricingReadPort, PricingWritePort, ProductPriceResolutionSnapshot, ResolveProductPriceRequest,
+    ResolveProductPricesRequest, ResolvedProductPriceSnapshot, ResolvedProductPricesSnapshot,
+    SetPriceListPercentageRuleRequest, SetPriceListScopeRequest,
+    StorefrontProductPricingListRequest, StorefrontProductPricingProjectionRequest,
+    UpsertVariantPriceRequest,
 };
 #[cfg(feature = "server")]
 pub use services::{

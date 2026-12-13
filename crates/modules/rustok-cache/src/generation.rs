@@ -7,6 +7,7 @@ use std::time::Duration;
 use sha2::{Digest, Sha256};
 
 use crate::CacheService;
+use crate::backend_target::ResolvedCacheTarget;
 
 const GENERATION_KEY_PREFIX: &str = "rustok:cache-generation:v1";
 const DEFAULT_GENERATION_OPERATION_TIMEOUT: Duration = Duration::from_secs(2);
@@ -14,9 +15,18 @@ const MAX_GENERATION_NAMESPACE_BYTES: usize = 512;
 /// Advance the shared counter to a trusted local observation, never lowering it.
 #[cfg(feature = "redis-cache")]
 const GENERATION_CATCH_UP_SCRIPT: &str = r#"
-local current = tonumber(redis.call('GET', KEYS[1]) or '0')
-local target = tonumber(ARGV[1])
-if current < target then
+-- Lua numbers cannot represent all signed 64-bit integers exactly.
+local maximum = '9223372036854775807'
+local function valid(value)
+    return (value == '0' or string.match(value, '^[1-9][0-9]*$') ~= nil)
+        and (#value < #maximum or (#value == #maximum and value <= maximum))
+end
+local current = redis.call('GET', KEYS[1]) or '0'
+local target = ARGV[1]
+if not valid(current) or not valid(target) then
+    return redis.error_reply('ERR invalid cache generation counter')
+end
+if #current < #target or (#current == #target and current < target) then
     redis.call('SET', KEYS[1], target)
     return target
 end
@@ -95,9 +105,7 @@ struct CacheGenerationMetrics {
 /// store rejects new namespaces after a bounded capacity is reached.
 #[derive(Clone)]
 pub struct CacheNamespaceGenerationStore {
-    redis_required: bool,
-    #[cfg(feature = "redis-cache")]
-    redis_client: Option<redis::Client>,
+    target: Arc<ResolvedCacheTarget>,
     local: Arc<StdMutex<HashMap<String, u64>>>,
     max_local_snapshots: usize,
     operation_timeout: Duration,
@@ -106,23 +114,9 @@ pub struct CacheNamespaceGenerationStore {
 }
 
 impl CacheNamespaceGenerationStore {
-    #[cfg(feature = "redis-cache")]
-    fn new(redis_client: Option<redis::Client>) -> Self {
+    fn new(target: Arc<ResolvedCacheTarget>) -> Self {
         Self {
-            redis_required: redis_client.is_some(),
-            redis_client,
-            local: Arc::new(StdMutex::new(HashMap::new())),
-            max_local_snapshots: DEFAULT_MAX_LOCAL_GENERATION_SNAPSHOTS,
-            operation_timeout: DEFAULT_GENERATION_OPERATION_TIMEOUT,
-            metrics: Arc::new(CacheGenerationMetrics::default()),
-            registry_rejected: false,
-        }
-    }
-
-    #[cfg(not(feature = "redis-cache"))]
-    fn new() -> Self {
-        Self {
-            redis_required: false,
+            target,
             local: Arc::new(StdMutex::new(HashMap::new())),
             max_local_snapshots: DEFAULT_MAX_LOCAL_GENERATION_SNAPSHOTS,
             operation_timeout: DEFAULT_GENERATION_OPERATION_TIMEOUT,
@@ -181,6 +175,27 @@ impl CacheNamespaceGenerationStore {
         Ok(self)
     }
 
+    /// A correctness-sensitive Redis recovery must not acknowledge a local
+    /// fallback as shared authority. Reuses the normal store's bounded
+    /// read/catch-up path but rejects every non-shared result.
+    pub async fn read_verified_shared(
+        &self,
+        namespace: &str,
+    ) -> Result<CacheNamespaceGeneration, CacheGenerationError> {
+        if !self.target.redis_required() {
+            return Err(CacheGenerationError::Redis(
+                "shared generation verification requires Redis".into(),
+            ));
+        }
+        let generation = self.read(namespace).await?;
+        if !generation.is_shared() {
+            return Err(CacheGenerationError::Redis(
+                "shared generation was not verified; local fallback is not authority".into(),
+            ));
+        }
+        Ok(generation)
+    }
+
     pub async fn read(
         &self,
         namespace: &str,
@@ -192,7 +207,7 @@ impl CacheNamespaceGenerationStore {
         let namespace_key = generation_key(namespace)?;
 
         #[cfg(feature = "redis-cache")]
-        if let Some(client) = &self.redis_client {
+        if let Some(client) = &self.target.redis_client {
             match self.read_shared(client, &namespace_key).await {
                 Ok(value) => match self.observe_shared(&namespace_key, value) {
                     Ok(()) => {
@@ -209,17 +224,15 @@ impl CacheNamespaceGenerationStore {
                         // trusted observation back and converge on it when Redis accepts the write.
                         match self.catch_up_shared(client, &namespace_key, local).await {
                             Ok(healed) => {
-                                match self.observe_shared(&namespace_key, healed) {
-                                    Ok(()) => {}
-                                    Err(error) => tracing::warn!(
-                                        %error,
-                                        namespace,
-                                        "Shared cache generation catch-up was not recorded locally"
-                                    ),
-                                }
                                 self.metrics
                                     .shared_catch_up_writes
                                     .fetch_add(1, Ordering::Relaxed);
+                                // A concurrent observation can advance the local floor while
+                                // the script is in flight. Never certify an older result.
+                                if let Err(error) = self.observe_shared(&namespace_key, healed) {
+                                    self.metrics.read_failures.fetch_add(1, Ordering::Relaxed);
+                                    return Err(error);
+                                }
                                 self.metrics.shared_reads.fetch_add(1, Ordering::Relaxed);
                                 tracing::warn!(
                                     namespace,
@@ -248,7 +261,7 @@ impl CacheNamespaceGenerationStore {
                                     "Shared cache generation regressed and could not be restored; this namespace stays divergent until Redis recovers"
                                 );
                                 return Ok(CacheNamespaceGeneration {
-                                    value: local,
+                                    value: self.local_snapshot(&namespace_key).unwrap_or(local),
                                     source: CacheGenerationSource::LocalFallback,
                                 });
                             }
@@ -293,7 +306,7 @@ impl CacheNamespaceGenerationStore {
             }
         }
 
-        if self.redis_required {
+        if self.target.redis_required() {
             self.metrics.read_failures.fetch_add(1, Ordering::Relaxed);
             return Err(CacheGenerationError::Redis("Redis generation client unavailable".to_string()));
         }
@@ -315,7 +328,7 @@ impl CacheNamespaceGenerationStore {
         let namespace_key = generation_key(namespace)?;
 
         #[cfg(feature = "redis-cache")]
-        if let Some(client) = &self.redis_client {
+        if let Some(client) = &self.target.redis_client {
             match self.bump_shared(client, &namespace_key).await {
                 Ok(value) => {
                     if let Err(error) = self.observe_shared(&namespace_key, value) {
@@ -340,7 +353,7 @@ impl CacheNamespaceGenerationStore {
             }
         }
 
-        if self.redis_required {
+        if self.target.redis_required() {
             self.metrics.bump_failures.fetch_add(1, Ordering::Relaxed);
             return Err(CacheGenerationError::Redis("Redis generation client unavailable".to_string()));
         }
@@ -464,10 +477,10 @@ impl CacheNamespaceGenerationStore {
             "generation GET",
             redis::cmd("GET")
                 .arg(key)
-                .query_async::<Option<u64>>(&mut connection),
+                .query_async::<Option<String>>(&mut connection),
         )
         .await?;
-        Ok(value.unwrap_or(0))
+        value.as_deref().map(parse_redis_generation).transpose().map(|value| value.unwrap_or(0))
     }
 
     /// Restore a lost shared counter from this process's trusted local observation.
@@ -487,15 +500,16 @@ impl CacheNamespaceGenerationStore {
             client.get_multiplexed_async_connection(),
         )
         .await?;
-        generation_timeout(
+        let healed = generation_timeout(
             self.operation_timeout,
             "generation catch-up",
             redis::Script::new(GENERATION_CATCH_UP_SCRIPT)
                 .key(key)
-                .arg(trusted_generation)
-                .invoke_async::<u64>(&mut connection),
+                .arg(trusted_generation.to_string())
+                .invoke_async::<String>(&mut connection),
         )
-        .await
+        .await?;
+        parse_redis_generation(&healed)
     }
 
     #[cfg(feature = "redis-cache")]
@@ -571,11 +585,7 @@ impl CacheService {
         // identity so allocator address reuse can never attach a service to another store.
         registry.remove(&identity_key);
 
-        #[cfg(feature = "redis-cache")]
-        let mut store = CacheNamespaceGenerationStore::new(self.redis_client().cloned());
-        #[cfg(not(feature = "redis-cache"))]
-        let mut store = CacheNamespaceGenerationStore::new();
-        store.redis_required = self.redis_configuration_present();
+        let store = CacheNamespaceGenerationStore::new(Arc::clone(self.resolved_target()));
 
         if registry.len() >= DEFAULT_MAX_SHARED_GENERATION_STORES {
             tracing::error!(
@@ -708,6 +718,57 @@ fn generation_key(namespace: &str) -> Result<String, CacheGenerationError> {
     ))
 }
 
+/// Candidate inspection uses the canonical key but never the recovering
+/// store: a read must not register observations, repair or advance a counter.
+#[cfg(feature = "redis-cache")]
+pub(crate) async fn read_candidate_generation(
+    client: &redis::Client,
+    namespace: &str,
+) -> rustok_core::Result<Option<u64>> {
+    use rustok_core::Error;
+    let key = generation_key(namespace)
+        .map_err(|_| Error::Cache("invalid candidate generation namespace".into()))?;
+    let mut connection = generation_timeout(
+        DEFAULT_GENERATION_OPERATION_TIMEOUT,
+        "candidate generation connection",
+        client.get_multiplexed_async_connection(),
+    ).await.map_err(|_| Error::Cache("candidate generation connection failed".into()))?;
+    let value = generation_timeout(
+        DEFAULT_GENERATION_OPERATION_TIMEOUT,
+        "candidate generation GET",
+        redis::cmd("GET").arg(key).query_async::<Option<String>>(&mut connection),
+    ).await.map_err(|_| Error::Cache("candidate generation read failed".into()))?;
+    parse_candidate_generation(value.as_deref())
+}
+
+#[cfg(feature = "redis-cache")]
+fn parse_redis_generation(value: &str) -> Result<u64, CacheGenerationError> {
+    value.parse::<u64>().ok().filter(|number| {
+        *number <= i64::MAX as u64 && number.to_string() == value
+    }).ok_or_else(|| CacheGenerationError::Redis("invalid cache generation counter".into()))
+}
+
+#[cfg(feature = "redis-cache")]
+fn parse_candidate_generation(value: Option<&str>) -> rustok_core::Result<Option<u64>> {
+    let Some(value) = value else { return Ok(None) };
+    let parsed = parse_redis_generation(value).ok().filter(|number| *number < i64::MAX as u64)
+        .ok_or_else(|| rustok_core::Error::Cache(
+            "candidate generation is malformed or exhausted".into(),
+        ))?;
+    Ok(Some(parsed))
+}
+
+#[cfg(all(test, feature = "redis-cache"))]
+#[test]
+fn candidate_generation_distinguishes_missing_zero_and_invalid_values() {
+    assert_eq!(parse_candidate_generation(None).unwrap(), None);
+    assert_eq!(parse_candidate_generation(Some("0")).unwrap(), Some(0));
+    assert_eq!(parse_candidate_generation(Some("12")).unwrap(), Some(12));
+    for invalid in ["-1", "+1", "01", "1.5", "9223372036854775807", "18446744073709551616"] {
+        assert!(parse_candidate_generation(Some(invalid)).is_err());
+    }
+}
+
 #[cfg(feature = "redis-cache")]
 async fn generation_timeout<T, F, E>(
     timeout: Duration,
@@ -794,10 +855,9 @@ mod tests {
         let first_identity: Arc<dyn Any + Send + Sync> = Arc::new(String::from("first"));
         let second_identity: Arc<dyn Any + Send + Sync> = Arc::new(String::from("second"));
         let identity_key = generation_store_identity_key(&second_identity);
-        #[cfg(feature = "redis-cache")]
-        let store = CacheNamespaceGenerationStore::new(None);
-        #[cfg(not(feature = "redis-cache"))]
-        let store = CacheNamespaceGenerationStore::new();
+        let store = CacheNamespaceGenerationStore::new(Arc::new(ResolvedCacheTarget::new(
+            crate::CacheDeploymentMode::Memory, None,
+        )));
         let mut registry = GenerationStoreRegistry::new();
         registry.insert(
             identity_key,
@@ -817,10 +877,9 @@ mod tests {
 
     #[tokio::test]
     async fn generation_store_registry_saturation_fails_closed() {
-        #[cfg(feature = "redis-cache")]
-        let store = CacheNamespaceGenerationStore::new(None);
-        #[cfg(not(feature = "redis-cache"))]
-        let store = CacheNamespaceGenerationStore::new();
+        let store = CacheNamespaceGenerationStore::new(Arc::new(ResolvedCacheTarget::new(
+            crate::CacheDeploymentMode::Memory, None,
+        )));
         let store = store.reject_registry_capacity();
         let expected = CacheGenerationError::GenerationStoreRegistryCapacityExceeded {
             maximum: DEFAULT_MAX_SHARED_GENERATION_STORES,
@@ -933,6 +992,31 @@ mod tests {
         assert_eq!(generations.local_snapshot(&key), Some(7));
     }
 
+    #[tokio::test]
+    async fn generation_store_clones_share_the_resolved_target_and_observations() {
+        let service = CacheService::from_mode(crate::CacheDeploymentMode::Memory, None);
+        let store = service.namespace_generations();
+        let retained = service.clone().namespace_generations();
+        assert!(Arc::ptr_eq(service.resolved_target(), &store.target));
+        assert!(Arc::ptr_eq(&store.target, &retained.target));
+        store.seed_local("target-identity", 3).unwrap();
+        assert_eq!(retained.read("target-identity").await.unwrap().value(), 3);
+
+        let other = CacheService::from_mode(crate::CacheDeploymentMode::Memory, None);
+        let other_store = other.namespace_generations();
+        assert!(!Arc::ptr_eq(&store.target, &other_store.target));
+        assert_eq!(other_store.read("target-identity").await.unwrap().value(), 0);
+    }
+
+    #[tokio::test]
+    async fn verified_shared_read_rejects_memory_authority() {
+        let service = CacheService::from_mode(crate::CacheDeploymentMode::Memory, None);
+        let store = service.namespace_generations();
+        store.seed_local("verified-shared-memory", 7).unwrap();
+        assert_eq!(store.read("verified-shared-memory").await.unwrap().value(), 7);
+        assert!(store.read_verified_shared("verified-shared-memory").await.is_err());
+    }
+
     #[test]
     fn unknown_namespace_has_no_trusted_fallback_snapshot() {
         let service = CacheService::from_url(None);
@@ -954,6 +1038,49 @@ mod tests {
             rendered.contains("re-read the generation instead of bumping again"),
             "the message must prevent a double rotation: {rendered}"
         );
+    }
+
+    #[cfg(feature = "redis-cache")]
+    #[test]
+    fn redis_generation_parser_preserves_exact_signed_integer_range() {
+        for value in [0, 9_007_199_254_740_993, i64::MAX as u64] {
+            assert_eq!(parse_redis_generation(&value.to_string()).unwrap(), value);
+        }
+        for invalid in ["-1", "+1", "01", "1.5", "1e3", "9223372036854775808"] {
+            assert!(parse_redis_generation(invalid).is_err());
+        }
+    }
+
+    #[cfg(feature = "redis-cache")]
+    #[tokio::test]
+    #[ignore = "requires an isolated Redis instance via RUSTOK_CACHE_REAL_REDIS_URL"]
+    async fn redis_generation_catch_up_preserves_precision_and_never_rewinds() {
+        let url = std::env::var("RUSTOK_CACHE_REAL_REDIS_URL").unwrap();
+        let service = CacheService::from_mode(crate::CacheDeploymentMode::Redis, Some(&url));
+        let store = service.namespace_generations();
+        let client = service.redis_client().unwrap();
+        let namespace = format!("catch-up-regression-{}", uuid::Uuid::new_v4());
+        let key = generation_key(&namespace).unwrap();
+        let mut connection = client.get_multiplexed_async_connection().await.unwrap();
+        let floor = 9_007_199_254_740_993_u64;
+        store.seed_local(&namespace, floor).unwrap();
+        let healed = store.read_verified_shared(&namespace).await.unwrap();
+        let stored: String = redis::cmd("GET").arg(&key).query_async(&mut connection).await.unwrap();
+        assert_eq!(healed.value(), floor);
+        assert_eq!(stored, floor.to_string());
+        let newer = i64::MAX as u64 - 1;
+        redis::cmd("SET").arg(&key).arg(newer.to_string()).query_async::<()>(&mut connection).await.unwrap();
+        assert_eq!(store.catch_up_shared(client, &key, floor).await.unwrap(), newer);
+        assert_eq!(store.bump(&namespace).await.unwrap().value(), i64::MAX as u64);
+        assert_eq!(store.read_verified_shared(&namespace).await.unwrap().value(), i64::MAX as u64);
+        redis::cmd("SET").arg(&key).arg("01").query_async::<()>(&mut connection).await.unwrap();
+        let malformed = store.catch_up_shared(client, &key, floor).await;
+        let verified = store.read_verified_shared(&namespace).await;
+        let stored: String = redis::cmd("GET").arg(&key).query_async(&mut connection).await.unwrap();
+        redis::cmd("DEL").arg(&key).query_async::<i64>(&mut connection).await.unwrap();
+        assert!(malformed.is_err());
+        assert!(verified.is_err());
+        assert_eq!(stored, "01");
     }
 
     #[test]

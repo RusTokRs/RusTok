@@ -91,15 +91,24 @@ pub trait ChannelReadPort: Send + Sync {
         let Some(selector) = selector else {
             return Ok(None);
         };
-        let mut projection = self
-            .read_channel(
+        let budget = deadline_budget(&context);
+        let mut projection = tokio::time::timeout(
+            budget,
+            self.read_channel(
                 context,
                 ChannelReadRequest {
                     selector,
                     include_inactive: false,
                 },
+            ),
+        )
+        .await
+        .map_err(|_| {
+            PortError::timeout(
+                "port.deadline_exceeded",
+                "channel read port call exceeded the caller's deadline budget",
             )
-            .await?
+        })??
             .ok_or_else(|| {
                 PortError::not_found(
                     "channel.not_found",
@@ -109,7 +118,11 @@ pub trait ChannelReadPort: Send + Sync {
         ensure_tenant_scope(tenant_id, &projection.detail)?;
         let channel = &mut projection.detail.channel;
         let slug = channel.slug.trim().to_ascii_lowercase();
-        if channel.id.is_nil() || slug.is_empty() || !channel.is_active {
+        if channel.id.is_nil()
+            || slug.is_empty()
+            || !channel.is_active
+            || !channel.status.is_active()
+        {
             return Err(PortError::invariant_violation(
                 "channel.projection_invalid",
                 "The Channel owner returned an inconsistent active identity",

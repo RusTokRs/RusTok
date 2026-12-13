@@ -10,8 +10,8 @@ description = "Channel owner ports and optional gRPC adapters for RusToK"
 
 [features]
 default = []
-grpc-client = ["dep:prost", "dep:tonic", "dep:tonic-prost", "dep:protoc-bin-vendored", "dep:tonic-prost-build"]
-grpc-server = ["dep:prost", "dep:tonic", "dep:tonic-prost", "dep:protoc-bin-vendored", "dep:tonic-prost-build", "dep:sha2", "dep:subtle"]
+grpc-client = ["dep:prost", "dep:tonic", "dep:tonic-prost", "dep:protoc-bin-vendored", "dep:tonic-prost-build", "dep:tokio"]
+grpc-server = ["dep:prost", "dep:tonic", "dep:tonic-prost", "dep:protoc-bin-vendored", "dep:tonic-prost-build", "dep:sha2", "dep:subtle", "dep:tokio"]
 
 [dependencies]
 async-trait.workspace = true
@@ -20,6 +20,7 @@ uuid.workspace = true
 prost = { workspace = true, optional = true }
 tonic = { workspace = true, optional = true, features = ["tls-ring", "tls-webpki-roots"] }
 tonic-prost = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
 subtle = { version = "2", optional = true }
 

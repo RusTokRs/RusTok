@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use rustok_api::{Action, Permission, Resource};
-use rustok_core::MigrationDependencyDescriptor;
 use rustok_core::module::{HealthStatus, MigrationSource, ModuleKind, RusToKModule};
+use rustok_core::{MigrationDependencyDescriptor, MigrationSafetyMetadata};
 use sea_orm_migration::MigrationTrait;
 
 use crate::migrations;
@@ -63,6 +63,10 @@ impl RusToKModule for PricingModule {
 impl MigrationSource for PricingModule {
     fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
         migrations::PricingMigrationSource.migrations()
+    }
+
+    fn migration_safety_metadata(&self) -> Vec<MigrationSafetyMetadata> {
+        migrations::PricingMigrationSource.migration_safety_metadata()
     }
 
     fn migration_dependencies(&self) -> Vec<MigrationDependencyDescriptor> {

@@ -601,6 +601,15 @@ a storage-authority protocol that can safely resume interrupted claims.
 Regression tests are authored, not executed; PostgreSQL concurrency
 and migration execution remain unverified.
 
+### Irreversible checkpoint under watchdog preemption
+
+A transition past the point of no return remains visible and forward-only.
+The watchdog preserves its checkpoint revision, reason, and fences rather
+than moving it to ordinary intervention, which can permit explicit
+predecessor recovery. The owner also rejects a second point-of-no-return
+commit or generic intervention on that checkpoint. This does not bypass a
+stale epoch for finalization or repair previously rewritten checkpoints.
+
 ### Direct rollback predecessor uninstall fence
 
 Uninstall cannot retire an inactive installation while an active release in
@@ -619,6 +628,17 @@ writers that bypass the owner, or fence independently created retention holds
 against an already committed external GC delete claim. The latter requires a
 separate durable hold/collection admission protocol. Regression assertions
 are authored but not executed; PostgreSQL concurrency remains unverified.
+
+### Artifact lifecycle command replay
+
+Activation, deactivation, direct/transition rollback and uninstall bind the
+durable receipt to the authenticated actor as well as the existing scope and
+operation preconditions. A different actor cannot replay the receipt by
+reusing its key. Trace, correlation and free-text reason remain audit data.
+Activation discovers only the scoped installation slug before acquiring
+the serving fence, then checks the receipt again before loading mutable
+admission facts. Exact retries return the original result without another
+event. No schema or receipt backfill.
 
 ### Transition-scoped rollback identity
 
@@ -1754,6 +1774,11 @@ rule: the modules owner returns the exact module identity plus current operation
 or state facts, and the server maps them without a post-command
 `tenant_modules` or `module_operations` model read. New retry and compensation
 are currently denied by the owner due to missing execution and quiescence evidence.
+Recovery detail and list reads need no active composition. Modules filters the
+journal by authenticated tenant in SQL and reads it and its override evidence
+from one database snapshot. The list applies its bound before loading the
+selected operations' evidence in one batch. This diagnostic view neither
+changes operation state nor permits a recovery hook to run.
 Detail reads attach `ModuleGovernanceLifecycleSnapshot`, whose owner service
 derives moderation policy, validation gates, events, and available governance
 actions from durable registry state. A missing catalog handle or unsupported
@@ -2007,11 +2032,19 @@ transition.
 authenticated command carries tenant scope, `modules:manage` evidence,
 `expected_revision`, and an idempotency key. Its checkpoint CAS, retention-hold
 release, operation receipt, and `module.transition.finalized` event commit in
-one transaction. The watchdog never treats an elapsed observation window as
-convergence evidence: stale-epoch and expired-window checkpoints move to
-`InterventionRequired` without changing serving selection, retaining recovery
-evidence for an explicit operator rollback or deactivation instead of reusing
-an obsolete capability grant automatically.
+one transaction. An observed rollout must be admitted for finalization strictly
+before its stored deadline, checked after the owner fences and receipt
+reservation. This does not depend on when the watchdog next runs. An exact
+completed receipt still replays after expiry; an expired fresh command changes
+neither checkpoint nor holds. The watchdog never treats elapsed time as
+convergence evidence: stale-epoch and expired-window checkpoints that have
+not crossed the point of no return move to `InterventionRequired` without
+changing serving selection or reusing an obsolete capability grant. Each
+checkpoint change and its event remain one transaction. A failed checkpoint
+write or event append leaves that transition pending and does not stop the
+watchdog from processing the other loaded checkpoints. The sweep still reports
+the failure. If a newer owner revision wins the CAS, the watchdog leaves its
+result intact and emits no event for the obsolete attempt.
 
 File-backed admission uses `ArtifactPayloadSource::TemporaryFile` and
 `DurableArtifactBlobStore::stage_file`; the storage adapter hashes the staging
@@ -2169,7 +2202,19 @@ tenant-lifecycle fence must see platform-scope transitions for the same
 slug from inside a tenant transaction. Scope discrimination for this
 table is application-level (`tenant_id` predicate plus the
 Platform-before-Tenant activation lock order), consistent with the
-transition watchdog reading all checkpoints.
+transition watchdog reading candidates across tenants. Its own query excludes
+known settled, intervention-required, and point-of-no-return states before
+loading checkpoint rows. Invalid candidate data is reported per row without
+blocking other candidates or being repaired. Operator and fence reads still
+use their existing unresolved-checkpoint contract. Each worker tick processes
+at most 100 candidates and reads one extra row to determine whether the cycle
+continues. The process-local cursor advances by the last scanned storage key,
+even for no-op rows and per-row errors. Page-load failures leave the cursor
+unchanged; the end of the cycle or a worker restart returns to the beginning.
+This bounds rows loaded per tick, not database scan time or fleet-wide work. The host
+checks shutdown between checkpoint transactions as well as between pages.
+An admitted transaction is allowed to settle; an interrupted page retains
+its input cursor so unprocessed rows are not skipped on a retry.
 
 ## Verification
 

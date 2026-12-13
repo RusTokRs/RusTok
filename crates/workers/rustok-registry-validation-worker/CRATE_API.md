@@ -41,3 +41,9 @@ Independent durable worker for origin-aware registry artifact validation. Operat
 
 ## Verification & Test Coverage
 - Unit tests verify Cargo manifest standardization, API contract completeness, publication policy validation, check structure generation, and debug formatting.
+
+Artifact loading delegates to the Modules owner's bounded publish-artifact
+reader (2 MiB bundle envelope, exact receipt size and SHA-256). Alloy's
+existing narrower workspace validation remains unchanged. Load failures use
+the existing bounded retry/terminalization path; storage bodies and backend
+error details are not logged by this adapter.

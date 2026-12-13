@@ -156,3 +156,25 @@ mod tests {
         assert!(!registrations.is_empty());
     }
 }
+
+/// Restrict a non-serving Index query to the exact owner-admitted tag subset.
+/// The field is the root Product UUID. Re-read membership for each page:
+/// when membership changes, an old cursor no longer matches the query.
+pub fn apply_product_tag_filter(
+    query: rustok_index::IndexQuery,
+    product_id: rustok_index::FieldPath,
+    membership: &rustok_product::tag_membership::ProductTagMembership,
+) -> Result<rustok_index::IndexQuery, rustok_api::PortError> {
+    if query.scope.tenant_id != membership.tenant_id() {
+        return Err(rustok_api::PortError::validation(
+            "product.tag_membership_tenant_mismatch",
+            "Tag membership and the Index query must use the same tenant",
+        ));
+    }
+    Ok(crate::product_scope::restrict_product_query(
+        query,
+        product_id,
+        membership.candidates(),
+        membership.members(),
+    ))
+}

@@ -12,8 +12,8 @@ translation keeps its shared SQL operation receipt for command replay.
   the same transaction as Inventory writes: row locks on PostgreSQL/MySQL and a SQLite writer
   reservation before owner reads. Checkout reservation SQL also reads Product variants.
   Starting Product as a separate process does not remove these shared-schema dependencies.
-  Zero-quantity reserve and release report zero availability for SKUs without Inventory
-  records. Verify Inventory backfill before moving catalog consumers off the shared schema.
+  Zero-quantity reserve and release prove tenant and SKU identity without locking Product or
+  Inventory rows. They report zero availability for SKUs without Inventory records. Verify Inventory backfill before moving catalog consumers off the shared schema.
   See the [Product deployment plan](../rustok-product/docs/implementation-plan.md#fba-deployment-scope-review-2026-11-06).
 
 - Native Product/Variant deletion now has a bounded, tenant-proved empty-bookkeeping guard in

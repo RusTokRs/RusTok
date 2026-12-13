@@ -3896,3 +3896,50 @@ This does not couple direct tenant_modules edits to the cursor or prove that
 a manually supplied successor digest describes the current policy; the
 existing content observation remains necessary. Privileged DDL, restores
 and pre-cutover lost history are not covered. Source regressions unrun.
+
+### Private object read bound
+
+The direct sandbox object broker now reuses the existing snapshot/restore
+verified-object reader. The sandbox metadata limit remains unchanged; the
+provider's response metadata must match the committed size before allocation,
+and streamed chunks cannot extend the accumulated body beyond that size.
+The exact digest is verified before returning bytes. Integrity failures keep
+the broker's ObjectIntegrity contract and never mutate owner metadata or
+repair storage. Source regression covers oversized, truncated and same-size
+changed provider objects, followed by a valid read; execution pending.
+
+### CAS read size integrity
+
+CAS publication and legacy-copy verification now use one streamed reader.
+Where staging or copy metadata supplies an exact committed size, reject
+provider size drift before buffering. Every read rejects excess/truncated
+bodies, uses fallible incremental allocation, and verifies SHA-256 before
+returning bytes. Ordinary digest-only and assignment reads still have no
+independently committed size and rely on response metadata for this bound;
+this is not an absolute memory cap. Admission limits remain configurable;
+no new global limit or public API is introduced. Failed staging verification
+preserves the staging object and never publishes a digest. Regression source
+covers size and same-size digest drift, preservation and successful retry;
+execution pending.
+
+Registry consumer review: HTTP local/body delivery and independent validation
+worker reuse the Modules owner's bounded publish-artifact reader. The existing
+2 MiB bundle envelope and exact owner size constrain the response before
+buffering; SHA-256 is checked before delivery. Alloy retains its separate 1 MiB
+workspace validation. Signed delivery checks the envelope and HEAD size but
+cannot attest the downloaded body. Upload replay retains streaming comparison
+against existing input without allocating a second body. Source tests unrun.
+
+CAS prefix admission now delegates to the canonical Storage digest-key
+constructor rather than maintaining a separate namespace grammar. Existing
+outer-slash normalization is preserved; invalid/reserved namespaces fail at
+construction rather than on the first object operation. Regression unrun.
+
+### Bounded lifecycle recovery diagnostics
+
+Recovery detail and list reads no longer resolve the active composition.
+Modules scopes the operation lookup to the tenant before reading evidence.
+The owner applies the list limit in SQL and loads the selected override
+evidence in one batch in the same snapshot. GraphQL and both admin clients
+keep the same contract; recovery writes still require their existing fences
+and evidence. No migration or new subsystem. Regression execution pending.

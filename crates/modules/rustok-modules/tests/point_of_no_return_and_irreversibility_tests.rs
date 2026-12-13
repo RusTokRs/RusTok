@@ -227,6 +227,21 @@ fn test_commit_point_of_no_return_enforces_fences_and_strictly_forbids_rollback(
         other => panic!("expected PastPointOfNoReturn, got {other:?}"),
     }
 
+    let committed = coordinator.checkpoint().clone();
+    assert!(matches!(
+        coordinator.require_intervention("operator attention needed".to_string()),
+        Err(TransitionCoordinatorError::PastPointOfNoReturn(id, _)) if id == operation_id
+    ));
+    assert!(matches!(
+        coordinator.commit_point_of_no_return(
+            "second reason cannot replace the first".to_string(),
+            &security_registry,
+            &[],
+        ),
+        Err(TransitionCoordinatorError::PastPointOfNoReturn(id, _)) if id == operation_id
+    ));
+    assert_eq!(coordinator.checkpoint(), &committed);
+
     // 4. Verify completion to Converged
     coordinator
         .advance_point_of_no_return_to_converged(&security_registry)

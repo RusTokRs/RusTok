@@ -105,12 +105,14 @@ pub(super) async fn upload_media_rest(
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        if let Ok(tenant_uuid) = uuid::Uuid::parse_str(slug)
-            && tenant_uuid.is_nil()
-        {
-            return Err(ApiError::Validation("tenant id cannot be nil".to_string()));
+        if let Ok(tenant_uuid) = uuid::Uuid::parse_str(slug) {
+            if tenant_uuid.is_nil() {
+                return Err(ApiError::Validation("tenant id cannot be nil".to_string()));
+            }
+            request = request.header("X-Tenant-ID", tenant_uuid.to_string());
+        } else {
+            request = request.header("X-Tenant-Slug", slug);
         }
-        request = request.header("X-Tenant-ID", slug);
     }
 
     let response = request

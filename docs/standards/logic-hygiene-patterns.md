@@ -2177,6 +2177,10 @@ let category = self.taxonomy()?
          .await?;
      ```
   2. Bound the batch size and index the results for lookup. Preserve the caller’s ordering, missing-ID behavior, and lock semantics when replacing per-item queries.
+  3. For bounded read projections, apply the caller's limit in the owner query
+     before loading related evidence. Keep both reads in one snapshot and
+     restrict the batch to the selected tenant-owned IDs. See
+     [Modules lifecycle recovery](../../crates/modules/rustok-modules/src/recovery.rs).
 
 ---
 
@@ -3050,6 +3054,10 @@ runtime admission or replay. Keep parallel same-key DB tests beside sequential r
   toggle the new revision changed the command fingerprint, so a retry conflicted
   with its own receipt. Blindly accepting the old receipt can also conceal a later
   opposite toggle.
+- **Artifact lifecycle:** Bind the receipt to the authenticated actor, not
+  just the scope and key. An activation retry rechecks the receipt after
+  acquiring the serving fence and before reading mutable admission facts.
+  Trace, correlation and free-text reason do not redefine the command.
 - **Canonical solution:** Recover the immutable revision from the owner's exact
   receipt and verify all command identity fields; fail when historical evidence
   is absent. Handle a same-key admission racing the initial lookup. If the caller
@@ -4898,10 +4906,47 @@ Category: module lifecycle. Dimensions: dependency, composition, error handling.
 A native install, uninstall or version-pin operation must not mutate the caller's
 manifest before validating the complete candidate. Clone, apply, validate, and
 replace only on success; preserve membership, default-enabled intent and pins
-on every error. Owner-side build/deployment admission remains separate.
+on every error. An exact requested version constrains the selected package's
+declared version; it cannot replace that evidence or select another source.
+Owner-side build/deployment admission remains separate.
 Source: [manifest mutations](../../apps/server/src/modules/manifest/mod.rs),
 [Forum regression](../../apps/server/src/modules/manifest/tests.rs).
 Regression source authored, not executed.
+
+### P-IRREVERSIBLE-CHECKPOINT — preserve a forward-only state on preemption
+
+Category: module lifecycle. Dimensions: monotonic state and rollback admission.
+Do not replace a recorded point of no return with a generic recovery state:
+that state can admit predecessor rollback. Preserve the reason and fences;
+reject re-recording the boundary. Forward convergence still requires current
+authority. See [transition coordinator](../../crates/modules/rustok-modules/src/transition_coordinator.rs)
+and [watchdog regression](../../crates/modules/rustok-modules/tests/transition_watchdog_tests.rs).
+Regression sources authored, unrun.
+
+### P-MODULE-FINALIZE-DEADLINE — check expiry at owner admission
+
+Category: module lifecycle. Dimensions: time-of-check and idempotency.
+Do not rely on a periodic watchdog to enforce a stored observation deadline.
+After the owner fences and receipt waits, reject a fresh finalization at or
+after expiry with no durable side effects. Replay exact completed receipts
+before judging current state. See [transition service](../../crates/modules/rustok-modules/src/transition_service.rs)
+and [service regression](../../crates/modules/rustok-modules/tests/transition_service_tests.rs).
+Regression source authored, unrun.
+
+### P-WATCHDOG-CHECKPOINT-ISOLATION — do not abort unrelated reconciliation
+
+Category: module lifecycle. Dimensions: transactional evidence and failure isolation.
+A rollout checkpoint and its event commit together. If one checkpoint
+transaction fails, preserve its prior state, process the other loaded
+checkpoints, and still report the failure. Treat an update lost to a newer
+revision as stale work, not as a new checkpoint outcome. Exclude known
+non-actionable states before loading rows; report row decode errors without
+blocking other candidates. Bound each tick with keyset paging, advancing by
+the last scanned storage key rather than the last successful mutation. A
+shutdown requested during one checkpoint permits that transaction to settle
+but not the next checkpoint to start; retain the input cursor on interruption.
+Do not reuse the reduced query for operator inventory or write fences. See [transition service](../../crates/modules/rustok-modules/src/transition_service.rs).
+Regression source authored, unrun.
 
 ### P-POISON-CHOICE-ATOMICITY — cross-store terminal choice before external send
 

@@ -49,7 +49,9 @@ per-role observations; it never creates per-role release heads through
 that passes `ModuleStaticDistributionWorkItem::validate()`. It emits three
 deterministic build-time outputs: a Cargo `[dependencies]` fragment using generated
 aliases and fixed materialization paths, the Rust registry source that registers
-the reviewed native entry types, and a canonical JSON manifest. Its output
+the reviewed native entry types, and a canonical JSON manifest. Cargo paths are
+relative to the generated distribution manifest; the worker's materialization
+paths remain relative to the workspace root. The output
 digest binds every immutable manifest field, output destination, and exact
 generated Cargo/Rust byte sequence. The generator never writes the repository or runs
 Cargo. A CI executor must apply the files only inside the digest-pinned

@@ -67,13 +67,14 @@ fn tenant_payloads_use_typed_envelopes_and_explicit_negative_policy() {
 }
 
 #[test]
-fn tenant_loader_and_direct_redis_metrics_are_bounded() {
+fn tenant_loader_is_bounded_and_metrics_are_backend_independent() {
     let tenant = source("apps/server/src/middleware/tenant.rs");
     assert!(tenant.contains("TENANT_CACHE_LOADER_TIMEOUT"));
     assert!(tenant.contains("CacheTtlPolicy::deterministic_jitter"));
-    assert!(tenant.contains("tenant_cache_redis_timeout("));
-    assert!(tenant.contains("redis::cmd(\"INCR\")"));
-    assert!(tenant.contains("redis::cmd(\"GET\")"));
+    assert!(tenant.contains("hits: self.local_hits.load(Ordering::Relaxed)"));
+    assert!(tenant.contains("negative_hits: self.local_negative_hits.load(Ordering::Relaxed)"));
+    assert!(!tenant.contains("redis::"));
+    assert!(!tenant.contains(".redis_client("));
 }
 
 #[test]

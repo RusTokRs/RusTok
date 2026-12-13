@@ -8,11 +8,11 @@ use crate::model::{
 };
 
 const MEDIA_QUERY: &str = "query MediaLibrary($pagination: PaginationInput!, $publicImagesOnly: Boolean!, $filenameSearch: String) { media(pagination: $pagination, publicImagesOnly: $publicImagesOnly, filenameSearch: $filenameSearch) { items { id tenantId uploadedBy filename originalName mimeType size storageDriver publicUrl width height createdAt } total } }";
-const MEDIA_ITEM_QUERY: &str = "query MediaItem($tenantId: UUID!, $id: UUID!) { mediaItem(tenantId: $tenantId, id: $id) { id tenantId uploadedBy filename originalName mimeType size storageDriver publicUrl width height createdAt } }";
-const MEDIA_TRANSLATIONS_QUERY: &str = "query MediaTranslations($tenantId: UUID!, $mediaId: UUID!) { mediaTranslations(tenantId: $tenantId, mediaId: $mediaId) { id mediaId locale title altText caption } }";
-const MEDIA_USAGE_QUERY: &str = "query MediaUsage($tenantId: UUID!) { mediaUsage(tenantId: $tenantId) { tenantId fileCount totalBytes } }";
-const UPSERT_MEDIA_TRANSLATION_MUTATION: &str = "mutation UpsertMediaTranslation($tenantId: UUID!, $mediaId: UUID!, $input: UpsertMediaTranslationInput!) { upsertMediaTranslation(tenantId: $tenantId, mediaId: $mediaId, input: $input) { id mediaId locale title altText caption } }";
-const DELETE_MEDIA_MUTATION: &str = "mutation DeleteMedia($tenantId: UUID!, $id: UUID!) { deleteMedia(tenantId: $tenantId, id: $id) }";
+const MEDIA_ITEM_QUERY: &str = "query MediaItem($id: UUID!) { mediaItem(id: $id) { id tenantId uploadedBy filename originalName mimeType size storageDriver publicUrl width height createdAt } }";
+const MEDIA_TRANSLATIONS_QUERY: &str = "query MediaTranslations($mediaId: UUID!) { mediaTranslations(mediaId: $mediaId) { id mediaId locale title altText caption } }";
+const MEDIA_USAGE_QUERY: &str = "query MediaUsage { mediaUsage { tenantId fileCount totalBytes } }";
+const UPSERT_MEDIA_TRANSLATION_MUTATION: &str = "mutation UpsertMediaTranslation($mediaId: UUID!, $input: UpsertMediaTranslationInput!) { upsertMediaTranslation(mediaId: $mediaId, input: $input) { id mediaId locale title altText caption } }";
+const DELETE_MEDIA_MUTATION: &str = "mutation DeleteMedia($id: UUID!) { deleteMedia(id: $id) }";
 
 #[derive(Debug, Deserialize)]
 struct MediaLibraryResponse {
@@ -117,29 +117,17 @@ struct PaginationInput {
 
 #[derive(Debug, Serialize)]
 struct MediaItemVariables {
-    #[serde(rename = "tenantId")]
-    tenant_id: String,
     id: String,
 }
 
 #[derive(Debug, Serialize)]
 struct MediaTranslationsVariables {
-    #[serde(rename = "tenantId")]
-    tenant_id: String,
     #[serde(rename = "mediaId")]
     media_id: String,
 }
 
 #[derive(Debug, Serialize)]
-struct MediaUsageVariables {
-    #[serde(rename = "tenantId")]
-    tenant_id: String,
-}
-
-#[derive(Debug, Serialize)]
 struct UpsertMediaTranslationVariables {
-    #[serde(rename = "tenantId")]
-    tenant_id: String,
     #[serde(rename = "mediaId")]
     media_id: String,
     input: UpsertMediaTranslationInput,
@@ -156,8 +144,6 @@ struct UpsertMediaTranslationInput {
 
 #[derive(Debug, Serialize)]
 struct DeleteMediaVariables {
-    #[serde(rename = "tenantId")]
-    tenant_id: String,
     id: String,
 }
 
@@ -182,31 +168,17 @@ where
     .map_err(|error| ApiError::Graphql(error.to_string()))
 }
 
-fn required_tenant_id(tenant_slug: &Option<String>) -> Result<String, ApiError> {
-    let slug = tenant_slug
-        .as_deref()
-        .map(str::trim)
-        .filter(|slug| !slug.is_empty())
-        .ok_or_else(|| ApiError::Validation("tenant slug is required".to_string()))?;
-    if let Ok(tenant_uuid) = uuid::Uuid::parse_str(slug)
-        && tenant_uuid.is_nil()
-    {
-        return Err(ApiError::Validation("tenant id cannot be nil".to_string()));
-    }
-    Ok(slug.to_string())
-}
-
 fn required_media_id(media_id: &str) -> Result<String, ApiError> {
     let trimmed = media_id.trim();
     if trimmed.is_empty() {
         return Err(ApiError::Validation("media id cannot be empty".to_string()));
     }
-    if let Ok(id) = uuid::Uuid::parse_str(trimmed)
-        && id.is_nil()
-    {
+    let id = uuid::Uuid::parse_str(trimmed)
+        .map_err(|_| ApiError::Validation("media id must be a UUID".to_string()))?;
+    if id.is_nil() {
         return Err(ApiError::Validation("media id cannot be nil".to_string()));
     }
-    Ok(trimmed.to_string())
+    Ok(id.to_string())
 }
 
 fn map_media_item(item: GraphqlMediaItem) -> MediaListItem {
@@ -281,10 +253,9 @@ pub(super) async fn fetch_media_detail_graphql(
     tenant_slug: Option<String>,
 ) -> Result<Option<MediaListItem>, ApiError> {
     let id = required_media_id(&media_id)?;
-    let tenant_id = required_tenant_id(&tenant_slug)?;
     let response: MediaItemResponse = graphql_request(
         MEDIA_ITEM_QUERY,
-        Some(MediaItemVariables { tenant_id, id }),
+        Some(MediaItemVariables { id }),
         token,
         tenant_slug,
     )
@@ -298,11 +269,9 @@ pub(super) async fn fetch_media_translations_graphql(
     tenant_slug: Option<String>,
 ) -> Result<Vec<MediaTranslationPayload>, ApiError> {
     let media_id = required_media_id(&media_id)?;
-    let tenant_id = required_tenant_id(&tenant_slug)?;
     let response: MediaTranslationsResponse = graphql_request(
         MEDIA_TRANSLATIONS_QUERY,
         Some(MediaTranslationsVariables {
-            tenant_id,
             media_id,
         }),
         token,
@@ -320,10 +289,9 @@ pub(super) async fn fetch_media_usage_graphql(
     token: Option<String>,
     tenant_slug: Option<String>,
 ) -> Result<MediaUsageSnapshot, ApiError> {
-    let tenant_id = required_tenant_id(&tenant_slug)?;
     let response: MediaUsageResponse = graphql_request(
         MEDIA_USAGE_QUERY,
-        Some(MediaUsageVariables { tenant_id }),
+        None::<()>,
         token,
         tenant_slug,
     )
@@ -342,11 +310,9 @@ pub(super) async fn upsert_translation_graphql(
     tenant_slug: Option<String>,
 ) -> Result<MediaTranslationPayload, ApiError> {
     let media_id = required_media_id(&media_id)?;
-    let tenant_id = required_tenant_id(&tenant_slug)?;
     let response: UpsertMediaTranslationResponse = graphql_request(
         UPSERT_MEDIA_TRANSLATION_MUTATION,
         Some(UpsertMediaTranslationVariables {
-            tenant_id,
             media_id,
             input: UpsertMediaTranslationInput {
                 locale: payload.locale,
@@ -368,10 +334,9 @@ pub(super) async fn delete_media_graphql(
     tenant_slug: Option<String>,
 ) -> Result<bool, ApiError> {
     let id = required_media_id(&media_id)?;
-    let tenant_id = required_tenant_id(&tenant_slug)?;
     let response: DeleteMediaResponse = graphql_request(
         DELETE_MEDIA_MUTATION,
-        Some(DeleteMediaVariables { tenant_id, id }),
+        Some(DeleteMediaVariables { id }),
         token,
         tenant_slug,
     )
@@ -381,7 +346,7 @@ pub(super) async fn delete_media_graphql(
 
 #[cfg(test)]
 mod tests {
-    use super::{PaginationInput, library_pagination, required_media_id, required_tenant_id};
+    use super::{PaginationInput, library_pagination, required_media_id, MEDIA_ITEM_QUERY, MEDIA_TRANSLATIONS_QUERY, MEDIA_USAGE_QUERY, UPSERT_MEDIA_TRANSLATION_MUTATION, DELETE_MEDIA_MUTATION};
 
     #[test]
     fn library_pages_do_not_skip_the_first_item_of_later_pages() {
@@ -406,24 +371,17 @@ mod tests {
     }
 
     #[test]
-    fn required_tenant_id_accepts_valid_slug() {
-        assert_eq!(
-            required_tenant_id(&Some("  tenant-a  ".to_string())).unwrap(),
-            "tenant-a"
-        );
-    }
-
-    #[test]
-    fn required_tenant_id_rejects_empty_or_whitespace() {
-        assert!(required_tenant_id(&None).is_err());
-        assert!(required_tenant_id(&Some("".to_string())).is_err());
-        assert!(required_tenant_id(&Some("   ".to_string())).is_err());
-        assert!(required_tenant_id(&Some(uuid::Uuid::nil().to_string())).is_err());
+    fn csr_documents_use_authenticated_tenant_instead_of_serializing_slug_as_uuid() {
+        for document in [MEDIA_ITEM_QUERY, MEDIA_TRANSLATIONS_QUERY, MEDIA_USAGE_QUERY, UPSERT_MEDIA_TRANSLATION_MUTATION, DELETE_MEDIA_MUTATION] {
+            assert!(!document.contains("$tenantId"));
+        }
     }
 
     #[test]
     fn required_media_id_accepts_valid_id() {
-        assert_eq!(required_media_id("  media-123  ").unwrap(), "media-123");
+        let id = "11111111-2222-3333-4444-555555555555";
+        assert_eq!(required_media_id(&format!("  {id}  ")).unwrap(), id);
+        assert!(required_media_id("media-123").is_err());
     }
 
     #[test]

@@ -173,9 +173,11 @@ pub(crate) fn media_item_from_storage(
         && blob.state == BlobState::Ready.as_str()
     {
         storage.public_url(&path).or_else(|| {
-            blob.mime_type
-                .starts_with("image/")
-                .then(|| crate::public_image::public_image_path(asset.id, &blob.checksum_sha256))
+            if blob.mime_type.starts_with("image/") {
+                checked_public_image_path(asset.id, &blob.checksum_sha256)
+            } else {
+                None
+            }
         })
     } else {
         None
@@ -237,12 +239,12 @@ impl MediaPublicImageReadPort for MediaPublicImageService {
         let (asset, blob) = self.active_asset_blob(tenant_id, media_id).await?;
         let checksum_sha256 = blob.checksum_sha256.clone();
         let asset = self.media_item(asset, blob)?;
-        let descriptor =
+        let descriptor = if asset.mime_type.starts_with("image/") {
             MediaImageDescriptor::from_media_item(&asset, alt).and_then(|descriptor| {
                 match descriptor.public_url_policy() {
                     MediaImagePublicUrlPolicy::DirectPublic => Some(descriptor),
                     MediaImagePublicUrlPolicy::ProxyRequired => MediaImageDescriptor::from_parts(
-                        public_image_path(media_id, &checksum_sha256),
+                        checked_public_image_path(media_id, &checksum_sha256)?,
                         descriptor.alt,
                         descriptor.width,
                         descriptor.height,
@@ -250,7 +252,10 @@ impl MediaPublicImageReadPort for MediaPublicImageService {
                     ),
                     MediaImagePublicUrlPolicy::NotAddressable => None,
                 }
-            });
+            })
+        } else {
+            None
+        };
 
         Ok(MediaPublicImageAsset { asset, descriptor })
     }
@@ -261,6 +266,14 @@ pub fn public_image_path(media_id: Uuid, checksum_sha256: &str) -> String {
         "{MEDIA_PUBLIC_IMAGE_PATH_PREFIX}/{media_id}/{}",
         checksum_sha256.to_ascii_lowercase()
     )
+}
+
+// Persisted checksums must match the same exact metadata comparison used
+// by the capability GET. A malformed row must not mint an unusable URL.
+fn checked_public_image_path(media_id: Uuid, checksum: &str) -> Option<String> {
+    let normalized = normalize_checksum(checksum)?;
+    checksum.eq_ignore_ascii_case(&normalized)
+        .then(|| crate::public_image::public_image_path(media_id, &normalized))
 }
 
 fn normalize_checksum(value: &str) -> Option<String> {

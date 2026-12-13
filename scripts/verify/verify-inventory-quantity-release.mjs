@@ -13,6 +13,7 @@ const repository = path.resolve(
 );
 export const sourceFiles = {
   service: "crates/modules/rustok-inventory/src/services/inventory.rs",
+  quantity: "crates/modules/rustok-inventory/src/services/quantity.rs",
   plan: "crates/modules/rustok-inventory/src/services/inventory/reservation_release.rs",
   ports: "crates/modules/rustok-inventory/src/ports.rs",
   terminal: "crates/modules/rustok-inventory/src/reservation_adoption.rs",
@@ -75,30 +76,27 @@ export function verifyInventoryQuantityRelease({ root = repository } = {}) {
 
   const release = body(service, "release_reservation_quantity");
   const reserve = body(service, "reserve");
-  for (const source of [release, reserve]) {
-    require(source, "if quantity == 0", "read-only zero branch");
+  for (const [source, positive] of [
+    [release, "find_unique_inventory_item(&txn, variant_id, true)"],
+    [reserve, "find_variant_info_for_reservation(&txn, tenant_id, variant_id)"],
+  ]) {
+    const readItem = "find_unique_inventory_item(&txn, variant_id, false)";
+    before(source, "if quantity == 0", readItem, "zero uses read-only item lookup");
     before(
       source,
-      "self.load_variant(&txn, tenant_id, variant_id)",
-      "if quantity == 0",
-      "tenant proof before noop",
+      "self.load_variant(&txn, tenant_id, variant_id)", readItem,
+      "tenant proof before noop item lookup",
     );
-    forbid(
-      source,
-      "DomainEvent::InventoryUpdated",
-      "no negative-backorder v1 substitution",
-    );
-    forbid(
-      source,
-      "StockEventPlan",
-      "physical v1 representability is not reservation policy",
-    );
+    before(source, readItem, "return Ok(", "read-only probe returns the saved quantity");
+    before(source, "return Ok(", positive, "zero returns before owner write locks");
+    forbid(source, "DomainEvent::InventoryUpdated", "no negative-backorder v1 substitution");
+    forbid(source, "StockEventPlan", "physical v1 representability is not reservation policy");
   }
   before(
-    release,
-    "if quantity == 0",
-    "inventory_item_write_query(&txn, variant_id)",
-    "zero avoids owner write locks",
+    reserve,
+    "find_variant_info_for_reservation(",
+    "ensure_inventory_state(",
+    "positive reserve locks Product policy first",
   );
   before(
     release,
@@ -270,7 +268,18 @@ export function verifyInventoryQuantityRelease({ root = repository } = {}) {
   require(body(
     service,
     "ensure_inventory_item",
-  ), "inventory_item_write_query(conn, variant.id)", "native writes use shared item lock");
+  ), "find_unique_inventory_item(conn, variant.variant_id, true)", "native writes use shared item lookup with lock");
+  const uniqueItem = body(service, "find_unique_inventory_item");
+  require(
+    uniqueItem,
+    "if lock { inventory_item_write_query(conn, variant_id) } else {",
+    "read-only item lookup bypasses shared lock",
+  );
+  require(
+    uniqueItem,
+    "unique_inventory_item(variant_id, query.limit(2).all(conn).await?)",
+    "bounded item identity proof",
+  );
   require(body(
     ports,
     "load_inventory_item_for_update",
@@ -298,15 +307,21 @@ export function verifyInventoryQuantityRelease({ root = repository } = {}) {
     "require_anonymous_quantity_scope",
   ), '"inventory.reservation_identity_required"', "actionable scoped-request refusal");
   const availability = body(service, "checked_available_quantity");
+  require(
+    availability,
+    "super::quantity::available_by_variant(&binding, levels)",
+    "reuse owner availability arithmetic",
+  );
+  const reducer = body(runtime(sources.quantity), "available_by_variant");
   for (const marker of [
-    "try_fold(0_i64",
-    "i64::from(level.stocked_quantity)",
-    "i64::from(level.reserved_quantity)",
-    "i32::try_from(total)",
+    "(variant_id, 0_i64)",
+    ".checked_add(i64::from(level.stocked_quantity) - i64::from(level.reserved_quantity))",
+    "i32::try_from(quantity)",
   ])
-    require(availability, marker, "signed checked availability");
-  for (const marker of ["saturating_", ".clamp(", ".max(0)", ".sum::<i32>()"])
-    forbid(availability, marker, "no fabricated/clamped availability");
+    require(reducer, marker, "signed checked availability");
+  for (const source of [availability, reducer])
+    for (const marker of ["saturating_", ".clamp(", ".max(0)", ".sum::<i32>()"])
+      forbid(source, marker, "no fabricated/clamped availability");
   require(body(
     service,
     "available_quantity",
@@ -331,19 +346,18 @@ export function verifyInventoryQuantityRelease({ root = repository } = {}) {
       0,
     );
     const nodeCount = (sources.companion.match(/^test\(/gm) ?? []).length;
-    if (
-      rustCount !== 27 ||
-      rustCount !== evidence.source_regressions.rust_definition_count
-    )
+    // The packet describes a historical source-only run; new regressions do not
+    // rewrite that attestation or imply it ran them.
+    if (evidence.source_regressions.rust_definition_count !== 27 || rustCount < 27)
       failures.push(
-        "Rust source definitions must remain exactly 27, uncompiled and unrun",
+        "historical Rust source count is 27; current regressions must not regress below it",
+      );
+    if (evidence.source_regressions.node_definition_count !== 10 || nodeCount < 10)
+      failures.push(
+        "historical Node source count is 10; current regressions must not regress below it",
       );
     if (
-      nodeCount !== 10 ||
-      nodeCount !== evidence.source_regressions.node_definition_count
-    )
-      failures.push("Node source definitions must remain exactly 10, unrun");
-    if (
+      evidence.source_regressions.rust_compiled !== 0 ||
       evidence.source_regressions.rust_executed !== 0 ||
       evidence.source_regressions.node_executed !== 0
     )

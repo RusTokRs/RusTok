@@ -20,11 +20,23 @@ const requireMarkers = (relative, markers) => {
 
 const registryPath = 'crates/modules/rustok-index/src/application/source_registry.rs';
 const registry = requireMarkers(registryPath, [
+  'pub struct IndexSourceCatalog',
+  'pub struct SharedIndexSourceRegistry',
+  'materialize_index_source_registry(',
+  'pub fn register_index_source<S>(',
+  'source_materialization_requires_exact_schema_owner',
+  'schema_identity_cannot_move_between_replay_sources',
+  'SchemaIdentitySourceConflict',
+  'UnpublishedSourceSchema',
+  'SourceSchemaOwnerMismatch',
+  'page.validate_for(&request)?;',
+  'batch.validate_for(&request)?;',
+]);
+const sourcePath = 'crates/modules/rustok-index/ports/src/source.rs';
+const source = requireMarkers(sourcePath, [
   'pub trait IndexSource: Send + Sync',
   'async fn scan(',
   'async fn load(',
-  'pub struct IndexSourceCatalog',
-  'pub struct SharedIndexSourceRegistry',
   'pub struct IndexSourceCursor',
   "impl<'de> Deserialize<'de> for IndexSourceCursor",
   'Self::new(value).map_err(D::Error::custom)',
@@ -44,10 +56,6 @@ const registry = requireMarkers(registryPath, [
   'EmptyScanContinuation',
   'ScanCursorDidNotAdvance',
   'LoadMutationNotRequested',
-  'materialize_index_source_registry(',
-  'pub fn register_index_source<S>(',
-  'source_materialization_requires_exact_schema_owner',
-  'schema_identity_cannot_move_between_replay_sources',
   'cursor_and_scan_limits_are_bounded',
   'serde_json::from_value::<IndexSourceCursor>',
   'targeted_load_is_one_bounded_tenant_schema_scope',
@@ -64,8 +72,10 @@ for (const forbidden of [
   'UPDATE ',
   'DELETE ',
 ]) {
-  if (registry.includes(forbidden)) {
-    fail(`${registryPath} contains forbidden storage/worker marker ${forbidden}`);
+  for (const [path, contents] of [[registryPath, registry], [sourcePath, source]]) {
+    if (contents.includes(forbidden)) {
+      fail(`${path} contains forbidden storage/worker marker ${forbidden}`);
+    }
   }
 }
 

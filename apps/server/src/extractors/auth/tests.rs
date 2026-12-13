@@ -18,6 +18,74 @@ use sea_orm_migration::SchemaManager;
 use std::str::FromStr;
 use uuid::Uuid;
 
+#[tokio::test]
+async fn fresh_admission_retries_one_rbac_invalidation_with_a_fresh_result() {
+    use super::{HttpUserResolutionError, retry_fresh_admission_after_rbac_invalidation};
+
+    let mut calls = 0;
+    let result = retry_fresh_admission_after_rbac_invalidation(|| {
+        calls += 1;
+        std::future::ready(if calls == 1 {
+            Err(HttpUserResolutionError::RbacEpochChanged)
+        } else {
+            Ok("fresh authority")
+        })
+    })
+    .await;
+    assert_eq!(result.unwrap(), "fresh authority");
+    assert_eq!(calls, 2);
+}
+
+#[tokio::test]
+async fn fresh_admission_never_retries_denials_or_exceeds_the_epoch_retry_budget() {
+    use super::{HttpUserResolutionError, retry_fresh_admission_after_rbac_invalidation};
+    use axum::http::StatusCode;
+
+    let mut calls = 0;
+    let result = retry_fresh_admission_after_rbac_invalidation(|| {
+        calls += 1;
+        std::future::ready(Err::<(), _>(HttpUserResolutionError::RbacEpochChanged))
+    })
+    .await;
+    assert_eq!(
+        result.unwrap_err().into_status().0,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(calls, 2);
+
+    let mut calls = 0;
+    let result = retry_fresh_admission_after_rbac_invalidation(|| {
+        calls += 1;
+        std::future::ready(if calls == 1 {
+            Err::<(), _>(HttpUserResolutionError::RbacEpochChanged)
+        } else {
+            Err(HttpUserResolutionError::DirectSessionUnavailable(
+                "Session expired",
+            ))
+        })
+    })
+    .await;
+    assert!(matches!(
+        result,
+        Err(HttpUserResolutionError::DirectSessionUnavailable(_))
+    ));
+    assert_eq!(calls, 2);
+
+    for status in [StatusCode::FORBIDDEN, StatusCode::SERVICE_UNAVAILABLE] {
+        let mut calls = 0;
+        let result = retry_fresh_admission_after_rbac_invalidation(|| {
+            calls += 1;
+            std::future::ready(Err::<(), _>(HttpUserResolutionError::Other(
+                status,
+                "test denial",
+            )))
+        })
+        .await;
+        assert_eq!(result.unwrap_err().into_status().0, status);
+        assert_eq!(calls, 1);
+    }
+}
+
 #[test]
 fn resolved_access_token_authority_expires_at_the_earliest_credential_deadline() {
     let expires_at = Utc::now();

@@ -1,7 +1,8 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rustok_cache::{CacheCompareAndSetOutcome, CacheService};
+use rustok_cache::CacheService;
+use rustok_cache_ports::CacheCompareAndSetOutcome;
 use tokio::sync::Barrier;
 
 #[tokio::test]

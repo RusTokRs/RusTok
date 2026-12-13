@@ -636,12 +636,15 @@ impl ChannelService {
         if tenant_id.is_nil() || channel_id.is_nil() {
             return Err(ChannelError::NotFound(channel_id));
         }
+        let txn = self.begin_resolution_snapshot().await?;
         let model = channel::Entity::find_by_id(channel_id)
             .filter(channel::Column::TenantId.eq(tenant_id))
-            .one(&self.db)
+            .one(&txn)
             .await?
             .ok_or(ChannelError::NotFound(channel_id))?;
-        self.project_channel(&self.db, model).await
+        let response = self.project_channel(&txn, model).await?;
+        txn.commit().await?;
+        Ok(response)
     }
 
     /// Proves that a channel belongs to the caller's tenant and returns its model.
@@ -677,11 +680,14 @@ impl ChannelService {
         if channel_id.is_nil() {
             return Err(ChannelError::NotFound(channel_id));
         }
+        let txn = self.begin_resolution_snapshot().await?;
         let model = channel::Entity::find_by_id(channel_id)
-            .one(&self.db)
+            .one(&txn)
             .await?
             .ok_or(ChannelError::NotFound(channel_id))?;
-        self.project_channel(&self.db, model).await
+        let response = self.project_channel(&txn, model).await?;
+        txn.commit().await?;
+        Ok(response)
     }
 
     #[instrument(skip(self), fields(channel_id = %channel_id))]
@@ -707,10 +713,13 @@ impl ChannelService {
         tenant_id: Uuid,
         slug: &str,
     ) -> ChannelResult<Option<ChannelResponse>> {
-        match Self::find_channel_by_slug(&self.db, tenant_id, slug).await? {
-            Some(model) => Ok(Some(self.project_channel(&self.db, model).await?)),
-            None => Ok(None),
-        }
+        let txn = self.begin_resolution_snapshot().await?;
+        let response = match Self::find_channel_by_slug(&txn, tenant_id, slug).await? {
+            Some(model) => Some(self.project_channel(&txn, model).await?),
+            None => None,
+        };
+        txn.commit().await?;
+        Ok(response)
     }
 
     pub async fn get_channel_detail_by_slug(
@@ -873,10 +882,12 @@ impl ChannelService {
         }
         super::validate_channel_page(page, per_page)
             .map_err(|message| ChannelError::Validation(message.to_string()))?;
-        let paginator = channel_catalog(tenant_id).paginate(&self.db, per_page);
+        let txn = self.begin_resolution_snapshot().await?;
+        let paginator = channel_catalog(tenant_id).paginate(&txn, per_page);
         let total = paginator.num_items().await?;
         let models = paginator.fetch_page(page - 1).await?;
-        let items = self.project_channels(tenant_id, models).await?;
+        let items = self.project_channels(&txn, tenant_id, models).await?;
+        txn.commit().await?;
         Ok((items, total))
     }
 
@@ -905,18 +916,22 @@ impl ChannelService {
         } else {
             query.filter(channel::Column::IsActive.eq(true))
         };
-        let models = query.all(&self.db).await?;
-        self.project_channels(tenant_id, models).await
+        let txn = self.begin_resolution_snapshot().await?;
+        let models = query.all(&txn).await?;
+        let items = self.project_channels(&txn, tenant_id, models).await?;
+        txn.commit().await?;
+        Ok(items)
     }
 
     async fn project_channels(
         &self,
+        db: &impl ConnectionTrait,
         tenant_id: Uuid,
         models: Vec<channel::Model>,
     ) -> ChannelResult<Vec<ChannelResponse>> {
         let ids: Vec<_> = models.iter().map(|model| model.id).collect();
         let mut names = channel_names(
-            &self.db,
+            db,
             tenant_id,
             &ids,
             self.locale.as_ref(),
@@ -952,11 +967,13 @@ impl ChannelService {
         } else {
             query.filter(channel::Column::IsActive.eq(true))
         };
-        let paginator = query.paginate(&self.db, per_page);
+        let txn = self.begin_resolution_snapshot().await?;
+        let paginator = query.paginate(&txn, per_page);
         let total = paginator.num_items().await?;
         let models = paginator.fetch_page(page - 1).await?;
 
-        let items = self.build_channel_details(&self.db, models).await?;
+        let items = self.build_channel_details(&txn, models).await?;
+        txn.commit().await?;
         Ok((items, total))
     }
 
@@ -973,10 +990,11 @@ impl ChannelService {
             ));
         }
 
+        let txn = self.begin_resolution_snapshot().await?;
         let channel_query = channel_catalog(tenant_id);
         let channels = channel_query
             .clone()
-            .paginate(&self.db, u64::from(ADMIN_CATALOG_PAGE_SIZE));
+            .paginate(&txn, u64::from(ADMIN_CATALOG_PAGE_SIZE));
         let channel_page = admin_catalog_page(request.channel_page, channels.num_items().await?);
         let mut channel_models = channels
             .fetch_page(u64::from(channel_page.page - 1))
@@ -985,20 +1003,20 @@ impl ChannelService {
             && !channel_models.iter().any(|channel| channel.id == id)
             && let Some(model) = channel::Entity::find_by_id(id)
                 .filter(channel::Column::TenantId.eq(tenant_id))
-                .one(&self.db)
+                .one(&txn)
                 .await?
         {
             channel_models.push(model);
         }
         let channel_ids: Vec<_> = channel_models.iter().map(|channel| channel.id).collect();
-        let channels = self.build_channel_details(&self.db, channel_models).await?;
+        let channels = self.build_channel_details(&txn, channel_models).await?;
 
         let policy_sets = channel_resolution_policy_set::Entity::find()
             .filter(channel_resolution_policy_set::Column::TenantId.eq(tenant_id))
             .order_by_desc(channel_resolution_policy_set::Column::IsActive)
             .order_by_asc(channel_resolution_policy_set::Column::CreatedAt)
             .order_by_asc(channel_resolution_policy_set::Column::Id)
-            .paginate(&self.db, u64::from(ADMIN_CATALOG_PAGE_SIZE));
+            .paginate(&txn, u64::from(ADMIN_CATALOG_PAGE_SIZE));
         let policy_page = admin_catalog_page(request.policy_page, policy_sets.num_items().await?);
         let mut policy_models = policy_sets
             .fetch_page(u64::from(policy_page.page - 1))
@@ -1007,7 +1025,7 @@ impl ChannelService {
             && !policy_models.iter().any(|policy| policy.id == id)
             && let Some(model) = channel_resolution_policy_set::Entity::find_by_id(id)
                 .filter(channel_resolution_policy_set::Column::TenantId.eq(tenant_id))
-                .one(&self.db)
+                .one(&txn)
                 .await?
         {
             policy_models.push(model);
@@ -1015,13 +1033,14 @@ impl ChannelService {
         let policy_ids: Vec<_> = policy_models.iter().map(|policy| policy.id).collect();
         let legacy_names = self
             .admin_names_at(
+                &txn,
                 tenant_id,
                 &channel_ids,
                 &policy_ids,
                 rustok_api::UNKNOWN_PROVENANCE_LOCALE,
             )
             .await?;
-        let locale = self.write_locale(&self.db, tenant_id).await?;
+        let locale = self.write_locale(&txn, tenant_id).await?;
         let split = |rows: Vec<(Uuid, String, String)>| {
             rows.into_iter()
                 .map(|(id, name, revision)| {
@@ -1032,7 +1051,7 @@ impl ChannelService {
         };
         let (exact_channels, channel_revisions) = split(
             translation_journal::exact_names(
-                &self.db,
+                &txn,
                 tenant_id,
                 NameKind::Channel,
                 &channel_ids,
@@ -1042,7 +1061,7 @@ impl ChannelService {
         );
         let (policy_names, policy_set_revisions) = split(
             translation_journal::exact_names(
-                &self.db,
+                &txn,
                 tenant_id,
                 NameKind::Policy,
                 &policy_ids,
@@ -1057,17 +1076,17 @@ impl ChannelService {
             channel_revisions,
             policy_set_revisions,
         };
-        let policy_sets = self.build_policy_set_details(policy_models).await?;
+        let policy_sets = self.build_policy_set_details(&txn, policy_models).await?;
         let option_rows = channel_query
             .select_only()
             .column(channel::Column::Id)
             .column(channel::Column::Slug)
             .into_tuple::<(Uuid, String)>()
-            .all(&self.db)
+            .all(&txn)
             .await?;
         let option_ids: Vec<_> = option_rows.iter().map(|(id, _)| *id).collect();
         let mut names = channel_names(
-            &self.db,
+            &txn,
             tenant_id,
             &option_ids,
             self.locale.as_ref(),
@@ -1085,6 +1104,7 @@ impl ChannelService {
             })
             .collect();
 
+        txn.commit().await?;
         Ok(ChannelAdminCatalog {
             channels,
             channel_page,
@@ -1098,6 +1118,7 @@ impl ChannelService {
 
     async fn admin_names_at(
         &self,
+        db: &impl ConnectionTrait,
         tenant_id: Uuid,
         channel_ids: &[Uuid],
         policy_ids: &[Uuid],
@@ -1113,7 +1134,7 @@ impl ChannelService {
                 .filter(Column::Locale.eq(locale))
                 .filter(Column::ChannelId.is_in(channel_ids.iter().copied()))
                 .into_tuple::<(Uuid, String)>()
-                .all(&self.db)
+                .all(db)
                 .await?
                 .into_iter()
                 .map(|(id, name)| (id.to_string(), name))
@@ -1128,7 +1149,7 @@ impl ChannelService {
                 .filter(Column::Locale.eq(locale))
                 .filter(Column::PolicySetId.is_in(policy_ids.iter().copied()))
                 .into_tuple::<(Uuid, String)>()
-                .all(&self.db)
+                .all(db)
                 .await?
                 .into_iter()
                 .map(|(id, name)| (id.to_string(), name))
@@ -1146,13 +1167,7 @@ impl ChannelService {
             .one(&self.db)
             .await?
             .ok_or(ChannelError::NotFound(channel_id))?;
-        if !channel.is_active {
-            return Err(ChannelError::InactiveChannel(channel_id));
-        }
-
-        self.replace_default_channel(channel.tenant_id, channel_id)
-            .await?;
-        self.get_channel(channel_id).await
+        self.replace_default_channel(channel.tenant_id, channel_id).await
     }
 
     /// Sets the explicit default channel for a tenant, proving the channel scope
@@ -1164,14 +1179,10 @@ impl ChannelService {
         tenant_id: Uuid,
         channel_id: Uuid,
     ) -> ChannelResult<ChannelResponse> {
-        let channel = self
-            .ensure_channel_for_tenant(tenant_id, channel_id)
-            .await?;
-        if !channel.is_active {
-            return Err(ChannelError::InactiveChannel(channel_id));
+        if tenant_id.is_nil() || channel_id.is_nil() {
+            return Err(ChannelError::NotFound(channel_id));
         }
-        self.replace_default_channel(tenant_id, channel_id).await?;
-        self.get_channel_for_tenant(tenant_id, channel_id).await
+        self.replace_default_channel(tenant_id, channel_id).await
     }
 
     /// Module gate that trusts its channel id.
@@ -1187,18 +1198,10 @@ impl ChannelService {
         if channel_id.is_nil() {
             return Err(ChannelError::NotFound(channel_id));
         }
-        let channel = self.ensure_channel_exists(channel_id).await?;
-        if !channel.is_active {
-            return Ok(false);
-        }
-
-        let binding = channel_module_binding::Entity::find()
-            .filter(channel_module_binding::Column::ChannelId.eq(channel_id))
-            .filter(channel_module_binding::Column::ModuleSlug.eq(module_slug))
-            .one(&self.db)
-            .await?;
-
-        Ok(binding.map(|item| item.is_enabled).unwrap_or(true))
+        let module_slug = normalize_module_slug(module_slug)?;
+        self.read_module_availability(channel::Entity::find_by_id(channel_id), &module_slug)
+            .await?
+            .ok_or(ChannelError::NotFound(channel_id))
     }
 
     /// Verifies a set of channel slugs belongs to the selected tenant inside the
@@ -1256,22 +1259,40 @@ impl ChannelService {
         if tenant_id.is_nil() || channel_id.is_nil() {
             return Err(ChannelError::NotFound(channel_id));
         }
-        let channel = channel::Entity::find_by_id(channel_id)
-            .filter(channel::Column::TenantId.eq(tenant_id))
-            .one(&self.db)
+        let module_slug = normalize_module_slug(module_slug)?;
+        let query = channel::Entity::find_by_id(channel_id)
+            .filter(channel::Column::TenantId.eq(tenant_id));
+        self.read_module_availability(query, &module_slug)
             .await?
-            .ok_or(ChannelError::NotFound(channel_id))?;
-        if !channel.is_active {
-            return Ok(false);
-        }
+            .ok_or(ChannelError::NotFound(channel_id))
+    }
 
-        let binding = channel_module_binding::Entity::find()
-            .filter(channel_module_binding::Column::ChannelId.eq(channel.id))
-            .filter(channel_module_binding::Column::ModuleSlug.eq(module_slug))
+    /// Read the active flag and explicit binding in one SQL observation.
+    /// The caller supplies an already scoped channel selector.
+    async fn read_module_availability(
+        &self,
+        query: sea_orm::Select<channel::Entity>,
+        module_slug: &str,
+    ) -> ChannelResult<Option<bool>> {
+        use sea_orm::sea_query::{ExprTrait, Query};
+
+        let disabled = Query::select()
+            .column(channel_module_binding::Column::ChannelId)
+            .from(channel_module_binding::Entity)
+            .and_where(channel_module_binding::Column::ModuleSlug.eq(module_slug))
+            .and_where(channel_module_binding::Column::IsEnabled.eq(false))
+            .to_owned();
+        let state = query
+            .select_only()
+            .column(channel::Column::IsActive)
+            .expr_as(
+                Expr::col((channel::Entity, channel::Column::Id)).not_in_subquery(disabled),
+                "module_enabled",
+            )
+            .into_tuple::<(bool, bool)>()
             .one(&self.db)
             .await?;
-
-        Ok(binding.map(|item| item.is_enabled).unwrap_or(true))
+        Ok(state.map(|(active, enabled)| active && enabled))
     }
 
     /// Adds a target to a channel.
@@ -1295,6 +1316,8 @@ impl ChannelService {
         };
         let target_value = normalize_target_value(target_type, &input.value)
             .ok_or_else(|| ChannelError::InvalidTargetValue(input.value.clone()))?;
+        let settings =
+            normalize_channel_settings(input.settings.unwrap_or_else(|| serde_json::json!({})))?;
         let (txn, tenant_id) = self.begin_channel_child_write(channel_id).await?;
         let now = chrono::Utc::now().into();
         if input.is_primary {
@@ -1308,7 +1331,7 @@ impl ChannelService {
             target_type: Set(target_type.as_str().to_string()),
             value: Set(target_value.clone()),
             is_primary: Set(input.is_primary),
-            settings: Set(input.settings.unwrap_or_else(|| serde_json::json!({}))),
+            settings: Set(settings),
             created_at: Set(now),
             updated_at: Set(now),
         }
@@ -1358,10 +1381,21 @@ impl ChannelService {
         let target_value = normalize_target_value(target_type, &input.value)
             .ok_or_else(|| ChannelError::InvalidTargetValue(input.value.clone()))?;
 
+        let settings = input.settings.map(normalize_channel_settings).transpose()?;
         let (txn, tenant_id) = self.begin_channel_child_write(channel_id).await?;
         let existing_target = Self::load_target_for_write(&txn, channel_id, target_id).await?;
+        let settings = settings.filter(|settings| *settings != existing_target.settings);
+        if existing_target.target_type == target_type.as_str()
+            && existing_target.value == target_value
+            && existing_target.is_primary == input.is_primary
+            && settings.is_none()
+        {
+            let response = to_channel_target_response(existing_target);
+            txn.commit().await?;
+            return Ok(response);
+        }
         let now = chrono::Utc::now().into();
-        if input.is_primary {
+        if input.is_primary && !existing_target.is_primary {
             clear_primary_target(&txn, channel_id, Some(target_id), now).await?;
         }
 
@@ -1369,7 +1403,9 @@ impl ChannelService {
         active.target_type = Set(target_type.as_str().to_string());
         active.value = Set(target_value.clone());
         active.is_primary = Set(input.is_primary);
-        active.settings = Set(input.settings.unwrap_or_else(|| serde_json::json!({})));
+        if let Some(settings) = settings {
+            active.settings = Set(settings);
+        }
         active.updated_at = Set(now);
 
         let updated = match active.update(&txn).await {
@@ -1473,17 +1509,8 @@ impl ChannelService {
             return Err(ChannelError::NotFound(channel_id));
         }
 
-        let module_slug = input.module_slug.trim().to_ascii_lowercase();
-        if module_slug.is_empty() {
-            return Err(ChannelError::Validation(
-                "module_slug must not be empty".to_string(),
-            ));
-        }
-        if module_slug.chars().count() > CHANNEL_MODULE_SLUG_MAX_CHARS {
-            return Err(ChannelError::Validation(format!(
-                "module_slug must not exceed {CHANNEL_MODULE_SLUG_MAX_CHARS} characters"
-            )));
-        }
+        let module_slug = normalize_module_slug(&input.module_slug)?;
+        let settings = input.settings.map(normalize_channel_settings).transpose()?;
 
         // The binding is upserted in one statement: `idx_channel_module_bindings_unique`
         // makes the database the arbiter, so two concurrent bind requests cannot
@@ -1493,7 +1520,20 @@ impl ChannelService {
         // bind into a spurious storage error.
         let (txn, _) = self.begin_channel_child_write(channel_id).await?;
         let now = chrono::Utc::now().into();
-        let settings = input.settings.unwrap_or_else(|| serde_json::json!({}));
+        // On an existing binding omission is not a replacement. Let the
+        // upsert preserve the stored document without a read/modify/write race.
+        let mut conflict = OnConflict::columns([
+            channel_module_binding::Column::ChannelId,
+            channel_module_binding::Column::ModuleSlug,
+        ]);
+        conflict.update_columns([
+            channel_module_binding::Column::IsEnabled,
+            channel_module_binding::Column::UpdatedAt,
+        ]);
+        if settings.is_some() {
+            conflict.update_column(channel_module_binding::Column::Settings);
+        }
+        let settings = settings.unwrap_or_else(|| serde_json::json!({}));
         channel_module_binding::Entity::insert(ChannelModuleBindingActiveModel {
             id: Set(generate_id()),
             channel_id: Set(channel_id),
@@ -1503,18 +1543,7 @@ impl ChannelService {
             created_at: Set(now),
             updated_at: Set(now),
         })
-        .on_conflict(
-            OnConflict::columns([
-                channel_module_binding::Column::ChannelId,
-                channel_module_binding::Column::ModuleSlug,
-            ])
-            .update_columns([
-                channel_module_binding::Column::IsEnabled,
-                channel_module_binding::Column::Settings,
-                channel_module_binding::Column::UpdatedAt,
-            ])
-            .to_owned(),
-        )
+        .on_conflict(conflict.to_owned())
         .exec_without_returning(&txn)
         .await?;
 
@@ -1630,12 +1659,12 @@ impl ChannelService {
         tenant_id: Uuid,
         oauth_app_id: Uuid,
     ) -> ChannelResult<()> {
-        // Pin only the existing FK parent and its active/tenant admission.
+        // Pin the existing Auth identity and its active/unrevoked tenant admission.
         // Auth still owns application lifecycle. A key-share lock would allow
-        // an is_active update to commit before the binding.
+        // an admission-changing update to commit before the Channel write.
         let backend = txn.get_database_backend();
         let query =
-            "SELECT id FROM oauth_apps WHERE id = $1 AND tenant_id = $2 AND is_active = TRUE";
+            "SELECT id FROM oauth_apps WHERE id = $1 AND tenant_id = $2 AND is_active = TRUE AND revoked_at IS NULL";
         let sql = if backend == DbBackend::Postgres {
             format!("{query} FOR SHARE")
         } else {
@@ -1820,14 +1849,12 @@ impl ChannelService {
         // rules. Neither a patch nor a reorder can race against that cascade
         // or another owner command between its reads and writes.
         let txn = self.begin_lifecycle_tx(tenant_id).await?;
-        if find_set()
+        let policy_set = find_set()
             .filter(channel_resolution_policy_set::Column::TenantId.eq(tenant_id))
             .one(&txn)
             .await?
-            .is_none()
-        {
-            return Err(ChannelError::NotFound(policy_set_id));
-        }
+            .ok_or(ChannelError::NotFound(policy_set_id))?;
+        require_supported_policy_schema(&policy_set)?;
         Ok((txn, tenant_id))
     }
 
@@ -1867,6 +1894,11 @@ impl ChannelService {
         }
         let (txn, tenant_id) = self.begin_policy_rule_write(policy_set_id).await?;
         let definition = input.definition.validated()?;
+        for predicate in &definition.predicates {
+            if let ResolutionPredicate::OAuthAppEquals(app_id) = predicate {
+                Self::lock_active_oauth_app(&txn, tenant_id, *app_id).await?;
+            }
+        }
         let action_channel_id = definition.action_channel_id();
         let action_channel = channel::Entity::find_by_id(action_channel_id)
             .one(&txn)
@@ -1912,6 +1944,7 @@ impl ChannelService {
         if rule_id.is_nil() {
             return Err(ChannelError::NotFound(rule_id));
         }
+        let has_oauth_app_patch = input.oauth_app_id.is_some();
         let has_definition_patch = input.action_channel_id.is_some()
             || input.host_equals.is_some()
             || input.host_suffix.is_some()
@@ -1946,9 +1979,18 @@ impl ChannelService {
 
         let mut next_definition =
             serde_json::from_value::<ChannelResolutionRuleDefinition>(rule.definition.clone())?
-                .validated()?;
+                .validated_for_read()?;
 
         if has_definition_patch {
+            // The persisted FK is what the admin saw; an inconsistent JSON
+            // action must not silently overwrite it during a predicate edit.
+            if next_definition.action_channel_id() != rule.action_channel_id
+                && input.action_channel_id.is_none()
+            {
+                return Err(ChannelError::InvalidPolicyOperation(
+                    "policy action is inconsistent; explicitly select its channel before editing predicates".into(),
+                ));
+            }
             let mut host_equals =
                 next_definition
                     .predicates
@@ -1993,7 +2035,7 @@ impl ChannelService {
             if let Some(edit) = input.action_channel_id {
                 require_rule_field(
                     "action_channel_id",
-                    &next_definition.action_channel_id(),
+                    &rule.action_channel_id,
                     &edit.expected,
                 )?;
                 let channel_id = edit.value;
@@ -2071,6 +2113,46 @@ impl ChannelService {
             next_definition = next_definition.validated()?;
         }
 
+        let priority = priority.filter(|value| *value != rule.priority);
+        let is_active = is_active.filter(|value| *value != rule.is_active);
+        let enabling = is_active == Some(true);
+        if enabling {
+            // A disabled legacy rule remains editable, but cannot be published
+            // again without passing the same admission as a new rule.
+            next_definition.clone().validated()?;
+            if !has_definition_patch && next_definition.action_channel_id() != rule.action_channel_id {
+                return Err(ChannelError::InvalidPolicyOperation(
+                    "policy action is inconsistent; explicitly select its channel before enabling the rule".into(),
+                ));
+            }
+            Self::ensure_channel_for_tenant_on(
+                &txn,
+                tenant_id,
+                next_definition.action_channel_id(),
+            )
+            .await?;
+        }
+        if enabling || has_oauth_app_patch {
+            for predicate in &next_definition.predicates {
+                if let ResolutionPredicate::OAuthAppEquals(app_id) = predicate {
+                    Self::lock_active_oauth_app(&txn, tenant_id, *app_id).await?;
+                }
+            }
+        }
+
+        let definition_change = if has_definition_patch {
+            let value = serde_json::to_value(&next_definition)?;
+            (rule.definition != value || rule.action_channel_id != next_definition.action_channel_id())
+                .then_some(value)
+        } else {
+            None
+        };
+        if priority.is_none() && is_active.is_none() && definition_change.is_none() {
+            let response = to_channel_resolution_rule_response(rule)?;
+            txn.commit().await?;
+            return Ok(response);
+        }
+
         let now = chrono::Utc::now().into();
         let mut active: channel_resolution_policy_rule::ActiveModel = rule.into();
         if let Some(priority) = priority {
@@ -2079,9 +2161,9 @@ impl ChannelService {
         if let Some(is_active) = is_active {
             active.is_active = Set(is_active);
         }
-        if has_definition_patch {
+        if let Some(definition) = definition_change {
             active.action_channel_id = Set(next_definition.action_channel_id());
-            active.definition = Set(serde_json::to_value(&next_definition)?);
+            active.definition = Set(definition);
         }
         active.updated_at = Set(now);
 
@@ -2166,6 +2248,7 @@ impl ChannelService {
         let tenant_id = policy_set.tenant_id;
         let txn = self.begin_lifecycle_tx(tenant_id).await?;
         let target = Self::load_policy_for_write(&txn, tenant_id, policy_set_id).await?;
+        require_supported_policy_schema(&target)?;
         let target = if target.is_active {
             target
         } else {
@@ -2184,6 +2267,40 @@ impl ChannelService {
         Ok(response)
     }
 
+    /// Delete a retired policy set, never the currently active routing policy.
+    /// The lifecycle lock serializes activation, rule writes and removal.
+    #[instrument(skip(self), fields(tenant_id = %tenant_id, policy_set_id = %policy_set_id))]
+    pub async fn delete_resolution_policy_set(
+        &self,
+        tenant_id: Uuid,
+        policy_set_id: Uuid,
+    ) -> ChannelResult<ChannelResolutionPolicySetResponse> {
+        if tenant_id.is_nil() || policy_set_id.is_nil() {
+            return Err(ChannelError::NotFound(policy_set_id));
+        }
+        let txn = self.begin_lifecycle_tx(tenant_id).await?;
+        let policy = Self::load_policy_for_write(&txn, tenant_id, policy_set_id).await?;
+        if policy.is_active {
+            return Err(ChannelError::Conflict(
+                "Activate another policy set before deleting the active one".into(),
+            ));
+        }
+        let response = self.project_policy_set(&txn, policy).await?;
+        let deleted = channel_resolution_policy_set::Entity::delete_many()
+            .filter(channel_resolution_policy_set::Column::Id.eq(policy_set_id))
+            .filter(channel_resolution_policy_set::Column::TenantId.eq(tenant_id))
+            .filter(channel_resolution_policy_set::Column::IsActive.eq(false))
+            .exec(&txn)
+            .await?;
+        if deleted.rows_affected != 1 {
+            return Err(ChannelError::NotFound(policy_set_id));
+        }
+        // Rules and localized names cascade; inventory consumers need a tombstone.
+        translation_journal::record(&txn, tenant_id, NameKind::Policy, policy_set_id, None).await?;
+        txn.commit().await?;
+        Ok(response)
+    }
+
     pub async fn get_resolution_policy_set(
         &self,
         policy_set_id: Uuid,
@@ -2191,11 +2308,14 @@ impl ChannelService {
         if policy_set_id.is_nil() {
             return Err(ChannelError::NotFound(policy_set_id));
         }
+        let txn = self.begin_resolution_snapshot().await?;
         let model = channel_resolution_policy_set::Entity::find_by_id(policy_set_id)
-            .one(&self.db)
+            .one(&txn)
             .await?
             .ok_or(ChannelError::NotFound(policy_set_id))?;
-        self.project_policy_set(&self.db, model).await
+        let response = self.project_policy_set(&txn, model).await?;
+        txn.commit().await?;
+        Ok(response)
     }
 
     #[instrument(skip(self), fields(tenant_id = %tenant_id, policy_set_id = %policy_set_id))]
@@ -2207,16 +2327,20 @@ impl ChannelService {
         if tenant_id.is_nil() || policy_set_id.is_nil() {
             return Err(ChannelError::NotFound(policy_set_id));
         }
+        let txn = self.begin_resolution_snapshot().await?;
         let model = channel_resolution_policy_set::Entity::find_by_id(policy_set_id)
             .filter(channel_resolution_policy_set::Column::TenantId.eq(tenant_id))
-            .one(&self.db)
+            .one(&txn)
             .await?
             .ok_or(ChannelError::NotFound(policy_set_id))?;
-        self.project_policy_set(&self.db, model).await
+        let response = self.project_policy_set(&txn, model).await?;
+        txn.commit().await?;
+        Ok(response)
     }
 
     async fn build_policy_set_details(
         &self,
+        db: &impl ConnectionTrait,
         policy_sets: Vec<channel_resolution_policy_set::Model>,
     ) -> ChannelResult<Vec<ChannelResolutionPolicySetDetailResponse>> {
         let policy_set_ids: Vec<Uuid> =
@@ -2228,7 +2352,7 @@ impl ChannelService {
                 .order_by_asc(channel_resolution_policy_rule::Column::Priority)
                 .order_by_asc(channel_resolution_policy_rule::Column::CreatedAt)
                 .order_by_asc(channel_resolution_policy_rule::Column::Id)
-                .all(&self.db)
+                .all(db)
                 .await?;
             for rule in rules {
                 let policy_set_id = rule.policy_set_id;
@@ -2243,7 +2367,7 @@ impl ChannelService {
         let mut names = if let Some(first) = policy_sets.first() {
             let ids: Vec<_> = policy_sets.iter().map(|model| model.id).collect();
             policy_names(
-                &self.db,
+                db,
                 first.tenant_id,
                 &ids,
                 self.locale.as_ref(),
@@ -2343,6 +2467,12 @@ impl ChannelService {
                         rule.id
                     ))
                 })?;
+                if policy_set.schema_version != CHANNEL_RESOLUTION_POLICY_SCHEMA_VERSION {
+                    return Err(ChannelError::Database(DbErr::Custom(format!(
+                        "unsupported active Channel policy schema version {} for set '{}'",
+                        policy_set.schema_version, policy_set.id
+                    ))));
+                }
                 Ok(StoredChannelResolutionRule {
                     id: rule.id,
                     policy_set_id: rule.policy_set_id,
@@ -2352,7 +2482,7 @@ impl ChannelService {
                     definition: serde_json::from_value::<ChannelResolutionRuleDefinition>(
                         rule.definition,
                     )?
-                    .validated()?,
+                    .validated_for_read()?,
                 })
             })
             .collect()
@@ -2420,18 +2550,18 @@ impl ChannelService {
         txn: &DatabaseTransaction,
         channel: channel::Model,
         now: chrono::DateTime<chrono::FixedOffset>,
-    ) -> ChannelResult<()> {
+    ) -> ChannelResult<channel::Model> {
         let (tenant_id, id) = (channel.tenant_id, channel.id);
         let mut active: channel::ActiveModel = channel.into();
         active.is_default = Set(true);
         active.updated_at = Set(now);
-        active
+        let promoted = active
             .update(txn)
             .await
             .map_err(|error| map_unique_violation(error, "promote the tenant default channel"))?;
         self.publish_index_refresh(txn, tenant_id, id, false)
             .await?;
-        Ok(())
+        Ok(promoted)
     }
 
     /// Moves the tenant default pointer in one transaction.
@@ -2444,7 +2574,7 @@ impl ChannelService {
         &self,
         tenant_id: Uuid,
         channel_id: Uuid,
-    ) -> ChannelResult<()> {
+    ) -> ChannelResult<ChannelResponse> {
         let now = chrono::Utc::now().fixed_offset();
         let txn = self.begin_lifecycle_tx(tenant_id).await?;
 
@@ -2453,8 +2583,9 @@ impl ChannelService {
             return Err(ChannelError::InactiveChannel(channel_id));
         }
         if target.is_default {
+            let response = self.project_channel(&txn, target).await?;
             txn.commit().await?;
-            return Ok(());
+            return Ok(response);
         }
 
         let previous = channel::Entity::find()
@@ -2474,9 +2605,12 @@ impl ChannelService {
                 .await?;
         }
 
-        self.promote_locked_channel(&txn, target, now).await?;
+        let promoted = self.promote_locked_channel(&txn, target, now).await?;
+        // Build the mutation receipt before releasing the lifecycle fence.
+        // A failed projection must roll back the default change as well.
+        let response = self.project_channel(&txn, promoted).await?;
         txn.commit().await?;
-        Ok(())
+        Ok(response)
     }
 
     fn lock_policy_selection(
@@ -3003,7 +3137,7 @@ fn to_channel_resolution_rule_response(
         is_active: model.is_active,
         action_channel_id: model.action_channel_id,
         definition: serde_json::from_value::<ChannelResolutionRuleDefinition>(model.definition)?
-            .validated()?,
+            .validated_for_read()?,
         created_at: model.created_at.into(),
         updated_at: model.updated_at.into(),
     })
@@ -3036,6 +3170,33 @@ async fn clear_primary_target(
 ///
 /// The channel slug is immutable and is the identity consumers persist, so the
 /// owner validates it in exactly one place.
+fn require_supported_policy_schema(
+    policy_set: &channel_resolution_policy_set::Model,
+) -> ChannelResult<()> {
+    if policy_set.schema_version != CHANNEL_RESOLUTION_POLICY_SCHEMA_VERSION {
+        return Err(ChannelError::InvalidPolicyOperation(format!(
+            "unsupported policy schema version {}",
+            policy_set.schema_version
+        )));
+    }
+    Ok(())
+}
+
+fn normalize_module_slug(raw: &str) -> ChannelResult<String> {
+    let slug = raw.trim().to_ascii_lowercase();
+    if slug.is_empty() {
+        return Err(ChannelError::Validation(
+            "module_slug must not be empty".into(),
+        ));
+    }
+    if slug.chars().count() > CHANNEL_MODULE_SLUG_MAX_CHARS {
+        return Err(ChannelError::Validation(format!(
+            "module_slug must not exceed {CHANNEL_MODULE_SLUG_MAX_CHARS} characters"
+        )));
+    }
+    Ok(slug)
+}
+
 fn normalize_channel_slug(raw: &str) -> ChannelResult<String> {
     let slug = raw.trim().to_ascii_lowercase();
     if slug.is_empty() {
@@ -3051,7 +3212,7 @@ fn normalize_channel_slug(raw: &str) -> ChannelResult<String> {
     Ok(slug)
 }
 
-/// Validates the shape of the open-ended channel `settings` bag.
+/// Validates the shape of an open-ended Channel-owned `settings` bag.
 ///
 /// Channel settings carry module-owned values, so the owner does not validate
 /// their content, but every consumer reads the field as a JSON object: an array
@@ -3324,6 +3485,7 @@ mod tests {
                 slug TEXT NOT NULL,
                 app_type TEXT NOT NULL DEFAULT 'machine',
                 is_active BOOLEAN NOT NULL DEFAULT 1,
+                revoked_at TEXT NULL,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )
@@ -3441,6 +3603,50 @@ mod tests {
         assert!(second.is_default, "new default must be marked");
         assert_eq!(listed[0].channel.id, second_channel_id);
         assert_eq!(default.channel.id, second_channel_id);
+    }
+
+    #[tokio::test]
+    async fn default_change_rolls_back_if_response_projection_fails() {
+        let db = setup_channel_db().await;
+        let tenant_id = Uuid::new_v4();
+        seed_tenant(&db, tenant_id, "default-rollback").await;
+        let service = ChannelService::new(db.clone());
+        let first = create_channel(&service, tenant_id, "first").await;
+        let second = create_channel(&service, tenant_id, "second").await;
+        let generation = crate::read_resolution_invalidation_generation(&db).await.unwrap();
+
+        // The mutation itself does not need localized names; its response does.
+        // A missing projection source must not leave a committed default switch.
+        db.execute_unprepared(
+            "ALTER TABLE channel_translations RENAME TO unavailable_channel_translations",
+        ).await.unwrap();
+        assert!(service.set_default_channel_for_tenant(tenant_id, second).await.is_err());
+        assert!(service.set_default_channel(second).await.is_err());
+        db.execute_unprepared(
+            "ALTER TABLE unavailable_channel_translations RENAME TO channel_translations",
+        ).await.unwrap();
+
+        assert_eq!(
+            service.get_default_channel(tenant_id).await.unwrap().unwrap().channel.id,
+            first
+        );
+        assert!(!service.get_channel_for_tenant(tenant_id, second).await.unwrap().is_default);
+        assert_eq!(
+            crate::read_resolution_invalidation_generation(&db).await.unwrap(),
+            generation
+        );
+        let promoted = service.set_default_channel_for_tenant(tenant_id, second).await.unwrap();
+        assert!(promoted.is_default);
+        assert_eq!(promoted.id, second);
+        let generation = crate::read_resolution_invalidation_generation(&db).await.unwrap();
+        assert_eq!(
+            service.set_default_channel(second).await.unwrap(),
+            promoted
+        );
+        assert_eq!(
+            crate::read_resolution_invalidation_generation(&db).await.unwrap(),
+            generation
+        );
     }
 
     #[tokio::test]
@@ -3705,6 +3911,131 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn module_availability_uses_the_binding_slug_and_tenant() {
+        let db = setup_channel_db().await;
+        let tenant_id = Uuid::new_v4();
+        let other_tenant = Uuid::new_v4();
+        seed_tenant(&db, tenant_id, "tenant").await;
+        seed_tenant(&db, other_tenant, "other").await;
+        let service = ChannelService::new(db);
+        let channel_id = create_channel(&service, tenant_id, "web").await;
+        service
+            .bind_module(
+                channel_id,
+                crate::dto::BindChannelModuleInput {
+                    module_slug: " Pages ".into(),
+                    is_enabled: false,
+                    settings: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert!(!service.is_module_enabled(channel_id, " PAGES ").await.unwrap());
+        assert!(!service.is_module_enabled_for_tenant(tenant_id, channel_id, "PAGES").await.unwrap());
+        assert!(service.is_module_enabled_for_tenant(tenant_id, channel_id, "blog").await.unwrap());
+        assert!(matches!(
+            service.is_module_enabled_for_tenant(other_tenant, channel_id, "pages").await,
+            Err(ChannelError::NotFound(id)) if id == channel_id
+        ));
+        assert!(matches!(
+            service.is_module_enabled(channel_id, " ").await,
+            Err(ChannelError::Validation(_))
+        ));
+        service.set_channel_active(tenant_id, channel_id, false).await.unwrap();
+        assert!(!service.is_module_enabled_for_tenant(tenant_id, channel_id, "blog").await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn target_and_binding_settings_preserve_omitted_values_and_validate_replacements() {
+        use crate::dto::BindChannelModuleInput;
+        use serde_json::json;
+
+        let db = setup_channel_db().await;
+        let tenant_id = Uuid::new_v4();
+        seed_tenant(&db, tenant_id, "tenant").await;
+        let service = ChannelService::new(db);
+        let channel_id = create_channel(&service, tenant_id, "web").await;
+        let settings = json!({"module_owned": {"key": "value"}});
+        let target_input = |settings| CreateChannelTargetInput {
+            target_type: "web_domain".into(),
+            value: "example.test".into(),
+            is_primary: true,
+            settings,
+        };
+        let target = service
+            .add_target(channel_id, target_input(Some(settings.clone())))
+            .await
+            .unwrap();
+        let target_patch = |settings| UpdateChannelTargetInput {
+            target_type: "web_domain".into(),
+            value: "changed.test".into(),
+            is_primary: true,
+            settings,
+        };
+        let updated = service
+            .update_target(channel_id, target.id, target_patch(None))
+            .await
+            .unwrap();
+        assert_eq!(updated.settings, settings);
+        let generation = crate::read_resolution_invalidation_generation(&service.db).await.unwrap();
+        let unchanged = service
+            .update_target(channel_id, target.id, target_patch(Some(settings.clone())))
+            .await.unwrap();
+        assert_eq!(unchanged, updated);
+        assert_eq!(
+            crate::read_resolution_invalidation_generation(&service.db).await.unwrap(),
+            generation
+        );
+
+        let binding_input = |is_enabled, settings| BindChannelModuleInput {
+            module_slug: "pages".into(),
+            is_enabled,
+            settings,
+        };
+        let binding = service
+            .bind_module(channel_id, binding_input(true, Some(settings.clone())))
+            .await
+            .unwrap();
+        let updated = service
+            .bind_module(channel_id, binding_input(false, None))
+            .await
+            .unwrap();
+        assert_eq!(updated.id, binding.id);
+        assert!(!updated.is_enabled);
+        assert_eq!(updated.settings, settings);
+
+        for invalid in [json!([]), json!(true), json!({"large": "x".repeat(64 * 1024)})] {
+            assert!(matches!(
+                service.add_target(channel_id, target_input(Some(invalid.clone()))).await,
+                Err(ChannelError::Validation(_))
+            ));
+            assert!(matches!(
+                service.update_target(channel_id, target.id, target_patch(Some(invalid.clone()))).await,
+                Err(ChannelError::Validation(_))
+            ));
+            assert!(matches!(
+                service.bind_module(channel_id, binding_input(true, Some(invalid))).await,
+                Err(ChannelError::Validation(_))
+            ));
+        }
+        let detail = service.get_channel_detail(channel_id).await.unwrap();
+        assert_eq!(detail.targets[0].settings, settings);
+        assert_eq!(detail.module_bindings[0].settings, settings);
+        assert!(!detail.module_bindings[0].is_enabled);
+
+        let updated = service
+            .update_target(channel_id, target.id, target_patch(Some(json!({}))))
+            .await
+            .unwrap();
+        assert_eq!(updated.settings, json!({}));
+        let updated = service
+            .bind_module(channel_id, binding_input(false, Some(json!({}))))
+            .await
+            .unwrap();
+        assert_eq!(updated.settings, json!({}));
+    }
+
+    #[tokio::test]
     async fn deletes_target_and_bindings() {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
@@ -3829,6 +4160,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn deleting_policy_set_is_tenant_scoped_and_preserves_active_policy() {
+        let db = setup_channel_db().await;
+        let tenant = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        seed_tenant(&db, tenant, "tenant").await;
+        seed_tenant(&db, other, "other").await;
+        let service = ChannelService::new(db.clone());
+        let channel_id = create_channel(&service, tenant, "web").await;
+        let input = |slug: &str, is_active| CreateChannelResolutionPolicySetInput {
+            tenant_id: tenant,
+            slug: slug.into(),
+            name: slug.into(),
+            is_active,
+        };
+        let active = service.create_resolution_policy_set(input("active", true)).await.unwrap();
+        let retired = service.create_resolution_policy_set(input("retired", false)).await.unwrap();
+        let rule = service.create_resolution_rule(retired.id, CreateChannelResolutionRuleInput {
+            priority: 10,
+            is_active: true,
+            definition: ChannelResolutionRuleDefinition {
+                predicates: vec![ResolutionPredicate::HostSuffix("example.test".into())],
+                action: ResolutionAction::ResolveToChannel { channel_id },
+            },
+        }).await.unwrap();
+        let generation = crate::read_resolution_invalidation_generation(&db).await.unwrap();
+        assert!(matches!(service.delete_resolution_policy_set(other, retired.id).await,
+            Err(ChannelError::NotFound(id)) if id == retired.id));
+        assert!(matches!(service.delete_resolution_policy_set(tenant, active.id).await,
+            Err(ChannelError::Conflict(_))));
+        assert_eq!(crate::read_resolution_invalidation_generation(&db).await.unwrap(), generation);
+
+        assert_eq!(service.delete_resolution_policy_set(tenant, retired.id).await.unwrap().id, retired.id);
+        assert!(channel_resolution_policy_rule::Entity::find_by_id(rule.id).one(&db).await.unwrap().is_none());
+        assert!(matches!(service.delete_resolution_policy_set(tenant, retired.id).await,
+            Err(ChannelError::NotFound(id)) if id == retired.id));
+        assert!(service.get_resolution_policy_set_for_tenant(tenant, active.id).await.unwrap().is_active);
+    }
+
+    #[tokio::test]
     async fn policy_reads_break_priority_and_timestamp_ties_by_id() {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
@@ -3885,6 +4255,109 @@ mod tests {
             .collect();
         assert_eq!(admin_ids, expected);
         assert_eq!(runtime_ids, expected);
+    }
+
+    #[tokio::test]
+    async fn oauth_rule_and_binding_admission_requires_active_unrevoked_tenant_app() {
+        let db = setup_channel_db().await;
+        let tenant = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        seed_tenant(&db, tenant, "tenant").await;
+        seed_tenant(&db, other, "other").await;
+        let service = ChannelService::new(db.clone());
+        let channel_id = create_channel(&service, tenant, "web").await;
+        let app = seed_oauth_app(&db, tenant, "app").await;
+        let foreign = seed_oauth_app(&db, other, "foreign").await;
+        let revoked = seed_oauth_app(&db, tenant, "revoked").await;
+        db.execute_raw(Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "UPDATE oauth_apps SET revoked_at = CURRENT_TIMESTAMP WHERE id = ?",
+            [revoked.into()],
+        )).await.unwrap();
+
+        let policy = service.create_resolution_policy_set(
+            CreateChannelResolutionPolicySetInput {
+                tenant_id: tenant,
+                slug: "policy".into(),
+                name: "Policy".into(),
+                is_active: true,
+            },
+        ).await.unwrap();
+        let rule_input = |id| CreateChannelResolutionRuleInput {
+            priority: 10,
+            is_active: true,
+            definition: ChannelResolutionRuleDefinition {
+                predicates: vec![ResolutionPredicate::OAuthAppEquals(id)],
+                action: ResolutionAction::ResolveToChannel { channel_id },
+            },
+        };
+        let rule = service.create_resolution_rule(policy.id, rule_input(app)).await.unwrap();
+        for denied in [foreign, revoked, Uuid::new_v4()] {
+            assert!(matches!(
+                service.create_resolution_rule(policy.id, rule_input(denied)).await,
+                Err(ChannelError::NotFound(id)) if id == denied
+            ));
+            let patch = UpdateChannelResolutionRuleInput {
+                priority: None,
+                is_active: None,
+                action_channel_id: None,
+                host_equals: None,
+                host_suffix: None,
+                oauth_app_id: Some(ChannelRuleFieldEdit::new(app.to_string(), denied.to_string())),
+                surface: None,
+                locale: None,
+            };
+            assert!(matches!(
+                service.update_resolution_rule(policy.id, rule.id, patch).await,
+                Err(ChannelError::NotFound(id)) if id == denied
+            ));
+            assert!(matches!(
+                service.bind_oauth_app(channel_id, crate::dto::BindChannelOauthAppInput {
+                    oauth_app_id: denied,
+                    role: None,
+                }).await,
+                Err(ChannelError::NotFound(id)) if id == denied
+            ));
+        }
+        let rules = service.list_active_resolution_rules(tenant).await.unwrap();
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].definition.predicates, vec![ResolutionPredicate::OAuthAppEquals(app)]);
+
+        let toggle = |expected, value| UpdateChannelResolutionRuleInput {
+            priority: None,
+            is_active: Some(ChannelRuleFieldEdit::new(expected, value)),
+            action_channel_id: None,
+            host_equals: None,
+            host_suffix: None,
+            oauth_app_id: None,
+            surface: None,
+            locale: None,
+        };
+        service.update_resolution_rule(policy.id, rule.id, toggle(true, false))
+            .await.unwrap();
+        db.execute_raw(Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "UPDATE oauth_apps SET revoked_at = CURRENT_TIMESTAMP WHERE id = ?",
+            [app.into()],
+        )).await.unwrap();
+        let generation = crate::read_resolution_invalidation_generation(&db).await.unwrap();
+        assert!(matches!(
+            service.update_resolution_rule(policy.id, rule.id, toggle(false, true)).await,
+            Err(ChannelError::NotFound(id)) if id == app
+        ));
+        assert!(service.list_active_resolution_rules(tenant).await.unwrap().is_empty());
+        assert_eq!(
+            crate::read_resolution_invalidation_generation(&db).await.unwrap(),
+            generation
+        );
+        // Removing the revoked predicate and supplying a valid replacement
+        // in the same command is allowed.
+        let mut repair = toggle(false, true);
+        repair.oauth_app_id = Some(ChannelRuleFieldEdit::new(app.to_string(), String::new()));
+        repair.surface = Some(ChannelRuleFieldEdit::new(String::new(), "http".into()));
+        let repaired = service.update_resolution_rule(policy.id, rule.id, repair).await.unwrap();
+        assert!(repaired.is_active);
+        assert_eq!(repaired.definition.predicates, vec![ResolutionPredicate::SurfaceIs(crate::TargetSurface::Http)]);
     }
 
     #[tokio::test]
@@ -3991,6 +4464,27 @@ mod tests {
         let generation = crate::read_resolution_invalidation_generation(&db)
             .await
             .unwrap();
+        let unchanged = service.update_resolution_rule(
+            policy_set.id,
+            rule.id,
+            UpdateChannelResolutionRuleInput {
+                priority: Some(ChannelRuleFieldEdit::new(40, 40)),
+                is_active: Some(ChannelRuleFieldEdit::new(false, false)),
+                action_channel_id: Some(ChannelRuleFieldEdit::new(channel_id, channel_id)),
+                host_equals: None,
+                host_suffix: None,
+                oauth_app_id: None,
+                surface: Some(ChannelRuleFieldEdit::new("http".into(), "http".into())),
+                locale: None,
+            },
+        ).await.unwrap();
+        assert_eq!(unchanged.updated_at, updated.updated_at);
+        assert_eq!(unchanged.definition, updated.definition);
+        assert_eq!(
+            crate::read_resolution_invalidation_generation(&db).await.unwrap(),
+            generation
+        );
+
         let stale = service
             .update_resolution_rule(
                 policy_set.id,

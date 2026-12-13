@@ -16,7 +16,7 @@
 
 ### Input DTOs/Commands
 - `media reconcile`: Command reconciling media persistence with physical storage files (accepts `--limit`, `--tenant-id`).
-- `media inventory`: Read-only operator inventory; requires `--tenant-id`, accepts `--limit` (sample cap, not traversal cap) and `--dry-run`.
+- `media inventory`: Read-only operator inventory; requires `--tenant-id`, accepts `--limit` (sample cap, not traversal cap), `--dry-run` and optional `--verify-checksums` (sequential body verification).
 
 ### Domain Invariants
 - Bounded batch operations enforced (`RECONCILIATION_MAX_LIMIT`).

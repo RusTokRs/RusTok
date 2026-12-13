@@ -21,6 +21,24 @@ export interface ModuleInfo {
   showcaseAdminSurfaces: string[];
 }
 
+export interface ModuleDeploymentSurface {
+  id: string;
+  stack: string | null;
+  publicOrigin: string | null;
+  configuredStandalone: boolean;
+}
+
+export interface ModuleDeployment {
+  compositionRevision: number;
+  hostMode: string | null;
+  hostProfile: string | null;
+  configuredProfile: string;
+  embeddedAdmin: boolean | null;
+  embeddedStorefront: boolean | null;
+  admin: ModuleDeploymentSurface;
+  storefronts: ModuleDeploymentSurface[];
+}
+
 export interface InstalledModule {
   slug: string;
   source: string;
@@ -339,6 +357,21 @@ query TenantModules {
     enabled
     settings
     revision
+  }
+}
+`;
+
+const MODULE_DEPLOYMENT_QUERY = `
+query ModuleDeployment {
+  moduleDeployment {
+    compositionRevision
+    hostMode
+    hostProfile
+    configuredProfile
+    embeddedAdmin
+    embeddedStorefront
+    admin { id stack publicOrigin configuredStandalone }
+    storefronts { id stack publicOrigin configuredStandalone }
   }
 }
 `;
@@ -939,6 +972,19 @@ export async function listTenantModules(
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
   return data.tenantModules;
+}
+
+export async function getModuleDeployment(
+  opts: GqlOpts = {}
+): Promise<ModuleDeployment | null> {
+  const data = await graphqlRequest<
+    undefined,
+    { moduleDeployment: ModuleDeployment | null }
+  >(MODULE_DEPLOYMENT_QUERY, undefined, opts.token, opts.tenantSlug, {
+    tenantId: opts.tenantId,
+    expectedSessionId: opts.expectedSessionId
+  });
+  return data.moduleDeployment;
 }
 
 export async function getModuleCompositionSnapshot(

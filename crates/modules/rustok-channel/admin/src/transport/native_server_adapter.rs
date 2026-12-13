@@ -57,6 +57,27 @@ fn ensure_manage_permission(
 }
 
 #[cfg(feature = "ssr")]
+fn map_storage_error(error: sea_orm::DbErr) -> ServerFnError {
+    tracing::error!(error = ?error, "Channel native admin storage operation failed");
+    ServerFnError::new("Channel storage operation failed")
+}
+
+#[cfg(feature = "ssr")]
+fn map_owner_error(error: rustok_channel::ChannelError) -> ServerFnError {
+    use rustok_channel::ChannelError;
+
+    match error {
+        ChannelError::Database(error) => map_storage_error(error),
+        ChannelError::Serialization(error) => {
+            tracing::error!(error = ?error, "Channel native admin serialization failed");
+            ServerFnError::new("Channel response could not be encoded")
+        }
+        ChannelError::NotFound(_) => ServerFnError::new("Channel resource not found"),
+        other => ServerFnError::new(other),
+    }
+}
+
+#[cfg(feature = "ssr")]
 fn parse_uuid(value: &str, field_name: &str) -> Result<uuid::Uuid, ServerFnError> {
     let id = uuid::Uuid::parse_str(value.trim())
         .map_err(|_| ServerFnError::new(format!("Invalid {field_name}")))?;
@@ -75,7 +96,7 @@ async fn ensure_channel_belongs_to_tenant(
     let channel = service
         .get_channel_for_tenant(tenant_id, channel_id)
         .await
-        .map_err(ServerFnError::new)?;
+        .map_err(map_owner_error)?;
     Ok(map_channel_record(channel))
 }
 
@@ -88,7 +109,7 @@ async fn ensure_policy_set_belongs_to_tenant(
     let policy_set = service
         .get_resolution_policy_set_for_tenant(tenant_id, policy_set_id)
         .await
-        .map_err(ServerFnError::new)?;
+        .map_err(map_owner_error)?;
     Ok(map_policy_set_record(policy_set))
 }
 
@@ -146,7 +167,7 @@ async fn ensure_oauth_app_belongs_to_tenant(
     let exists = db
         .query_one_raw(stmt)
         .await
-        .map_err(ServerFnError::new)?
+        .map_err(map_storage_error)?
         .is_some();
     if !exists {
         return Err(ServerFnError::new(
@@ -497,7 +518,7 @@ pub(super) async fn channel_bootstrap_native(
                 },
             )
             .await
-            .map_err(ServerFnError::new)?;
+            .map_err(map_owner_error)?;
 
         let mut available_modules = registry
             .list()
@@ -567,7 +588,7 @@ pub(super) async fn channel_bootstrap_native(
         let oauth_rows = db
             .query_all_raw(apps_stmt)
             .await
-            .map_err(ServerFnError::new)?;
+            .map_err(map_storage_error)?;
         let mut translations_by_app: std::collections::HashMap<uuid::Uuid, Vec<(String, String)>> =
             std::collections::HashMap::new();
         if !oauth_rows.is_empty() {
@@ -622,17 +643,17 @@ pub(super) async fn channel_bootstrap_native(
             let translation_rows = db
                 .query_all_raw(translations_stmt)
                 .await
-                .map_err(ServerFnError::new)?;
+                .map_err(map_storage_error)?;
             for row in translation_rows {
                 let app_id = row
                     .try_get::<uuid::Uuid>("", "app_id")
-                    .map_err(ServerFnError::new)?;
+                    .map_err(map_storage_error)?;
                 let locale = row
                     .try_get::<String>("", "locale")
-                    .map_err(ServerFnError::new)?;
+                    .map_err(map_storage_error)?;
                 let name = row
                     .try_get::<String>("", "name")
-                    .map_err(ServerFnError::new)?;
+                    .map_err(map_storage_error)?;
                 translations_by_app
                     .entry(app_id)
                     .or_default()
@@ -646,10 +667,10 @@ pub(super) async fn channel_bootstrap_native(
                 |row: QueryResult| -> Result<AvailableOauthAppItem, ServerFnError> {
                     let app_id = row
                         .try_get::<uuid::Uuid>("", "id")
-                        .map_err(ServerFnError::new)?;
+                        .map_err(map_storage_error)?;
                     let slug = row
                         .try_get::<String>("", "slug")
-                        .map_err(ServerFnError::new)?;
+                        .map_err(map_storage_error)?;
                     let translations = translations_by_app
                         .get(&app_id)
                         .map(Vec::as_slice)
@@ -666,10 +687,10 @@ pub(super) async fn channel_bootstrap_native(
                         slug,
                         app_type: row
                             .try_get::<String>("", "app_type")
-                            .map_err(ServerFnError::new)?,
+                            .map_err(map_storage_error)?,
                         is_active: row
                             .try_get::<bool>("", "is_active")
-                            .map_err(ServerFnError::new)?,
+                            .map_err(map_storage_error)?,
                     })
                 },
             )
@@ -757,7 +778,7 @@ pub(super) async fn channel_create_native(
                 payload.expected_name_locale.as_deref(),
             )
             .await
-            .map_err(ServerFnError::new)?;
+            .map_err(map_owner_error)?;
 
         Ok(map_channel_record(channel))
     }
@@ -800,7 +821,7 @@ pub(super) async fn channel_set_default_native(
         let updated = service
             .set_default_channel_for_tenant(tenant.id, channel_uuid)
             .await
-            .map_err(ServerFnError::new)?;
+            .map_err(map_owner_error)?;
 
         Ok(map_channel_record(updated))
     }
@@ -853,7 +874,7 @@ pub(super) async fn channel_update_native(
                 edit.as_ref(),
             )
             .await
-            .map_err(ServerFnError::new)?;
+            .map_err(map_owner_error)?;
 
         Ok(map_channel_record(updated))
     }
@@ -897,7 +918,7 @@ pub(super) async fn channel_set_active_native(
         let updated = service
             .set_channel_active(tenant.id, channel_uuid, is_active)
             .await
-            .map_err(ServerFnError::new)?;
+            .map_err(map_owner_error)?;
 
         Ok(map_channel_record(updated))
     }
@@ -940,7 +961,7 @@ pub(super) async fn channel_delete_native(
         let deleted = service
             .delete_channel(tenant.id, channel_uuid)
             .await
-            .map_err(ServerFnError::new)?;
+            .map_err(map_owner_error)?;
 
         Ok(map_channel_record(deleted))
     }
@@ -990,7 +1011,7 @@ pub(super) async fn channel_create_target_native(
                 },
             )
             .await
-            .map_err(ServerFnError::new)?;
+            .map_err(map_owner_error)?;
 
         Ok(map_target_record(target))
     }
@@ -1043,7 +1064,7 @@ pub(super) async fn channel_update_target_native(
                 },
             )
             .await
-            .map_err(ServerFnError::new)?;
+            .map_err(map_owner_error)?;
 
         Ok(map_target_record(target))
     }
@@ -1092,7 +1113,7 @@ pub(super) async fn channel_bind_module_native(
                 },
             )
             .await
-            .map_err(ServerFnError::new)?;
+            .map_err(map_owner_error)?;
 
         Ok(map_module_binding_record(binding))
     }
@@ -1142,7 +1163,7 @@ pub(super) async fn channel_bind_oauth_app_native(
                 },
             )
             .await
-            .map_err(ServerFnError::new)?;
+            .map_err(map_owner_error)?;
 
         Ok(map_oauth_app_record(binding))
     }
@@ -1185,7 +1206,7 @@ pub(super) async fn channel_delete_target_native(
         let target = service
             .delete_target(channel_uuid, target_uuid)
             .await
-            .map_err(ServerFnError::new)?;
+            .map_err(map_owner_error)?;
 
         Ok(map_target_record(target))
     }
@@ -1228,7 +1249,7 @@ pub(super) async fn channel_delete_module_binding_native(
         let binding = service
             .remove_module_binding(channel_uuid, binding_uuid)
             .await
-            .map_err(ServerFnError::new)?;
+            .map_err(map_owner_error)?;
 
         Ok(map_module_binding_record(binding))
     }
@@ -1271,7 +1292,7 @@ pub(super) async fn channel_delete_oauth_app_binding_native(
         let binding = service
             .revoke_oauth_app_binding(channel_uuid, binding_uuid)
             .await
-            .map_err(ServerFnError::new)?;
+            .map_err(map_owner_error)?;
 
         Ok(map_oauth_app_record(binding))
     }
@@ -1318,7 +1339,7 @@ pub(super) async fn channel_create_resolution_policy_set_native(
                 payload.expected_name_locale.as_deref(),
             )
             .await
-            .map_err(ServerFnError::new)?;
+            .map_err(map_owner_error)?;
 
         Ok(map_policy_set_record(policy_set))
     }
@@ -1360,7 +1381,7 @@ pub(super) async fn channel_rename_resolution_policy_set_native(
                     edit.as_ref(),
                 )
                 .await
-                .map_err(ServerFnError::new)?;
+                .map_err(map_owner_error)?;
         Ok(map_policy_set_record(policy_set))
     }
     #[cfg(not(feature = "ssr"))]
@@ -1403,7 +1424,7 @@ pub(super) async fn channel_activate_resolution_policy_set_native(
         let policy_set = service
             .set_active_resolution_policy_set(policy_set_uuid)
             .await
-            .map_err(ServerFnError::new)?;
+            .map_err(map_owner_error)?;
 
         Ok(map_policy_set_record(policy_set))
     }
@@ -1412,6 +1433,37 @@ pub(super) async fn channel_activate_resolution_policy_set_native(
         let _ = policy_set_id;
         Err(ServerFnError::new(
             "channel/activate-resolution-policy-set requires the `ssr` feature",
+        ))
+    }
+}
+
+#[server(prefix = "/api/fn", endpoint = "channel/delete-resolution-policy-set")]
+pub(super) async fn channel_delete_resolution_policy_set_native(
+    policy_set_id: String,
+) -> Result<ChannelResolutionPolicySetRecord, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use leptos::prelude::expect_context;
+        use rustok_api::{AuthContext, HostRuntimeContext, TenantContext};
+        use rustok_channel::ChannelService;
+
+        let runtime = expect_context::<HostRuntimeContext>();
+        let auth = leptos_axum::extract::<AuthContext>()
+            .await.map_err(ServerFnError::new)?;
+        let tenant = leptos_axum::extract::<TenantContext>()
+            .await.map_err(ServerFnError::new)?;
+        ensure_manage_permission(&auth, tenant.id)?;
+        let id = parse_uuid(&policy_set_id, "policy_set_id")?;
+        let service = with_channel_request_locale(ChannelService::new(runtime.db_clone())).await?;
+        let policy = service.delete_resolution_policy_set(tenant.id, id)
+            .await.map_err(map_owner_error)?;
+        Ok(map_policy_set_record(policy))
+    }
+    #[cfg(not(feature = "ssr"))]
+    {
+        let _ = policy_set_id;
+        Err(ServerFnError::new(
+            "channel/delete-resolution-policy-set requires the `ssr` feature",
         ))
     }
 }
@@ -1463,7 +1515,7 @@ pub(super) async fn channel_create_resolution_rule_native(
                 },
             )
             .await
-            .map_err(ServerFnError::new)?;
+            .map_err(map_owner_error)?;
 
         Ok(map_policy_rule_record(rule))
     }
@@ -1550,7 +1602,7 @@ pub(super) async fn channel_update_resolution_rule_native(
                 }),
             )
             .await
-            .map_err(ServerFnError::new)?;
+            .map_err(map_owner_error)?;
 
         Ok(map_policy_rule_record(rule))
     }
@@ -1609,7 +1661,7 @@ pub(super) async fn channel_reorder_resolution_rules_native(
                 },
             )
             .await
-            .map_err(ServerFnError::new)?;
+            .map_err(map_owner_error)?;
 
         Ok(rules.into_iter().map(map_policy_rule_record).collect())
     }
@@ -1652,7 +1704,7 @@ pub(super) async fn channel_delete_resolution_rule_native(
         let rule = service
             .remove_resolution_rule(policy_set_uuid, rule_uuid)
             .await
-            .map_err(ServerFnError::new)?;
+            .map_err(map_owner_error)?;
 
         Ok(map_policy_rule_record(rule))
     }
@@ -1744,6 +1796,27 @@ mod tests {
     use crate::model::CreateResolutionRulePayload;
     use rustok_channel::{ResolutionPredicate, TargetSurface};
     use uuid::Uuid;
+
+    #[test]
+    fn native_channel_errors_hide_storage_details_but_preserve_stale_edit_feedback() {
+        use rustok_channel::ChannelError;
+
+        let secret = "private_sql_schema_detail";
+        let error = super::map_owner_error(ChannelError::Database(
+            sea_orm::DbErr::Custom(secret.into()),
+        ));
+        assert!(!error.to_string().contains(secret));
+        assert!(error.to_string().contains("Channel storage operation failed"));
+
+        let serialization = serde_json::from_str::<serde_json::Value>("{").unwrap_err();
+        let error = super::map_owner_error(ChannelError::Serialization(serialization));
+        assert!(error.to_string().contains("Channel response could not be encoded"));
+
+        let error = super::map_owner_error(ChannelError::stale_rule_order());
+        assert!(error.to_string().contains("The rule order changed"));
+        let error = super::map_owner_error(ChannelError::stale_name_edit());
+        assert!(error.to_string().contains("The name or its editing language changed"));
+    }
 
     #[test]
     fn select_oauth_app_display_name_prefers_requested_default_and_slug_without_und() {

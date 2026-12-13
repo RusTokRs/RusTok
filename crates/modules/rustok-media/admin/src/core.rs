@@ -170,6 +170,16 @@ pub fn media_dimensions_label(
 }
 
 /// Applies the admin pagination label template to a concrete page number.
+pub(crate) fn media_has_next_page(page: i32, per_page: i32, total: u64) -> bool {
+    page > 0 && page < i32::MAX && per_page > 0
+        && (page as u64) * (per_page as u64) < total
+}
+
+/// An out-of-range request needs one fresh read of the first page.
+pub(crate) fn media_page_needs_reset(page: i32, per_page: i32, total: u64) -> bool {
+    page > 1 && per_page > 0 && ((page - 1) as u64) * (per_page as u64) >= total
+}
+
 pub fn page_count_label(template: &str, page: i32) -> String {
     format_count_template(template, page)
 }
@@ -365,6 +375,27 @@ mod tests {
             format_count_template("{ $count } bytes", 1024),
             "1024 bytes"
         );
+    }
+
+    #[test]
+    fn media_pagination_stops_at_last_page_and_integer_boundary() {
+        assert!(!media_has_next_page(1, 12, 0));
+        assert!(!media_has_next_page(1, 12, 12));
+        assert!(media_has_next_page(1, 12, 13));
+        assert!(!media_has_next_page(2, 12, 13));
+        assert!(!media_has_next_page(i32::MAX, 12, u64::MAX));
+        assert!(!media_has_next_page(0, 12, 100));
+        assert!(!media_has_next_page(1, 0, 100));
+    }
+
+    #[test]
+    fn media_page_reset_respects_the_filtered_total_and_first_page() {
+        assert!(!media_page_needs_reset(1, 12, 0));
+        assert!(media_page_needs_reset(2, 12, 0));
+        assert!(media_page_needs_reset(2, 12, 12));
+        assert!(!media_page_needs_reset(2, 12, 13));
+        assert!(media_page_needs_reset(i32::MAX, i32::MAX, 12));
+        assert!(!media_page_needs_reset(2, 0, 0));
     }
 
     #[test]

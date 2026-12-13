@@ -1,7 +1,11 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use rustok_core::{CacheBackend, InMemoryCacheBackend};
+use rustok_cache_ports::CacheBackend;
+#[cfg(test)]
+use rustok_cache_ports::{CacheBackendError, CacheResult};
+
+use rustok_core::InMemoryCacheBackend;
 
 use crate::instrumentation::InstrumentedCacheBackend as InstrumentedWeightedCacheBackend;
 use crate::{CacheBackendOptions, CacheService};
@@ -66,22 +70,22 @@ impl CacheService {
 mod tests {
     use super::*;
     use async_trait::async_trait;
-    use rustok_core::{CacheCompareAndSetOutcome, CacheStats};
+    use rustok_cache_ports::{CacheCompareAndSetOutcome, CacheStats};
     use uuid::Uuid;
 
     struct FailingInvalidationBackend;
 
     #[async_trait]
     impl CacheBackend for FailingInvalidationBackend {
-        async fn health(&self) -> rustok_core::Result<()> {
+        async fn health(&self) -> CacheResult<()> {
             Ok(())
         }
 
-        async fn get(&self, _key: &str) -> rustok_core::Result<Option<Vec<u8>>> {
+        async fn get(&self, _key: &str) -> CacheResult<Option<Vec<u8>>> {
             Ok(None)
         }
 
-        async fn set(&self, _key: String, _value: Vec<u8>) -> rustok_core::Result<()> {
+        async fn set(&self, _key: String, _value: Vec<u8>) -> CacheResult<()> {
             Ok(())
         }
 
@@ -90,12 +94,12 @@ mod tests {
             _key: String,
             _value: Vec<u8>,
             _ttl: Duration,
-        ) -> rustok_core::Result<()> {
+        ) -> CacheResult<()> {
             Ok(())
         }
 
-        async fn invalidate(&self, _key: &str) -> rustok_core::Result<()> {
-            Err(rustok_core::Error::Cache(
+        async fn invalidate(&self, _key: &str) -> CacheResult<()> {
+            Err(CacheBackendError(
                 "simulated invalidation failure".to_string(),
             ))
         }

@@ -36,7 +36,7 @@ The same owner, DDL, journal entries and dependencies are used in both modes.
 ## Responsibilities
 
 - Provide the shared media domain service and SeaORM entities for uploads and localized metadata with normalized locale/text translation inputs.
-- Own media GraphQL and REST transport adapters for module-facing APIs.
+- Own media GraphQL and REST transport adapters for module-facing APIs. REST list supports the same optional literal filename and ready-image filters as GraphQL; general and module lists exclude missing or misowned active blob references before counting and paging; GraphQL owner errors preserve retryability in extensions. gRPC requires non-nil UUID tenant authority and does not echo malformed request JSON diagnostics.
 - Keep REST upload/list/get/delete/translation handlers on narrow `MediaHttpRuntime` state; the manifest-declared Axum router builds it from `HostRuntimeContext` and a typed storage handle.
 - Publish the module-owned Leptos admin UI crate `rustok-media-admin`.
 - Own storage-backed media lifecycle state while calling the shared `object_store` runtime directly.
@@ -55,7 +55,7 @@ The same owner, DDL, journal entries and dependencies are used in both modes.
   deleted/unavailable translation cursor evidence so aggregate freshness
   cannot remain falsely current.
 - Generate immutable source and rendition keys through the canonical tenant/date/shard policy.
-- Own validated image edit recipes and bounded pure-Rust processing.
+- Own validated image edit recipes and bounded pure-Rust processing. Inspection, upload decoding and rendition frame probes/decoding pass the owner dimension and allocation limits to supported codecs; explicit pixel and raster checks remain mandatory. Inspection and newly uploaded image metadata use EXIF-oriented display dimensions; originals remain byte-for-byte unchanged. Codec limits are not a hard process-memory guarantee.
 - Publish the module-local `rustok-media-cli` adapter with `media reconcile`, keeping CLI/runtime assembly outside the domain crate.
 - Expose `MediaImageDescriptor` as the typed cross-module image contract (`url/alt/size/mime` + derived helpers, delivery profile, and public URL policy) for SEO and other read-side consumers.
 - Publish `MediaAssetReadPort` / `media.asset_read.v1` source-locked FBA evidence, including deadline/context guards, typed `PortError` retryability mapping, and `MediaAssetSummary` kind/usage metadata for consumers.
@@ -74,6 +74,7 @@ The same owner, DDL, journal entries and dependencies are used in both modes.
   Media service provisions those receipts and its own schema without `sys_events`.
 - Exposes its own GraphQL and REST adapters; `apps/server` acts only as a composition root and re-export shim for media transport entry points.
 - Exposes `mediaUsage` from the owner `MediaQuery`; `apps/server` only composes the module query.
+- General and profile REST uploads validate a complete multipart envelope containing exactly one named `file` with filename and content type before owner persistence. Extra or incomplete parts are rejected.
 - Media-library REST adapters require authenticated `AuthContext`; the public-image capability GET is intentionally unauthenticated and derives tenant authority from `TenantContext`, while an invalid id/checksum/tenant/lifecycle/MIME combination is indistinguishable as not found.
 - `rustok-seo`, Profiles, and owner SEO providers consume Media-owned image descriptors without raw media blob coupling.
 - Profiles revalidates tenant, uploader, and image MIME on the `MediaItem` returned alongside the descriptor; it never constructs the capability path.
@@ -126,10 +127,11 @@ The same owner, DDL, journal entries and dependencies are used in both modes.
   active assets. It brackets count queries with the owner cursor and retries a
   changing observation instead of returning internally inconsistent facts.
 - Reconciliation rotates delete-pending and ready blobs together by oldest persisted observation, even at limit one, and preserves owner-local lifecycle evidence. Results are conditional on the exact observed row; physical deletion requires a follow-up HEAD returning NotFound. Missing rendition output is isolated from a healthy source asset.
-- Originals and renditions persist a Media-owned write intent before conditional object creation. Publication consumes the confirmed intent atomically with blob metadata; abandoned confirmed writes are fenced and reclaimed by reconciliation. Unknown PUT outcomes retain evidence for offline recovery.
-- Upload-session reconciliation removes completed or expired staging objects and preserves retryable failures. Repeating finalization returns the asset already bound to the session.
+- Originals and renditions persist a Media-owned write intent before conditional object creation. Publication consumes the confirmed intent atomically with blob metadata; abandoned confirmed writes are fenced and reclaimed by reconciliation. Original and rendition PUT waits are bounded to 30 seconds; a timeout leaves an unresolved write intent and returns a retryable storage error. Unknown PUT outcomes retain evidence for offline recovery.
+- Reconciliation checks object metadata size before reporting a ready blob healthy. Size mismatches remain retryable, preserve bytes and metadata for operator repair, and clear the diagnostic on a subsequent matching observation. HEAD and DELETE each have a 30-second owner deadline; a timeout is not absence. HEAD does not verify the object checksum.
+- Upload-session reconciliation removes completed or expired staging objects and preserves retryable failures. Repeating finalization returns the asset already bound to the session. Replaying preparation returns a staging URL only while the session is pending and unexpired; finalizing is retryable, completed/failed sessions cannot expose the URL, and signing rechecks the session after provider I/O. Previously issued signed URLs remain valid until provider expiry.
 - Public-image capability URLs bind the stable asset id to the active blob checksum. Changing the active blob changes the URL; deleting or failing the asset/blob makes the old URL unavailable.
-- The public image handler returns `Cache-Control: public, max-age=31536000, immutable`, a checksum ETag, `nosniff`, and the owner MIME/length. It never exposes storage keys in the URL or an error body.
+- The public image handler returns `Cache-Control: public, max-age=31536000, immutable`, a checksum ETag, `nosniff`, and the owner MIME/length. Conditional GET supports weak and repeated `If-None-Match` tags only after full body integrity validation. It never exposes storage keys in the URL or an error body.
 - Port calls require deadline semantics, UUID tenant context, non-retryable domain validation/access errors, and retryable unavailable errors for storage/database failures.
 
 ## Verification
@@ -171,9 +173,12 @@ Upload finalization and rendition processing use per-attempt UUID fences. A
 fresh in-progress claim is not displaced; an unexpired upload can be reclaimed
 after 60 seconds and a rendition after five minutes. Retryable storage/DB
 failures release only the matching upload claim; validation failures remain
-terminal. A replaced attempt cannot publish or settle its successor.
+terminal. A replaced attempt cannot publish or settle its successor. Renditions refresh the exact claim and recheck the active source and immutable metadata after encoding, before PUT and again at publication; ambiguous commit recovery reads the current source under the owner fence. Invalid ready result metadata fails closed without replacing the existing object. Staged finalization rechecks its exact live claim after reading staging and again after image validation before starting the immutable PUT; publication retains the transactional fence.
 
 The owner CLI `media inventory --tenant-id <uuid> --limit <sample-count>` is
 read-only. It lists tenant object/staging prefixes, classifies exact metadata
 matches and untracked candidates, and reports unconfirmed PUT observations.
 The limit caps samples per finding (and unknown PUT samples), not traversal.
+LIST advancement and unresolved PUT HEAD probes have a 30-second wait deadline;
+a stalled LIST fails the scan and a stalled HEAD is reported as a probe error.
+Optional `--verify-checksums` streams SHA-256 for canonical, size-matched Ready blobs with a 30-second per-object deadline. This read-only mode reports checksum, stream/range, metadata and provider failures separately; it does not repair bytes or prove absence of unlisted objects.

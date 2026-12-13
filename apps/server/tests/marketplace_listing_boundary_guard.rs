@@ -255,6 +255,7 @@ fn marketplace_root_consumes_listing_projection_without_owner_internals() {
     let root_manifest =
         include_str!("../../../crates/modules/rustok-marketplace/rustok-module.toml");
     let modules = include_str!("../../../modules.toml");
+    let explicit_profile = include_str!("../../../modules.marketplace.toml");
     let distribution_manifest =
         include_str!("../../../crates/modules/rustok-distribution/Cargo.toml");
     let distribution_source =
@@ -267,7 +268,8 @@ fn marketplace_root_consumes_listing_projection_without_owner_internals() {
     assert!(!consumer.contains("sea_orm"));
     assert!(!consumer.contains("entities::"));
     assert!(root_manifest.contains("marketplace_listing"));
-    assert!(modules.contains("marketplace_listing ="));
+    assert!(!modules.contains("marketplace_listing ="));
+    assert!(explicit_profile.contains("marketplace_listing ="));
     assert!(distribution_manifest.contains("mod-marketplace_listing"));
     assert!(distribution_manifest.contains("rustok-marketplace-listing"));
     assert!(distribution_source.contains("rustok_marketplace_listing::MarketplaceListingModule"));

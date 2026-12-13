@@ -13,6 +13,7 @@ const repository = path.resolve(
 );
 export const sourceFiles = {
   inventory: "crates/modules/rustok-inventory/src/return_restock.rs",
+  inventoryPorts: "crates/modules/rustok-inventory/src/ports.rs",
   terminal: "crates/modules/rustok-inventory/src/reservation_adoption.rs",
   commerce: "crates/modules/rustok-commerce/src/services/return_restock.rs",
   orchestration:
@@ -82,7 +83,7 @@ export function verifyCommerceReturnRestockIdentity({
   );
   before(
     owner,
-    "load_tenant_variant(",
+    "load_tenant_variants(",
     "load_inventory_item_for_update(",
     "tenant proof before item lock",
   );
@@ -95,7 +96,7 @@ export function verifyCommerceReturnRestockIdentity({
   before(
     owner,
     "load_inventory_item_for_update(",
-    "reservation_item::Entity::find()",
+    "fetch_return_reservation(&txn, &context, item.id, line.order_line_item_id)",
     "tenant proof before reservation lookup",
   );
   for (const marker of [
@@ -104,12 +105,6 @@ export function verifyCommerceReturnRestockIdentity({
     "let Some(variant_id) = line.variant_id else",
     "if existing.is_some()",
     "outcome.untracked.push(line.return_item_id)",
-    "reservation_item::Column::InventoryItemId.eq(item.id)",
-    "reservation_item::Column::LineItemId.eq(line.order_line_item_id)",
-    ".limit(2)",
-    "reservations.len() != 1",
-    "matching.len() != 1",
-    ".lock_exclusive()",
     "prove_location(",
     "let level_keys",
     "let mut levels",
@@ -122,14 +117,45 @@ export function verifyCommerceReturnRestockIdentity({
     "txn.commit()",
   ])
     require(owner, marker, "Inventory identity/atomicity");
-  if ((spaced(owner).match(/\.all\(&txn\)/g) ?? []).length !== 2)
-    failures.push(
-      "bounded ambiguity proof must read both candidate sets, never one row",
-    );
+  const variantProof = body(sources.inventoryPorts, "load_tenant_variants");
+  require(
+    owner,
+    /load_tenant_variants\(\s*&context,\s*RESTOCK_OPERATION,\s*&txn,\s*tenant_id,\s*&variant_ids_vec,?\s*\)\.await\?/,
+    "batched Variant proof uses the write transaction and tenant",
+  );
+  for (const marker of [
+    "find_variants_info_from_conn(conn, tenant_id, variant_ids)",
+    "for variant_id in variant_ids",
+    "if !map.contains_key(variant_id)",
+    "return Err(PortError::not_found(",
+  ])
+    require(variantProof, marker, "owner proof must cover every requested Variant");
+  const reservations = body(sources.inventory, "fetch_return_reservation");
+  for (const marker of [
+    "reservation_item::Column::InventoryItemId.eq(inventory_item_id)",
+    "reservation_item::Column::LineItemId.eq(line_item_id)",
+    ".limit(2)",
+    ".all(txn)",
+    "reservations.len() != 1",
+    "reservation_query.lock_exclusive()",
+  ])
+    require(reservations, marker, "bounded ambiguity proof for the saved reservation");
+  forbid(reservations, ".order_by_asc(", "no first-row allocation choice");
+  const levels = body(sources.inventory, "fetch_return_levels");
+  require(owner, "fetch_return_levels(&txn, &context, &level_keys)", "locking all receiving levels in the write transaction");
+  for (const marker of [
+    "InventoryItemId.eq(*item_id)",
+    "LocationId.eq(*location_id)",
+    "level_query.lock_exclusive()",
+    ".all(txn)",
+    "if levels.insert(key, level).is_some()",
+    "if !levels.contains_key(key)",
+  ])
+    require(levels, marker, "every requested level must have exactly one locked row");
   before(
     owner,
     "validate_replay(&saved",
-    "reservation_item::Entity::find()",
+    "fetch_return_reservation(&txn, &context, item.id, line.order_line_item_id)",
     "exact replay before allocation selection",
   );
   before(
@@ -158,7 +184,7 @@ export function verifyCommerceReturnRestockIdentity({
     "metadata = Set(",
   ])
     forbid(owner, marker, "no first-row choice or reservation mutation");
-  if ((owner.match(/outcome\.untracked\.push/g) ?? []).length !== 1)
+  if (((owner + reservations).match(/outcome\.untracked\.push/g) ?? []).length !== 1)
     failures.push("only explicit SKU-less binding may be untracked");
 
   const request = body(sources.inventory, "validate_request");
@@ -371,13 +397,13 @@ export function verifyCommerceReturnRestockIdentity({
   before(
     apply,
     "plan.validate_completed(completed)?",
-    "restock_returned_items(db, context, &plan.lines)",
+    "restock_returned_items(db, events, context, &plan.lines)",
     "completion proof before stock effect",
   );
   before(
     apply,
     "call_budget(&context, PortCallPolicy::write())",
-    "restock_returned_items(db, context, &plan.lines)",
+    "restock_returned_items(db, events, context, &plan.lines)",
     "write admission before stock future",
   );
   require(apply, "validate_restock_outcome(&plan.lines, &outcome)?", "complete Inventory outcome correlation");

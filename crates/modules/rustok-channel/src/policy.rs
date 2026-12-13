@@ -41,6 +41,16 @@ pub struct StoredChannelResolutionRule {
 
 impl ChannelResolutionRuleDefinition {
     pub fn validated(self) -> ChannelResult<Self> {
+        self.validate(false)
+    }
+
+    /// Keep previously stored invalid locale predicates visible for repair.
+    /// They never match runtime facts, and new definitions remain strict.
+    pub(crate) fn validated_for_read(self) -> ChannelResult<Self> {
+        self.validate(true)
+    }
+
+    fn validate(self, allow_invalid_locale: bool) -> ChannelResult<Self> {
         if self.predicates.is_empty() {
             return Err(ChannelError::InvalidPolicyDefinition(
                 "resolution rule must contain at least one predicate".to_string(),
@@ -59,7 +69,13 @@ impl ChannelResolutionRuleDefinition {
         let predicates = self
             .predicates
             .into_iter()
-            .map(ResolutionPredicate::validated)
+            .map(|predicate| {
+                if allow_invalid_locale && predicate.has_invalid_runtime_locale() {
+                    Ok(predicate)
+                } else {
+                    predicate.validated()
+                }
+            })
             .collect::<ChannelResult<Vec<_>>>()?;
 
         // A rule is a conjunction: reject duplicate kinds and host predicates
@@ -104,6 +120,12 @@ impl ChannelResolutionRuleDefinition {
         })
     }
 
+    pub(crate) fn has_invalid_runtime_locale(&self) -> bool {
+        self.predicates
+            .iter()
+            .any(ResolutionPredicate::has_invalid_runtime_locale)
+    }
+
     pub fn matches(&self, facts: &RequestFacts) -> bool {
         self.predicates
             .iter()
@@ -127,6 +149,10 @@ impl ResolutionPredicate {
             Self::SurfaceIs(_) => "surface_is",
             Self::LocaleEquals(_) => "locale_equals",
         }
+    }
+
+    fn has_invalid_runtime_locale(&self) -> bool {
+        matches!(self, Self::LocaleEquals(value) if normalize_locale(value).is_err())
     }
 
     fn validated(self) -> ChannelResult<Self> {
@@ -162,11 +188,15 @@ impl ResolutionPredicate {
                 .is_some_and(|host| host_matches_suffix(host, expected_suffix)),
             Self::OAuthAppEquals(app_id) => facts.oauth_app_id == Some(*app_id),
             Self::SurfaceIs(surface) => &facts.surface == surface,
-            Self::LocaleEquals(expected) => facts
-                .locale
-                .as_deref()
-                .and_then(|value| normalize_locale(value).ok())
-                .is_some_and(|locale| locale == *expected),
+            Self::LocaleEquals(expected) => normalize_locale(expected)
+                .ok()
+                .is_some_and(|expected| {
+                    facts
+                        .locale
+                        .as_deref()
+                        .and_then(|value| normalize_locale(value).ok())
+                        .is_some_and(|locale| locale == expected)
+                }),
         }
     }
 }
@@ -196,26 +226,12 @@ fn normalized_request_host(facts: &RequestFacts) -> Option<String> {
         .and_then(|value| ChannelTargetType::WebDomain.normalize_value(value))
 }
 
-/// Normalizes a locale predicate to the `ll`/`ll-rr` form facts are matched with.
-///
-/// The predicate used to accept any non-empty string, so a rule could be stored
-/// (and indexed) that no request locale could ever equal.
+/// Use the platform's runtime locale identity, preserving the existing
+/// lowercase policy wire representation for already-stored rules and edits.
 fn normalize_locale(raw: &str) -> ChannelResult<String> {
-    let normalized = raw.trim().replace('_', "-").to_ascii_lowercase();
-    let mut parts = normalized.splitn(2, '-');
-    let language = parts.next().unwrap_or_default();
-    let region = parts.next();
-    let language_is_valid =
-        (2..=3).contains(&language.len()) && language.chars().all(|ch| ch.is_ascii_alphabetic());
-    let region_is_valid = region.is_none_or(|region| {
-        (2..=8).contains(&region.len()) && region.chars().all(|ch| ch.is_ascii_alphanumeric())
-    });
-    if !language_is_valid || !region_is_valid {
-        return Err(ChannelError::InvalidPolicyDefinition(format!(
-            "locale_equals requires a BCP-47-like locale such as `en` or `en-us`, got `{raw}`"
-        )));
-    }
-    Ok(normalized)
+    rustok_api::RuntimeLocale::new(raw)
+        .map(|locale| locale.as_str().to_ascii_lowercase())
+        .map_err(|error| ChannelError::InvalidPolicyDefinition(format!("locale_equals: {error}")))
 }
 
 #[cfg(test)]
@@ -275,6 +291,38 @@ mod tests {
             ]
         );
         assert_eq!(definition.action_channel_id(), channel_id);
+    }
+
+    #[test]
+    fn locale_predicates_follow_runtime_locale_identity() {
+        for (configured, request, expected) in [
+            ("zh_Hant_TW", "zh-Hant-TW", "zh-hant-tw"),
+            ("iw-IL", "he-IL", "he-il"),
+            ("es-419", "es-419", "es-419"),
+        ] {
+            let rule = ChannelResolutionRuleDefinition {
+                predicates: vec![ResolutionPredicate::LocaleEquals(configured.to_string())],
+                action: ResolutionAction::ResolveToChannel {
+                    channel_id: Uuid::new_v4(),
+                },
+            }
+            .validated()
+            .expect("valid runtime locale");
+            assert_eq!(
+                rule.predicates,
+                vec![ResolutionPredicate::LocaleEquals(expected.to_string())]
+            );
+            assert!(rule.matches(&RequestFacts {
+                locale: Some(request.to_string()),
+                ..Default::default()
+            }));
+            assert!(!rule.matches(&RequestFacts {
+                locale: Some("und".to_string()),
+                ..Default::default()
+            }));
+            assert!(!rule.matches(&RequestFacts::default()));
+        }
+        assert!(ResolutionPredicate::LocaleEquals("und".to_string()).validated().is_err());
     }
 
     #[test]

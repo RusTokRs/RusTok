@@ -7,7 +7,7 @@
 - The standalone Channel service serves identity snapshots to the
   [standalone Product convergence worker](../rustok-product/README.md#standalone-channel-convergence).
   Channel catalog reads, commands and host resolution use the embedded profile.
-- The Product downstream saved-selector read completes/validates Channel ID/slug through
+- The Product downstream saved-selector read bounds the selected provider call by the caller's deadline and rejects contradictory active/status projections. It completes/validates Channel ID/slug through
   `ChannelReadPort::read_selected_channel` without page/default fallback. Its new regression
   sources and selected syntax checks are not Rust, database, cancellation or mounted/remote
   execution evidence. See the [owner plan](docs/implementation-plan.md#selected-commerce-channel-reads-2026-10-30-source-work).
@@ -20,7 +20,19 @@
 
 ## Purpose
 
-`rustok-channel` owns the canonical channel model and resolution pipeline for RusToK delivery surfaces.
+`rustok-channel` owns the canonical channel model and resolution pipeline for RusToK delivery surfaces **within an already admitted tenant**.
+
+[Tenant](../rustok-tenant/README.md) owns the isolated multi-user workspace,
+its identity, activation and locale policy. A Channel is not a tenant, user
+membership, authorization principal or deployment boundary. The host admits
+the tenant first, resolves tenant-scoped authentication and only then resolves
+a Channel. Channel selectors (including target hosts) cannot establish or
+switch the tenant, and a missing Channel does not invalidate a valid tenant.
+The two modules have separate runtime contracts and storage; the Channel's
+tenant foreign keys and read-only default-locale fallback are dependencies on
+the existing tenant namespace, not ownership of Tenant state. The host rejects
+Channel headers configured as Tenant header selectors and clears pre-existing
+Channel context before resolving a request.
 
 ## Responsibilities
 
@@ -63,6 +75,7 @@ Current v0 wiring also includes:
 
 - the first typed domain resolution seam for the final architecture: `RequestFacts`, `ResolutionDecision`, `ResolutionTraceStep`, and a `ChannelResolver` that keeps precedence inside `rustok-channel`,
 - persisted tenant-scoped typed resolution policies via `channel_resolution_policy_sets` and `channel_resolution_policy_rules`, with versioned JSON definitions, action-channel foreign keys, and deterministic rule order by `priority`,
+- database-enforced active default channels on PostgreSQL and SQLite, and tenant-scoped target references on both backends (composite FK on PostgreSQL, equivalent insert/update guards on SQLite); the additive migration refuses existing inconsistent rows rather than silently changing routing,
 - a trigger-backed `channel_resolution_invalidation_state` generation that advances in the same database transaction as mutations to channel, target, binding, OAuth-app binding, policy-set, and policy-rule tables; the server uses local/Redis publication as a fast path and periodically reconciles the persisted generation to recover missed delivery,
 - the first live typed predicate set for policies: `HostEquals`, `HostSuffix`, `OAuthAppEquals`, `SurfaceIs`, and `LocaleEquals`,
 - `web_domain` targets now use shared canonical normalization/validation (`scheme/path/port` trimming, lowercase, strict host validation), and host lookup reuses the same semantics as storage,
@@ -99,8 +112,14 @@ from a missing ID; unavailable explicit selections and policy targets continue
 through the original resolution order. Inactive candidates are not hydrated
 unless the read explicitly includes them.
 
-Uncached request resolution and single-channel detail lookups read one
-committed snapshot. Selector precedence, channel status, localized names
+Uncached request resolution, individual channel and policy reads, paginated
+catalog reads and the owner admin catalog all read one committed snapshot.
+The page count, rows, hydrated children, name revisions and selector options
+therefore cannot combine different commits. Module availability reads the
+channel status and binding in one SQL observation, through the same owner
+query for the public port and direct callers. Slug normalization matches the
+binding writer. Missing bindings retain existing domain availability semantics;
+this is not the Modules effective-policy decision. Selector precedence, channel status, localized names
 and bindings cannot mix data from opposite sides of a concurrent commit.
 An in-flight read can finish against the old snapshot; cache generation
 checks and cross-replica reconciliation still govern cache freshness.
@@ -115,7 +134,12 @@ channel deletion. PostgreSQL takes the tenant advisory lock, then locks
 the parent and the edited target before changing the primary pointer. SQLite
 reserves the writer before the first transaction read. If channel deletion wins,
 a queued target write reports the missing channel; a duplicate web-host claim
-rolls back any primary demotion. A new or updated OAuth binding requires an
+rolls back any primary demotion. An unchanged target patch preserves the row
+and durable generation, and an already-primary target needs no demotion write.
+Explicit default selection reads its localized response in the lifecycle
+transaction before commit. A failed projection rolls back both default flags
+and their invalidation and event effects; no post-commit read can substitute
+another command's result. A new or updated OAuth binding requires an
 active app in the channel's tenant. The owner checks that FK parent inside
 the write transaction, so an unavailable, inactive or foreign app is treated
 as not found. Unbinding remains available even after app deactivation.
@@ -125,8 +149,12 @@ as not found. Unbinding remains available even after app deactivation.
 - `apps/server` registers the module as a core module, starts the supervised channel-cache invalidation runtime, and exposes its terminal state through critical runtime guardrails.
 - `apps/server` resolves the active channel and exposes the thin transport surface, while the module keeps domain logic and durable generation ownership locally.
 - `rustok-cache` supplies bounded invalidation transport; Redis PubSub is an acceleration path rather than the durable source of truth.
-  A newer notification is reconciled with the owner before the listener can
-  serve cached results again. After readiness loss, recovery clears previously
+  A newer notification disables cache eligibility before waiting for the
+  reconciliation mutex; an older in-flight observation cannot restore it.
+  It is reconciled with the owner before the listener can serve cached results
+  again. The best-effort generation read after a committed mutation uses the
+  same bounded timeout as the reconciler; periodic reconciliation recovers
+  missed publication. After readiness loss, recovery clears previously
   cached decisions even if the durable generation number is unchanged.
   A hung reconciliation cannot keep the cache eligible indefinitely: the
   last successful database observation expires independently of the workers.
@@ -190,10 +218,21 @@ stored as `und`, cannot start work. The workflow requires tenant-wide
 and manual-only; slugs, settings, predicates and routing bindings are excluded.
 The owner checks resource and locale revisions under the normal write lock,
 commits the locale, change cursor, index event (when enabled), and owner
-operation receipt atomically, and uses the same durable cache invalidation as
+operation receipt atomically. Each resource and inventory page enumerates both
+owner kinds and reads its exact names or revisions in one committed snapshot.
+Concurrent renames and deletions cannot mix page membership with a later name
+or revision. Journal pages read their clock and changes in one snapshot and
+reject missing positions instead of advancing an invalid cursor.
+The provider uses the same durable cache invalidation as
 an ordinary edit. Existing names are baselined by migration. The content-free
 journal orders changes by commit within each tenant.
 
+
+The server's durable cache registration survives cancelled startup and shutdown
+handle extraction. During either gap, routing reads bypass the local cache;
+only hosts that never registered the durable listener retain local-only caching.
+Native policy-set deletion participates in the same post-mutation invalidation
+as other Channel commands.
 
 ## Catalog and policy ordering
 
@@ -207,6 +246,30 @@ and policy sets. A selected channel or policy set outside its page is pinned onc
 after the page rows, and excluded from pagination totals. Missing or foreign selections
 are omitted. The rule editor receives a separate id/slug/name projection so that all
 tenant channels remain selectable regardless of the visible catalog page.
+
+Web-domain normalization accepts a single DNS root dot and an optional numeric
+port in the unsigned 16-bit range; empty or out-of-range ports and empty domain
+labels are rejected. Target writes, policy predicates and host lookup share
+this validation.
+
+Locale predicates use the platform runtime locale identity (including
+script/region tags and canonical aliases), retaining the lowercase policy wire
+representation. Storage-only `und` is not a runtime locale. Existing rules with
+previously accepted but invalid runtime locale values remain visible for
+operator repair; resolution explicitly rejects those rules in its trace and
+continues to the next rule or default. New or edited definitions must pass
+strict runtime locale validation.
+
+Policy rule commands and activation reject an unsupported policy schema version.
+An active set containing rules with an unsupported schema fails resolution
+rather than interpreting unknown routing semantics or silently choosing a
+different channel. Operators can activate a supported replacement set.
+
+The rule's action foreign key and typed JSON action must agree. Resolution
+rejects inconsistent stored actions explicitly and continues through the
+remaining rules. An operator can repair the rule by explicitly selecting its
+target channel; a predicate-only edit cannot silently change the FK. The
+action edit compares against the target ID shown by the catalog.
 
 Rule predicates are a conjunction. An exact host and a host suffix may coexist
 only when the exact host equals the suffix or is its subdomain on a label
@@ -223,7 +286,13 @@ or publication semantics.
 The owner applies partial rule patches to the latest committed definition.
 Each submitted field contains its observed and desired values. The owner
 compares the observed value under lock: a stale field rejects the whole edit,
-while changes to omitted fields are preserved.
+while changes to omitted fields are preserved. An unchanged patch does not
+write the row, update its timestamp or advance the durable resolution generation.
+Re-enabling a disabled rule validates the complete definition and its tenant
+action identity, and rechecks any OAuth application for active, unrevoked
+admission. Invalid legacy rules can still be disabled, and repaired and enabled
+in one atomic patch. This does not require the target Channel to be active:
+the resolver still skips inactive targets at runtime.
 Rule creation, edits, removal and reorder share transaction admission with
 channel deletion, which can remove rules through a cascade. Reorder takes the
 observed order and proposed order. Both must list the same rules exactly once;

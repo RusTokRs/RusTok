@@ -61,6 +61,7 @@ async fn setup_channel_db() -> DatabaseConnection {
             slug TEXT NOT NULL,
             app_type TEXT NOT NULL DEFAULT 'machine',
             is_active BOOLEAN NOT NULL DEFAULT 1,
+            revoked_at TEXT NULL,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )
@@ -478,6 +479,59 @@ async fn only_one_default_channel_per_tenant() {
         message.to_lowercase().contains("unique"),
         "uq_channels_tenant_default must reject a second default row, got: {message}"
     );
+}
+
+#[tokio::test]
+async fn direct_writes_enforce_default_activity_and_target_tenant_scope() {
+    let db = setup_channel_db().await;
+    let tenant = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    seed_tenant(&db, tenant, "tenant").await;
+    seed_tenant(&db, other, "other").await;
+    let first = create_channel(&db, tenant, "first").await;
+    let foreign = create_channel(&db, other, "foreign").await;
+
+    let error = expect_rejected(&db,
+        "UPDATE channels SET is_active = 0 WHERE id = ?",
+        vec![first.id.into()],
+    ).await;
+    assert!(error.contains("ck_channels_default_active"));
+    let error = expect_rejected(&db,
+        "INSERT INTO channels (id, tenant_id, slug, is_active, is_default) VALUES (?, ?, 'bad', 0, 1)",
+        vec![Uuid::new_v4().into(), tenant.into()],
+    ).await;
+    assert!(error.contains("ck_channels_default_active"));
+
+    for invalid_tenant in [None, Some(other)] {
+        let error = expect_rejected(&db,
+            "INSERT INTO channel_targets (id, channel_id, tenant_id, target_type, value)
+             VALUES (?, ?, ?, 'web_domain', 'invalid.example.test')",
+            vec![Uuid::new_v4().into(), first.id.into(), invalid_tenant.into()],
+        ).await;
+        assert!(error.contains("fk_channel_targets_tenant_channel"));
+    }
+    add_web_target(&db, first.id, "valid.example.test", true).await;
+    for (sql, value) in [
+        ("UPDATE channel_targets SET tenant_id = ? WHERE channel_id = ?", other),
+        ("UPDATE channel_targets SET channel_id = ? WHERE channel_id = ?", foreign.id),
+    ] {
+        let error = expect_rejected(&db, sql, vec![value.into(), first.id.into()]).await;
+        assert!(error.contains("fk_channel_targets_tenant_channel"));
+    }
+    let error = expect_rejected(&db,
+        "UPDATE channels SET tenant_id = ? WHERE id = ?",
+        vec![other.into(), first.id.into()],
+    ).await;
+    assert!(error.contains("fk_channel_targets_tenant_channel"));
+
+    let service = ChannelService::new(db.clone());
+    service.delete_channel(tenant, first.id).await.unwrap();
+    let remaining = db.query_one_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "SELECT 1 FROM channel_targets WHERE channel_id = ?",
+        [first.id.into()],
+    )).await.unwrap();
+    assert!(remaining.is_none(), "deletion must still cascade to targets");
 }
 
 #[tokio::test]

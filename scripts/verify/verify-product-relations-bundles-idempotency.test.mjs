@@ -106,6 +106,17 @@ test("canonical receipt-bound relations and bundles pass", () => {
   assert.match(result.output, /complete tenant-scoped owner receipts/);
 });
 
+for (const owner of ["relations", "bundles"]) {
+  test(`${owner} server must enable its optional receipt storage dependency`, () => {
+    const relative = `crates/modules/rustok-product-${owner}/Cargo.toml`;
+    const result = runVerifier(writeFixture({
+      [relative]: replaceRequired(relative, '"dep:rustok-outbox-storage",', ""),
+    }));
+    assert.notEqual(result.status, 0);
+    assert.match(result.output, /server enables receipt storage/);
+  });
+}
+
 test("rejects a create that skips the source Product lock", () => {
   const relative = "crates/modules/rustok-product-relations/src/services/relation_service.rs";
   const fixtureRoot = writeFixture({

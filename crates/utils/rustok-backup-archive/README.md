@@ -1,0 +1,166 @@
+# RusTok backup archive packing and verification
+
+Offline prerequisite for platform restore. The verifier never extracts paths,
+connects to PostgreSQL or Storage, changes a manifest, or admits traffic.
+
+```sh
+cargo run -p rustok-backup-archive -- verify platform-backup.tar
+```
+
+## Pack an already captured recovery point
+
+Prepare a **private and immutable** staging directory. The operator or capture
+process must already have obtained a coordinated PostgreSQL + Storage copy,
+for example by draining writers and deletion jobs before capturing both.
+The packer does not connect to PostgreSQL or freeze a running installation.
+
+- `postgres.dump`: the staged custom-format dump.
+- `capture.json`: source identity and the ordered inventory of permanent objects.
+- `objects/00000000`, `objects/00000001`, etc.: exactly the files listed in
+  inventory order; omit this directory when the inventory is empty.
+
+```json
+{
+  "source_release": "1.2.3",
+  "postgres_major": 16,
+  "objects": [{"store": "media", "key": "attachments/example", "source_version": null}]
+}
+```
+
+```sh
+cargo run -p rustok-backup-archive -- pack ./staging ./platform-backup.tar
+cargo run -p rustok-backup-archive -- verify ./platform-backup.tar
+```
+
+Run in a private destination directory. Packing streams the files into a
+private temporary archive, computes digests, verifies the result, then
+publishes without overwriting any existing archive. No credentials or target
+deployment settings are accepted in the inventory.
+
+## Capture PostgreSQL during an operator-controlled maintenance window
+
+1. Drain **all** sources of writes to PostgreSQL and Storage, including
+   background jobs, pending uploads, and object deletion or lifecycle tasks.
+2. While they remain drained, export the permanent Storage objects and their
+   inventory as described above (no `postgres.dump` is needed in that directory).
+3. Run `capture` and keep the source stable until the command returns.
+   The flag is the operator's acknowledgement, not an automatic writer fence.
+
+```sh
+PGDATABASE=rustok cargo run -p rustok-backup-archive -- capture --writers-drained ./storage-staging ./platform-backup.tar
+```
+
+The command requires an explicit `PGDATABASE` and uses the normal libpq
+connection settings and credentials (such as `PGHOST` and `.pgpass`), not
+archive metadata. It uses trusted `psql` and `pg_dump` binaries from PATH with
+no interactive password prompt. It checks the source's PostgreSQL major
+against the inventory, creates a private custom-format dump and verifies the
+archive before publishing. The temporary dump and archive require space in
+the destination directory. A nonzero PostgreSQL tool exit prevents
+publication. The command does not start or stop services, export Storage on
+its own, or capture state of an external Events broker.
+
+## Stage an archive for restore without touching the installation
+
+```sh
+cargo run -p rustok-backup-archive -- stage-restore ./platform-backup.tar ./private-restore-parent
+```
+
+Use an existing private parent directory. A successful command prints the new
+staging directory path. It contains `postgres.dump`, the numbered Storage
+payloads, and the verified `manifest.json` with original Storage identities.
+The output never uses object keys as filenames. The command checks the
+same bytes it writes, then writes the inventory last. It doesn't reuse
+earlier staging directories. On a normal error the temporary directory is
+removed. After a crash, discard incomplete or unreported staging directories.
+
+Staging is not an import: it does not execute SQL, change Storage, apply
+migrations, or use the source manifest to set the destination's deployment
+topology. Protect these files as production data and remove them after use.
+
+## Import PostgreSQL into a new database on an isolated instance
+
+```sh
+PGHOST=restore-lab PGDATABASE=postgres PGUSER=restore_operator \
+  cargo run -p rustok-backup-archive -- restore-db --isolated-target --trusted-archive \
+  ./platform-backup.tar ./private-restore-parent
+```
+
+Use a dedicated PostgreSQL instance that serves no live traffic, and a
+non-superuser restore role with `CREATEDB`. Provide a single explicit
+`PGHOST` and a plain maintenance database name in `PGDATABASE`. This
+initial import supports the same PostgreSQL major as the archive. The two
+flags acknowledge operator responsibilities; neither verifies network
+isolation nor authenticates an archive. **Only import a trusted dump**:
+database dumps can contain executable SQL; SHA-256 checks only integrity.
+
+The archive is fully verified before PostgreSQL is contacted. The tool
+creates a randomly named database from `template0`, grants no public
+connection access, and imports in one transaction without source owners or
+grants. It does not accept an existing destination database or use
+`pg_restore --create`/`--clean`. When import fails, it reports the new
+database for inspection or manual cleanup and does not drop it. On success,
+it prints the database name and private staging directory for the next step.
+
+This is not a full RusTok restore. No application or workers are started.
+Storage still needs to be imported separately; target deployment settings,
+role grants, module compatibility and migrations must be handled before the
+target can serve traffic.
+
+## Rebuild an isolated Local Storage root
+
+```sh
+cargo run -p rustok-backup-archive -- restore-local-storage ./platform-backup.tar ./private-restore-parent
+```
+
+The command creates a fresh directory beneath the existing private parent,
+loads objects through the normal RusTok Local Storage adapter, and checks
+their sizes and hashes again by reading them back under the original keys.
+On success it prints the new directory. It never updates an existing root or
+changes the target's deployment settings. The destination uses one physical
+Storage root and accepts portable lowercase keys. If logical stores contain
+the same key, the import fails.
+Provider-versioned objects are rejected: this command cannot reproduce a
+provider version or know whether restored database records require it.
+S3-compatible and multi-root restore are not implemented by this command.
+
+Do not route traffic to this directory until the database, module
+compatibility and target deployment settings have been verified together.
+
+## Format 1
+
+Use an uncompressed tar of regular files, in this order:
+
+1. `postgres.dump`: a PostgreSQL custom-format dump.
+2. `objects/00000000`, `objects/00000001`, and so on: raw bytes, one entry per
+   permanent Storage object. An empty Storage inventory is valid.
+3. `manifest.json`: the JSON record below, then standard tar end blocks.
+
+```json
+{
+  "format_version": 1,
+  "source_release": "1.2.3",
+  "postgres_major": 16,
+  "database": {"bytes": 1234, "sha256": "<lowercase hex SHA-256>"},
+  "objects": [{
+    "store": "media",
+    "key": "attachments/example",
+    "source_version": null,
+    "payload": {"bytes": 567, "sha256": "<lowercase hex SHA-256>"}
+  }]
+}
+```
+
+The list is in payload order. The logical `store` and exact `key` identify
+the object; do not interpret either as a filesystem path. The optional source
+version is evidence of the version copied, not a new provider's version ID.
+Metadata is limited to 16 MiB and 100,000 objects. Payloads are hashed as
+streams without extracting or loading an object into memory.
+
+A valid archive is not evidence of provenance or a consistent capture. A
+future capture command must obtain a single PostgreSQL + Storage recovery
+point. A future restore must separately validate release/module compatibility
+and referenced objects before switching traffic, keep target deployment
+settings rather than source topology, and must never treat archive contents
+as credentials or instructions. Protect archives as production data. This
+utility does not perform unattended live capture, activate an installation, or expose admin actions.

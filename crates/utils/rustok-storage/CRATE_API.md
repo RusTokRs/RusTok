@@ -51,11 +51,13 @@ Readback is an observation, not an authenticated provider fence certificate.
 ## 3. Error Contracts & Edge Case Guarantees
 
 - `KeyError`:
-  - `InvalidNamespaceIdentity`: Tenant, owner, or instance UUID is nil.
+  - `InvalidTenantIdentity`: Tenant UUID is nil in tenant or tenant-module scope.
+  - `InvalidObjectIdentity`: Chronological object UUID is nil.
+  - `InvalidNamespaceIdentity`: Tenant, owner, or instance UUID is nil in namespace scope.
   - `InvalidSegment { name, value }`: Segment exceeds 64 characters, is empty, or contains non-lowercase alphanumeric / non-hyphen characters, uses a Windows device alias, or represents a year outside 0001–9999.
   - `InvalidExtension(String)`: Extension exceeds 16 characters, is empty, or contains non-lowercase alphanumeric characters.
   - `InvalidSha256Digest`: Hex string is not exactly 64 lowercase hexadecimal characters.
-- **Path Sanitization & Injection Prevention:** Validated segments reject uppercase characters, slashes, backslashes, control characters, and path traversal sequences (`..`).
+- **Path Sanitization & Injection Prevention:** Typed namespace/module/extension segments reject uppercase characters, slashes, backslashes, control characters, and path traversal sequences (`..`). A raw `object_store::Path` is not a typed key and does not establish ownership or authorization.
 - **Local trust boundary:** Initialization rejects a symlink/reparse-point root, non-directory, filesystem root, and Unix group/world-writable root. New Unix roots are created with owner-only permissions; with fsync enabled on Unix, the canonical root and every same-device ancestor are synced bottom-up on every initialization, including retries after interrupted provisioning. Mount topology remains host-owned; directory read/sync access is required. Native LocalFileSystem follows descendant symlinks, including out-of-root targets, so the host must exclusively control the tree and its ancestors. This is not a filesystem sandbox. Existing roots are not chmod-ed automatically. Async initialization executes filesystem setup off worker threads.
 - **Local Attribute Degradation:** Local filesystem backends reject arbitrary metadata attributes; `put_options()` returns default options for `StorageKind::Local` while preserving `ContentType` on S3.
 - **Public delivery:** Local, in-memory and S3 runtimes are private by default (no direct public URL). Blank base disables URL generation. Nonblank bases require HTTP(S) or a single-root relative path without credentials, query, fragment or unsafe path segments. Invalid configuration fails before Local directory creation or S3 construction. Public URL generation requires the canonical `namespace/objects/...` zone and URL-safe segments; staging is never advertised. It does not authorize reads or configure a public origin. The owner must authorize each object and the origin must not expose private keys. Explicit S3 keys must be paired and a configured session token requires that pair.
@@ -76,7 +78,7 @@ Readback is an observation, not an authenticated provider fence certificate.
 
 - **Phase FS-09 Component Audit (2026-10-31):**
   - Standardized `Cargo.toml` (`version.workspace = true`, `edition.workspace = true`, `license.workspace = true`, `rust-version.workspace = true`, `readme = "README.md"`, `repository.workspace = true`, `[package.metadata.docs.rs]`).
-  - Verified 6 Universal Logic Dimensions across local, in-memory, and S3 storage adapters.
+  - Recorded review of local, in-memory, and S3 adapter contracts. This historical audit entry is not current-revision execution or live S3 evidence.
   - Authored comprehensive `contract_tests.rs` covering key construction, validation boundaries, custom debug redaction, and runtime options.
   - Verified unit and integration tests:
     - `cargo test -p rustok-storage --lib` (unit & contract tests)
@@ -108,3 +110,23 @@ catalog is part of this API. AI-generated media uses the existing AI Media
 connector and the Media owner. Raw backend operations, signing handles and
 operator recovery evidence remain outside agent-facing contracts. Domain
 owners enforce access, tenant scope and lifecycle before using this runtime.
+
+### S3 configuration precedence
+
+An explicit endpoint overrides both generic and S3-specific environment
+endpoints. The effective endpoint (including inherited endpoints) is
+validated before constructing the driver. Explicitly supplied access key,
+secret and optional session token form one credential tuple; a token from
+the environment is never mixed into it. If no explicit credential tuple
+is configured, the native object_store environment and workload credential
+chain is preserved. This does not replace host credential or endpoint trust.
+
+### Native Local maintenance preflight
+
+Exact-key cleanup rejects group/world-writable existing descendants as
+well as links and other devices. This is consistent with offline inventory
+and quarantine checks and applies even when the final object is absent.
+The host must provision appropriately protected directories (including the
+service umask), and independently exclude writers and mount changes. Native
+multipart completion and abort retain the library's semantics; no global
+lock, retry wrapper or cancellation guarantee is added here.

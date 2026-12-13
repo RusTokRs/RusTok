@@ -1,24 +1,21 @@
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
-use rustok_core::ModuleRuntimeExtensions;
-use rustok_index::{
+use rustok_index_ports::{
     DomainError, EntityKey, EntityName, FieldCardinality, FieldName, IndexField, IndexMutation,
     IndexRecord, IndexSchema, IndexSource, IndexSourceCursor, IndexSourceFailure,
-    IndexSourceLoadBatch, IndexSourceLoadRequest, IndexSourcePage, IndexSourceRegistrationError,
-    IndexSourceScanRequest, IndexValue, IndexValueType, LocaleMode, ModuleName,
-    PostgresIndexSourceFactory, SchemaRef, SchemaVersion, derive_index_source_event_id,
-    register_index_schema_source, register_index_source, register_postgres_index_source_factory,
+    IndexSourceLoadBatch, IndexSourceLoadRequest, IndexSourcePage, IndexSourceScanRequest,
+    IndexValue, IndexValueType, LocaleMode, ModuleName, SchemaRef, SchemaVersion,
+    derive_index_source_event_id,
 };
-use sea_orm::DatabaseConnection;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
 use rustok_api::{PortActor, PortContext, PortError};
 use rustok_product::{
-    PRODUCT_VARIANT_REPLAY_READ_CLAIM, PostgresProductVariantReplay, ProductVariantReplayEntry,
-    ProductVariantReplayPort, ProductVariantReplayScan, ProductVariantReplayState,
+    PRODUCT_VARIANT_REPLAY_READ_CLAIM, ProductVariantReplayEntry, ProductVariantReplayPort,
+    ProductVariantReplayScan, ProductVariantReplayState,
 };
 
 #[cfg(test)]
@@ -46,34 +43,6 @@ impl From<DomainError> for ProductVariantIndexBridgeError {
     fn from(error: DomainError) -> Self {
         Self::InvalidContract(error)
     }
-}
-
-pub(crate) fn register(extensions: &mut ModuleRuntimeExtensions) -> rustok_core::Result<()> {
-    if !extensions.contains::<rustok_product::ProductRuntimeSelected>() {
-        return Ok(());
-    }
-
-    let schema = product_variant_schema().map_err(|error| {
-        rustok_core::Error::Validation(format!(
-            "selected ProductVariant Index schema construction failed: {error}"
-        ))
-    })?;
-    register_index_schema_source(extensions, "product", schema).map_err(|error| {
-        rustok_core::Error::Validation(format!(
-            "selected ProductVariant Index schema registration failed: {error}"
-        ))
-    })?;
-    register_postgres_index_source_factory(
-        extensions,
-        "product",
-        PRODUCT_VARIANT_INDEX_SOURCE,
-        ProductVariantIndexSourceFactory,
-    )
-    .map_err(|error| {
-        rustok_core::Error::Validation(format!(
-            "selected ProductVariant Index source factory registration failed: {error}"
-        ))
-    })
 }
 
 fn product_variant_schema() -> Result<IndexSchema, ProductVariantIndexBridgeError> {
@@ -159,29 +128,77 @@ fn scalar_field(
     })
 }
 
-#[derive(Clone, Copy, Debug)]
-struct ProductVariantIndexSourceFactory;
+// The host chooses the owner port and binds the source to the Index runtime.
+mod registration {
+    use std::sync::Arc;
 
-impl PostgresIndexSourceFactory for ProductVariantIndexSourceFactory {
-    fn register_source(
-        &self,
-        extensions: &mut ModuleRuntimeExtensions,
-        db: DatabaseConnection,
-    ) -> Result<(), IndexSourceRegistrationError> {
-        let port = extensions
-            .get::<Arc<dyn ProductVariantReplayPort>>()
-            .cloned()
-            .unwrap_or_else(|| Arc::new(PostgresProductVariantReplay::new(db)));
-        register_index_source(
+    use rustok_core::ModuleRuntimeExtensions;
+    use rustok_index::{
+        IndexSourceRegistrationError, PostgresIndexSourceFactory, register_index_schema_source,
+        register_index_source, register_postgres_index_source_factory,
+    };
+    use rustok_product::{PostgresProductVariantReplay, ProductVariantReplayPort};
+    use sea_orm::DatabaseConnection;
+
+    use super::{
+        PRODUCT_VARIANT_INDEX_SOURCE, ProductVariantIndexSource, product_variant_schema,
+        product_variant_schema_ref,
+    };
+
+    pub(crate) fn register(extensions: &mut ModuleRuntimeExtensions) -> rustok_core::Result<()> {
+        if !extensions.contains::<rustok_product::ProductRuntimeSelected>() {
+            return Ok(());
+        }
+
+        let schema = product_variant_schema().map_err(|error| {
+            rustok_core::Error::Validation(format!(
+                "selected ProductVariant Index schema construction failed: {error}"
+            ))
+        })?;
+        register_index_schema_source(extensions, "product", schema).map_err(|error| {
+            rustok_core::Error::Validation(format!(
+                "selected ProductVariant Index schema registration failed: {error}"
+            ))
+        })?;
+        register_postgres_index_source_factory(
             extensions,
             "product",
             PRODUCT_VARIANT_INDEX_SOURCE,
-            [product_variant_schema_ref()?],
-            ProductVariantIndexSource { port },
-        )?;
-        Ok(())
+            ProductVariantIndexSourceFactory,
+        )
+        .map_err(|error| {
+            rustok_core::Error::Validation(format!(
+                "selected ProductVariant Index source factory registration failed: {error}"
+            ))
+        })
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    struct ProductVariantIndexSourceFactory;
+
+    impl PostgresIndexSourceFactory for ProductVariantIndexSourceFactory {
+        fn register_source(
+            &self,
+            extensions: &mut ModuleRuntimeExtensions,
+            db: DatabaseConnection,
+        ) -> Result<(), IndexSourceRegistrationError> {
+            let port = extensions
+                .get::<Arc<dyn ProductVariantReplayPort>>()
+                .cloned()
+                .unwrap_or_else(|| Arc::new(PostgresProductVariantReplay::new(db)));
+            register_index_source(
+                extensions,
+                "product",
+                PRODUCT_VARIANT_INDEX_SOURCE,
+                [product_variant_schema_ref()?],
+                ProductVariantIndexSource { port },
+            )?;
+            Ok(())
+        }
     }
 }
+
+pub(crate) use registration::register;
 
 struct ProductVariantIndexSource {
     port: Arc<dyn ProductVariantReplayPort>,
@@ -422,6 +439,9 @@ fn permanent(code: &'static str) -> IndexSourceFailure {
 
 #[cfg(test)]
 mod tests {
+    use rustok_core::ModuleRuntimeExtensions;
+    use rustok_product_ports::ProductVariantReplayFields;
+
     use super::*;
 
     #[test]
@@ -472,9 +492,9 @@ mod tests {
             state: ProductVariantReplayState::Deleted,
         };
         let IndexMutation::Delete {
+            event_id,
             key,
             source_version,
-            ..
         } = into_mutation(variant, Uuid::from_u128(1)).unwrap()
         else {
             panic!("retained ProductVariant row must emit a delete");
@@ -482,6 +502,55 @@ mod tests {
         assert_eq!(key.schema, product_variant_schema_ref().unwrap());
         assert!(key.locale.is_none());
         assert_eq!(source_version, 10);
+        // Keep the existing delivery UUID for tenant 1, variant 3, revision 10.
+        assert_eq!(
+            event_id,
+            Uuid::from_u128(0xd7bf1613_7130_5622_b4b5_d962aaf9df70)
+        );
+    }
+
+    #[test]
+    fn live_variant_preserves_typed_fields_in_the_registered_schema() {
+        let tenant = Uuid::from_u128(1);
+        let entry = ProductVariantReplayEntry {
+            tenant_id: tenant,
+            variant_id: Uuid::from_u128(3),
+            source_version: 11,
+            state: ProductVariantReplayState::Live(ProductVariantReplayFields {
+                product_id: Uuid::from_u128(2),
+                sku: Some("sku-3".into()),
+                barcode: None,
+                shipping_profile_slug: Some("standard".into()),
+                ean: None,
+                upc: None,
+                inventory_policy: "deny".into(),
+                inventory_management: "managed".into(),
+                inventory_quantity: -3,
+                weight_unit: None,
+                combination_identity: None,
+                position: 2,
+            }),
+        };
+        let IndexMutation::Upsert { record, .. } = into_mutation(entry, tenant).unwrap() else {
+            panic!("live ProductVariant must emit an upsert");
+        };
+        let mut registry = rustok_index::SchemaRegistry::new();
+        registry
+            .register_batch([product_variant_schema().unwrap()])
+            .unwrap();
+        registry.validate_record(&record).unwrap();
+
+        for (field, expected) in [
+            ("sku", IndexValue::String("sku-3".into())),
+            ("barcode", IndexValue::Null),
+            (
+                "shipping_profile_slug",
+                IndexValue::String("standard".into()),
+            ),
+            ("inventory_quantity", IndexValue::Integer(-3)),
+        ] {
+            assert_eq!(record.fields[&FieldName::new(field).unwrap()], expected);
+        }
     }
 
     #[test]

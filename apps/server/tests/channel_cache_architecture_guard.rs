@@ -18,22 +18,17 @@ fn source(relative: &str) -> String {
 fn channel_cache_generations_are_bounded_and_fail_safe() {
     let channel = source("apps/server/src/middleware/channel.rs");
 
+    let versions = source("apps/server/src/services/cache_runtime.rs");
     for required in [
         "CHANNEL_CACHE_MAX_TENANT_VERSIONS",
-        "struct ChannelCacheVersionState",
-        "next_version: u64",
-        "default_version: u64",
-        "tenant_versions: HashMap<Uuid, u64>",
-        "exhausted: bool",
-        "self.next_version.checked_add(1)",
-        "self.exhausted = true;",
-        "self.tenant_versions.len() >= maximum_tenants.max(1)",
-        "fn invalidate_all(&mut self)",
-        "self.default_version = next_version;",
-        "self.cache.invalidate_all();",
-        "self.cache.run_pending_tasks().await;",
-        "let cache_usable = channel_resolution_cache_usable(&ctx);",
-        "match (cache_usable, cache.tenant_version(facts.tenant_id))",
+        "versions: TenantCacheVersions",
+        "TenantCacheVersions::new(max_tenant_versions)",
+        "self.versions.token(tenant_id)",
+        "self.versions.invalidate(tenant_id).clear_all",
+        "self.versions.invalidate_all();",
+        "self.cache.invalidate_all().await;",
+        "before.filter(|_| channel_resolution_cache_usable(ctx))",
+        "cache.tenant_version(tenant_id) != before",
         "version_exhaustion_disables_cache_instead_of_reusing_a_token",
         "tenant_version_registry_rotates_without_reusing_stale_tokens",
         "namespace_invalidation_rotates_default_and_tracked_tokens",
@@ -44,16 +39,29 @@ fn channel_cache_generations_are_bounded_and_fail_safe() {
             "channel cache generation contract must retain {required}"
         );
     }
+    for required in [
+        "struct TenantCacheVersionState",
+        "next: u64",
+        "default: u64",
+        "tenants: HashMap<Uuid, u64>",
+        "exhausted: bool",
+        "self.next.checked_add(1)",
+        "self.exhausted = true;",
+        "state.tenants.len() >= self.max_tenants",
+        "state.default = next;",
+        "state.tenants.clear();",
+    ] {
+        assert!(versions.contains(required), "shared tenant fence must retain {required}");
+    }
 
     assert!(!channel.contains("wrapping_add"));
+    assert!(!versions.contains("wrapping_add"));
     assert!(!channel.contains("tenant_versions: Arc<RwLock<HashMap<Uuid, u64>>>"));
-    let exhaustion = channel
-        .find("self.exhausted = true;")
-        .expect("version exhaustion must be explicit");
-    let full_invalidation = channel
-        .find("self.cache.invalidate_all();")
-        .expect("capacity or version exhaustion must clear cached resolutions");
-    assert!(exhaustion < full_invalidation);
+    let full = channel.split_once("async fn invalidate_all(&self)")
+        .expect("channel must expose full invalidation").1;
+    let fence = full.find("self.versions.invalidate_all();").unwrap();
+    let clear = full.find("self.cache.invalidate_all().await;").unwrap();
+    assert!(fence < clear, "rotate the namespace before physical eviction");
 }
 
 #[test]
@@ -69,8 +77,8 @@ fn a_broken_invalidation_runtime_bypasses_the_resolution_cache() {
     assert!(channel.contains("let ready = handle.is_ready();"));
     assert!(channel.contains("channel_resolution_cache_bypassed"));
     assert!(
-        channel.contains("None => true,"),
-        "a host without a durable invalidation runtime keeps the local fence as its full contract"
+        channel.contains("None => !channel_invalidation_runtime_required(ctx),"),
+        "only a host without durable runtime registration may use the local-only fence"
     );
 
     let guardrails = source("apps/server/src/services/runtime_guardrails.rs");
@@ -129,7 +137,7 @@ fn native_and_rest_channel_mutations_publish_durable_invalidation() {
     assert!(wrapper.contains("response.status().is_success()"));
     assert!(wrapper.contains("invalidate_tenant_channel_cache_local(ctx, tenant_id).await;"));
     assert!(wrapper.contains("publish_channel_resolution_invalidation(ctx, tenant_id).await;"));
-    assert!(wrapper.contains("base::invalidate_all_channel_cache(ctx).await;"));
+    assert!(wrapper.contains("base::invalidate_tenant_channel_cache(ctx, tenant_id).await;"));
     assert!(controller.contains("invalidate_tenant_channel_cache(ctx, tenant_id).await;"));
 
     let endpoint_marker = "endpoint = \"channel/";
@@ -216,7 +224,7 @@ fn durable_channel_generation_is_database_owned_and_supervised() {
         "read_resolution_invalidation_generation",
         "CHANNEL_RESOLUTION_RECONCILE_INTERVAL",
         "subscribe_local_channel(CHANNEL_RESOLUTION_INVALIDATION_CHANNEL)",
-        "consume_subscription_with_ready",
+        "consume_subscription_with_recovery",
         "self.invalidator.invalidate_all().await;",
         "spawn_supervised_worker",
         "struct ChannelCacheInvalidationHealth",

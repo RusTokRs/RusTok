@@ -38,6 +38,18 @@ unchanged; no consumer uses this counter there.
 
 ### Pending Index refresh (PostgreSQL only)
 
+For explicit publication to a separate Index, the native retirement fence
+requires a retained Product deletion, the current Pricing revision and no
+remaining base-price rows. The retirement migration is marked for a maintenance
+window because it locks Variant writes while advancing already-retired counters
+and installing the lifecycle triggers. It also advances the revision for future
+tracked deletions without base prices.
+When base prices still exist, their cascade advances the revision as before.
+Reusing a tracked Variant UUID advances the counter even if no price is added.
+An untracked Variant does not acquire a new counter solely by being deleted.
+The publisher writes both the Price and membership tombstone for the selected
+scope atomically; it adds no automatic worker, serving route or queue acknowledgement.
+
 `m20261211_000010_track_pending_base_price_refresh` adds one durable handoff
 per tracked SKU. A row is pending when `refreshed_revision < revision`. All
 existing counters and newly tracked SKUs start pending; price writes advance

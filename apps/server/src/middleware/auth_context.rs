@@ -329,7 +329,18 @@ fn user_admission_error_response(
     let session_unavailable = *method == Method::POST
         && path == GRAPHQL_HTTP_PATH
         && matches!(error, HttpUserResolutionError::DirectSessionUnavailable(_));
+    let epoch_changed = matches!(error, HttpUserResolutionError::RbacEpochChanged);
     let (status, message) = error.into_status();
+    if status == StatusCode::SERVICE_UNAVAILABLE {
+        // These are static internal admission reasons, not credential or
+        // database values. Preserve the existing generic public envelope.
+        let reason = if epoch_changed {
+            "rbac_epoch_changed"
+        } else {
+            message
+        };
+        tracing::warn!(reason, "Credential admission unavailable");
+    }
     let mut response = auth_error_response(status, message);
     if session_unavailable {
         // This middleware returns before invoking GraphQL. Do not put this

@@ -181,21 +181,35 @@ async fn another_level(
     .unwrap()
 }
 
-fn quantity_input(quantity: i32) -> UpdateVariantInput {
+fn quantity_input(quantity: i32, observed: i32) -> UpdateVariantInput {
     UpdateVariantInput {
         inventory_quantity: Some(quantity),
+        expected_inventory_quantity: Some(observed),
         ..Default::default()
     }
 }
 
-fn peer_changes(quantity: i32) -> UpdateVariantInput {
+fn peer_changes(
+    before: &Snapshot,
+    f: &Fixture,
+    quantity: i32,
+    observed: i32,
+) -> UpdateVariantInput {
     let mut prices = create_test_product_input().variants.remove(0).prices;
     prices[0].amount = rust_decimal::Decimal::new(12500, 2);
     UpdateVariantInput {
         barcode: Patch::Set("changed-before-quantity".into()),
         prices: Some(prices),
-        inventory_quantity: Some(quantity),
-        ..Default::default()
+        expected_revision: Some(
+            before
+                .variants
+                .iter()
+                .find(|row| row.id == f.variant)
+                .unwrap()
+                .revision
+                .to_string(),
+        ),
+        ..quantity_input(quantity, observed)
     }
 }
 
@@ -214,11 +228,17 @@ async fn product_refused(
     catalog: &CatalogService,
     f: &Fixture,
     quantity: i32,
+    observed: i32,
     reason: B,
 ) {
     let before = snapshot(db).await;
     let error = catalog
-        .update_variant(f.tenant, f.actor, f.variant, peer_changes(quantity))
+        .update_variant(
+            f.tenant,
+            f.actor,
+            f.variant,
+            peer_changes(&before, f, quantity, observed),
+        )
         .await
         .unwrap_err();
     assert!(
@@ -242,7 +262,7 @@ async fn native_and_product_quantity_use_the_same_global_reserved_multi_location
         let before = snapshot(&db).await;
         if product_path {
             let result = catalog
-                .update_variant(f.tenant, f.actor, f.variant, quantity_input(12))
+                .update_variant(f.tenant, f.actor, f.variant, quantity_input(12, 8))
                 .await
                 .unwrap();
             assert_eq!(result.inventory_quantity, 12);
@@ -376,7 +396,7 @@ async fn quantity_missing_item_or_level_never_succeeds_or_recreates_identity_eve
         }
         for quantity in [0, 1] {
             native_refused(&db, &f, quantity, B::IdentityUnavailable).await;
-            product_refused(&db, &catalog, &f, quantity, B::IdentityUnavailable).await;
+            product_refused(&db, &catalog, &f, quantity, 0, B::IdentityUnavailable).await;
         }
     }
 }
@@ -402,7 +422,7 @@ async fn quantity_current_tenant_proof_precedes_tenantless_item_and_original_loc
     row.location_id = Set(foreign.id);
     row.update(&db).await.unwrap();
     native_refused(&db, &f, 1, B::StateUnverified).await;
-    product_refused(&db, &catalog, &f, 1, B::StateUnverified).await;
+    product_refused(&db, &catalog, &f, 1, 0, B::StateUnverified).await;
     // A tenant-labelled Variant cannot authorize a foreign Product parent in the stock event.
     let (db, catalog) = setup().await;
     let f = fixture(&db, &catalog).await;
@@ -479,7 +499,7 @@ async fn quantity_missing_active_target_level_never_rehomes_or_creates_a_level()
     location.update(&db).await.unwrap();
     another_location(&db, &f, f.tenant).await;
     native_refused(&db, &f, 1, B::LocationUnavailable).await;
-    product_refused(&db, &catalog, &f, 1, B::LocationUnavailable).await;
+    product_refused(&db, &catalog, &f, 1, 0, B::LocationUnavailable).await;
 }
 
 #[tokio::test]
@@ -540,7 +560,7 @@ async fn quantity_complete_level_overflow_refuses_without_picking_a_partial_defa
             .unwrap();
     }
     native_refused(&db, &f, 1, B::LimitExceeded).await;
-    product_refused(&db, &catalog, &f, 1, B::LimitExceeded).await;
+    product_refused(&db, &catalog, &f, 1, 0, B::LimitExceeded).await;
 }
 
 #[tokio::test]
@@ -550,7 +570,7 @@ async fn quantity_exact_one_target_effect_failure_rolls_back_product_peer_writes
     db.execute_raw(Statement::from_string(DbBackend::Sqlite,
         "CREATE TRIGGER refuse_quantity BEFORE UPDATE OF stocked_quantity ON inventory_levels BEGIN SELECT RAISE(IGNORE); END")).await.unwrap();
     native_refused(&db, &f, 1, B::ConcurrentChange).await;
-    product_refused(&db, &catalog, &f, 1, B::ConcurrentChange).await;
+    product_refused(&db, &catalog, &f, 1, 0, B::ConcurrentChange).await;
 }
 
 #[tokio::test]
@@ -569,7 +589,12 @@ async fn quantity_stock_notification_failure_rolls_back_native_and_product_chang
             let before = snapshot(&db).await;
             if product_path {
                 let error = catalog
-                    .update_variant(f.tenant, f.actor, f.variant, peer_changes(1))
+                    .update_variant(
+                        f.tenant,
+                        f.actor,
+                        f.variant,
+                        peer_changes(&before, &f, 1, 0),
+                    )
                     .await
                     .unwrap_err();
                 assert!(matches!(
@@ -624,6 +649,17 @@ async fn quantity_adjust_low_stock_publication_failure_rolls_back_first_stock_ev
 async fn quantity_later_product_publication_failure_rolls_back_stock_price_and_variant_together() {
     let (db, catalog) = setup().await;
     let f = fixture(&db, &catalog).await;
+    // This test needs Product's final event to use the same real Outbox as its owners.
+    let events = super::support::outbox_event_bus(&db);
+    let catalog = CatalogService::new(db.clone(), events.clone())
+        .with_pricing_port(rustok_pricing::in_process_product_pricing_port(
+            db.clone(),
+            events.clone(),
+        ))
+        .with_inventory_port(rustok_inventory::in_process_product_inventory_port(
+            db.clone(),
+            events,
+        ));
     let event_type = DomainEvent::VariantUpdated {
         variant_id: f.variant,
         product_id: Uuid::new_v4(),
@@ -632,11 +668,18 @@ async fn quantity_later_product_publication_failure_rolls_back_stock_price_and_v
     db.execute_raw(Statement::from_string(DbBackend::Sqlite, format!(
         "CREATE TRIGGER refuse_product_event BEFORE INSERT ON sys_events WHEN NEW.event_type = '{event_type}' BEGIN SELECT RAISE(ABORT, 'private-provider-details'); END"))).await.unwrap();
     let before = snapshot(&db).await;
+    let error = catalog
+        .update_variant(
+            f.tenant,
+            f.actor,
+            f.variant,
+            peer_changes(&before, &f, 1, 0),
+        )
+        .await
+        .unwrap_err();
     assert!(
-        catalog
-            .update_variant(f.tenant, f.actor, f.variant, peer_changes(1))
-            .await
-            .is_err()
+        error.to_string().contains("private-provider-details"),
+        "{error:?}"
     );
     assert_eq!(snapshot(&db).await, before);
 }
@@ -676,7 +719,7 @@ async fn quantity_product_receipt_replay_preserves_original_result_without_a_new
     let (db, catalog) = setup().await;
     let f = fixture(&db, &catalog).await;
     let context = super::catalog_receipt_context(f.tenant, f.actor, "quantity-result-replay");
-    let input = quantity_input(12);
+    let input = quantity_input(12, 0);
     let first = ProductCatalogCommandPort::update_variant(
         &catalog,
         context.clone(),
@@ -713,7 +756,7 @@ async fn quantity_product_terminal_refusal_replays_after_independent_stock_recon
         &catalog,
         context.clone(),
         f.variant,
-        quantity_input(0),
+        quantity_input(0, 5),
     )
     .await
     .unwrap_err();
@@ -723,10 +766,14 @@ async fn quantity_product_terminal_refusal_replays_after_independent_stock_recon
     ));
     counters(&db, other.id, 0, 0, 3).await;
     let before = snapshot(&db).await;
-    let replay =
-        ProductCatalogCommandPort::update_variant(&catalog, context, f.variant, quantity_input(0))
-            .await
-            .unwrap_err();
+    let replay = ProductCatalogCommandPort::update_variant(
+        &catalog,
+        context,
+        f.variant,
+        quantity_input(0, 5),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(first, replay);
     assert_eq!(snapshot(&db).await, before);
 }
@@ -745,7 +792,7 @@ async fn quantity_negative_legacy_event_snapshot_is_explicit_and_rolls_back_prod
     row.inventory_policy = Set("continue".into());
     row.update(&db).await.unwrap();
     native_refused(&db, &f, 0, B::EventUnrepresentable).await;
-    product_refused(&db, &catalog, &f, 0, B::EventUnrepresentable).await;
+    product_refused(&db, &catalog, &f, 0, -3, B::EventUnrepresentable).await;
 }
 
 #[tokio::test]
@@ -753,6 +800,12 @@ async fn initial_inventory_refuses_foreign_or_archived_location_snapshots() {
     let (db, catalog) = setup().await;
     let f = fixture(&db, &catalog).await;
     let other = fixture(&db, &catalog).await;
+    let sku = product_variant::Entity::find_by_id(f.variant)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap()
+        .sku;
     let location = stock_location::Entity::find_by_id(f.location)
         .one(&db)
         .await
@@ -781,7 +834,7 @@ async fn initial_inventory_refuses_foreign_or_archived_location_snapshots() {
             f.actor,
             rustok_inventory::InitialInventory {
                 variant_id: variant,
-                sku: None,
+                sku: sku.clone(),
                 available_quantity: 1,
             },
         )
@@ -803,7 +856,7 @@ async fn initial_inventory_refuses_foreign_or_archived_location_snapshots() {
         f.actor,
         rustok_inventory::InitialInventory {
             variant_id: f.variant,
-            sku: None,
+            sku: sku.clone(),
             available_quantity: 1,
         },
     )
@@ -863,7 +916,7 @@ async fn quantity_rejects_rewritten_saved_counters_before_event_or_product_commi
                 .iter()
                 .find(|row| row.id == f.variant)
                 .unwrap()
-                .index_revision;
+                .revision;
             let error = catalog
                 .update_variant(
                     f.tenant,

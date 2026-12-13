@@ -15,8 +15,7 @@ use crate::policy::{
     ModuleEffectivePolicyQuery, ModuleEffectivePolicyRuntimeInput,
 };
 use crate::recovery::{
-    ModulePostHookRetryRequest, failed_module_operation_recovery_plans,
-    module_operation_recovery_plan, retry_failed_post_hook_operation,
+    ModulePostHookRetryRequest, module_operation_recovery_plan, retry_failed_post_hook_operation,
 };
 use crate::{
     ArtifactInstallationResolveError, ArtifactLifecycleExecutor, ArtifactSandboxPolicyResolveError,
@@ -506,26 +505,7 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
         tenant_id: Uuid,
         operation_id: Uuid,
     ) -> Result<ModuleOperationRecoveryPlan, ModuleLifecycleDbWriterError> {
-        let plan = module_operation_recovery_plan(&self.db, operation_id)
-            .await
-            .map_err(ModuleLifecycleDbWriterError::Recovery)?;
-        // INVARIANT: In-memory verification ensuring the recovered plan belongs to the requesting tenant before returning it.
-        if plan.tenant_id != tenant_id {
-            return Err(ModuleLifecycleDbWriterError::Recovery(
-                ModuleOperationRecoveryError::OperationNotFound,
-            ));
-        }
-        Ok(plan)
-    }
-
-    /// Returns failed recovery plans for the authenticated tenant from the
-    /// lifecycle owner journal.
-    pub async fn failed_recovery_plans(
-        &self,
-        tenant_id: Uuid,
-        module_slug: Option<&str>,
-    ) -> Result<Vec<ModuleOperationRecoveryPlan>, ModuleLifecycleDbWriterError> {
-        failed_module_operation_recovery_plans(&self.db, tenant_id, module_slug)
+        module_operation_recovery_plan(&self.db, tenant_id, operation_id)
             .await
             .map_err(ModuleLifecycleDbWriterError::Recovery)
     }
@@ -538,8 +518,6 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
         command: ModuleLifecycleRecoveryCommand,
     ) -> Result<ModuleOperationRecoveryPlan, ModuleLifecycleDbWriterError> {
         validate_recovery_command(&command)?;
-        self.recovery_plan(command.tenant_id, command.operation_id)
-            .await?;
         let catalog = self.definition_catalog()?;
         let dispatcher = match (self.static_registry, self.artifact_executor) {
             (Some(registry), Some(executor)) => {
@@ -564,7 +542,7 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
         )
         .await
         .map_err(ModuleLifecycleDbWriterError::Recovery)?;
-        module_operation_recovery_plan(&self.db, operation.id)
+        module_operation_recovery_plan(&self.db, command.tenant_id, operation.id)
             .await
             .map_err(ModuleLifecycleDbWriterError::Recovery)
     }

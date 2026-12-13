@@ -3,7 +3,8 @@ use std::{sync::Arc, time::Duration};
 use async_trait::async_trait;
 use rustok_blog::PublicCommentsSnapshotStore;
 use rustok_cache::CacheService;
-use rustok_core::{CacheBackend, ModuleRuntimeExtensions};
+use rustok_cache_ports::CacheBackend;
+use rustok_core::ModuleRuntimeExtensions;
 use tokio::sync::OnceCell;
 
 use crate::services::{

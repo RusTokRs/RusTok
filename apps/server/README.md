@@ -48,6 +48,12 @@ shutdown acknowledgement only when a current drain and settled effects
 permit it. This is not a process-exit or provider-quiescence certificate.
 
 
+Cache-managed value targets support atomic memory-only replacement through a
+runtime-bound prepared candidate. It is not an administrative command and
+does not change Redis coordination or distributed subscribers. Invalidations
+wait through reversible admission; retirement wakes queued calls.
+Redis status monitor replacement retains aborted but unjoined tasks under its
+startup lock; shutdown collects both retired and current monitor tasks.
 Cache listener startup for Channel/RBAC invalidation, tenant generation,
 tenant locale and Redis-status is stop-interruptible during unfinished
 initial recovery and replacement joins. Shutdown still takes and drains

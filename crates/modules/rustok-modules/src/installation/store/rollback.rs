@@ -363,6 +363,7 @@ async fn find_rollback_replay(
     if installation_id != request.installation_id
         || stored_expected_revision != expected_revision
         || stored_grant_revision != Some(target_capability_grant_revision)
+        || required_uuid_from_row(&existing, "actor_id", backend)? != request.context.actor_id
         || optional_uuid_from_row(&existing, "requested_activation_operation_id", backend)?
             .is_some()
     {
@@ -390,6 +391,7 @@ async fn find_transition_rollback_replay(
     };
     if optional_uuid_from_row(&existing, "requested_activation_operation_id", backend)?
         != Some(request.operation_id)
+        || required_uuid_from_row(&existing, "actor_id", backend)? != request.context.actor_id
     {
         return Err(ModuleInstallationError::AdmissionRevisionConflict(
             "idempotency key was already used for a different rollback command".into(),

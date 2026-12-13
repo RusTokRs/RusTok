@@ -500,6 +500,17 @@ WHERE pg_catalog.to_regclass('product_variants')
     = pg_catalog.to_regclass(pg_catalog.format('%I.products', pg_catalog.current_schema()))
 "#;
 
+/// Retained native Product deletions, not an inference from a missing SKU.
+pub const POSTGRES_RETAINED_VARIANT_DELETIONS: &str = r#"
+SELECT retired.tenant_id, retired.variant_id
+FROM product_variant_index_tombstones retired
+WHERE pg_catalog.to_regclass('product_variant_index_tombstones')
+      = pg_catalog.to_regclass(pg_catalog.format('%I.product_variant_index_tombstones', pg_catalog.current_schema()))
+  AND pg_catalog.to_regclass('product_variants')
+      = pg_catalog.to_regclass(pg_catalog.format('%I.product_variants', pg_catalog.current_schema()))
+  AND NOT EXISTS (SELECT 1 FROM product_variants live WHERE live.id = retired.variant_id)
+"#;
+
 pub const PRODUCT_VARIANT_QUERY_MATERIALIZED_FRESHNESS: &str = r#"
 EXISTS (
     SELECT 1

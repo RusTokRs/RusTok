@@ -230,7 +230,7 @@ fn shared_fallback_health_does_not_mask_primary_degradation() {
 
 #[test]
 fn stale_refresh_is_bounded_deduplicated_and_atomic() {
-    let core_context = source("crates/libs/rustok-core/src/context.rs");
+    let cache_port = source("crates/modules/rustok-cache/ports/src/lib.rs");
     let core_atomic = source("crates/libs/rustok-core/src/cache_atomic.rs");
     let refresh = source("crates/modules/rustok-cache/src/refresh.rs");
     let observability = source("crates/modules/rustok-cache/src/observability.rs");
@@ -261,11 +261,11 @@ fn stale_refresh_is_bounded_deduplicated_and_atomic() {
         "rejected stale refresh work must remain observable without key labels"
     );
     assert!(
-        core_context.contains("pub enum CacheCompareAndSetOutcome"),
+        cache_port.contains("pub enum CacheCompareAndSetOutcome"),
         "the backend contract must expose explicit CAS applied/mismatch outcomes"
     );
     assert!(
-        core_context.contains("atomic cache compare-and-set is not supported by this backend"),
+        cache_port.contains("atomic cache compare-and-set is not supported by this backend"),
         "unsupported CAS backends must fail closed instead of emulating GET plus SET"
     );
     assert!(
@@ -743,11 +743,90 @@ fn shared_value_backend_retirement_is_runtime_owned() {
 }
 
 #[test]
+fn memory_activation_uses_the_single_factory_and_keeps_cross_target_switch_closed() {
+    let service = source("crates/modules/rustok-cache/src/service.rs");
+    let shared = source("crates/modules/rustok-cache/src/shared_backend.rs");
+    let lifecycle = source("crates/modules/rustok-cache/src/backend_lifecycle.rs");
+    assert!(service.contains("only explicit memory-to-memory cache activation is supported"));
+    assert!(service.contains("candidate.matches(&registry.admission, registry.activation_revision)"));
+    assert!(service.contains("self.build_shared_value_backend(&key).await"));
+    assert!(shared.contains("self.build_shared_value_backend(&key).await"));
+    assert!(lifecycle.contains("replace_quiesced_target("));
+    assert!(lifecycle.contains("self.admission.admit_waiting().await?"));
+}
+
+#[test]
+fn generation_and_invalidation_share_the_resolved_target() {
+    let service = source("crates/modules/rustok-cache/src/service.rs");
+    let generation = source("crates/modules/rustok-cache/src/generation.rs");
+    assert!(service.contains("CacheInvalidationService::new(Arc::clone(&target))"));
+    assert!(generation.contains("CacheNamespaceGenerationStore::new(Arc::clone(self.resolved_target()))"));
+    assert!(!generation.contains("store.redis_required ="));
+}
+
+#[test]
+fn durable_subscribers_require_successful_recovery_before_delivery() {
+    let service = source("crates/modules/rustok-cache/src/service.rs");
+    let strict = service.split("pub async fn consume_subscription_with_recovery<")
+        .nth(1).unwrap().split("/// Publish one validated invalidation").next().unwrap();
+    let subscribe = strict.find("open_redis_invalidation_subscription(client, channel)").unwrap();
+    let recovery = strict.find("recover().await?").unwrap();
+    let delivery = strict.find("handler(message).await").unwrap();
+    assert!(subscribe < recovery && recovery < delivery);
+    for owner in [
+        "tenant_cache_generation",
+        "tenant_locale_generation",
+        "channel_cache_invalidation",
+        "rbac_cache_invalidation",
+    ] {
+        let owner_source = source(&format!("apps/server/src/services/{owner}.rs"));
+        assert!(owner_source.contains(".consume_subscription_with_recovery("));
+        if owner.starts_with("tenant_") {
+            assert!(owner_source.contains(".read_verified_shared(TENANT_CACHE_BACKEND_PREFIX)"));
+        }
+    }
+}
+
+#[test]
+fn candidate_transport_reuses_wire_contract_without_serving_publication() {
+    let service = source("crates/modules/rustok-cache/src/service.rs");
+    let target = source("crates/modules/rustok-cache/src/backend_target.rs");
+    let host = source("apps/server/src/services/cache_runtime.rs");
+    assert!(host.contains("CacheService::from_mode_with_candidate_channels("));
+    for channel in [
+        "CHANNEL_RESOLUTION_INVALIDATION_CHANNEL",
+        "RBAC_PERMISSION_INVALIDATION_CHANNEL",
+        "TENANT_CACHE_GENERATION_CHANNEL",
+    ] {
+        assert!(host.contains(channel));
+    }
+    assert!(target.contains("verify_candidate_invalidation_transport("));
+    assert!(service.contains("open_redis_invalidation_subscription(client, channel).await?"));
+    assert!(service.contains("publish_redis_invalidation_message(&mut manager, message).await"));
+    let probe = service.split("pub(crate) async fn verify_candidate_invalidation_transport(")
+        .nth(1).unwrap().split("/// Failure of the cache invalidation fan-out.").next().unwrap();
+    assert!(probe.contains("rustok-cache:activation-probe:"));
+    assert!(probe.contains("drop(subscription)"));
+    assert!(!probe.contains("self.local"));
+    assert!(!probe.contains("tokio::spawn"));
+}
+
+#[test]
 fn candidate_preparation_is_isolated_from_serving_generation() {
     let target = source("crates/modules/rustok-cache/src/backend_target.rs");
     let service = source("crates/modules/rustok-cache/src/service.rs");
     assert!(target.contains("SharedClientRedisCacheBackend::new("));
     assert!(target.contains("verify_value_operations("));
+    assert!(target.contains("candidate_generation_scopes(prefixes)"));
+    assert!(target.contains("read_candidate_generation(&client, &scope.prefix)"));
+    assert!(target.contains("owner_recovery_required_prefixes"));
+    assert!(service.contains("prefixes.dedup()"));
+    let generation = source("crates/modules/rustok-cache/src/generation.rs");
+    let candidate_read = generation.split("pub(crate) async fn read_candidate_generation(")
+        .nth(1).unwrap().split("fn parse_candidate_generation(").next().unwrap();
+    assert!(candidate_read.contains("generation_key(namespace)"));
+    assert!(!candidate_read.contains("catch_up_shared("));
+    assert!(!candidate_read.contains("observe_shared("));
     assert!(!target.contains("DegradationAwareFallbackBackend::new("));
     assert!(!target.contains("CacheService::from_"));
     assert!(!target.contains("wrap_generation_aware_backend("));

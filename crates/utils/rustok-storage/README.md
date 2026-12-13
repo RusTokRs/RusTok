@@ -45,9 +45,12 @@ reports native staging files and filesystem anomalies without deleting files.
 Exact AWS restore version maintenance uses the Modules owner journal.
 Historical local journals must be preserved and imported. Cooperative sealing and bounded history export are
 implemented in source, including partial and receipt-only records. Modules
-imports this history atomically and gates new dispatch globally; independent
-completeness attestation and production composition remain open. Production external writer fencing and authenticated completion
-verification remain incomplete; see the
+imports this history atomically and gates new dispatch globally. The owner
+also verifies independent signed IAM history and role-change decisions;
+offline IAM/CloudTrail observations are evidence inputs, not those decisions.
+Production historical completeness, trust-root provisioning, external writer
+and credential fencing, and authenticated completion verification remain
+open. See the
 [operator procedure](./scripts/README.md#aws-s3-exact-restore-version-maintenance-exclusive-offline-maintenance).
 
 The [abandoned restore writer fence](./scripts/README.md#aws-s3-abandoned-restore-writer-fence-exclusive-maintenance)
@@ -64,3 +67,11 @@ owns the image task descriptor. Do not expose raw object keys, storage
 credentials, presigners, maintenance scripts or offline IAM evidence as AI
 capabilities. A future knowledge consumer must use the relevant domain owner's
 admitted read contract, not enumerate the physical object store.
+
+## Delivery and verification status
+
+The direct runtime and typed-key architecture are implemented. The scoped
+source review and regressions are recorded in the implementation plan; its
+`complete` status describes the runtime implementation, not a production
+certification. Execute the current-revision tests and the relevant deployment
+checks before accepting a backend or enabling destructive maintenance.

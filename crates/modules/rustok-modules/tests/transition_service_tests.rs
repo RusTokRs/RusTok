@@ -1,18 +1,33 @@
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
 use rustok_api::{
     ModuleRetentionHoldView, ModuleTransitionCheckpointView, ModuleTransitionStateView,
 };
 use rustok_core::MigrationSource;
 use rustok_modules::{
-    ConflictFenceSet, ControlPlaneInfrastructure, GlobalSecurityEpoch, ModuleCommandContext,
-    ModuleControlPlane, ModuleTransitionCheckpoint, ModuleTransitionFinalizeCommand,
-    ModuleTransitionServiceError, ModuleTransitionState, ModulesModule, RetentionHoldKind,
-    RetentionHoldRecord, RetentionHoldStore, RetentionTarget, TransitionCheckpointStore,
-    TransitionStoreError,
+    ConflictFenceSet, ControlPlaneClock, ControlPlaneIdGenerator, ControlPlaneInfrastructure,
+    GlobalSecurityEpoch, ModuleCommandContext, ModuleControlPlane, ModuleTransitionCheckpoint,
+    ModuleTransitionFinalizeCommand, ModuleTransitionServiceError, ModuleTransitionState,
+    ModulesModule, RetentionHoldKind, RetentionHoldRecord, RetentionHoldStore, RetentionTarget,
+    TransitionCheckpointStore, TransitionCoordinatorError, TransitionStoreError,
 };
-use sea_orm::{ConnectOptions, Database, DatabaseConnection};
+use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement};
 use sea_orm_migration::SchemaManager;
+use std::sync::Arc;
 use uuid::Uuid;
+
+struct ReplayClock(DateTime<Utc>);
+
+impl ControlPlaneClock for ReplayClock {
+    fn now(&self) -> DateTime<Utc> {
+        self.0
+    }
+}
+
+impl ControlPlaneIdGenerator for ReplayClock {
+    fn new_id(&self) -> Uuid {
+        Uuid::new_v4()
+    }
+}
 
 async fn setup_db() -> DatabaseConnection {
     let url = format!(
@@ -148,10 +163,16 @@ async fn finalize_is_revision_guarded_idempotent_and_releases_holds_atomically()
     ));
     assert_eq!(first.released_holds, 1);
 
-    let replay = service
-        .finalize(command.clone())
-        .await
-        .expect("idempotent replay");
+    // A historical success is replayable after the original observation deadline.
+    let clock = Arc::new(ReplayClock(Utc::now() + Duration::minutes(10)));
+    let replay = ModuleControlPlane::with_infrastructure(
+        db.clone(),
+        ControlPlaneInfrastructure::new(clock.clone(), clock),
+    )
+    .transitions()
+    .finalize(command.clone())
+    .await
+    .expect("idempotent replay after deadline without writing another event");
     assert!(!replay.created);
     assert_eq!(replay.checkpoint, first.checkpoint);
 
@@ -187,6 +208,77 @@ async fn finalize_is_revision_guarded_idempotent_and_releases_holds_atomically()
             .expect("holds")
             .is_empty()
     );
+}
+
+#[tokio::test]
+async fn finalize_rejects_expired_observation_before_watchdog_runs() {
+    let db = setup_db().await;
+    let operation_id = Uuid::new_v4();
+    let now = Utc::now();
+    let mut observed = checkpoint(operation_id);
+    observed.state = ModuleTransitionState::Observing {
+        timeout_at: now - Duration::minutes(1),
+    };
+    TransitionCheckpointStore::save_checkpoint_for_test(&db, &observed)
+        .await
+        .expect("checkpoint");
+    let hold_id = Uuid::new_v4();
+    RetentionHoldStore::insert_hold(
+        &db,
+        &RetentionHoldRecord {
+            hold_id,
+            target: RetentionTarget::AdmittedPayloadCas {
+                digest: "sha256:predecessor".to_string(),
+            },
+            kind: RetentionHoldKind::ActiveRolloutWindow {
+                operation_id,
+                expires_at: now + Duration::minutes(5),
+            },
+            created_at: now,
+        },
+    )
+    .await
+    .expect("hold");
+
+    let result = ModuleControlPlane::new(db.clone())
+        .transitions()
+        .finalize(ModuleTransitionFinalizeCommand {
+            operation_id,
+            expected_revision: observed.revision,
+            context: context(Uuid::new_v4()),
+            actor_can_manage_modules: true,
+        })
+        .await;
+    assert!(matches!(
+        result,
+        Err(ModuleTransitionServiceError::Coordinator(
+            TransitionCoordinatorError::ObservationWindowElapsed
+        ))
+    ));
+    let current = TransitionCheckpointStore::load_checkpoint(&db, operation_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(current.revision, observed.revision);
+    assert_eq!(current.state, observed.state);
+    assert!(
+        RetentionHoldStore::list_active_holds(&db)
+            .await
+            .unwrap()
+            .iter()
+            .any(|hold| hold.hold_id == hold_id)
+    );
+    let row = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT (SELECT COUNT(*) FROM module_transition_operations) AS receipts, \
+             (SELECT COUNT(*) FROM sys_events) AS events",
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.try_get::<i64>("", "receipts").unwrap(), 0);
+    assert_eq!(row.try_get::<i64>("", "events").unwrap(), 0);
 }
 
 #[tokio::test]

@@ -74,6 +74,8 @@ commit together or not at all. No-op retries do not republish. This is not a pub
   re-admit stock against changed policy. Release/adoption keep nonlocking Product
   proofs where they already hold the item lock. SQL-shape and reservation lifecycle
   regressions are authored but unrun; live database contention is not certified.
+- Zero-quantity anonymous reserve and release first prove the tenant-owned Variant, then read
+  availability without Product or Inventory row locks, writes or reservation events.
 - Tenant isolation enforced across all database queries, levels, and reservations.
 
 ### Identity allocation and recovery (2026-10-30; source only)
@@ -370,9 +372,12 @@ are admission metadata, not an idempotency receipt or verified wall-clock cancel
   than clamping, saturating, omitting a required fact or banning backorders.
 - The existing Core module dispatcher now offers acknowledged sealed opt-in. Memory awaits all
   matching explicit handlers; absent/closed listeners, capacity refusal and handler failure do
-  not acknowledge the local fact. Under `outbox_iggy`, the configured primary accepts the same
-  envelope first, then required local delivery must succeed. A local failure can republish that
-  **same identity** remotely on Outbox retry: at-least-once, not distributed exactly-once.
+  not acknowledge the local fact. The current legacy `outbox_iggy` route separates
+  broker dispatch from module delivery. The relay sends the original envelope to Iggy;
+  the persistent consumer verifies it against the canonical Outbox event, awaits the
+  required effects, and persists completion proof before acknowledging the broker cursor.
+  A failed effect leaves the consumer obligation pending. This is at-least-once delivery,
+  not distributed exactly-once.
 - Artifact subscriptions validate and durably enqueue the sealed envelope with its original
   source identity before forwarding. Search explicitly consumes this Inventory family and
   refetches current persisted state, not a payload quantity/delta or Product revision. Search's
@@ -395,7 +400,8 @@ proof. Generic Index's Inventory-owned source/revision/consumer and Product step
 
 `BootstrapService::delete_records_for_variants_in_tx` is the existing native Product lifecycle
 collaboration, not a new public stock-disposal API. Its admitted inputs are the caller's
-`DatabaseTransaction`, current nonnil tenant and at most 256 distinct nonnil Variant UUIDs.
+`DatabaseTransaction`, transactional Events bus, current nonnil tenant and at most 256
+distinct nonnil Variant UUIDs.
 It proves all tenant identities and shares native item locks before reading Inventory history.
 Every requested Variant needs a positive Inventory item identity; a missing item is not empty
 stock proof. An empty request alone is read-only.
@@ -415,10 +421,13 @@ transaction. The helper never commits independently.
 refusals. Product maps blockers without database text into its normal native/GraphQL error
 boundaries; stock/history requires Inventory reconciliation or Product archival, not automatic
 cleanup/retry. Additive history-reference indexes change no ledger identity or historical row.
-No stock/reservation event is emitted for removing proven empty bookkeeping; Product retains
-its existing lifecycle event transaction. This is not Inventory → generic Index convergence,
-and adds no revision/tombstone or authorization/replay receipt. Regression, migration, SQL,
-locking and compiler evidence remain unrun; see the [owner plan](docs/implementation-plan.md#catalog-deletion-safety-2026-11-01-source-only).
+No physical-stock or reservation event is emitted for removing proven empty bookkeeping.
+When Inventory source tracking has an active baseline, deletion proves and captures every
+original binding before the first write and records retained tombstones through Events in
+the same caller transaction. Missing proof or a failed tombstone write aborts the whole
+delete; Product retains its existing lifecycle event transaction. This path adds no public
+authorization or replay receipt. See the [owner plan](docs/implementation-plan.md#catalog-deletion-safety-2026-11-01-source-only)
+for the historical source-only packet.
 
 ## Tenant-scoped Product quantity projections (2026-11-25; source continuation)
 
@@ -440,6 +449,9 @@ positive Variant/product-parent/item identity. Parent tenant proof is structural
 eligibility; canonical tenant ownership is immutable and its read must not invert Product locks.
 Missing or ambiguous items/levels refuse; no legacy scalar,
 implicit identity creation, warehouse creation or first-level fallback supplies proof.
+Product must also pass the quantity snapshot observed by its caller. The shared writer
+compares it with the locked available quantity before admitting even a no-op. A quantity
+snapshot does not replace the separate Variant revision required for catalog edits.
 
 At most 4096 complete levels (plus one overflow sentinel) are discovered. Original tenant-owned
 locations, including the frozen current owner-default candidate, lock in UUID order before a

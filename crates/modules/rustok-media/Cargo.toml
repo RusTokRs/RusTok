@@ -29,6 +29,7 @@ server = [
     "dep:rustok-storage",
     "dep:object_store",
     "dep:image",
+    "dep:tiff",
     "dep:fast_image_resize",
     "dep:mozjpeg-rs",
     "dep:oxipng",
@@ -65,7 +66,8 @@ rustok-core = { workspace = true, optional = true }
 rustok-outbox-storage = { workspace = true, optional = true }
 rustok-storage = { workspace = true, optional = true }
 object_store = { workspace = true, optional = true }
-image = { workspace = true, optional = true }
+image = { workspace = true, optional = true, features = ["bmp", "tiff"] }
+tiff = { workspace = true, optional = true }
 fast_image_resize = { workspace = true, optional = true }
 mozjpeg-rs = { workspace = true, optional = true }
 oxipng = { workspace = true, optional = true }

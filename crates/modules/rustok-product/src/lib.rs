@@ -70,6 +70,8 @@ mod storefront_http_read_port;
 #[cfg(feature = "server")]
 mod storefront_tag_read_port;
 #[cfg(feature = "server")]
+pub mod tag_membership;
+#[cfg(feature = "server")]
 mod translation_change_cursor;
 #[cfg(feature = "server")]
 mod translation_target;

@@ -2,6 +2,12 @@
 
 ## Public surface
 
+Native source providers use [`rustok-index-ports`](ports/README.md) for schema,
+record, mutation and bounded source contracts without the Index runtime or
+storage drivers. The runtime re-exports those same types; trusted host
+registration, query execution, storage and operators remain in `rustok-index`.
+This split does not change schema versions or stored formats.
+
 ### Public modules
 
 - `domain`

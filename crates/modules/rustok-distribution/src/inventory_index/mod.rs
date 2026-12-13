@@ -20,9 +20,12 @@ use rustok_index::{
 };
 use sea_orm::DatabaseConnection;
 
+#[cfg(all(feature = "mod-pricing", feature = "mod-marketplace_listing"))]
+pub(crate) use channel_projection::verify_channel_stock_in_index_snapshot;
 pub use channel_projection::{
-    ChannelStockRefresh, ChannelStockRefreshError, channel_stock_entity_id,
-    channel_stock_index_schema, refresh_channel_stock_index,
+    ChannelStockRefresh, ChannelStockRefreshError, VerifiedChannelStock, channel_stock_entity_id,
+    channel_stock_index_schema, publish_channel_stock_to_separate_store,
+    read_verified_channel_stock_from_separate_store, refresh_channel_stock_index,
     register_channel_stock_query_admission,
 };
 pub use channel_scope::{

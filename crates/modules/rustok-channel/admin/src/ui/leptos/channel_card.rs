@@ -618,7 +618,7 @@ pub(super) fn ChannelCard(
                     target_type: target_type.get_untracked(),
                     value: target_value.get_untracked(),
                     is_primary: target_primary.get_untracked(),
-                    settings: Some(serde_json::json!({})),
+                    settings: None,
                 };
                 let result = match editing_target_id_value.as_deref() {
                     Some(target_id) => {
@@ -686,21 +686,24 @@ pub(super) fn ChannelCard(
             let channel_id = channel_id_for_module.clone();
             let channel_slug = channel_slug_for_module.clone();
             let ui_locale = bind_module_locale.clone();
+            let editing = editing_module_slug.get_untracked();
+            let binding_key = editing.clone().unwrap_or_else(|| bind_module_slug.get_untracked());
+            let payload = BindChannelModulePayload {
+                module_slug: binding_key.clone(),
+                is_enabled: bind_module_enabled.get_untracked(),
+                settings: None,
+            };
             async move {
                 let result = transport::bind_module(
                     token,
                     tenant,
                     &channel_id,
-                    &BindChannelModulePayload {
-                        module_slug: bind_module_slug.get_untracked(),
-                        is_enabled: bind_module_enabled.get_untracked(),
-                        settings: Some(serde_json::json!({})),
-                    },
+                    &payload,
                 )
                 .await;
                 match result {
                     Ok(_) => {
-                        let message = if editing_module_slug.get_untracked().is_some() {
+                        let message = if editing.is_some() {
                             t(
                                 ui_locale.as_deref(),
                                 "channel.feedback.moduleUpdated",
@@ -722,7 +725,7 @@ pub(super) fn ChannelCard(
                                 ),
                                 (
                                     AdminQueryKey::ModuleSlug.as_str().to_string(),
-                                    Some(bind_module_slug.get_untracked()),
+                                    Some(binding_key),
                                 ),
                             ],
                             true,
@@ -750,20 +753,23 @@ pub(super) fn ChannelCard(
             let channel_id = channel_id_for_app.clone();
             let channel_slug = channel_slug_for_app.clone();
             let ui_locale = bind_oauth_locale.clone();
+            let editing = editing_oauth_app_id.get_untracked();
+            let binding_key = editing.clone().unwrap_or_else(|| bind_oauth_app_id.get_untracked());
+            let payload = BindChannelOauthAppPayload {
+                oauth_app_id: binding_key.clone(),
+                role: optional_text(bind_oauth_role.get_untracked()),
+            };
             async move {
                 let result = transport::bind_oauth_app(
                     token,
                     tenant,
                     &channel_id,
-                    &BindChannelOauthAppPayload {
-                        oauth_app_id: bind_oauth_app_id.get_untracked(),
-                        role: optional_text(bind_oauth_role.get_untracked()),
-                    },
+                    &payload,
                 )
                 .await;
                 match result {
                     Ok(_) => {
-                        let message = if editing_oauth_app_id.get_untracked().is_some() {
+                        let message = if editing.is_some() {
                             t(
                                 ui_locale.as_deref(),
                                 "channel.feedback.oauthUpdated",
@@ -785,7 +791,7 @@ pub(super) fn ChannelCard(
                                 ),
                                 (
                                     AdminQueryKey::OauthAppId.as_str().to_string(),
-                                    Some(bind_oauth_app_id.get_untracked()),
+                                    Some(binding_key),
                                 ),
                             ],
                             true,
@@ -1369,13 +1375,22 @@ pub(super) fn ChannelCard(
                                         <Select
                                             value=bind_module_slug.read_only()
                                             set_value=bind_module_slug.write_only()
-                                            options=Signal::derive(move || module_options.clone())
+                                            disabled=Signal::derive(move || busy.get() || editing_module_slug.get().is_some())
+                                            options=Signal::derive(move || {
+                                                let mut options = module_options.clone();
+                                                if let Some(key) = editing_module_slug.get()
+                                                    && !options.iter().any(|option| option.value == key)
+                                                {
+                                                    options.push(SelectOption::new(key.clone(), key));
+                                                }
+                                                options
+                                            })
                                         />
                                     }.into_any()
                                 } else {
                                     view! {
                                         <div class="rounded-lg border border-dashed border-border px-3 py-2 text-sm text-muted-foreground">
-                                            {modules_no_descriptors_label.clone()}
+                                            {move || editing_module_slug.get().unwrap_or_else(|| modules_no_descriptors_label.clone())}
                                         </div>
                                     }.into_any()
                                 }}
@@ -1389,7 +1404,7 @@ pub(super) fn ChannelCard(
                                 <Button
                                     r#type="submit"
                                     class="w-full"
-                                    disabled=move || busy.get() || !has_available_modules
+                                    disabled=move || busy.get() || (!has_available_modules && editing_module_slug.get().is_none())
                                 >
                                     {move || if editing_module_slug.get().is_some() {
                                         modules_update_label.clone()
@@ -1555,13 +1570,22 @@ pub(super) fn ChannelCard(
                                         <Select
                                             value=bind_oauth_app_id.read_only()
                                             set_value=bind_oauth_app_id.write_only()
-                                            options=Signal::derive(move || oauth_app_options.clone())
+                                            disabled=Signal::derive(move || busy.get() || editing_oauth_app_id.get().is_some())
+                                            options=Signal::derive(move || {
+                                                let mut options = oauth_app_options.clone();
+                                                if let Some(key) = editing_oauth_app_id.get()
+                                                    && !options.iter().any(|option| option.value == key)
+                                                {
+                                                    options.push(SelectOption::new(key.clone(), key));
+                                                }
+                                                options
+                                            })
                                         />
                                     }.into_any()
                                 } else {
                                     view! {
                                         <div class="rounded-lg border border-dashed border-border px-3 py-2 text-sm text-muted-foreground">
-                                            {oauth_no_apps_label.clone()}
+                                            {move || editing_oauth_app_id.get().unwrap_or_else(|| oauth_no_apps_label.clone())}
                                         </div>
                                     }.into_any()
                                 }}
@@ -1574,7 +1598,7 @@ pub(super) fn ChannelCard(
                                 <Button
                                     r#type="submit"
                                     class="w-full"
-                                    disabled=move || busy.get() || !has_available_oauth_apps
+                                    disabled=move || busy.get() || (!has_available_oauth_apps && editing_oauth_app_id.get().is_none())
                                 >
                                     {move || if editing_oauth_app_id.get().is_some() {
                                         oauth_update_label.clone()

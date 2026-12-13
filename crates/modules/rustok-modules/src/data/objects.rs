@@ -142,20 +142,22 @@ where
         if stored.object.size_bytes > MAX_SANDBOX_ARTIFACT_OBJECT_BYTES as u64 {
             return Err(ArtifactDataError::InvalidObject);
         }
-        let data = self
-            .storage
-            .objects
-            .get(&Path::from(stored.storage_key.as_str()))
-            .await
-            .map_err(storage_error)?
-            .bytes()
-            .await
-            .map_err(storage_error)?;
-        if u64::try_from(data.len()).ok() != Some(stored.object.size_bytes)
-            || crate::installation::sha256_digest(&data) != stored.object.digest_sha256
-        {
-            return Err(ArtifactDataError::ObjectIntegrity);
-        }
+        // The owner-declared size is not a bound on a provider response.
+        // Reuse the existing bounded immutable-object reader used by snapshot
+        // and restore, while preserving the private broker's error contract.
+        let data = crate::data_snapshot::read_verified_snapshot_object(
+            &self.storage,
+            &stored.storage_key,
+            stored.object.size_bytes,
+            &stored.object.digest_sha256,
+        )
+        .await
+        .map_err(|error| match error {
+            ArtifactDataError::SnapshotIntegrity | ArtifactDataError::SnapshotLimitExceeded => {
+                ArtifactDataError::ObjectIntegrity
+            }
+            other => other,
+        })?;
         Ok(Some(ArtifactDataObjectContent {
             object: stored.object,
             data,

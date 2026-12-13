@@ -512,6 +512,15 @@ async fn sea_orm_store_persists_scoped_digest_pinned_installation() {
         .await
         .expect("deactivate artifact");
     assert_eq!(deactivated.revision, 4);
+    assert!(matches!(
+        store
+            .deactivate_artifact(ArtifactDeactivationRequest {
+                context: receipt_retry_as_different_actor(&deactivation_request.context),
+                ..deactivation_request.clone()
+            })
+            .await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(_))
+    ));
     let changed_observability_deactivation = ArtifactDeactivationRequest {
         context: ModuleCommandContext {
             trace_id: "test:changed-artifact-lifecycle-observability".to_string(),
@@ -840,6 +849,15 @@ async fn sea_orm_store_persists_scoped_digest_pinned_installation() {
         .await
         .expect("uninstall inactive artifact");
     assert_eq!(uninstalled.revision, 5);
+    assert!(matches!(
+        store
+            .uninstall_artifact(ArtifactUninstallRequest {
+                context: receipt_retry_as_different_actor(&uninstall_request.context),
+                ..uninstall_request.clone()
+            })
+            .await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(_))
+    ));
     let conflicting_uninstall = ArtifactUninstallRequest {
         installation_id: Uuid::new_v4(),
         ..uninstall_request.clone()

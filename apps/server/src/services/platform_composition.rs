@@ -1,10 +1,12 @@
+use rustok_api::module_composition::{ModuleDeploymentSurfaceView, ModuleDeploymentView};
 use rustok_api::manifest_hash::{canonical_manifest_snapshot_json, hash_manifest_snapshot};
-use sea_orm::{DatabaseConnection, DatabaseTransaction, DbErr};
+use sea_orm::{ActiveEnum, DatabaseConnection, DatabaseTransaction, DbErr};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::modules::{
-    InstalledManifestModule, ManifestDiff, ManifestError, ManifestManager, ModulesManifest,
+    DeploymentSurfaceContract, InstalledManifestModule, ManifestDiff, ManifestError, ManifestManager,
+    ModulesManifest,
     NativePresetPreview, NativePresetPreviewError,
 };
 use rustok_api::{ModuleCompositionSnapshotView, PortError, StaticInstalledModuleView};
@@ -19,6 +21,8 @@ use rustok_modules::{
     StaticInstalledModuleReader, StaticInstalledModuleReaderError,
 };
 use std::sync::Arc;
+
+use super::server_runtime_context::ServerRuntimeContext;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlatformCompositionSnapshot {
@@ -393,6 +397,30 @@ impl PlatformCompositionService {
         Self::active_snapshot(db).await.map(Into::into)
     }
 
+    /// Read-only topology indication. Never initializes a missing composition.
+    pub async fn deployment_view(
+        db: &DatabaseConnection,
+        runtime: Option<&ServerRuntimeContext>,
+    ) -> Result<Option<ModuleDeploymentView>, PlatformCompositionError> {
+        let owner = ModuleControlPlane::new(db.clone()).composition();
+        let snapshot = match owner.active_snapshot().await {
+            Ok(snapshot) => Self::snapshot_from_owner(snapshot)?,
+            Err(ModuleCompositionError::MissingActiveComposition) => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let host = runtime.and_then(|runtime| {
+            runtime
+                .shared_get::<DeploymentSurfaceContract>()
+                .map(|surfaces| {
+                    (
+                        runtime.settings().runtime.host_mode.as_str().to_owned(),
+                        surfaces,
+                    )
+                })
+        });
+        Ok(Some(deployment_view(snapshot, host)))
+    }
+
     /// Read an existing verified owner snapshot without bootstrapping.
     pub async fn preview_additive_presets(
         db: &DatabaseConnection,
@@ -536,6 +564,78 @@ impl PlatformCompositionService {
                 error: err.to_string(),
             })
         })
+    }
+}
+
+fn deployment_view(
+    snapshot: PlatformCompositionSnapshot,
+    host: Option<(String, DeploymentSurfaceContract)>,
+) -> ModuleDeploymentView {
+    let (host_mode, host_profile, embedded_admin, embedded_storefront) =
+        host.map_or((None, None, None, None), |(mode, surfaces)| {
+            (
+                Some(mode),
+                Some(surfaces.profile.to_value()),
+                Some(surfaces.embed_admin),
+                Some(surfaces.embed_storefront),
+            )
+        });
+    let configured_profile = ManifestManager::deployment_profile(&snapshot.manifest).to_value();
+    let build = snapshot.manifest.build;
+    let embed_storefront = build.server.embed_storefront;
+    ModuleDeploymentView {
+        composition_revision: snapshot.revision,
+        host_mode,
+        host_profile,
+        configured_profile,
+        embedded_admin,
+        embedded_storefront,
+        admin: deployment_surface(
+            "admin".to_owned(),
+            &build.admin.stack,
+            &build.admin.public_url,
+            !build.server.embed_admin && !build.admin.stack.is_empty(),
+        ),
+        storefronts: build
+            .storefront
+            .into_iter()
+            .map(|storefront| {
+                let standalone =
+                    rustok_modules::is_standalone_storefront(embed_storefront, &storefront.stack);
+                deployment_surface(
+                    storefront.id,
+                    &storefront.stack,
+                    &storefront.public_url,
+                    standalone,
+                )
+            })
+            .collect(),
+    }
+}
+
+fn deployment_surface(
+    id: String,
+    stack: &str,
+    public_url: &str,
+    configured_standalone: bool,
+) -> ModuleDeploymentSurfaceView {
+    let stack = match stack.trim().to_ascii_lowercase().as_str() {
+        "leptos" => Some("Leptos".to_owned()),
+        "next" => Some("Next.js".to_owned()),
+        _ => None,
+    };
+    let public_origin = url::Url::parse(public_url.trim()).ok().and_then(|url| {
+        (matches!(url.scheme(), "http" | "https")
+            && url.host().is_some()
+            && url.username().is_empty()
+            && url.password().is_none())
+            .then(|| url.origin().ascii_serialization())
+    });
+    ModuleDeploymentSurfaceView {
+        id,
+        stack,
+        public_origin,
+        configured_standalone,
     }
 }
 
@@ -920,6 +1020,104 @@ mod tests {
     use super::static_installed_module_view;
     use crate::modules::InstalledManifestModule;
     use rustok_api::manifest_hash::hash_manifest_snapshot;
+
+    #[tokio::test]
+    async fn deployment_view_does_not_bootstrap_an_empty_composition() {
+        use super::PlatformCompositionService;
+        use sea_orm::{ConnectionTrait, Database, DbBackend, Statement};
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE platform_state (id TEXT PRIMARY KEY, revision INTEGER, \
+             manifest_hash TEXT, manifest_json TEXT)",
+        )
+        .await
+        .unwrap();
+
+        assert!(
+            PlatformCompositionService::deployment_view(&db, None)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let count = db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Sqlite,
+                "SELECT COUNT(*) AS count FROM platform_state",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(count.try_get::<i64>("", "count").unwrap(), 0);
+    }
+
+    #[test]
+    fn deployment_view_distinguishes_the_host_from_all_configured_frontends() {
+        use super::{PlatformCompositionSnapshot, deployment_view};
+        use crate::modules::manifest::StorefrontBuildConfig;
+        use crate::modules::{DeploymentSurfaceContract, ModulesManifest};
+        use rustok_build::DeploymentProfile;
+
+        let mut manifest = ModulesManifest::default();
+        manifest.build.server.embed_admin = true;
+        manifest.build.server.embed_storefront = true;
+        manifest.build.admin.stack = "next".to_owned();
+        manifest.build.admin.public_url = "https://admin.example.test/private?secret=value".to_owned();
+        manifest.build.storefront = vec![
+            StorefrontBuildConfig {
+                id: "retail".to_owned(),
+                stack: "leptos".to_owned(),
+                public_url: "https://retail.example.test".to_owned(),
+                ..Default::default()
+            },
+            StorefrontBuildConfig {
+                id: "wholesale".to_owned(),
+                stack: "next".to_owned(),
+                public_url: "https://user:secret@wholesale.example.test".to_owned(),
+                ..Default::default()
+            },
+        ];
+        let snapshot = PlatformCompositionSnapshot {
+            revision: 7,
+            manifest_hash: "owner-only".to_owned(),
+            manifest,
+        };
+        let runtime = DeploymentSurfaceContract {
+            profile: DeploymentProfile::HeadlessApi,
+            embed_admin: false,
+            embed_storefront: false,
+        };
+        let view = deployment_view(snapshot.clone(), Some(("api".to_owned(), runtime)));
+        assert_eq!(view.composition_revision, 7);
+        assert_eq!(view.host_mode.as_deref(), Some("api"));
+        assert_eq!(view.host_profile.as_deref(), Some("headless-api"));
+        assert_eq!(view.configured_profile, "monolith");
+        assert!(!view.admin.configured_standalone);
+        assert_eq!(view.embedded_admin, Some(false));
+        assert_eq!(view.embedded_storefront, Some(false));
+        assert_eq!(view.admin.stack.as_deref(), Some("Next.js"));
+        assert_eq!(view.admin.public_origin.as_deref(), Some("https://admin.example.test"));
+        assert_eq!(view.storefronts.len(), 2);
+        assert_eq!(view.storefronts[0].id, "retail");
+        assert_eq!(view.storefronts[1].id, "wholesale");
+        assert!(!view.storefronts[0].configured_standalone);
+        assert!(view.storefronts[1].configured_standalone);
+        assert!(view.storefronts[1].public_origin.is_none());
+        let serialized = serde_json::to_string(&view).unwrap();
+        assert!(!serialized.contains("secret") && !serialized.contains("owner-only"));
+
+        let mut standalone = snapshot;
+        standalone.manifest.build.server.embed_admin = false;
+        standalone.manifest.build.server.embed_storefront = false;
+        let unknown = deployment_view(standalone, None);
+        assert_eq!(unknown.configured_profile, "headless-api");
+        assert!(unknown.admin.configured_standalone);
+        assert!(
+            unknown.storefronts.iter().all(|surface| surface.configured_standalone)
+        );
+        assert!(unknown.host_mode.is_none() && unknown.host_profile.is_none());
+        assert!(unknown.embedded_admin.is_none() && unknown.embedded_storefront.is_none());
+    }
 
     #[test]
     fn additive_review_rejects_revision_aba_and_changed_hashes() {

@@ -565,9 +565,57 @@ a single-flight admission limit, bounded binary CRUD/CAS probes, secret-free
 returned errors and shutdown fencing are implemented. Regression sources cover
 serving-state isolation, malformed or missing targets, concurrent preparation,
 retired admission and Redis unavailability (including feature-disabled builds).
-Candidate success is limited to its probe prefix, not all application ACLs,
-distributed coordination, namespace recovery or subscriber readiness.
-Live activation, reversible admission and fleet cutover remain open.
+Redis candidate validation now covers the deduplicated registered physical
+value-prefix inventory at preparation time (generic probe only if empty).
+It exercises disposable TTL-bounded keys in the observed namespace and,
+for unique generation states, the candidate counter's namespace. Canonical
+generation keys are read without repairing or publishing observations;
+regression below a trusted local floor, malformed or exhausted counters
+reject preparation. Missing counters are reported distinctly from zero.
+Aliased states explicitly require domain-owner evidence; no guessed counter
+is read. The report is point-in-time only: future namespaces, real-key ACL
+patterns, generation writes, distributed coordination, and subscriber
+readiness still require separate cutover evidence.
+Candidate transport validation now shares the production Redis subscribe and
+publish wire operations. It checks SUBSCRIBE on the host-declared channel
+inventory (deduplicated, bounded, including memory deployments), then
+round-trips an exact nonce on a dedicated random probe channel. It drops
+temporary subscriptions without spawning workers or publishing application
+events, changing local bus metrics, or acknowledging recovery. This is
+transport evidence only: exact application PUBLISH ACLs, durable generation
+recovery, handoff readiness and fleet admission remain open.
+The four server durable subscribers now use a fallible subscribe/recover
+contract. Failed post-subscribe recovery exits before buffered delivery,
+leaving the existing supervisors to reconnect and recover. Tenant and
+tenant-locale Redis recovery use a verified shared generation read, rejecting
+local fallback even if the local value matches the checkpoint. The existing
+owner recovery and local bus remain unchanged. This is a prerequisite for
+handoff, not a new transport activation or fleet readiness receipt.
+The value factory, namespace generation store and invalidation transport
+now share the same resolved target allocation rather than separate copies
+of its Redis policy and client. No mutable target slot or additional
+coordinator is introduced. Existing distributed counters and acquired
+leases are intentionally not migrated by value-cache activation. The
+shared target remains immutable until the full authority and subscriber
+handoff can be published safely.
+Shared generation catch-up compares canonical signed-64-bit decimal strings
+atomically, avoiding Lua rounding. A failed local observation after repair
+is not reported as verified shared authority. Serving and candidate GET
+validation share one parser; the candidate still rejects exhausted counters.
+Live activation and fleet cutover remain open.
+The reversible local admission barrier now shares the terminal I/O lock:
+a single owner drains admitted futures within a bounded acquisition deadline;
+cancellation, timeout or dropping the guard reopens admission unless shutdown
+has retired the service. Retained handles survive rollback, and new construction
+waits rather than returning a permanently rejected handle. Memory-to-memory
+replacement now publishes a fresh target for every registered handle under
+this barrier after all replacements pass health validation. It
+uses the existing factory, retains the service and local bus, and rejects
+foreign/stale candidates and retirement. Invalidations wait for rollback or
+publication; terminal retirement wakes queued calls. No Redis target change,
+generation recovery or subscriber handoff occurs yet. Regression sources cover
+timeout, cancellation, rollback, waiting construction, invalidation, foreign
+and stale candidates, failed preparation and terminal precedence.
 Compilation and tests are unrun.
 
 Required cutover evidence includes memory-to-Redis and Redis-to-memory with

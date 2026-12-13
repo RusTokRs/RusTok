@@ -187,4 +187,7 @@ pub use replay_dry_run::{
 #[cfg(test)]
 mod contract_tests;
 
-pub use infrastructure::postgres::{IndexStorageIdentityError, lock_index_storage_identity};
+pub use infrastructure::postgres::{
+    IndexStorageIdentityError, lock_index_storage_identity,
+    verify_index_storage_identity_in_snapshot,
+};

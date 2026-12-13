@@ -108,10 +108,11 @@ are unexecuted and mounted/provider/runtime evidence remains open.
 - Unique channel slugs: Slugs must be unique within a tenant; attempting to create an existing slug returns `ChannelError::SlugAlreadyExists`. Slugs are immutable afterwards.
 - Single default channel: Only one channel per tenant can be marked default, the default must be active, and promoting a new default demotes the previous default atomically. Deactivating or deleting the default promotes the oldest remaining active channel in the same transaction. Creating or reactivating a channel fills an empty default slot after the initial write, in the same transaction, without replacing an existing active default. PostgreSQL serializes these lifecycle commands per tenant, and takes the outgoing and successor row locks before writing. SQLite retains its transaction write locking.
 - Unique target claims: A `web_domain` value is claimed by at most one channel per tenant (`uq_channel_targets_tenant_host`) and a channel has at most one primary target (`uq_channel_targets_channel_primary`); both are database invariants, and target writes carry the owning `tenant_id` denormalized so the composite foreign key proves the channel belongs to that tenant.
+- Policy set deletion: `delete_resolution_policy_set(tenant_id, policy_set_id)` removes only an inactive set, cascades its rules and translations and journals a deletion in the same transaction. Active sets return a conflict; activate a replacement first. REST and native admin both expose this operation.
 - Scoped removals: Target, module-binding and OAuth-binding removals are single channel-scoped statements, so a row can only be removed through the channel that owns it. Resolution rules are removed the same way: one `policy_set_id`-scoped delete whose zero row count means the rule is already gone, answered as `NotFound` rather than a storage failure.
 - Bounded pagination: `ChannelListRequest` requires non-zero `page` and `per_page` values; zero values result in `PortError::validation`. Option lists use `list_channel_options` and are never truncated.
 - Tenant isolation: All queries and mutations strictly verify that the requested channel belongs to the authenticated context's `tenant_id`; the unscoped `is_module_enabled`/`set_default_channel` forms are owner-internal only.
-- Closed `settings` shape: `create_channel` and `update_channel` reject a `settings` value that is not a JSON object, or that exceeds 64 KiB, with `ChannelError::Validation`. The keys are module-owned; only the shape readers rely on is enforced.
+- Closed `settings` shape: channel, target and module-binding writes reject a supplied settings value that is not a JSON object, or that exceeds 64 KiB, with `ChannelError::Validation`. The keys are module-owned; only the shape and size are enforced. Omitted/null settings default to an empty object on creation and preserve the stored object on update or binding upsert. An explicit empty object clears the settings. The administrative editor does not send settings it does not edit.
 - Publication state: `is_active` is the only stored fact. `ChannelStatus`, the API `status` field and the index projection are derived from it, so no writer can store a status that contradicts it.
 
 ### Events / Outbox Side Effects
@@ -132,3 +133,9 @@ are unexecuted and mounted/provider/runtime evidence remains open.
 Channel-owned names as `channel/control_plane_copy`. The provider deals only
 with explicit, tenant-scoped locales and never reads runtime fallbacks as
 translations. Technical Channel and policy data is not part of this contract.
+
+OAuth app binding and new or explicitly edited OAuth rule predicates require an
+active, unrevoked app belonging to the same tenant. The owner checks that
+admission under the write transaction, using a shared parent-row lock on
+PostgreSQL. Existing historical predicates can still be removed or edited in
+unrelated fields after the app is revoked.

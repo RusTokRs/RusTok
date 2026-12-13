@@ -124,9 +124,17 @@ export function verifyCatalogReceipts(sources) {
     !tagProjection.includes(
       '.all(&self.db)'
     ), 'tag projection must see uncommitted relations and Taxonomy names');
+  const taxonomyEntry = method(
+    sources.taxonomy,
+    '    pub async fn resolve_term_names_in<'
+  );
+  require(
+    /resolve_term_names_in_before\(\s*conn,\s*tenant_id,\s*term_ids,\s*locale,\s*fallback_locale,\s*None,?\s*\)/.test(taxonomyEntry),
+    'Taxonomy name entry must forward the supplied connection to the shared resolver'
+  );
   const taxonomyProjection = method(
     sources.taxonomy,
-    '    pub async fn resolve_term_names_in'
+    '    pub(crate) async fn resolve_term_names_in_before<'
   );
   require(taxonomyProjection.includes('.all(conn)') &&
     taxonomyProjection.includes('load_translations_map_in(conn,') &&

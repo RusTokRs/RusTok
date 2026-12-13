@@ -38,7 +38,7 @@ use crate::{
         },
     },
     error::{MediaError, Result},
-    image::{ImageProcessingLimits, ImageWorker, inspect_image},
+    image::{ImageProcessingLimits, ImageWorker},
     lifecycle::{AssetState, BlobState, RenditionState, UploadState},
     translation_evidence::{TranslationChangeEvidence, record_translation_change_in_transaction},
 };
@@ -172,7 +172,13 @@ pub async fn load_media_usage_snapshot(
         .filter(BlobCol::TenantId.eq(tenant_id))
         .filter(BlobCol::State.eq(BlobState::Ready.as_str()))
         .select_only()
-        .column_as(sea_orm::sea_query::Expr::col(BlobCol::Size).sum(), "total")
+        // PostgreSQL SUM(bigint) returns numeric, not bigint. Keep the
+        // signed 64-bit public contract explicit on both database backends.
+        // An out-of-range sum must fail rather than truncate or saturate.
+        .column_as(
+            sea_orm::sea_query::Expr::cust("CAST(SUM(size) AS BIGINT)"),
+            "total",
+        )
         .into_tuple::<Option<i64>>()
         .one(db)
         .await?
@@ -204,6 +210,8 @@ fn reconciliation_snapshot(row: &blob::Model) -> Condition {
         .add(BlobCol::TenantId.eq(row.tenant_id))
         .add(BlobCol::AssetId.eq(row.asset_id))
         .add(BlobCol::ObjectKey.eq(&row.object_key))
+        .add(BlobCol::Size.eq(row.size))
+        .add(BlobCol::ChecksumSha256.eq(&row.checksum_sha256))
         .add(BlobCol::State.eq(&row.state))
         .add(BlobCol::LastReconciledAt.eq(row.last_reconciled_at))
         .add(BlobCol::ReconcileAttempts.eq(row.reconcile_attempts))
@@ -218,12 +226,65 @@ fn next_reconciliation_time(row: &blob::Model) -> chrono::DateTime<chrono::Fixed
     std::cmp::max(Utc::now().fixed_offset(), next)
 }
 
+// Only deletions with no remaining blob work or retained references are
+// eligible for the bounded finalization page. Both subqueries are scoped
+// to the candidate owner, and the same predicate guards the state write.
+fn asset_deletion_ready() -> Condition {
+    use sea_orm::sea_query::{Expr, Query};
+
+    let remaining_blobs = Query::select()
+        .column(BlobCol::AssetId)
+        .from(BlobEntity)
+        .and_where(Expr::col((BlobEntity, BlobCol::TenantId)).equals((AssetEntity, AssetCol::TenantId)))
+        .and_where(Expr::col((BlobEntity, BlobCol::AssetId)).equals((AssetEntity, AssetCol::Id)))
+        .and_where(BlobCol::State.ne(BlobState::Deleted.as_str()))
+        .to_owned();
+    let retained_refs = Query::select()
+        .column(AssetReferenceCol::MediaId)
+        .from(AssetReferenceEntity)
+        .and_where(Expr::col((AssetReferenceEntity, AssetReferenceCol::TenantId)).equals((AssetEntity, AssetCol::TenantId)))
+        .and_where(Expr::col((AssetReferenceEntity, AssetReferenceCol::MediaId)).equals((AssetEntity, AssetCol::Id)))
+        .to_owned();
+    Condition::all()
+        .add(AssetCol::LifecycleState.eq(AssetState::DeletePending.as_str()))
+        .add(Expr::col((AssetEntity, AssetCol::Id)).not_in_subquery(remaining_blobs))
+        .add(Expr::col((AssetEntity, AssetCol::Id)).not_in_subquery(retained_refs))
+}
+
 const OBJECT_WRITE_WRITING: &str = "writing";
 const OBJECT_WRITE_WRITTEN: &str = "written";
 const OBJECT_WRITE_CLEANUP_PENDING: &str = "cleanup_pending";
 const OBJECT_WRITE_PUBLICATION_GRACE_MINUTES: i64 = 15;
 const UPLOAD_FINALIZATION_LEASE_SECONDS: i64 = 60;
 const STAGING_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+const RECONCILIATION_IO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+const OBJECT_WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+async fn storage_io_before<T>(
+    timeout: std::time::Duration,
+    operation: impl std::future::Future<Output = object_store::Result<T>>,
+) -> object_store::Result<T> {
+    tokio::time::timeout(timeout, operation).await.map_err(|_| object_store::Error::Generic {
+        store: "Media",
+        source: Box::new(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "Media storage operation timed out",
+        )),
+    })?
+}
+
+fn verify_reconciled_size(expected: i64, actual: u64) -> object_store::Result<()> {
+    if u64::try_from(expected).ok().filter(|size| *size > 0) == Some(actual) {
+        return Ok(());
+    }
+    Err(object_store::Error::Generic {
+        store: "Media",
+        source: Box::new(std::io::Error::other(format!(
+            "Media object size mismatch: expected {expected}, observed {actual}"
+        ))),
+    })
+}
+const UPLOAD_SIGNING_MAX_BUDGET_SECONDS: u64 = 5;
 static STAGING_FINALIZATION_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 // Use the existing retryable storage-error contract for temporary staging
@@ -251,6 +312,34 @@ async fn read_staging_before<T>(
         std::io::ErrorKind::TimedOut, "staging object read timed out",
     ))?
 }
+// Reserve time for asynchronous signing within the persisted session deadline.
+// S3 uses whole seconds; advertise the earliest expiry a signature created
+// during this call could have, and never expose a URL whose lifetime can
+// extend beyond the owner's cleanup fence.
+fn upload_signing_window(
+    id: Uuid,
+    now: chrono::DateTime<Utc>,
+    expires_at: chrono::DateTime<Utc>,
+) -> Result<(std::time::Duration, std::time::Duration, chrono::DateTime<Utc>)> {
+    let remaining = (expires_at - now)
+        .to_std()
+        .map_err(|_| MediaError::UploadSessionExpired(id))?;
+    if remaining.as_secs() == 0 {
+        return Err(MediaError::UploadSessionExpired(id));
+    }
+    let seconds = remaining.as_secs().saturating_sub(UPLOAD_SIGNING_MAX_BUDGET_SECONDS).max(1);
+    let lifetime = std::time::Duration::from_secs(seconds);
+    let budget = remaining - lifetime;
+    if budget.is_zero() {
+        return Err(MediaError::UploadSessionExpired(id));
+    }
+    let advertised_expiry = chrono::DateTime::<Utc>::from_timestamp(
+        now.timestamp().checked_add(seconds as i64).ok_or(MediaError::UploadSessionExpired(id))?,
+        0,
+    ).ok_or(MediaError::UploadSessionExpired(id))?;
+    Ok((lifetime, budget, advertised_expiry))
+}
+
 const RENDITION_PROCESSING_LEASE_MINUTES: i64 = 5;
 
 // Syntax observation is distinct from owner-row authorization. Historical
@@ -361,10 +450,15 @@ pub(crate) fn owned_staging_path(row: &crate::entities::upload_session::Model) -
 }
 
 fn staging_owner_condition(row: &crate::entities::upload_session::Model) -> Condition {
-    match &row.owner_module {
-        Some(module) => Condition::all().add(UploadSessionCol::OwnerModule.eq(module)),
-        None => Condition::all().add(UploadSessionCol::OwnerModule.is_null()),
-    }
+    let module = match &row.owner_module {
+        Some(module) => UploadSessionCol::OwnerModule.eq(module),
+        None => UploadSessionCol::OwnerModule.is_null(),
+    };
+    let actor = match row.actor_id {
+        Some(actor) => UploadSessionCol::ActorId.eq(actor),
+        None => UploadSessionCol::ActorId.is_null(),
+    };
+    Condition::all().add(module).add(actor)
 }
 
 fn record_reconciliation_metrics(report: &MediaReconciliationReport) {
@@ -401,14 +495,24 @@ fn validate_upload_policy(input: &UploadInput) -> Result<(u64, VerifiedMediaType
     Ok((size, media_type))
 }
 
-fn verify_media_type(declared: &str, data: &[u8]) -> Result<VerifiedMediaType> {
+pub(crate) fn normalize_upload_content_type(declared: &str) -> Result<String> {
     let normalized = declared
         .split(';')
         .next()
         .unwrap_or_default()
         .trim()
         .to_ascii_lowercase();
+    if !is_supported_declared_type(&normalized)
+        || (normalized.starts_with("image/")
+            && !image::ImageFormat::from_mime_type(&normalized).is_some_and(|format| format.reading_enabled()))
+    {
+        return Err(MediaError::UnsupportedMimeType(normalized));
+    }
+    Ok(normalized)
+}
 
+fn verify_media_type(declared: &str, data: &[u8]) -> Result<VerifiedMediaType> {
+    let normalized = normalize_upload_content_type(declared)?;
     let candidate = match normalized.as_str() {
         "image/jpeg" if starts_with(data, &[0xff, 0xd8, 0xff]) => Some(VerifiedMediaType {
             mime_type: "image/jpeg",
@@ -489,17 +593,9 @@ fn verify_media_type(declared: &str, data: &[u8]) -> Result<VerifiedMediaType> {
         _ => None,
     };
 
-    candidate.ok_or_else(|| {
-        if normalized == "image/svg+xml" || normalized.ends_with("+xml") {
-            MediaError::UnsupportedMimeType(normalized)
-        } else if is_supported_declared_type(&normalized) {
-            MediaError::InvalidMediaContent {
-                declared: normalized,
-                reason: "file signature does not match the declared media type".to_string(),
-            }
-        } else {
-            MediaError::UnsupportedMimeType(normalized)
-        }
+    candidate.ok_or_else(|| MediaError::InvalidMediaContent {
+        declared: normalized,
+        reason: "file signature does not match the declared media type".to_string(),
     })
 }
 
@@ -536,22 +632,36 @@ fn is_riff_type(data: &[u8], kind: &[u8; 4]) -> bool {
     starts_with(data, b"RIFF") && data.get(8..12) == Some(kind.as_slice())
 }
 
+// Only brands inside the first, structurally valid ftyp box are evidence.
+// Searching the rest of the object can mistake arbitrary media payload for a brand.
+fn iso_bmff_file_type(data: &[u8]) -> Option<&[u8]> {
+    if data.get(4..8)? != b"ftyp" {
+        return None;
+    }
+    let size = u32::from_be_bytes(data.get(..4)?.try_into().ok()?);
+    let (header, end) = match size {
+        0 => (8, data.len()),
+        1 => (
+            16,
+            usize::try_from(u64::from_be_bytes(data.get(8..16)?.try_into().ok()?)).ok()?,
+        ),
+        size => (8, usize::try_from(size).ok()?),
+    };
+    let payload = data.get(header..end)?;
+    // Major brand and minor version are mandatory; compatible brands are FourCCs.
+    (payload.len() >= 8 && payload.len() % 4 == 0).then_some(payload)
+}
+
 fn is_iso_bmff(data: &[u8]) -> bool {
-    data.get(4..8) == Some(b"ftyp".as_slice())
+    iso_bmff_file_type(data).is_some()
 }
 
 fn is_iso_bmff_brand(data: &[u8], brands: &[&[u8; 4]]) -> bool {
-    if !is_iso_bmff(data) {
+    let Some(payload) = iso_bmff_file_type(data) else {
         return false;
-    }
-    data.get(8..12)
-        .is_some_and(|brand| brands.iter().any(|candidate| brand == candidate.as_slice()))
-        || data.get(16..).is_some_and(|rest| {
-            rest.as_chunks::<4>()
-                .0
-                .iter()
-                .any(|brand| brands.contains(&brand))
-        })
+    };
+    brands.iter().any(|brand| payload.get(..4) == Some(brand.as_slice()))
+        || payload[8..].as_chunks::<4>().0.iter().any(|brand| brands.contains(&brand))
 }
 
 fn is_mpeg_audio(data: &[u8]) -> bool {
@@ -706,26 +816,29 @@ impl MediaService {
                 verified.mime_type.to_string(),
             ));
         }
-        inspect_image(
-            &data,
-            ImageProcessingLimits {
-                max_input_bytes: crate::PROFILE_IMAGE_MAX_BYTES as usize,
-                max_width: 2048,
-                max_height: 2048,
-                max_pixels: 2048 * 2048,
-                max_decoded_bytes: 32 * 1024 * 1024,
-                ..ImageProcessingLimits::default()
-            },
-        )?;
-        let image = self
-            .upload(UploadInput {
-                tenant_id,
-                owner_module: Some("profiles".to_string()),
-                uploaded_by: Some(uploader_id),
-                original_name,
-                content_type: verified.mime_type.to_string(),
-                data,
-            })
+        let limits = ImageProcessingLimits {
+            max_input_bytes: crate::PROFILE_IMAGE_MAX_BYTES as usize,
+            max_width: 2048,
+            max_height: 2048,
+            max_pixels: 2048 * 2048,
+            max_decoded_bytes: 32 * 1024 * 1024,
+            ..ImageProcessingLimits::default()
+        };
+        let (image, _) = self
+            .persist_upload(
+                UploadInput {
+                    tenant_id,
+                    owner_module: Some("profiles".to_string()),
+                    uploaded_by: Some(uploader_id),
+                    original_name,
+                    content_type: verified.mime_type.to_string(),
+                    data,
+                },
+                None,
+                None,
+                None,
+                limits,
+            )
             .await?;
         Ok(crate::OwnMediaImageChoice {
             id: image.id,
@@ -735,7 +848,7 @@ impl MediaService {
 
     /// Validate, store, and record a new media upload.
     pub async fn upload(&self, input: UploadInput) -> Result<MediaItem> {
-        self.persist_upload(input, None, None, None)
+        self.persist_upload(input, None, None, None, ImageProcessingLimits::default())
             .await
             .map(|(item, _)| item)
     }
@@ -759,6 +872,7 @@ impl MediaService {
                 None,
                 Some((translation, locale.clone())),
                 Some(lease),
+                ImageProcessingLimits::default(),
             )
             .await?;
         let localized = localized.ok_or(MediaError::TranslationSourceNotFound {
@@ -790,13 +904,18 @@ impl MediaService {
         .insert(&self.db)
         .await?;
 
-        self.storage.objects.put_opts(
-            key.as_path(),
-            data.into(),
-            object_store::PutOptions {
-                mode: PutMode::Create,
-                ..self.storage.put_options(mime_type)
-            },
+        // Bound the caller's wait, not the provider's write lifetime.
+        // Timeout leaves the intent in writing: a late PUT may still succeed.
+        storage_io_before(
+            OBJECT_WRITE_TIMEOUT,
+            self.storage.objects.put_opts(
+                key.as_path(),
+                data.into(),
+                object_store::PutOptions {
+                    mode: PutMode::Create,
+                    ..self.storage.put_options(mime_type)
+                },
+            ),
         ).await?;
 
         let confirmed = WriteIntentEntity::update_many()
@@ -862,6 +981,7 @@ impl MediaService {
         upload_claim: Option<(&crate::entities::upload_session::Model, Uuid)>,
         translation: Option<(UpsertTranslationInput, String)>,
         receipt: Option<rustok_outbox_storage::idempotency::Lease>,
+        image_limits: ImageProcessingLimits,
     ) -> Result<(MediaItem, Option<MediaTranslationItem>)> {
         if input.tenant_id.is_nil() {
             return Err(MediaError::NilTenantId);
@@ -895,11 +1015,14 @@ impl MediaService {
         )?;
         let checksum_sha256 = hex::encode(Sha256::digest(input.data.as_ref()));
         let dimensions = if verified.mime_type.starts_with("image/") {
-            let (width, height) = inspect_image(&input.data, ImageProcessingLimits::default())?;
+            let (width, height) = self.image_worker.validate_upload(input.data.clone(), image_limits).await?;
             Some((width as i32, height as i32))
         } else {
             None
         };
+        if let Some((session, attempt_id)) = upload_claim {
+            self.refresh_upload_claim(session, attempt_id).await?;
+        }
         self.write_unpublished_object(
             input.tenant_id, blob_id, &key, input.data.clone(), verified.mime_type,
         ).await?;
@@ -1096,64 +1219,55 @@ impl MediaService {
         if !self.supports_presigned_upload() {
             return Err(MediaError::PresignedUploadUnavailable);
         }
-        if input.expires_in.is_zero() || input.expires_in > std::time::Duration::from_secs(900) {
+        if input.expires_in < std::time::Duration::from_secs(2)
+            || input.expires_in > std::time::Duration::from_secs(900)
+        {
             return Err(MediaError::InvalidMediaContent {
                 declared: input.content_type,
-                reason: "upload session expiry must be between 1 second and 15 minutes".to_string(),
+                reason: "upload session expiry must be between 2 seconds and 15 minutes".to_string(),
             });
         }
-        if input.content_length == Some(0)
-            || input
-                .content_length
-                .is_some_and(|size| size > DEFAULT_MAX_SIZE)
-        {
+        if input.content_length == Some(0) {
+            return Err(MediaError::InvalidMediaContent {
+                declared: input.content_type,
+                reason: "empty files are not allowed".to_string(),
+            });
+        }
+        if input.content_length.is_some_and(|size| size > DEFAULT_MAX_SIZE) {
             return Err(MediaError::FileTooLarge {
                 size: input.content_length.unwrap_or_default(),
                 max: DEFAULT_MAX_SIZE,
             });
         }
-        let content_type = input
-            .content_type
-            .split(';')
-            .next()
-            .unwrap_or_default()
-            .trim()
-            .to_ascii_lowercase();
-        if !is_supported_declared_type(&content_type) {
-            return Err(MediaError::UnsupportedMimeType(content_type));
-        }
+        let content_type = normalize_upload_content_type(&input.content_type)?;
 
         let owner_module = normalize_owner_module(input.owner_module.as_deref())?;
+        let original_name = normalize_original_name(&input.original_name, "bin");
+        let expected_size = input.content_length.map(|size| size as i64);
+        if input.actor_id.is_some_and(|id| id.is_nil()) {
+            return Err(MediaError::Forbidden);
+        }
         if let Some(existing) = UploadSessionEntity::find_by_id(id)
             .filter(UploadSessionCol::TenantId.eq(input.tenant_id))
             .one(&self.db)
             .await?
         {
-            let now = Utc::now().fixed_offset();
-            if existing.expires_at <= now {
-                return Err(MediaError::UploadSessionExpired(id));
+            if existing.actor_id != input.actor_id {
+                return Err(MediaError::Forbidden);
             }
-            if existing.state != UploadState::Pending.as_str() {
-                return Err(MediaError::InvalidMediaContent {
-                    declared: existing.expected_mime_type,
-                    reason: "only pending upload sessions can be signed".to_string(),
-                });
-            }
-            let expires_in = (existing.expires_at - now).to_std().map_err(|error| {
-                MediaError::InvalidMediaContent {
-                    declared: existing.expected_mime_type.clone(),
-                    reason: error.to_string(),
-                }
-            })?;
-            let path = owned_staging_path(&existing)?;
-            if existing.owner_module.as_deref().unwrap_or("general") != owner_module.as_str() {
+            let path = self.validate_pending_upload_session(&existing)?;
+            if existing.owner_module.as_deref().unwrap_or("general") != owner_module.as_str()
+                || existing.original_name != original_name
+                || existing.expected_mime_type != content_type
+                || existing.expected_size != expected_size
+            {
                 return Err(MediaError::InvalidMediaContent {
                     declared: content_type,
-                    reason: "upload session is bound to a different owner module".to_string(),
+                    reason: "upload session is bound to different upload metadata".to_string(),
                 });
             }
             return self
-                .sign_upload_session(id, &path, existing.expires_at, expires_in)
+                .sign_upload_session(&existing, &path)
                 .await;
         }
 
@@ -1177,15 +1291,15 @@ impl MediaService {
             "upload",
         )?;
         let timestamp = created_at.fixed_offset();
-        UploadSessionActiveModel {
+        let session = UploadSessionActiveModel {
             id: Set(id),
             tenant_id: Set(input.tenant_id),
             actor_id: Set(input.actor_id),
             owner_module: Set(Some(owner_module)),
             staging_key: Set(key.to_string()),
-            original_name: Set(normalize_original_name(&input.original_name, "bin")),
+            original_name: Set(original_name),
             expected_mime_type: Set(content_type),
-            expected_size: Set(input.content_length.map(|size| size as i64)),
+            expected_size: Set(expected_size),
             state: Set(UploadState::Pending.as_str().to_string()),
             attempt_id: Set(None),
             created_at: Set(timestamp),
@@ -1198,33 +1312,80 @@ impl MediaService {
         .insert(&self.db)
         .await?;
 
-        self.sign_upload_session(
-            id,
-            key.as_path(),
-            expires_at.fixed_offset(),
-            input.expires_in,
-        )
-        .await
+        self.sign_upload_session(&session, key.as_path()).await
+    }
+
+    // A prepare receipt is a write capability, not a historical completion
+    // receipt. Only a live pending session can expose its staging URL.
+    pub(crate) fn validate_pending_upload_session(
+        &self,
+        session: &crate::entities::upload_session::Model,
+    ) -> Result<Path> {
+        if session.expires_at <= Utc::now().fixed_offset()
+            || session.state == UploadState::Expired.as_str()
+        {
+            return Err(MediaError::UploadSessionExpired(session.id));
+        }
+        if session.state == UploadState::Finalizing.as_str() {
+            return Err(MediaError::RenditionInProgress(session.id));
+        }
+        if session.state != UploadState::Pending.as_str() || session.staging_deleted_at.is_some() {
+            return Err(MediaError::InvalidMediaContent {
+                declared: session.expected_mime_type.clone(),
+                reason: "only pending upload sessions can expose a staging URL".to_string(),
+            });
+        }
+        owned_staging_path(session)
     }
 
     async fn sign_upload_session(
         &self,
-        id: Uuid,
+        session: &crate::entities::upload_session::Model,
         staging_key: &Path,
-        expires_at: chrono::DateTime<chrono::FixedOffset>,
-        expires_in: std::time::Duration,
     ) -> Result<PreparedUploadSession> {
-        match self
-            .storage
-            .signed_upload_url(staging_key, expires_in)
-            .await
-        {
+        let id = session.id;
+        let expires_at = session.expires_at.with_timezone(&Utc);
+        let (lifetime, budget, advertised_expiry) =
+            upload_signing_window(id, Utc::now(), expires_at)?;
+        let signed = tokio::time::timeout(
+            budget,
+            self.storage.signed_upload_url(staging_key, lifetime),
+        )
+        .await;
+        let signed = match signed {
+            Ok(result) => result,
+            Err(_) => {
+                rustok_telemetry::metrics::record_media_upload_session("prepare_failed");
+                return Err(staging_unavailable(
+                    std::io::ErrorKind::TimedOut, "upload URL signing timed out",
+                ));
+            }
+        };
+        match signed {
             Ok(Some(endpoint)) => {
+                // Signing is asynchronous. Do not expose a newly signed URL
+                // if finalization or cleanup won during that operation.
+                let current = self.require_upload_session_actor(session.tenant_id, id, session.actor_id).await?;
+                let current_path = self.validate_pending_upload_session(&current)?;
+                if current_path != *staging_key || current.expires_at != session.expires_at {
+                    return Err(invalid_object_identity());
+                }
+                let now = Utc::now();
+                // Timeout is monotonic; recheck the absolute wall-clock fence
+                // before exposing the capability (including scheduler delay).
+                if now >= advertised_expiry
+                    || now + chrono::Duration::seconds(lifetime.as_secs() as i64) > expires_at
+                {
+                    rustok_telemetry::metrics::record_media_upload_session("prepare_failed");
+                    return Err(staging_unavailable(
+                        std::io::ErrorKind::TimedOut, "upload URL signing exceeded session window",
+                    ));
+                }
                 rustok_telemetry::metrics::record_media_upload_session("prepared");
                 Ok(PreparedUploadSession {
                     id,
                     endpoint,
-                    expires_at: expires_at.with_timezone(&Utc),
+                    expires_at: advertised_expiry,
                 })
             }
             Ok(None) => {
@@ -1238,6 +1399,27 @@ impl MediaService {
         }
     }
 
+    /// The port authenticates the actor separately from the tenant. A
+    /// user-bound session is not a tenant-wide upload capability.
+    pub(crate) async fn require_upload_session_actor(
+        &self,
+        tenant_id: Uuid,
+        session_id: Uuid,
+        actor_id: Option<Uuid>,
+    ) -> Result<crate::entities::upload_session::Model> {
+        let session = UploadSessionEntity::find_by_id(session_id)
+            .filter(UploadSessionCol::TenantId.eq(tenant_id))
+            .one(&self.db)
+            .await?
+            .ok_or(MediaError::NotFound(session_id))?;
+        if session.actor_id != actor_id {
+            return Err(MediaError::Forbidden);
+        }
+        Ok(session)
+    }
+
+    /// Trusted owner-local lifecycle entry point; external adapters must
+    /// use the actor-authorized write port.
     pub async fn complete_upload_session(
         &self,
         tenant_id: Uuid,
@@ -1254,6 +1436,25 @@ impl MediaService {
             .one(&self.db)
             .await?
             .ok_or(MediaError::NotFound(session_id))?;
+        self.complete_upload_session_claim(session).await
+    }
+
+    pub(crate) async fn complete_upload_session_for_actor(
+        &self,
+        tenant_id: Uuid,
+        session_id: Uuid,
+        actor_id: Option<Uuid>,
+    ) -> Result<MediaItem> {
+        let session = self.require_upload_session_actor(tenant_id, session_id, actor_id).await?;
+        self.complete_upload_session_claim(session).await
+    }
+
+    async fn complete_upload_session_claim(
+        &self,
+        session: crate::entities::upload_session::Model,
+    ) -> Result<MediaItem> {
+        let tenant_id = session.tenant_id;
+        let session_id = session.id;
         if let Some(asset) = AssetEntity::find()
             .filter(AssetCol::TenantId.eq(tenant_id))
             .filter(AssetCol::UploadSessionId.eq(session_id))
@@ -1295,6 +1496,14 @@ impl MediaService {
             .await?;
 
         if update_result.rows_affected == 0 {
+            let current = UploadSessionEntity::find_by_id(session_id)
+                .filter(UploadSessionCol::TenantId.eq(tenant_id))
+                .one(&self.db)
+                .await?
+                .ok_or(MediaError::NotFound(session_id))?;
+            if current.actor_id != session.actor_id {
+                return Err(MediaError::Forbidden);
+            }
             if let Some(asset) = AssetEntity::find()
                 .filter(AssetCol::TenantId.eq(tenant_id))
                 .filter(AssetCol::UploadSessionId.eq(session_id))
@@ -1304,11 +1513,6 @@ impl MediaService {
                 rustok_telemetry::metrics::record_media_upload_session("reused");
                 return self.get(tenant_id, asset.id).await;
             }
-            let current = UploadSessionEntity::find_by_id(session_id)
-                .filter(UploadSessionCol::TenantId.eq(tenant_id))
-                .one(&self.db)
-                .await?
-                .ok_or(MediaError::NotFound(session_id))?;
             if current.state == UploadState::Expired.as_str()
                 || current.expires_at <= Utc::now().fixed_offset()
             {
@@ -1358,28 +1562,8 @@ impl MediaService {
             }
         };
 
-        // Avoid starting a new immutable PUT for an expired or replaced
-        // attempt after a slow read. Publication still checks the exact
-        // attempt inside the SQL transaction after PUT.
-        let now = Utc::now().fixed_offset();
-        let refreshed = UploadSessionEntity::update_many()
-            .col_expr(UploadSessionCol::UpdatedAt, sea_orm::sea_query::Expr::value(now))
-            .filter(UploadSessionCol::Id.eq(session_id))
-            .filter(UploadSessionCol::TenantId.eq(tenant_id))
-            .filter(UploadSessionCol::StagingKey.eq(&session.staging_key))
-            .filter(staging_owner_condition(&session))
-            .filter(UploadSessionCol::State.eq(UploadState::Finalizing.as_str()))
-            .filter(UploadSessionCol::AttemptId.eq(attempt_id))
-            .filter(UploadSessionCol::ExpiresAt.gt(now))
-            .exec(&self.db)
-            .await;
-        let error = match refreshed {
-            Ok(result) if result.rows_affected == 1 => None,
-            Ok(_) if session.expires_at <= now => Some(MediaError::UploadSessionExpired(session_id)),
-            Ok(_) => Some(MediaError::RenditionInProgress(session_id)),
-            Err(error) => Some(error.into()),
-        };
-        if let Some(error) = error {
+        // Recheck after the staging read, before expensive image validation.
+        if let Err(error) = self.refresh_upload_claim(&session, attempt_id).await {
             self.settle_upload_session_failure(tenant_id, session_id, attempt_id, &error).await;
             return Err(error);
         }
@@ -1397,6 +1581,7 @@ impl MediaService {
                 Some((&session, attempt_id)),
                 None,
                 None,
+                ImageProcessingLimits::default(),
             )
             .await
         {
@@ -1411,6 +1596,35 @@ impl MediaService {
         Ok(item)
     }
 
+    // Refresh only the exact live claim, including after image validation.
+    // An expired or replaced attempt must not begin a new immutable PUT.
+    async fn refresh_upload_claim(
+        &self,
+        session: &crate::entities::upload_session::Model,
+        attempt_id: Uuid,
+    ) -> Result<()> {
+        let tenant_id = session.tenant_id;
+        let session_id = session.id;
+        let now = Utc::now().fixed_offset();
+        let refreshed = UploadSessionEntity::update_many()
+            .col_expr(UploadSessionCol::UpdatedAt, sea_orm::sea_query::Expr::value(now))
+            .filter(UploadSessionCol::Id.eq(session_id))
+            .filter(UploadSessionCol::TenantId.eq(tenant_id))
+            .filter(UploadSessionCol::StagingKey.eq(&session.staging_key))
+            .filter(staging_owner_condition(session))
+            .filter(UploadSessionCol::State.eq(UploadState::Finalizing.as_str()))
+            .filter(UploadSessionCol::AttemptId.eq(attempt_id))
+            .filter(UploadSessionCol::ExpiresAt.gt(now))
+            .exec(&self.db)
+            .await;
+        match refreshed {
+            Ok(result) if result.rows_affected == 1 => Ok(()),
+            Ok(_) if session.expires_at <= now => Err(MediaError::UploadSessionExpired(session_id)),
+            Ok(_) => Err(MediaError::RenditionInProgress(session_id)),
+            Err(error) => Err(error.into()),
+        }
+    }
+
     async fn settle_upload_session_failure(
         &self,
         tenant_id: Uuid,
@@ -1423,6 +1637,7 @@ impl MediaService {
         // must still own the row; a completed or replaced claim is untouched.
         let state = match error {
             MediaError::Storage(_) | MediaError::Db(_) | MediaError::RenditionInProgress(_) => UploadState::Pending,
+            MediaError::ImageProcessing(source) if source.is_operational() => UploadState::Pending,
             MediaError::UploadSessionExpired(_) => UploadState::Expired,
             _ => UploadState::Failed,
         };
@@ -1596,9 +1811,17 @@ impl MediaService {
             }
         };
 
-        let result_blob_id = generate_id();
-        let created_at = Utc::now();
-        let key = ObjectKey::chronological(
+        // Encoding may have outlived the claim or the source asset. Check
+        // before creating another immutable object; publication repeats
+        // the same fence because provider I/O is outside the transaction.
+        let preparation = async {
+            let transaction = self.db.begin().await?;
+            self.require_current_rendition_source(&transaction, &asset, &source_blob).await?;
+            self.refresh_rendition_attempt_on(&transaction, &claim, attempt_id).await?;
+            transaction.commit().await?;
+            let result_blob_id = generate_id();
+            let created_at = Utc::now();
+            let key = ObjectKey::chronological(
             "media",
             ObjectZone::Objects,
             ObjectScope::TenantModule {
@@ -1608,7 +1831,19 @@ impl MediaService {
             created_at,
             result_blob_id,
             output.extension,
-        )?;
+            )?;
+            Ok::<_, MediaError>((result_blob_id, created_at, key))
+        }.await;
+        let (result_blob_id, created_at, key) = match preparation {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                self.mark_rendition_failed(input.tenant_id, rendition_id, attempt_id, &error.to_string()).await;
+                rustok_telemetry::metrics::record_media_rendition(
+                    output_format, "failed", processing_started.elapsed().as_secs_f64(),
+                );
+                return Err(error);
+            }
+        };
         let object_key = key.to_string();
         let size = output.bytes.len() as i64;
         let checksum_sha256 = hex::encode(Sha256::digest(&output.bytes));
@@ -1631,22 +1866,8 @@ impl MediaService {
             let transaction = self.db.begin().await?;
             // Deletion, missing-source reconciliation and result publication
             // all serialize on the owner asset before changing its blobs.
-            let current = self
-                .lock_asset_for_write(&transaction, input.tenant_id, asset.id)
-                .await?
-                .filter(|current| current.lifecycle_state == AssetState::Active.as_str()
-                    && current.active_blob_id == Some(source_blob.id))
-                .ok_or(MediaError::NotFound(asset.id))?;
-            let source_ready = BlobEntity::find_by_id(source_blob.id)
-                .filter(BlobCol::TenantId.eq(input.tenant_id))
-                .filter(BlobCol::AssetId.eq(current.id))
-                .filter(BlobCol::State.eq(BlobState::Ready.as_str()))
-                .one(&transaction)
-                .await?
-                .is_some();
-            if !source_ready {
-                return Err(MediaError::NotFound(asset.id));
-            }
+            self.require_current_rendition_source(&transaction, &asset, &source_blob).await?;
+            self.refresh_rendition_attempt_on(&transaction, &claim, attempt_id).await?;
             self.consume_object_write_intent(&transaction, input.tenant_id, result_blob_id, &object_key)
                 .await?;
             BlobActiveModel {
@@ -1681,7 +1902,7 @@ impl MediaService {
                 )
                 .col_expr(
                     RenditionCol::UpdatedAt,
-                    sea_orm::sea_query::Expr::value(timestamp),
+                    sea_orm::sea_query::Expr::value(Utc::now().fixed_offset()),
                 )
                 .col_expr(RenditionCol::AttemptId, sea_orm::sea_query::Expr::value(Option::<Uuid>::None))
                 .filter(RenditionCol::Id.eq(rendition_id))
@@ -1709,16 +1930,26 @@ impl MediaService {
                 .await
             {
                 Ok(Some(_)) => {
+                    // Re-read the current owner under the same asset fence.
+                    // A committed result does not imply the source is still
+                    // available when recovering an ambiguous commit.
+                    let transaction = self.db.begin().await?;
+                    let current = self.require_current_rendition_source(&transaction, &asset, &source_blob).await?;
                     let rendition = RenditionEntity::find_by_id(rendition_id)
-                        .one(&self.db)
+                        .filter(RenditionCol::TenantId.eq(input.tenant_id))
+                        .filter(RenditionCol::AssetId.eq(asset.id))
+                        .filter(RenditionCol::SourceBlobId.eq(source_blob.id))
+                        .filter(RenditionCol::RecipeHash.eq(&recipe_hash))
+                        .one(&transaction)
                         .await?
                         .ok_or(MediaError::NotFound(rendition_id))?;
-                    if rendition.result_blob_id == Some(result_blob_id)
-                        && let Some(item) = self.ready_rendition_item_on(&self.db, &rendition, &asset).await?
-                    {
-                        return Ok(item);
-                    }
-                    return Err(error);
+                    let item = if rendition.result_blob_id == Some(result_blob_id) {
+                        self.ready_rendition_item_on(&transaction, &rendition, &current).await?
+                    } else {
+                        None
+                    };
+                    transaction.commit().await?;
+                    return item.ok_or(error);
                 }
                 Ok(None) => {}
                 Err(verification_error) => {
@@ -1769,6 +2000,57 @@ impl MediaService {
         })
     }
 
+    // Caller holds or obtains the owner asset fence before touching a
+    // rendition row. Compare immutable source metadata as well as readiness.
+    async fn require_current_rendition_source(
+        &self,
+        transaction: &DatabaseTransaction,
+        asset: &crate::entities::asset::Model,
+        source: &blob::Model,
+    ) -> Result<crate::entities::asset::Model> {
+        let current = self.lock_asset_for_write(transaction, asset.tenant_id, asset.id)
+            .await?
+            .filter(|current| current.lifecycle_state == AssetState::Active.as_str()
+                && current.active_blob_id == Some(source.id)
+                && current.owner_module == asset.owner_module)
+            .ok_or(MediaError::NotFound(asset.id))?;
+        let observed = BlobEntity::find_by_id(source.id)
+            .filter(BlobCol::TenantId.eq(asset.tenant_id))
+            .filter(BlobCol::AssetId.eq(asset.id))
+            .filter(BlobCol::State.eq(BlobState::Ready.as_str()))
+            .filter(BlobCol::ObjectKey.eq(&source.object_key))
+            .filter(BlobCol::Size.eq(source.size))
+            .filter(BlobCol::ChecksumSha256.eq(&source.checksum_sha256))
+            .filter(BlobCol::MimeType.eq(&source.mime_type))
+            .one(transaction).await?
+            .ok_or(MediaError::NotFound(asset.id))?;
+        owned_blob_path(&observed, &current)?;
+        Ok(current)
+    }
+
+    async fn refresh_rendition_attempt_on(
+        &self,
+        transaction: &DatabaseTransaction,
+        claim: &crate::entities::rendition::Model,
+        attempt_id: Uuid,
+    ) -> Result<()> {
+        let refreshed = RenditionEntity::update_many()
+            .col_expr(RenditionCol::UpdatedAt, sea_orm::sea_query::Expr::value(Utc::now().fixed_offset()))
+            .filter(RenditionCol::Id.eq(claim.id))
+            .filter(RenditionCol::TenantId.eq(claim.tenant_id))
+            .filter(RenditionCol::AssetId.eq(claim.asset_id))
+            .filter(RenditionCol::SourceBlobId.eq(claim.source_blob_id))
+            .filter(RenditionCol::RecipeHash.eq(&claim.recipe_hash))
+            .filter(RenditionCol::State.eq(RenditionState::Processing.as_str()))
+            .filter(RenditionCol::AttemptId.eq(attempt_id))
+            .filter(RenditionCol::ResultBlobId.is_null())
+            .exec(transaction).await?;
+        if refreshed.rows_affected != 1 {
+            return Err(MediaError::RenditionInProgress(claim.id));
+        }
+        Ok(())
+    }
+
     async fn ready_rendition_item_on(
         &self,
         connection: &impl ConnectionTrait,
@@ -1791,6 +2073,20 @@ impl MediaService {
             return Ok(None);
         };
         let path = owned_blob_path(&blob, asset)?;
+        // Corrupt ready metadata is not a valid rendition and must not be
+        // silently replaced: preserve the existing result for operator repair.
+        let width = blob.width.filter(|width| *width > 0);
+        let height = blob.height.filter(|height| *height > 0);
+        if result_blob_id == rendition.source_blob_id
+            || blob.size <= 0
+            || !blob.mime_type.starts_with("image/")
+            || width.is_none()
+            || height.is_none()
+        {
+            return Err(MediaError::Db(sea_orm::DbErr::Custom(
+                "ready Media rendition has invalid result metadata".to_string(),
+            )));
+        }
         Ok(Some(MediaRenditionItem {
             id: rendition.id,
             asset_id: rendition.asset_id,
@@ -1800,8 +2096,8 @@ impl MediaService {
             recipe_hash: rendition.recipe_hash.clone(),
             mime_type: blob.mime_type,
             size: blob.size,
-            width: blob.width.unwrap_or_default(),
-            height: blob.height.unwrap_or_default(),
+            width: width.ok_or_else(invalid_object_identity)?,
+            height: height.ok_or_else(invalid_object_identity)?,
             public_url: self.storage.public_url(&path).unwrap_or_default(),
             storage_path: blob.object_key,
         }))
@@ -1919,10 +2215,8 @@ impl MediaService {
             .filter(AssetCol::TenantId.eq(tenant_id))
             .filter(AssetCol::LifecycleState.eq(AssetState::Active.as_str()))
             .order_by_desc(AssetCol::CreatedAt)
-            .order_by_desc(AssetCol::Id);
-        if public_images_only {
-            query = query.filter(ready_image_filter(tenant_id));
-        }
+            .order_by_desc(AssetCol::Id)
+            .filter(active_blob_filter(tenant_id, public_images_only));
 
         if let Some(search) = filename_search
             .map(str::trim)
@@ -1932,6 +2226,9 @@ impl MediaService {
         }
 
         let total = query.clone().count(&self.db).await?;
+        if limit == 0 || offset >= total {
+            return Ok((Vec::new(), total));
+        }
         let rows = query
             .find_also_related(BlobEntity)
             .limit(limit)
@@ -2000,9 +2297,14 @@ impl MediaService {
             .filter(AssetCol::TenantId.eq(tenant_id))
             .filter(AssetCol::OwnerModule.eq(normalized))
             .filter(AssetCol::LifecycleState.eq(AssetState::Active.as_str()))
-            .order_by_desc(AssetCol::CreatedAt);
+            .filter(active_blob_filter(tenant_id, false))
+            .order_by_desc(AssetCol::CreatedAt)
+            .order_by_desc(AssetCol::Id);
 
         let total = query.clone().count(&self.db).await?;
+        if limit == 0 || offset >= total {
+            return Ok((Vec::new(), total));
+        }
         let rows = query
             .find_also_related(BlobEntity)
             .limit(limit)
@@ -2022,17 +2324,46 @@ impl MediaService {
             return Err(MediaError::NilTenantId);
         }
         let normalized = normalize_owner_module(Some(module))?;
-        let assets = AssetEntity::find()
+        const PAGE_SIZE: u64 = 100;
+        let query = AssetEntity::find()
             .filter(AssetCol::TenantId.eq(tenant_id))
             .filter(AssetCol::OwnerModule.eq(normalized))
             .filter(AssetCol::LifecycleState.ne(AssetState::Deleted.as_str()))
-            .all(&self.db)
-            .await?;
+            .select_only()
+            .column(AssetCol::Id);
+
+        // Bound the traversal to the initial maximum ID. This is not a
+        // snapshot: callers must stop new module writes for complete cleanup.
+        let Some(last_id) = query.clone()
+            .order_by_desc(AssetCol::Id)
+            .into_tuple::<Uuid>()
+            .one(&self.db)
+            .await?
+        else {
+            return Ok(0);
+        };
 
         let mut count = 0u64;
-        for asset in assets {
-            self.delete(tenant_id, asset.id).await?;
-            count += 1;
+        let mut after = None;
+        loop {
+            let mut page = query.clone()
+                .filter(AssetCol::Id.lte(last_id))
+                .order_by_asc(AssetCol::Id)
+                .limit(PAGE_SIZE);
+            if let Some(id) = after {
+                page = page.filter(AssetCol::Id.gt(id));
+            }
+            let ids = page.into_tuple::<Uuid>().all(&self.db).await?;
+            if ids.is_empty() {
+                break;
+            }
+            // Advance even when physical deletion remains pending. A later
+            // invocation or reconciliation can retry those tombstones.
+            for id in ids {
+                self.delete(tenant_id, id).await?;
+                count += 1;
+                after = Some(id);
+            }
         }
         Ok(count)
     }
@@ -2288,20 +2619,51 @@ impl MediaService {
             return Err(MediaError::InvalidAssetReferenceId);
         }
 
-        let Some(existing) = AssetReferenceEntity::find_by_id(input.reference_id)
+        // Authorize the mutation itself, not a preceding read. A concurrent
+        // release and reuse of the reference UUID must not remove a new
+        // holder in a different tenant, asset or module.
+        let deleted = AssetReferenceEntity::delete_many()
+            .filter(AssetReferenceCol::ReferenceId.eq(input.reference_id))
+            .filter(AssetReferenceCol::TenantId.eq(tenant_id))
+            .filter(AssetReferenceCol::MediaId.eq(media_id))
+            .filter(AssetReferenceCol::OwnerModule.eq(owner_module))
+            .exec(transaction)
+            .await?;
+        if deleted.rows_affected == 1 {
+            return Ok(());
+        }
+        // Preserve conflict reporting for an identity held by another owner,
+        // and idempotent success when the reference is already absent.
+        if AssetReferenceEntity::find_by_id(input.reference_id)
             .one(transaction)
             .await?
-        else {
-            return Ok(());
-        };
-        // INVARIANT: In-memory verification ensures caller cannot release a reference held by another tenant, media, or module.
-        if existing.tenant_id != tenant_id
-            || existing.media_id != media_id
-            || existing.owner_module != owner_module
+            .is_some()
         {
             return Err(MediaError::AssetReferenceConflict(input.reference_id));
         }
-        AssetReferenceEntity::delete_by_id(input.reference_id)
+        Ok(())
+    }
+
+    // Called under the owner asset write fence. Keep result_blob_id as
+    // historical evidence, but invalidate every live claim and ready result.
+    async fn invalidate_asset_renditions(
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+        asset_id: Uuid,
+        reason: &str,
+    ) -> Result<()> {
+        RenditionEntity::update_many()
+            .col_expr(RenditionCol::State, sea_orm::sea_query::Expr::value(RenditionState::Failed.as_str()))
+            .col_expr(RenditionCol::AttemptId, sea_orm::sea_query::Expr::value(Option::<Uuid>::None))
+            .col_expr(RenditionCol::LastError, sea_orm::sea_query::Expr::value(reason))
+            .col_expr(RenditionCol::UpdatedAt, sea_orm::sea_query::Expr::value(Utc::now().fixed_offset()))
+            .filter(RenditionCol::TenantId.eq(tenant_id))
+            .filter(RenditionCol::AssetId.eq(asset_id))
+            .filter(RenditionCol::State.is_in([
+                RenditionState::Pending.as_str(),
+                RenditionState::Processing.as_str(),
+                RenditionState::Ready.as_str(),
+            ]))
             .exec(transaction)
             .await?;
         Ok(())
@@ -2321,6 +2683,7 @@ impl MediaService {
             .await?
             .ok_or(MediaError::NotFound(id))?;
         if asset.lifecycle_state == AssetState::Deleted.as_str() {
+            Self::invalidate_asset_renditions(&transaction, tenant_id, id, "owner asset deleted").await?;
             transaction.commit().await?;
             return Ok(());
         }
@@ -2333,6 +2696,7 @@ impl MediaService {
             return Err(MediaError::AssetReferenced(id));
         }
         if asset.lifecycle_state == AssetState::DeletePending.as_str() {
+            Self::invalidate_asset_renditions(&transaction, tenant_id, id, "owner asset deleted").await?;
             transaction.commit().await?;
             self.reconcile_asset_deletion(tenant_id, id).await?;
             return Ok(());
@@ -2352,6 +2716,7 @@ impl MediaService {
             .update(&transaction)
             .await
             .map_err(|error| map_asset_reference_delete_error(error, id))?;
+        Self::invalidate_asset_renditions(&transaction, tenant_id, id, "owner asset deleted").await?;
         BlobEntity::update_many()
             .col_expr(
                 BlobCol::State,
@@ -2361,6 +2726,7 @@ impl MediaService {
                 BlobCol::DeleteRequestedAt,
                 sea_orm::sea_query::Expr::value(now),
             )
+            .filter(BlobCol::TenantId.eq(tenant_id))
             .filter(BlobCol::AssetId.eq(id))
             .filter(BlobCol::State.ne(BlobState::Deleted.as_str()))
             .exec(&transaction)
@@ -2696,7 +3062,16 @@ impl MediaService {
         tenant_id: Uuid,
         sample_limit: u64,
     ) -> Result<crate::storage_inventory::MediaStorageInventory> {
-        crate::storage_inventory::inventory(&self.db, &self.storage, tenant_id, sample_limit).await
+        crate::storage_inventory::inventory(&self.db, &self.storage, tenant_id, sample_limit, false).await
+    }
+
+    /// Operator-only inventory with sequential, bounded body verification of listed Ready blobs.
+    pub async fn verify_storage_checksums(
+        &self,
+        tenant_id: Uuid,
+        sample_limit: u64,
+    ) -> Result<crate::storage_inventory::MediaStorageInventory> {
+        crate::storage_inventory::inventory(&self.db, &self.storage, tenant_id, sample_limit, true).await
     }
 
     #[tracing::instrument(skip(self), fields(tenant_id = %tenant_id, limit = limit))]
@@ -2854,11 +3229,11 @@ impl MediaService {
     // A DELETE acknowledgement is not an observation of absence. The
     // metadata remains retryable if the provider still exposes the key.
     async fn delete_and_confirm_absence(&self, path: &Path) -> object_store::Result<()> {
-        match self.storage.objects.delete(path).await {
+        match storage_io_before(RECONCILIATION_IO_TIMEOUT, self.storage.objects.delete(path)).await {
             Ok(()) | Err(object_store::Error::NotFound { .. }) => {}
             Err(error) => return Err(error),
         }
-        match self.storage.objects.head(path).await {
+        match storage_io_before(RECONCILIATION_IO_TIMEOUT, self.storage.objects.head(path)).await {
             Err(object_store::Error::NotFound { .. }) => Ok(()),
             Ok(_) => Err(object_store::Error::Generic {
                 store: "Media",
@@ -2884,7 +3259,7 @@ impl MediaService {
             )
             .col_expr(
                 BlobCol::LastError,
-                sea_orm::sea_query::Expr::value(Some(error.to_string())),
+                sea_orm::sea_query::Expr::value(Some(error.to_string().chars().take(4_096).collect::<String>())),
             )
             .filter(reconciliation_snapshot(row))
             .exec(&self.db)
@@ -2959,7 +3334,13 @@ impl MediaService {
                 continue;
             }
 
-            let probe = self.storage.objects.head(&path).await;
+            let probe = storage_io_before(
+                RECONCILIATION_IO_TIMEOUT,
+                self.storage.objects.head(&path),
+            ).await.and_then(|meta| {
+                verify_reconciled_size(row.size, meta.size)?;
+                Ok(meta)
+            });
             match classify_reconciliation_probe(&probe) {
                 MediaReconciliationDecision::Healthy => {
                     let updated = BlobEntity::update_many()
@@ -3016,6 +3397,9 @@ impl MediaService {
                             .exec(&transaction)
                             .await?;
                         if update.rows_affected == 1 {
+                            Self::invalidate_asset_renditions(
+                                &transaction, tenant_id, asset_id, "owner source object missing from storage",
+                            ).await?;
                             let updated_asset = AssetEntity::find_by_id(asset_id)
                                 .filter(AssetCol::TenantId.eq(tenant_id))
                                 .one(&transaction)
@@ -3065,6 +3449,8 @@ impl MediaService {
                                 sea_orm::sea_query::Expr::value(Utc::now().fixed_offset()),
                             )
                             .filter(RenditionCol::TenantId.eq(tenant_id))
+                            .filter(RenditionCol::AssetId.eq(asset_id))
+                            .filter(RenditionCol::State.eq(RenditionState::Ready.as_str()))
                             .filter(RenditionCol::ResultBlobId.eq(blob_id))
                             .exec(&transaction)
                             .await?;
@@ -3096,8 +3482,9 @@ impl MediaService {
         limit: u64,
     ) -> Result<()> {
         let mut query = AssetEntity::find()
-            .filter(AssetCol::LifecycleState.eq(AssetState::DeletePending.as_str()))
+            .filter(asset_deletion_ready())
             .order_by_asc(AssetCol::DeleteRequestedAt)
+            .order_by_asc(AssetCol::Id)
             .limit(limit);
         if let Some(tenant_id) = tenant_id {
             query = query.filter(AssetCol::TenantId.eq(tenant_id));
@@ -3111,35 +3498,19 @@ impl MediaService {
     }
 
     async fn finalize_asset_deletion(&self, tenant_id: Uuid, asset_id: Uuid) -> Result<()> {
-        let retained = AssetReferenceEntity::find()
-            .filter(AssetReferenceCol::TenantId.eq(tenant_id))
-            .filter(AssetReferenceCol::MediaId.eq(asset_id))
-            .count(&self.db)
+        let now = Utc::now().fixed_offset();
+        AssetEntity::update_many()
+            .col_expr(
+                AssetCol::LifecycleState,
+                sea_orm::sea_query::Expr::value(AssetState::Deleted.as_str()),
+            )
+            .col_expr(AssetCol::DeletedAt, sea_orm::sea_query::Expr::value(now))
+            .col_expr(AssetCol::UpdatedAt, sea_orm::sea_query::Expr::value(now))
+            .filter(AssetCol::TenantId.eq(tenant_id))
+            .filter(AssetCol::Id.eq(asset_id))
+            .filter(asset_deletion_ready())
+            .exec(&self.db)
             .await?;
-        if retained > 0 {
-            return Ok(());
-        }
-        let remaining = BlobEntity::find()
-            .filter(BlobCol::TenantId.eq(tenant_id))
-            .filter(BlobCol::AssetId.eq(asset_id))
-            .filter(BlobCol::State.ne(BlobState::Deleted.as_str()))
-            .count(&self.db)
-            .await?;
-        if remaining == 0 {
-            let now = Utc::now().fixed_offset();
-            AssetEntity::update_many()
-                .col_expr(
-                    AssetCol::LifecycleState,
-                    sea_orm::sea_query::Expr::value(AssetState::Deleted.as_str()),
-                )
-                .col_expr(AssetCol::DeletedAt, sea_orm::sea_query::Expr::value(now))
-                .col_expr(AssetCol::UpdatedAt, sea_orm::sea_query::Expr::value(now))
-                .filter(AssetCol::TenantId.eq(tenant_id))
-                .filter(AssetCol::Id.eq(asset_id))
-                .filter(AssetCol::LifecycleState.eq(AssetState::DeletePending.as_str()))
-                .exec(&self.db)
-                .await?;
-        }
         Ok(())
     }
 
@@ -3215,9 +3586,29 @@ impl MediaService {
             } else if session.state == UploadState::Failed.as_str() {
                 UploadState::Failed
             } else if session.state == UploadState::Completed.as_str() {
-                return Err(MediaError::Db(sea_orm::DbErr::Custom(
-                    "completed media upload session has no asset".to_string(),
-                )));
+                // Preserve inconsistent completion evidence for an operator.
+                // Rotate it behind other candidates instead of aborting the
+                // whole batch or treating the staging object as disposable.
+                let next = session.updated_at
+                    .checked_add_signed(chrono::Duration::microseconds(1))
+                    .unwrap_or(session.updated_at);
+                UploadSessionEntity::update_many()
+                    .col_expr(
+                        UploadSessionCol::UpdatedAt,
+                        sea_orm::sea_query::Expr::value(std::cmp::max(Utc::now().fixed_offset(), next)),
+                    )
+                    .col_expr(
+                        UploadSessionCol::LastError,
+                        sea_orm::sea_query::Expr::value("completed media upload session has no asset"),
+                    )
+                    .filter(UploadSessionCol::Id.eq(session.id))
+                    .filter(UploadSessionCol::TenantId.eq(session.tenant_id))
+                    .exec(&transaction)
+                    .await?;
+                transaction.commit().await?;
+                report.retry_later += 1;
+                tracing::error!(upload_session_id = %session.id, "Completed media upload session has no asset; preserving staging");
+                continue;
             } else {
                 UploadState::Expired
             };
@@ -3277,22 +3668,26 @@ fn own_ready_image_query(tenant_id: Uuid, actor_id: Uuid) -> Result<sea_orm::Sel
         .filter(AssetCol::TenantId.eq(tenant_id))
         .filter(AssetCol::UploadedBy.eq(actor_id))
         .filter(AssetCol::LifecycleState.eq(AssetState::Active.as_str()))
-        .filter(ready_image_filter(tenant_id)))
+        .filter(active_blob_filter(tenant_id, true)))
 }
 
-fn ready_image_filter(tenant_id: Uuid) -> sea_orm::sea_query::SimpleExpr {
+fn active_blob_filter(tenant_id: Uuid, ready_images_only: bool) -> sea_orm::sea_query::SimpleExpr {
     use sea_orm::sea_query::{Expr, Query};
 
-    // Older blobs cannot make the active asset eligible.
-    let ready_images = Query::select()
+    // Count and page only assets whose active blob belongs to that exact
+    // asset and tenant. Older blobs cannot make an asset eligible.
+    let mut active_blobs = Query::select()
         .column(BlobCol::Id)
         .from(BlobEntity)
         .and_where(BlobCol::TenantId.eq(tenant_id))
         .and_where(Expr::col((BlobEntity, BlobCol::AssetId)).equals((AssetEntity, AssetCol::Id)))
-        .and_where(BlobCol::State.eq(BlobState::Ready.as_str()))
-        .and_where(BlobCol::MimeType.like("image/%"))
         .to_owned();
-    AssetCol::ActiveBlobId.in_subquery(ready_images)
+    if ready_images_only {
+        active_blobs
+            .and_where(BlobCol::State.eq(BlobState::Ready.as_str()))
+            .and_where(BlobCol::MimeType.like("image/%"));
+    }
+    AssetCol::ActiveBlobId.in_subquery(active_blobs)
 }
 
 #[cfg(test)]
@@ -3333,6 +3728,27 @@ mod tests {
         assert!(matches!(result, Err(MediaError::Storage(_))));
         drop(permit);
         assert!(super::try_staging_slot(&slots).is_ok());
+    }
+
+    #[tokio::test]
+    async fn storage_timeout_is_retryable_not_missing() {
+        let result = super::storage_io_before(
+            std::time::Duration::from_millis(20),
+            std::future::pending::<object_store::Result<object_store::ObjectMeta>>(),
+        ).await;
+        assert_eq!(
+            classify_reconciliation_probe(&result),
+            MediaReconciliationDecision::RetryLater
+        );
+        let error = crate::ports::media_error_to_port_error(
+            MediaError::Storage(result.unwrap_err()),
+        );
+        assert!(error.retryable);
+        assert_eq!(error.kind, rustok_api::PortErrorKind::Unavailable);
+        assert!(super::verify_reconciled_size(6, 6).is_ok());
+        for (expected, actual) in [(6, 5), (6, 7), (0, 0), (-1, 0)] {
+            assert!(super::verify_reconciled_size(expected, actual).is_err());
+        }
     }
 
     #[tokio::test]
@@ -3428,6 +3844,46 @@ mod tests {
             MediaError::FileTooLarge { size, max }
                 if size == DEFAULT_MAX_SIZE + 1 && max == DEFAULT_MAX_SIZE
         ));
+    }
+
+    #[test]
+    fn upload_signing_reserves_time_within_the_persisted_expiry() {
+        use std::time::Duration;
+        let id = Uuid::new_v4();
+        let now = chrono::DateTime::<Utc>::from_timestamp(1_800_000_000, 500_000_000).unwrap();
+        let expires_at = now + chrono::Duration::milliseconds(120_400);
+        let (lifetime, budget, advertised) =
+            super::upload_signing_window(id, now, expires_at).unwrap();
+        assert_eq!(lifetime, Duration::from_secs(115));
+        assert_eq!(budget, Duration::from_millis(5_400));
+        assert_eq!(advertised, now + chrono::Duration::milliseconds(114_500));
+        assert!(advertised < expires_at);
+        assert!(matches!(
+            super::upload_signing_window(id, now, now + chrono::Duration::milliseconds(999)),
+            Err(MediaError::UploadSessionExpired(expired)) if expired == id
+        ));
+        assert!(super::upload_signing_window(id, now, now).is_err());
+        let (lifetime, budget, _) = super::upload_signing_window(
+            id, now, now + chrono::Duration::milliseconds(1_500),
+        ).unwrap();
+        assert_eq!(lifetime, Duration::from_secs(1));
+        assert_eq!(budget, Duration::from_millis(500));
+    }
+
+    #[test]
+    fn iso_bmff_brand_validation_stays_inside_the_declared_box() {
+        let mut data = b"\0\0\0\x10ftypisom\0\0\0\0".to_vec();
+        data.extend_from_slice(b"\0\0\0\x0cmdatqt  ");
+        assert!(verify_media_type("video/mp4", &data).is_ok());
+        assert!(matches!(
+            verify_media_type("video/quicktime", &data),
+            Err(MediaError::InvalidMediaContent { .. })
+        ));
+        assert!(verify_media_type("video/mp4", b"\0\0\0\x20ftypisom").is_err());
+        assert!(verify_media_type("audio/mp4", b"\0\0\0\x08ftyp").is_err());
+        assert!(verify_media_type("video/mp4", b"\0\0\0\x11ftypisom\0\0\0\0x").is_err());
+        assert!(verify_media_type("video/quicktime", b"\0\0\0\x14ftypisom\0\0\0\0qt  ").is_ok());
+        assert!(super::is_iso_bmff_brand(b"\0\0\0\x01ftyp\0\0\0\0\0\0\0\x18avif\0\0\0\0", &[b"avif"]));
     }
 
     #[test]

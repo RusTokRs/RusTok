@@ -125,7 +125,7 @@ requireMarkers('crates/modules/rustok-channel/src/index_projection.rs', [
   'c.index_revision',
   'tombstone.source_version AS index_revision',
 ]);
-requireMarkers('crates/modules/rustok-distribution/src/channel_index.rs', [
+requireMarkers('crates/modules/rustok-distribution/src/channel_index/source.rs', [
   'SchemaVersion::INITIAL',
 ]);
 

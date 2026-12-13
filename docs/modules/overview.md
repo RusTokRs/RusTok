@@ -100,13 +100,6 @@ The [Module presets ADR](../../DECISIONS/2026-12-08-module-presets.md) retains o
 | `payment` | `rustok-payment` | — |
 | `fulfillment` | `rustok-fulfillment` | — |
 | `commerce` | `rustok-commerce` | `tenant`, `cart`, `customer`, `product`, `region`, `pricing`, `inventory`, `order`, `payment`, `fulfillment` |
-| `marketplace_seller` | `rustok-marketplace-seller` | `events` |
-| `marketplace_listing` | `rustok-marketplace-listing` | `marketplace_seller`, `product` |
-| `marketplace_allocation` | `rustok-marketplace-allocation` | `order`, `marketplace_seller`, `marketplace_listing` |
-| `marketplace_commission` | `rustok-marketplace-commission` | `marketplace_allocation` |
-| `marketplace_balance` | `rustok-marketplace-balance` | `marketplace_commission`, `accounting` |
-| `marketplace_payout` | `rustok-marketplace-payout` | `marketplace_balance` |
-| `marketplace` | `rustok-marketplace` | `marketplace_seller`, `marketplace_listing`, `marketplace_allocation`, `marketplace_commission`, `marketplace_balance`, `marketplace_payout` |
 | `accounting` | `rustok-accounting` | — |
 | `moderation` | `rustok-moderation` | — |
 | `blog` | `rustok-blog` | `content`, `events`, `taxonomy`, `channel` |
@@ -143,6 +136,21 @@ The [Module presets ADR](../../DECISIONS/2026-12-08-module-presets.md) retains o
 
 Capability extensions are deployment-scoped, globally active when compiled and are
 not tenant-toggled through the regular `Core` / `Optional` module lifecycle.
+
+## Marketplace build opt-in
+
+The [Marketplace composition](../../modules.marketplace.toml) adds these
+modules to the standard server. Tenant enablement remains a separate choice.
+
+| Slug | Crate | Dependencies |
+|---|---|---|
+| `marketplace_seller` | `rustok-marketplace-seller` | `events` |
+| `marketplace_listing` | `rustok-marketplace-listing` | `marketplace_seller`, `product` |
+| `marketplace_allocation` | `rustok-marketplace-allocation` | `order`, `marketplace_seller`, `marketplace_listing` |
+| `marketplace_commission` | `rustok-marketplace-commission` | `marketplace_allocation` |
+| `marketplace_balance` | `rustok-marketplace-balance` | `marketplace_commission`, `accounting` |
+| `marketplace_payout` | `rustok-marketplace-payout` | `marketplace_balance` |
+| `marketplace` | `rustok-marketplace` | `marketplace_seller`, `marketplace_listing`, `marketplace_allocation`, `marketplace_commission`, `marketplace_balance`, `marketplace_payout` |
 
 ## What Lives Next to Modules
 

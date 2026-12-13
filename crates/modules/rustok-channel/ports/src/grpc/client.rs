@@ -28,7 +28,7 @@ use super::{
 };
 use crate::{
     ChannelIndexIdentityReadPort, ChannelIndexIdentitySelector, ChannelIndexIdentitySnapshot,
-    MAX_CHANNEL_INDEX_IDENTITIES, channel_index_read_scope,
+    channel_index_read_scope,
 };
 
 #[derive(Clone)]
@@ -115,16 +115,16 @@ impl ChannelIndexIdentityReadPort for GrpcChannelIndexIdentity {
     ) -> Result<ChannelIndexIdentitySnapshot, PortError> {
         let (tenant_id, deadline) = channel_index_read_scope(&context)?;
         selector.validate()?;
-        let (selector, slugs) = match selector {
+        let (wire_selector, slugs) = match &selector {
             ChannelIndexIdentitySelector::GenerationOnly => {
                 (IdentitySelector::GenerationOnly, Vec::new())
             }
             ChannelIndexIdentitySelector::All => (IdentitySelector::All, Vec::new()),
-            ChannelIndexIdentitySelector::Slugs(slugs) => (IdentitySelector::Slugs, slugs),
+            ChannelIndexIdentitySelector::Slugs(slugs) => (IdentitySelector::Slugs, slugs.clone()),
         };
         let mut request = Request::new(ReadIdentityRequest {
             tenant_id: tenant_id.to_string(),
-            selector: selector.into(),
+            selector: wire_selector.into(),
             slugs,
             deadline_ms: context.deadline_ms.unwrap_or_default(),
             correlation_id: context.correlation_id,
@@ -134,11 +134,17 @@ impl ChannelIndexIdentityReadPort for GrpcChannelIndexIdentity {
         request
             .metadata_mut()
             .insert(AUTHORIZATION, self.credential.clone());
-        let response = self
-            .client
-            .clone()
-            .read_identity(request)
+        // grpc-timeout travels over the wire, but a local timer also bounds
+        // connection setup, client-side buffering and an unresponsive peer.
+        let mut client = self.client.clone();
+        let response = tokio::time::timeout(deadline, client.read_identity(request))
             .await
+            .map_err(|_| {
+                PortError::timeout(
+                    "channel.index_identity_timeout",
+                    "Channel identity request exceeded its deadline",
+                )
+            })?
             .map_err(port_error)?
             .into_inner();
         let channel_ids = response
@@ -151,21 +157,13 @@ impl ChannelIndexIdentityReadPort for GrpcChannelIndexIdentity {
                     .ok_or_else(invalid_snapshot)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        // INVARIANT: Response validation verifies that the remote gRPC service returned data for the requested tenant.
-        if response.tenant_id != tenant_id.to_string()
-            || response.generation > i64::MAX as u64
-            || (!channel_ids.is_empty()
-                && (response.generation == 0 || selector == IdentitySelector::GenerationOnly))
-            || channel_ids.len() > MAX_CHANNEL_INDEX_IDENTITIES
-            || channel_ids.windows(2).any(|pair| pair[0] >= pair[1])
-        {
-            return Err(invalid_snapshot());
-        }
-        Ok(ChannelIndexIdentitySnapshot {
-            tenant_id,
+        let snapshot = ChannelIndexIdentitySnapshot {
+            tenant_id: response.tenant_id.parse().map_err(|_| invalid_snapshot())?,
             generation: response.generation,
             channel_ids,
-        })
+        };
+        snapshot.validate_for(tenant_id, &selector)?;
+        Ok(snapshot)
     }
 }
 

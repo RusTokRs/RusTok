@@ -7,9 +7,10 @@ use tokio::sync::{Mutex as AsyncMutex, broadcast};
 
 #[cfg(feature = "redis-cache")]
 use rustok_core::CircuitBreakerConfig;
-use rustok_core::{CacheBackend, InMemoryCacheBackend};
+use rustok_cache_ports::{CacheBackend, CacheBackendError, CacheResult};
+use rustok_core::InMemoryCacheBackend;
 
-use crate::backend_lifecycle::{ManagedValueBackend, VALUE_BACKENDS_RETIRED, ValueBackendAdmission};
+use crate::backend_lifecycle::{ManagedValueBackend, VALUE_BACKENDS_RETIRED, ValueBackendAdmission, ValueBackendQuiescence};
 use crate::backend_target::{PreparedCacheTarget, ResolvedCacheTarget};
 use crate::instrumentation::InstrumentedCacheBackend;
 use crate::settings::{CacheDeploymentMode, CacheSettings};
@@ -146,6 +147,7 @@ struct SharedBackendRegistry {
     admission: Arc<ValueBackendAdmission>,
     construction_gates: HashMap<SharedBackendKey, Arc<AsyncMutex<()>>>,
     constructions: u64,
+    activation_revision: u64,
 }
 
 impl SharedBackendRegistry {
@@ -177,22 +179,22 @@ impl SharedBackendRegistry {
 struct RejectedSharedBackend(&'static str);
 
 impl RejectedSharedBackend {
-    fn error(&self) -> rustok_core::Error {
-        rustok_core::Error::Cache(self.0.to_string())
+    fn error(&self) -> CacheBackendError {
+        CacheBackendError(self.0.to_string())
     }
 }
 
 #[async_trait::async_trait]
 impl CacheBackend for RejectedSharedBackend {
-    async fn health(&self) -> rustok_core::Result<()> {
+    async fn health(&self) -> CacheResult<()> {
         Err(self.error())
     }
 
-    async fn get(&self, _key: &str) -> rustok_core::Result<Option<Vec<u8>>> {
+    async fn get(&self, _key: &str) -> CacheResult<Option<Vec<u8>>> {
         Err(self.error())
     }
 
-    async fn set(&self, _key: String, _value: Vec<u8>) -> rustok_core::Result<()> {
+    async fn set(&self, _key: String, _value: Vec<u8>) -> CacheResult<()> {
         Err(self.error())
     }
 
@@ -201,7 +203,7 @@ impl CacheBackend for RejectedSharedBackend {
         _key: String,
         _value: Vec<u8>,
         _ttl: Duration,
-    ) -> rustok_core::Result<()> {
+    ) -> CacheResult<()> {
         Err(self.error())
     }
 
@@ -211,20 +213,20 @@ impl CacheBackend for RejectedSharedBackend {
         _expected: &[u8],
         _value: Vec<u8>,
         _ttl: Option<Duration>,
-    ) -> rustok_core::Result<rustok_core::CacheCompareAndSetOutcome> {
+    ) -> CacheResult<rustok_cache_ports::CacheCompareAndSetOutcome> {
         Err(self.error())
     }
 
-    async fn invalidate(&self, _key: &str) -> rustok_core::Result<()> {
+    async fn invalidate(&self, _key: &str) -> CacheResult<()> {
         Err(self.error())
     }
 
-    async fn reconcile_local_state(&self) -> rustok_core::Result<()> {
+    async fn reconcile_local_state(&self) -> CacheResult<()> {
         Err(self.error())
     }
 
-    fn stats(&self) -> rustok_core::CacheStats {
-        rustok_core::CacheStats::default()
+    fn stats(&self) -> rustok_cache_ports::CacheStats {
+        rustok_cache_ports::CacheStats::default()
     }
 }
 
@@ -241,6 +243,7 @@ pub struct CacheService {
     // configuration independently. The serving target is still immutable.
     target: Arc<ResolvedCacheTarget>,
     candidate_preparation: Arc<AsyncMutex<()>>,
+    candidate_invalidation_channels: &'static [&'static str],
     default_backend_options: CacheBackendOptions,
     loaders: Arc<CacheLoadCoordinator>,
     invalidations: CacheInvalidationService,
@@ -287,6 +290,19 @@ impl CacheService {
         Self::from_mode_with_options(mode, url, CacheBackendOptions::default())
     }
 
+    /// Declare host-owned Redis invalidation channels before sharing the service.
+    /// All clones retain the declaration, including in memory mode.
+    /// This is candidate probe coverage, not a subscription or activation API.
+    pub fn from_mode_with_candidate_channels(
+        mode: CacheDeploymentMode,
+        url: Option<&str>,
+        channels: &'static [&'static str],
+    ) -> Self {
+        let mut service = Self::from_mode(mode, url);
+        service.candidate_invalidation_channels = channels;
+        service
+    }
+
     pub fn from_url_with_options(url: Option<&str>, options: CacheBackendOptions) -> Self {
         Self::from_mode_with_options(CacheDeploymentMode::Auto, url, options)
     }
@@ -305,14 +321,11 @@ impl CacheService {
         options: CacheBackendOptions,
     ) -> Self {
         let target = Arc::new(ResolvedCacheTarget::new(mode, redis_url));
-        let redis_required = target.redis_required();
-        #[cfg(feature = "redis-cache")]
-        let invalidations = CacheInvalidationService::new(redis_required, target.redis_client.clone());
-        #[cfg(not(feature = "redis-cache"))]
-        let invalidations = CacheInvalidationService::new(redis_required);
+        let invalidations = CacheInvalidationService::new(Arc::clone(&target));
         Self {
             target,
             candidate_preparation: Arc::new(AsyncMutex::new(())),
+            candidate_invalidation_channels: &[],
             default_backend_options: options,
             loaders: Arc::new(CacheLoadCoordinator::default()),
             invalidations,
@@ -323,7 +336,7 @@ impl CacheService {
 
     /// Verify an explicit, deployment-authorized candidate without changing
     /// the serving target, invalidation transport or generation authority.
-    /// Callers own authorization and secret resolution. There is no activation API.
+    /// Callers own authorization and secret resolution. Cross-target activation is not available.
     pub async fn prepare_value_backend_target(
         &self,
         mode: CacheDeploymentMode,
@@ -334,12 +347,127 @@ impl CacheService {
         })?;
         let admission = self.value_backend_admission();
         let _lease = admission.admit()?;
-        let candidate =
-            PreparedCacheTarget::prepare(mode, redis_url, self.default_backend_options()).await?;
+        let (revision, prefixes) = {
+            let registry = self.shared_registry()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut prefixes = if mode == CacheDeploymentMode::Redis {
+                registry.backends.keys().map(|key| key.prefix.clone()).collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            };
+            prefixes.sort_unstable();
+            prefixes.dedup();
+            (registry.activation_revision, prefixes)
+        };
+        let candidate = PreparedCacheTarget::prepare(
+            mode, redis_url, self.default_backend_options(), &admission, revision, &prefixes,
+            self.candidate_invalidation_channels,
+        ).await?;
         if admission.is_retired() {
             return Err(rustok_core::Error::Cache(VALUE_BACKENDS_RETIRED.into()));
         }
         Ok(candidate)
+    }
+
+    /// Atomically replace all registered value targets in an explicitly
+    /// memory-only runtime. Existing handles and the local invalidation bus
+    /// retain their identity. No Redis authority or deployment policy changes.
+    /// The caller owns operational authorization; no admin endpoint invokes this.
+    /// The timeout bounds local drain and unpublished replacement preparation.
+    pub async fn activate_memory_value_backend_target(
+        &self,
+        candidate: PreparedCacheTarget,
+        timeout: Duration,
+    ) -> rustok_core::Result<usize> {
+        use rustok_core::Error;
+
+        if self.deployment_mode() != CacheDeploymentMode::Memory
+            || candidate.deployment_mode() != CacheDeploymentMode::Memory
+        {
+            return Err(Error::Cache(
+                "only explicit memory-to-memory cache activation is supported".into(),
+            ));
+        }
+        if timeout.is_zero() {
+            return Err(Error::Cache("cache activation timeout must be positive".into()));
+        }
+
+        let deadline = tokio::time::Instant::now().checked_add(timeout)
+            .ok_or_else(|| Error::Cache("cache activation deadline overflow".into()))?;
+        // Reject unrelated or stale candidates without interrupting serving I/O.
+        {
+            let registry = self.shared_registry()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !candidate.matches(&registry.admission, registry.activation_revision) {
+                return Err(Error::Cache("cache candidate is foreign or stale".into()));
+            }
+        }
+
+        tokio::time::timeout_at(deadline, async {
+            let admission = self.value_backend_admission();
+            let barrier = admission.quiesce(timeout).await?;
+            let (revision, handles) = {
+                let registry = self.shared_registry()
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if registry.admission.is_retired() {
+                    return Err(Error::Cache(VALUE_BACKENDS_RETIRED.into()));
+                }
+                if !candidate.matches(&registry.admission, registry.activation_revision) {
+                    return Err(Error::Cache("cache candidate is foreign or stale".into()));
+                }
+                let next = registry.activation_revision.checked_add(1)
+                    .ok_or_else(|| Error::Cache("cache activation revision exhausted".into()))?;
+                // Strong references prevent pruning during preparation; the
+                // exclusive barrier prevents publication of new handles.
+                let handles = registry.backends.iter()
+                    .map(|(key, handle)| (key.clone(), Arc::clone(handle)))
+                    .collect::<Vec<_>>();
+                (next, handles)
+            };
+
+            let mut replacements = Vec::with_capacity(handles.len());
+            for (key, handle) in handles {
+                let backend = self.build_shared_value_backend(&key).await;
+                backend.health().await?;
+                replacements.push((handle, crate::backend_lifecycle::ValueBackendTarget::new(backend)));
+            }
+
+            // No await or fallible preparation after the first replacement.
+            // Retirement and publication use the same registry lock. No
+            // admitted operation can observe a partially replaced target set.
+            let old_targets = {
+                let mut registry = self.shared_registry()
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if registry.admission.is_retired() {
+                    return Err(Error::Cache(VALUE_BACKENDS_RETIRED.into()));
+                }
+                if tokio::time::Instant::now() >= deadline {
+                    return Err(Error::Cache("cache activation timed out".into()));
+                }
+                let mut old = Vec::with_capacity(replacements.len());
+                for (handle, target) in replacements {
+                    old.push(handle.replace_quiesced_target(target, &barrier));
+                }
+                registry.activation_revision = revision;
+                old
+            };
+            let count = old_targets.len();
+            drop(old_targets);
+            drop(barrier);
+            Ok(count)
+        })
+        .await
+        .map_err(|_| Error::Cache("cache activation timed out".into()))?
+    }
+
+    /// Internal target identity shared by the value factory, namespace
+    /// generation store and invalidation transport.
+    pub(crate) fn resolved_target(&self) -> &Arc<ResolvedCacheTarget> {
+        &self.target
     }
 
     /// Requested deployment policy; effective mode is derived from the target.
@@ -440,7 +568,7 @@ impl CacheService {
         }
 
         let admission = self.value_backend_admission();
-        let Ok(_lease) = admission.admit() else {
+        let Ok(_lease) = admission.admit_waiting().await else {
             return Arc::new(RejectedSharedBackend(VALUE_BACKENDS_RETIRED));
         };
         let backend = build().await;
@@ -521,11 +649,24 @@ impl CacheService {
         )
     }
 
+    /// Temporarily close value-backend I/O and construction admission and drain
+    /// admitted local futures. The deadline bounds acquisition, not the guard
+    /// lifetime. Dropping the guard restores admission unless retired.
+    /// No target, generation or transport is changed. Do not await new backend
+    /// construction or invalidation under this guard, or acquire this guard
+    /// from an admitted backend operation.
+    pub async fn quiesce_value_backends(
+        &self,
+        timeout: Duration,
+    ) -> rustok_core::Result<ValueBackendQuiescence> {
+        Ok(self.value_backend_admission().quiesce(timeout).await?)
+    }
+
     /// Wait for all admitted value-backend I/O and construction futures to
     /// settle after terminal retirement. The host owns the timeout.
     /// This is a local future drain, not proof that remote commands did not execute.
     pub async fn wait_for_retired_value_backends(&self) -> rustok_core::Result<()> {
-        self.value_backend_admission().wait_retired().await
+        Ok(self.value_backend_admission().wait_retired().await?)
     }
 
     /// Terminally retire all deployment-selected value backends, including handles
@@ -894,9 +1035,7 @@ pub struct CacheInvalidationStats {
 
 #[derive(Clone)]
 pub struct CacheInvalidationService {
-    redis_required: bool,
-    #[cfg(feature = "redis-cache")]
-    redis_client: Option<redis::Client>,
+    target: Arc<ResolvedCacheTarget>,
     /// Reused publish connection. Opening a connection per `PUBLISH` turns a burst of
     /// invalidations into a connection storm and adds handshake latency to every fan-out.
     #[cfg(feature = "redis-cache")]
@@ -914,23 +1053,12 @@ struct CacheInvalidationMetrics {
 }
 
 impl CacheInvalidationService {
-    #[cfg(feature = "redis-cache")]
-    fn new(redis_required: bool, redis_client: Option<redis::Client>) -> Self {
+    fn new(target: Arc<ResolvedCacheTarget>) -> Self {
         let (local, _) = broadcast::channel(256);
         Self {
-            redis_required,
-            redis_client,
+            target,
+            #[cfg(feature = "redis-cache")]
             publish_manager: Arc::new(AsyncMutex::new(None)),
-            local,
-            stats: Arc::new(CacheInvalidationMetrics::default()),
-        }
-    }
-
-    #[cfg(not(feature = "redis-cache"))]
-    fn new(redis_required: bool) -> Self {
-        let (local, _) = broadcast::channel(256);
-        Self {
-            redis_required,
             local,
             stats: Arc::new(CacheInvalidationMetrics::default()),
         }
@@ -984,13 +1112,36 @@ impl CacheInvalidationService {
         &self,
         channel: &str,
         ready: R,
-        mut handler: F,
+        handler: F,
     ) -> Result<(), CacheInvalidationTransportError>
     where
         F: FnMut(CacheInvalidationMessage) -> Fut,
         Fut: Future<Output = ()>,
         R: FnOnce() -> ReadyFut,
         ReadyFut: Future<Output = ()>,
+    {
+        self.consume_subscription_with_recovery(channel, || async {
+            ready().await;
+            Ok(())
+        }, handler).await
+    }
+
+    /// Subscribe before recovering the durable owner state. A failed recovery
+    /// closes the connection before any buffered messages reach the handler.
+    /// The owner supervisor must retry with a fresh subscription and recovery.
+    /// This is not a durable acknowledgement or a cutover receipt by itself.
+    #[cfg(feature = "redis-cache")]
+    pub async fn consume_subscription_with_recovery<F, Fut, R, ReadyFut>(
+        &self,
+        channel: &str,
+        recover: R,
+        mut handler: F,
+    ) -> Result<(), CacheInvalidationTransportError>
+    where
+        F: FnMut(CacheInvalidationMessage) -> Fut,
+        Fut: Future<Output = ()>,
+        R: FnOnce() -> ReadyFut,
+        ReadyFut: Future<Output = Result<(), CacheInvalidationTransportError>>,
     {
         if let Err(error) = CacheInvalidationMessage::try_new(channel, "subscription-probe") {
             self.stats.rejected_total.fetch_add(1, Ordering::Relaxed);
@@ -999,18 +1150,13 @@ impl CacheInvalidationService {
             )));
         }
 
-        let Some(client) = &self.redis_client else {
+        let Some(client) = &self.target.redis_client else {
             return Err(CacheInvalidationTransportError::NotConfigured);
         };
 
-        let mut pubsub = redis_with_timeout(
-            "Redis invalidation pub/sub connection",
-            client.get_async_pubsub(),
-        )
-        .await?;
-        redis_with_timeout("Redis invalidation subscribe", pubsub.subscribe(channel)).await?;
+        let mut pubsub = open_redis_invalidation_subscription(client, channel).await?;
 
-        ready().await;
+        recover().await?;
 
         let mut messages = pubsub.on_message();
         use futures_util::StreamExt;
@@ -1066,7 +1212,7 @@ impl CacheInvalidationService {
             .fetch_add(1, Ordering::Relaxed);
 
         #[cfg(feature = "redis-cache")]
-        if let Some(client) = &self.redis_client {
+        if let Some(client) = &self.target.redis_client {
             return match self.publish_shared(client, &message).await {
                 Ok(()) => {
                     self.stats
@@ -1094,7 +1240,7 @@ impl CacheInvalidationService {
             };
         }
 
-        if self.redis_required {
+        if self.target.redis_required() {
             self.stats
                 .redis_publish_failure_total
                 .fetch_add(1, Ordering::Relaxed);
@@ -1135,14 +1281,7 @@ impl CacheInvalidationService {
         message: &CacheInvalidationMessage,
     ) -> Result<(), CacheInvalidationTransportError> {
         let mut manager = self.publish_connection_manager(client).await?;
-        let published = redis_with_timeout(
-            "Redis invalidation PUBLISH",
-            redis::cmd("PUBLISH")
-                .arg(&message.channel)
-                .arg(&message.key)
-                .query_async::<i64>(&mut manager),
-        )
-        .await;
+        let published = publish_redis_invalidation_message(&mut manager, message).await;
 
         match published {
             // A zero receiver count is a successful publish: no peer happens to be subscribed.
@@ -1154,6 +1293,92 @@ impl CacheInvalidationService {
             }
         }
     }
+}
+
+// Shared wire operations for serving transport and isolated candidate probes.
+#[cfg(feature = "redis-cache")]
+async fn open_redis_invalidation_subscription(
+    client: &redis::Client,
+    channel: &str,
+) -> Result<redis::aio::PubSub, CacheBackendOperationError> {
+    let mut pubsub = redis_with_timeout(
+        "Redis invalidation pub/sub connection",
+        client.get_async_pubsub(),
+    ).await?;
+    redis_with_timeout("Redis invalidation subscribe", pubsub.subscribe(channel)).await?;
+    Ok(pubsub)
+}
+
+#[cfg(feature = "redis-cache")]
+async fn publish_redis_invalidation_message(
+    manager: &mut redis::aio::ConnectionManager,
+    message: &CacheInvalidationMessage,
+) -> Result<i64, CacheBackendOperationError> {
+    redis_with_timeout(
+        "Redis invalidation PUBLISH",
+        redis::cmd("PUBLISH")
+            .arg(&message.channel)
+            .arg(&message.key)
+            .query_async::<i64>(manager),
+    ).await
+}
+
+/// Probe without the active local bus, metrics, owner callbacks, or publication
+/// to real application channels. Dropping the future drops its subscriptions;
+/// no listener task is spawned.
+#[cfg(feature = "redis-cache")]
+pub(crate) async fn verify_candidate_invalidation_transport(
+    client: &redis::Client,
+    declared_channels: &[&str],
+) -> rustok_core::Result<usize> {
+    use futures_util::StreamExt;
+    use rustok_core::Error;
+
+    if declared_channels.len() > crate::DEFAULT_MAX_TRACKED_INVALIDATION_CHANNELS {
+        return Err(Error::Cache("candidate invalidation channel inventory exceeds capacity".into()));
+    }
+    let mut channels = declared_channels.to_vec();
+    channels.sort_unstable();
+    channels.dedup();
+    for channel in &channels {
+        CacheInvalidationMessage::try_new(*channel, "subscription-probe")
+            .map_err(|_| Error::Cache("invalid candidate application channel".into()))?;
+    }
+
+    // Verify exact SUBSCRIBE authorization, never publish a sentinel there.
+    for channel in &channels {
+        let subscription = open_redis_invalidation_subscription(client, channel).await
+            .map_err(|_| Error::Cache("candidate application subscription failed".into()))?;
+        drop(subscription);
+    }
+
+    // A dedicated random channel verifies both directions without affecting
+    // an application consumer or its generation.
+    let channel = format!("rustok-cache:activation-probe:{}", uuid::Uuid::new_v4().simple());
+    let key = uuid::Uuid::new_v4().simple().to_string();
+    let message = CacheInvalidationMessage::try_new(channel, key)
+        .map_err(|_| Error::Cache("invalid candidate transport probe".into()))?;
+    let mut pubsub = open_redis_invalidation_subscription(client, &message.channel).await
+        .map_err(|_| Error::Cache("candidate probe subscription failed".into()))?;
+    let mut manager = redis_with_timeout(
+        "Redis invalidation publish connection",
+        client.get_connection_manager(),
+    ).await.map_err(|_| Error::Cache("candidate publish connection failed".into()))?;
+    let receivers = publish_redis_invalidation_message(&mut manager, &message).await
+        .map_err(|_| Error::Cache("candidate transport publish failed".into()))?;
+    if receivers <= 0 {
+        return Err(Error::Cache("candidate transport did not reach a subscriber".into()));
+    }
+    let mut messages = pubsub.on_message();
+    let received = tokio::time::timeout(CACHE_REDIS_OPERATION_TIMEOUT, messages.next()).await
+        .map_err(|_| Error::Cache("candidate transport delivery timed out".into()))?
+        .ok_or_else(|| Error::Cache("candidate transport subscription closed".into()))?;
+    let payload: String = received.get_payload()
+        .map_err(|_| Error::Cache("candidate transport payload was invalid".into()))?;
+    if received.get_channel_name() != message.channel.as_str() || payload != message.key {
+        return Err(Error::Cache("candidate transport probe did not round trip".into()));
+    }
+    Ok(channels.len())
 }
 
 /// Failure of the cache invalidation fan-out.
@@ -1442,7 +1667,7 @@ impl CacheHealthReport {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustok_core::{CacheCompareAndSetOutcome, CacheStats};
+    use rustok_cache_ports::{CacheCompareAndSetOutcome, CacheStats};
     use std::sync::atomic::AtomicUsize;
     use tokio::sync::{Barrier, oneshot};
 
@@ -1494,15 +1719,15 @@ mod tests {
 
     #[async_trait::async_trait]
     impl CacheBackend for FailingInvalidationBackend {
-        async fn health(&self) -> rustok_core::Result<()> {
+        async fn health(&self) -> CacheResult<()> {
             Ok(())
         }
 
-        async fn get(&self, _key: &str) -> rustok_core::Result<Option<Vec<u8>>> {
+        async fn get(&self, _key: &str) -> CacheResult<Option<Vec<u8>>> {
             Ok(None)
         }
 
-        async fn set(&self, _key: String, _value: Vec<u8>) -> rustok_core::Result<()> {
+        async fn set(&self, _key: String, _value: Vec<u8>) -> CacheResult<()> {
             Ok(())
         }
 
@@ -1511,12 +1736,12 @@ mod tests {
             _key: String,
             _value: Vec<u8>,
             _ttl: Duration,
-        ) -> rustok_core::Result<()> {
+        ) -> CacheResult<()> {
             Ok(())
         }
 
-        async fn invalidate(&self, _key: &str) -> rustok_core::Result<()> {
-            Err(rustok_core::Error::Cache(
+        async fn invalidate(&self, _key: &str) -> CacheResult<()> {
+            Err(CacheBackendError(
                 "simulated invalidation failure".to_string(),
             ))
         }
@@ -2071,6 +2296,148 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn reversible_barrier_preserves_retained_handles_and_waits_for_new_construction() {
+        let service = CacheService::from_mode(CacheDeploymentMode::Memory, None);
+        let prefix = format!("rollback-{}", uuid::Uuid::new_v4());
+        let ttl = Duration::from_secs(30);
+        let handle = service.backend(&prefix, ttl, 8).await;
+        handle.set("key".into(), vec![1]).await.unwrap();
+        let epoch = handle.write_epoch();
+        let barrier = service.quiesce_value_backends(Duration::from_secs(5)).await.unwrap();
+        assert!(handle.get("key").await.is_err());
+        let new_prefix = format!("{prefix}-new");
+        let mut construction = Box::pin(service.backend(&new_prefix, ttl, 8));
+        assert!(std::future::Future::poll(construction.as_mut(), &mut std::task::Context::from_waker(std::task::Waker::noop())).is_pending());
+        assert_eq!(service.shared_backend_registry_len(), 1);
+        assert!(Arc::ptr_eq(&handle, &service.backend(&prefix, ttl, 8).await));
+        drop(barrier);
+        assert!(construction.await.health().await.is_ok());
+        assert_eq!(handle.get("key").await.unwrap(), Some(vec![1]));
+        assert_eq!(handle.write_epoch(), epoch);
+        assert_eq!(service.shared_backend_registry_len(), 2);
+    }
+
+    #[tokio::test]
+    async fn invalidation_waits_for_rollback_instead_of_leaving_old_bytes() {
+        let service = CacheService::from_mode(CacheDeploymentMode::Memory, None);
+        let prefix = format!("rollback-invalidate-{}", uuid::Uuid::new_v4());
+        let handle = service.backend(&prefix, Duration::from_secs(30), 8).await;
+        handle.set("key".into(), vec![1]).await.unwrap();
+        let barrier = service.quiesce_value_backends(Duration::from_secs(5)).await.unwrap();
+        let mut invalidation = Box::pin(handle.invalidate("key"));
+        assert!(std::future::Future::poll(invalidation.as_mut(), &mut std::task::Context::from_waker(std::task::Waker::noop())).is_pending());
+        drop(barrier);
+        invalidation.await.unwrap();
+        assert_eq!(handle.get("key").await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn memory_activation_replaces_all_targets_and_fences_old_loads() {
+        let service = CacheService::from_mode(CacheDeploymentMode::Memory, None);
+        let clone = service.clone();
+        let prefix = format!("memory-activation-{}", uuid::Uuid::new_v4());
+        let ttl = Duration::from_secs(30);
+        let first = service.backend(&prefix, ttl, 8).await;
+        let second = clone.backend_weighted(&prefix, ttl, 4096).await;
+        let epoch = first.write_epoch().unwrap();
+        let second_epoch = second.write_epoch().unwrap();
+        first.set("key".into(), vec![1]).await.unwrap();
+        second.set("key".into(), vec![2]).await.unwrap();
+        let bus = service.invalidations().subscribe_local();
+        let candidate = clone.prepare_value_backend_target(CacheDeploymentMode::Memory, None).await.unwrap();
+        let stale = service.prepare_value_backend_target(CacheDeploymentMode::Memory, None).await.unwrap();
+        let (started_tx, started_rx) = oneshot::channel();
+        let (release_tx, release_rx) = oneshot::channel();
+        let loading = {
+            let service = clone.clone();
+            let backend = first.clone();
+            tokio::spawn(async move {
+                service.load_or_fill(backend, "miss", None, || async {
+                    started_tx.send(()).unwrap();
+                    release_rx.await.unwrap();
+                    Ok(vec![3])
+                }).await
+            })
+        };
+        started_rx.await.unwrap();
+        assert_eq!(service.activate_memory_value_backend_target(candidate, Duration::from_secs(5)).await.unwrap(), 2);
+        assert!(Arc::ptr_eq(&first, &clone.backend(&prefix, ttl, 8).await));
+        assert!(Arc::ptr_eq(&second, &clone.backend_weighted(&prefix, ttl, 4096).await));
+        assert!(bus.same_channel(&clone.invalidations().subscribe_local()));
+        assert_eq!(first.get("key").await.unwrap(), None);
+        assert_eq!(second.get("key").await.unwrap(), None);
+        assert_ne!(first.write_epoch().unwrap().activation, epoch.activation);
+        assert_ne!(second.write_epoch().unwrap().activation, second_epoch.activation);
+        first.set("key".into(), vec![1]).await.unwrap();
+        assert_eq!(first.compare_and_set_at_epoch(Some(epoch), "key", &[1], vec![9], None).await.unwrap(), CacheCompareAndSetOutcome::Mismatch);
+        release_tx.send(()).unwrap();
+        assert!(loading.await.unwrap().is_err());
+        assert_eq!(first.get("miss").await.unwrap(), None);
+        assert!(service.activate_memory_value_backend_target(stale, Duration::from_secs(5)).await.is_err());
+        assert_eq!(first.get("key").await.unwrap(), Some(vec![1]));
+    }
+
+    #[tokio::test]
+    async fn memory_activation_failure_or_timeout_preserves_all_old_targets() {
+        let service = CacheService::from_mode(CacheDeploymentMode::Memory, None);
+        let prefix = format!("failed-activation-{}", uuid::Uuid::new_v4());
+        let ttl = Duration::from_secs(30);
+        let handle = service.backend(&prefix, ttl, 8).await;
+        handle.set("key".into(), vec![1]).await.unwrap();
+        let epoch = handle.write_epoch();
+        let candidate = service.prepare_value_backend_target(CacheDeploymentMode::Memory, None).await.unwrap();
+        let admission = service.value_backend_admission();
+        let admitted = admission.admit().unwrap();
+        assert!(service.activate_memory_value_backend_target(candidate, Duration::from_millis(1)).await.is_err());
+        drop(admitted);
+        assert_eq!(handle.write_epoch(), epoch);
+        assert_eq!(handle.get("key").await.unwrap(), Some(vec![1]));
+
+        // The existing factory rejects an empty generation namespace. A
+        // retained unhealthy target must prevent partial replacement.
+        let unhealthy = service.backend("", ttl, 8).await;
+        assert!(unhealthy.health().await.is_err());
+        let candidate = service.prepare_value_backend_target(CacheDeploymentMode::Memory, None).await.unwrap();
+        assert!(service.activate_memory_value_backend_target(candidate, Duration::from_secs(5)).await.is_err());
+        assert_eq!(handle.write_epoch(), epoch);
+        assert_eq!(handle.get("key").await.unwrap(), Some(vec![1]));
+        drop(unhealthy);
+        service.clear_shared_backends();
+        let candidate = service.prepare_value_backend_target(CacheDeploymentMode::Memory, None).await.unwrap();
+        assert_eq!(service.activate_memory_value_backend_target(candidate, Duration::from_secs(5)).await.unwrap(), 1);
+        assert_eq!(handle.get("key").await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn memory_activation_rejects_foreign_candidates_and_retired_runtime() {
+        let service = CacheService::from_mode(CacheDeploymentMode::Memory, None);
+        let other = CacheService::from_mode(CacheDeploymentMode::Memory, None);
+        let foreign = other.prepare_value_backend_target(CacheDeploymentMode::Memory, None).await.unwrap();
+        assert!(service.activate_memory_value_backend_target(foreign, Duration::from_secs(5)).await.is_err());
+        let candidate = service.prepare_value_backend_target(CacheDeploymentMode::Memory, None).await.unwrap();
+        service.retire_value_backends();
+        assert!(service.activate_memory_value_backend_target(candidate, Duration::from_secs(5)).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn invalidation_clones_share_the_resolved_target_without_fallback() {
+        // No connection is needed: an explicitly required but missing Redis
+        // target must remain unavailable to every clone, while local delivery
+        // preserves the existing invalidation contract.
+        let service = CacheService::from_resolved_mode(
+            CacheDeploymentMode::Redis, None, CacheBackendOptions::default(),
+        );
+        let clone = service.clone();
+        let bus = clone.invalidations();
+        assert!(Arc::ptr_eq(service.resolved_target(), &bus.target));
+        let mut local = service.invalidations().subscribe_local();
+        let message = CacheInvalidationMessage::new("target.identity", "key");
+        assert!(matches!(bus.publish(message.clone()).await,
+            Err(CacheInvalidationError::SharedTransport { .. })));
+        assert_eq!(local.try_recv().unwrap(), message);
+    }
+
+    #[tokio::test]
     async fn candidate_preparation_does_not_replace_serving_state() {
         let service = CacheService::from_mode(CacheDeploymentMode::Memory, None);
         let prefix = format!("candidate-{}", uuid::Uuid::new_v4());
@@ -2086,6 +2453,7 @@ mod tests {
             .await.unwrap();
         assert_eq!(candidate.deployment_mode(), CacheDeploymentMode::Memory);
         assert!(!candidate.redis_required());
+        assert_eq!(candidate.redis_validation(), None);
         assert_eq!(service.deployment_mode(), CacheDeploymentMode::Memory);
         assert_eq!(service.shared_backend_registry_len(), 1);
         assert_eq!(service.shared_backend_construction_count(), 1);
@@ -2164,7 +2532,7 @@ mod tests {
         assert!(second.set_at_epoch(Some(old_epoch), "key".into(), b"old".to_vec(), None).await.is_err());
         assert_eq!(
             second.compare_and_set_at_epoch(Some(old_epoch), "key", b"same", b"old".to_vec(), None).await.unwrap(),
-            rustok_core::CacheCompareAndSetOutcome::Mismatch
+            rustok_cache_ports::CacheCompareAndSetOutcome::Mismatch
         );
         assert_eq!(second.get("key").await.unwrap(), Some(b"same".to_vec()));
         assert!(service.wait_for_retired_value_backends().await.is_err());

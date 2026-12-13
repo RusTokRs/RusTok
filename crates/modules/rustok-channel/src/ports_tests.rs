@@ -5,6 +5,7 @@ struct SelectedChannelProvider {
     projection: Option<ChannelReadProjection>,
     requests: Mutex<Vec<ChannelReadRequest>>,
     failure: bool,
+    pending: bool,
 }
 
 #[async_trait]
@@ -15,6 +16,9 @@ impl ChannelReadPort for SelectedChannelProvider {
         request: ChannelReadRequest,
     ) -> Result<Option<ChannelReadProjection>, PortError> {
         self.requests.lock().unwrap().push(request);
+        if self.pending {
+            return std::future::pending().await;
+        }
         if self.failure {
             Err(PortError::unavailable(
                 "channel.test_unavailable",
@@ -79,6 +83,7 @@ fn fixture() -> (PortContext, SelectedChannelProvider, Uuid) {
             projection: Some(projection),
             requests: Mutex::new(Vec::new()),
             failure: false,
+            pending: false,
         },
         channel_id,
     )
@@ -181,6 +186,34 @@ async fn foreign_or_inactive_projection_never_becomes_a_global_scope() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn selected_owner_cannot_outlive_the_read_budget() {
+    let (context, mut provider, id) = fixture();
+    provider.pending = true;
+    let error = provider
+        .read_selected_channel(
+            context.with_deadline(std::time::Duration::from_millis(5)),
+            Some(id),
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind, PortErrorKind::Timeout);
+    assert_eq!(error.code, "port.deadline_exceeded");
+    assert_eq!(provider.requests.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn selected_owner_rejects_a_contradictory_publication_status() {
+    let (context, mut provider, id) = fixture();
+    provider.projection.as_mut().unwrap().detail.channel.status = crate::ChannelStatus::Inactive;
+    let error = provider
+        .read_selected_channel(context, Some(id), None)
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind, PortErrorKind::InvariantViolation);
+}
+
 #[tokio::test]
 async fn missing_or_failed_selected_owner_never_tries_another_provider_or_default() {
     let (context, mut provider, id) = fixture();
@@ -264,6 +297,7 @@ async fn setup_db_for_port_tests() -> sea_orm::DatabaseConnection {
             slug TEXT NOT NULL,
             app_type TEXT NOT NULL DEFAULT 'machine',
             is_active BOOLEAN NOT NULL DEFAULT 1,
+            revoked_at TEXT NULL,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )
@@ -348,6 +382,48 @@ async fn channel_service_read_port_reads_channel_by_all_selectors() {
         .await
         .unwrap();
 
+    let public_port = crate::in_process_public_module_read_port(db.clone());
+    {
+        use rustok_channel_ports::{
+            CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleSelector, ReadChannelPublicModule,
+        };
+        let context = PortContext::new(
+            tenant_id.to_string(),
+            PortActor::service("public-reader"),
+            "en",
+            "public-module-read-test",
+        )
+        .with_claim(CHANNEL_PUBLIC_MODULE_READ_CLAIM)
+        .with_deadline(std::time::Duration::from_secs(5));
+        let request = |channel| ReadChannelPublicModule {
+            channel,
+            module_slug: "pages".into(),
+        };
+        assert_eq!(
+            public_port
+                .is_public_module_available(context.clone(), request(ChannelPublicModuleSelector::Id(Uuid::nil())))
+                .await
+                .unwrap_err()
+                .kind,
+            PortErrorKind::Validation
+        );
+        assert_eq!(
+            public_port
+                .is_public_module_available(context.clone(), request(ChannelPublicModuleSelector::Id(foreign_channel.id)))
+                .await
+                .unwrap_err()
+                .kind,
+            PortErrorKind::NotFound
+        );
+        assert!(!public_port
+            .is_public_module_available(context.clone(), request(ChannelPublicModuleSelector::Slug("unknown".into())))
+            .await
+            .unwrap());
+        assert!(public_port
+            .is_public_module_available(context, request(ChannelPublicModuleSelector::Slug(" STOREFRONT ".into())))
+            .await
+            .unwrap());
+    }
     let port = in_process_channel_read_port(db);
     let context = PortContext::new(
         tenant_id.to_string(),

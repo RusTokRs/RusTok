@@ -290,6 +290,13 @@ pub(crate) fn map_transition_coordinator_error(error: TransitionCoordinatorError
                 },
             )
         }
+        TransitionCoordinatorError::ObservationWindowElapsed => {
+            FieldError::new("Transition observation window elapsed; reload the transition")
+                .extend_with(|_, extensions| {
+                    extensions.set("code", "OBSERVATION_WINDOW_ELAPSED");
+                    extensions.set("retryable_issue", false);
+                })
+        }
         TransitionCoordinatorError::InvalidStateTransition { from, to } => FieldError::new(
             format!("Invalid state transition from {from} to {to}"),
         )

@@ -4,13 +4,14 @@ set -euo pipefail
 umask 077
 
 if [[ ${1:-} == --help && $# == 1 ]]; then
-  printf '%s\n' 'Usage: bash scripts/verify/run-index-m8-evidence.sh [--price | --inventory | --scale | --commerce-load]' \
+  printf '%s\n' 'Usage: bash scripts/verify/run-index-m8-evidence.sh [--price | --inventory | --scale | --commerce-load | --acceptance]' \
     'Uses a temporary PostgreSQL cluster (initdb, pg_ctl, psql), or the explicitly' \
     'supplied RUSTOK_INDEX_TEST_DATABASE_URL for a disposable PostgreSQL database.' \
     'Without an option, runs commerce and independent-store checks on disposable PostgreSQL.' \
     'Runs the Inventory source-history checks with Node.js unless using --price.' \
     'For an explicit test URL, full runs also require CREATE DATABASE on that stand.' \
     '--commerce-load adds parallel Product/Pricing/Inventory/Marketplace cursor journeys.' \
+    '--acceptance runs the full commerce suite, cursor load and 100k-row benchmark together.' \
     '--scale also runs the 100k-row Index storage benchmark on temporary PostgreSQL.' \
     'Logs: target/verification/index-m8-*/ (override RUSTOK_INDEX_M8_OUTPUT_DIR).'
   exit 0
@@ -28,6 +29,7 @@ case "${1:-}" in
   --inventory) scope=inventory ;;
   --scale) scope=commerce; bench=true ;;
   --commerce-load) scope=commerce; commerce_load=true ;;
+  --acceptance) scope=commerce; commerce_load=true; bench=true ;;
   *) echo 'Unexpected argument; use --help.' >&2; exit 2 ;;
 esac
 
@@ -84,7 +86,7 @@ done
 unset DATABASE_URL RUSTOK_INVENTORY_INDEX_DATABASE_URL
 if [[ ${RUSTOK_INDEX_TEST_DATABASE_URL+x} ]]; then
   if [[ $bench == true ]]; then
-    echo '--scale requires the runner to create its own disposable PostgreSQL cluster.' >&2
+    echo '--scale and --acceptance require the runner to create its own disposable PostgreSQL cluster.' >&2
     exit 2
   fi
   case "$RUSTOK_INDEX_TEST_DATABASE_URL" in
@@ -144,13 +146,17 @@ run_phase() {
 }
 
 if [[ $scope != inventory ]]; then
+  run_phase 'Index owner contract checks' index-ports \
+    cargo test --locked -p rustok-index-ports --lib -- --test-threads=1
+  run_phase 'Index native source boundary on the host' native-source-contract \
+    cargo test --locked -p rustok-index --test native_source_contract -- --test-threads=1
   run_phase 'Index core checks' index-core \
     cargo test --locked -p rustok-index --lib -- --test-threads=1
   run_phase 'Index versus reference on PostgreSQL' postgres-reference \
     cargo test --locked -p rustok-index --lib postgres_reference_equivalence_tests -- --ignored --test-threads=1
   price_features=mod-pricing,mod-region
   if [[ $scope == commerce ]]; then
-    price_features+=,mod-inventory,mod-marketplace_listing
+    price_features+=,mod-inventory,mod-marketplace_listing,mod-commerce
   fi
   price_args=(--skip postgres_full_commerce_query_under_bounded_load)
   if [[ $commerce_load == true ]]; then

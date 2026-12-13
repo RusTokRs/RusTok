@@ -56,6 +56,7 @@ members = [
     "crates/modules/rustok-channel/admin",
     "crates/modules/rustok-channel/ports",
     "crates/modules/rustok-index/admin",
+    "crates/modules/rustok-index/ports",
     "crates/modules/rustok-blog/cli",
     "crates/modules/rustok-blog/ports",
     "crates/modules/rustok-media/ports",
@@ -96,6 +97,7 @@ members = [
     "crates/modules/rustok-marketplace-listing/admin",
     "crates/modules/rustok-brand/admin",
     "crates/modules/rustok-cache/admin",
+    "crates/modules/rustok-cache/ports",
     "crates/modules/rustok-product-relations/admin",
     "crates/modules/rustok-product-bundles/admin",
     "crates/modules/rustok-party/admin",
@@ -302,6 +304,7 @@ any_spawner = { version = "0.3", default-features = false }
 send_wrapper = { version = "0.6", features = ["futures"] }
 object_store = { version = "0.14.1", default-features = false, features = ["fs", "tokio", "cloud-base"] }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "avif", "gif"] }
+tiff = "0.11.3"
 fast_image_resize = { version = "6.0.0", features = ["image"] }
 mozjpeg-rs = "0.9.2"
 oxipng = { version = "10.1.1", default-features = false }
@@ -420,6 +423,7 @@ rustok-page-builder = { path = "crates/modules/rustok-page-builder" }
 rustok-taxonomy = { path = "crates/modules/rustok-taxonomy" }
 rustok-taxonomy-ports = { path = "crates/modules/rustok-taxonomy/ports" }
 rustok-index = { path = "crates/modules/rustok-index" }
+rustok-index-ports = { path = "crates/modules/rustok-index/ports" }
 rustok-search = { path = "crates/modules/rustok-search" }
 rustok-seo = { path = "crates/modules/rustok-seo", default-features = false }
 rustok-seo-targets = { path = "crates/libs/rustok-seo-targets", default-features = false }
@@ -470,6 +474,7 @@ rustok-ui-transport = { path = "crates/ui/rustok-ui-transport" }
 leptos-ui-routing = { path = "crates/ui/leptos-ui-routing" }
 rustok-cache = { path = "crates/modules/rustok-cache" }
 rustok-cache-admin = { path = "crates/modules/rustok-cache/admin" }
+rustok-cache-ports = { path = "crates/modules/rustok-cache/ports" }
 rustok-channel = { path = "crates/modules/rustok-channel" }
 rustok-channel-ports = { path = "crates/modules/rustok-channel/ports" }
 rustok-email = { path = "crates/modules/rustok-email" }

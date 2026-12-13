@@ -235,7 +235,7 @@ requireMarkers('apps/server/src/services/index_replay_shadow_transport.rs', [
   'self.operator.run_shadow(context, request).await?',
   'codec.seal(&scope, cursor, Utc::now(), keyring.lifetime())',
 ]);
-requireMarkers('crates/modules/rustok-index/src/application/source_registry.rs', [
+requireMarkers('crates/modules/rustok-index/ports/src/source.rs', [
   'const MAX_LOAD_KEYS: usize = 256;',
   'pub struct IndexSourceLoadRequest',
   'IndexSourceError::EmptyLoadKeys',

@@ -294,6 +294,7 @@ pub struct StorefrontPricingPrice {
 pub(crate) struct PriceResolutionBatch {
     pub context: PriceResolutionContext,
     pub resolved_at: chrono::DateTime<chrono::Utc>,
+    pub valid_before: Option<chrono::DateTime<chrono::Utc>>,
     pub prices: Vec<(Uuid, Option<ResolvedPrice>)>,
 }
 

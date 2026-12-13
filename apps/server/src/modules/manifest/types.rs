@@ -487,6 +487,14 @@ pub enum ManifestError {
     VersionUnchanged(String, String),
     #[error("Version must not be empty")]
     InvalidVersion,
+    #[error("Module '{0}' has no verified package version")]
+    MissingModulePackageVersion(String),
+    #[error("Module '{slug}' version '{requested}' is unavailable; the selected package declares '{available}'")]
+    RequestedModuleVersionUnavailable {
+        slug: String,
+        requested: String,
+        available: String,
+    },
     #[error("modules.toml entries are not available in ModuleRegistry: {0}")]
     MissingInRegistry(String),
     #[error("ModuleRegistry contains entries not declared by modules.toml: {0}")]

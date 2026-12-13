@@ -2506,11 +2506,11 @@ try {
       ".recovery_plan(tenant_id, operation_id)",
     ) ||
     !serverLifecycleSource.includes(
-      ".failed_recovery_plans(tenant_id, module_slug)",
+      ".failed_recovery_plans(tenant_id, module_slug, limit)",
     )
   ) {
     fail(
-      "server lifecycle recovery reads must use tenant-bound ModuleLifecycleDbWriter methods",
+      "server lifecycle recovery reads must use the tenant-bound Modules control plane",
     );
   }
 
@@ -2525,7 +2525,10 @@ try {
     !recoverySource.includes("pub context: ModuleCommandContext,") ||
     !recoverySource.includes("context: &ModuleCommandContext,") ||
     !recoverySource.includes(
-      "request.context.tenant_id != Some(plan.tenant_id)",
+      "module_operation_recovery_plan(db, tenant_id, request.operation_id)",
+    ) ||
+    !recoverySource.includes(
+      "ModuleOperationJournal::find_for_tenant(&snapshot, tenant_id, operation_id)",
     ) ||
     !staticLifecycleJournal.includes("pub trace_id: Option<String>,") ||
     !staticLifecycleJournal.includes("existing.expected_revision != request.expected_revision") ||

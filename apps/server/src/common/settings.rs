@@ -525,6 +525,7 @@ pub enum TenantSettingsError {
         enabled: bool,
     },
     InvalidHeaderName(String),
+    ChannelSelectorHeaderReserved(String),
     MissingSubdomainBaseDomain,
     FallbackRequiresDevelopmentProfile,
     FallbackRequiresHeaderMode,
@@ -541,6 +542,10 @@ impl std::fmt::Display for TenantSettingsError {
             Self::InvalidHeaderName(value) => {
                 write!(formatter, "rustok.tenant.header_name `{value}` is not a valid HTTP header name")
             }
+            Self::ChannelSelectorHeaderReserved(value) => write!(
+                formatter,
+                "rustok.tenant.header_name `{value}` is reserved for Channel selection, not Tenant routing"
+            ),
             Self::MissingSubdomainBaseDomain => formatter.write_str(
                 "rustok.tenant.base_domains must contain at least one domain when resolution=subdomain",
             ),
@@ -580,8 +585,15 @@ impl TenantSettings {
             return Ok(());
         }
 
-        axum::http::HeaderName::from_bytes(self.header_name.as_bytes())
+        let header = axum::http::HeaderName::from_bytes(self.header_name.as_bytes())
             .map_err(|_| TenantSettingsError::InvalidHeaderName(self.header_name.clone()))?;
+        if self.resolution == TenantResolutionMode::Header
+            && matches!(header.as_str(), "x-channel-id" | "x-channel-slug")
+        {
+            return Err(TenantSettingsError::ChannelSelectorHeaderReserved(
+                self.header_name.clone(),
+            ));
+        }
 
         if self.resolution == TenantResolutionMode::Subdomain && self.base_domains.is_empty() {
             return Err(TenantSettingsError::MissingSubdomainBaseDomain);
@@ -3025,6 +3037,20 @@ mod tests {
             }))
             .is_err()
         );
+    }
+
+    #[test]
+    fn tenant_header_policy_cannot_reuse_channel_selectors() {
+        let mut settings = TenantSettings::default();
+        for header in ["X-Channel-ID", "x-channel-id", "X-CHANNEL-SLUG", "x-channel-slug"] {
+            settings.header_name = header.to_owned();
+            assert_eq!(
+                settings.validate(),
+                Err(TenantSettingsError::ChannelSelectorHeaderReserved(header.to_owned()))
+            );
+        }
+        settings.header_name = "X-Workspace-ID".into();
+        assert!(settings.validate().is_ok());
     }
 
     #[test]

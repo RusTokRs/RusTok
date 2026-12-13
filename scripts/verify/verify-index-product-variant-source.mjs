@@ -46,6 +46,10 @@ requireMarkers('crates/modules/rustok-product/src/variant_replay_port.rs', [
   'row.variant_id = ANY($2::uuid[])',
 ]);
 const source = requireMarkers(sourcePath, [
+  'use rustok_index_ports::{',
+  'mod registration {',
+  'pub(crate) use registration::register;',
+  'live_variant_preserves_typed_fields_in_the_registered_schema',
   'PRODUCT_VARIANT_INDEX_SOURCE: &str = "product-variant-postgres-primary"',
   'PRODUCT_VARIANT_EVENT_DOMAIN: &str = "rustok-product.product-variant-replay"',
   'fn product_variant_schema()',

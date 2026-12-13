@@ -33,7 +33,7 @@ export interface MediaUsage {
 }
 
 export function formatBytes(bytes: number): string {
-  if (bytes < 0) return '0 B';
+  if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   if (bytes < 1024 * 1024 * 1024)
@@ -72,13 +72,34 @@ function requireTenantId(opts: GqlOpts): string {
   return opts.tenantId;
 }
 
+interface MediaPagination {
+  page?: number;
+  perPage?: number;
+  publicImagesOnly?: boolean;
+  filenameSearch?: string;
+}
+
+function normalizePagination(pagination: MediaPagination) {
+  const requestedPage = pagination.page ?? 1;
+  const requestedLimit = pagination.perPage ?? 24;
+  if (!Number.isSafeInteger(requestedPage) || !Number.isSafeInteger(requestedLimit)) {
+    throw new Error('Invalid Media pagination');
+  }
+  const page = Math.max(1, requestedPage);
+  const limit = Math.min(100, Math.max(1, requestedLimit));
+  const offset = (page - 1) * limit;
+  if (!Number.isSafeInteger(offset + limit)) {
+    throw new Error('Invalid Media pagination');
+  }
+  return { page, limit, offset };
+}
+
 export async function listMedia(
   opts: GqlOpts = {},
-  pagination: { page?: number; perPage?: number; publicImagesOnly?: boolean; filenameSearch?: string } = {}
+  pagination: MediaPagination = {}
 ): Promise<MediaListResponse> {
   const tenantId = requireTenantId(opts);
-  const page = Math.max(1, pagination.page ?? 1);
-  const limit = Math.min(100, Math.max(1, pagination.perPage ?? 24));
+  const { limit, offset } = normalizePagination(pagination);
   const filenameSearch = pagination.filenameSearch?.trim();
   const data = await graphqlRequest<
     { tenantId: string; pagination: { offset: number; limit: number }; publicImagesOnly?: boolean; filenameSearch?: string },
@@ -87,7 +108,7 @@ export async function listMedia(
     MEDIA_LIST_QUERY,
     {
       tenantId,
-      pagination: { offset: (page - 1) * limit, limit },
+      pagination: { offset, limit },
       ...(pagination.publicImagesOnly ? { publicImagesOnly: true } : {}),
       ...(filenameSearch ? { filenameSearch } : {}),
     },
@@ -95,7 +116,31 @@ export async function listMedia(
     opts.tenantSlug,
     { expectedSessionId: opts.expectedSessionId }
   );
-  return data.media;
+  const library = data.media;
+  if (!Array.isArray(library?.items) || !Number.isSafeInteger(library.total)
+    || library.total < 0 || library.items.length > limit
+    || library.items.some((item) => !item || typeof item.id !== 'string' || !item.id
+      || typeof item.tenantId !== 'string'
+      || item.tenantId.toLowerCase() !== tenantId.toLowerCase())) {
+    throw new Error('Invalid Media library response');
+  }
+  return library;
+}
+
+/** Correct an out-of-range request with one fresh owner read, keeping the same filters. */
+export async function loadMediaPage(
+  opts: GqlOpts,
+  pagination: MediaPagination
+): Promise<{ page: number; library: MediaListResponse }> {
+  const { page, limit, offset } = normalizePagination(pagination);
+  const library = await listMedia(opts, { ...pagination, page, perPage: limit });
+  if (page > 1 && offset >= library.total) {
+    return {
+      page: 1,
+      library: await listMedia(opts, { ...pagination, page: 1, perPage: limit })
+    };
+  }
+  return { page, library };
 }
 
 export async function mediaUsage(opts: GqlOpts = {}): Promise<MediaUsage> {
@@ -104,7 +149,12 @@ export async function mediaUsage(opts: GqlOpts = {}): Promise<MediaUsage> {
     { tenantId: string },
     { mediaUsage: MediaUsage }
   >(MEDIA_USAGE_QUERY, { tenantId }, opts.token, opts.tenantSlug, { expectedSessionId: opts.expectedSessionId });
-  return data.mediaUsage;
+  const usage = data.mediaUsage;
+  if (!usage || !Number.isSafeInteger(usage.fileCount) || usage.fileCount < 0
+    || !Number.isSafeInteger(usage.totalBytes) || usage.totalBytes < 0) {
+    throw new Error('Invalid Media usage response');
+  }
+  return usage;
 }
 
 export async function deleteMedia(
@@ -116,5 +166,8 @@ export async function deleteMedia(
     { tenantId: string; id: string },
     { deleteMedia: boolean }
   >(DELETE_MEDIA_MUTATION, { tenantId, id }, opts.token, opts.tenantSlug, { expectedSessionId: opts.expectedSessionId });
+  if (typeof data.deleteMedia !== 'boolean') {
+    throw new Error('Invalid Media deletion response');
+  }
   return data.deleteMedia;
 }

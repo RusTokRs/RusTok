@@ -1,0 +1,23 @@
+[package]
+name = "rustok-backup-archive"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Offline packing and verification of RusTok platform backup archives"
+
+[dependencies]
+anyhow.workspace = true
+hex.workspace = true
+futures-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rustok-storage.workspace = true
+tokio.workspace = true
+sha2.workspace = true
+tar = { version = "0.4.46", default-features = false }
+tempfile = "3.27"
+
+[lints]
+workspace = true

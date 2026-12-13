@@ -352,9 +352,9 @@ fn trusted_context<T>(
             "trusted media authority tenant cannot be empty",
         ));
     }
-    if let Ok(tenant_uuid) = Uuid::parse_str(authority.tenant_id.trim())
-        && tenant_uuid.is_nil()
-    {
+    let tenant_uuid = Uuid::parse_str(authority.tenant_id.trim())
+        .map_err(|_| Status::unauthenticated("trusted media authority tenant must be a UUID"))?;
+    if tenant_uuid.is_nil() {
         return Err(Status::unauthenticated(
             "trusted media authority tenant cannot be nil UUID",
         ));
@@ -389,10 +389,10 @@ fn decode_context(value: &[u8]) -> Result<PortContext, Status> {
 }
 
 fn decode_input<T: DeserializeOwned>(value: &[u8]) -> Result<T, Status> {
-    serde_json::from_slice(value).map_err(|error| {
+    serde_json::from_slice(value).map_err(|_| {
         port_error_to_status(PortError::validation(
             "media.transport_invalid_json",
-            error.to_string(),
+            "invalid Media gRPC request JSON",
         ))
     })
 }
@@ -415,10 +415,10 @@ fn parse_id(value: &str) -> Result<Uuid, Status> {
 }
 
 fn json_response<T: Serialize>(value: &T) -> Result<Response<JsonResponse>, Status> {
-    let output_json = serde_json::to_vec(value).map_err(|error| {
+    let output_json = serde_json::to_vec(value).map_err(|_| {
         port_error_to_status(PortError::invariant_violation(
             "media.transport_encode",
-            error.to_string(),
+            "Media gRPC response encoding failed",
         ))
     })?;
     Ok(Response::new(JsonResponse { output_json }))
@@ -450,6 +450,28 @@ mod tests {
         assert!(parse_id(&Uuid::nil().to_string()).is_err());
         assert!(parse_id("not-a-uuid").is_err());
         assert!(parse_id(&Uuid::new_v4().to_string()).is_ok());
+    }
+
+    #[test]
+    fn invalid_transport_json_does_not_echo_request_content() {
+        let error = super::decode_input::<u64>(br#""private diagnostic""#).unwrap_err();
+        assert_eq!(error.code(), tonic::Code::InvalidArgument);
+        assert!(!error.message().contains("private diagnostic"));
+        let typed: rustok_api::PortError = serde_json::from_slice(error.details()).unwrap();
+        assert_eq!(typed.code, "media.transport_invalid_json");
+        assert!(!typed.message.contains("private diagnostic"));
+    }
+
+    #[test]
+    fn non_uuid_trusted_tenant_is_rejected() {
+        let actor = PortActor::service("test");
+        let mut request = Request::new(());
+        request.extensions_mut().insert(
+            TrustedMediaAuthority::new("tenant-slug", actor.clone())
+                .allow_operation(MediaGrpcOperation::GetAsset),
+        );
+        let context = PortContext::new("tenant-slug", actor, "en", "corr-1");
+        assert_eq!(trusted_context(&request, context, MediaGrpcOperation::GetAsset).unwrap_err().code(), tonic::Code::Unauthenticated);
     }
 
     #[test]

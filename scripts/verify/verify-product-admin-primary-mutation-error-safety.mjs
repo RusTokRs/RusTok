@@ -229,7 +229,9 @@ for (const marker of [
 }
 for (const marker of [
   "retained_caller_key(&slot, operation, intent)",
-  "mark_lifecycle_succeeded(slot)",
+  "finish_lifecycle_result(&slot, &idempotency_key, result)",
+  "clear_lifecycle_identity_if_current(slot, idempotency_key)",
+  "identity.clear_if_key_matches(idempotency_key)",
   "product_lifecycle_graphql::create_product(",
 ]) {
   requireText(retry, marker, `${paths.retry}: retained lifecycle idempotency identity`);

@@ -13,9 +13,7 @@ use rustok_inventory::{
     in_process_inventory_reservation_identity_port,
 };
 use rustok_product::CatalogService;
-use rustok_product::dto::{
-    CreateProductInput, CreateVariantInput, PriceInput, ProductTranslationInput,
-};
+use rustok_product::dto::{CreateProductInput, CreateVariantInput, ProductTranslationInput};
 use rustok_test_utils::{db::setup_test_db, helpers::unique_slug, mock_transactional_event_bus};
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter};
 use std::str::FromStr;
@@ -56,13 +54,8 @@ async fn create_test_product(catalog: &CatalogService, tenant_id: Uuid) -> (Uuid
             shipping_profile_slug: None,
             axis_values: vec![],
             attribute_values: vec![],
-            prices: vec![PriceInput {
-                currency_code: "USD".to_string(),
-                channel_id: None,
-                channel_slug: None,
-                amount: Decimal::from_str("99.99").unwrap(),
-                compare_at_amount: None,
-            }],
+            // The fixture exercises Inventory, so it does not issue a Pricing command.
+            prices: vec![],
             inventory_quantity: 0,
             inventory_policy: "deny".to_string(),
             weight: Some(Decimal::from_str("1.5").unwrap()),

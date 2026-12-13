@@ -50,7 +50,8 @@ mod weighted;
 #[cfg(test)]
 mod contract_tests;
 
-pub use backend_target::PreparedCacheTarget;
+pub use backend_lifecycle::ValueBackendQuiescence;
+pub use backend_target::{CandidateRedisValidation, PreparedCacheTarget};
 pub use module::CacheModule;
 pub use settings::{
     CacheDeploymentMode, CacheSettings, DEFAULT_CACHE_MODE, DEFAULT_REDIS_DB, DEFAULT_REDIS_HOST, DEFAULT_REDIS_MODE,
@@ -131,7 +132,6 @@ pub use refresh::{
     CacheRefreshLoadOptions, CacheRefreshSchedule, CacheRefreshStats, MAX_CACHE_REFRESH_KEY_BYTES,
     StaleWhileRevalidateResult,
 };
-pub use rustok_core::CacheCompareAndSetOutcome;
 pub use service::{
     CacheBackendOperationError, CacheBackendOptions, CacheHealthReport, CacheInvalidationError,
     CacheInvalidationMessage, CacheInvalidationMessageError, CacheInvalidationOutcome,

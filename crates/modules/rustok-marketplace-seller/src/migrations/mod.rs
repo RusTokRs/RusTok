@@ -5,6 +5,7 @@ mod m20260718_000004_backfill_seller_legacy_prose;
 mod m20260721_000005_drop_seller_legacy_prose_columns;
 mod m20260913_000006_add_seller_translation_target;
 mod m20261209_000007_order_seller_translation_change_commits;
+mod m20261212_000008_add_seller_buyer_revision;
 
 use sea_orm_migration::MigrationTrait;
 
@@ -17,6 +18,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20260721_000005_drop_seller_legacy_prose_columns::Migration),
         Box::new(m20260913_000006_add_seller_translation_target::Migration),
         Box::new(m20261209_000007_order_seller_translation_change_commits::Migration),
+        Box::new(m20261212_000008_add_seller_buyer_revision::Migration),
     ]
 }
 

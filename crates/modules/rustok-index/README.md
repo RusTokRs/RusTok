@@ -7,6 +7,11 @@
 one root operation for an admitted request. The module also owns a PostgreSQL
 store for reads that justify maintained copies of entities and links.
 
+Native source contracts live in [`rustok-index-ports`](ports/README.md). The
+Index runtime owns trusted registration, storage, query execution and replay
+orchestration. The package split is not evidence of serving readiness or
+support for a new transport.
+
 **Today** the filtered storefront list uses [Direct](src/application/query_graph.rs).
 [Distribution](../rustok-distribution/src/product_index/storefront_query_graph_direct.rs)
 calls the selected Product port once, locally or over gRPC. Product already

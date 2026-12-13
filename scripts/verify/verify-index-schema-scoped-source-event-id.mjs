@@ -18,7 +18,7 @@ const requireMarkers = (relative, markers) => {
   return source;
 };
 
-const helperPath = 'crates/modules/rustok-index/src/application/source_event_id.rs';
+const helperPath = 'crates/modules/rustok-index/ports/src/source_event_id.rs';
 requireMarkers(helperPath, [
   'pub fn derive_index_source_event_id(',
   'pub fn derive_index_schema_source_event_id(',

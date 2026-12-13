@@ -49,7 +49,7 @@ impl MediaCommandProvider {
     }
 
     async fn inventory(&self, request: CommandRequest) -> CliCoreResult<CommandOutcome> {
-        let (tenant_id, limit) = parse_inventory_options(&request)?;
+        let (tenant_id, limit, verify_checksums) = parse_inventory_options(&request)?;
         let host = self.runtime.require_host().map_err(|error| CliCoreError::CommandFailed {
             message: format!("media inventory requires a database runtime: {error}"),
         })?;
@@ -58,8 +58,11 @@ impl MediaCommandProvider {
                 message: format!("failed to initialize media storage: {error}"),
             })?;
         let service = rustok_media::MediaService::new(db_clone(host), storage);
-        let report = service.inventory_storage(tenant_id, limit).await
-            .map_err(|error| CliCoreError::CommandFailed {
+        let report = if verify_checksums {
+            service.verify_storage_checksums(tenant_id, limit).await
+        } else {
+            service.inventory_storage(tenant_id, limit).await
+        }.map_err(|error| CliCoreError::CommandFailed {
                 message: format!("media inventory failed: {error}"),
             })?;
         let data = serde_json::to_value(report).map_err(|error| CliCoreError::CommandFailed {
@@ -168,7 +171,7 @@ pub fn parse_reconcile_options(request: &CommandRequest) -> CliCoreResult<Reconc
     Ok(ReconcileOptions { tenant_id, limit })
 }
 
-fn parse_inventory_options(request: &CommandRequest) -> CliCoreResult<(Uuid, u64)> {
+fn parse_inventory_options(request: &CommandRequest) -> CliCoreResult<(Uuid, u64, bool)> {
     let options = request.args.get("options")
         .and_then(serde_json::Value::as_object)
         .ok_or_else(|| CliCoreError::InvalidInput {
@@ -177,7 +180,16 @@ fn parse_inventory_options(request: &CommandRequest) -> CliCoreResult<(Uuid, u64
     let tenant = parse_optional_tenant_id(options)?.ok_or_else(|| CliCoreError::InvalidInput {
         message: "media inventory requires --tenant-id".to_string(),
     })?;
-    Ok((tenant, parse_reconcile_limit(options)?))
+    let verify_checksums = match options.get("verify_checksums").or_else(|| options.get("verify-checksums")) {
+        None => false,
+        Some(serde_json::Value::Bool(value)) => *value,
+        Some(serde_json::Value::String(value)) if value == "true" => true,
+        Some(serde_json::Value::String(value)) if value == "false" => false,
+        Some(_) => return Err(CliCoreError::InvalidInput {
+            message: "--verify-checksums must be a boolean".to_string(),
+        }),
+    };
+    Ok((tenant, parse_reconcile_limit(options)?, verify_checksums))
 }
 
 fn parse_optional_tenant_id(
@@ -286,7 +298,13 @@ mod tests {
         let tenant = Uuid::new_v4();
         assert_eq!(parse_inventory_options(&request(serde_json::json!({
             "tenant-id": tenant.to_string(), "limit": 3
-        }))).unwrap(), (tenant, 3));
+        }))).unwrap(), (tenant, 3, false));
+        assert_eq!(parse_inventory_options(&request(serde_json::json!({
+            "tenant_id": tenant.to_string(), "verify_checksums": true
+        }))).unwrap(), (tenant, RECONCILIATION_DEFAULT_LIMIT, true));
+        assert!(parse_inventory_options(&request(serde_json::json!({
+            "tenant_id": tenant.to_string(), "verify_checksums": "typo"
+        }))).is_err());
     }
 
     #[test]

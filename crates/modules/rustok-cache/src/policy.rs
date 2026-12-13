@@ -2,7 +2,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rustok_core::CacheBackend;
+use rustok_cache_ports::CacheBackend;
 
 use crate::{CacheLoadResult, CacheService};
 

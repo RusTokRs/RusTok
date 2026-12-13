@@ -169,6 +169,20 @@ pub async fn fetch_module_composition_snapshot(
     Ok(response.module_composition_snapshot)
 }
 
+pub async fn fetch_module_deployment(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+) -> Result<Option<rustok_api::module_composition::ModuleDeploymentView>, ApiError> {
+    let response: ModuleDeploymentResponse = request(
+        MODULE_DEPLOYMENT_QUERY,
+        serde_json::json!({}),
+        token,
+        tenant_slug,
+    )
+    .await?;
+    Ok(response.module_deployment)
+}
+
 pub async fn fetch_module_dependency_preview(
     slug: String,
     action: ModuleDependencyAction,

@@ -482,14 +482,8 @@ impl InventoryService {
         );
 
         let txn = self.db.begin().await?;
-        // Lock Product's current policy before any Inventory item lock. A policy-only
-        // Product edit does not necessarily touch the Inventory item.
-        let variant =
-            crate::product_port::find_variant_info_for_reservation(&txn, tenant_id, variant_id)
-                .await?
-                .ok_or(CommerceError::VariantNotFound(variant_id))?;
-
         if quantity == 0 {
+            let variant = self.load_variant(&txn, tenant_id, variant_id).await?;
             // INVARIANT: `inventory_item` has no tenant column; the tenant boundary
             // is the variant loaded tenant-scoped above (`load_variant`).
             let available = if let Some(inventory_item) =
@@ -506,6 +500,13 @@ impl InventoryService {
                 variant.inventory_policy.as_str(),
             ));
         }
+
+        // Lock Product's current policy before any Inventory item lock. A policy-only
+        // Product edit does not necessarily touch the Inventory item.
+        let variant =
+            crate::product_port::find_variant_info_for_reservation(&txn, tenant_id, variant_id)
+                .await?
+                .ok_or(CommerceError::VariantNotFound(variant_id))?;
 
         let state = self
             .ensure_inventory_state(&txn, tenant_id, &variant)

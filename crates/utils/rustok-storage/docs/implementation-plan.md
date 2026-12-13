@@ -14,7 +14,9 @@ metadata and signing. It owns no CRUD facade, object ledger, or domain lifecycle
 - FBA status: `not_started`
 - Structural shape: `no_ui_boundary`
 
-This crate has no UI or cross-module business port.
+This crate has no UI or cross-module business port. The status describes the
+implemented direct runtime/key contract, not acceptance of current-revision
+tests, external provider fencing, or production destructive maintenance.
 
 ## Runtime contract
 
@@ -36,8 +38,13 @@ This crate has no UI or cross-module business port.
 All keys are relative `object_store::path::Path` values:
 
 ```text
-namespace/{objects|staging}/{tenants/{id}|platform}/YYYY/MM/DD/{shard}/{id}.{ext}
-namespace/objects/{tenants/{id}|platform}/sha256/{aa}/{bb}/{digest}
+namespace/{objects|staging}/{scope}/YYYY/MM/DD/{shard}/{id}.{ext}
+namespace/objects/{scope}/sha256/{aa}/{bb}/{digest}
+
+scope = platform
+      | tenants/{tenant_id}
+      | tenants/{tenant_id}/modules/{module}
+      | tenants/{tenant_id}/owners/{owner_id}/instances/{instance_id}
 ```
 
 Identity and time are supplied by the owner. Namespaces/extensions are
@@ -60,7 +67,11 @@ domain queries.
 
 ## Verification
 
+Current-revision acceptance commands (not executed during this review):
+
 - `cargo test -p rustok-storage --all-features`
+- `cargo test -p rustok-storage --no-default-features`
+- `python3 -m unittest discover -s crates/utils/rustok-storage/scripts -p 'test_*.py'`
 - `cargo check -p rustok-storage --all-features`
 - `cargo test -p rustok-media`
 - `cargo test -p rustok-media --features s3 --test s3_lifecycle`
@@ -331,3 +342,74 @@ path segments, including an extra separator immediately after an HTTP(S)
 authority, rather than validating a trimmed path while retaining a different
 URL. A single trailing separator is still normalized. Local rejection occurs
 before creating a directory. Regression sources authored, not executed.
+
+The S3 constructor now applies explicit endpoint configuration at the native
+builder's highest endpoint precedence and validates the effective inherited
+endpoint as well. Explicit key pairs and optional token use the native static
+credential provider as a single tuple, preventing accidental mixing with
+an ambient token. The native environment/workload chain is unchanged when
+no explicit pair is supplied. Regression sources cover precedence without
+mutating process environment or contacting AWS; execution remains pending.
+
+Scoped concurrency/resource review: pinned object_store 0.14.1 uses
+exclusive staging creation and atomic link/rename publication; normal Local
+abort/drop cleanup is native, while failed completion or process interruption
+can leave staging siblings for the existing offline inventory. Standalone
+native deletes do not fsync. No CRUD wrapper or process-wide lock is added.
+Existing conformance now covers aborted overwrites and concurrent sibling
+delete during multipart publication, with cleanup of all synthetic keys.
+Signed GET is issued after PUT readback to avoid consuming its validity window
+on unrelated operations. Local exact cleanup rejects writable descendants,
+including when the final object is absent, consistent with offline tooling.
+Actual concurrent power-loss durability and provider behavior remain unverified;
+source regressions authored, not executed.
+
+Consumer contract review: the private Modules object broker now reuses its
+owner's existing bounded snapshot/restore reader instead of collecting an
+unbounded provider response before integrity validation. The sandbox limit
+and public error contract are unchanged. No shared Storage CRUD facade is
+introduced. Source regression authored, unrun.
+
+CAS consumer review: one owner-local streamed verified reader replaces full
+response collection. Exact committed sizes constrain staged publication,
+generation publication verification and legacy copy readback. Digest-only
+reads still depend on provider-declared size, not an independent memory cap;
+configurable admission bounds are unchanged. Source regression authored,
+unrun. No additional Storage abstraction.
+
+Registry review: the existing Modules publish-bundle envelope and receipt
+integrity check now apply consistently to the server buffered download and
+validation worker via one owner helper. Signed delivery remains metadata-only
+before redirect; independent validation is unchanged. No new generic Storage
+facade or dependencies. Source regression authored, not executed.
+
+## Scoped source review conclusion
+
+CAS prefix admission delegates to the typed key policy; no separate namespace
+validator is retained in that constructor. The Storage runtime remains a
+thin native object_store composition plus key policy, signing, URL formatting
+and narrowly scoped native maintenance evidence. The domain owners retain
+lifecycle and read bounds. No generic CRUD layer, second catalog, AI index,
+background scavenger or replacement AWS implementation is warranted.
+
+Remaining acceptance gates, not additional feature proposals:
+
+- Compile and run the current-revision Storage and affected owner regression
+  suites, including offline Python tooling.
+- Run Local restart/maintenance checks on the target filesystem; fsync and
+  process restart tests do not establish physical power-loss durability.
+- Exercise the target S3-compatible backend and its actual namespace policy
+  with disposable test credentials/keys. Current-object absence is not
+  historical version removal or multipart reclamation proof.
+- Before production AWS cutover or exact-version cleanup, provision the
+  independent attestor and trust root, authenticate complete historical IAM
+  and CloudTrail evidence and live owner state, establish external writer/
+  credential/admin exclusion and verify provider completion independently.
+  Offline observation and signed-decision verification alone do not certify
+  these conditions.
+- Digest-only CAS reads lack an independent expected-size cap. Preserve
+  configurable admission limits; use owner-issued sizes where available.
+  A future hard cap requires an explicit compatible owner contract.
+
+This is a scoped static review, not a full repository-wide audit or an
+assertion that no defects remain. Current-revision execution is pending.

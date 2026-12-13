@@ -1,4 +1,4 @@
-use rustok_index::{
+use rustok_index_ports::{
     DomainError, EntityName, FieldCardinality, FieldName, IndexField, IndexSchema, IndexValueType,
     LocaleMode, ModuleName, SchemaRef, SchemaVersion,
 };

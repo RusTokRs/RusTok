@@ -27,6 +27,12 @@ pub use background::{
     BASE_PRICE_SWEEP_WORKER, BasePriceSweepContexts, register_base_price_sweep_worker,
 };
 
+mod contextual;
+pub use contextual::{
+    ContextualPriceComparison, ContextualPriceComparisonError, ContextualPriceSelection,
+    prepare_contextual_price_comparison,
+};
+
 mod link_plan;
 pub use link_plan::{
     BasePriceIndexLinkFenceError, BasePriceIndexLinkObservation, BasePriceIndexLinkPlan,
@@ -35,7 +41,10 @@ pub use link_plan::{
 };
 
 mod link_projection;
-pub use link_projection::{base_price_link_index_schema, publish_base_price_index_links};
+pub use link_projection::{
+    base_price_link_index_schema, publish_base_price_index_links,
+    publish_base_price_index_scope_to_separate_store, verify_base_price_scope_in_index_snapshot,
+};
 
 mod query_admission;
 pub use query_admission::{

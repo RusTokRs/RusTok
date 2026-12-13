@@ -1,9 +1,29 @@
 //! Bounded, non-serving comparison of owner stock and canonical Price rows on
-//! two databases. A frozen Pricing witness is checked before Index page/count;
-//! it is not a distributed snapshot or a remote publisher for Price links.
-use std::{collections::HashMap, future, time::Instant};
+//! two databases. Exercise fenced publication of canonical Price rows and
+//! links, then check the bounded owner witness before Index page/count.
+//! This is a comparison, not serving admission or a distributed snapshot.
+#[cfg(feature = "mod-commerce")]
+#[path = "federated_collections.rs"]
+mod collections;
+#[path = "federated_contextual_prices.rs"]
+mod contextual_prices;
+#[cfg(feature = "mod-marketplace_listing")]
+#[path = "federated_marketplace.rs"]
+mod marketplace;
+#[path = "federated_tag_filter.rs"]
+mod tags;
 
-use rustok_index::IndexQueryExecutionError;
+use std::{
+    collections::{BTreeMap, HashMap},
+    future,
+    time::Instant,
+};
+
+use rustok_distribution::pricing_index::{
+    BasePriceIndexLinkFenceError, base_price_link_index_schema,
+    publish_base_price_index_scope_to_separate_store, verify_base_price_scope_in_index_snapshot,
+};
+use rustok_index::{IndexQueryExecutionError, MutationApplyOutcome};
 use rustok_inventory::services::public_channel::load_available_inventory_by_variant_for_public_channel;
 use rustok_test_utils::{
     create_postgres_database, drop_postgres_database_if_exists, postgres_database_url,
@@ -15,6 +35,8 @@ use super::{
     channel_stock_order::{OTHER_LOCATION, VARIANTS, seed_inventory},
     *,
 };
+
+const SEPARATE_STORAGE: Uuid = Uuid::from_u128(761);
 
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL with CREATE DATABASE; run by the M8 evidence runner"]
@@ -29,8 +51,9 @@ async fn standalone_index_compares_scoped_price_and_stock_before_pagination() ->
     let owner_name = unique_postgres_database_name("m8_commerce_owner");
     let result = async {
         create_postgres_database(&index.control, &owner_name).await?;
-        let owner = connect(&postgres_database_url(&admin_url, &owner_name)).await?;
-        let result = exercise(&owner, &index).await;
+        let owner_url = postgres_database_url(&admin_url, &owner_name);
+        let owner = connect(&owner_url).await?;
+        let result = exercise(&owner, &index, &owner_url).await;
         owner.close().await?;
         result
     }
@@ -42,7 +65,11 @@ async fn standalone_index_compares_scoped_price_and_stock_before_pagination() ->
     index_cleanup
 }
 
-async fn exercise(owner: &DatabaseConnection, index: &TestDatabase) -> TestResult<()> {
+async fn exercise(
+    owner: &DatabaseConnection,
+    index: &TestDatabase,
+    _owner_url: &str,
+) -> TestResult<()> {
     create_migration_prerequisites(owner).await?;
     let manager = SchemaManager::new(owner);
     for step in rustok_channel::migrations::migrations()
@@ -63,8 +90,7 @@ async fn exercise(owner: &DatabaseConnection, index: &TestDatabase) -> TestResul
              metadata = '{{}}'::jsonb WHERE tenant_id = '{TENANT_ID}';
          INSERT INTO prices (id, variant_id, currency_code, amount, amount_decimal) VALUES
             ('{}', '{VARIANT_A_ID}', 'USD', 2250, 22.50),
-            ('{PRICE_B}', '{VARIANT_B_ID}', 'USD', 1525, 15.25),
-            ('{}', '{EXTRA_VARIANT_ID}', 'USD', 100, 1.00);",
+            ('{}', '{EXTRA_VARIANT_ID}', 'USD', 0, 0.00);",
             Uuid::from_u128(758),
             Uuid::from_u128(760),
         ))
@@ -87,6 +113,7 @@ async fn exercise(owner: &DatabaseConnection, index: &TestDatabase) -> TestResul
         "m8-standalone-commerce",
     )
     .with_claim(STOREFRONT_CARD_PRICE_READ_CLAIM)
+    .with_claim(PRODUCT_VARIANT_REPLAY_READ_CLAIM)
     .with_channel(CHANNEL)
     .with_deadline(Duration::from_secs(10));
     let visible = direct_product_ids(&product, &context, None).await?;
@@ -105,9 +132,9 @@ async fn exercise(owner: &DatabaseConnection, index: &TestDatabase) -> TestResul
             Some(CHANNEL),
         )
     };
-    let initial = prices().await?;
+    let baseline = prices().await?;
     assert_eq!(
-        initial
+        baseline
             .items()
             .iter()
             .map(|row| row.item.variant_id)
@@ -115,12 +142,148 @@ async fn exercise(owner: &DatabaseConnection, index: &TestDatabase) -> TestResul
         BTreeSet::from(VARIANTS),
         "the bounded comparison must cover the entire candidate set"
     );
-    apply_base_price_index_snapshot(&index.mutation, &initial).await?;
-    let (registry, query) = build_query(index, &initial).await?;
-    let port = PostgresIndexQueryPort::new(index.query.clone(), Arc::clone(&registry));
+    let unpriced = baseline
+        .items()
+        .iter()
+        .find(|row| row.item.variant_id == VARIANT_B_ID)
+        .ok_or("missing never-priced SKU")?;
+    assert_eq!(unpriced.base_price_revision, 1);
+    assert!(unpriced.item.price.is_none());
+    let owner_revision = || {
+        owner.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT revision, refreshed_revision FROM pricing_base_price_revisions WHERE variant_id = $1",
+            [VARIANT_B_ID.into()],
+        ))
+    };
+    assert!(owner_revision().await?.is_none());
+    let storage = SEPARATE_STORAGE;
+    index
+        .mutation
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO index_storage_identity (singleton, storage_id) VALUES (true, $1)",
+            [storage.into()],
+        ))
+        .await?;
+    let budget = Duration::from_secs(10);
+    let publish = async |snapshot: &StorefrontVariantBasePriceSnapshot| {
+        publish_base_price_index_scope_to_separate_store(
+            owner,
+            &index.mutation,
+            storage,
+            snapshot,
+            budget,
+        )
+        .await
+    };
 
+    let priced_only = pricing
+        .read_storefront_variant_base_price_snapshot(
+            context.clone(),
+            vec![PRODUCT_A_ID],
+            CURRENCY.into(),
+        )
+        .await?;
+    assert!(matches!(
+        publish_base_price_index_scope_to_separate_store(
+            owner,
+            &index.mutation,
+            Uuid::new_v4(),
+            &priced_only,
+            budget,
+        )
+        .await,
+        Err(BasePriceIndexLinkFenceError::Destination(_))
+    ));
+    index
+        .mutation
+        .execute_unprepared(
+            "ALTER TABLE index_entities ADD CONSTRAINT refuse_test_price_link
+         CHECK (entity_name <> 'variant-base-price-link')",
+        )
+        .await?;
+    assert!(matches!(
+        publish(&baseline).await,
+        Err(BasePriceIndexLinkFenceError::Preparation(_))
+    ));
+    let pending = owner_revision().await?.ok_or("missing durable baseline")?;
+    assert_eq!(pending.try_get::<i64>("", "revision")?, 1);
+    assert_eq!(pending.try_get::<i64>("", "refreshed_revision")?, 0);
+    for table in ["index_entities", "index_links", "index_inbox"] {
+        let count = index
+            .query
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                format!("SELECT count(*) AS count FROM {table}"),
+            ))
+            .await?
+            .ok_or("missing Index rollback count")?
+            .try_get::<i64>("", "count")?;
+        assert_eq!(
+            count, 0,
+            "failed link publication left partial effects in {table}"
+        );
+    }
+    index
+        .mutation
+        .execute_unprepared("ALTER TABLE index_entities DROP CONSTRAINT refuse_test_price_link")
+        .await?;
+    let first = publish(&baseline).await?;
+    assert_eq!(first.len(), VARIANTS.len());
+    assert!(
+        first
+            .iter()
+            .all(|outcome| matches!(outcome, MutationApplyOutcome::Applied { .. }))
+    );
+    let retry = publish(&baseline).await?;
+    assert_eq!(retry.len(), VARIANTS.len());
+    assert!(
+        retry
+            .iter()
+            .all(|outcome| matches!(outcome, MutationApplyOutcome::Duplicate { .. }))
+    );
+    let (registry, query) = build_query(index, &baseline).await?;
+    let port = PostgresIndexQueryPort::new(index.query.clone(), Arc::clone(&registry));
     let quantities = stock().await?;
     assert_eq!(quantities[&EXTRA_VARIANT_ID], 0);
+    compare_pages(
+        &port,
+        &query,
+        &baseline,
+        &quantities,
+        &[(Decimal::new(2250, 2), PRODUCT_A_ID)],
+    )
+    .await?;
+
+    owner
+        .execute_unprepared(&format!(
+            "INSERT INTO prices (id, variant_id, currency_code, amount, amount_decimal)
+             VALUES ('{PRICE_B}', '{VARIANT_B_ID}', 'USD', 1525, 15.25)"
+        ))
+        .await?;
+    let initial = prices().await?;
+    assert!(matches!(
+        publish(&baseline).await,
+        Err(BasePriceIndexLinkFenceError::NotCurrent)
+    ));
+    let stale = page(&port, stock_query(&query, &quantities)?, &initial).await;
+    assert!(
+        matches!(&stale, Err(IndexQueryExecutionError::Storage { operation: "owner read", details })
+            if details.contains(STALE_WITNESS)),
+        "{stale:?}"
+    );
+    let updated = publish(&initial).await?;
+    assert_eq!(
+        updated
+            .iter()
+            .filter(|outcome| matches!(
+                outcome,
+                MutationApplyOutcome::Applied { source_version: 2 }
+            ))
+            .count(),
+        1
+    );
     compare_pages(
         &port,
         &query,
@@ -133,6 +296,51 @@ async fn exercise(owner: &DatabaseConnection, index: &TestDatabase) -> TestResul
     )
     .await?;
 
+    // The existing canonical payload and its version cannot stand in for
+    // either the exact receipt or the physical graph. Break each independently.
+    let price_key = base_price_index_entity_id(VARIANT_A_ID, CHANNEL_A_ID, CHANNEL, CURRENCY);
+    let reject = async || {
+        let observed = page(&port, stock_query(&query, &quantities)?, &initial).await;
+        assert!(
+            matches!(&observed, Err(IndexQueryExecutionError::Storage { operation: "owner read", details })
+                if details.contains(STALE_WITNESS)),
+            "{observed:?}"
+        );
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+    };
+    let mutation = &index.mutation;
+    mutation
+        .execute_unprepared(&format!(
+            "UPDATE index_links SET ordinal = 1
+         WHERE source_entity = 'variant-base-price-link' AND source_entity_id = '{price_key}'"
+        ))
+        .await?;
+    reject().await?;
+    mutation
+        .execute_unprepared(&format!(
+            "UPDATE index_links SET ordinal = 0
+         WHERE source_entity = 'variant-base-price-link' AND source_entity_id = '{price_key}'"
+        ))
+        .await?;
+    // Keep deterministic receipt contents to restore the disposable fixture.
+    mutation
+        .execute_unprepared(
+            "CREATE TABLE m8_saved_price_receipts AS
+         SELECT * FROM index_inbox WHERE source_name = 'pricing-variant-base-price-link-postgres';
+         DELETE FROM index_inbox WHERE source_name = 'pricing-variant-base-price-link-postgres'",
+        )
+        .await?;
+    reject().await?;
+    mutation
+        .execute_unprepared(
+            "INSERT INTO index_inbox SELECT * FROM m8_saved_price_receipts;
+         DROP TABLE m8_saved_price_receipts",
+        )
+        .await?;
+    let recovered = page(&port, stock_query(&query, &quantities)?, &initial).await?;
+    assert!(recovered.has_more && recovered.next_cursor.is_some());
+    assert_ids_ordered(recovered, &[PRODUCT_B_ID], 2);
+
     // Changing only location visibility makes the cheap sibling eligible.
     owner.execute_unprepared(&format!(
         r#"UPDATE stock_locations
@@ -141,17 +349,42 @@ async fn exercise(owner: &DatabaseConnection, index: &TestDatabase) -> TestResul
     )).await?;
     let quantities = stock().await?;
     assert_eq!(quantities[&EXTRA_VARIANT_ID], 4);
+    contextual_prices::exercise(owner, &pricing, &context).await?;
+    tags::exercise(owner, (&port, &query, &initial, &quantities), &context).await?;
     compare_pages(
         &port,
         &query,
         &initial,
         &quantities,
         &[
-            (Decimal::ONE, PRODUCT_A_ID),
+            (Decimal::ZERO, PRODUCT_A_ID),
             (Decimal::new(1525, 2), PRODUCT_B_ID),
         ],
     )
     .await?;
+
+    #[cfg(feature = "mod-commerce")]
+    collections::exercise(
+        owner,
+        index,
+        (&port, &query, &initial, &quantities),
+        &context,
+    )
+    .await?;
+
+    #[cfg(feature = "mod-marketplace_listing")]
+    let initial = {
+        marketplace::exercise_offer_publication(
+            owner,
+            index,
+            storage,
+            _owner_url,
+            (&port, &query, &initial),
+            (&pricing, &context),
+        )
+        .await?;
+        prices().await?
+    };
 
     // Once the old witness is admitted, commit through the other connections
     // before the paused read gets to its SQL page or count.
@@ -179,7 +412,7 @@ async fn exercise(owner: &DatabaseConnection, index: &TestDatabase) -> TestResul
                 if details.contains(STALE_WITNESS)),
             "stale Price must prevent page and count: {stale:?}",
         );
-        apply_base_price_index_snapshot(&index.mutation, &current).await?;
+        publish(&current).await?;
         published
             .send(())
             .map_err(|_| "admitted comparison stopped before publication")?;
@@ -196,7 +429,7 @@ async fn exercise(owner: &DatabaseConnection, index: &TestDatabase) -> TestResul
     assert_eq!(
         CursorCodec::decode_scoped_for_query(&cursor, &stock_filtered, port.registry())?
             .order_values,
-        [IndexValue::Decimal(Decimal::ONE)],
+        [IndexValue::Decimal(Decimal::ZERO)],
     );
 
     // A fresh snapshot must no longer accept the old witness.
@@ -206,14 +439,17 @@ async fn exercise(owner: &DatabaseConnection, index: &TestDatabase) -> TestResul
             if details.contains(STALE_WITNESS)),
         "the old Price witness must not be reused: {stale:?}",
     );
-    // An older snapshot must not resurrect the deleted price.
-    apply_base_price_index_snapshot(&index.mutation, &initial).await?;
+    // An older snapshot cannot publish either the deleted price or its old link.
+    assert!(matches!(
+        publish(&initial).await,
+        Err(BasePriceIndexLinkFenceError::NotCurrent)
+    ));
     compare_pages(
         &port,
         &query,
         &current,
         &quantities,
-        &[(Decimal::ONE, PRODUCT_A_ID)],
+        &[(Decimal::ZERO, PRODUCT_A_ID)],
     )
     .await?;
 
@@ -240,6 +476,210 @@ async fn exercise(owner: &DatabaseConnection, index: &TestDatabase) -> TestResul
     let empty = page(&port, stock_query(&query, &after)?, &current).await?;
     assert!(!empty.has_more && empty.next_cursor.is_none());
     assert_ids_ordered(empty, &[], 0);
+
+    exercise_retirement(
+        owner,
+        index,
+        storage,
+        &pricing,
+        &context,
+        (&port, &query, &current, &quantities),
+    )
+    .await?;
+
+    Ok(())
+}
+
+// Continue the same commerce comparison with a priced SKU and a live,
+// already-unpriced SKU. Both former memberships must disappear at once.
+async fn exercise_retirement(
+    owner: &DatabaseConnection,
+    index: &TestDatabase,
+    storage: Uuid,
+    pricing: &PricingService,
+    context: &PortContext,
+    (port, query, previous, quantities): (
+        &PostgresIndexQueryPort,
+        &IndexQuery,
+        &StorefrontVariantBasePriceSnapshot,
+        &HashMap<Uuid, i32>,
+    ),
+) -> TestResult<()> {
+    let publish = async |snapshot: &StorefrontVariantBasePriceSnapshot| {
+        publish_base_price_index_scope_to_separate_store(
+            owner,
+            &index.mutation,
+            storage,
+            snapshot,
+            Duration::from_secs(10),
+        )
+        .await
+    };
+    let product = PostgresProductVariantReplay::new(owner.clone());
+    let zero_price = {
+        let mut query = stock_query(query, quantities)?;
+        let Some(FilterExpr::AnyLinked { link, predicate }) = query.filter.as_mut() else {
+            return Err("missing stock predicate".into());
+        };
+        let FilterExpr::And(conditions) = predicate.as_mut() else {
+            return Err("missing bounded stock scope".into());
+        };
+        conditions.push(FilterExpr::Lte(
+            FieldPath::linked(
+                [link.clone(), LinkName::new("price")?],
+                FieldName::new("amount")?,
+            ),
+            IndexValue::Decimal(Decimal::ZERO),
+        ));
+        query
+    };
+    assert_ids_ordered(
+        page(port, zero_price.clone(), previous).await?,
+        &[PRODUCT_A_ID],
+        1,
+    );
+    let removed = [VARIANT_B_ID, EXTRA_VARIANT_ID];
+    let expected = previous
+        .items()
+        .iter()
+        .filter(|row| removed.contains(&row.item.variant_id))
+        .map(|row| (row.item.variant_id, row.base_price_revision + 1))
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(expected.len(), 2);
+
+    // Product B has no axes and must retain one default variant. Replace its
+    // default within the same transaction instead of disabling that invariant.
+    const REPLACEMENT: Uuid = Uuid::from_u128(839);
+    let tx = owner.begin().await?;
+    tx.execute_unprepared(&format!(
+        "DELETE FROM product_variants WHERE id IN ('{VARIANT_B_ID}', '{EXTRA_VARIANT_ID}');
+         INSERT INTO product_variants (id, product_id, tenant_id, sku)
+         VALUES ('{REPLACEMENT}', '{PRODUCT_B_ID}', '{TENANT_ID}', 'replacement-b')"
+    ))
+    .await?;
+    tx.commit().await?;
+    let proof = pricing
+        .prove_deleted_base_price_refreshes(&product, context.clone(), &expected)
+        .await?;
+    let snapshot = async |products| {
+        pricing
+            .read_storefront_variant_base_price_refresh_snapshot(
+                context.clone(),
+                products,
+                CURRENCY.into(),
+                &proof,
+            )
+            .await
+    };
+    let mixed = snapshot(vec![PRODUCT_A_ID]).await?;
+    assert_eq!(mixed.deleted_revisions(), &expected);
+    assert_eq!(mixed.items().len(), 1);
+
+    let rejects_stale = async || {
+        let observed = page(port, zero_price.clone(), &mixed).await;
+        assert!(
+            matches!(&observed, Err(IndexQueryExecutionError::Storage { operation: "owner read", details })
+            if details.contains(STALE_WITNESS)),
+            "{observed:?}"
+        );
+    };
+    rejects_stale().await;
+    let write = &index.mutation;
+    write
+        .execute_unprepared(
+            "ALTER TABLE index_entities ADD CONSTRAINT reject_retired_price_link
+         CHECK (entity_name <> 'variant-base-price-link' OR NOT is_deleted)",
+        )
+        .await?;
+    assert!(matches!(
+        publish(&mixed).await,
+        Err(BasePriceIndexLinkFenceError::Preparation(_))
+    ));
+    // A late failure in the membership write rolls back the earlier Price
+    // tombstones as well. Neither a false empty page nor a partial commit.
+    rejects_stale().await;
+    assert_ids_ordered(
+        page(port, zero_price.clone(), previous).await?,
+        &[PRODUCT_A_ID],
+        1,
+    );
+    write
+        .execute_unprepared("ALTER TABLE index_entities DROP CONSTRAINT reject_retired_price_link")
+        .await?;
+
+    let result = publish(&mixed).await?;
+    assert_eq!(
+        result
+            .iter()
+            .filter(|outcome| matches!(outcome, MutationApplyOutcome::Applied { .. }))
+            .count(),
+        2
+    );
+    let page_without_retired = page(port, zero_price, &mixed).await?;
+    assert!(!page_without_retired.has_more && page_without_retired.next_cursor.is_none());
+    assert_ids_ordered(page_without_retired, &[], 0);
+    compare_pages(
+        port,
+        query,
+        &mixed,
+        quantities,
+        &[(Decimal::new(2250, 2), PRODUCT_A_ID)],
+    )
+    .await?;
+
+    let retired_only = snapshot(vec![]).await?;
+    assert!(retired_only.items().is_empty());
+    assert_eq!(retired_only.deleted_revisions(), &expected);
+    assert_eq!(
+        publish(&retired_only)
+            .await?
+            .iter()
+            .filter(|outcome| matches!(outcome, MutationApplyOutcome::Duplicate { .. }))
+            .count(),
+        2
+    );
+    assert!(matches!(
+        publish(previous).await,
+        Err(BasePriceIndexLinkFenceError::NotCurrent)
+    ));
+
+    // Reuse the former unpriced SKU. Its new live empty edge supersedes the
+    // deletion, while the old, authenticated retirement snapshot cannot replay.
+    let tx = owner.begin().await?;
+    tx.execute_unprepared(&format!(
+        "DELETE FROM product_variants WHERE id = '{REPLACEMENT}';
+         INSERT INTO product_variants (id, product_id, tenant_id, sku) VALUES
+            ('{VARIANT_B_ID}', '{PRODUCT_B_ID}', '{TENANT_ID}', '{VARIANT_B_SKU}')"
+    ))
+    .await?;
+    tx.commit().await?;
+    assert!(matches!(
+        publish(&retired_only).await,
+        Err(BasePriceIndexLinkFenceError::NotCurrent)
+    ));
+    let recreated = pricing
+        .read_storefront_variant_base_price_snapshot(
+            context.clone(),
+            vec![PRODUCT_B_ID],
+            CURRENCY.into(),
+        )
+        .await?;
+    assert_eq!(recreated.items().len(), 1);
+    assert!(recreated.items()[0].item.price.is_none());
+    assert_eq!(
+        recreated.items()[0].base_price_revision,
+        expected[&VARIANT_B_ID] + 1
+    );
+    assert_eq!(
+        publish(&recreated).await?,
+        vec![MutationApplyOutcome::Applied {
+            source_version: u64::try_from(expected[&VARIANT_B_ID] + 1)?,
+        }]
+    );
+    #[allow(clippy::print_stdout)]
+    {
+        println!("M8 retired SKU clears price and membership on the separate Index");
+    }
     Ok(())
 }
 
@@ -249,6 +689,7 @@ async fn build_query(
 ) -> TestResult<(Arc<SchemaRegistry>, IndexQuery)> {
     let schema = comparison_schema("standalone-product-price")?;
     let price = base_price_index_schema()?;
+    let scope = base_price_link_index_schema()?;
     let link = LinkName::new("prices")?;
     let id = FieldName::new("id")?;
     let variant = FieldName::new("variant_id")?;
@@ -261,19 +702,19 @@ async fn build_query(
             nullable: false,
             cardinality: FieldCardinality::One,
             selectable: true,
-            filterable: false,
+            filterable: true,
             sortable: false,
         }],
         links: vec![IndexLink {
             name: link.clone(),
             source_fields: vec![id.clone()],
-            target_schema: price.reference.clone(),
+            target_schema: scope.reference.clone(),
             target_fields: vec![variant],
             cardinality: LinkCardinality::Many,
         }],
     };
     let mut registry = SchemaRegistry::new();
-    registry.register_batch([root.clone(), price.clone()])?;
+    registry.register_batch([root.clone(), scope.clone(), price])?;
     PostgresSchemaRegistrationStore::new(index.mutation.clone())
         .register(TENANT_ID, &root)
         .await?;
@@ -283,7 +724,7 @@ async fn build_query(
             .entry(row.item.product_id)
             .or_default()
             .push(LinkedEntityKey {
-                schema: price.reference.clone(),
+                schema: scope.reference.clone(),
                 entity_id: base_price_index_entity_id(
                     row.item.variant_id,
                     snapshot.channel_id(),
@@ -330,7 +771,7 @@ async fn build_query(
         fields: vec![FieldPath::new(id)],
         filter: None,
         order_by: vec![OrderExpr {
-            field: FieldPath::linked([link], FieldName::new("amount")?),
+            field: FieldPath::linked([link, LinkName::new("price")?], FieldName::new("amount")?),
             direction: OrderDirection::MinAsc,
         }],
         pagination: Pagination::Cursor {
@@ -355,12 +796,27 @@ fn stock_query(query: &IndexQuery, quantities: &HashMap<Uuid, i32>) -> TestResul
             eligible.push(IndexValue::Uuid(variant));
         }
     }
+    let variant = FieldPath::linked([link.clone()], FieldName::new("variant_id")?);
+    let sku = if eligible.is_empty() {
+        // The fixture's complete candidate set is known. Exclude it explicitly
+        // rather than sending an invalid empty IN or dropping the SKU filter.
+        FilterExpr::Not(Box::new(FilterExpr::In(
+            variant,
+            VARIANTS.into_iter().map(IndexValue::Uuid).collect(),
+        )))
+    } else {
+        FilterExpr::In(variant, eligible)
+    };
     query.filter = Some(FilterExpr::AnyLinked {
         link: link.clone(),
-        predicate: Box::new(FilterExpr::In(
-            FieldPath::linked([link], FieldName::new("variant_id")?),
-            eligible,
-        )),
+        predicate: Box::new(FilterExpr::And(vec![
+            sku,
+            // Match an actual eligible price, including zero, not a confirmed absent edge.
+            FilterExpr::Gte(
+                FieldPath::linked([link, LinkName::new("price")?], FieldName::new("amount")?),
+                IndexValue::Decimal(Decimal::ZERO),
+            ),
+        ])),
     });
     Ok(query)
 }
@@ -384,53 +840,9 @@ async fn page_after_witness(
     let snapshot = snapshot.clone();
     port.execute_query_from_snapshot(Instant::now() + Duration::from_secs(10), move |tx| {
         Box::pin(async move {
-            let schema =
-                base_price_index_schema().map_err(|error| DbErr::Custom(error.to_string()))?;
-            let fingerprint = schema
-                .fingerprint()
-                .map_err(|error| DbErr::Custom(error.to_string()))?;
-            // Validate the complete bounded Price witness in the same read-only
-            // Index snapshot as page/count. No owner calls use this connection.
-            for row in snapshot.items() {
-                let key = base_price_index_entity_id(
-                    row.item.variant_id,
-                    snapshot.channel_id(),
-                    snapshot.channel_slug(),
-                    snapshot.currency_code(),
-                );
-                let expected = row.item.price.as_ref().map(|price| {
-                    serde_json::json!({
-                        "variant_id": IndexValue::Uuid(row.item.variant_id),
-                        "channel_id": IndexValue::Uuid(snapshot.channel_id()),
-                        "channel_slug": IndexValue::String(snapshot.channel_slug().to_owned()),
-                        "currency_code": IndexValue::String(snapshot.currency_code().to_owned()),
-                        "amount": IndexValue::Decimal(price.amount),
-                    })
-                });
-                let matched = tx
-                    .query_one_raw(Statement::from_sql_and_values(
-                        DbBackend::Postgres,
-                        "SELECT entity_id FROM index_entities
-                     WHERE tenant_id = $1 AND module_name = 'rustok-pricing'
-                       AND entity_name = 'variant-base-price' AND schema_version = $2
-                       AND schema_fingerprint = $3 AND entity_id = $4 AND locale_key = ''
-                       AND source_version = $5 AND
-                       (($6::jsonb IS NULL AND is_deleted AND payload IS NULL) OR
-                        ($6::jsonb IS NOT NULL AND NOT is_deleted AND payload @> $6::jsonb))",
-                        [
-                            snapshot.tenant_id().into(),
-                            i64::from(schema.reference.version.get()).into(),
-                            fingerprint.to_string().into(),
-                            key.into(),
-                            row.base_price_revision.into(),
-                            expected.into(),
-                        ],
-                    ))
-                    .await?;
-                if matched.is_none() {
-                    return Err(DbErr::Custom(STALE_WITNESS.into()));
-                }
-            }
+            verify_base_price_scope_in_index_snapshot(tx, SEPARATE_STORAGE, &snapshot)
+                .await
+                .map_err(|error| DbErr::Custom(format!("{STALE_WITNESS}: {error}")))?;
             after_witness.await?;
             Ok(query)
         })
@@ -446,6 +858,12 @@ async fn compare_pages(
     expected: &[(Decimal, Uuid)],
 ) -> TestResult<()> {
     let mut query = stock_query(query, quantities)?;
+    if expected.is_empty() {
+        let empty = page(port, query, snapshot).await?;
+        assert!(!empty.has_more && empty.next_cursor.is_none());
+        assert_ids_ordered(empty, &[], 0);
+        return Ok(());
+    }
     for (i, &(amount, product)) in expected.iter().enumerate() {
         let page = page(port, query.clone(), snapshot).await?;
         let has_more = i + 1 < expected.len();

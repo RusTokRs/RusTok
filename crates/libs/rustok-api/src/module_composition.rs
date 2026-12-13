@@ -11,6 +11,31 @@ pub struct ModuleCompositionSnapshotView {
     pub revision: i64,
 }
 
+/// One responding node and the frontend entries from the active composition.
+/// Host fields are absent when the runtime has not published its surfaces.
+/// Configured origins describe intent, not external host readiness.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ModuleDeploymentView {
+    pub composition_revision: i64,
+    pub host_mode: Option<String>,
+    pub host_profile: Option<String>,
+    pub configured_profile: String,
+    pub embedded_admin: Option<bool>,
+    pub embedded_storefront: Option<bool>,
+    pub admin: ModuleDeploymentSurfaceView,
+    pub storefronts: Vec<ModuleDeploymentSurfaceView>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ModuleDeploymentSurfaceView {
+    pub id: String,
+    pub stack: Option<String>,
+    pub public_origin: Option<String>,
+    pub configured_standalone: bool,
+}
+
 /// Browser-safe description of one module present in the active static
 /// platform composition.
 ///

@@ -42,7 +42,7 @@ async fn postgres_inventory_owner_baseline_replays_then_updates_and_deletes_stoc
 {
     let (db, schema) = postgres_database().await;
     let fixture = Fixture::empty(db.clone()).await;
-    let outcome = exercise(&fixture).await;
+    let outcome = exercise(&fixture, &schema).await;
     let cleanup = db
         .execute_unprepared(&format!("DROP SCHEMA \"{schema}\" CASCADE"))
         .await;
@@ -51,7 +51,7 @@ async fn postgres_inventory_owner_baseline_replays_then_updates_and_deletes_stoc
     Ok(())
 }
 
-async fn exercise(fixture: &Fixture) -> TestResult<()> {
+async fn exercise(fixture: &Fixture, schema: &str) -> TestResult<()> {
     let db = &fixture.db;
     let location = Uuid::from_u128(11);
     // Only Product identities are fixtures. Inventory and Index use their native migrations/APIs.
@@ -86,6 +86,8 @@ async fn exercise(fixture: &Fixture) -> TestResult<()> {
     .with_claim(Permission::INVENTORY_MANAGE.to_string())
     .with_idempotency_key("m8-inventory-baseline")
     .with_deadline(Duration::from_secs(10));
+    let inventory = InventoryService::new(db.clone(), events.clone());
+    assert_zero_quantity_reads_do_not_wait(db, schema, &inventory, &owner).await?;
     assert!(!history.start_baseline(&owner, BASELINE).await?.active);
     let saved = history
         .advance_baseline(
@@ -202,7 +204,7 @@ async fn exercise(fixture: &Fixture) -> TestResult<()> {
         assert_product_pages(&port, &product_query, expected).await?;
     }
 
-    InventoryService::new(db.clone(), events.clone())
+    inventory
         .set_variant_quantity(TENANT, SERVICE, VARIANT, 3)
         .await?;
     let mut current = history.load(&owner, BASELINE, &[VARIANT]).await?;
@@ -365,6 +367,53 @@ async fn exercise(fixture: &Fixture) -> TestResult<()> {
         row.available,
     )
     .await?;
+    Ok(())
+}
+
+async fn assert_zero_quantity_reads_do_not_wait(
+    db: &DatabaseConnection,
+    schema: &str,
+    inventory: &InventoryService,
+    owner: &PortContext,
+) -> TestResult<()> {
+    let outbox_before = SysEvents::find().count(db).await?;
+    // Hold owner locks from a separate session; the scenario pool has one connection.
+    let locker = Database::connect(std::env::var("RUSTOK_INVENTORY_INDEX_DATABASE_URL")?).await?;
+    let lock = locker.begin().await?;
+    lock.execute_unprepared(&format!(
+        "SET LOCAL search_path TO \"{schema}\";
+         SELECT id FROM product_variants WHERE id = '{VARIANT}' FOR UPDATE;
+         SELECT id FROM inventory_items WHERE variant_id = '{VARIANT}' FOR UPDATE;"
+    ))
+    .await?;
+
+    let result = tokio::time::timeout(Duration::from_secs(5), async {
+        let reserved = inventory.reserve(owner, VARIANT, 0).await?;
+        let released = inventory
+            .release_reservation_quantity(owner, VARIANT, 0)
+            .await?;
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>((reserved, released))
+    })
+    .await;
+    lock.rollback().await?;
+    let (reserved, released) = result??;
+    assert_eq!(
+        (
+            reserved.reserved_quantity,
+            reserved.available_quantity,
+            reserved.in_stock
+        ),
+        (0, 7, true)
+    );
+    assert_eq!(
+        (
+            released.released_quantity,
+            released.available_quantity,
+            released.in_stock
+        ),
+        (0, 7, true)
+    );
+    assert_eq!(SysEvents::find().count(db).await?, outbox_before);
     Ok(())
 }
 

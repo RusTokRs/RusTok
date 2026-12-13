@@ -10,6 +10,7 @@ pub(super) type BaselinePage = (Vec<(NameId, i64)>, Option<OpaqueCursor>);
 impl ChannelTranslationTargetProvider {
     pub(super) async fn baseline(
         &self,
+        db: &impl ConnectionTrait,
         tenant: Uuid,
         request: &ListTranslationResourcesRequest,
         source: Option<&TenantLocale>,
@@ -20,7 +21,6 @@ impl ChannelTranslationTargetProvider {
             .map(|cursor| NameId::parse(cursor.as_str()))
             .transpose()?;
         let (after_kind, after_id) = after.map_or((0, Uuid::nil()), |id| (id.0 as i32, id.1));
-        let db = &self.0.db;
         let mut entries = Vec::new();
         let limit = usize::from(request.limit);
         for kind in NameKind::ALL

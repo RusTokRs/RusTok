@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, time::Duration};
 use async_trait::async_trait;
 use rustok_api::{PortContext, PortError};
 use rustok_auth::{WorkerServiceContextRequest, WorkerServiceContextRuntime};
-use rustok_index::{
+use rustok_index_ports::{
     EntityKey, FieldName, IndexMutation, IndexRecord, IndexSource, IndexSourceCursor,
     IndexSourceFailure, IndexSourceLoadBatch, IndexSourceLoadRequest, IndexSourcePage,
     IndexSourceScanRequest, IndexValue, SchemaRef,

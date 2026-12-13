@@ -1,5 +1,6 @@
 use leptos::prelude::*;
 use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
+use rustok_api::module_composition::ModuleDeploymentView;
 use serde::{Deserialize, Serialize};
 
 use crate::entities::module::{
@@ -18,6 +19,7 @@ struct ModulesPageData {
     marketplace_modules: Vec<MarketplaceModule>,
     marketplace_registry_freshness: Vec<rustok_api::MarketplaceRegistryFreshness>,
     composition_snapshot: Option<ModuleCompositionSnapshot>,
+    deployment: Option<ModuleDeploymentView>,
     installed_modules: Vec<InstalledModule>,
     tenant_modules: Vec<TenantModule>,
     active_build: Option<BuildJob>,
@@ -99,6 +101,11 @@ pub fn Modules() -> impl IntoView {
                 )
                 .await
                 .ok();
+                let deployment =
+                    transport::fetch_module_deployment(token_value.clone(), tenant_value.clone())
+                        .await
+                        .ok()
+                        .flatten();
                 let installed_modules =
                     transport::fetch_installed_modules(token_value.clone(), tenant_value.clone())
                         .await
@@ -123,6 +130,7 @@ pub fn Modules() -> impl IntoView {
                     marketplace_modules,
                     marketplace_registry_freshness,
                     composition_snapshot,
+                    deployment,
                     installed_modules,
                     tenant_modules,
                     active_build,
@@ -173,6 +181,7 @@ pub fn Modules() -> impl IntoView {
                         match result {
                             Ok(data) => {
                                 view! {
+                                    <ModuleDeploymentPanel deployment=data.deployment />
                                     <ModulesList
                                         admin_surface="leptos-admin".to_string()
                                         modules=data.modules
@@ -197,6 +206,87 @@ pub fn Modules() -> impl IntoView {
                     })
                 }}
             </Suspense>
+        </section>
+    }
+}
+
+#[component]
+fn ModuleDeploymentPanel(deployment: Option<ModuleDeploymentView>) -> impl IntoView {
+    let i18n = use_admin_locale();
+    let unknown = i18n.translate("modules.deployment.unknown").to_string();
+    let embedded = i18n.translate("modules.deployment.embedded").to_string();
+    let not_embedded = i18n.translate("modules.deployment.not-embedded").to_string();
+    let mounted_label = |value: Option<bool>| match value {
+        Some(true) => embedded.clone(),
+        Some(false) => not_embedded.clone(),
+        None => unknown.clone(),
+    };
+    let surface_label = |stack: Option<String>, origin: Option<String>, standalone: bool| {
+        let label = format!(
+            "{} · {}",
+            stack.unwrap_or_else(|| unknown.clone()),
+            origin.unwrap_or_else(|| unknown.clone())
+        );
+        if standalone {
+            format!("{label} · {}", i18n.translate("modules.deployment.standalone"))
+        } else {
+            label
+        }
+    };
+
+    let body = match deployment {
+        Some(deployment) => {
+            let mode = deployment.host_mode.unwrap_or_else(|| unknown.clone());
+            let profile = deployment.host_profile.unwrap_or_else(|| unknown.clone());
+            let node_admin = mounted_label(deployment.embedded_admin);
+            let node_storefront = mounted_label(deployment.embedded_storefront);
+            let admin = surface_label(
+                deployment.admin.stack,
+                deployment.admin.public_origin,
+                deployment.admin.configured_standalone,
+            );
+            let storefronts_empty = deployment.storefronts.is_empty();
+            let storefronts = deployment.storefronts.into_iter().map(|surface| {
+                let label = surface_label(surface.stack, surface.public_origin, surface.configured_standalone);
+                view! { <li class="break-all"><strong>{surface.id}</strong>{format!(": {label}")}</li> }
+            }).collect_view();
+            view! {
+                <dl class="space-y-2 text-sm">
+                    <div><dt class="font-medium">{i18n.translate("modules.deployment.node")}</dt><dd><code>{format!("{mode} · {profile}")}</code></dd></div>
+                    <div>
+                        <dt class="font-medium">{i18n.translate("modules.deployment.admin")}</dt>
+                        <dd>
+                            <p>{node_admin}</p>
+                            <p class="break-all">
+                                {format!("{}: {admin}", i18n.translate("modules.deployment.configured"))}
+                            </p>
+                        </dd>
+                    </div>
+                    <div>
+                        <dt class="font-medium">{i18n.translate("modules.deployment.storefronts")}</dt>
+                        <dd>
+                            <p>{node_storefront}</p>
+                            {if storefronts_empty {
+                                view! { <p>{i18n.translate("modules.deployment.empty")}</p> }.into_any()
+                            } else {
+                                view! { <ul class="mt-1 space-y-1">{storefronts}</ul> }.into_any()
+                            }}
+                        </dd>
+                    </div>
+                    <div><dt class="font-medium">{i18n.translate("modules.deployment.configured-profile")}</dt><dd><code>{deployment.configured_profile}</code></dd></div>
+                    <div><dt class="font-medium">{i18n.translate("modules.deployment.revision")}</dt><dd>{deployment.composition_revision}</dd></div>
+                </dl>
+            }.into_any()
+        }
+        None => view! {
+            <p class="text-sm text-muted-foreground">{i18n.translate("modules.deployment.unavailable")}</p>
+        }.into_any(),
+    };
+    view! {
+        <section class="mb-6 space-y-3 rounded-xl border border-border bg-card p-5">
+            <h2 class="font-semibold">{i18n.translate("modules.deployment.title")}</h2>
+            <p class="text-sm text-muted-foreground">{i18n.translate("modules.deployment.description")}</p>
+            {body}
         </section>
     }
 }

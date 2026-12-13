@@ -862,7 +862,7 @@ where
             value_datetime = EXCLUDED.value_datetime,
             value_json = EXCLUDED.value_json,
             detached_at = NULL,
-            updated_at = now()
+            updated_at = CURRENT_TIMESTAMP
         RETURNING id
         "#,
         vec![

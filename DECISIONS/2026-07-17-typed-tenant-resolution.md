@@ -21,6 +21,19 @@ Every tenant-bound transport consumes a `TenantResolution` and records telemetry
 
 Adding a route to either non-tenant scope requires changing the canonical route policy and its tests. Prefix matching is segment-aware, so a route such as `/healthcare` is tenant-bound and cannot inherit `/health` privileges.
 
+## Tenant and delivery Channel separation
+
+Tenant identity defines the isolated workspace. Delivery Channel resolution is
+downstream of tenant admission and tenant-bound authentication. A Channel
+target domain is not an alias for a Tenant routing domain. Header routing
+reserves `X-Channel-ID` and `X-Channel-Slug` for Channel selection and rejects
+either as the configured tenant header (case-insensitively). An unresolved
+Channel does not remove the admitted tenant. The Channel middleware discards
+pre-existing Channel context before applying its own scoped result or bypass.
+Mounted source regressions cover missing tenant selectors, foreign Channel
+IDs and host targets, shared channel slugs, and tenants without channels;
+execution remains pending.
+
 ## Consequences
 
 - Unsupported modes cannot silently select the default tenant.

@@ -3,7 +3,7 @@ use std::{future::Future, time::Duration};
 use axum::{
     Json,
     body::Body,
-    extract::{DefaultBodyLimit, Multipart, Path, Query, State},
+    extract::{DefaultBodyLimit, Multipart, Path, Query, State, multipart::MultipartError},
     http::{
         HeaderMap, Response, StatusCode,
         header::{CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, ETAG, IF_NONE_MATCH, VARY},
@@ -53,6 +53,72 @@ async fn read_multipart_before<T>(
             "media_upload_read_timeout",
             "Media upload body read timed out",
         ).with_retryable(true)
+    })
+}
+
+fn multipart_error(error: MultipartError) -> HttpError {
+    match error.status() {
+        StatusCode::PAYLOAD_TOO_LARGE => HttpError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "media_file_too_large",
+            "Media upload request exceeds the body size limit",
+        ),
+        status if status.is_server_error() => {
+            tracing::warn!(error = %error, "Media multipart body could not be read");
+            HttpError::internal("Media upload body could not be read").with_retryable(true)
+        }
+        _ => HttpError::bad_request("media_bad_request", "Expected exactly one file"),
+    }
+}
+
+// Validate the complete single-file envelope before allowing owner persistence.
+async fn read_single_file(
+    multipart: &mut Multipart,
+    deadline: Instant,
+) -> HttpResult<(String, String, bytes::Bytes)> {
+    let invalid = || HttpError::bad_request("media_bad_request", "Expected exactly one file");
+    let field = read_multipart_before(deadline, multipart.next_field())
+        .await?
+        .map_err(multipart_error)?
+        .ok_or_else(invalid)?;
+    if field.name() != Some("file") {
+        return Err(invalid());
+    }
+    let file_name = field.file_name().ok_or_else(invalid)?.to_string();
+    let mime = field.content_type().ok_or_else(invalid)?.to_string();
+    let data = read_multipart_before(deadline, field.bytes())
+        .await?
+        .map_err(multipart_error)?;
+    if read_multipart_before(deadline, multipart.next_field())
+        .await?
+        .map_err(multipart_error)?
+        .is_some()
+    {
+        return Err(invalid());
+    }
+    Ok((file_name, mime, data))
+}
+
+// If-None-Match uses weak comparison for GET, including repeated field lines.
+// Commas inside an opaque entity tag are not list separators.
+fn matches_if_none_match(headers: &HeaderMap, etag: &str) -> bool {
+    headers.get_all(IF_NONE_MATCH).iter().any(|value| {
+        let value = value.as_bytes().trim_ascii();
+        if value == b"*" {
+            return true;
+        }
+        let mut quoted = false;
+        value
+            .split(|byte| {
+                if *byte == b'"' {
+                    quoted = !quoted;
+                }
+                *byte == b',' && !quoted
+            })
+            .any(|candidate| {
+                let candidate = candidate.trim_ascii();
+                candidate.strip_prefix(b"W/").unwrap_or(candidate) == etag.as_bytes()
+            })
     })
 }
 
@@ -118,9 +184,10 @@ fn media_error(error: MediaError) -> HttpError {
             "media_file_too_large",
             format!("File too large: {size} bytes (max {max} bytes)"),
         ),
-        MediaError::Storage(error) => HttpError::internal(error.to_string()),
-        MediaError::StorageKey(error) => HttpError::internal(error.to_string()),
-        MediaError::Db(error) => HttpError::internal(error.to_string()),
+        error @ (MediaError::Storage(_) | MediaError::StorageKey(_) | MediaError::Db(_)) => {
+            let error = crate::ports::media_error_to_port_error(error);
+            HttpError::internal(error.message).with_retryable(error.retryable)
+        }
         MediaError::InvalidFilenameSearch => HttpError::bad_request(
             "invalid_media_filename_search",
             MediaError::InvalidFilenameSearch.to_string(),
@@ -185,7 +252,7 @@ fn media_error(error: MediaError) -> HttpError {
             StatusCode::CONFLICT,
             "media_rendition_in_progress",
             format!("Rendition is already being processed: {id}"),
-        ),
+        ).with_retryable(true),
         MediaError::UploadSessionExpired(id) => HttpError::new(
             StatusCode::CONFLICT,
             "media_upload_session_expired",
@@ -195,11 +262,20 @@ fn media_error(error: MediaError) -> HttpError {
             StatusCode::SERVICE_UNAVAILABLE,
             "media_presigned_upload_unavailable",
             "Presigned upload is unavailable for the configured storage backend",
-        ),
-        MediaError::ImageProcessing(error) => {
-            HttpError::bad_request("media_image_processing_failed", error.to_string())
+        ).with_retryable(true),
+        error @ MediaError::ImageProcessing(_) => {
+            let error = crate::ports::media_error_to_port_error(error);
+            let status = match error.kind {
+                PortErrorKind::Timeout => StatusCode::GATEWAY_TIMEOUT,
+                PortErrorKind::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+                _ => StatusCode::BAD_REQUEST,
+            };
+            HttpError::new(status, error.code, error.message).with_retryable(error.retryable)
         }
-        MediaError::Json(error) => HttpError::internal(error.to_string()),
+        error @ MediaError::Json(_) => {
+            let error = crate::ports::media_error_to_port_error(error);
+            HttpError::internal(error.message).with_retryable(error.retryable)
+        }
         MediaError::MissingStorageRuntime => {
             HttpError::internal("media HTTP routes require StorageRuntime in HostRuntimeContext")
         }
@@ -250,6 +326,10 @@ pub struct ListParams {
     pub limit: u64,
     #[serde(default)]
     pub offset: u64,
+    #[serde(default, alias = "publicImagesOnly")]
+    pub public_images_only: bool,
+    #[serde(alias = "filenameSearch")]
+    pub filename_search: Option<String>,
 }
 
 fn default_limit() -> u64 {
@@ -267,7 +347,7 @@ pub struct UploadQuery {
     pub module: Option<String>,
 }
 
-/// Upload a media file using multipart/form-data with a `file` field.
+/// Upload exactly one media file using multipart/form-data with a `file` field.
 pub async fn upload(
     State(runtime): State<MediaHttpRuntime>,
     tenant: TenantContext,
@@ -280,46 +360,20 @@ pub async fn upload(
     let deadline = Instant::now() + MULTIPART_READ_TIMEOUT;
     let service = MediaService::new(runtime.db_clone(), runtime.storage());
 
-    while let Some(field) = read_multipart_before(deadline, multipart.next_field()).await?.map_err(|error| {
-        HttpError::bad_request("media_bad_request", format!("Multipart error: {error}"))
-    })? {
-        let field_name = field.name().unwrap_or("").to_string();
-        if field_name != "file" {
-            continue;
-        }
+    let (file_name, content_type, data) = read_single_file(&mut multipart, deadline).await?;
+    let item = service
+        .upload(UploadInput {
+            tenant_id: tenant.id,
+            owner_module: query.module,
+            uploaded_by: auth.human_user_id(),
+            original_name: file_name,
+            content_type,
+            data,
+        })
+        .await
+        .map_err(media_error)?;
 
-        let file_name = field.file_name().unwrap_or("upload.bin").to_string();
-        let content_type = field
-            .content_type()
-            .unwrap_or("application/octet-stream")
-            .to_string();
-
-        let data = read_multipart_before(deadline, field.bytes()).await?.map_err(|error| {
-            HttpError::bad_request(
-                "media_bad_request",
-                format!("Failed to read upload: {error}"),
-            )
-        })?;
-
-        let item = service
-            .upload(UploadInput {
-                tenant_id: tenant.id,
-                owner_module: query.module,
-                uploaded_by: auth.human_user_id(),
-                original_name: file_name,
-                content_type,
-                data,
-            })
-            .await
-            .map_err(media_error)?;
-
-        return Ok((StatusCode::CREATED, Json(item)));
-    }
-
-    Err(HttpError::bad_request(
-        "media_bad_request",
-        "No `file` field found in multipart body".to_string(),
-    ))
+    Ok((StatusCode::CREATED, Json(item)))
 }
 
 /// Accept one small profile image from a human who already has Media create.
@@ -355,24 +409,7 @@ async fn upload_profile_image(
 
     let _permit = try_body_slot(&HTTP_UPLOAD_SLOTS)?;
     let deadline = Instant::now() + MULTIPART_READ_TIMEOUT;
-    let invalid = || HttpError::bad_request("media_bad_request", "Expected exactly one image file");
-    let field = read_multipart_before(deadline, multipart.next_field())
-        .await?
-        .map_err(|_| invalid())?
-        .ok_or_else(invalid)?;
-    if field.name() != Some("file") {
-        return Err(invalid());
-    }
-    let file_name = field.file_name().ok_or_else(invalid)?.to_string();
-    let mime = field.content_type().ok_or_else(invalid)?.to_string();
-    let data = read_multipart_before(deadline, field.bytes()).await?.map_err(|_| invalid())?;
-    if read_multipart_before(deadline, multipart.next_field())
-        .await?
-        .map_err(|_| invalid())?
-        .is_some()
-    {
-        return Err(invalid());
-    }
+    let (file_name, mime, data) = read_single_file(&mut multipart, deadline).await?;
     let item = MediaService::new(runtime.db_clone(), runtime.storage())
         .upload_profile_image(tenant.id, owner, file_name, mime, data)
         .await
@@ -395,7 +432,10 @@ pub async fn list(
     let service = MediaService::new(runtime.db_clone(), runtime.storage());
     let limit = params.limit.clamp(1, 100);
     let (items, total) = service
-        .list(tenant.id, limit, params.offset)
+        .list_with_filters(
+            tenant.id, limit, params.offset, params.public_images_only,
+            params.filename_search.as_deref(),
+        )
         .await
         .map_err(media_error)?;
 
@@ -447,16 +487,7 @@ pub async fn public_image(
     .map_err(public_image_error)?;
     let etag = image.etag();
 
-    if headers
-        .get(IF_NONE_MATCH)
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| {
-            value
-                .split(',')
-                .map(str::trim)
-                .any(|candidate| candidate == "*" || candidate == etag)
-        })
-    {
+    if matches_if_none_match(&headers, &etag) {
         return Response::builder()
             .status(StatusCode::NOT_MODIFIED)
             .header(ETAG, etag)
@@ -528,6 +559,7 @@ pub fn axum_router(runtime: &HostRuntimeContext) -> Result<axum::Router, MediaEr
     let state = MediaHttpRuntime::from_host(runtime)?;
     let body_limit = DEFAULT_MAX_SIZE.saturating_add(MULTIPART_OVERHEAD_BYTES) as usize;
     Ok(axum::Router::new()
+        .route("/api/media", get(list).post(upload))
         .route("/api/media/", get(list).post(upload))
         .route(
             "/api/media/profile-images",
@@ -548,9 +580,36 @@ pub fn axum_router(runtime: &HostRuntimeContext) -> Result<axum::Router, MediaEr
 
 #[cfg(test)]
 mod tests {
-    use super::{PUBLIC_IMAGE_VARY, require_media_permission};
+    use super::{PUBLIC_IMAGE_VARY, media_error, require_media_permission};
     use rustok_api::{Action, AuthContext, Permission, Resource, TenantContext};
     use uuid::Uuid;
+
+    #[test]
+    fn rest_list_filters_default_and_accept_both_transport_spellings() {
+        let defaults: super::ListParams = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert_eq!(defaults.limit, 20);
+        assert_eq!(defaults.offset, 0);
+        assert!(!defaults.public_images_only);
+        assert!(defaults.filename_search.is_none());
+        for input in [
+            serde_json::json!({"public_images_only": true, "filename_search": "a%b"}),
+            serde_json::json!({"publicImagesOnly": true, "filenameSearch": "a%b"}),
+        ] {
+            let params: super::ListParams = serde_json::from_value(input).unwrap();
+            assert!(params.public_images_only);
+            assert_eq!(params.filename_search.as_deref(), Some("a%b"));
+        }
+    }
+
+    #[test]
+    fn http_media_database_error_does_not_expose_diagnostics() {
+        let response = media_error(crate::MediaError::Db(sea_orm::DbErr::Custom(
+            "private diagnostic".to_string(),
+        )));
+        let body = response.body();
+        assert_eq!(body.code, "internal_error");
+        assert_eq!(body.message, "the requested capability is temporarily unavailable");
+    }
 
     fn tenant(id: Uuid) -> TenantContext {
         TenantContext {
@@ -627,6 +686,80 @@ mod tests {
             std::future::pending::<()>(),
         ).await;
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn conditional_get_matches_weak_and_repeated_entity_tags() {
+        use axum::http::{HeaderMap, HeaderValue, header::IF_NONE_MATCH};
+
+        let etag = "\"sha256-current\"";
+        let mut headers = HeaderMap::new();
+        assert!(!super::matches_if_none_match(&headers, etag));
+        headers.append(IF_NONE_MATCH, HeaderValue::from_static("\"other,tag\", W/\"old\""));
+        assert!(!super::matches_if_none_match(&headers, etag));
+        headers.append(IF_NONE_MATCH, HeaderValue::from_static("W/\"sha256-current\""));
+        assert!(super::matches_if_none_match(&headers, etag));
+        headers.insert(IF_NONE_MATCH, HeaderValue::from_static("\"sha256-current\""));
+        assert!(super::matches_if_none_match(&headers, etag));
+        headers.insert(IF_NONE_MATCH, HeaderValue::from_static("*"));
+        assert!(super::matches_if_none_match(&headers, etag));
+        headers.insert(IF_NONE_MATCH, HeaderValue::from_static("\"W/sha256-current\""));
+        assert!(!super::matches_if_none_match(&headers, etag));
+    }
+
+    #[tokio::test]
+    async fn single_file_upload_rejects_extra_or_incomplete_parts() {
+        use axum::{body::Body, extract::{FromRequest, Multipart}, http::Request};
+
+        let file = "--media-test\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.png\"\r\nContent-Type: image/png\r\n\r\nimage\r\n";
+        let other = "--media-test\r\nContent-Disposition: form-data; name=\"other\"\r\n\r\nvalue\r\n";
+        let closing = "--media-test--\r\n";
+        for (body, valid) in [
+            (format!("{file}{closing}"), true),
+            (format!("{file}{file}{closing}"), false),
+            (format!("{file}{other}{closing}"), false),
+            (format!("{other}{file}{closing}"), false),
+            (file.to_string(), false),
+            (closing.to_string(), false),
+        ] {
+            let request = Request::builder()
+                .header("content-type", "multipart/form-data; boundary=media-test")
+                .body(Body::from(body))
+                .unwrap();
+            let mut multipart = Multipart::from_request(request, &()).await.unwrap();
+            let result = super::read_single_file(
+                &mut multipart,
+                tokio::time::Instant::now() + std::time::Duration::from_secs(5),
+            ).await;
+            assert_eq!(result.is_ok(), valid);
+            if valid {
+                let (name, mime, bytes) = result.unwrap();
+                assert_eq!(name, "a.png");
+                assert_eq!(mime, "image/png");
+                assert_eq!(bytes.as_ref(), b"image");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn multipart_body_limit_preserves_payload_too_large_status() {
+        use axum::{body::Body, extract::{FromRequest, Multipart}, http::Request, response::IntoResponse};
+
+        // Multipart's default 2 MiB limit applies even without a route layer.
+        let mut body = b"--media-test\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.png\"\r\nContent-Type: image/png\r\n\r\n".to_vec();
+        body.extend(std::iter::repeat_n(b'x', 2 * 1024 * 1024));
+        body.extend_from_slice(b"\r\n--media-test--\r\n");
+        let request = Request::builder()
+            .header("content-type", "multipart/form-data; boundary=media-test")
+            .body(Body::from(body))
+            .unwrap();
+        let mut multipart = Multipart::from_request(request, &()).await.unwrap();
+        let error = super::read_single_file(
+            &mut multipart,
+            tokio::time::Instant::now() + std::time::Duration::from_secs(5),
+        ).await.expect_err("oversized multipart body must fail");
+        assert_eq!(error.body().code, "media_file_too_large");
+        assert_eq!(error.into_response().status(), axum::http::StatusCode::PAYLOAD_TOO_LARGE);
     }
 
     #[test]

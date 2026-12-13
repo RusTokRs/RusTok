@@ -60,13 +60,6 @@ order = { crate = "rustok-order", source = "path", path = "crates/modules/rustok
 payment = { crate = "rustok-payment", source = "path", path = "crates/modules/rustok-payment" }
 fulfillment = { crate = "rustok-fulfillment", source = "path", path = "crates/modules/rustok-fulfillment" }
 commerce = { crate = "rustok-commerce", source = "path", path = "crates/modules/rustok-commerce", depends_on = ["tenant", "cart", "customer", "product", "region", "pricing", "inventory", "order", "payment", "fulfillment"] }
-marketplace_seller = { crate = "rustok-marketplace-seller", source = "path", path = "crates/modules/rustok-marketplace-seller", depends_on = ["events"] }
-marketplace_listing = { crate = "rustok-marketplace-listing", source = "path", path = "crates/modules/rustok-marketplace-listing", depends_on = ["marketplace_seller", "product"] }
-marketplace_allocation = { crate = "rustok-marketplace-allocation", source = "path", path = "crates/modules/rustok-marketplace-allocation", depends_on = ["order", "marketplace_seller", "marketplace_listing"] }
-marketplace_commission = { crate = "rustok-marketplace-commission", source = "path", path = "crates/modules/rustok-marketplace-commission", depends_on = ["marketplace_allocation"] }
-marketplace_balance = { crate = "rustok-marketplace-balance", source = "path", path = "crates/modules/rustok-marketplace-balance", depends_on = ["marketplace_commission", "accounting"] }
-marketplace_payout = { crate = "rustok-marketplace-payout", source = "path", path = "crates/modules/rustok-marketplace-payout", depends_on = ["marketplace_balance"] }
-marketplace = { crate = "rustok-marketplace", source = "path", path = "crates/modules/rustok-marketplace", depends_on = ["marketplace_seller", "marketplace_listing", "marketplace_allocation", "marketplace_commission", "marketplace_balance", "marketplace_payout"] }
 accounting = { crate = "rustok-accounting", source = "path", path = "crates/modules/rustok-accounting" }
 moderation = { crate = "rustok-moderation", source = "path", path = "crates/modules/rustok-moderation" }
 blog = { crate = "rustok-blog", source = "path", path = "crates/modules/rustok-blog", depends_on = ["content", "events", "taxonomy", "channel"] }

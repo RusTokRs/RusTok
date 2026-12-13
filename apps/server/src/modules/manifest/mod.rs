@@ -398,6 +398,7 @@ impl ManifestManager {
         let default_enabled = builtin_default_enabled();
         for (module_slug, mut spec) in additions {
             if let Some(version) = version.filter(|_| module_slug == slug) {
+                Self::require_package_version(&module_slug, &spec, version)?;
                 spec.version = Some(version.to_owned());
             }
             diff.changes
@@ -482,10 +483,43 @@ impl ManifestManager {
             ));
         }
 
+        Self::require_package_version(slug, spec, version)?;
         spec.version = Some(version.to_string());
         Self::validate(&candidate)?;
         *manifest = candidate;
         Ok(ManifestDiff::upgraded(slug, version))
+    }
+
+    /// A version on a composition command is an exact assertion about the
+    /// selected package, not a way to relabel it or resolve different source.
+    fn require_package_version(
+        slug: &str,
+        spec: &ManifestModuleSpec,
+        requested: &str,
+    ) -> Result<(), ManifestError> {
+        semver::Version::parse(requested).map_err(|_| ManifestError::InvalidModuleVersion {
+            slug: slug.to_owned(),
+            value: requested.to_owned(),
+        })?;
+        let path = module_package_manifest_path(spec)
+            .ok_or_else(|| ManifestError::MissingModulePackageVersion(slug.to_owned()))?;
+        let package = Self::read_module_package_manifest(path)?;
+        validate_module_package_metadata(slug, &package)?;
+        let available = package
+            .module
+            .version
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| ManifestError::MissingModulePackageVersion(slug.to_owned()))?;
+        if requested != available {
+            return Err(ManifestError::RequestedModuleVersionUnavailable {
+                slug: slug.to_owned(),
+                requested: requested.to_owned(),
+                available: available.to_owned(),
+            });
+        }
+        Ok(())
     }
 
     pub fn validate_module_settings(

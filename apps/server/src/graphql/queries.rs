@@ -21,7 +21,7 @@ use crate::graphql::types::{
     ActivityItem, ActivityUser, ArtifactDataPurgePreview, ArtifactSettingsPurgePreview,
     ArtifactTenantLifecycle, ArtifactUiActionAudit, ArtifactUiContribution, BuildJob,
     DashboardStats, InstalledModule, MarketplaceModule, MarketplaceRegistryFreshness,
-    ModuleCompositionSnapshot, ModuleDependencyAction, ModuleDependencyPreview,
+    ModuleCompositionSnapshot, ModuleDependencyAction, ModuleDependencyPreview, ModuleDeployment,
     ModuleEffectivePolicyGql, ModuleNavigationPage, ModuleOperationRecoveryPlan,
     ModuleRegistryItem, Tenant, TenantModule, User, UserConnection, UserEdge, UserInvite,
     UsersFilter,
@@ -775,6 +775,19 @@ impl RootQuery {
         Ok(ModuleCompositionSnapshot::from(snapshot))
     }
 
+    /// Configured frontend entries and surfaces mounted by the responding node.
+    /// The query neither bootstraps composition nor probes external deployments.
+    async fn module_deployment(&self, ctx: &Context<'_>) -> Result<Option<ModuleDeployment>> {
+        super::mutations::ensure_platform_composition_operator(ctx).await?;
+        let view = PlatformCompositionService::deployment_view(
+            ctx.data::<DatabaseConnection>()?,
+            ctx.data_opt::<ServerRuntimeContext>(),
+        )
+        .await
+        .map_err(|error| graphql_internal_error("Module deployment is unavailable", error))?;
+        Ok(view.map(Into::into))
+    }
+
     async fn module_dependency_preview(
         &self,
         ctx: &Context<'_>,
@@ -938,12 +951,8 @@ impl RootQuery {
 
         let db = ctx.data::<DatabaseConnection>()?;
         let tenant = ctx.data::<TenantContext>()?;
-        let registry = ctx.data::<ModuleRegistry>()?;
         let plan = match ModuleLifecycleService::module_operation_recovery_plan(
-            db,
-            registry,
-            tenant.id,
-            operation_id,
+            db, tenant.id, operation_id,
         )
         .await
         {
@@ -968,7 +977,6 @@ impl RootQuery {
 
         let db = ctx.data::<DatabaseConnection>()?;
         let tenant = ctx.data::<TenantContext>()?;
-        let registry = ctx.data::<ModuleRegistry>()?;
         let requested_limit = requested_collection_limit(limit);
         let limit = clamp_collection_limit(limit);
         let module_slug = module_slug
@@ -976,14 +984,13 @@ impl RootQuery {
             .filter(|s| !s.is_empty());
         let plans = ModuleLifecycleService::failed_module_operation_recovery_plans(
             db,
-            registry,
             tenant.id,
             module_slug.as_deref(),
+            limit,
         )
         .await
         .map_err(map_module_operation_recovery_error)?
         .into_iter()
-        .take(limit)
         .map(|plan| {
             ModuleOperationRecoveryPlan::try_from(
                 rustok_api::ModuleOperationRecoveryPlanView::from(plan),

@@ -158,7 +158,8 @@ if (distributionRoot.includes('#[cfg(feature = "mod-product")]\nmod channel_inde
   fail('SalesChannel bridge must not be gated by the Product feature');
 }
 
-const sourcePath = 'crates/modules/rustok-distribution/src/channel_index.rs';
+const hostPath = 'crates/modules/rustok-distribution/src/channel_index.rs';
+const sourcePath = 'crates/modules/rustok-distribution/src/channel_index/source.rs';
 requireMarkers('crates/modules/rustok-channel/src/index_projection.rs', [
   'sales_channel_index_union AS (',
   'FALSE AS is_deleted',
@@ -169,19 +170,25 @@ requireMarkers('crates/modules/rustok-channel/src/index_projection.rs', [
   'PARTITION BY row.tenant_id, row.channel_id',
   'row.identity_count',
 ]);
-const source = requireMarkers(sourcePath, [
+const host = requireMarkers(hostPath, [
+  'mod source;',
   'SALES_CHANNEL_INDEX_SOURCE: &str = "sales-channel-postgres-primary"',
-  'SALES_CHANNEL_EVENT_DOMAIN: &str = "rustok-channel.sales-channel-replay-v1"',
-  'SALES_CHANNEL_ROWS_CTE',
   'extensions.contains::<rustok_channel::ChannelRuntimeSelected>()',
   'register_index_schema_source(extensions, "channel", schema)',
   'register_postgres_index_source_factory(',
+  'impl PostgresIndexSourceFactory for SalesChannelPostgresIndexSourceFactory',
+  'selected_sales_channel_bridge_skips_partial_registry_without_channel_module',
+  'selected_sales_channel_bridge_registers_schema_and_factory',
+]);
+const source = requireMarkers(sourcePath, [
+  'use rustok_index_ports::{',
+  'SALES_CHANNEL_EVENT_DOMAIN: &str = "rustok-channel.sales-channel-replay-v1"',
+  'SALES_CHANNEL_ROWS_CTE',
   'entity: EntityName::new("sales_channel")?',
   'locale_mode: LocaleMode::None',
   'field("id", IndexValueType::Uuid, true, true)?',
   'field("slug", IndexValueType::String, true, true)?',
   'field("is_active", IndexValueType::Boolean, true, true)?',
-  'impl PostgresIndexSourceFactory for SalesChannelPostgresIndexSourceFactory',
   'impl IndexSource for SalesChannelPostgresIndexSource',
   'row.channel_id > $2',
   'ORDER BY row.channel_id ASC',
@@ -201,10 +208,8 @@ const source = requireMarkers(sourcePath, [
   'selected_sales_channel_schema_is_nonlocalized_and_link_free',
   'selected_sales_channel_cursor_rejects_nil_and_unknown_fields',
   'selected_sales_channel_tombstone_emits_delete_with_stable_identity',
-  'selected_sales_channel_bridge_skips_partial_registry_without_channel_module',
-  'selected_sales_channel_bridge_registers_schema_and_factory',
 ]);
-forbidMarkers(sourcePath, source, [
+const forbiddenAdapterMarkers = [
   'c.settings',
   'IndexLink',
   'IndexLinkValue',
@@ -221,6 +226,14 @@ forbidMarkers(sourcePath, source, [
   'loop {',
   'rustok_product',
   'rustok_search',
+];
+forbidMarkers(hostPath, host, forbiddenAdapterMarkers);
+forbidMarkers(sourcePath, source, [
+  ...forbiddenAdapterMarkers,
+  'rustok_index::',
+  'PostgresIndexSourceFactory',
+  'register_index_source(',
+  'PostgresMutationStore',
 ]);
 
 requireMarkers('crates/modules/rustok-distribution/tests/channel_index.rs', [

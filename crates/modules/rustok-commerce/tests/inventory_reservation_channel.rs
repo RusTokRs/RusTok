@@ -9,6 +9,7 @@ struct ChannelStock {
     service: InventoryService,
     catalog: CatalogService,
     tenant_id: Uuid,
+    product_id: Uuid,
     variant_id: Uuid,
     web_location_id: Uuid,
     mobile_location_id: Uuid,
@@ -17,7 +18,7 @@ struct ChannelStock {
 async fn channel_stock() -> ChannelStock {
     let (db, service, catalog) = setup().await;
     let tenant_id = Uuid::new_v4();
-    let (_, variant_id) = create_test_product(&catalog, tenant_id).await;
+    let (product_id, variant_id) = create_test_product(&catalog, tenant_id).await;
     service
         .set_inventory(tenant_id, Uuid::new_v4(), variant_id, 5)
         .await
@@ -78,6 +79,7 @@ async fn channel_stock() -> ChannelStock {
         service,
         catalog,
         tenant_id,
+        product_id,
         variant_id,
         web_location_id: web_level.location_id,
         mobile_location_id,
@@ -323,6 +325,16 @@ async fn changed_policy_refuses_new_backorders_without_invalidating_existing_ide
 #[tokio::test]
 async fn backorder_does_not_authorize_a_hidden_location() {
     let stock = channel_stock().await;
+    let revision = stock
+        .catalog
+        .get_product(stock.tenant_id, stock.product_id)
+        .await
+        .unwrap()
+        .variants
+        .into_iter()
+        .find(|variant| variant.id == stock.variant_id)
+        .expect("the fixture Variant still belongs to the Product")
+        .revision;
     stock
         .catalog
         .update_variant(
@@ -330,6 +342,7 @@ async fn backorder_does_not_authorize_a_hidden_location() {
             Uuid::new_v4(),
             stock.variant_id,
             rustok_product::dto::UpdateVariantInput {
+                expected_revision: Some(revision),
                 inventory_policy: Some("continue".to_string()),
                 ..Default::default()
             },

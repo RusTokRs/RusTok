@@ -13,8 +13,9 @@ async fn exercise_runtime(runtime: &StorageRuntime) -> FenceResult {
     let root = format!("storage-conformance/objects/tenants/{}/", Uuid::new_v4());
     let object = Path::from(format!("{root}object.bin"));
     let aborted = Path::from(format!("{root}aborted.bin"));
-    let multipart = Path::from(format!("{root}completed.bin"));
+    let multipart = Path::from(format!("{root}multipart/completed.bin"));
     let neighbor = Path::from(format!("{}-neighbor/object.bin", root.trim_end_matches('/')));
+    let sibling = Path::from(format!("{root}multipart/sibling.bin"));
     let result: FenceResult = async {
         let first = Bytes::from_static(b"first conditional creator");
         let second = Bytes::from_static(b"second conditional creator");
@@ -85,9 +86,34 @@ async fn exercise_runtime(runtime: &StorageRuntime) -> FenceResult {
             return Err(io::Error::other("aborted multipart upload exposed an object").into());
         }
 
+        // Abort an overwrite, not only a first upload. The previous
+        // committed object must stay visible both before and after abort.
+        let mut overwrite = runtime.objects.put_multipart(&object).await?;
+        let overwrite_check: FenceResult = async {
+            overwrite.put_part(first_part.clone().into()).await?;
+            if runtime.objects.get(&object).await?.bytes().await? != replacement {
+                return Err(io::Error::other("uncommitted overwrite replaced the published object").into());
+            }
+            Ok(())
+        }.await;
+        let abort = overwrite.abort().await;
+        overwrite_check?;
+        abort?;
+        if runtime.objects.get(&object).await?.bytes().await? != replacement {
+            return Err(io::Error::other("aborted overwrite changed the published object").into());
+        }
+
+        // A concurrent delete of a neighboring object must not remove an
+        // in-progress multipart upload in the same physical directory.
+        runtime.objects.put(&sibling, Bytes::from_static(b"temporary sibling").into()).await?;
         let mut upload = runtime.objects.put_multipart(&multipart).await?;
         let completed: FenceResult = async {
-            upload.put_part(first_part.clone().into()).await?;
+            let (part, deleted) = tokio::join!(
+                upload.put_part(first_part.clone().into()),
+                runtime.objects.delete(&sibling),
+            );
+            part?;
+            deleted?;
             upload.put_part(tail.clone().into()).await?;
             if !matches!(
                 runtime.objects.head(&multipart).await,
@@ -130,7 +156,7 @@ async fn exercise_runtime(runtime: &StorageRuntime) -> FenceResult {
 
     // Never panic before attempting cleanup of every disposable key.
     let mut cleanup_result: FenceResult = Ok(());
-    for key in [&object, &aborted, &multipart, &neighbor] {
+    for key in [&object, &aborted, &multipart, &neighbor, &sibling] {
         match runtime.objects.delete(key).await {
             Ok(()) | Err(object_store::Error::NotFound { .. }) => {}
             Err(error) => cleanup_result = Err(error.into()),
@@ -375,8 +401,6 @@ async fn exercise_signed_roundtrip(runtime: &StorageRuntime) -> FenceResult {
         let ttl = std::time::Duration::from_secs(60);
         let upload_url = runtime.signed_upload_url(&path, ttl).await?
             .ok_or_else(|| io::Error::other("missing S3 PUT signer"))?;
-        let download_url = runtime.signed_download_url(&path, ttl).await?
-            .ok_or_else(|| io::Error::other("missing S3 GET signer"))?;
         // Never print bearer URLs in test errors or follow unexpected redirects.
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
@@ -392,6 +416,10 @@ async fn exercise_signed_roundtrip(runtime: &StorageRuntime) -> FenceResult {
         if stored != payload {
             return Err(io::Error::other("signed PUT stored unexpected bytes").into());
         }
+        // Give GET its own full validity window; it must not expire while
+        // the earlier PUT and readback are still being checked.
+        let download_url = runtime.signed_download_url(&path, ttl).await?
+            .ok_or_else(|| io::Error::other("missing S3 GET signer"))?;
         let downloaded = client.get(download_url).send().await
             .map_err(|_| io::Error::other("signed GET request failed"))?;
         if !downloaded.status().is_success() {

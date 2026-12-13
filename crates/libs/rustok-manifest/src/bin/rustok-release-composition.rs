@@ -210,9 +210,10 @@ mod tests {
     fn release_omits_reviewed_order_dependents_without_changing_other_roots() {
         use std::collections::{BTreeMap, BTreeSet};
 
-        let shipped =
-            rustok_manifest::parse_modules_manifest(include_str!("../../../../../modules.toml"))
-                .unwrap();
+        let shipped = rustok_manifest::parse_modules_manifest(include_str!(
+            "../../../../../modules.marketplace.toml"
+        ))
+        .unwrap();
         let cargo = include_str!("../../../../../apps/server/Cargo.toml");
         let graph = native_build::ServerFeatureGraph::from_cargo_toml(cargo).unwrap();
         let connector_dependencies: BTreeMap<_, _> = shipped

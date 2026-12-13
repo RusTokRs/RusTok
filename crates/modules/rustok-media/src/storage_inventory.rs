@@ -1,17 +1,19 @@
 //! Owner-local, read-only inventory of listed Media objects and unresolved PUTs.
 //! An observation is not a snapshot, quiescence certificate, or delete authority.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
 use chrono::{DateTime, Utc};
 use object_store::{ObjectMeta, ObjectStoreExt, path::Path};
 use rustok_storage::{ObjectZone, StorageRuntime};
 use sea_orm::{ColumnTrait, Condition, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use tokio_stream::StreamExt;
 use uuid::Uuid;
 
 use crate::{
+    dto::DEFAULT_MAX_SIZE,
     entities::{asset, blob, object_write_intent as intent, upload_session as session},
     error::{MediaError, Result},
     lifecycle::BlobState,
@@ -19,12 +21,33 @@ use crate::{
 };
 
 const BATCH_SIZE: usize = 100;
+const INVENTORY_IO_TIMEOUT: Duration = Duration::from_secs(30);
+
+// Bound each provider wait without imposing a total scan deadline or
+// mistaking a timed-out LIST for the end of the inventory.
+async fn inventory_io_before<T>(
+    timeout: Duration,
+    operation: impl std::future::Future<Output = object_store::Result<T>>,
+) -> object_store::Result<T> {
+    tokio::time::timeout(timeout, operation).await.map_err(|_| object_store::Error::Generic {
+        store: "Media",
+        source: Box::new(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "Media inventory storage operation timed out",
+        )),
+    })?
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InventoryFinding {
     BlobTracked,
     BlobSizeMismatch,
+    BlobChecksumVerified,
+    BlobChecksumMismatch,
+    BlobChecksumProbeError,
+    BlobChecksumBodyMismatch,
+    BlobChecksumInvalidMetadata,
     DeletedBlobVisible,
     WriteIntentTracked,
     StagingTracked,
@@ -63,6 +86,7 @@ pub struct UnconfirmedPut {
 pub struct MediaStorageInventory {
     pub tenant_id: Uuid,
     pub inspected: u64,
+    pub verify_checksums: bool,
     pub counts: BTreeMap<InventoryFinding, u64>,
     pub bytes_by_finding: BTreeMap<InventoryFinding, u64>,
     // Per-finding samples, capped independently; no reliance on list ordering.
@@ -83,7 +107,7 @@ impl MediaStorageInventory {
             *bytes = bytes.saturating_add(meta.size);
         }
         // Never expose a key returned outside the requested tenant prefix.
-        if matches!(finding, InventoryFinding::BlobTracked | InventoryFinding::StagingTracked | InventoryFinding::OutOfScope) {
+        if matches!(finding, InventoryFinding::BlobTracked | InventoryFinding::BlobChecksumVerified | InventoryFinding::StagingTracked | InventoryFinding::OutOfScope) {
             return;
         }
         let samples = self.samples.entry(finding).or_default();
@@ -101,8 +125,61 @@ fn canonical_id(tenant: Uuid, zone: ObjectZone, key: &str) -> Option<Uuid> {
     parse_media_key(tenant, zone, key).map(|key| key.id)
 }
 
+// Read only a canonical, size-matched Ready blob. A failed GET or timeout
+// is not evidence of a checksum mismatch or authority to change lifecycle.
+async fn verify_blob_checksum(
+    storage: &StorageRuntime,
+    meta: &ObjectMeta,
+    row: &blob::Model,
+) -> InventoryFinding {
+    if meta.size == 0 || meta.size > DEFAULT_MAX_SIZE
+        || row.checksum_sha256.len() != 64
+        || !row.checksum_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return InventoryFinding::BlobChecksumInvalidMetadata;
+    }
+
+    let observation = tokio::time::timeout(INVENTORY_IO_TIMEOUT, async {
+        let result = match storage.objects.get(&meta.location).await {
+            Ok(result) => result,
+            Err(_) => return InventoryFinding::BlobChecksumProbeError,
+        };
+        if result.meta.location != meta.location || result.meta.size != meta.size
+            || result.range != (0..meta.size)
+        {
+            return InventoryFinding::BlobChecksumBodyMismatch;
+        }
+
+        let mut digest = Sha256::new();
+        let mut remaining = meta.size;
+        let mut stream = result.into_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = match chunk {
+                Ok(chunk) => chunk,
+                Err(_) => return InventoryFinding::BlobChecksumProbeError,
+            };
+            let length = chunk.len() as u64;
+            if length > remaining {
+                return InventoryFinding::BlobChecksumBodyMismatch;
+            }
+            remaining -= length;
+            digest.update(&chunk);
+        }
+        if remaining != 0 {
+            return InventoryFinding::BlobChecksumBodyMismatch;
+        }
+        if hex::encode(digest.finalize()).eq_ignore_ascii_case(&row.checksum_sha256) {
+            InventoryFinding::BlobChecksumVerified
+        } else {
+            InventoryFinding::BlobChecksumMismatch
+        }
+    }).await;
+    observation.unwrap_or(InventoryFinding::BlobChecksumProbeError)
+}
+
 async fn inspect_batch(
     db: &DatabaseConnection,
+    storage: &StorageRuntime,
     zone: ObjectZone,
     prefix: &str,
     batch: Vec<ObjectMeta>,
@@ -184,6 +261,8 @@ async fn inspect_batch(
                     InventoryFinding::DeletedBlobVisible
                 } else if u64::try_from(row.size).ok() != Some(meta.size) {
                     InventoryFinding::BlobSizeMismatch
+                } else if report.verify_checksums && row.state == BlobState::Ready.as_str() {
+                    verify_blob_checksum(storage, &meta, row).await
                 } else {
                     InventoryFinding::BlobTracked
                 }
@@ -209,6 +288,7 @@ pub(crate) async fn inventory(
     storage: &StorageRuntime,
     tenant_id: Uuid,
     sample_limit: u64,
+    verify_checksums: bool,
 ) -> Result<MediaStorageInventory> {
     if tenant_id.is_nil() {
         return Err(MediaError::NilTenantId);
@@ -218,6 +298,7 @@ pub(crate) async fn inventory(
     let mut report = MediaStorageInventory {
         tenant_id,
         inspected: 0,
+        verify_checksums,
         counts: BTreeMap::new(),
         bytes_by_finding: BTreeMap::new(),
         samples: BTreeMap::new(),
@@ -239,14 +320,17 @@ pub(crate) async fn inventory(
         let prefix = format!("{root}/");
         let mut stream = storage.objects.list(Some(&root));
         let mut batch = Vec::with_capacity(BATCH_SIZE);
-        while let Some(meta) = stream.next().await {
-            batch.push(meta?);
+        while let Some(meta) = inventory_io_before(
+            INVENTORY_IO_TIMEOUT,
+            async { stream.next().await.transpose() },
+        ).await? {
+            batch.push(meta);
             if batch.len() == BATCH_SIZE {
-                inspect_batch(db, zone, &prefix, std::mem::take(&mut batch), &mut report).await?;
+                inspect_batch(db, storage, zone, &prefix, std::mem::take(&mut batch), &mut report).await?;
             }
         }
         if !batch.is_empty() {
-            inspect_batch(db, zone, &prefix, batch, &mut report).await?;
+            inspect_batch(db, storage, zone, &prefix, batch, &mut report).await?;
         }
     }
 
@@ -266,7 +350,10 @@ pub(crate) async fn inventory(
         let observation = if !canonical {
             UnconfirmedPutObservation::NoncanonicalKey
         } else {
-            match storage.objects.head(&Path::from(row.object_key.as_str())).await {
+            match inventory_io_before(
+                INVENTORY_IO_TIMEOUT,
+                storage.objects.head(&Path::from(row.object_key.as_str())),
+            ).await {
                 Ok(_) => UnconfirmedPutObservation::Visible,
                 Err(object_store::Error::NotFound { .. }) => UnconfirmedPutObservation::NotFound,
                 Err(_) => UnconfirmedPutObservation::ProbeError,
@@ -281,4 +368,31 @@ pub(crate) async fn inventory(
     }
     report.finished_at = Utc::now();
     Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use object_store::{ObjectStore, memory::InMemory};
+
+    #[tokio::test]
+    async fn inventory_provider_wait_times_out_without_reporting_absence() {
+        let result = inventory_io_before(
+            Duration::from_millis(10),
+            std::future::pending::<object_store::Result<Option<ObjectMeta>>>(),
+        ).await;
+        assert!(matches!(result, Err(object_store::Error::Generic { .. })));
+
+        let store = InMemory::new();
+        let path = Path::from("missing");
+        let result = inventory_io_before(INVENTORY_IO_TIMEOUT, store.head(&path)).await;
+        assert!(matches!(result, Err(object_store::Error::NotFound { .. })));
+
+        let mut stream = ObjectStore::list(&store, None);
+        let end = inventory_io_before(
+            INVENTORY_IO_TIMEOUT,
+            async { stream.next().await.transpose() },
+        ).await.unwrap();
+        assert!(end.is_none());
+    }
 }

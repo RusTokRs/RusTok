@@ -38,7 +38,7 @@ function readRepo(relativePath) {
 }
 
 function assertContains(source, value, description) {
-  if (!source.includes(value)) {
+  if (!(value instanceof RegExp ? value.test(source) : source.includes(value))) {
     failures.push(description);
   }
 }
@@ -144,8 +144,13 @@ assertContains(
 );
 assertContains(
   manifest,
-  'regex = "1.12"',
-  `${paths.manifest}: the pattern rule must use the workspace regex engine`,
+  /^regex\s*=\s*\{\s*version\s*=\s*"1\.[^"]+",\s*optional\s*=\s*true\s*\}/m,
+  `${paths.manifest}: the pattern rule must depend on the optional regex engine`,
+);
+assertContains(
+  manifest,
+  '"dep:regex"',
+  `${paths.manifest}: the Product runtime must enable the regex dependency`,
 );
 
 const declaredRules = [
@@ -233,7 +238,7 @@ assertContains(
 );
 assertContains(
   effectiveForms,
-  "SELECT id, validation FROM product_attributes WHERE tenant_id = $1 AND archived_at IS NULL AND id IN ({placeholders})",
+  "SELECT id, scope, value_type, is_localized, validation FROM product_attributes WHERE tenant_id = $1 AND archived_at IS NULL AND id IN ({placeholders})",
   `${paths.effectiveForms}: declared rules must be loaded for the effective bindings`,
 );
 const additionBinding = functionBody(
@@ -313,9 +318,23 @@ for (const source of [schemaService, values, variantValues]) {
 }
 
 // 5. `required` and `requiredLocales` gate publication through the same engine.
-const publishRequirements = functionBody(
+const publishEntry = functionBody(
   values,
   "async fn validate_product_publish_requirements_in",
+);
+assertContains(
+  publishEntry,
+  "Self::load_effective_form_for_product_in(conn, taxonomy_port, tenant_id, product_id)",
+  `${paths.values}: publish entry must load the effective form from the selected Taxonomy owner`,
+);
+assertContains(
+  publishEntry,
+  "Self::validate_product_publish_requirements_for_form_in(conn, tenant_id, product_id, &form)",
+  `${paths.values}: publish entry must enforce the loaded form in the same connection`,
+);
+const publishRequirements = functionBody(
+  values,
+  "async fn validate_product_publish_requirements_for_form_in",
 );
 assertContains(
   publishRequirements,
@@ -358,7 +377,7 @@ const newProductRequirements = functionBody(
 );
 assertContains(
   values,
-  "Self::validate_new_product_publish_requirements_in(&self.db, tenant_id, primary_category_id)",
+  /Self::validate_new_product_publish_requirements_in\(\s*&self\.db,\s*taxonomy_port\.as_ref\(\),\s*tenant_id,\s*primary_category_id,?\s*\)/,
   `${paths.values}: public publish-requirement check must delegate to the connection-scoped variant`,
 );
 assertContains(
@@ -522,7 +541,7 @@ for (const [source, method, lock, read] of [
     variantValues,
     "save_variant_attribute_values",
     "load_variant_owner_for_update(",
-    "load_product_primary_category(",
+    "product.primary_category_id",
   ],
   [
     variantValues,

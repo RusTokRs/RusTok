@@ -3,7 +3,9 @@ use serde::de::DeserializeOwned;
 use std::future::Future;
 use std::sync::Arc;
 
-use rustok_core::CacheBackend;
+use rustok_cache_ports::CacheBackend;
+#[cfg(test)]
+use rustok_cache_ports::CacheResult;
 
 use crate::{
     CacheEnvelope, CacheEnvelopeError, CacheEnvelopeFreshness, CacheLoadPolicy, CacheLoadSource,
@@ -464,11 +466,11 @@ mod tests {
 
     #[async_trait]
     impl CacheBackend for RacedBackend {
-        async fn health(&self) -> rustok_core::Result<()> {
+        async fn health(&self) -> CacheResult<()> {
             Ok(())
         }
 
-        async fn get(&self, _key: &str) -> rustok_core::Result<Option<Vec<u8>>> {
+        async fn get(&self, _key: &str) -> CacheResult<Option<Vec<u8>>> {
             if self.gets.fetch_add(1, Ordering::SeqCst) == 0 {
                 Ok(None)
             } else {
@@ -476,7 +478,7 @@ mod tests {
             }
         }
 
-        async fn set(&self, _key: String, value: Vec<u8>) -> rustok_core::Result<()> {
+        async fn set(&self, _key: String, value: Vec<u8>) -> CacheResult<()> {
             *self.value.lock().unwrap() = Some(value);
             Ok(())
         }
@@ -486,18 +488,18 @@ mod tests {
             key: String,
             value: Vec<u8>,
             _ttl: std::time::Duration,
-        ) -> rustok_core::Result<()> {
+        ) -> CacheResult<()> {
             self.set(key, value).await
         }
 
-        async fn invalidate(&self, _key: &str) -> rustok_core::Result<()> {
+        async fn invalidate(&self, _key: &str) -> CacheResult<()> {
             self.invalidated.store(true, Ordering::SeqCst);
             *self.value.lock().unwrap() = None;
             Ok(())
         }
 
-        fn stats(&self) -> rustok_core::CacheStats {
-            rustok_core::CacheStats::default()
+        fn stats(&self) -> rustok_cache_ports::CacheStats {
+            rustok_cache_ports::CacheStats::default()
         }
     }
 

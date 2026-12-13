@@ -237,6 +237,12 @@ impl ChannelCacheInvalidationListenerHandle {
 #[derive(Clone, Default)]
 struct ChannelCacheInvalidationListenerStartLock(Arc<tokio::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>>);
 
+/// Registration survives cancelled startup and shutdown's handle extraction.
+/// Only hosts that never attempted durable startup may use the local-only cache.
+pub(crate) fn channel_invalidation_runtime_required(ctx: &ServerRuntimeContext) -> bool {
+    ctx.shared_contains::<ChannelCacheInvalidationListenerStartLock>()
+}
+
 #[derive(Clone, Default)]
 struct AppliedChannelResolutionGeneration(Arc<RwLock<Option<u64>>>);
 
@@ -291,17 +297,13 @@ impl ChannelCacheInvalidationListener {
     }
 
     async fn reconcile_generation_at_least(&self, minimum: Option<u64>) -> Result<Option<u64>> {
-        // Serialize the readiness decision with the database observation and
-        // cache fence, not just the database read. A notification from a
-        // newer generation must not pass through a ready window unchecked.
+        // Refuse cached decisions as soon as a newer notification arrives,
+        // even if another worker is holding the reconciliation mutex. Its
+        // earlier observation must not be able to restore readiness.
+        self.reject_unobserved_generation(minimum);
         let _guard = self.reconcile_lock.lock().await;
-        if minimum.is_some_and(|minimum| {
-            self.applied
-                .current()
-                .is_none_or(|current| minimum > current)
-        }) {
-            self.health.mark_failed();
-        }
+        // Recheck after waiting: the applied baseline may have changed.
+        self.reject_unobserved_generation(minimum);
         // The observation cannot be newer than the start of the database read.
         // A slow query or cache fence must not extend the validity of old data.
         let observed_epoch = self.health.failure_epoch();
@@ -312,6 +314,16 @@ impl ChannelCacheInvalidationListener {
             Err(_) => self.health.mark_failed(),
         }
         result
+    }
+
+    fn reject_unobserved_generation(&self, minimum: Option<u64>) {
+        if minimum.is_some_and(|minimum| {
+            self.applied
+                .current()
+                .is_none_or(|current| minimum > current)
+        }) {
+            self.health.mark_failed();
+        }
     }
 
     async fn reconcile_generation_inner(&self, minimum: Option<u64>) -> Result<Option<u64>> {
@@ -354,7 +366,6 @@ impl ChannelCacheInvalidationListener {
                 .await
                 .map(|_| ()),
             Err(error) => {
-                let _guard = self.reconcile_lock.lock().await;
                 self.health.mark_failed();
                 Err(error)
             }
@@ -382,9 +393,14 @@ impl ChannelCacheInvalidationListener {
 
 #[tracing::instrument(skip(ctx), fields(%tenant_id))]
 pub async fn publish_channel_resolution_invalidation(ctx: &ServerRuntimeContext, tenant_id: Uuid) {
-    let generation = match rustok_channel::read_resolution_invalidation_generation(ctx.db()).await {
-        Ok(generation) => generation,
-        Err(error) => {
+    let generation = match tokio::time::timeout(
+        CHANNEL_RESOLUTION_GENERATION_READ_TIMEOUT,
+        rustok_channel::read_resolution_invalidation_generation(ctx.db()),
+    )
+    .await
+    {
+        Ok(Ok(generation)) => generation,
+        Ok(Err(error)) => {
             tracing::error!(
                 %tenant_id,
                 %error,
@@ -393,6 +409,17 @@ pub async fn publish_channel_resolution_invalidation(ctx: &ServerRuntimeContext,
             rustok_telemetry::metrics::record_event_error(
                 CHANNEL_RESOLUTION_INVALIDATION_CHANNEL,
                 "generation_read_after_mutation",
+            );
+            return;
+        }
+        Err(_) => {
+            tracing::warn!(
+                %tenant_id,
+                "Durable channel resolution generation read timed out after mutation; periodic reconciliation will recover"
+            );
+            rustok_telemetry::metrics::record_event_error(
+                CHANNEL_RESOLUTION_INVALIDATION_CHANNEL,
+                "generation_read_after_mutation_timeout",
             );
             return;
         }
@@ -506,7 +533,7 @@ async fn run_redis_worker(cache: CacheService, listener: ChannelCacheInvalidatio
     let handler_listener = listener.clone();
     let result = cache
         .invalidations()
-        .consume_subscription_with_ready(
+        .consume_subscription_with_recovery(
             CHANNEL_RESOLUTION_INVALIDATION_CHANNEL,
             move || {
                 let ready_listener = ready_listener.clone();
@@ -516,7 +543,9 @@ async fn run_redis_worker(cache: CacheService, listener: ChannelCacheInvalidatio
                             %error,
                             "Channel cache recovery after Redis subscribe failed"
                         );
+                        return Err("channel cache post-subscribe recovery failed".into());
                     }
+                    Ok(())
                 }
             },
             move |message| {
@@ -806,6 +835,38 @@ mod tests {
         health.mark_ready(Instant::now(), before_failure);
         assert!(!health.is_ready());
         health.mark_ready(Instant::now(), health.failure_epoch());
+        assert!(health.is_ready());
+    }
+
+    #[tokio::test]
+    async fn newer_notification_disables_cache_before_waiting_for_reconciliation() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE channel_resolution_invalidation_state (scope TEXT PRIMARY KEY, generation BIGINT NOT NULL)",
+        ).await.unwrap();
+        db.execute_unprepared(
+            "INSERT INTO channel_resolution_invalidation_state (scope, generation) VALUES ('resolution', 1)",
+        ).await.unwrap();
+        let ctx = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
+        let health = Arc::new(ChannelCacheInvalidationHealth::default());
+        let listener = ChannelCacheInvalidationListener::new(&ctx, health.clone());
+        listener.reconcile_generation().await.unwrap();
+        assert!(health.is_ready());
+
+        let held = listener.reconcile_lock.lock().await;
+        let old_epoch = health.failure_epoch();
+        let notification = listener.reconcile_generation_at_least(Some(2));
+        tokio::pin!(notification);
+        assert!(futures_util::poll!(&mut notification).is_pending());
+        assert!(!health.is_ready());
+        health.mark_ready(Instant::now(), old_epoch);
+        assert!(!health.is_ready());
+
+        db.execute_unprepared(
+            "UPDATE channel_resolution_invalidation_state SET generation = 2",
+        ).await.unwrap();
+        drop(held);
+        assert_eq!(notification.await.unwrap(), Some(2));
         assert!(health.is_ready());
     }
 

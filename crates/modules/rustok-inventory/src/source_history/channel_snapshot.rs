@@ -3,6 +3,7 @@ use rustok_api::PortContext;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect, Statement,
+    sea_query::{LockBehavior, LockType},
 };
 use uuid::Uuid;
 
@@ -24,6 +25,29 @@ pub async fn load_channel_stock_in_transaction(
     baseline_id: Uuid,
     variants: &[Uuid],
 ) -> Result<Vec<InventoryChannelStockObservation>, E> {
+    read_channel_stock(tx, context, baseline_id, variants, false).await
+}
+
+/// Pin the baseline and requested revision rows until an explicit destination
+/// write or verified read finishes. Inventory changes, including warehouse routing and retained
+/// deletion, update these revisions in their owner transaction. A contested
+/// lock or a changed repeatable-read snapshot refuses instead of waiting.
+pub async fn lock_channel_stock_in_transaction(
+    tx: &DatabaseTransaction,
+    context: &PortContext,
+    baseline_id: Uuid,
+    variants: &[Uuid],
+) -> Result<Vec<InventoryChannelStockObservation>, E> {
+    read_channel_stock(tx, context, baseline_id, variants, true).await
+}
+
+async fn read_channel_stock(
+    tx: &DatabaseTransaction,
+    context: &PortContext,
+    baseline_id: Uuid,
+    variants: &[Uuid],
+    lock: bool,
+) -> Result<Vec<InventoryChannelStockObservation>, E> {
     let keys = super::reader::owner_keys(variants)?;
     let channel = context
         .channel
@@ -31,6 +55,33 @@ pub async fn load_channel_stock_in_transaction(
         .filter(|slug| !slug.is_empty())
         .ok_or(E::InvalidRequest)?;
     let tenant = snapshot_tenant(tx, context, baseline_id).await?;
+    if lock {
+        let baseline = tx
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT baseline_id FROM inventory_source_baselines
+             WHERE tenant_id = $1 AND baseline_id = $2 AND active FOR SHARE NOWAIT",
+                [tenant.into(), baseline_id.into()],
+            ))
+            .await?;
+        if baseline.is_none() {
+            return Err(E::BaselineUnavailable);
+        }
+        let locked = record::Entity::find()
+            .select_only()
+            .column(record::Column::VariantId)
+            .filter(record::Column::TenantId.eq(tenant))
+            .filter(record::Column::BaselineId.eq(baseline_id))
+            .filter(record::Column::VariantId.is_in(keys.iter().copied()))
+            .order_by_asc(record::Column::VariantId)
+            .lock_with_behavior(LockType::Share, LockBehavior::Nowait)
+            .into_tuple::<Uuid>()
+            .all(tx)
+            .await?;
+        if !locked.iter().copied().eq(keys.iter().copied()) {
+            return Err(E::StateUnverified);
+        }
+    }
     let records = super::reader::load_records(tx, tenant, baseline_id, variants, keys).await?;
     let live = records
         .iter()

@@ -120,6 +120,13 @@ retrying. The API does not delete company data or manage Channel targets.
 Routing caches still follow the host's documented generation/invalidation
 contract across replicas.
 
+The host-wide `rustok.cache.mode` selects the cache backend; Tenant has no
+separate cache setting. Memory-mode invalidation is process-local. When using
+shared invalidation, a reconnected subscriber does not make the routing cache
+eligible until it has reconciled the durable generation. If reconciliation
+fails, Tenant routing keeps reading from the owner rather than trusting old
+positive or negative cache entries.
+
 ### Two-company runtime smoke
 
 The [Tenant Isolation Smoke workflow](../../.github/workflows/tenant-isolation-smoke.yml)

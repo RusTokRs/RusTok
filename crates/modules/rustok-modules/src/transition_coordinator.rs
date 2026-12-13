@@ -93,6 +93,10 @@ impl ModuleTransitionState {
         )
     }
 
+    pub(crate) fn observation_window_elapsed(&self, now: DateTime<Utc>) -> bool {
+        matches!(self, Self::Observing { timeout_at } if now >= *timeout_at)
+    }
+
     pub fn name(&self) -> &'static str {
         match self {
             Self::Preflighting => "preflighting",
@@ -128,6 +132,8 @@ pub struct ModuleTransitionCheckpoint {
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum TransitionCoordinatorError {
+    #[error("Transition observation window elapsed")]
+    ObservationWindowElapsed,
     #[error("Invalid state transition from `{from}` to `{to}`")]
     InvalidStateTransition { from: String, to: String },
     #[error("Security epoch conflict: {0}")]
@@ -373,15 +379,7 @@ impl ModuleTransitionCoordinator {
             ));
         }
 
-        if let ModuleTransitionState::PointOfNoReturn { ref reason, .. } = self.checkpoint.state {
-            return Err(TransitionCoordinatorError::PastPointOfNoReturn(
-                self.checkpoint.operation_id,
-                format!(
-                    "Cannot trigger recovery past point of no return: {}",
-                    reason
-                ),
-            ));
-        }
+        self.ensure_before_point_of_no_return()?;
 
         // Single-attempt recovery invariant enforcement
         if self.checkpoint.recovery_attempt_count >= 1 {
@@ -425,6 +423,8 @@ impl ModuleTransitionCoordinator {
             ));
         }
 
+        self.ensure_before_point_of_no_return()?;
+
         let fences = ConflictFenceSet::derive_point_of_no_return_fences(
             &self.checkpoint.module_slug,
             self.checkpoint.tenant_id,
@@ -464,21 +464,33 @@ impl ModuleTransitionCoordinator {
         }
     }
 
-    /// Finalizes the transition upon successful observation window or point-of-no-return completion.
+    /// Finalizes an observed transition before its deadline or completes a
+    /// forward-only transition past the point of no return.
     pub fn finalize_convergence(
         &mut self,
         security_registry: &SecurityEpochRegistry,
     ) -> Result<(), TransitionCoordinatorError> {
+        self.finalize_convergence_at(security_registry, Utc::now())
+    }
+
+    pub(crate) fn finalize_convergence_at(
+        &mut self,
+        security_registry: &SecurityEpochRegistry,
+        now: DateTime<Utc>,
+    ) -> Result<(), TransitionCoordinatorError> {
         self.revalidate_mutation_preconditions(security_registry, None)?;
+        if self.checkpoint.state.observation_window_elapsed(now) {
+            return Err(TransitionCoordinatorError::ObservationWindowElapsed);
+        }
 
         match self.checkpoint.state {
             ModuleTransitionState::Observing { .. }
             | ModuleTransitionState::PointOfNoReturn { .. } => {
                 self.checkpoint.revision += 1;
                 self.checkpoint.state = ModuleTransitionState::Converged {
-                    finalized_at: Utc::now(),
+                    finalized_at: now,
                 };
-                self.checkpoint.updated_at = Utc::now();
+                self.checkpoint.updated_at = now;
                 Ok(())
             }
             _ => Err(TransitionCoordinatorError::InvalidStateTransition {
@@ -492,14 +504,26 @@ impl ModuleTransitionCoordinator {
     /// safely complete the required recovery command. The state deliberately
     /// does not claim that serving traffic returned to the predecessor or
     /// that the candidate stopped serving.
+    /// An irreversible checkpoint must retain its forward-only state.
     pub fn require_intervention(
         &mut self,
         failure_reason: String,
     ) -> Result<(), TransitionCoordinatorError> {
         self.ensure_active()?;
+        self.ensure_before_point_of_no_return()?;
         self.checkpoint.revision += 1;
         self.checkpoint.state = ModuleTransitionState::InterventionRequired { failure_reason };
         self.checkpoint.updated_at = Utc::now();
+        Ok(())
+    }
+
+    fn ensure_before_point_of_no_return(&self) -> Result<(), TransitionCoordinatorError> {
+        if let ModuleTransitionState::PointOfNoReturn { reason, .. } = &self.checkpoint.state {
+            return Err(TransitionCoordinatorError::PastPointOfNoReturn(
+                self.checkpoint.operation_id,
+                reason.clone(),
+            ));
+        }
         Ok(())
     }
 
@@ -579,7 +603,19 @@ mod tests {
             ModuleTransitionState::Observing { .. }
         ));
 
-        coordinator.finalize_convergence(&registry).unwrap();
+        let ModuleTransitionState::Observing { timeout_at } = coordinator.state() else {
+            panic!("expected observation window");
+        };
+        let deadline = *timeout_at;
+        let mut expired = ModuleTransitionCoordinator::new(coordinator.checkpoint().clone());
+        assert_eq!(
+            expired.finalize_convergence_at(&registry, deadline),
+            Err(TransitionCoordinatorError::ObservationWindowElapsed)
+        );
+        assert_eq!(expired.checkpoint(), coordinator.checkpoint());
+        coordinator
+            .finalize_convergence_at(&registry, deadline - chrono::Duration::milliseconds(1))
+            .unwrap();
         assert!(matches!(
             coordinator.state(),
             ModuleTransitionState::Converged { .. }

@@ -7,29 +7,22 @@ use rustok_marketplace_seller::MarketplaceSellerService;
 
 use super::*;
 
-const SELLER: Uuid = Uuid::from_u128(730);
-const OTHER_SELLER: Uuid = Uuid::from_u128(731);
-const LISTING_A: Uuid = Uuid::from_u128(732);
-const LISTING_B: Uuid = Uuid::from_u128(733);
-const OTHER_LISTING: Uuid = Uuid::from_u128(734);
-const MARKET: &str = "local";
+pub(in super::super) const SELLER: Uuid = Uuid::from_u128(730);
+pub(in super::super) const OTHER_SELLER: Uuid = Uuid::from_u128(731);
+pub(in super::super) const LISTING_A: Uuid = Uuid::from_u128(732);
+pub(in super::super) const LISTING_B: Uuid = Uuid::from_u128(733);
+pub(in super::super) const OTHER_LISTING: Uuid = Uuid::from_u128(734);
+pub(in super::super) const MARKET: &str = "local";
 
-pub(super) async fn compare(
-    database: &TestDatabase,
-    port: &PostgresIndexQueryPort,
-    query: &IndexQuery,
-    visible: &[Uuid],
-    category: &[Uuid],
-    quantities: &std::collections::HashMap<Uuid, i32>,
-) -> TestResult<()> {
-    let manager = SchemaManager::new(&database.migration);
+pub(in super::super) async fn seed_offers(db: &DatabaseConnection) -> TestResult<()> {
+    let manager = SchemaManager::new(db);
     for migration in rustok_marketplace_seller::migrations::migrations()
         .into_iter()
         .chain(rustok_marketplace_listing::migrations::migrations())
     {
         migration.up(&manager).await?;
     }
-    database.writer.execute_unprepared(&format!(
+    db.execute_unprepared(&format!(
         "INSERT INTO marketplace_sellers (id, tenant_id, handle, status, onboarding_status) VALUES
              ('{SELLER}', '{TENANT_ID}', 'selected', 'active', 'approved'),
              ('{OTHER_SELLER}', '{TENANT_ID}', 'competitor', 'active', 'approved');
@@ -45,6 +38,18 @@ pub(super) async fn compare(
          INSERT INTO marketplace_listing_terms (id, tenant_id, listing_id, version, pricing_reference, inventory_reference)
          SELECT id, tenant_id, id, 1, 'price-reference', 'stock-reference' FROM marketplace_listings;"
     )).await?;
+    Ok(())
+}
+
+pub(super) async fn compare(
+    database: &TestDatabase,
+    port: &PostgresIndexQueryPort,
+    query: &IndexQuery,
+    visible: &[Uuid],
+    category: &[Uuid],
+    quantities: &std::collections::HashMap<Uuid, i32>,
+) -> TestResult<()> {
+    seed_offers(&database.writer).await?;
     let matcher = MarketplaceBuyerSellerMatcher::new(
         database.source.clone(),
         Arc::new(MarketplaceSellerService::new(

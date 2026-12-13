@@ -342,6 +342,7 @@ async fn explicit_s3_credentials_and_endpoint_fail_closed() {
         S3StorageConfig { bucket: "assets".into(), session_token: Some("secret-token".into()), ..Default::default() },
         S3StorageConfig { bucket: "assets".into(), endpoint_url: Some("https://user:secret@cdn.example".into()), ..Default::default() },
         S3StorageConfig { bucket: "assets".into(), endpoint_url: Some("http://localhost:9000".into()), ..Default::default() },
+        S3StorageConfig { bucket: "assets".into(), endpoint_url: Some(" ".into()), ..Default::default() },
     ] {
         let error = StorageRuntime::from_config(&StorageConfig {
             driver: StorageDriver::S3,

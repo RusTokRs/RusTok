@@ -19,7 +19,9 @@ const read = (relative) =>
   fs.readFileSync(path.join(root, relative), "utf8").replace(/\r\n/g, "\n");
 const failures = [];
 const need = (source, marker, label) => {
-  if (!source.includes(marker)) failures.push(`${label}: missing ${marker}`);
+  if (!(marker instanceof RegExp ? marker.test(source) : source.includes(marker))) {
+    failures.push(`${label}: missing ${marker}`);
+  }
 };
 const forbid = (source, marker, label) => {
   if (source.includes(marker)) failures.push(`${label}: forbidden ${marker}`);
@@ -281,7 +283,16 @@ for (const [source, label] of [
   [relationsManifest, "relations manifest"],
   [bundlesManifest, "bundles manifest"],
 ]) {
-  need(source, "rustok-outbox-storage.workspace = true", label);
+  need(
+    source,
+    /^rustok-outbox-storage\s*=\s*\{\s*workspace\s*=\s*true,\s*optional\s*=\s*true\s*\}/m,
+    `${label}: optional workspace receipt dependency`,
+  );
+  need(
+    source,
+    /^server\s*=\s*\[[^\]]*"dep:rustok-outbox-storage"[^\]]*\]/m,
+    `${label}: server enables receipt storage`,
+  );
 }
 for (const marker of [
   "pub fn scoped_caller_idempotency_key(",

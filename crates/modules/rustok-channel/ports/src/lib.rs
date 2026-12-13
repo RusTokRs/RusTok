@@ -11,7 +11,7 @@
 use std::{collections::BTreeSet, time::Duration};
 
 use async_trait::async_trait;
-use rustok_api::{PortContext, PortError};
+use rustok_api::{PortActorKind, PortContext, PortError};
 use uuid::Uuid;
 
 mod public_module;
@@ -69,8 +69,49 @@ pub struct ChannelIndexIdentitySnapshot {
     pub channel_ids: Vec<Uuid>,
 }
 
+impl ChannelIndexIdentitySnapshot {
+    /// Validate the owner response against the original request, including
+    /// the empty-membership invariant of a generation-only observation.
+    pub fn validate_for(
+        &self,
+        tenant_id: Uuid,
+        selector: &ChannelIndexIdentitySelector,
+    ) -> Result<(), PortError> {
+        let limit = match selector {
+            ChannelIndexIdentitySelector::GenerationOnly => 0,
+            _ => MAX_CHANNEL_INDEX_IDENTITIES,
+        };
+        if self.tenant_id != tenant_id
+            || tenant_id.is_nil()
+            || self.generation > i64::MAX as u64
+            || self.channel_ids.len() > limit
+            || (!self.channel_ids.is_empty() && self.generation == 0)
+            || self.channel_ids.iter().any(Uuid::is_nil)
+            || self.channel_ids.windows(2).any(|pair| pair[0] >= pair[1])
+        {
+            return Err(PortError::invariant_violation(
+                "channel.index_identity_snapshot_invalid",
+                "Invalid Channel identity snapshot",
+            ));
+        }
+        Ok(())
+    }
+}
+
 pub fn channel_index_read_scope(context: &PortContext) -> Result<(Uuid, Duration), PortError> {
     context.require_read_semantics()?;
+    if context.actor.kind != PortActorKind::Service
+        || context.actor.id.trim().is_empty()
+        || !context
+            .claims
+            .iter()
+            .any(|claim| claim == CHANNEL_INDEX_IDENTITY_READ_CLAIM)
+    {
+        return Err(PortError::forbidden(
+            "channel.index_identity_forbidden",
+            "Channel identity snapshots require the dedicated service grant",
+        ));
+    }
     let id = context
         .tenant_id
         .parse::<Uuid>()
@@ -101,4 +142,59 @@ pub trait ChannelIndexIdentityReadPort: Send + Sync {
         context: PortContext,
         selector: ChannelIndexIdentitySelector,
     ) -> Result<ChannelIndexIdentitySnapshot, PortError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustok_api::{PortActor, PortErrorKind};
+
+    #[test]
+    fn identity_scope_requires_the_service_claim_and_nonblank_actor() {
+        let tenant = Uuid::new_v4();
+        let valid = PortContext::new(
+            tenant.to_string(),
+            PortActor::service("consumer"),
+            "und",
+            "correlation",
+        )
+        .with_claim(CHANNEL_INDEX_IDENTITY_READ_CLAIM)
+        .with_deadline(Duration::from_secs(1));
+        assert!(channel_index_read_scope(&valid).is_ok());
+        let mut no_claim = valid.clone();
+        no_claim.claims.clear();
+        let mut blank_actor = valid.clone();
+        blank_actor.actor = PortActor::service(" ");
+        let mut user = valid;
+        user.actor = PortActor::user("consumer");
+        for context in [no_claim, blank_actor, user] {
+            assert_eq!(
+                channel_index_read_scope(&context).unwrap_err().kind,
+                PortErrorKind::Forbidden
+            );
+        }
+    }
+
+    #[test]
+    fn identity_snapshot_validates_tenant_generation_order_and_selector() {
+        let tenant = Uuid::new_v4();
+        let first = Uuid::from_u128(1);
+        let second = Uuid::from_u128(2);
+        let snapshot = ChannelIndexIdentitySnapshot {
+            tenant_id: tenant,
+            generation: 1,
+            channel_ids: vec![first, second],
+        };
+        assert!(snapshot.validate_for(tenant, &ChannelIndexIdentitySelector::All).is_ok());
+        assert!(snapshot.validate_for(tenant, &ChannelIndexIdentitySelector::GenerationOnly).is_err());
+        assert!(snapshot.validate_for(Uuid::new_v4(), &ChannelIndexIdentitySelector::All).is_err());
+        for invalid in [
+            ChannelIndexIdentitySnapshot { generation: 0, ..snapshot.clone() },
+            ChannelIndexIdentitySnapshot { channel_ids: vec![second, first], ..snapshot.clone() },
+            ChannelIndexIdentitySnapshot { channel_ids: vec![first, first], ..snapshot.clone() },
+            ChannelIndexIdentitySnapshot { channel_ids: vec![Uuid::nil()], ..snapshot.clone() },
+        ] {
+            assert!(invalid.validate_for(tenant, &ChannelIndexIdentitySelector::All).is_err());
+        }
+    }
 }

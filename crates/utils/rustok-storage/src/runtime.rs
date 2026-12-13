@@ -111,30 +111,9 @@ impl StorageRuntime {
 
     #[cfg(feature = "s3")]
     fn s3(config: &S3StorageConfig) -> object_store::Result<Self> {
-        use object_store::aws::AmazonS3Builder;
-
         let public_base_url = normalize_public_base_url(config.public_base_url.as_deref())?;
-        validate_s3_config(config)?;
-        let mut builder = AmazonS3Builder::from_env()
-            .with_bucket_name(config.bucket.trim())
-            .with_allow_http(config.allow_http)
-            .with_virtual_hosted_style_request(config.virtual_hosted_style_request);
-        if let Some(region) = non_empty(config.region.as_deref()) {
-            builder = builder.with_region(region);
-        }
-        if let Some(endpoint) = non_empty(config.endpoint_url.as_deref()) {
-            builder = builder.with_endpoint(endpoint);
-        }
-        if let Some(access_key_id) = non_empty(config.access_key_id.as_deref()) {
-            builder = builder.with_access_key_id(access_key_id);
-        }
-        if let Some(secret_access_key) = non_empty(config.secret_access_key.as_deref()) {
-            builder = builder.with_secret_access_key(secret_access_key);
-        }
-        if let Some(token) = non_empty(config.session_token.as_deref()) {
-            builder = builder.with_token(token);
-        }
-        let store = builder.build()?;
+        let store = configure_s3_builder(object_store::aws::AmazonS3Builder::from_env(), config)?
+            .build()?;
         let objects: Arc<dyn ObjectStore> = Arc::new(store.clone());
         Ok(Self {
             original_objects: objects.clone(),
@@ -330,7 +309,7 @@ fn inspect_local_cleanup_path(
     path: &object_store::path::Path,
     require_absence: bool,
 ) -> object_store::Result<Vec<(PathBuf, u64, u64)>> {
-    use std::{fs, os::unix::fs::MetadataExt};
+    use std::{fs, os::unix::fs::{MetadataExt, PermissionsExt}};
     let segments: Vec<_> = path.as_ref().split('/').collect();
     // Native path mapping is only asserted for this canonical ASCII subset.
     if segments.is_empty() || !segments.iter().all(|segment| safe_url_segment(segment)) {
@@ -358,6 +337,9 @@ fn inspect_local_cleanup_path(
         } else {
             if !metadata.is_dir() {
                 return Err(config_error("local cleanup ancestor is not a directory"));
+            }
+            if metadata.permissions().mode() & 0o022 != 0 {
+                return Err(config_error("local cleanup ancestor must not be group- or world-writable"));
             }
             directories.push((current.clone(), metadata.dev(), metadata.ino()));
         }
@@ -566,18 +548,71 @@ fn validate_s3_config(config: &S3StorageConfig) -> object_store::Result<()> {
     {
         return Err(config_error("explicit S3 credentials require an access key and secret key together"));
     }
+    if config.endpoint_url.as_ref().is_some_and(|value| value.trim().is_empty()) {
+        return Err(config_error("explicit S3 endpoint must not be empty"));
+    }
+    Ok(())
+}
+
+#[cfg(feature = "s3")]
+fn configure_s3_builder(
+    builder: object_store::aws::AmazonS3Builder,
+    config: &S3StorageConfig,
+) -> object_store::Result<object_store::aws::AmazonS3Builder> {
+    use object_store::{
+        StaticCredentialProvider,
+        aws::{AmazonS3ConfigKey, AwsCredential},
+    };
+
+    validate_s3_config(config)?;
+    let mut builder = builder
+        .with_bucket_name(config.bucket.trim())
+        .with_allow_http(config.allow_http)
+        .with_virtual_hosted_style_request(config.virtual_hosted_style_request);
+    if let Some(region) = non_empty(config.region.as_deref()) {
+        builder = builder.with_region(region);
+    }
     if let Some(endpoint) = non_empty(config.endpoint_url.as_deref()) {
-        let parsed = reqwest::Url::parse(endpoint)
-            .map_err(|_| config_error("invalid S3 endpoint URL"))?;
-        if parsed.host_str().is_none()
-            || !parsed.username().is_empty()
-            || parsed.password().is_some()
-            || parsed.query().is_some()
-            || parsed.fragment().is_some()
-            || !(parsed.scheme() == "https" || (config.allow_http && parsed.scheme() == "http"))
-        {
-            return Err(config_error("S3 endpoint requires HTTP(S) without credentials, query or fragment; HTTP requires allow_http"));
-        }
+        // object_store gives S3Endpoint precedence over Endpoint. Set the
+        // effective higher-priority value, not just the generic endpoint.
+        builder = builder.with_config(AmazonS3ConfigKey::S3Endpoint, endpoint);
+    }
+    if let Some(endpoint) = builder.get_config_value(&AmazonS3ConfigKey::S3Endpoint)
+        .or_else(|| builder.get_config_value(&AmazonS3ConfigKey::Endpoint))
+    {
+        validate_s3_endpoint(&endpoint, config.allow_http)?;
+    }
+    if let (Some(key_id), Some(secret_key)) = (
+        non_empty(config.access_key_id.as_deref()),
+        non_empty(config.secret_access_key.as_deref()),
+    ) {
+        // An explicit credential tuple is indivisible. In particular, never
+        // inherit an unrelated AWS_SESSION_TOKEN for explicit long-lived keys.
+        builder = builder.with_credentials(Arc::new(StaticCredentialProvider::new(
+            AwsCredential {
+                key_id: key_id.to_owned(),
+                secret_key: secret_key.to_owned(),
+                token: non_empty(config.session_token.as_deref()).map(str::to_owned),
+            },
+        )));
+    }
+    Ok(builder)
+}
+
+#[cfg(feature = "s3")]
+fn validate_s3_endpoint(endpoint: &str, allow_http: bool) -> object_store::Result<()> {
+    let parsed = reqwest::Url::parse(endpoint)
+        .map_err(|_| config_error("invalid S3 endpoint URL"))?;
+    if endpoint.chars().any(|ch| ch.is_whitespace() || ch.is_control())
+        || endpoint.contains('\\')
+        || parsed.host_str().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+        || !(parsed.scheme() == "https" || (allow_http && parsed.scheme() == "http"))
+    {
+        return Err(config_error("S3 endpoint requires HTTP(S) without credentials, query or fragment; HTTP requires allow_http"));
     }
     Ok(())
 }
@@ -799,6 +834,85 @@ mod tests {
         std::fs::hard_link(outside.join("key"), root.join("hardlink")).unwrap();
         assert!(runtime.inspect_local_cleanup_paths(&[Path::from("hardlink")]).await.is_err());
         assert_eq!(std::fs::read(outside.join("key")).unwrap(), b"do not touch");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cleanup_rejects_writable_descendant_even_for_absent_object() {
+        use object_store::path::Path;
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("storage");
+        let runtime = super::StorageRuntime::local(&super::LocalStorageConfig {
+            base_dir: root.display().to_string(), ..Default::default()
+        }).unwrap();
+        let directory = root.join("shared");
+        std::fs::create_dir(&directory).unwrap();
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o777)).unwrap();
+        std::fs::write(directory.join("present.bin"), b"unchanged").unwrap();
+        let present = Path::from("shared/present.bin");
+        let absent = Path::from("shared/absent.bin");
+        assert!(runtime.inspect_local_cleanup_paths(&[present.clone()]).await.is_err());
+        assert!(runtime.inspect_local_cleanup_paths(&[absent.clone()]).await.is_err());
+        assert!(runtime.sync_local_cleanup_absence(&[absent.clone()]).await.is_err());
+        assert_eq!(std::fs::read(directory.join("present.bin")).unwrap(), b"unchanged");
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+        runtime.inspect_local_cleanup_paths(&[present]).await.unwrap();
+        runtime.sync_local_cleanup_absence(&[absent]).await.unwrap();
+    }
+
+    #[cfg(feature = "s3")]
+    #[tokio::test]
+    async fn explicit_s3_credentials_and_endpoint_override_ambient_values() {
+        use object_store::aws::{AmazonS3Builder, AmazonS3ConfigKey};
+        let ambient = || AmazonS3Builder::new()
+            .with_config(AmazonS3ConfigKey::S3Endpoint, "https://ambient.example")
+            .with_endpoint("https://generic.example")
+            .with_access_key_id("ambient-id")
+            .with_secret_access_key("ambient-secret")
+            .with_token("ambient-token");
+        for token in [None, Some("explicit-token".to_string())] {
+            let config = S3StorageConfig {
+                bucket: "assets".into(),
+                endpoint_url: Some("https://explicit.example".into()),
+                access_key_id: Some("explicit-id".into()),
+                secret_access_key: Some("explicit-secret".into()),
+                session_token: token.clone(),
+                ..Default::default()
+            };
+            let builder = super::configure_s3_builder(ambient(), &config).unwrap();
+            assert_eq!(
+                builder.get_config_value(&AmazonS3ConfigKey::S3Endpoint).as_deref(),
+                Some("https://explicit.example")
+            );
+            let store = builder.build().unwrap();
+            let credential = store.credentials().get_credential().await.unwrap();
+            assert_eq!(credential.key_id, "explicit-id");
+            assert_eq!(credential.secret_key, "explicit-secret");
+            assert_eq!(credential.token, token);
+        }
+        let config = S3StorageConfig { bucket: "assets".into(), ..Default::default() };
+        let store = super::configure_s3_builder(ambient(), &config).unwrap().build().unwrap();
+        let credential = store.credentials().get_credential().await.unwrap();
+        assert_eq!(credential.key_id, "ambient-id");
+        assert_eq!(credential.token.as_deref(), Some("ambient-token"));
+    }
+
+    #[cfg(feature = "s3")]
+    #[test]
+    fn inherited_s3_endpoint_is_validated_before_build() {
+        use object_store::aws::{AmazonS3Builder, AmazonS3ConfigKey};
+        let config = S3StorageConfig { bucket: "assets".into(), ..Default::default() };
+        for endpoint in ["", "http://localhost:9000", "https://user:secret@host", "https://host?token=secret"] {
+            for key in [AmazonS3ConfigKey::Endpoint, AmazonS3ConfigKey::S3Endpoint] {
+                let builder = AmazonS3Builder::new().with_config(key, endpoint);
+                assert!(super::configure_s3_builder(builder, &config).is_err());
+            }
+        }
+        // The effective endpoint is validated, not an overridden lower-priority one.
+        let builder = AmazonS3Builder::new().with_endpoint("http://unused.example")
+            .with_config(AmazonS3ConfigKey::S3Endpoint, "https://effective.example");
+        assert!(super::configure_s3_builder(builder, &config).is_ok());
     }
 
     #[test]

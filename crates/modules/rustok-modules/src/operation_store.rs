@@ -236,16 +236,45 @@ impl ModuleOperationJournal {
         db: &C,
         operation_id: Uuid,
     ) -> Result<Option<ModuleOperationSnapshot>, ModuleOperationStoreError> {
+        Self::find_operation(db, operation_id, None).await
+    }
+
+    pub(crate) async fn find_for_tenant<C: ConnectionTrait>(
+        db: &C,
+        tenant_id: Uuid,
+        operation_id: Uuid,
+    ) -> Result<Option<ModuleOperationSnapshot>, ModuleOperationStoreError> {
+        Self::find_operation(db, operation_id, Some(tenant_id)).await
+    }
+
+    async fn find_operation<C: ConnectionTrait>(
+        db: &C,
+        operation_id: Uuid,
+        tenant_id: Option<Uuid>,
+    ) -> Result<Option<ModuleOperationSnapshot>, ModuleOperationStoreError> {
         let backend = SupportedBackend::new(db.get_database_backend()).map_err(database_error)?;
         let operation_keys = crate::backend::sqlite_uuid_keys("?2", "?1");
         let tenant_keys = crate::backend::sqlite_uuid_keys(
             "candidate.tenant_canonical",
             "candidate.tenant_native",
         );
+        let sqlite_tenant_filter = if tenant_id.is_some() {
+            let keys = crate::backend::sqlite_uuid_keys("?4", "?3");
+            format!(" AND tenant_id COLLATE NOCASE IN ({keys})")
+        } else {
+            String::new()
+        };
         let sql = match backend {
-            SupportedBackend::Postgres => format!("{} WHERE id = $1", operation_select_sql()),
+            SupportedBackend::Postgres => {
+                let tenant_filter = if tenant_id.is_some() {
+                    " AND tenant_id = $2"
+                } else {
+                    ""
+                };
+                format!("{} WHERE id = $1{tenant_filter}", operation_select_sql())
+            }
             SupportedBackend::Sqlite => format!(
-                "WITH selected AS (SELECT * FROM module_operations WHERE id COLLATE NOCASE IN ({operation_keys}) LIMIT 2), \
+                "WITH selected AS (SELECT * FROM module_operations WHERE id COLLATE NOCASE IN ({operation_keys}){sqlite_tenant_filter} LIMIT 2), \
                 decoded AS (SELECT selected.*, CASE \
                   WHEN typeof(tenant_id) = 'blob' AND length(tenant_id) = 16 THEN tenant_id \
                   WHEN typeof(tenant_id) = 'text' THEN unhex(replace(replace(replace(replace(lower(tenant_id), 'urn:uuid:', ''), '{{', ''), '}}', ''), '-', '')) \
@@ -268,6 +297,12 @@ impl ModuleOperationJournal {
         let mut values = vec![operation_id.into()];
         if matches!(backend, SupportedBackend::Sqlite) {
             values.push(operation_id.to_string().into());
+        }
+        if let Some(tenant_id) = tenant_id {
+            values.push(tenant_id.into());
+            if matches!(backend, SupportedBackend::Sqlite) {
+                values.push(tenant_id.to_string().into());
+            }
         }
         let mut rows = db
             .query_all_raw(Statement::from_sql_and_values(
@@ -314,14 +349,33 @@ impl ModuleOperationJournal {
     }
 
     /// Lists operations needing operator attention for one tenant: hard
-    /// failures plus state-committed operations whose post-hook is still
-    /// outstanding. Bounded to the most recent
+    /// failures, orphaned operations, and state-committed operations with
+    /// failed post-hooks. Bounded to the most recent
     /// `MAX_FAILED_OPERATIONS_FOR_TENANT` rows.
     pub async fn failed_for_tenant<C: ConnectionTrait>(
         db: &C,
         tenant_id: Uuid,
         module_slug: Option<&str>,
     ) -> Result<Vec<ModuleOperationSnapshot>, ModuleOperationStoreError> {
+        Self::failed_for_tenant_with_limit(
+            db,
+            tenant_id,
+            module_slug,
+            MAX_FAILED_OPERATIONS_FOR_TENANT as usize,
+        )
+        .await
+    }
+
+    pub(crate) async fn failed_for_tenant_with_limit<C: ConnectionTrait>(
+        db: &C,
+        tenant_id: Uuid,
+        module_slug: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<ModuleOperationSnapshot>, ModuleOperationStoreError> {
+        let limit = limit.min(MAX_FAILED_OPERATIONS_FOR_TENANT as usize);
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
         let backend = SupportedBackend::new(db.get_database_backend()).map_err(database_error)?;
         let statuses = format!(
             "status IN ('{}', '{}', '{}')",
@@ -334,7 +388,7 @@ impl ModuleOperationJournal {
             let sql = format!(
                 "WITH identity AS (SELECT COUNT(*) AS parent_count FROM tenant_identity_keys WHERE id COLLATE NOCASE IN ({tenant_keys})), \
                  matched AS (SELECT * FROM module_operations WHERE tenant_id COLLATE NOCASE IN ({tenant_keys}) AND {statuses} \
-                 AND (?3 IS NULL OR module_slug = ?3) ORDER BY created_at DESC, id DESC LIMIT {MAX_FAILED_OPERATIONS_FOR_TENANT}) \
+                 AND (?3 IS NULL OR module_slug = ?3) ORDER BY created_at DESC, id DESC LIMIT {limit}) \
                  SELECT matched.*, matched.module_slug AS matched_module, identity.parent_count, \
                  (matched.tenant_id = (SELECT id FROM tenant_identity_keys WHERE id COLLATE NOCASE IN ({tenant_keys}) LIMIT 1)) AS matches_parent, \
                  (EXISTS(SELECT 1 FROM module_operations WHERE tenant_id COLLATE NOCASE = ?1) AND EXISTS(SELECT 1 FROM module_operations WHERE tenant_id COLLATE NOCASE = ?2)) AS mixed_identity, \
@@ -379,17 +433,15 @@ impl ModuleOperationJournal {
         let (sql, values) = match module_slug {
             Some(module_slug) => (
                 format!(
-                    "{} WHERE tenant_id = $1 AND {statuses} AND module_slug = $2 ORDER BY created_at DESC, id DESC LIMIT {}",
-                    operation_select_sql(),
-                    MAX_FAILED_OPERATIONS_FOR_TENANT
+                    "{} WHERE tenant_id = $1 AND {statuses} AND module_slug = $2 ORDER BY created_at DESC, id DESC LIMIT {limit}",
+                    operation_select_sql()
                 ),
                 vec![tenant_id.into(), module_slug.into()],
             ),
             None => (
                 format!(
-                    "{} WHERE tenant_id = $1 AND {statuses} ORDER BY created_at DESC, id DESC LIMIT {}",
-                    operation_select_sql(),
-                    MAX_FAILED_OPERATIONS_FOR_TENANT
+                    "{} WHERE tenant_id = $1 AND {statuses} ORDER BY created_at DESC, id DESC LIMIT {limit}",
+                    operation_select_sql()
                 ),
                 vec![tenant_id.into()],
             ),

@@ -63,6 +63,46 @@ pub(super) fn PolicySetCard(
         policy_set_slug.clone(),
         ui_locale.clone(),
     ));
+    let confirming_delete = RwSignal::new(false);
+    let delete_query_writer = StoredValue::new(query_writer.clone());
+    let delete_label = StoredValue::new(t(ui_locale.as_deref(), "channel.policies.deleteSet", "Delete policy set"));
+    let confirm_delete_label = StoredValue::new(t(ui_locale.as_deref(), "channel.card.confirmDelete", "Confirm delete"));
+    let delete_hint = StoredValue::new(t(ui_locale.as_deref(), "channel.policies.deleteSetHint", "This permanently removes all its rules and translations."));
+    let delete_cancel_label = StoredValue::new(t(ui_locale.as_deref(), "common.cancel", "Cancel"));
+    let delete_set = Callback::new(move |_: ()| {
+        if busy.get_untracked() {
+            return;
+        }
+        let (token, tenant, id, slug, locale) = activate_ctx.get_value();
+        let writer = delete_query_writer.get_value();
+        busy.set(true);
+        set_feedback.set(None);
+        set_error.set(None);
+        spawn_local(async move {
+            match transport::delete_resolution_policy_set(token, tenant, &id).await {
+                Ok(_) => {
+                    confirming_delete.set(false);
+                    set_feedback.set(Some(crate::i18n::format(
+                        locale.as_deref(),
+                        "channel.policies.feedback.setDeleted",
+                        Some(&rustok_ui_i18n::fluent_args!("slug" => slug)),
+                        "Policy set `{slug}` removed.",
+                    )));
+                    if selected_policy_set_query.get_untracked().as_deref()
+                        .is_some_and(|selected| selection_matches(&id, selected))
+                    {
+                        writer.update(vec![
+                            (AdminQueryKey::PolicySetId.as_str().to_string(), None),
+                            (AdminQueryKey::PolicyRuleId.as_str().to_string(), None),
+                        ], true);
+                    }
+                    set_refresh_nonce.update(|value| *value += 1);
+                }
+                Err(error) => set_error.set(Some(error.to_string())),
+            }
+            busy.set(false);
+        });
+    });
     let submit_rule_ctx = StoredValue::new((
         token.clone(),
         tenant.clone(),
@@ -422,6 +462,7 @@ pub(super) fn PolicySetCard(
                     </p>
                 </div>
                 <Show when=move || !policy_set.policy_set.is_active>
+                    <div class="flex flex-wrap items-center gap-2">
                     <Button
                         variant=ButtonVariant::Outline
                         disabled=move || busy.get()
@@ -459,6 +500,27 @@ pub(super) fn PolicySetCard(
                     >
                         {activate_label.get_value()}
                     </Button>
+                    <Show when=move || !confirming_delete.get()>
+                        <Button variant=ButtonVariant::Outline class="text-destructive"
+                            disabled=move || busy.get()
+                            on_click=Box::new(move || confirming_delete.set(true))>
+                            {delete_label.get_value()}
+                        </Button>
+                    </Show>
+                    <Show when=move || confirming_delete.get()>
+                        <div class="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/40 p-2">
+                            <span class="text-xs text-destructive">{delete_hint.get_value()}</span>
+                            <Button variant=ButtonVariant::Destructive disabled=move || busy.get()
+                                on_click=Box::new(move || delete_set.run(()))>
+                                {confirm_delete_label.get_value()}
+                            </Button>
+                            <Button variant=ButtonVariant::Outline disabled=move || busy.get()
+                                on_click=Box::new(move || confirming_delete.set(false))>
+                                {delete_cancel_label.get_value()}
+                            </Button>
+                        </div>
+                    </Show>
+                    </div>
                 </Show>
             </div>
 

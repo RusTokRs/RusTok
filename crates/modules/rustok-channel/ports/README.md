@@ -7,14 +7,23 @@ membership, including inactive Channels.
 
 The optional `grpc-client` and `grpc-server` features provide the
 `rustok.channel.v1.ChannelIndexIdentityService` adapter. The standalone service
-validates the service credential and tenant allowlist before delegating to the
-owner. See [standalone Channel configuration](../README.md#standalone-index-identity-service).
+validates exactly one service credential and the non-nil tenant allowlist
+before delegating to the owner. Duplicate authorization metadata is rejected,
+even when both credentials agree. Both embedded and remote callers must supply a nonblank service actor,
+the identity-read claim, a tenant UUID and a deadline of at most 30 seconds.
+The gRPC server validates the selector and the owner response before returning
+it; the client independently checks tenant, generation, membership bounds and
+UUID ordering. The client bounds the entire RPC locally as well as sending
+the gRPC deadline; the server independently bounds the owner call. Both use
+the existing workspace Tokio runtime only when the gRPC feature is enabled.
+These are source changes; execution evidence remains pending. See [standalone Channel configuration](../README.md#standalone-index-identity-service).
 
 ## Public module availability
 
 `ChannelPublicModuleReadPort` checks a tenant-scoped channel by ID or slug and
 observes active state and explicit module binding together. Missing ID or a
-foreign tenant's ID returns a typed not-found error. An unknown slug, inactive
+foreign tenant's ID returns a typed not-found error. A nil ID is a validation
+error, not an absent identity. An unknown slug, inactive
 channel or explicit denial returns false. An active channel without an explicit
 module binding allows the module. Calls require a service actor, the public
 module-read claim and a bounded deadline.

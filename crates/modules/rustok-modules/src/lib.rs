@@ -253,10 +253,13 @@ pub use transition_receipts::{
 pub use transition_service::{
     GovernedArtifactTransitionCommand, GovernedArtifactTransitionError,
     GovernedArtifactTransitionReceipt, ModuleTransitionFinalizeReceipt,
-    ModuleTransitionServiceError, SeaOrmModuleTransitionService, evaluate_transition_watchdog,
-    reap_expired_retention_holds,
+    ModuleTransitionServiceError, ModuleTransitionWatchdogPage, SeaOrmModuleTransitionService,
+    evaluate_transition_watchdog, reap_expired_retention_holds,
 };
-pub use transition_store::{RetentionHoldStore, TransitionCheckpointStore, TransitionStoreError};
+pub use transition_store::{
+    MODULE_TRANSITION_WATCHDOG_PAGE_SIZE, ModuleTransitionWatchdogCursor, RetentionHoldStore,
+    TransitionCheckpointStore, TransitionStoreError,
+};
 #[cfg(any(test, feature = "test-support"))]
 pub use wave_rollout::{
     WaveAssignmentPhase, WaveCohort, WaveNodeAssignment, WaveRollbackReceipt,
@@ -352,7 +355,7 @@ pub use build::{
 pub use build_surface::{
     PlatformAdminBuildSurfaceContract, PlatformBuildSurfaceContract,
     PlatformBuildSurfaceValidationError, PlatformStorefrontBuildSurfaceContract,
-    validate_platform_build_surface_contract,
+    is_standalone_storefront, validate_platform_build_surface_contract,
 };
 pub use capability_events::{
     ArtifactEventCapabilityBroker, SeaOrmArtifactEventCapabilityBrokerResolver,
@@ -510,6 +513,7 @@ pub use external_prebuilt_ingress::{
     ExternalPrebuiltIngressReceipt, ExternalPrebuiltIngressService, ExternalProvenanceEvidence,
     ExternalPublisherEvidence, ExternalSbomEvidence, ExternalSignatureEvidence,
 };
+pub use governance::upload::read_verified_publish_artifact;
 pub use governance::{
     ALLOY_PUBLICATION_SMOKE_TEST_PATH, ModuleAlloyAuthoredStageCommand,
     ModuleAlloyAuthoredStageResult, ModuleAlloyPublicationSource,

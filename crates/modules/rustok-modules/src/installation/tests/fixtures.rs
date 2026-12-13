@@ -46,6 +46,15 @@ pub(super) fn trust_evidence(digest_character: char) -> Vec<TrustEvidenceReferen
     .collect()
 }
 
+pub(super) fn receipt_retry_as_different_actor(
+    context: &ModuleCommandContext,
+) -> ModuleCommandContext {
+    ModuleCommandContext {
+        actor_id: Uuid::new_v4(),
+        ..context.clone()
+    }
+}
+
 pub(super) fn lifecycle_context(tenant_id: Option<Uuid>) -> ModuleCommandContext {
     ModuleCommandContext {
         actor_id: Uuid::new_v4(),

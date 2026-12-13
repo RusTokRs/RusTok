@@ -248,6 +248,30 @@ async fn exercise_provider(
         1
     );
 
+    // The same control-plane validation applies to embedded and gRPC callers
+    // even when the selected backend is the owner-streaming transport.
+    for (content_type, owner_module, expected_code) in [
+        ("text/html", None, "media.unsupported_mime_type"),
+        ("image/svg+xml", None, "media.unsupported_mime_type"),
+        ("image/png", Some("../forum"), "media.invalid_owner_module"),
+    ] {
+        let error = write
+            .prepare_upload(
+                write_context(tenant_id, "invalid-prepare"),
+                MediaUploadRequest {
+                    original_name: "next.png".to_string(),
+                    content_type: content_type.to_string(),
+                    content_length: Some(128),
+                    owner_module: owner_module.map(str::to_string),
+                },
+            )
+            .await
+            .expect_err("invalid upload metadata must fail before transport selection");
+        assert_eq!(error.kind, PortErrorKind::Validation);
+        assert_eq!(error.code, expected_code);
+        assert!(!error.retryable);
+    }
+
     let upload_target = write
         .prepare_upload(
             write_context(tenant_id, "prepare"),
@@ -483,6 +507,47 @@ async fn retain_reference_rolls_back_if_receipt_completion_fails() {
         .await
         .expect("the successful retry should be replayed");
     assert_eq!(replayed, retained);
+}
+
+#[tokio::test]
+async fn lifecycle_receipt_completion_failure_allows_immediate_delete_retry() {
+    let (service, _, database, _directory) = test_service().await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&database, tenant_id).await;
+    let asset = service
+        .upload(png_upload(tenant_id, "lifecycle-receipt.png"))
+        .await
+        .unwrap();
+    database
+        .execute_unprepared(
+            "CREATE TRIGGER reject_lifecycle_receipt BEFORE UPDATE ON owner_operation_receipts \
+             WHEN NEW.status = 'completed' BEGIN SELECT RAISE(ABORT, 'receipt failed'); END",
+        )
+        .await
+        .unwrap();
+
+    let port: &dyn MediaAssetWritePort = service.as_ref();
+    let context = write_context(tenant_id, "delete-receipt-retry");
+    let error = port
+        .delete_asset(context.clone(), asset.id)
+        .await
+        .expect_err("failed receipt completion must return an error");
+    assert!(error.retryable);
+    assert!(matches!(
+        service.get(tenant_id, asset.id).await,
+        Err(rustok_media::MediaError::NotFound(_))
+    ));
+
+    database
+        .execute_unprepared("DROP TRIGGER reject_lifecycle_receipt")
+        .await
+        .unwrap();
+    port.delete_asset(context.clone(), asset.id)
+        .await
+        .expect("same key should retry immediately against the durable deletion");
+    port.delete_asset(context, asset.id)
+        .await
+        .expect("successful retry should be replayed");
 }
 
 #[tokio::test]

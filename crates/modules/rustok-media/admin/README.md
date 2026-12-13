@@ -27,7 +27,7 @@ Leptos admin UI package for the `rustok-media` module.
 
 - Consumed by `apps/admin` via manifest-driven `build.rs` code generation.
 - Uses `rustok-media::MediaService` on the server-function path with the DB and storage runtime from `HostRuntimeContext`.
-- Keeps the existing `rustok-media` GraphQL and `/api/media` REST contracts intact.
+- Keeps the existing `rustok-media` GraphQL and `/api/media` REST contracts intact. CSR sends tenant slugs through the transport header rather than UUID variables; the owner resolves authenticated tenant authority. Existing explicit UUID callers remain supported.
 
 ## Documentation
 
@@ -37,6 +37,11 @@ Leptos admin UI package for the `rustok-media` module.
 The Leptos image picker reuses the Media library read and can be embedded in other admin
 modules. Media filters active, ready images before counting and paginating, so unrelated
 files do not consume picker slots. Filename search applies on the server across the
-whole filtered library and returns to page one when the search is applied. The picker
+whole filtered library and returns to page one when the search is applied. Reapplying
+the current first-page search refreshes the owner read. An out-of-range page triggers
+one fresh first-page read with the same search and scope; the request identity remains
+separate from the displayed page so stale results cannot be selected. The picker
 returns only a Media UUID; the consuming
 owner must still validate that reference before writing it.
+
+Library pagination stops at the current server total; successful uploads/deletes return to page one. A current successful out-of-range read resets to page one and fetches again. Paging is disabled during mutations. Every deletion response, including an unconfirmed failure, refreshes list, usage and detail without replaying the mutation. Mutations are exclusive within the view and ignore completion from a superseded Auth scope or tenant. Translation edits require the current successful translation read. Library, usage, detail, translation and picker resources carry non-secret scope and request identity, not credentials; stale results cannot be selected or applied. These are client presentation fences, not server authorization. Browser verification remains pending.

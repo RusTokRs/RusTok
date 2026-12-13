@@ -81,6 +81,16 @@ is disabled, even if the saved row still exists. A freshly observed zero
 remains a row. This is a non-serving materialization primitive, not an
 public sellability promise or durable cross-database worker.
 
+`publish_channel_stock_to_separate_store` is the corresponding explicit
+publication path for two PostgreSQL databases. It requires current Inventory
+read authority and a selected Index storage UUID. While it reads a bounded
+Channel page, it holds the native baseline, SKU revision and live identity
+locks until the destination publishes the rows or tombstones with their
+receipts in one transaction. The source transaction writes nothing. This
+does not enable remote serving or acknowledge a delivery or backfill; a
+timeout can be retried for the same page without duplicating an applied
+revision.
+
 ## Ownership and selection
 
 The actual Inventory module contributes `InventoryRuntimeSelected`. Only that selected marker
@@ -226,6 +236,23 @@ bindings and invokes the single `SharedIndexReplayRuntime`: 128 records/page, 8 
 worker/lease-owner label, not source authority; the canonical runner acquires/fences the exact
 original durable job before mutations. Busy is held, a bounded yield is resumable, and completion
 checks the retained job/checkpoint rather than adding an independent ACK ledger.
+
+## Verified shadow reads with separate storage
+
+`read_verified_channel_stock_from_separate_store` checks one selected Index
+database against a complete, Product-admitted batch of up to 128 SKUs in one
+active channel. It shares the native PostgreSQL fences used by publication:
+exact tenant, active Inventory baseline, Channel UUID and slug, and live
+Product/Variant bindings. The caller supplies the complete batch before any
+stock filter, sort, page or exact count. For every SKU, including retained
+deletions, the read verifies the current revision, stored payload or tombstone
+and original receipt under one bounded call. A warehouse visibility change
+invalidates the old quantity even if physical stock is unchanged.
+
+`Some(0)` is live zero, `None` is a confirmed deletion, and a stale, missing
+or unverifiable record rejects the whole batch. This read never publishes or
+repairs records. It does not establish a joint Commerce snapshot, serving
+admission, automatic delivery or a storefront change.
 
 ## Known Limitations / Pending Implementation
 

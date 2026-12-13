@@ -15,7 +15,10 @@ the positive monotonic `channels.index_revision` storage contract, and the
 `rustok-index` and does not construct generic Index mutations.
 
 `rustok-distribution` owns the selected cross-module adapter because it already composes both
-Channel and Index. The adapter registers one schema and one host-database-aware source factory
+Channel and Index. The source implementation uses `rustok-index-ports` for its schema,
+bounded scan/load interface, and deterministic replay UUIDs. Runtime registration and
+event persistence remain in the host adapter. The adapter registers one schema and one
+host-database-aware source factory
 only when `ChannelModule` participated in runtime extension registration.
 
 `rustok-index` owns generic schema/source registration, deterministic event identity, immutable

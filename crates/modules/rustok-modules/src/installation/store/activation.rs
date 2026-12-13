@@ -17,6 +17,7 @@ use super::super::commands::{
 use super::super::error::ModuleInstallationError;
 use super::super::helpers::{
     configure_rls_scope, decode_validated_descriptor, installation_scope_predicate,
+    load_scoped_installation_slug,
     optional_uuid_from_row, positive_revision, require_activation_permission_registration,
     required_uuid_from_row, scope_kind_and_optional_tenant, validate_lifecycle_command,
 };
@@ -103,8 +104,28 @@ impl SeaOrmArtifactInstallationStore {
             return Ok(replay);
         }
 
+        let target_slug = load_scoped_installation_slug(
+            &transaction,
+            backend,
+            request.installation_id,
+            &request.scope,
+        )
+        .await?;
+        acquire_artifact_serving_locks(&transaction, &request.scope, &target_slug).await?;
+        // The first caller may have committed while this request waited for
+        // the fence. Replay its immutable result before any mutable checks.
+        if let Some(replay) =
+            find_activation_replay(&transaction, backend, &request, governed.as_ref()).await?
+        {
+            return Ok(replay);
+        }
+
         let candidate = load_activation_candidate(&transaction, backend, &request).await?;
-        acquire_artifact_serving_locks(&transaction, &request.scope, &candidate.slug).await?;
+        if candidate.slug != target_slug {
+            return Err(ModuleInstallationError::AdmissionRevisionConflict(
+                "activation installation identity changed while acquiring the serving fence".into(),
+            ));
+        }
         let permission_registration = require_activation_permission_registration(
             &transaction,
             backend,
@@ -265,6 +286,7 @@ async fn find_activation_replay(
         .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
     if installation_id != request.installation_id
         || expected_revision != request.expected_revision as i64
+        || required_uuid_from_row(&existing, "actor_id", backend)? != request.context.actor_id
     {
         return Err(ModuleInstallationError::AdmissionRevisionConflict(
             "idempotency key was already used for a different activation command".into(),

@@ -89,6 +89,37 @@ concrete targets. All handles share the runtime-owned terminal admission fence.
 invalidating the local bus identity or changing distributed coordination.
 Late construction cannot publish, and already admitted I/O may settle against
 its old target but cannot acknowledge success after observing retirement.
+`quiesce_value_backends` temporarily drains local I/O and construction under an
+exclusive, single-owner guard. New construction waits; cancellation or dropping
+the guard reopens admission unless retired. Invalidations also wait for the
+barrier rather than being rejected on rollback. Terminal retirement wakes
+queued callers. Explicit memory-only runtimes can atomically rebuild all
+registered value targets via a runtime- and revision-bound prepared candidate;
+existing handles and the local bus survive, and old fill/CAS epochs are fenced.
+Redis preparation samples the registered value-prefix inventory, probes
+short-lived reserved keys in the observed physical namespaces, and reads
+unique generation counters without catch-up or observation publication.
+The candidate exposes counts of sampled prefixes, reads, missing counters
+and aliased prefixes requiring owner recovery. This is not fleet or future
+namespace ACL evidence, subscriber readiness, or permission to activate.
+The host declares its invalidation channels even in memory mode. Candidate
+transport checks exact SUBSCRIBE authorization on the declared channels and
+round-trips a nonce over an isolated random probe channel. No application
+channel is published to, no local subscriber is notified, and no domain
+recovery runs. The report is not evidence of application PUBLISH permission
+or of durable listener readiness.
+Durable server listeners use the fallible post-subscribe recovery path:
+failed owner recovery closes the subscription before buffered messages are
+handled. Redis-required tenant and locale recovery reject local-fallback
+generation reads instead of acknowledging them as shared authority.
+The value factory, generation store and invalidation transport retain the
+same resolved target allocation. The generation store's observations and
+the local invalidation bus retain their existing identities. The target
+is still immutable. Rate-limit counters and acquired leases keep their
+coordination authority; changing a value cache must not redirect them.
+Generation catch-up preserves exact Redis signed-64-bit counters and does not
+certify a repair rejected by a newer local observation.
+Redis mode or endpoint changes remain unavailable.
 `wait_for_retired_value_backends` waits for admitted backend I/O and construction
 futures to settle; the host bounds this wait and records failure on timeout.
 Source loaders outside backend I/O are fenced rather than drained. Managed
@@ -466,7 +497,8 @@ second, stricter-or-looser check; tenant scoping is enforced separately on both 
 
 ## Interactions
 
-- Depends on `rustok-core` for cache, atomic CAS and module contracts.
+- Owns the [`rustok-cache-ports`](ports/README.md) backend contract. Consumers import the port directly.
+- Uses Core for module contracts and the in-memory backend implementation.
 - Used by `apps/server` to build tenant, RBAC and other runtime caches.
 - Publishes a narrow admin surface (`admin/`: cache health plus the `cache` settings document)
   and no RBAC vocabulary of its own. Access is decided by the host contract

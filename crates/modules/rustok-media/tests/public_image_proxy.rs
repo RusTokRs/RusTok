@@ -176,6 +176,65 @@ async fn non_image_without_public_base_has_no_public_url() {
 }
 
 #[tokio::test]
+async fn invalid_checksum_does_not_mint_a_capability_and_non_image_has_no_descriptor() {
+    let (database, storage, directory, tenant_id) = setup().await;
+    let service = MediaService::new(database.clone(), storage.clone());
+    let item = service.upload(UploadInput {
+        tenant_id,
+        uploaded_by: None,
+        original_name: "image.png".into(),
+        content_type: "image/png".into(),
+        data: png_bytes(),
+        owner_module: None,
+    }).await.unwrap();
+    let checksum = item.public_url.rsplit('/').next().unwrap().to_owned();
+    let reader = MediaPublicImageService::new(database.clone(), storage);
+    for invalid in ["../invalid".to_owned(), format!(" {checksum} ")] {
+        database.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE media_blobs SET checksum_sha256 = ? WHERE asset_id = ?",
+            [invalid.into(), item.id.into()],
+        )).await.unwrap();
+        let public = reader.get_public_image_asset(context(tenant_id), item.id, None)
+            .await.unwrap();
+        assert!(public.asset.public_url.is_empty());
+        assert!(public.descriptor.is_none());
+        assert!(service.get(tenant_id, item.id).await.unwrap().public_url.is_empty());
+        assert_eq!(reader.read_public_image(tenant_id, item.id, &checksum)
+            .await.unwrap_err().kind, PortErrorKind::NotFound);
+    }
+    database.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "UPDATE media_blobs SET checksum_sha256 = ? WHERE asset_id = ?",
+        [checksum.to_ascii_uppercase().into(), item.id.into()],
+    )).await.unwrap();
+    let restored = reader.get_public_image_asset(context(tenant_id), item.id, None)
+        .await.unwrap();
+    assert_eq!(restored.descriptor.unwrap().url, item.public_url);
+    assert!(reader.read_public_image(tenant_id, item.id, &checksum).await.is_ok());
+
+    let direct_storage = StorageRuntime::local(&LocalStorageConfig {
+        base_dir: directory.path().display().to_string(),
+        base_url: "/media".to_string(),
+        fsync: false,
+    }).unwrap();
+    let pdf = MediaService::new(database.clone(), direct_storage.clone())
+        .upload(UploadInput {
+            tenant_id,
+            uploaded_by: None,
+            original_name: "document.pdf".into(),
+            content_type: "application/pdf".into(),
+            data: Bytes::from_static(b"%PDF-1.7\n"),
+            owner_module: None,
+        }).await.unwrap();
+    let public = MediaPublicImageService::new(database, direct_storage)
+        .get_public_image_asset(context(tenant_id), pdf.id, None).await.unwrap();
+    assert_eq!(public.asset.public_url, pdf.public_url);
+    assert!(!public.asset.public_url.is_empty());
+    assert!(public.descriptor.is_none());
+}
+
+#[tokio::test]
 async fn missing_public_base_image_gets_owner_capability_url_and_immutable_body() {
     let (database, storage, directory, tenant_id) = setup().await;
     let expected = png_bytes();
@@ -508,4 +567,73 @@ async fn public_image_pages_filter_before_counting_and_offset() {
             .await,
         Err(rustok_media::MediaError::InvalidFilenameSearch),
     ));
+}
+
+#[tokio::test]
+async fn general_and_module_pages_exclude_missing_or_misowned_active_blobs() {
+    let (database, storage, _directory, tenant_id) = setup().await;
+    let other_tenant = Uuid::new_v4();
+    database
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO tenants (id) VALUES (?)",
+            [other_tenant.into()],
+        ))
+        .await
+        .unwrap();
+    let service = MediaService::new(database.clone(), storage);
+    let mut ids = Vec::new();
+    for tenant in [tenant_id, tenant_id, tenant_id, tenant_id, other_tenant] {
+        let item = service
+            .upload(UploadInput {
+                tenant_id: tenant,
+                uploaded_by: None,
+                original_name: "fixture.pdf".into(),
+                content_type: "application/pdf".into(),
+                data: Bytes::from_static(b"%PDF-1.7\n"),
+                owner_module: Some("general".into()),
+            })
+            .await
+            .unwrap();
+        ids.push(item.id);
+    }
+
+    database
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE media_assets SET active_blob_id = NULL WHERE id = ?",
+            [ids[1].into()],
+        ))
+        .await
+        .unwrap();
+    for (bad, target) in [(ids[2], ids[0]), (ids[3], ids[4])] {
+        database
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "UPDATE media_assets SET active_blob_id = (SELECT active_blob_id FROM media_assets WHERE id = ?) WHERE id = ?",
+                [target.into(), bad.into()],
+            ))
+            .await
+            .unwrap();
+    }
+
+    let admin: &dyn MediaAdminPort = &service;
+    let (items, total) = admin.list(tenant_id, 1, 0, false, Some("fixture")).await.unwrap();
+    assert_eq!(total, 1);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].id, ids[0]);
+
+    let (items, total) = service.list_by_module(tenant_id, "general", 1, 0).await.unwrap();
+    assert_eq!(total, 1);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].id, ids[0]);
+
+    for offset in [1, u64::MAX] {
+        let (items, total) = service.list(tenant_id, 1, offset).await.unwrap();
+        assert!(items.is_empty());
+        assert_eq!(total, 1);
+        let (items, total) = service.list_by_module(tenant_id, "general", 1, offset).await.unwrap();
+        assert!(items.is_empty());
+        assert_eq!(total, 1);
+    }
 }

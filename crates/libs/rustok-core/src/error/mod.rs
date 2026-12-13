@@ -229,3 +229,9 @@ mod tests {
         assert_eq!(rich.status_code, 500);
     }
 }
+
+impl From<rustok_cache_ports::CacheBackendError> for Error {
+    fn from(error: rustok_cache_ports::CacheBackendError) -> Self {
+        Self::Cache(error.0)
+    }
+}

@@ -21,6 +21,15 @@ mod ai_media;
 #[cfg(all(test, feature = "mod-ai", feature = "mod-order"))]
 mod ai_order_tests;
 mod channel_index;
+#[cfg(feature = "mod-commerce")]
+pub mod collection_index;
+#[cfg(all(
+    feature = "mod-inventory",
+    feature = "mod-marketplace_listing",
+    feature = "mod-pricing"
+))]
+pub mod commerce_index;
+
 #[cfg(all(feature = "mod-digital_key", feature = "mod-accounting"))]
 mod digital_key_accounting;
 mod generated_promotions;
@@ -30,6 +39,8 @@ mod groups_taxonomy_port;
 #[cfg(feature = "mod-inventory")]
 pub mod inventory_index;
 mod localized_record_index;
+#[cfg(feature = "mod-marketplace_listing")]
+pub mod marketplace_index;
 #[cfg(feature = "mod-pricing")]
 pub mod pricing_index;
 #[cfg(feature = "mod-blog")]
@@ -38,6 +49,8 @@ mod static_write_admission;
 pub use static_write_admission::attach_standalone_blog_admission;
 #[cfg(feature = "mod-product")]
 pub mod product_index;
+#[cfg(feature = "mod-product")]
+mod product_scope;
 #[cfg(feature = "mod-product")]
 mod product_taxonomy_port;
 

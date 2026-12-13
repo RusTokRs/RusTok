@@ -42,13 +42,6 @@ default = [
     "mod-payment",
     "mod-fulfillment",
     "mod-commerce",
-    "mod-marketplace",
-    "mod-marketplace_seller",
-    "mod-marketplace_listing",
-    "mod-marketplace_allocation",
-    "mod-marketplace_commission",
-    "mod-marketplace_balance",
-    "mod-marketplace_payout",
     "mod-accounting",
     "mod-moderation",
     "mod-content",
@@ -81,7 +74,17 @@ default = [
     "ai-translation",
 ]
 # Explicit manifest membership selects these non-default runtime features.
-native-composition-opt-ins = ["mod-digital_key", "mod-digiseller_connector"]
+native-composition-opt-ins = [
+    "mod-digital_key",
+    "mod-digiseller_connector",
+    "mod-marketplace_seller",
+    "mod-marketplace_listing",
+    "mod-marketplace_allocation",
+    "mod-marketplace_commission",
+    "mod-marketplace_balance",
+    "mod-marketplace_payout",
+    "mod-marketplace",
+]
 redis-cache = []
 embed-admin = ["dep:rustok-admin", "embed-admin-assets", "richtext-assets"]
 embed-admin-assets = ["dep:rust-embed"]
@@ -181,6 +184,7 @@ rustok-build.workspace = true
 rustok-manifest = { workspace = true, default-features = false }
 rustok-auth = { workspace = true, features = ["graphql"] }
 rustok-cache = { workspace = true, features = ["redis-cache"] }
+rustok-cache-ports.workspace = true
 rustok-channel.workspace = true
 rustok-email.workspace = true
 rustok-events.workspace = true

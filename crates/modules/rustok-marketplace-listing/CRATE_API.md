@@ -46,6 +46,27 @@ quantities, select a winning offer or expose private terms. Listing and
 Seller reads can have separate storage; this does not certify a shared
 transactional snapshot. No public/admin route is added or switched.
 
+### Shadow offer publication source
+
+`buyer_offer_source::lock_buyer_offers` requires a dedicated
+`BUYER_OFFER_PUBLISH_CLAIM` and up to 128 retained listing IDs in one seller,
+market and channel. Listing and Seller must share the selected native PostgreSQL
+owner transaction. Each owns a revision initialized at 1: Listing advances on
+eligibility transitions/current terms changes, Seller on operational status
+changes. The revisions are read under row locks and their sum advances on either
+change. Terms are append-only through Listing commands. Archival/withdrawal is
+retained and produces a tombstone; missing or unverifiable rows reject the
+whole batch. No private references or seller profile fields are projected.
+For read comparison, `buyer_offer_source::lock_buyer_offer_candidates` uses
+the buyer match claim and the complete, Product-admitted Variant batch, not
+a caller's list of already-matched listings. It includes retained inactive
+listings and distinguishes missing listings in the selected snapshot from
+missing current terms or unverifiable Seller state. The caller must hold a
+repeatable PostgreSQL snapshot for the whole verification. The explicit
+Distribution adapter verifies current rows, payloads and receipts on the
+selected Index before returning matches. This is not a storefront route or
+a substitute for Product visibility, Pricing or Inventory.
+
 ## Platform Capability Bindings
 
 - **RusToK Module Registration**: Implements `RusToKModule` with slug `"marketplace_listing"`, declaring dependencies on `"marketplace_seller"` and `"product"`, and registering permissions for listing creation, reads, updates, listing, management, publishing, and moderation.

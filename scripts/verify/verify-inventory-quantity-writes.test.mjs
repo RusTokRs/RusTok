@@ -51,6 +51,7 @@ test("canonical quantity source is discoverable without runtime promotion", () =
     assert.equal(result.tests_executed, false);
     assert.equal(result.rust_definitions, 33);
     assert.equal(result.node_definitions, 10);
+    assert.equal(result.dirty_entry_digest_verified, false);
   }));
 
 test("quantity source rejects missing tenant and positive item proof", () => {
@@ -61,7 +62,7 @@ test("quantity source rejects missing tenant and positive item proof", () => {
     "items.len() != 1",
   ])
     fixture((root) => {
-      change(root, files.plan, marker, "false");
+      change(root, marker === "product::Column::TenantId.eq(tenant_id)" ? files.productReferences : files.plan, marker, "false");
       refused(root);
     });
 });
@@ -116,7 +117,7 @@ test("quantity source rejects weakened exact effects or a raw publication path",
     refused(root);
   });
   fixture((root) => {
-    change(root, files.plan, "publish_root_in_tx", "publish_in_tx");
+    change(root, files.plan, ".publish_in_tx(txn, self.tenant_id,", ".publish(");
     refused(root);
   });
 });
@@ -126,7 +127,7 @@ test("quantity source rejects disconnected native and Product owner hooks", () =
     change(
       root,
       files.projection,
-      "port.load_available_quantities(conn.as_inventory_connection(), &variant_ids)",
+      "port.load_available_quantities(\n                        conn.as_inventory_connection(),\n                        tenant_id,\n                        &variant_ids,",
       "BootstrapService::load_available_quantities(&self.db, &variant_ids)",
     );
     refused(root);
@@ -144,8 +145,8 @@ test("quantity source rejects disconnected native and Product owner hooks", () =
     change(
       root,
       files.commands,
-      ".update_initial_quantity_in_tx(",
-      ".unproved_quantity(",
+      "input.expected_inventory_quantity.ok_or_else(|| CommerceError::Validation(",
+      "Some(quantity).ok_or_else(|| CommerceError::Validation(",
     );
     refused(root);
   });
@@ -188,17 +189,20 @@ test("quantity source rejects missing finite policy and a saturating visible pro
   });
 });
 
-test("quantity source rejects historical/event digest rewriting", () =>
+test("historical digest bytes and a well-formed live release remain separately required", () => {
   fixture((root) => {
-    const packet = JSON.parse(
-      fs.readFileSync(path.join(root, files.packet), "utf8"),
-    );
-    const digest = Object.keys(packet.preserved_hashes).find((name) =>
-      name.includes("event-contract-digests"),
-    );
-    fs.appendFileSync(path.join(root, digest), " ");
-    refused(root);
-  }));
+    fs.appendFileSync(path.join(root, files.historicalEventDigests), " ");
+    assert.ok(verifyInventoryQuantityWrites({ root }).failures.includes(
+      "verified historical canonical digest was rewritten",
+    ));
+  });
+  fixture((root) => {
+    fs.writeFileSync(path.join(root, files.currentEventDigests), "{}");
+    assert.ok(verifyInventoryQuantityWrites({ root }).failures.includes(
+      "invalid current Events release digest shape",
+    ));
+  });
+});
 
 test("quantity packet cannot claim compiled executed baselined versioned or Index-ready evidence", () => {
   for (const key of [

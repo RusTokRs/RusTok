@@ -23,7 +23,7 @@ const forbidMarkers = (relative, source, markers) => {
   }
 };
 
-const domainPath = 'crates/modules/rustok-index/src/domain/value.rs';
+const domainPath = 'crates/modules/rustok-index/ports/src/value.rs';
 requireMarkers(domainPath, [
   'Decimal(Decimal)',
   'decimal_tagged_json_uses_exact_string_wire',

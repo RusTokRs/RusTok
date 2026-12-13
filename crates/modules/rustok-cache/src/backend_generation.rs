@@ -4,8 +4,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use rustok_core::context::CacheWriteEpoch;
-use rustok_core::{CacheBackend, CacheCompareAndSetOutcome, CacheStats};
+use rustok_cache_ports::{
+    CacheBackend, CacheBackendError, CacheCompareAndSetOutcome, CacheResult, CacheStats, CacheWriteEpoch,
+};
 use uuid::Uuid;
 
 use crate::{CacheGenerationError, CacheService};
@@ -319,6 +320,51 @@ pub fn cache_backend_generation_snapshot(
     Ok(generation_state(prefix)?.snapshot())
 }
 
+/// Read-only candidate inventory. Never create or observe generation state
+/// during preparation. Aliases share a state, but their durable authority
+/// belongs to the domain owner rather than to a guessed Redis counter.
+#[cfg(feature = "redis-cache")]
+pub(crate) struct CandidateGenerationScope {
+    pub(crate) prefix: String,
+    pub(crate) snapshot: CacheBackendGenerationSnapshot,
+    pub(crate) unique_namespace: bool,
+    state: Arc<BackendGenerationState>,
+}
+
+#[cfg(feature = "redis-cache")]
+impl CandidateGenerationScope {
+    pub(crate) fn probe_key(&self, snapshot: CacheBackendGenerationSnapshot, nonce: &str) -> String {
+        self.state.physical_key(snapshot, nonce)
+    }
+}
+
+#[cfg(feature = "redis-cache")]
+pub(crate) fn candidate_generation_scopes(
+    prefixes: &[String],
+) -> Result<Vec<CandidateGenerationScope>, CacheBackendGenerationError> {
+    let registry = backend_generations()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut references = HashMap::new();
+    for state in registry.values() {
+        *references.entry(Arc::as_ptr(state)).or_insert(0usize) += 1;
+    }
+    prefixes.iter().map(|prefix| {
+        validate_prefix(prefix)?;
+        let state = registry.get(prefix).ok_or_else(|| {
+            CacheBackendGenerationError::SharedGeneration(
+                "registered cache prefix has no generation state".into(),
+            )
+        })?;
+        Ok(CandidateGenerationScope {
+            prefix: prefix.clone(),
+            snapshot: state.snapshot(),
+            unique_namespace: references.get(&Arc::as_ptr(state)) == Some(&1),
+            state: Arc::clone(state),
+        })
+    }).collect()
+}
+
 pub fn cache_backend_generation_registry_size() -> usize {
     backend_generations()
         .lock()
@@ -407,9 +453,9 @@ impl GenerationAwareCacheBackend {
         }
     }
 
-    fn ensure_available(&self) -> rustok_core::Result<()> {
+    fn ensure_available(&self) -> CacheResult<()> {
         if let Some(error) = &self.rejected {
-            return Err(rustok_core::Error::Cache(error.to_string()));
+            return Err(CacheBackendError(error.to_string()));
         }
         Ok(())
     }
@@ -417,7 +463,7 @@ impl GenerationAwareCacheBackend {
     fn key_snapshot(
         &self,
         logical_key: &str,
-    ) -> rustok_core::Result<(CacheBackendGenerationSnapshot, String)> {
+    ) -> CacheResult<(CacheBackendGenerationSnapshot, String)> {
         self.ensure_available()?;
         let snapshot = self.state.snapshot();
         let physical_key = self.state.physical_key(snapshot, logical_key);
@@ -428,14 +474,14 @@ impl GenerationAwareCacheBackend {
         self.state.snapshot() == snapshot
     }
 
-    fn write_generation_changed() -> rustok_core::Error {
-        rustok_core::Error::Cache(
+    fn write_generation_changed() -> CacheBackendError {
+        CacheBackendError(
             "cache backend generation changed; reload the source value".to_string(),
         )
     }
 
-    fn generation_changed_error() -> rustok_core::Error {
-        rustok_core::Error::Cache(format!(
+    fn generation_changed_error() -> CacheBackendError {
+        CacheBackendError(format!(
             "cache backend generation changed during operation for {MAX_GENERATION_OPERATION_ATTEMPTS} consecutive attempts"
         ))
     }
@@ -443,12 +489,12 @@ impl GenerationAwareCacheBackend {
 
 #[async_trait]
 impl CacheBackend for GenerationAwareCacheBackend {
-    async fn health(&self) -> rustok_core::Result<()> {
+    async fn health(&self) -> CacheResult<()> {
         self.ensure_available()?;
         self.inner.health().await
     }
 
-    async fn get(&self, key: &str) -> rustok_core::Result<Option<Vec<u8>>> {
+    async fn get(&self, key: &str) -> CacheResult<Option<Vec<u8>>> {
         for _ in 0..MAX_GENERATION_OPERATION_ATTEMPTS {
             let (snapshot, physical_key) = self.key_snapshot(key)?;
             let result = self.inner.get(&physical_key).await;
@@ -468,7 +514,7 @@ impl CacheBackend for GenerationAwareCacheBackend {
         })
     }
 
-    async fn set(&self, key: String, value: Vec<u8>) -> rustok_core::Result<()> {
+    async fn set(&self, key: String, value: Vec<u8>) -> CacheResult<()> {
         self.set_at_epoch(self.write_epoch(), key, value, None).await
     }
 
@@ -477,7 +523,7 @@ impl CacheBackend for GenerationAwareCacheBackend {
         key: String,
         value: Vec<u8>,
         ttl: Duration,
-    ) -> rustok_core::Result<()> {
+    ) -> CacheResult<()> {
         self.set_at_epoch(self.write_epoch(), key, value, Some(ttl)).await
     }
 
@@ -487,7 +533,7 @@ impl CacheBackend for GenerationAwareCacheBackend {
         key: String,
         value: Vec<u8>,
         ttl: Option<Duration>,
-    ) -> rustok_core::Result<()> {
+    ) -> CacheResult<()> {
         let (snapshot, physical_key) = self.key_snapshot(&key)?;
         if epoch
             != Some(CacheWriteEpoch {
@@ -514,7 +560,7 @@ impl CacheBackend for GenerationAwareCacheBackend {
         expected: &[u8],
         value: Vec<u8>,
         ttl: Option<Duration>,
-    ) -> rustok_core::Result<CacheCompareAndSetOutcome> {
+    ) -> CacheResult<CacheCompareAndSetOutcome> {
         self.compare_and_set_at_epoch(self.write_epoch(), key, expected, value, ttl)
             .await
     }
@@ -526,7 +572,7 @@ impl CacheBackend for GenerationAwareCacheBackend {
         expected: &[u8],
         value: Vec<u8>,
         ttl: Option<Duration>,
-    ) -> rustok_core::Result<CacheCompareAndSetOutcome> {
+    ) -> CacheResult<CacheCompareAndSetOutcome> {
         let (snapshot, physical_key) = self.key_snapshot(key)?;
         if epoch
             != Some(CacheWriteEpoch {
@@ -547,13 +593,13 @@ impl CacheBackend for GenerationAwareCacheBackend {
         result
     }
 
-    async fn reconcile_local_state(&self) -> rustok_core::Result<()> {
+    async fn reconcile_local_state(&self) -> CacheResult<()> {
         // Generation-scoped keys do not affect whether degraded local state is trustworthy.
         self.ensure_available()?;
         self.inner.reconcile_local_state().await
     }
 
-    async fn invalidate(&self, key: &str) -> rustok_core::Result<()> {
+    async fn invalidate(&self, key: &str) -> CacheResult<()> {
         for _ in 0..MAX_GENERATION_OPERATION_ATTEMPTS {
             let (snapshot, physical_key) = self.key_snapshot(key)?;
             let result = self.inner.invalidate(&physical_key).await;
@@ -621,11 +667,11 @@ mod tests {
 
     #[async_trait]
     impl CacheBackend for BlockingGenerationBackend {
-        async fn health(&self) -> rustok_core::Result<()> {
+        async fn health(&self) -> CacheResult<()> {
             Ok(())
         }
 
-        async fn get(&self, key: &str) -> rustok_core::Result<Option<Vec<u8>>> {
+        async fn get(&self, key: &str) -> CacheResult<Option<Vec<u8>>> {
             if self.block_get_once.swap(false, AtomicOrdering::SeqCst) {
                 self.get_started.notify_one();
                 self.get_release.notified().await;
@@ -633,7 +679,7 @@ mod tests {
             Ok(self.get_raw(key))
         }
 
-        async fn set(&self, key: String, value: Vec<u8>) -> rustok_core::Result<()> {
+        async fn set(&self, key: String, value: Vec<u8>) -> CacheResult<()> {
             if self.block_set_once.swap(false, AtomicOrdering::SeqCst) {
                 self.set_started.notify_one();
                 self.set_release.notified().await;
@@ -647,7 +693,7 @@ mod tests {
             key: String,
             value: Vec<u8>,
             ttl: Duration,
-        ) -> rustok_core::Result<()> {
+        ) -> CacheResult<()> {
             if ttl.is_zero() {
                 return self.invalidate(&key).await;
             }
@@ -660,7 +706,7 @@ mod tests {
             expected: &[u8],
             value: Vec<u8>,
             ttl: Option<Duration>,
-        ) -> rustok_core::Result<CacheCompareAndSetOutcome> {
+        ) -> CacheResult<CacheCompareAndSetOutcome> {
             let mut values = self
                 .values
                 .lock()
@@ -676,7 +722,7 @@ mod tests {
             Ok(CacheCompareAndSetOutcome::Applied)
         }
 
-        async fn invalidate(&self, key: &str) -> rustok_core::Result<()> {
+        async fn invalidate(&self, key: &str) -> CacheResult<()> {
             self.values
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -844,6 +890,29 @@ mod tests {
         assert!(!registry.contains_key(&canonical));
         assert!(!registry.contains_key(&new_alias));
         assert!(registry.contains_key(&conflicting_alias));
+    }
+
+    #[cfg(feature = "redis-cache")]
+    #[test]
+    fn candidate_scope_does_not_create_states_or_guess_aliased_authority() {
+        let missing = unique_prefix("candidate-missing");
+        assert!(candidate_generation_scopes(&[missing.clone()]).is_err());
+        assert!(!backend_generations().lock().unwrap().contains_key(&missing));
+
+        let unique = unique_prefix("candidate-unique");
+        let canonical = unique_prefix("candidate-canonical");
+        let alias = unique_prefix("candidate-alias");
+        let _unique_state = generation_state(&unique).unwrap();
+        bind_cache_backend_generation_aliases(&canonical, &[&alias]).unwrap();
+        let _alias_state = generation_state(&alias).unwrap();
+        observe_cache_backend_generation(&canonical, 4).unwrap();
+
+        let scopes = candidate_generation_scopes(&[unique, alias]).unwrap();
+        assert!(scopes[0].unique_namespace);
+        assert!(!scopes[0].snapshot.trusted);
+        assert!(!scopes[1].unique_namespace);
+        assert_eq!(scopes[1].snapshot.generation, 4);
+        assert_eq!(scopes[1].probe_key(scopes[1].snapshot, "probe"), "g-4:probe");
     }
 
     #[test]

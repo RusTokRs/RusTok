@@ -26,7 +26,8 @@ use crate::{
     MAX_EXPIRED_RETENTION_HOLDS_PER_REAP, MigrationPreflightInput, MigrationPreflightReceipt,
     ModuleBindingIdempotency, ModuleCommandContext, ModuleInstallationScope,
     ModuleRuntimeBindingKind, ModuleTransitionCheckpoint, ModuleTransitionCoordinator,
-    ModuleTransitionFinalizeCommand, ModuleTransitionState, OwnerPlacementPolicy,
+    ModuleTransitionFinalizeCommand, ModuleTransitionState, ModuleTransitionWatchdogCursor,
+    OwnerPlacementPolicy,
     ReleaseReadinessTarget, RetentionHoldReapReport, RetentionHoldStore,
     SeaOrmArtifactInstallationStore, SeaOrmSecurityEpochStore, StartTransitionInput,
     TransitionCheckpointStore, TransitionCoordinatorError, TransitionStoreError, UpdateMode,
@@ -206,6 +207,18 @@ pub enum ModuleTransitionServiceError {
     Store(String),
     #[error("transition outbox append failed: {0}")]
     Outbox(String),
+}
+
+/// Result of a loaded page. Individual row failures do not erase progress;
+/// an error loading the page instead leaves the caller's position unchanged.
+/// If admission stops partway through, next_cursor retains the input cursor
+/// and scanned counts only the rows considered before that stop.
+#[derive(Debug)]
+pub struct ModuleTransitionWatchdogPage {
+    pub scanned: usize,
+    pub updated: Vec<ModuleTransitionCheckpoint>,
+    pub next_cursor: Option<ModuleTransitionWatchdogCursor>,
+    pub first_failure: Option<ModuleTransitionServiceError>,
 }
 
 #[derive(Clone)]
@@ -832,7 +845,9 @@ impl SeaOrmModuleTransitionService {
             return Ok(receipt);
         }
         let mut coordinator = ModuleTransitionCoordinator::new(checkpoint);
-        coordinator.finalize_convergence(&security_registry)?;
+        // Judge freshness at owner admission, after the slug, epoch and
+        // receipt waits. An exact completed replay already returned above.
+        coordinator.finalize_convergence_at(&security_registry, self.infrastructure.now())?;
         TransitionCheckpointStore::save_checkpoint(&transaction, coordinator.checkpoint())
             .await
             .map_err(store_error)?;
@@ -878,9 +893,27 @@ impl SeaOrmModuleTransitionService {
     /// candidate through the installation owner if traffic must move. The
     /// only convergence path is the explicit, actor-authorized
     /// [`finalize`](Self::finalize) command before intervention is required.
+    /// After the point of no return, preserve the forward-only checkpoint:
+    /// generic intervention would incorrectly permit predecessor recovery.
+    /// A failed checkpoint transaction does not stop processing other
+    /// checkpoints in the loaded page. The result keeps both their progress
+    /// and the first failure. A missing next cursor on a completed page
+    /// ends the cycle. The host may stop admission before the next
+    /// checkpoint; a transaction already started is not cancelled here.
     pub async fn evaluate_watchdog(
         &self,
-    ) -> Result<Vec<ModuleTransitionCheckpoint>, ModuleTransitionServiceError> {
+        after: Option<ModuleTransitionWatchdogCursor>,
+        mut may_admit: impl FnMut() -> bool,
+    ) -> Result<ModuleTransitionWatchdogPage, ModuleTransitionServiceError> {
+        let mut page = ModuleTransitionWatchdogPage {
+            scanned: 0,
+            updated: Vec::new(),
+            next_cursor: after,
+            first_failure: None,
+        };
+        if !may_admit() {
+            return Ok(page);
+        }
         // The epoch is durable and shared across processes; a snapshot taken
         // at sweep start is sufficient because a racing advancement is then
         // picked up by the next sweep, and `finalize` re-reads the epoch
@@ -888,26 +921,37 @@ impl SeaOrmModuleTransitionService {
         let security_registry = SeaOrmSecurityEpochStore::load_registry(&self.db)
             .await
             .map_err(database_error)?;
-        let active = TransitionCheckpointStore::list_active_checkpoints(&self.db)
+        if !may_admit() {
+            return Ok(page);
+        }
+        let candidates = TransitionCheckpointStore::watchdog_candidates(&self.db, after)
             .await
             .map_err(store_error)?;
-        let mut updated = Vec::new();
-        for observed in active {
-            // The unresolved listing deliberately includes
-            // intervention-required checkpoints for operator discovery.
-            // Automatic actors must not rewrite or re-emit them on every
-            // sweep; only the explicit operator recovery path may move one.
-            if observed.state.requires_operator_attention() {
+        for candidate in candidates.rows {
+            if !may_admit() {
+                return Ok(page);
+            }
+            page.scanned += 1;
+            let observed = match candidate {
+                Ok(checkpoint) => checkpoint,
+                Err(error) => {
+                    if page.first_failure.is_none() {
+                        page.first_failure = Some(store_error(error));
+                    }
+                    continue;
+                }
+            };
+            if observed.state.is_terminal()
+                || matches!(&observed.state, ModuleTransitionState::PointOfNoReturn { .. })
+            {
                 continue;
             }
             let stale_epoch = security_registry
                 .validate_epoch(observed.security_epoch)
                 .is_err();
-            let timed_out = matches!(
-                observed.state,
-                crate::ModuleTransitionState::Observing { timeout_at }
-                    if self.infrastructure.now() >= timeout_at
-            );
+            let timed_out = observed
+                .state
+                .observation_window_elapsed(self.infrastructure.now());
             let failure_reason = if stale_epoch {
                 format!(
                     "Security epoch preemption: epoch {} is stale; current epoch is {}. Automatic rollback requires a fresh owner policy grant and was not attempted; serving selection was not changed by the watchdog.",
@@ -924,62 +968,92 @@ impl SeaOrmModuleTransitionService {
                 continue;
             };
 
-            let transaction = self.db.begin().await.map_err(database_error)?;
-            match observed.tenant_id {
-                Some(tenant_id) => crate::backend::set_tenant_scope(&transaction, tenant_id).await,
-                None => crate::backend::set_platform_scope(&transaction).await,
+            match self.require_watchdog_intervention(&observed, failure_reason).await {
+                Ok(Some(checkpoint)) => page.updated.push(checkpoint),
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(
+                        operation_id = %observed.operation_id,
+                        error_code = "module_transition_watchdog_checkpoint_failed",
+                        "Watchdog could not reconcile one checkpoint"
+                    );
+                    if page.first_failure.is_none() {
+                        page.first_failure = Some(error);
+                    }
+                }
             }
-            .map_err(database_error)?;
-            let current =
-                TransitionCheckpointStore::load_checkpoint(&transaction, observed.operation_id)
-                    .await
-                    .map_err(store_error)?
-                    .ok_or(ModuleTransitionServiceError::NotFound(
-                        observed.operation_id,
-                    ))?;
-            if current.revision != observed.revision || current.state.is_terminal() {
-                continue;
-            }
-            let mut coordinator = ModuleTransitionCoordinator::new(current);
-            coordinator.require_intervention(failure_reason.clone())?;
-            TransitionCheckpointStore::save_checkpoint(&transaction, coordinator.checkpoint())
-                .await
-                .map_err(store_error)?;
-            // The v1 root event contract retains its historical
-            // `module.transition.failed_closed` name. Its checkpoint fact is
-            // that automatic action stopped and intervention is required; it
-            // does not assert that serving selection changed.
-            self.infrastructure
-                .write_event(
-                    &transaction,
-                    self.infrastructure.event_envelope(
-                        coordinator.checkpoint().tenant_id,
-                        None,
-                        DomainEvent::ModuleTransitionFailedClosed {
-                            operation_id: coordinator.checkpoint().operation_id,
-                            module_slug: coordinator.checkpoint().module_slug.clone(),
-                            revision: coordinator.checkpoint().revision,
-                            failure_reason,
-                        },
-                    ),
-                )
-                .await
-                .map_err(|error| ModuleTransitionServiceError::Outbox(error.to_string()))?;
-            transaction.commit().await.map_err(database_error)?;
-            updated.push(coordinator.checkpoint().clone());
         }
-        Ok(updated)
+        page.next_cursor = candidates.next_cursor;
+        Ok(page)
+    }
+
+    async fn require_watchdog_intervention(
+        &self,
+        observed: &ModuleTransitionCheckpoint,
+        failure_reason: String,
+    ) -> Result<Option<ModuleTransitionCheckpoint>, ModuleTransitionServiceError> {
+        let transaction = self.db.begin().await.map_err(database_error)?;
+        match observed.tenant_id {
+            Some(tenant_id) => crate::backend::set_tenant_scope(&transaction, tenant_id).await,
+            None => crate::backend::set_platform_scope(&transaction).await,
+        }
+        .map_err(database_error)?;
+        let current = TransitionCheckpointStore::load_checkpoint(&transaction, observed.operation_id)
+            .await
+            .map_err(store_error)?
+            .ok_or(ModuleTransitionServiceError::NotFound(observed.operation_id))?;
+        if current.revision != observed.revision || current.state.is_terminal() {
+            return Ok(None);
+        }
+        let mut coordinator = ModuleTransitionCoordinator::new(current);
+        coordinator.require_intervention(failure_reason.clone())?;
+        if let Err(error) =
+            TransitionCheckpointStore::save_checkpoint(&transaction, coordinator.checkpoint()).await
+        {
+            // A competing finalize, rollback, or worker can win after our
+            // reload. Never publish evidence for a checkpoint we did not advance.
+            if matches!(
+                &error,
+                TransitionStoreError::RevisionConflict { expected, current, .. } if current > expected
+            ) {
+                transaction.rollback().await.map_err(database_error)?;
+                return Ok(None);
+            }
+            return Err(store_error(error));
+        }
+        // The event name is historical: automatic action stopped, but
+        // serving selection did not change.
+        self.infrastructure
+            .write_event(
+                &transaction,
+                self.infrastructure.event_envelope(
+                    coordinator.checkpoint().tenant_id,
+                    None,
+                    DomainEvent::ModuleTransitionFailedClosed {
+                        operation_id: coordinator.checkpoint().operation_id,
+                        module_slug: coordinator.checkpoint().module_slug.clone(),
+                        revision: coordinator.checkpoint().revision,
+                        failure_reason,
+                    },
+                ),
+            )
+            .await
+            .map_err(|error| ModuleTransitionServiceError::Outbox(error.to_string()))?;
+        transaction.commit().await.map_err(database_error)?;
+        Ok(Some(coordinator.checkpoint().clone()))
     }
 }
 
 pub async fn evaluate_transition_watchdog(
     db: &DatabaseConnection,
-) -> Result<Vec<ModuleTransitionCheckpoint>, ModuleTransitionServiceError> {
+    after: Option<ModuleTransitionWatchdogCursor>,
+    may_admit: impl FnMut() -> bool,
+) -> Result<ModuleTransitionWatchdogPage, ModuleTransitionServiceError> {
     SeaOrmModuleTransitionService::with_infrastructure(
         db.clone(),
         ControlPlaneInfrastructure::for_database(db.clone()),
     )
-    .evaluate_watchdog()
+    .evaluate_watchdog(after, may_admit)
     .await
 }
 
