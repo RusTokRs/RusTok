@@ -1,6 +1,6 @@
 use leptos::ev::SubmitEvent;
 use leptos::prelude::*;
-use leptos::task::spawn_local;
+use super::root::ForumAdminScope;
 use rustok_api::normalize_locale_tag;
 use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
 use rustok_ui_core::UiRouteContext;
@@ -22,6 +22,7 @@ pub fn ForumTopicSplitAdmin() -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let ui_locale = route_context.locale.clone();
     let requested_locale = ui_locale.clone().unwrap_or_else(|| "en".to_string());
+    let auth_scope = ForumAdminScope::child();
     let token = use_token();
     let tenant = use_tenant();
     let (refresh_nonce, set_refresh_nonce) = signal(0_u64);
@@ -106,7 +107,9 @@ pub fn ForumTopicSplitAdmin() -> impl IntoView {
             )
         },
         move |(token, tenant, locale, _generation)| async move {
-            transport::fetch_topic_split_candidates(token, tenant, locale).await
+            auth_scope.read(async move {
+                transport::fetch_topic_split_candidates(token, tenant, locale).await
+            }).await
         },
     );
 
@@ -120,17 +123,20 @@ pub fn ForumTopicSplitAdmin() -> impl IntoView {
             )
         },
         move |(source_topic_id, token, tenant, locale)| async move {
-            if source_topic_id.trim().is_empty() {
-                Ok(ForumTopicSplitReplyPage { items: Vec::new() })
-            } else {
-                transport::fetch_topic_split_replies(token, tenant, source_topic_id, locale).await
-            }
+            auth_scope.read(async move {
+                if source_topic_id.trim().is_empty() {
+                    Ok(ForumTopicSplitReplyPage { items: Vec::new() })
+                } else {
+                    transport::fetch_topic_split_replies(token, tenant, source_topic_id, locale).await
+                }
+            }).await
         },
     );
 
     let submit_replies = replies;
     let submit = move |event: SubmitEvent| {
         event.prevent_default();
+        if !auth_scope.current() || busy.get_untracked() { return; }
         set_error.set(None);
         let Some(Ok(reply_page)) = submit_replies.get_untracked() else {
             set_error.set(Some("Source replies are not available".to_string()));
@@ -156,7 +162,7 @@ pub fn ForumTopicSplitAdmin() -> impl IntoView {
         let token = token.get_untracked();
         let tenant = tenant.get_untracked();
         set_busy.set(true);
-        spawn_local(async move {
+        auth_scope.spawn(async move {
             match transport::split_topic(token, tenant, command).await {
                 Ok(result) => {
                     set_receipt.set(Some(result));

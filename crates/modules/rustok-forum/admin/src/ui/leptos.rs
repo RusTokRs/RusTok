@@ -1,6 +1,6 @@
 use leptos::ev::SubmitEvent;
 use leptos::prelude::*;
-use leptos::task::spawn_local;
+use super::root::ForumAdminScope;
 use leptos_ui_routing::{use_route_query_value, use_route_query_writer};
 use rustok_api::{RichTextDocument, normalize_locale_tag};
 use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
@@ -112,6 +112,7 @@ pub fn ForumAdmin() -> impl IntoView {
         use_route_query_value(ForumAdminQuerySurface::Category.query_key());
     let selected_topic_query = use_route_query_value(ForumAdminQuerySurface::Topic.query_key());
     let query_writer = use_route_query_writer();
+    let auth_scope = ForumAdminScope::child();
     let token = use_token();
     let tenant = use_tenant();
     let default_locale = route_context
@@ -324,7 +325,9 @@ pub fn ForumAdmin() -> impl IntoView {
             (token.get(), tenant.get(), refresh_nonce.get(), locale)
         },
         move |(token_value, tenant_value, _, locale)| async move {
-            transport::fetch_category_tree(token_value, tenant_value, locale).await
+            auth_scope.read(async move {
+                transport::fetch_category_tree(token_value, tenant_value, locale).await
+            }).await
         },
     );
 
@@ -339,13 +342,15 @@ pub fn ForumAdmin() -> impl IntoView {
             )
         },
         move |(token_value, tenant_value, _, locale, category_id)| async move {
-            transport::fetch_topics(
-                token_value,
-                tenant_value,
-                locale,
-                topic_category_filter(category_id),
-            )
-            .await
+            auth_scope.read(async move {
+                transport::fetch_topics(
+                    token_value,
+                    tenant_value,
+                    locale,
+                    topic_category_filter(category_id),
+                )
+                .await
+            }).await
         },
     );
 
@@ -360,16 +365,19 @@ pub fn ForumAdmin() -> impl IntoView {
             )
         },
         move |(token_value, tenant_value, _, locale, topic_id)| async move {
-            match topic_id {
-                Some(topic_id) => {
-                    transport::fetch_replies(token_value, tenant_value, topic_id, locale).await
+            auth_scope.read(async move {
+                match topic_id {
+                    Some(topic_id) => {
+                        transport::fetch_replies(token_value, tenant_value, topic_id, locale).await
+                    }
+                    None => Ok(Vec::new()),
                 }
-                None => Ok(Vec::new()),
-            }
+            }).await
         },
     );
 
     let edit_category = Callback::new(move |category_id: String| {
+        if !auth_scope.current() { return; }
         let token_value = token.get_untracked();
         let tenant_value = tenant.get_untracked();
         let locale = category_locale.get_untracked();
@@ -380,7 +388,7 @@ pub fn ForumAdmin() -> impl IntoView {
             ForumAdminBusyAction::Edit,
             Some(category_id.as_str()),
         )));
-        spawn_local(async move {
+        auth_scope.spawn(async move {
             match transport::fetch_category(token_value, tenant_value, category_id.clone(), locale)
                 .await
             {
@@ -423,6 +431,7 @@ pub fn ForumAdmin() -> impl IntoView {
     });
 
     let edit_topic = Callback::new(move |topic_id: String| {
+        if !auth_scope.current() { return; }
         let token_value = token.get_untracked();
         let tenant_value = tenant.get_untracked();
         let locale = topic_locale.get_untracked();
@@ -433,7 +442,7 @@ pub fn ForumAdmin() -> impl IntoView {
             ForumAdminBusyAction::Edit,
             Some(topic_id.as_str()),
         )));
-        spawn_local(async move {
+        auth_scope.spawn(async move {
             match transport::fetch_topic(token_value, tenant_value, topic_id.clone(), locale).await
             {
                 Ok(topic) => {
@@ -480,6 +489,7 @@ pub fn ForumAdmin() -> impl IntoView {
     let category_switch_dirty_error = locale_switch_dirty_error.clone();
     let category_switch_invalid_error = locale_switch_invalid_error.clone();
     let switch_category_locale = Callback::new(move |requested_locale: String| {
+        if !auth_scope.current() { return; }
         let active_locale = category_locale.get_untracked();
         let current = CategoryFormSnapshot {
             editing_id: editing_category_id.get_untracked(),
@@ -504,7 +514,7 @@ pub fn ForumAdmin() -> impl IntoView {
             ForumAdminBusyAction::Edit,
             busy_item_id.as_deref(),
         )));
-        spawn_local(async move {
+        auth_scope.spawn(async move {
             let persisted = match current.editing_id.as_ref() {
                 Some(category_id) => match transport::fetch_category(
                     token_value.clone(),
@@ -593,6 +603,7 @@ pub fn ForumAdmin() -> impl IntoView {
     let topic_switch_invalid_error = locale_switch_invalid_error;
     let topic_switch_reply_error = locale_switch_reply_error.clone();
     let switch_topic_locale = Callback::new(move |requested_locale: String| {
+        if !auth_scope.current() { return; }
         let active_locale = topic_locale.get_untracked();
         let current = TopicFormSnapshot {
             editing_id: editing_topic_id.get_untracked(),
@@ -619,7 +630,7 @@ pub fn ForumAdmin() -> impl IntoView {
             ForumAdminBusyAction::Edit,
             busy_item_id.as_deref(),
         )));
-        spawn_local(async move {
+        auth_scope.spawn(async move {
             let persisted = match current.editing_id.as_ref() {
                 Some(topic_id) => match transport::fetch_topic(
                     token_value.clone(),
@@ -764,6 +775,7 @@ pub fn ForumAdmin() -> impl IntoView {
     let category_pending_locale_error = locale_switch_pending_error.clone();
     let submit_category = move |ev: SubmitEvent| {
         ev.prevent_default();
+        if !auth_scope.current() || busy_key.get_untracked().is_some() { return; }
         set_error.set(None);
         let category_query_writer = category_query_writer.clone();
         let active_locale = category_locale.get_untracked();
@@ -804,7 +816,7 @@ pub fn ForumAdmin() -> impl IntoView {
             ForumAdminBusyAction::Save,
             None,
         )));
-        spawn_local(async move {
+        auth_scope.spawn(async move {
             let result = match editing_id {
                 Some(id) => transport::update_category(token_value, tenant_value, id, draft).await,
                 None => transport::create_category(token_value, tenant_value, draft).await,
@@ -844,6 +856,7 @@ pub fn ForumAdmin() -> impl IntoView {
     let topic_pending_locale_error = locale_switch_pending_error.clone();
     let submit_topic = move |ev: SubmitEvent| {
         ev.prevent_default();
+        if !auth_scope.current() || busy_key.get_untracked().is_some() { return; }
         set_error.set(None);
         let topic_query_writer = topic_query_writer.clone();
         let active_locale = topic_locale.get_untracked();
@@ -885,7 +898,7 @@ pub fn ForumAdmin() -> impl IntoView {
             ForumAdminBusyAction::Save,
             None,
         )));
-        spawn_local(async move {
+        auth_scope.spawn(async move {
             let result = match editing_id {
                 Some(id) => transport::update_topic(token_value, tenant_value, id, draft).await,
                 None => transport::create_topic(token_value, tenant_value, draft).await,
@@ -926,6 +939,7 @@ pub fn ForumAdmin() -> impl IntoView {
     let reply_pending_locale_error = locale_switch_pending_error;
     let submit_reply = Callback::new(move |ev: SubmitEvent| {
         ev.prevent_default();
+        if !auth_scope.current() || busy_key.get_untracked().is_some() { return; }
         set_error.set(None);
         let active_locale = topic_locale.get_untracked();
         if !locale_candidate_matches_active(
@@ -955,7 +969,7 @@ pub fn ForumAdmin() -> impl IntoView {
             ForumAdminBusyAction::Save,
             Some(topic_id.as_str()),
         )));
-        spawn_local(async move {
+        auth_scope.spawn(async move {
             match transport::create_reply(token_value, tenant_value, topic_id, draft).await {
                 Ok(_) => {
                     set_reply_body.set(RichTextDocument::empty());
@@ -972,6 +986,7 @@ pub fn ForumAdmin() -> impl IntoView {
 
     let delete_category_query_writer = query_writer.clone();
     let delete_category = Callback::new(move |category_id: String| {
+        if !auth_scope.current() { return; }
         let token_value = token.get_untracked();
         let tenant_value = tenant.get_untracked();
         let delete_category_error = delete_category_error.clone();
@@ -982,7 +997,7 @@ pub fn ForumAdmin() -> impl IntoView {
             ForumAdminBusyAction::Delete,
             Some(category_id.as_str()),
         )));
-        spawn_local(async move {
+        auth_scope.spawn(async move {
             match transport::delete_category(token_value, tenant_value, category_id.clone()).await {
                 Ok(()) => {
                     let outcome = forum_admin_delete_outcome(
@@ -1021,6 +1036,7 @@ pub fn ForumAdmin() -> impl IntoView {
 
     let delete_topic_query_writer = query_writer.clone();
     let delete_topic = Callback::new(move |topic_id: String| {
+        if !auth_scope.current() { return; }
         let token_value = token.get_untracked();
         let tenant_value = tenant.get_untracked();
         let delete_topic_error = delete_topic_error.clone();
@@ -1031,7 +1047,7 @@ pub fn ForumAdmin() -> impl IntoView {
             ForumAdminBusyAction::Delete,
             Some(topic_id.as_str()),
         )));
-        spawn_local(async move {
+        auth_scope.spawn(async move {
             match transport::delete_topic(token_value, tenant_value, topic_id.clone()).await {
                 Ok(()) => {
                     let outcome = forum_admin_delete_outcome(
@@ -1070,6 +1086,7 @@ pub fn ForumAdmin() -> impl IntoView {
     });
 
     let restore_topic = Callback::new(move |topic_id: String| {
+        if !auth_scope.current() { return; }
         let token_value = token.get_untracked();
         let tenant_value = tenant.get_untracked();
         let restore_topic_error = restore_topic_error.clone();
@@ -1079,7 +1096,7 @@ pub fn ForumAdmin() -> impl IntoView {
             ForumAdminBusyAction::Moderate,
             Some(topic_id.as_str()),
         )));
-        spawn_local(async move {
+        auth_scope.spawn(async move {
             match transport::restore_topic(token_value, tenant_value, topic_id).await {
                 Ok(()) => set_refresh_nonce.update(|value| *value += 1),
                 Err(err) => set_error.set(Some(forum_admin_transport_error_message(
@@ -1092,6 +1109,7 @@ pub fn ForumAdmin() -> impl IntoView {
     });
 
     let restore_reply = Callback::new(move |reply_id: String| {
+        if !auth_scope.current() { return; }
         let token_value = token.get_untracked();
         let tenant_value = tenant.get_untracked();
         let restore_reply_error = restore_reply_error.clone();
@@ -1101,7 +1119,7 @@ pub fn ForumAdmin() -> impl IntoView {
             ForumAdminBusyAction::Moderate,
             Some(reply_id.as_str()),
         )));
-        spawn_local(async move {
+        auth_scope.spawn(async move {
             match transport::restore_reply(token_value, tenant_value, reply_id).await {
                 Ok(()) => set_refresh_nonce.update(|value| *value += 1),
                 Err(err) => set_error.set(Some(forum_admin_transport_error_message(
@@ -1114,6 +1132,7 @@ pub fn ForumAdmin() -> impl IntoView {
     });
 
     let pin_topic = Callback::new(move |(topic_id, pinned): (String, bool)| {
+        if !auth_scope.current() { return; }
         let token_value = token.get_untracked();
         let tenant_value = tenant.get_untracked();
         let pin_topic_error = pin_topic_error.clone();
@@ -1123,7 +1142,7 @@ pub fn ForumAdmin() -> impl IntoView {
             ForumAdminBusyAction::Moderate,
             Some(topic_id.as_str()),
         )));
-        spawn_local(async move {
+        auth_scope.spawn(async move {
             match transport::pin_topic(token_value, tenant_value, topic_id, pinned).await {
                 Ok(()) => set_refresh_nonce.update(|value| *value += 1),
                 Err(err) => set_error.set(Some(forum_admin_transport_error_message(
@@ -1136,6 +1155,7 @@ pub fn ForumAdmin() -> impl IntoView {
     });
 
     let lock_topic = Callback::new(move |(topic_id, locked): (String, bool)| {
+        if !auth_scope.current() { return; }
         let token_value = token.get_untracked();
         let tenant_value = tenant.get_untracked();
         let lock_topic_error = lock_topic_error.clone();
@@ -1145,7 +1165,7 @@ pub fn ForumAdmin() -> impl IntoView {
             ForumAdminBusyAction::Moderate,
             Some(topic_id.as_str()),
         )));
-        spawn_local(async move {
+        auth_scope.spawn(async move {
             match transport::lock_topic(token_value, tenant_value, topic_id, locked).await {
                 Ok(()) => set_refresh_nonce.update(|value| *value += 1),
                 Err(err) => set_error.set(Some(forum_admin_transport_error_message(
@@ -1158,6 +1178,7 @@ pub fn ForumAdmin() -> impl IntoView {
     });
 
     let toggle_close_topic = Callback::new(move |(topic_id, should_close): (String, bool)| {
+        if !auth_scope.current() { return; }
         let token_value = token.get_untracked();
         let tenant_value = tenant.get_untracked();
         let close_topic_error = close_topic_error.clone();
@@ -1167,7 +1188,7 @@ pub fn ForumAdmin() -> impl IntoView {
             ForumAdminBusyAction::Moderate,
             Some(topic_id.as_str()),
         )));
-        spawn_local(async move {
+        auth_scope.spawn(async move {
             let res = if should_close {
                 transport::close_topic(token_value, tenant_value, topic_id).await
             } else {
@@ -1185,6 +1206,7 @@ pub fn ForumAdmin() -> impl IntoView {
     });
 
     let delete_reply = Callback::new(move |reply_id: String| {
+        if !auth_scope.current() { return; }
         let token_value = token.get_untracked();
         let tenant_value = tenant.get_untracked();
         let delete_reply_error = delete_reply_error.clone();
@@ -1194,7 +1216,7 @@ pub fn ForumAdmin() -> impl IntoView {
             ForumAdminBusyAction::Delete,
             Some(reply_id.as_str()),
         )));
-        spawn_local(async move {
+        auth_scope.spawn(async move {
             match transport::delete_reply(token_value, tenant_value, reply_id).await {
                 Ok(()) => set_refresh_nonce.update(|value| *value += 1),
                 Err(err) => set_error.set(Some(forum_admin_transport_error_message(
@@ -1207,6 +1229,7 @@ pub fn ForumAdmin() -> impl IntoView {
     });
 
     let approve_reply = Callback::new(move |(reply_id, topic_id): (String, String)| {
+        if !auth_scope.current() { return; }
         let token_value = token.get_untracked();
         let tenant_value = tenant.get_untracked();
         let approve_reply_error = approve_reply_error.clone();
@@ -1216,7 +1239,7 @@ pub fn ForumAdmin() -> impl IntoView {
             ForumAdminBusyAction::Moderate,
             Some(reply_id.as_str()),
         )));
-        spawn_local(async move {
+        auth_scope.spawn(async move {
             match transport::approve_reply(token_value, tenant_value, reply_id, topic_id).await {
                 Ok(()) => set_refresh_nonce.update(|value| *value += 1),
                 Err(err) => set_error.set(Some(forum_admin_transport_error_message(
@@ -1229,6 +1252,7 @@ pub fn ForumAdmin() -> impl IntoView {
     });
 
     let reject_reply = Callback::new(move |(reply_id, topic_id): (String, String)| {
+        if !auth_scope.current() { return; }
         let token_value = token.get_untracked();
         let tenant_value = tenant.get_untracked();
         let reject_reply_error = reject_reply_error.clone();
@@ -1238,7 +1262,7 @@ pub fn ForumAdmin() -> impl IntoView {
             ForumAdminBusyAction::Moderate,
             Some(reply_id.as_str()),
         )));
-        spawn_local(async move {
+        auth_scope.spawn(async move {
             match transport::reject_reply(token_value, tenant_value, reply_id, topic_id).await {
                 Ok(()) => set_refresh_nonce.update(|value| *value += 1),
                 Err(err) => set_error.set(Some(forum_admin_transport_error_message(
@@ -1442,6 +1466,7 @@ fn HistoricalQuotePreview(
     busy_key: ReadSignal<Option<String>>,
     removed_ids: ReadSignal<Vec<String>>,
 ) -> impl IntoView {
+    let auth_scope = ForumAdminScope::child();
     let token = use_token();
     let tenant = use_tenant();
     let ui_locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
@@ -1486,6 +1511,7 @@ fn HistoricalQuotePreview(
         state.set(None);
     });
     let toggle = move |_| {
+        if !auth_scope.current() { return; }
         let captured = scope.get_untracked();
         if !captured.5 || captured.0.is_none() || captured.2.is_none() {
             return;
@@ -1502,7 +1528,7 @@ fn HistoricalQuotePreview(
         }
         state.set(Some((captured.clone(), HistoricalPreviewState::Loading)));
         let reference = reference.get_value();
-        spawn_local(async move {
+        auth_scope.spawn(async move {
             let response = transport::fetch_historical_quote(
                 captured.0.clone(),
                 captured.1.clone(),

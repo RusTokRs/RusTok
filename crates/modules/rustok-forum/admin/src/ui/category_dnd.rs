@@ -1,6 +1,6 @@
 use leptos::ev::DragEvent;
 use leptos::prelude::*;
-use leptos::task::spawn_local;
+use super::root::ForumAdminScope;
 use rustok_api::normalize_locale_tag;
 use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
 
@@ -28,6 +28,7 @@ pub(super) fn CategoryDndGrid(
     set_refresh_nonce: WriteSignal<u64>,
     locale: Option<String>,
 ) -> impl IntoView {
+    let auth_scope = ForumAdminScope::child();
     let token = use_token();
     let tenant = use_tenant();
     let (dragged_id, set_dragged_id) = signal(Option::<String>::None);
@@ -74,7 +75,7 @@ pub(super) fn CategoryDndGrid(
     let items_for_drop = items.clone();
     let execute_drop = Callback::new(
         move |(target_id, placement): (Option<String>, CategoryDropPlacement)| {
-            if move_busy.get_untracked() {
+            if !auth_scope.current() || move_busy.get_untracked() {
                 return;
             }
             let Some(category_id) = dragged_id.get_untracked() else {
@@ -100,7 +101,7 @@ pub(super) fn CategoryDndGrid(
             let tenant_value = tenant.get_untracked();
             let move_error_prefix = move_error_prefix.clone();
             set_move_busy.set(true);
-            spawn_local(async move {
+            auth_scope.spawn(async move {
                 let CategoryMoveRequest {
                     category_id,
                     parent_id,
@@ -276,18 +277,23 @@ pub(super) fn CategoryDndGrid(
                                                 class="rounded-full border border-border px-3 py-1.5 text-xs font-medium text-muted-foreground transition hover:border-destructive/50 hover:text-destructive"
                                                 disabled=move || item_is_busy || move_busy.get()
                                                 on:click=move |_| {
+                                                    if !auth_scope.current() || move_busy.get_untracked() { return; }
                                                     let archive_id = archive_id.clone();
                                                     let token_value = token.get_untracked();
                                                     let tenant_value = tenant.get_untracked();
-                                                    spawn_local(async move {
+                                                    set_move_busy.set(true);
+                                                    set_move_error.set(None);
+                                                    auth_scope.spawn(async move {
                                                         let res = if is_item_archived {
                                                             transport::restore_category_subtree(token_value, tenant_value, archive_id).await
                                                         } else {
                                                             transport::archive_category_subtree(token_value, tenant_value, archive_id).await
                                                         };
-                                                        if res.is_ok() {
-                                                            set_refresh_nonce.update(|v| *v += 1);
+                                                        match res {
+                                                            Ok(_) => set_refresh_nonce.update(|v| *v += 1),
+                                                            Err(error) => set_move_error.set(Some(error)),
                                                         }
+                                                        set_move_busy.set(false);
                                                     });
                                                 }
                                             >

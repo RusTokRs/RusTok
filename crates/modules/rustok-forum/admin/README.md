@@ -90,6 +90,22 @@ changes, loads a bounded reply page for root selection, and displays the
 immutable owner receipt. Descendant discovery, copy identity, policy cloning and
 counter reconciliation remain in `ForumTopicForkService`.
 
+## Mounted Auth isolation
+
+The route dispatcher mounts the entire Forum admin workspace only for a verified,
+authenticated Auth-owner generation. A generation change remounts the category,
+topic, reply and dedicated moderation forms with fresh editor state, selection,
+retry identities and receipts. Component-owned asynchronous reads and commands
+check the mounted Auth scope before dispatch and on resumption; obsolete
+continuations cannot update forms, refresh data or write route state. This is
+client lifecycle fencing, not a rollback guarantee for a request already
+committed on the server or a replacement for owner permission checks.
+
 ## Known Limitations / Pending Implementation
+
+Mounted account-switch, SSR/hydrate and CSR regression evidence for the admin
+generation boundary remains pending. Native cookie-authenticated reply creation
+and merge still require an explicit expected-audience admission assertion to
+fence a request whose cookie identity changes independently of the mounted UI.
 
 Topic editing carries the loaded exact localized relation revision as an optimistic assertion. A missing target translation asserts absence (`0`), while missing or invalid IDs on an existing localized source cannot authorize a save. The editor retains its draft on owner conflict. The topic editor shows exact saved reference metadata and stages selected removals until save, without passing target IDs through floating-point numbers or deleting historical rows. Unsaved removals block locale switching. The topic editor opens the historical title and plain text through the authenticated owner GraphQL read and validates the exact saved target identity. It drops previews on close, source/viewer changes, writes and staged removals. Reply-edit fencing/removal, new quote composition, full tag/metadata concurrency protection, live revocation of already-open previews and mounted runtime evidence remain pending.
