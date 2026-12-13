@@ -25,11 +25,11 @@ fn catalog_href(enabled_modules: &HashSet<String>) -> Option<String> {
 fn StorefrontLayout(locale: String, body: AnyView) -> impl IntoView {
     let strings = locale_strings(locale.as_str());
     #[cfg(feature = "ssr")]
-    let cart_tenant = use_context::<rustok_api::TenantContext>()
+    let request_tenant = use_context::<rustok_api::TenantContext>()
         .map(|tenant| tenant.slug)
         .unwrap_or_default();
     #[cfg(not(feature = "ssr"))]
-    let cart_tenant = crate::shared::api::configured_tenant_slug().unwrap_or_default();
+    let request_tenant = crate::shared::api::configured_tenant_slug().unwrap_or_default();
     let enabled_modules = use_enabled_modules().get_untracked();
     let catalog_href = catalog_href(&enabled_modules);
     let search_available = matches!(
@@ -53,7 +53,7 @@ fn StorefrontLayout(locale: String, body: AnyView) -> impl IntoView {
             .collect::<Vec<_>>();
 
     view! {
-        <div class="min-h-screen bg-background text-foreground">
+        <div class="min-h-screen bg-background text-foreground" data-rustok-storefront-tenant=request_tenant.clone()>
             <Header
                 locale=locale.clone()
                 nav_home=strings.nav_home
@@ -71,7 +71,7 @@ fn StorefrontLayout(locale: String, body: AnyView) -> impl IntoView {
 
             // Host-only composition point: Cart owns the client UI and receives this public
             // request tenant and locale, never a cookie, token or user profile.
-            <span data-rustok-cart-host="true" data-tenant=cart_tenant data-locale=locale.clone()></span>
+            <span data-rustok-cart-host="true" data-tenant=request_tenant data-locale=locale.clone()></span>
 
             <Footer
                 tagline=strings.footer_tagline

@@ -64,6 +64,11 @@ session or an unbound module-list meta tag. See [app docs](./docs/README.md).
 
 ## Known Limitations / Pending Implementation
 
+- Blog discussion startup no longer requires a persisted access token; it
+  binds the document tenant and delegates cookie restoration to Auth UI.
+  Real mounted WASM, HttpOnly refresh and comment/reaction write verification
+  remain pending.
+
 - The shared Cart/Product client now has a source-level landing event consumer and count
   publisher, and Product receives the same host-supplied Cart capability as the drawer. These
   paths remain release blockers until the locked native/WASM builds and real mounted tenant,

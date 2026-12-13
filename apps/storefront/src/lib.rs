@@ -56,23 +56,49 @@ pub fn start_blog_comment_client() -> Result<(), wasm_bindgen::JsValue> {
     let Some(document) = web_sys::window().and_then(|window| window.document()) else {
         return Ok(());
     };
-    let Some(root) = document.query_selector("[data-blog-comment-island='true']")? else {
+    let roots = document.query_selector_all("[data-blog-comment-island='true']")?;
+    if roots.length() == 0 {
         return Ok(());
-    };
+    }
+    if roots.length() != 1 {
+        return Err(wasm_bindgen::JsValue::from_str("Blog discussion mount is ambiguous"));
+    }
+    let root = roots
+        .item(0)
+        .and_then(|node| node.dyn_into::<web_sys::HtmlElement>().ok())
+        .ok_or_else(|| wasm_bindgen::JsValue::from_str("Blog discussion mount point is invalid"))?;
+    if root.has_attribute("data-blog-comment-client-mounted") {
+        return Ok(());
+    }
+    let hosts = document.query_selector_all("[data-rustok-storefront-tenant]")?;
+    if hosts.length() != 1 {
+        return Err(wasm_bindgen::JsValue::from_str("Blog discussion tenant is ambiguous or missing"));
+    }
+    let host = hosts
+        .item(0)
+        .and_then(|node| node.dyn_into::<web_sys::Element>().ok())
+        .filter(|host| host.contains(Some(root.unchecked_ref::<web_sys::Node>())))
+        .ok_or_else(|| wasm_bindgen::JsValue::from_str("Blog discussion host is invalid"))?;
+    let tenant = host
+        .get_attribute("data-rustok-storefront-tenant")
+        .filter(|tenant| {
+            !tenant.is_empty()
+                && tenant.trim() == tenant
+                && tenant.len() <= 255
+                && !tenant.chars().any(char::is_control)
+        })
+        .ok_or_else(|| wasm_bindgen::JsValue::from_str("Blog discussion tenant is invalid"))?;
     let serialized = root
         .get_attribute("data-discussion")
         .ok_or_else(|| wasm_bindgen::JsValue::from_str("Blog discussion payload is missing"))?;
     let props = serde_json::from_str::<rustok_blog_storefront::BlogDiscussionProps>(&serialized)
         .map_err(|_| wasm_bindgen::JsValue::from_str("Blog discussion payload is invalid"))?;
-    let root = root
-        .dyn_into::<web_sys::HtmlElement>()
-        .map_err(|_| wasm_bindgen::JsValue::from_str("Blog discussion mount point is invalid"))?;
-
     console_error_panic_hook::set_once();
+    root.set_attribute("data-blog-comment-client-mounted", "true")?;
     root.set_inner_html("");
     mount_to(root, move || {
         view! {
-            <rustok_auth_ui::ui::leptos::AuthProvider>
+            <rustok_auth_ui::ui::leptos::AuthProvider tenant_slug=tenant>
                 <rustok_blog_storefront::BlogDiscussion props />
             </rustok_auth_ui::ui::leptos::AuthProvider>
         }

@@ -248,6 +248,16 @@ the owner response's direct JWT tenant/subject projection. It does not turn
 a cookie into a tenant selector or manufacture a native server principal.
 Both shell and module render Owners mount `AuthProvider` with the request
 snapshot; public asset/feed routes do not consume refresh credentials.
+The Blog discussion island mounts from its unique SSR marker, not from the
+retired LocalStorage access-token entry. The shell supplies its public request
+tenant through a unique host attribute; the WASM entry validates containment
+and binds that tenant to AuthProvider before session restoration. A foreign
+stored tenant is refused by Auth UI. Guest visitors can mount the discussion,
+but the Comments composer remains authenticated-only and the backend checks
+every mutation. Replaced mount points or a changed URL during async asset
+loading are rejected; missing or invalid payloads leave the SSR list intact.
+Mounted cookie restore, simultaneous Auth providers and browser write/reload
+verification are still required.
 The bounded, single-value query admission middleware runs before document Auth,
 so rejected selectors return private HTTP 400 without exchanging a refresh cookie.
 The document renderer escapes the locale attribute at the HTML boundary.
