@@ -103,7 +103,10 @@ The SMTP delivery port derives a stable tenant-scoped `Message-ID` from the
 write idempotency key for correlation. This header is not a provider-side
 idempotency receipt; ambiguous outcomes still require reconciliation.
 The SMTP delivery port consumes the request deadline before dispatch and during
-the exchange. Explicit SMTP 4xx and 5xx negative responses are distinguished
+the exchange. A 30-second SMTP exchange ceiling also covers legacy senders.
+Port 587 now requires STARTTLS; port 465 and custom ports retain implicit TLS.
+Plaintext fallback is prohibited. Mode-selection and missing-STARTTLS regression
+sources are authored; positive TLS integration and compilation remain pending. Explicit SMTP 4xx and 5xx negative responses are distinguished
 from ambiguous transport outcomes; only the former is retryable. If the deadline expires before dispatch, the call is safe to
 retry. After dispatch starts, a timeout or transport failure returns
 `email.smtp_outcome_unknown` with automatic retry disabled. Durable admission

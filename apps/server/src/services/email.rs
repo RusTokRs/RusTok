@@ -909,12 +909,18 @@ where
                 );
             }
             Ok(Some(Ok(()))) => {
-                tracing::debug!(task = task_name, "Background email delivered successfully");
+                tracing::debug!(task = task_name, "Background email operation completed");
             }
-            Ok(Some(Err(_error))) => {
+            Ok(Some(Err(error))) => {
+                let error_code = match error {
+                    EmailError::SmtpTemporaryRefusal => "email.smtp_temporary_refusal",
+                    EmailError::SmtpPermanentRefusal => "email.smtp_permanent_refusal",
+                    EmailError::Send(_) => "email.smtp_outcome_unknown",
+                    _ => "auth_email_delivery_failed",
+                };
                 tracing::warn!(
                     task = task_name,
-                    error_code = "auth_email_delivery_failed",
+                    error_code,
                     "Background email delivery failed"
                 );
             }

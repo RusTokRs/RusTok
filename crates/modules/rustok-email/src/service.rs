@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use async_trait::async_trait;
 use lettre::{
     AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
@@ -11,6 +13,18 @@ use lettre::{
 use crate::config::EmailConfig;
 use crate::error::{EmailError, Result};
 use crate::template::{EmailTemplateProvider, RenderedEmail, html_escape};
+
+// A ceiling for all SMTP exchanges, including legacy senders without a caller deadline.
+const SMTP_EXCHANGE_TIMEOUT: Duration = Duration::from_secs(30);
+
+fn smtp_tls(port: u16, parameters: TlsParameters) -> Tls {
+    if port == 587 {
+        Tls::Required(parameters)
+    } else {
+        // Keep implicit TLS on 465 and custom ports, including existing TLS test relays.
+        Tls::Wrapper(parameters)
+    }
+}
 
 /// Email to send for password reset.
 #[derive(Clone, PartialEq, Eq)]
@@ -202,7 +216,7 @@ impl SmtpEmailSender {
             .build()
             .map_err(|e| EmailError::SmtpConfig(format!("Invalid SMTP relay: {e}")))?;
         let mut transport_builder = AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(host)
-            .tls(Tls::Wrapper(tls))
+            .tls(smtp_tls(config.smtp.port, tls))
             .port(config.smtp.port);
 
         if !config.smtp.username.trim().is_empty() {
@@ -289,9 +303,9 @@ impl SmtpEmailSender {
     }
 
     pub(crate) async fn send_message(&self, message: Message) -> Result<()> {
-        self.transport
-            .send(message)
+        tokio::time::timeout(SMTP_EXCHANGE_TIMEOUT, self.transport.send(message))
             .await
+            .map_err(|_| EmailError::Send("SMTP acceptance could not be determined".into()))?
             .map_err(|error| {
                 // lettre 0.11 returns explicit 4xx/5xx errors from connection
                 // establishment or the SMTP transaction, not from post-acceptance
@@ -656,6 +670,54 @@ mod tests {
             html_escape("https://example.test/reset?token=1&foo=<script>\"'"),
             "https://example.test/reset?token=1&amp;foo=&lt;script&gt;&quot;&#x27;"
         );
+    }
+
+    #[test]
+    fn submission_port_requires_starttls_without_plaintext_fallback() {
+        let parameters = || TlsParameters::builder("smtp.example.test".into()).build().unwrap();
+        assert!(matches!(smtp_tls(587, parameters()), Tls::Required(_)));
+        for port in [465, 25, 1025, 2525] {
+            assert!(matches!(smtp_tls(port, parameters()), Tls::Wrapper(_)));
+        }
+    }
+
+    #[tokio::test]
+    async fn required_starttls_does_not_authenticate_on_plaintext_relay() {
+        use tokio::{
+            io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+            net::TcpListener,
+            time::timeout,
+        };
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let tls = TlsParameters::builder("localhost".into()).build().unwrap();
+        let sender = SmtpEmailSender {
+            from: "sender@example.test".parse().unwrap(),
+            transport: AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous("127.0.0.1")
+                .port(listener.local_addr().unwrap().port())
+                .tls(smtp_tls(587, tls))
+                .credentials(Credentials::new("fixture-user".into(), "fixture-secret".into()))
+                .build(),
+            providers: Vec::new(),
+        };
+        timeout(Duration::from_secs(5), async {
+            let (result, ()) = tokio::join!(sender.check_connection(), async {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut peer = BufReader::new(stream);
+                peer.get_mut().write_all(b"220 test SMTP\r\n").await.unwrap();
+                let mut line = String::new();
+                peer.read_line(&mut line).await.unwrap();
+                assert!(line.starts_with("EHLO "));
+                // Advertise authentication but not STARTTLS.
+                peer.get_mut().write_all(b"250-test SMTP\r\n250 AUTH PLAIN LOGIN\r\n").await.unwrap();
+                line.clear();
+                let received = peer.read_line(&mut line).await.unwrap();
+                if received != 0 {
+                    assert_eq!(line, "QUIT\r\n", "no plaintext authentication or mail");
+                    peer.get_mut().write_all(b"221 goodbye\r\n").await.unwrap();
+                }
+            });
+            assert!(result.is_err());
+        }).await.expect("STARTTLS refusal test deadline");
     }
 
     #[test]

@@ -56,3 +56,9 @@ Server readiness probes the configured SMTP sender with the existing non-critica
 Email owns the [Leptos admin package](admin/README.md) and the Next.js Email
 package. The Platform Settings service remains the owner of persisted
 configuration, redaction, and schema revisions.
+
+SMTP submission on port 587 requires STARTTLS. Port 465 and other ports retain
+implicit TLS; plaintext fallback is never permitted. All SMTP exchanges have a
+30-second ceiling, independent of the delivery port's potentially shorter
+caller deadline. Expiry during an exchange is an unknown acceptance outcome,
+not permission to retry. Loopback regression sources are unrun.
