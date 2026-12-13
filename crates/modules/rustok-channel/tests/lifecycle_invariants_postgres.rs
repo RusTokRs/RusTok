@@ -68,6 +68,7 @@ async fn channel_lifecycle_invariants_hold_on_postgres() -> TestResult {
         verify_child_write_after_parent_delete(&db, true).await?;
         verify_tenant_parent_precedes_channel_locks(&db).await?;
         verify_oauth_bind_rechecks_app_after_deactivation(&db).await?;
+        verify_channel_delete_rejects_pending_oauth_cascade(&db).await?;
         verify_binding_replay_preserves_generation(&db).await?;
         verify_policy_rule_write_order(&db).await?;
         verify_policy_activation_locks_before_generation(&db, false).await?;
@@ -651,6 +652,103 @@ async fn verify_oauth_bind_rechecks_app_after_deactivation(db: &DatabaseConnecti
             .await?
             .oauth_apps
             .is_empty()
+    );
+    Ok(())
+}
+
+async fn verify_channel_delete_rejects_pending_oauth_cascade(
+    db: &DatabaseConnection,
+) -> TestResult {
+    let tenant = Uuid::new_v4();
+    seed_tenant(db, tenant, "channel-delete-oauth-cascade").await?;
+    let service = ChannelService::new(db.clone());
+    service.ensure_initial_default_channel(tenant).await?;
+    let channel_id = service
+        .get_default_channel(tenant)
+        .await?
+        .ok_or("missing default")?
+        .channel
+        .id;
+    let successor_id = service
+        .create_channel(CreateChannelInput {
+            tenant_id: tenant,
+            slug: "successor".into(),
+            name: "Successor".into(),
+            settings: None,
+        })
+        .await?
+        .id;
+    let app_id = Uuid::new_v4();
+    execute(
+        db,
+        "INSERT INTO oauth_apps (id, tenant_id, name, slug) VALUES ($1, $2, 'App', 'app')",
+        vec![app_id.into(), tenant.into()],
+    )
+    .await?;
+    service
+        .bind_oauth_app(
+            channel_id,
+            BindChannelOauthAppInput {
+                oauth_app_id: app_id,
+                role: None,
+            },
+        )
+        .await?;
+
+    let baseline = rustok_channel::read_resolution_invalidation_generation(db).await?;
+    let gate = db.begin().await?;
+    // Auth owns the parent and the cascaded binding until commit. The Channel
+    // command must not wait on either while holding its own parent row.
+    gate.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "DELETE FROM oauth_apps WHERE id = $1",
+        [app_id.into()],
+    ))
+    .await?;
+    let refused = tokio::time::timeout(
+        Duration::from_secs(3),
+        service.delete_channel(tenant, channel_id),
+    )
+    .await?;
+    assert!(matches!(refused, Err(ChannelError::Conflict(_))));
+    assert_eq!(
+        rustok_channel::read_resolution_invalidation_generation(db).await?,
+        baseline
+    );
+    assert_eq!(
+        service
+            .get_default_channel(tenant)
+            .await?
+            .ok_or("missing default after conflict")?
+            .channel
+            .id,
+        channel_id
+    );
+    assert_eq!(service.get_channel_detail(channel_id).await?.oauth_apps.len(), 1);
+    // A rejected command must release its locks before the Auth writer commits.
+    gate.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT id FROM channels WHERE id = $1 FOR UPDATE NOWAIT",
+        [channel_id.into()],
+    ))
+    .await?
+    .ok_or("missing channel after conflict")?;
+    gate.commit().await?;
+
+    assert!(service.get_channel_detail(channel_id).await?.oauth_apps.is_empty());
+    service.delete_channel(tenant, channel_id).await?;
+    assert!(matches!(
+        service.get_channel_for_tenant(tenant, channel_id).await,
+        Err(ChannelError::NotFound(id)) if id == channel_id
+    ));
+    assert_eq!(
+        service
+            .get_default_channel(tenant)
+            .await?
+            .ok_or("missing promoted default")?
+            .channel
+            .id,
+        successor_id
     );
     Ok(())
 }

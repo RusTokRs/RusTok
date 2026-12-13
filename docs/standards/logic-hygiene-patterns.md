@@ -1878,6 +1878,21 @@ flowchart TD
 
 ---
 
+### P-LOCK-ORDER for overlapping foreign-key cascades
+
+A Channel hard delete and an Auth application delete can cascade into the
+same OAuth binding while competing for the global resolution-generation row.
+A child cascade is a write path even when the owner service contains no
+explicit child DELETE. Before Channel issues its parent DELETE, pin the
+existing bound Auth parent identities in UUID order with PostgreSQL
+`FOR KEY SHARE NOWAIT`; reject lock contention as a retryable whole-command
+conflict. No active-app requirement applies to removal. SQLite already
+reserves the writer. Do not change foreign owners' business data merely to
+avoid the cascade. Detect with `rg -n 'pin_oauth_cascade_parents_for_delete|delete_channel' crates/modules/rustok-channel/src/services/channel_service.rs`.
+The PostgreSQL regression holds an uncommitted Auth cascade, requires prompt
+conflict with unchanged committed default/generation/binding, then commits
+Auth and retries Channel deletion. Source regression authored, unrun.
+
 ### P-LOCK-ORDER in delivery profile changes
 
 An Outbox drain can succeed on a partially provisioned database. A separate

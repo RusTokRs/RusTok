@@ -166,8 +166,14 @@ Auth parent returns a retryable Channel write conflict rather than waiting
 while holding Channel lifecycle/resource locks. The same admission applies to
 OAuth predicates in policy creation and re-enablement. Retry the entire
 command, not the failed SQL statement. Unbinding remains available even after
-app deactivation. These fences protect the named owner write paths; they do
-not certify arbitrary direct SQL or all cross-owner cascade orders.
+app deactivation. Hard Channel deletion pins existing bound OAuth parents in
+UUID order using PostgreSQL KEY SHARE NOWAIT before its first cascading write.
+It does not require active OAuth apps or delete any Auth-owned data. A pending
+Auth parent deletion or key update returns a retryable conflict without
+changing the default, generation or bindings. After Auth commits, retry the
+whole Channel command. The PostgreSQL contention regression is authored but
+not executed. These fences protect the named owner write paths; they do not
+certify arbitrary direct SQL or all cross-owner cascade orders.
 Target create/update requests may supply the observed target state and primary
 identity. A stale target edit or promotion returns a conflict before DML;
 non-primary edits do not require an unchanged primary. Requests without the

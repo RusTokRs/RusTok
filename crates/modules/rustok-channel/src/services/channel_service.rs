@@ -621,6 +621,7 @@ impl ChannelService {
         let txn = self.begin_lifecycle_tx(tenant_id).await?;
         let channel = Self::load_channel_for_write(&txn, tenant_id, channel_id).await?;
         let id = channel.id;
+        Self::pin_oauth_cascade_parents_for_delete(&txn, id).await?;
         let successor = if channel.is_default {
             Self::lock_oldest_active_successor(&txn, tenant_id, id).await?
         } else {
@@ -1829,6 +1830,42 @@ impl ChannelService {
         txn.commit().await?;
 
         Ok(to_channel_oauth_app_response(model))
+    }
+
+    /// Auth can cascade into the same binding rows as Channel deletion.
+    /// Pin the FK parents before any cascade can take the resolution generation,
+    /// without waiting on an Auth deletion that may already hold that generation.
+    async fn pin_oauth_cascade_parents_for_delete(
+        txn: &DatabaseTransaction,
+        channel_id: Uuid,
+    ) -> ChannelResult<()> {
+        let backend = txn.get_database_backend();
+        if backend != DbBackend::Postgres {
+            // SQLite owner writes already reserve the single writer.
+            return Ok(());
+        }
+        txn.query_all_raw(Statement::from_sql_and_values(
+            backend,
+            "SELECT app.id FROM oauth_apps app
+             JOIN channel_oauth_apps binding ON binding.oauth_app_id = app.id
+             WHERE binding.channel_id = $1
+             ORDER BY app.id FOR KEY SHARE OF app NOWAIT",
+            [channel_id.into()],
+        ))
+        .await
+        .map_err(|error| {
+            if PostgresTransactionConflict::classify(backend, &error)
+                == Some(PostgresTransactionConflict::LockUnavailable)
+            {
+                ChannelError::Conflict(
+                    "An OAuth application is being removed or its identity changed. Retry the Channel deletion."
+                        .into(),
+                )
+            } else {
+                ChannelError::Database(error)
+            }
+        })?;
+        Ok(())
     }
 
     async fn lock_active_oauth_app(
