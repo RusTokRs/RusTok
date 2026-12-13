@@ -471,6 +471,8 @@ fn rejects_malformed_channel_query_encoding_without_affecting_unrelated_paramete
         "channel=%GG",
         "channel=%FF",
         "channel=%C3%28",
+        "channel=web%00",
+        "channel=valid&channel=web%00",
         "channel=valid&channel=%FF",
         "%63hannel=%FF",
     ] {

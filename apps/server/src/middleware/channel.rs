@@ -565,7 +565,7 @@ fn cache_host_component(value: &str) -> ChannelCacheHost {
 
 fn bounded_channel_selector(value: &str) -> Option<String> {
     let value = value.trim();
-    if value.is_empty() || value.chars().count() > CHANNEL_SLUG_MAX_CHARS {
+    if value.is_empty() || value.contains('\0') || value.chars().count() > CHANNEL_SLUG_MAX_CHARS {
         return None;
     }
     Some(value.to_owned())

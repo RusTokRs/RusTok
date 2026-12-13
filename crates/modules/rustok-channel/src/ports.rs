@@ -85,6 +85,12 @@ pub trait ChannelReadPort: Send + Sync {
                 "Channel selection requires a non-empty slug",
             ));
         }
+        if channel_slug.as_deref().is_some_and(|slug| slug.contains('\0')) {
+            return Err(PortError::validation(
+                "channel.slug_invalid",
+                "Channel selection must not contain a NUL character",
+            ));
+        }
         let selector = channel_id
             .map(ChannelReadSelector::Id)
             .or_else(|| channel_slug.clone().map(ChannelReadSelector::Slug));
@@ -298,6 +304,10 @@ fn validate_channel_read_request(request: &ChannelReadRequest) -> Result<(), Por
             "channel.slug_empty",
             "channel read port requires a non-empty slug selector",
             false,
+        )),
+        ChannelReadSelector::Slug(slug) if slug.contains('\0') => Err(PortError::validation(
+            "channel.slug_invalid",
+            "Channel selection must not contain a NUL character",
         )),
         ChannelReadSelector::HostTargetValue(value) if value.trim().is_empty() => {
             Err(PortError::new(

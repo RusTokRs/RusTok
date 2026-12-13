@@ -110,7 +110,11 @@ ID and slug lookups scope the base row to the request tenant before reading
 localized names, targets, or bindings. An out-of-tenant ID is indistinguishable
 from a missing ID; unavailable explicit selections and policy targets continue
 through the original resolution order. Inactive candidates are not hydrated
-unless the read explicitly includes them.
+unless the read explicitly includes them. Channel storage rejects NUL characters
+in slugs, names, target values, binding roles and JSON settings (including nested
+keys and strings) before DML, preserving PostgreSQL/SQLite parity. HTTP channel
+selectors containing a decoded NUL are rejected as malformed; owner slug
+lookups do not pass invalid selectors to SQL.
 
 Uncached request resolution, individual channel and policy reads, paginated
 catalog reads and the owner admin catalog all read one committed snapshot.

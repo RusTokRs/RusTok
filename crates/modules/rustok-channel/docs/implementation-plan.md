@@ -133,6 +133,11 @@ evidence before it can be called verified:
   reject anything that is not a JSON object, or that exceeds 64 KiB, with
   `ChannelError::Validation`. The content stays module-owned; only the shape the
   readers rely on is enforced at the write boundary.
+  PostgreSQL-incompatible NUL characters are rejected in Channel text fields,
+  nested settings keys/values and explicit saved selectors. HTTP percent-decoded
+  NUL selectors return a bad request rather than reaching SQL. Regression
+  sources cover storage validation, unchanged generation, literal escapes and
+  the HTTP/port input boundary; execution is pending.
 
 - **The PostgreSQL-only half of 000013 has its own opt-in suite.**
   `tests/lifecycle_invariants_postgres.rs` (ignored unless
