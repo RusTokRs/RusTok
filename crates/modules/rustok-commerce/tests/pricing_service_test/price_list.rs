@@ -491,6 +491,23 @@ async fn price_list_owner_admits_channel_identity_before_writing() {
     let foreign_channel_id = Uuid::new_v4();
     seed_pricing_channel(&db, tenant_id, channel_id, "web-store").await;
     seed_pricing_channel(&db, Uuid::new_v4(), foreign_channel_id, "foreign").await;
+    // The shared lightweight Commerce fixture does not install the Pricing journal.
+    let manager = sea_orm_migration::SchemaManager::new(&db);
+    if !manager
+        .has_table("price_list_translation_change_journal")
+        .await
+        .unwrap()
+    {
+        rustok_pricing::migrations::migrations()
+            .into_iter()
+            .find(|migration| {
+                migration.name() == "m20260912_000007_add_price_list_translation_change_journal"
+            })
+            .unwrap()
+            .up(&manager)
+            .await
+            .unwrap();
+    }
     let owner = PriceListOwnerService::new(db.clone());
     let input = |channel_id, channel_slug: Option<&str>| CreatePriceListOwnerInput {
         translations: vec![PriceListOwnerTranslationInput {

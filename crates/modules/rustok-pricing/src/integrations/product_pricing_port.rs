@@ -482,22 +482,55 @@ impl ProductPricingPort for PricingProductPricingPortAdapter {
             }
         };
 
+        // Product supplies a tenant-filtered Variant set. Resolve its channel
+        // on the same connection/snapshot before admitting any scoped price.
+        let channel = if let Some(slug) = public_channel_slug
+            && prices.iter().any(|price| {
+                price.channel_id.is_some() || price.channel_slug.is_some()
+            })
+        {
+            match conn {
+                PricingConnection::Connection(c) => {
+                    resolve_storefront_list_channel(c, variant_ids[0], slug).await?
+                }
+                PricingConnection::Transaction(tx) => {
+                    resolve_storefront_list_channel(tx, variant_ids[0], slug).await?
+                }
+            }
+        } else {
+            None
+        };
         Ok(project_storefront_list_prices(
             &prices,
             variant_to_product,
             currency_code,
-            public_channel_slug,
+            channel.as_ref().map(|channel| (channel.id, channel.slug.as_str())),
         ))
     }
+}
+
+async fn resolve_storefront_list_channel(
+    conn: &impl sea_orm::ConnectionTrait,
+    variant_id: Uuid,
+    slug: &str,
+) -> Result<Option<rustok_channel::ChannelIdentity>, ProductError> {
+    let tenant_id = rustok_product::services::catalog_references::variant_tenant_in_conn(
+        conn, variant_id,
+    )
+    .await?
+    .ok_or(ProductError::VariantNotFound(variant_id))?;
+    crate::services::pricing::scope::resolve_channel_identity(conn, tenant_id, None, Some(slug))
+        .await
+        .map_err(map_catalog_scope_error)
 }
 
 pub(crate) fn project_storefront_list_prices(
     prices: &[price::Model],
     variant_to_product: &HashMap<Uuid, Uuid>,
     currency_code: Option<&str>,
-    public_channel_slug: Option<&str>,
+    public_channel: Option<(Uuid, &str)>,
 ) -> HashMap<Uuid, StorefrontProductListPrice> {
-    project_storefront_base_prices(prices, currency_code, public_channel_slug, |variant_id| {
+    project_storefront_base_prices(prices, currency_code, public_channel, |variant_id| {
         variant_to_product.get(&variant_id).copied()
     })
 }
@@ -507,7 +540,7 @@ pub(crate) fn project_storefront_list_prices(
 pub(crate) fn project_storefront_base_prices(
     prices: &[price::Model],
     currency_code: Option<&str>,
-    public_channel_slug: Option<&str>,
+    public_channel: Option<(Uuid, &str)>,
     group_for_variant: impl Fn(Uuid) -> Option<Uuid>,
 ) -> HashMap<Uuid, StorefrontProductListPrice> {
     let mut candidates_by_group = HashMap::<Uuid, Vec<&price::Model>>::new();
@@ -524,7 +557,7 @@ pub(crate) fn project_storefront_base_prices(
     let mut result = HashMap::new();
     for (group_id, candidates) in candidates_by_group {
         if let Some(price) =
-            select_storefront_list_price(candidates, currency_code, public_channel_slug)
+            select_storefront_list_price(candidates, currency_code, public_channel)
         {
             let on_sale = price
                 .compare_at_amount
@@ -554,7 +587,7 @@ fn is_storefront_list_price_candidate(price: &price::Model) -> bool {
 fn select_storefront_list_price<'a>(
     candidates: Vec<&'a price::Model>,
     currency_code: Option<&str>,
-    public_channel_slug: Option<&str>,
+    public_channel: Option<(Uuid, &str)>,
 ) -> Option<&'a price::Model> {
     let candidates = candidates
         .into_iter()
@@ -562,7 +595,7 @@ fn select_storefront_list_price<'a>(
             currency_code.is_none_or(|code| price.currency_code.eq_ignore_ascii_case(code))
         })
         .collect::<Vec<_>>();
-    let candidates = select_storefront_list_price_candidates(candidates, public_channel_slug);
+    let candidates = select_storefront_list_price_candidates(candidates, public_channel);
     if candidates.is_empty() {
         return None;
     }
@@ -590,14 +623,16 @@ fn select_storefront_list_price<'a>(
 
 fn select_storefront_list_price_candidates<'a>(
     candidates: Vec<&'a price::Model>,
-    public_channel_slug: Option<&str>,
+    public_channel: Option<(Uuid, &str)>,
 ) -> Vec<&'a price::Model> {
     let matches_channel = |price: &price::Model| {
-        public_channel_slug.is_some_and(|channel_slug| {
-            price
-                .channel_slug
-                .as_deref()
-                .is_some_and(|slug| slug.eq_ignore_ascii_case(channel_slug))
+        public_channel.is_some_and(|(channel_id, channel_slug)| {
+            (price.channel_id.is_some() || price.channel_slug.is_some())
+                && price.channel_id.is_none_or(|id| id == channel_id)
+                && price
+                    .channel_slug
+                    .as_deref()
+                    .is_none_or(|slug| slug.eq_ignore_ascii_case(channel_slug))
         })
     };
     // Channel precedence belongs to an individual SKU and currency, not the

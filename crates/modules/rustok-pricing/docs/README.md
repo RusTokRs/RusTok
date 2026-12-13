@@ -212,6 +212,16 @@ conflicts; an update preserves the existing row identity and scope rather
 than inserting a duplicate or reassigning the channel. Unscoped rows and
 other channels remain distinct. Price-list overrides retain their exact
 inherited scope. Historical duplicates are not automatically merged.
+New single and batch base-price inserts persist both resolved Channel aliases;
+updates preserve the existing scope rather than rewriting historical rows.
+The embedded Product list projection resolves the selected slug in the tenant
+of its Product-filtered Variant set, and the selected card/Index pricing path
+passes the already resolved Channel pair. Both use the same projection:
+a stored UUID must match the current Channel UUID, and a stored slug must match
+its canonical slug. A retired UUID with a reused slug cannot shadow neutral
+or current-channel prices. Historical single-alias rows still match their
+supplied alias; slug-only history cannot be attributed to a retired UUID
+without explicit repair. Scoped rows are never neutral fallbacks.
 Focused regression sources are authored, not executed.
 
 Price-list creation and explicit scope changes resolve the supplied Channel

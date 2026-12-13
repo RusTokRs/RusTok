@@ -451,8 +451,10 @@ Next.js URL, a slug that resolves to a different Product cannot supply canonical
   prices are validated by Pricing against the current tenant's Channel and Variant identities
   inside the same write transaction; duplicate canonical variant/channel/currency seeds are refused.
 - Storefront list-price projections include only prices without price-list, region, or quantity-tier
-  scope. A channel-scoped row is eligible only for its matching public channel slug; channel-ID-only
-  rows are never treated as channel-neutral fallback prices.
+  scope. Pricing resolves the public channel slug to the current tenant Channel identity;
+  every stored Channel alias must match that identity. A retired UUID with a reused slug
+  cannot shadow current or unscoped prices. Channel-ID-only rows are never treated as
+  channel-neutral fallback prices.
 - Depends on `rustok-inventory` for inventory-owned bootstrap and availability
   operations.
 - Uses `flex-ports` and the shared `rustok-core::field_schema` routines for attached

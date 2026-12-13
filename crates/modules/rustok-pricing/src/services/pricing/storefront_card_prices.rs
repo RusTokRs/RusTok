@@ -149,7 +149,7 @@ impl PricingService {
             &input.rows.prices,
             &input.product_by_variant,
             input.currency.as_deref(),
-            Some(input.channel.as_str()),
+            Some((input.channel_id, input.channel.as_str())),
         );
         let result = input
             .product_ids
@@ -326,7 +326,7 @@ impl PricingService {
             let mut prices = project_storefront_base_prices(
                 &input.rows.prices,
                 input.currency.as_deref(),
-                Some(input.channel.as_str()),
+                Some((input.channel_id, input.channel.as_str())),
                 |variant_id| {
                     input
                         .product_by_variant

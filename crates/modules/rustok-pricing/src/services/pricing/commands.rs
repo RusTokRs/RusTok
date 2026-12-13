@@ -691,6 +691,16 @@ impl PricingService {
         } else {
             super::queries::exact_price_channel_filter(channel_id, channel_slug.clone())
         };
+        // New base rows retain both authoritative aliases. Overrides must
+        // continue to mirror the exact scope of their parent price list.
+        let (channel_id, channel_slug) = if price_list_id.is_none() {
+            match resolved_channel {
+                Some(channel) => (Some(channel.id), Some(channel.slug)),
+                None => (None, None),
+            }
+        } else {
+            (channel_id, channel_slug)
+        };
         validate_price_tier_quantities(min_quantity, max_quantity)?;
 
         // INVARIANT: the Variant lock and (when selected) price-list lock above
@@ -900,13 +910,13 @@ impl PricingService {
             prepared.push((
                 price_input,
                 normalized_currency,
-                normalized_channel_slug,
+                resolved_channel,
                 scope,
             ));
         }
 
         let mut last_catalog_price_event = None;
-        for (price_input, normalized_currency, normalized_channel_slug, scope) in prepared {
+        for (price_input, normalized_currency, resolved_channel, scope) in prepared {
             let existing_rows = entities::price::Entity::find()
                 .filter(entities::price::Column::VariantId.eq(variant_id))
                 .filter(entities::price::Column::CurrencyCode.eq(&normalized_currency))
@@ -941,8 +951,8 @@ impl PricingService {
                         id: Set(generate_id()),
                         variant_id: Set(variant_id),
                         price_list_id: Set(None),
-                        channel_id: Set(price_input.channel_id),
-                        channel_slug: Set(normalized_channel_slug.clone()),
+                        channel_id: Set(resolved_channel.as_ref().map(|channel| channel.id)),
+                        channel_slug: Set(resolved_channel.map(|channel| channel.slug)),
                         currency_code: Set(normalized_currency.clone()),
                         region_id: Set(None),
                         amount: Set(price_input.amount),
