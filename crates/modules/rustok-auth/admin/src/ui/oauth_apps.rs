@@ -961,7 +961,7 @@ fn OAuthAppsWorkspace(generation: u64, expected: UserAdminScope) -> impl IntoVie
                 </Suspense>
             </div>
 
-            <AccessSigningPanel />
+            <AccessSigningPanel scope_current=scope_current />
 
             <Suspense fallback=move || view! { <p role="status">{t_local("oauthApps.loading", "Loading app connections…")}</p> }>
                 {move || match current_apps.get() {

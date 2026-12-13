@@ -404,3 +404,4 @@ oauthApps-loading = Loading app connections…
 oauthApps-loadError = App connections could not be loaded. Check access and reload.
 oauthApps-reload = Reload
 oauthApps-operationUnconfirmed = Operation not confirmed. Close this dialog and reload the app list before trying again.
+signing-interactiveRequired = Key checks and activation require the interactive admin runtime.
