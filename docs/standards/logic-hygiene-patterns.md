@@ -3679,6 +3679,22 @@ Detection: `cargo xtask doctor hygiene` or
 `rg -n 'danger_accept_invalid|HandshakeSignatureValid::assertion|ServerCertVerified::assertion' crates/ apps/`.
 Doctor flags any occurrence of danger-mode certificate acceptance or assertion mocks with Critical severity.
 
+## P-TLS-PROVIDER-FEATURE-UNIFICATION — Select the worker TLS provider before startup
+
+- **Category:** Service startup and transport configuration.
+- **Logic dimensions:** Preconditions and branch completeness.
+- **Observed defect:** The native worker mTLS listener panicked before a
+  handshake when Cargo enabled both Ring and AWS-LC. Tonic's server relies
+  on Rustls process-wide provider selection, which cannot infer a choice
+  from those features together.
+- **Remediation:** Select a supported provider in the shared listener before
+  constructing the TLS server, only if the process has not already selected
+  one. Do not change trust roots or certificate verification.
+
+Detect mixed features with
+`cargo tree -e features -i rustls -p rustok-artifact-node-controller`;
+verify the configured listener with a real mTLS handshake.
+
 ## P-UNBOUNDED-ALLOC-OOM — Validate length before allocating network buffers
 
 - **Category:** Memory bounds and DoS prevention.

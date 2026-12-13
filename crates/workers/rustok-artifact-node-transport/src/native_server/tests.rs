@@ -54,6 +54,7 @@ fn errors_are_redacted_and_plain_requests_cannot_enter_owner() {
 #[derive(Default)]
 struct RecordingPort {
     claims: Mutex<Vec<ModuleStaticDistributionAssignmentClaimCommand>>,
+    preparation_claims: Mutex<Vec<ModuleStaticDistributionAssignmentClaimCommand>>,
     heartbeats: Mutex<Vec<ModuleStaticDistributionAssignmentHeartbeatCommand>>,
     reports: Mutex<Vec<ModuleStaticDistributionAssignmentReport>>,
 }
@@ -68,6 +69,17 @@ impl ModuleStaticDistributionAgentPort for RecordingPort {
         ModuleStaticDistributionRolloutError,
     > {
         self.claims.lock().unwrap().push(command);
+        Ok(None)
+    }
+
+    async fn claim_preparation(
+        &self,
+        command: ModuleStaticDistributionAssignmentClaimCommand,
+    ) -> Result<
+        Option<ModuleStaticDistributionAssignmentWorkItem>,
+        ModuleStaticDistributionRolloutError,
+    > {
+        self.preparation_claims.lock().unwrap().push(command);
         Ok(None)
     }
 
@@ -184,6 +196,24 @@ async fn native_rpc_requires_its_own_certificate_and_binds_claim_heartbeat_and_r
         tonic::Code::FailedPrecondition
     );
     assert!(port.claims.lock().unwrap().is_empty());
+    assert_eq!(
+        unlisted.claim_preparation(claim).await.unwrap_err().code(),
+        tonic::Code::PermissionDenied
+    );
+    assert!(port.preparation_claims.lock().unwrap().is_empty());
+    let preparation = allowed.claim_preparation(claim).await.unwrap().into_inner();
+    assert!(matches!(
+        preparation.result,
+        Some(claim_assignment_response::Result::NoAssignment(_))
+    ));
+    assert!(port.claims.lock().unwrap().is_empty());
+    assert_eq!(
+        *port.preparation_claims.lock().unwrap(),
+        [ModuleStaticDistributionAssignmentClaimCommand {
+            node_id: principal.node_id.clone(),
+            agent_id: principal.agent_id.clone(),
+        }]
+    );
     let result = allowed.claim_assignment(claim).await.unwrap().into_inner();
     assert!(matches!(
         result.result,
@@ -236,7 +266,7 @@ async fn native_rpc_requires_its_own_certificate_and_binds_claim_heartbeat_and_r
         agent_id: principal.agent_id,
         idempotency_key: Uuid::new_v4(),
     };
-    let frame = |report| ReportAssignmentRequest {
+    let frame = |report: &ModuleStaticDistributionAssignmentReport| ReportAssignmentRequest {
         protocol_revision: revision,
         report_json: serde_json::to_vec(report).unwrap(),
     };

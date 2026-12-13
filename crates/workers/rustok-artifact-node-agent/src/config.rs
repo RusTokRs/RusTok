@@ -77,6 +77,34 @@ impl ArtifactNodeAgentConfig {
     }
 }
 
+/// The native preparer uses the existing controller settings but no sandbox
+/// endpoint, storage backend credentials, or application database.
+pub struct NativeRolePreparerConfig {
+    pub controller_endpoint: Endpoint,
+    pub node_id: uuid::Uuid,
+    pub poll_interval: Duration,
+}
+
+impl NativeRolePreparerConfig {
+    pub fn from_environment() -> Result<Self, String> {
+        let node_id = uuid::Uuid::parse_str(&required_nonempty_env(NODE_ID_ENV)?)
+            .map_err(|_| format!("{NODE_ID_ENV} must be a UUID"))?;
+        if node_id.is_nil() {
+            return Err(format!("{NODE_ID_ENV} must not be nil"));
+        }
+        Ok(Self {
+            controller_endpoint: parse_endpoint(CONTROLLER_ENDPOINT_ENV)?,
+            node_id,
+            poll_interval: Duration::from_millis(parse_bounded_milliseconds(
+                POLL_INTERVAL_ENV,
+                DEFAULT_POLL_INTERVAL_MS,
+                MIN_POLL_INTERVAL_MS,
+                MAX_POLL_INTERVAL_MS,
+            )?),
+        })
+    }
+}
+
 fn parse_endpoint(name: &str) -> Result<Endpoint, String> {
     let value = required_nonempty_env(name)?;
     parse_endpoint_value(name, value)

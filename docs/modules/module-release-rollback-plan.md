@@ -1795,6 +1795,11 @@ backend preflight.
 - [x] Wire the outside-candidate controller's opt-in assignment service to
   the native rollout owner's claim, heartbeat and report port. It has its own
   mTLS allowlist and exposes no topology, rollout or recovery authoring.
+- [x] Compose local byte preparation with the native control-plane lease.
+  `rustok-artifact-node-agent` in `native_preparation` mode leases only roles
+  needing preparation, verifies provisioned digest-addressed bytes and writes
+  one operation-specific receipt before reporting `prepared`. It leaves
+  ready-to-start and serving roles to the native process executor.
 - [ ] Wire the native role agent with
   exact `(node, failure domain, role, bundle, candidate/predecessor digest)`
   assignments for automatic updates, candidate-only first-install assignments,

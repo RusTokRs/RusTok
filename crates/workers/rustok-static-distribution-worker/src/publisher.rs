@@ -44,7 +44,6 @@ const MAX_REQUEST_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_TEST_EVIDENCE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_LOCK_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_MANIFEST_BYTES: u64 = 2 * 1024 * 1024;
-const MAX_ARTIFACT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_EVIDENCE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_PUBLICATION_TIMEOUT_SECONDS: u64 = 14 * 60;
 const CREDENTIAL_SAFETY_MARGIN: Duration = Duration::from_secs(30);
@@ -125,7 +124,7 @@ impl StaticDistributionPublisherConfig {
             || !valid_digest(&self.credential_broker_digest)
             || !valid_digest(&self.cosign_digest)
             || self.max_artifact_bytes == 0
-            || self.max_artifact_bytes > MAX_ARTIFACT_BYTES
+            || self.max_artifact_bytes > rustok_runtime::MAX_DEPLOYMENT_ARTIFACT_BYTES
             || self.max_evidence_bytes == 0
             || self.max_evidence_bytes > MAX_EVIDENCE_BYTES
             || self.publication_timeout_seconds == 0

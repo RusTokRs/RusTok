@@ -6,7 +6,7 @@ use sea_orm::DatabaseConnection;
 use crate::ControlPlaneInfrastructure;
 
 use super::{
-    ModuleStaticDistributionAssignmentClaimCommand,
+    ClaimScope, ModuleStaticDistributionAssignmentClaimCommand,
     ModuleStaticDistributionAssignmentHeartbeatCommand,
     ModuleStaticDistributionAssignmentHeartbeatReceipt, ModuleStaticDistributionAssignmentReport,
     ModuleStaticDistributionAssignmentReportReceipt, ModuleStaticDistributionAssignmentWorkItem,
@@ -21,6 +21,16 @@ use super::{
 #[async_trait]
 pub trait ModuleStaticDistributionAgentPort: Send + Sync {
     async fn claim_assignment(
+        &self,
+        command: ModuleStaticDistributionAssignmentClaimCommand,
+    ) -> Result<
+        Option<ModuleStaticDistributionAssignmentWorkItem>,
+        ModuleStaticDistributionRolloutError,
+    >;
+
+    /// Claims only work that needs local byte preparation. The owner never
+    /// gives this caller a lease on a ready-to-start or serving assignment.
+    async fn claim_preparation(
         &self,
         command: ModuleStaticDistributionAssignmentClaimCommand,
     ) -> Result<
@@ -120,6 +130,18 @@ impl ModuleStaticDistributionAgentPort for SeaOrmModuleStaticDistributionAgentSe
         ModuleStaticDistributionRolloutError,
     > {
         self.inner.claim_assignment(command).await
+    }
+
+    async fn claim_preparation(
+        &self,
+        command: ModuleStaticDistributionAssignmentClaimCommand,
+    ) -> Result<
+        Option<ModuleStaticDistributionAssignmentWorkItem>,
+        ModuleStaticDistributionRolloutError,
+    > {
+        self.inner
+            .claim_in_scope(command, ClaimScope::Preparation)
+            .await
     }
 
     async fn heartbeat_assignment(

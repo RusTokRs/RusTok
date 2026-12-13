@@ -261,11 +261,25 @@ async fn postgres_signed_base_distribution_survives_install_schema() -> Result<(
                 node_id: FIXTURE_NODE.into(),
                 agent_id: FIXTURE_AGENT.into(),
             };
-            let work = agent
-                .claim_assignment(claim.clone())
-                .await?
-                .ok_or("owner did not issue the expected role claim")?;
-            assert_eq!(agent.claim_assignment(claim).await?.as_ref(), Some(&work));
+            let work = if phase == ModuleReconciliationPhase::Prepared {
+                let work = agent
+                    .claim_preparation(claim.clone())
+                    .await?
+                    .ok_or("owner did not give the pending role to the preparer")?;
+                assert_eq!(agent.claim_preparation(claim).await?.as_ref(), Some(&work));
+                work
+            } else {
+                assert!(
+                    agent.claim_preparation(claim.clone()).await?.is_none(),
+                    "the preparer must not claim a role once its bytes are prepared"
+                );
+                let work = agent
+                    .claim_assignment(claim.clone())
+                    .await?
+                    .ok_or("owner did not issue the next role action")?;
+                assert_eq!(agent.claim_assignment(claim).await?.as_ref(), Some(&work));
+                work
+            };
             let heartbeat = ModuleStaticDistributionAssignmentHeartbeatCommand {
                 claim_id: work.claim_id,
                 agent_id: FIXTURE_AGENT.into(),

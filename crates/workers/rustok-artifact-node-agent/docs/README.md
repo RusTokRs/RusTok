@@ -1,5 +1,35 @@
 # Artifact node agent
 
+## Native preparation mode
+
+Set `RUSTOK_ARTIFACT_NODE_AGENT_MODE=native_preparation` on an independently
+supervised agent instance. Use the existing controller HTTPS endpoint/mTLS
+settings and `RUSTOK_ARTIFACT_NODE_AGENT_NODE_ID`; place the client certificate
+in the controller's native allowlist. Set `RUSTOK_INSTANCE_ROOT` explicitly
+to an initialized instance. No sandbox, object-store or DB configuration is
+needed in this mode.
+
+The owner supplies the role, release and exact digest and never leases a
+ready-to-start or active assignment to this worker. For a new materialization,
+the deployment provisioner must have placed the digest-addressed bytes in
+`InstanceLayout::deployment_cache_entry`. The preparer does not fetch OCI
+tags or supply a missing artifact. A retained exact role is rehashed before
+reuse. Both paths enforce the publisher's shared two GiB limit. Each rollout
+has its own preparation journal. The agent renews the
+owner lease before materialization and while copying. It does not send an
+observation after a failed renewal; already-copied immutable bytes may remain.
+No outcome from this mode is process readiness or permission to switch traffic.
+
+The local integration test uses the same disposable TLS fixtures documented
+by [the node transport](../../rustok-artifact-node-transport/docs/README.md):
+
+```sh
+cargo test -p rustok-artifact-node-agent --lib -- --ignored --exact \
+  native_preparer::tests::prepares_only_verified_bytes_and_never_writes_without_a_live_lease
+```
+
+## Dynamic sandbox mode
+
 `rustok-artifact-node-agent` is an independently supervised operations-tool
 process outside application role bundles. It requires an already prepared
 `RUSTOK_INSTANCE_ROOT`; it never claims or initializes a filesystem root.

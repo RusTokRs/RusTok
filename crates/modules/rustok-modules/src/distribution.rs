@@ -226,6 +226,17 @@ pub enum ModuleStaticDistributionRole {
 }
 
 impl ModuleStaticDistributionRole {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Monolith => "monolith",
+            Self::Api => "api",
+            Self::AdminSsr => "admin_ssr",
+            Self::StorefrontSsr => "storefront_ssr",
+            Self::Worker => "worker",
+            Self::Registry => "registry",
+        }
+    }
+
     const fn ordinal(self) -> u8 {
         match self {
             Self::Monolith => 0,

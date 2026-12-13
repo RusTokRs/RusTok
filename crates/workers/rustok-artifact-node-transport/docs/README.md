@@ -29,6 +29,11 @@ The service cannot select desired work, materialize an executable, switch
 traffic or request recovery. It honors the controller's configured message
 limit up to one MiB.
 
+`ClaimPreparation` is an additive native RPC using the same authenticated
+command shape. The owner offers only pending roles, plus failed roles that
+are eligible for preparation during degraded recovery. Prepared, healthy and
+active roles remain available to the full native executor, not the preparer.
+
 `ArtifactNodeReconciliationService.ReconcileTopology` is the operator-only
 surface. Its body has an expected durable-state revision, deployment intent revision (wire field `policy_revision`),
 idempotency UUID, and strict JSON `ModuleArtifactNodeTopologySnapshot`; it
@@ -61,3 +66,15 @@ is a topology source or an application-server background task.
 The request intent and owner-issued assignment readiness revision are distinct.
 The owner binds the latter to exact topology and admitted identities; agent
 reports echo the owner-issued revision. Neither is a tenant authorization token.
+
+For the native wire test, use a disposable CA and two client identities
+signed by it. Place `ca.crt`, `server.crt` (SAN `localhost`), `server.key`,
+`allowed.crt` / `allowed.key`, and `unlisted.crt` / `unlisted.key` in the
+directory named by `RUSTOK_NATIVE_AGENT_TEST_TLS_DIR`. Store the allowed leaf
+certificate's DER SHA-256 fingerprint as lowercase `sha256:<hex>` in
+`allowed.sha256`. Do not reuse deployed keys.
+
+```sh
+cargo test -p rustok-artifact-node-transport --lib -- --ignored --exact \
+  native_server::tests::native_rpc_requires_its_own_certificate_and_binds_claim_heartbeat_and_report
+```

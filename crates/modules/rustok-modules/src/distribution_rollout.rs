@@ -805,6 +805,17 @@ where
         Option<ModuleStaticDistributionAssignmentWorkItem>,
         ModuleStaticDistributionRolloutError,
     > {
+        self.claim_in_scope(command, ClaimScope::Full).await
+    }
+
+    async fn claim_in_scope(
+        &self,
+        command: ModuleStaticDistributionAssignmentClaimCommand,
+        scope: ClaimScope,
+    ) -> Result<
+        Option<ModuleStaticDistributionAssignmentWorkItem>,
+        ModuleStaticDistributionRolloutError,
+    > {
         validate_assignment_claim(&command)?;
         self.authorizer.authorize_assignment_claim(&command).await?;
         let transaction = crate::backend::begin_fenced_transaction(&self.db)
@@ -823,7 +834,7 @@ where
             return Ok(None);
         };
         let rollout = load_rollout(&transaction, rollout_id, true).await?;
-        if !rollout.status.is_claimable() {
+        if !scope.permits_rollout(rollout.status) {
             transaction.commit().await.map_err(store_error)?;
             return Ok(None);
         }
@@ -832,7 +843,7 @@ where
         let Some(mut assignment) = load_next_assignment_for_node(
             &transaction,
             rollout_id,
-            rollout.status,
+            scope.phases(rollout.status),
             &command.node_id,
             &command.agent_id,
             &selection_time,
@@ -1205,7 +1216,7 @@ where
                     DomainEvent::ModuleStaticDistributionAssignmentObserved {
                         rollout_id: rollout.rollout_id,
                         node_id: command.node_id,
-                        role: role_name(command.role).to_string(),
+                        role: command.role.as_str().to_string(),
                         candidate_artifact_digest: command.candidate_artifact_digest,
                         reporter_id: command.agent_id,
                         observation_revision,
@@ -1702,17 +1713,6 @@ const fn role_ordinal(role: ModuleStaticDistributionRole) -> u8 {
     }
 }
 
-const fn role_name(role: ModuleStaticDistributionRole) -> &'static str {
-    match role {
-        ModuleStaticDistributionRole::Monolith => "monolith",
-        ModuleStaticDistributionRole::Api => "api",
-        ModuleStaticDistributionRole::AdminSsr => "admin_ssr",
-        ModuleStaticDistributionRole::StorefrontSsr => "storefront_ssr",
-        ModuleStaticDistributionRole::Worker => "worker",
-        ModuleStaticDistributionRole::Registry => "registry",
-    }
-}
-
 fn parse_role(
     value: &str,
 ) -> Result<ModuleStaticDistributionRole, ModuleStaticDistributionRolloutError> {
@@ -1941,7 +1941,7 @@ async fn insert_rollout_assignments(
                 vec![
                     backend.uuid_value(rollout_id),
                     assignment.node_id.clone().into(),
-                    role_name(assignment.role).to_string().into(),
+                    assignment.role.as_str().to_string().into(),
                     assignment.candidate_artifact_digest.clone().into(),
                     predecessor_artifact_digest.into(),
                     i64::try_from(ordinal)
@@ -2040,7 +2040,7 @@ async fn update_rollout_assignment(
                 backend.datetime_value(*now),
                 backend.uuid_value(command.rollout_id),
                 command.node_id.clone().into(),
-                role_name(command.role).to_string().into(),
+                command.role.as_str().to_string().into(),
                 revision_value(command.expected_observation_revision)?,
                 backend.uuid_value(command.claim_id),
                 command.agent_id.clone().into(),
@@ -2501,7 +2501,7 @@ async fn load_rollout_assignment<C: ConnectionTrait>(
             vec![
                 backend.uuid_value(rollout_id),
                 node_id.to_owned().into(),
-                role_name(role).to_string().into(),
+                role.as_str().to_string().into(),
             ],
         ))
         .await
@@ -2596,10 +2596,39 @@ fn claimable_phases(rollout_status: ModuleStaticDistributionRolloutStatus) -> &'
     }
 }
 
+#[derive(Clone, Copy)]
+enum ClaimScope {
+    Full,
+    Preparation,
+}
+
+impl ClaimScope {
+    fn permits_rollout(self, status: ModuleStaticDistributionRolloutStatus) -> bool {
+        match self {
+            Self::Full => status.is_claimable(),
+            Self::Preparation => matches!(
+                status,
+                ModuleStaticDistributionRolloutStatus::Preparing
+                    | ModuleStaticDistributionRolloutStatus::Degraded
+            ),
+        }
+    }
+
+    fn phases(self, status: ModuleStaticDistributionRolloutStatus) -> &'static str {
+        match self {
+            Self::Full => claimable_phases(status),
+            Self::Preparation if status == ModuleStaticDistributionRolloutStatus::Degraded => {
+                "('pending', 'failed')"
+            }
+            Self::Preparation => "('pending')",
+        }
+    }
+}
+
 async fn load_next_assignment_for_node(
     transaction: &DatabaseTransaction,
     rollout_id: Uuid,
-    rollout_status: ModuleStaticDistributionRolloutStatus,
+    phases: &'static str,
     node_id: &str,
     agent_id: &str,
     now: &DateTime<Utc>,
@@ -2611,7 +2640,6 @@ async fn load_next_assignment_for_node(
     } else {
         ""
     };
-    let phases = claimable_phases(rollout_status);
     let canonical = rollout_lease_timestamp_is_canonical_sql(backend);
     let row = transaction
         .query_one_raw(Statement::from_sql_and_values(
@@ -2681,7 +2709,7 @@ async fn claim_rollout_assignment(
             backend.placeholder(5), backend.placeholder(6), rollout_lease_now_sql(backend),
         ),
         vec![backend.uuid_value(claim_id), agent_id.to_owned().into(), backend.uuid_value(rollout_id),
-            assignment.node_id.clone().into(), role_name(assignment.role).to_string().into(),
+            assignment.node_id.clone().into(), assignment.role.as_str().to_string().into(),
             revision_value(assignment.observation_revision)?],
     )).await.map_err(store_error)?;
     if updated.rows_affected() != 1 {
@@ -3028,7 +3056,7 @@ async fn complete_operation(
                 revision_value(params.rollout_state_revision)?,
                 params.rollout_status.as_str().into(),
                 params.node_id.map(str::to_owned).into(),
-                params.role.map(|value| role_name(value).to_string()).into(),
+                params.role.map(|value| value.as_str().to_string()).into(),
                 optional_revision_value(params.observation_revision)?,
                 params
                     .assignment_phase
@@ -3268,7 +3296,7 @@ mod tests {
         let assignment = super::load_next_assignment_for_node(
             &tx,
             rollout,
-            ModuleStaticDistributionRolloutStatus::Preparing,
+            super::claimable_phases(ModuleStaticDistributionRolloutStatus::Preparing),
             "node-a",
             "agent-a",
             &now,
@@ -3400,7 +3428,7 @@ mod tests {
                 super::load_next_assignment_for_node(
                     &tx,
                     rollout,
-                    ModuleStaticDistributionRolloutStatus::Preparing,
+                    super::claimable_phases(ModuleStaticDistributionRolloutStatus::Preparing),
                     "node-a",
                     "agent-a",
                     &current

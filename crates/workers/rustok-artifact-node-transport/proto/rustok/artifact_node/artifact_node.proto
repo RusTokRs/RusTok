@@ -15,6 +15,7 @@ service ArtifactNodeService {
 // identical; the Rust-owned native rollout DTOs are not the sandbox DTOs.
 service NativeDistributionAgentService {
   rpc ClaimAssignment(ClaimAssignmentRequest) returns (ClaimAssignmentResponse);
+  rpc ClaimPreparation(ClaimAssignmentRequest) returns (ClaimAssignmentResponse);
   rpc HeartbeatAssignment(HeartbeatAssignmentRequest) returns (HeartbeatAssignmentResponse);
   rpc ReportAssignment(ReportAssignmentRequest) returns (ReportAssignmentResponse);
 }

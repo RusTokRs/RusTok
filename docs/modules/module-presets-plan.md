@@ -844,8 +844,24 @@ completed receipts and assignment ordinals because SQL returned `INT4`
 where the owner decoded `i64`. The fixture verifies exact request, lease and
 report replay, rejection of changed recovery evidence and premature
 activation, and observation of the admitted monolith after activation.
-The fixture drives the owner with a test agent; the stock host and native
-process agent are not connected by this change.
+The fixture drives the owner through its narrow agent port and exercises
+rejection of heartbeats from a different principal. The external controller
+now exposes the native claim, heartbeat and report service under a separate
+opt-in mTLS allowlist. In addition to 39 controller/transport unit tests, the
+wire test passed over loopback mTLS: an unlisted certificate, wrong protocol
+revision and mismatched report identities were rejected. The native process
+executor and stock installer host remain unconnected.
+
+The native agent's opt-in preparation mode now completes the local byte
+stage for owner-selected roles. It leases only pending or recoverable failed
+assignments, independently rehashes the provided artifact, and reports
+`prepared` without process health or traffic authority. A retained exact role
+can be reused under a new rollout journal. The 76 scoped unit tests and two
+loopback mTLS tests passed, including corrupt-byte rejection and no local
+materialization when the owner refused the lease renewal. On disposable
+PostgreSQL, the owner replayed the same pending preparation lease and did not
+give the preparer a lease on a Prepared or Healthy role. The full assignment
+path still advanced the admitted monolith through convergence.
 
 Use **individual module choices** for this sequence. The Blog preset already
 selects Media, which would hide the independent Media transition. Run once

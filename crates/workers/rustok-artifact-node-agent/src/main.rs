@@ -13,8 +13,20 @@ use rustok_worker_transport::MutualTlsClientConfig;
 const CONTROLLER_TLS_PREFIX: &str = "RUSTOK_ARTIFACT_NODE_AGENT_CONTROLLER";
 const SANDBOX_TLS_PREFIX: &str = "RUSTOK_ARTIFACT_NODE_AGENT_SANDBOX";
 
+mod native_main;
+
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    match std::env::var("RUSTOK_ARTIFACT_NODE_AGENT_MODE") {
+        Err(std::env::VarError::NotPresent) => {}
+        Ok(mode) if mode == "dynamic" => {}
+        Ok(mode) if mode == "native_preparation" => return native_main::run().await,
+        _ => {
+            return Err(
+                "RUSTOK_ARTIFACT_NODE_AGENT_MODE must be dynamic or native_preparation".into(),
+            );
+        }
+    }
     let config = ArtifactNodeAgentConfig::from_environment()?;
     let layout = resolve_instance_layout_from_environment()?;
     let mut storage_config = config.storage.clone();

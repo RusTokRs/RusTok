@@ -1,9 +1,9 @@
 //! Node-local, digest-verified static-role materialization.
 //!
 //! This is deliberately a narrow operations primitive. It accepts only an
-//! already pre-staged cache entry selected by the control plane, writes no
-//! database state, starts no arbitrary process, and never resolves tags or
-//! contacts a registry. The deployment agent composes this primitive with its
+//! already pre-staged cache entry or retained verified role selected by the
+//! control plane. It writes no database state, starts no arbitrary process,
+//! never resolves tags or contacts a registry. The agent composes it with its
 //! authenticated owner assignment and process supervisor.
 
 use std::{
@@ -21,6 +21,9 @@ use crate::{InstanceLayout, InstanceLayoutError};
 
 const ARTIFACT_FILE: &str = "artifact";
 const RECEIPT_FILE: &str = "materialization.json";
+
+/// Shared upper bound for publishing and materializing one native role artifact.
+pub const MAX_DEPLOYMENT_ARTIFACT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 /// Exact local work accepted from an owner-issued role assignment.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,6 +58,8 @@ pub enum RoleMaterializationError {
     UnsafeStagedArtifact(String),
     #[error("artifact digest mismatch: expected {expected}, received {received}")]
     DigestMismatch { expected: String, received: String },
+    #[error("artifact exceeds the native deployment byte limit")]
+    ArtifactTooLarge,
     #[error("existing materialization does not match the exact assignment: {0}")]
     ExistingMaterializationMismatch(String),
     #[error(transparent)]
@@ -80,10 +85,6 @@ pub fn materialize_role(
     request: RoleMaterializationRequest,
 ) -> Result<RoleMaterializationReceipt, RoleMaterializationError> {
     validate_request(&request)?;
-    let staged = layout.deployment_cache_entry(&request.artifact_digest)?;
-    crate::layout::reject_managed_links(layout.root(), &staged)?;
-    verify_regular_digest(&staged, &request.artifact_digest)?;
-
     let role_path = layout.platform_role(&request.bundle_digest, &request.role)?;
     crate::layout::reject_managed_links(layout.root(), &role_path)?;
     let receipt = RoleMaterializationReceipt {
@@ -96,8 +97,11 @@ pub fn materialize_role(
     };
 
     let receipt = match fs::symlink_metadata(&role_path) {
-        Ok(_) => verify_existing_materialization(&role_path, &receipt)?,
+        Ok(_) => verify_existing_materialization(&role_path, &receipt, false)?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let staged = layout.deployment_cache_entry(&request.artifact_digest)?;
+            crate::layout::reject_managed_links(layout.root(), &staged)?;
+            verify_regular_digest(&staged, &request.artifact_digest)?;
             create_materialization(&role_path, &staged, &receipt)?
         }
         Err(error) => return Err(io_error(&role_path, error)),
@@ -158,7 +162,7 @@ fn create_materialization(
             resumed: resumed_pending,
             ..receipt.clone()
         }),
-        Err(_error) if target.exists() => verify_existing_materialization(target, receipt),
+        Err(_error) if target.exists() => verify_existing_materialization(target, receipt, false),
         Err(error) => Err(io_error(target, error)),
     }
 }
@@ -178,7 +182,7 @@ fn complete_pending_materialization(
 
     if receipt_path.exists() {
         ensure_exact_materialization_entries(pending)?;
-        verify_existing_materialization(pending, receipt)?;
+        verify_existing_materialization(pending, receipt, true)?;
         return Ok(());
     }
     if artifact.exists() {
@@ -190,13 +194,14 @@ fn complete_pending_materialization(
     }
     write_new_json(&receipt_path, receipt)?;
     ensure_exact_materialization_entries(pending)?;
-    verify_existing_materialization(pending, receipt)?;
+    verify_existing_materialization(pending, receipt, true)?;
     Ok(())
 }
 
 fn verify_existing_materialization(
     target: &Path,
     expected: &RoleMaterializationReceipt,
+    require_origin_operation: bool,
 ) -> Result<RoleMaterializationReceipt, RoleMaterializationError> {
     ensure_materialization_directory(target)?;
     ensure_exact_materialization_entries(target)?;
@@ -207,7 +212,8 @@ fn verify_existing_materialization(
             path: receipt_path.display().to_string(),
             source,
         })?;
-    if stored.operation_id != expected.operation_id
+    if stored.operation_id.is_nil()
+        || (require_origin_operation && stored.operation_id != expected.operation_id)
         || stored.role != expected.role
         || stored.bundle_digest != expected.bundle_digest
         || stored.artifact_digest != expected.artifact_digest
@@ -220,7 +226,7 @@ fn verify_existing_materialization(
     verify_regular_digest(&target.join(ARTIFACT_FILE), &expected.artifact_digest)?;
     Ok(RoleMaterializationReceipt {
         resumed: true,
-        ..stored
+        ..expected.clone()
     })
 }
 
@@ -298,6 +304,7 @@ fn copy_and_verify(
         .map_err(|source_error| io_error(target, source_error))?;
     let mut hasher = Sha256::new();
     let mut buffer = [0_u8; 64 * 1024];
+    let mut remaining = MAX_DEPLOYMENT_ARTIFACT_BYTES;
     loop {
         let count = input
             .read(&mut buffer)
@@ -305,6 +312,7 @@ fn copy_and_verify(
         if count == 0 {
             break;
         }
+        consume_artifact_budget(&mut remaining, count as u64)?;
         hasher.update(&buffer[..count]);
         output
             .write_all(&buffer[..count])
@@ -342,9 +350,13 @@ fn verify_regular_digest(
             path.display().to_string(),
         ));
     }
+    if metadata.len() > MAX_DEPLOYMENT_ARTIFACT_BYTES {
+        return Err(RoleMaterializationError::ArtifactTooLarge);
+    }
     let mut file = File::open(path).map_err(|source| io_error(path, source))?;
     let mut hasher = Sha256::new();
     let mut buffer = [0_u8; 64 * 1024];
+    let mut remaining = MAX_DEPLOYMENT_ARTIFACT_BYTES;
     loop {
         let count = file
             .read(&mut buffer)
@@ -352,6 +364,7 @@ fn verify_regular_digest(
         if count == 0 {
             break;
         }
+        consume_artifact_budget(&mut remaining, count as u64)?;
         hasher.update(&buffer[..count]);
     }
     let received = format!("sha256:{}", hex::encode(hasher.finalize()));
@@ -361,6 +374,16 @@ fn verify_regular_digest(
             received,
         });
     }
+    Ok(())
+}
+
+fn consume_artifact_budget(
+    remaining: &mut u64,
+    count: u64,
+) -> Result<(), RoleMaterializationError> {
+    *remaining = remaining
+        .checked_sub(count)
+        .ok_or(RoleMaterializationError::ArtifactTooLarge)?;
     Ok(())
 }
 
@@ -437,6 +460,18 @@ mod tests {
     use uuid::Uuid;
 
     #[test]
+    fn materialization_budget_rejects_growth_after_the_limit() {
+        let mut budget = super::MAX_DEPLOYMENT_ARTIFACT_BYTES;
+        super::consume_artifact_budget(&mut budget, super::MAX_DEPLOYMENT_ARTIFACT_BYTES)
+            .unwrap();
+        assert!(matches!(
+            super::consume_artifact_budget(&mut budget, 1),
+            Err(RoleMaterializationError::ArtifactTooLarge)
+        ));
+        assert_eq!(budget, 0);
+    }
+
+    #[test]
     fn materializes_only_the_verified_pre_staged_digest_and_replays() {
         let parent = std::env::temp_dir().join(format!("rustok-deployment-{}", Uuid::new_v4()));
         let layout = InstanceLayout::resolve(
@@ -468,7 +503,26 @@ mod tests {
             .unwrap(),
             artifact,
         );
-        assert!(materialize_role(&layout, request).unwrap().resumed);
+        assert!(materialize_role(&layout, request.clone()).unwrap().resumed);
+
+        // Retained immutable bytes can also serve a later owner operation.
+        // Its receipt is separate, and recovery does not need the staging copy.
+        std::fs::remove_file(staged).unwrap();
+        let next = RoleMaterializationRequest {
+            operation_id: Uuid::new_v4(),
+            ..request.clone()
+        };
+        let second = materialize_role(&layout, next.clone()).unwrap();
+        assert!(second.resumed);
+        assert_eq!(second.operation_id, next.operation_id);
+        assert_eq!(second.materialization_path, first.materialization_path);
+        for operation in [request.operation_id, next.operation_id] {
+            assert!(layout
+                .deployment_operation_journal(&operation.to_string())
+                .unwrap()
+                .join("api.json")
+                .is_file());
+        }
         std::fs::remove_dir_all(parent).unwrap();
     }
 

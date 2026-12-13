@@ -60,6 +60,41 @@ impl<P, A> NativeDistributionAgentGrpcService<P, A> {
             self.authenticator.authenticate(&fingerprint)?,
         ))
     }
+
+    async fn claim(
+        &self,
+        request: Request<ClaimAssignmentRequest>,
+        preparation_only: bool,
+    ) -> Result<Response<ClaimAssignmentResponse>, Status>
+    where
+        P: ModuleStaticDistributionAgentPort,
+        A: ModuleArtifactNodeAgentAuthenticator,
+    {
+        let principal = self.authenticate(&request)?;
+        validate_protocol_revision(request.get_ref().protocol_revision)?;
+        let _permit = self.admission.acquire().await?;
+        let command = ModuleStaticDistributionAssignmentClaimCommand {
+            node_id: principal.node_id,
+            agent_id: principal.agent_id,
+        };
+        let work = if preparation_only {
+            self.port.claim_preparation(command).await
+        } else {
+            self.port.claim_assignment(command).await
+        }
+        .map_err(native_owner_status)?;
+        let result = match work {
+            Some(work) => claim_assignment_response::Result::WorkItemJson(
+                serde_json::to_vec(&work)
+                    .map_err(|_| Status::internal("could not encode native assignment"))?,
+            ),
+            None => claim_assignment_response::Result::NoAssignment(NoAssignment {}),
+        };
+        Ok(Response::new(ClaimAssignmentResponse {
+            protocol_revision: NATIVE_DISTRIBUTION_AGENT_PROTOCOL_REVISION,
+            result: Some(result),
+        }))
+    }
 }
 
 struct NativePrincipal {
@@ -100,28 +135,14 @@ where
         &self,
         request: Request<ClaimAssignmentRequest>,
     ) -> Result<Response<ClaimAssignmentResponse>, Status> {
-        let principal = self.authenticate(&request)?;
-        validate_protocol_revision(request.get_ref().protocol_revision)?;
-        let _permit = self.admission.acquire().await?;
-        let work = self
-            .port
-            .claim_assignment(ModuleStaticDistributionAssignmentClaimCommand {
-                node_id: principal.node_id,
-                agent_id: principal.agent_id,
-            })
-            .await
-            .map_err(native_owner_status)?;
-        let result = match work {
-            Some(work) => claim_assignment_response::Result::WorkItemJson(
-                serde_json::to_vec(&work)
-                    .map_err(|_| Status::internal("could not encode native assignment"))?,
-            ),
-            None => claim_assignment_response::Result::NoAssignment(NoAssignment {}),
-        };
-        Ok(Response::new(ClaimAssignmentResponse {
-            protocol_revision: NATIVE_DISTRIBUTION_AGENT_PROTOCOL_REVISION,
-            result: Some(result),
-        }))
+        self.claim(request, false).await
+    }
+
+    async fn claim_preparation(
+        &self,
+        request: Request<ClaimAssignmentRequest>,
+    ) -> Result<Response<ClaimAssignmentResponse>, Status> {
+        self.claim(request, true).await
     }
 
     async fn heartbeat_assignment(
