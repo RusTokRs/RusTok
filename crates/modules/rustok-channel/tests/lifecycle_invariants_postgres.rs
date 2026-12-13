@@ -440,7 +440,28 @@ async fn verify_primary_target_write_order(db: &DatabaseConnection) -> TestResul
         })).await,
         Err(error) if error.is_stale_target_edit()
     ));
+    assert!(matches!(
+        service.delete_target_checked(channel_id, previous.id, Some(TargetEditState {
+            id: previous.id,
+            target_type: previous.target_type.clone(),
+            value: previous.value.clone(),
+            is_primary: previous.is_primary,
+            settings: previous.settings.clone(),
+        })).await,
+        Err(error) if error.is_stale_target_edit()
+    ));
     assert_eq!(read_resolution_invalidation_generation(db).await?, generation);
+    service.delete_target_checked(channel_id, old.id, Some(TargetEditState {
+        id: old.id,
+        target_type: old.target_type.clone(),
+        value: old.value.clone(),
+        is_primary: old.is_primary,
+        settings: old.settings.clone(),
+    })).await?;
+    let detail = service.get_channel_detail(channel_id).await?;
+    assert_eq!(detail.targets.len(), 1);
+    assert_eq!(detail.targets[0].id, candidate.id);
+    assert!(detail.targets[0].is_primary);
     Ok(())
 }
 

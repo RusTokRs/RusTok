@@ -5862,7 +5862,14 @@ mod tests {
             Err(ChannelError::NotFound(id)) if id == active
         ));
         let removed = service
-            .revoke_oauth_app_binding(channel_id, binding.id)
+            .revoke_oauth_app_binding_checked(
+                channel_id,
+                binding.id,
+                Some(crate::BindingExpectation::Existing {
+                    id: binding.id,
+                    value: Some(role.clone()),
+                }),
+            )
             .await
             .unwrap();
         assert_eq!(removed.role.as_deref(), Some(role.as_str()));

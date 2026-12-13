@@ -5294,3 +5294,15 @@ and case-sensitive. Enforce the appropriate uniqueness in storage, classify
 conflicts with the same scope, and refuse ambiguous existing data instead of
 merging settings. Category: persistence; dimensions: identity, concurrency,
 migration and invalidation. Regression sources authored, unrun.
+
+
+### P-CHANNEL-STALE-REMOVAL
+
+A delete by row ID alone can remove a row changed since an operator opened the
+catalog. Pass its observed state to the same owner fence used for edits and
+compare before deleting. The guarded REST command requires JSON, so losing a
+request body cannot silently downgrade it to legacy unconditional DELETE.
+Keep unavailable Auth applications removable from Channel without revoking
+credentials. Detect with `rg -n 'delete_target_checked|remove_module_binding_checked|revoke_oauth_app_binding_checked' crates/modules/rustok-channel apps/server/src/controllers/channel.rs`.
+Category: concurrent writes; dimensions: identity, stale state, transport compatibility and invalidation.
+Regression sources authored, unrun.
