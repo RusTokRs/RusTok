@@ -26,6 +26,19 @@ use crate::services::server_runtime_context::ServerRuntimeContext;
 
 const AUTH_EMAIL_ADMISSION_TIMEOUT: Duration = Duration::from_secs(5);
 
+mod recovery_delivery;
+
+/// Candidate host binding. Deliberately not inserted into runtime extensions
+/// until the durable retry, retention and contract admission gates are closed.
+pub(crate) fn recovery_email_listener_binding(
+    ctx: ServerRuntimeContext,
+    config: crate::auth::AuthConfig,
+) -> rustok_auth::recovery_email::RecoveryEmailListenerBinding {
+    rustok_auth::recovery_email::RecoveryEmailListenerBinding(Arc::new(
+        recovery_delivery::ServerRecoveryEmailDelivery::new(ctx, config),
+    ))
+}
+
 static EMAIL_SEND_SUCCESS_TOTAL: AtomicU64 = AtomicU64::new(0);
 static EMAIL_SEND_FAILURE_TOTAL: AtomicU64 = AtomicU64::new(0);
 static EMAIL_SEND_SKIPPED_TOTAL: AtomicU64 = AtomicU64::new(0);

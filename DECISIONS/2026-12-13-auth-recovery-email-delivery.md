@@ -161,7 +161,15 @@ strict backoff/expiry, and quarantine for an admitted attempt observed after
 60 seconds or expiry. This horizon grants no takeover authority. A late
 settlement of a quarantined fence is refused; operator reconciliation remains
 required. Consumer composition and the final signing/SMTP eligibility gate
-are not implemented by these state transitions. The additive attempt-guard
+are not implemented by these state transitions. A candidate acknowledged
+Auth listener and server EmailDeliveryPort adapter are now source-authored;
+AuthModule registers only on explicit host binding, not supplied by the
+production composition. The adapter reuses bounded signing and current account
+checks, stable intent correlation and existing templates. Standard Outbox
+retry exhaustion precedes the Auth backoff horizon, so waiting/in-flight
+refusal is not sufficient for eventual retry. Admit existing Events deferral/
+recovery for both profiles before selecting the binding. No new queue, and no
+production cutover. The additive attempt-guard
 migration rejects state reset, skipped or premature claims, noncanonical
 backoff and destruction of unresolved evidence at the database boundary.
 Reconciliation cannot be reset through ordinary DML; an explicit evidence-

@@ -75,6 +75,34 @@ impl RecoveryEmailAttempt {
     pub fn locale(&self) -> &RuntimeLocale { &self.intent.locale }
     pub fn expires_at(&self) -> DateTime<Utc> { self.intent.expires_at }
     pub fn ordinal(&self) -> i32 { self.intent.attempt }
+
+    /// Last-mile owner fence observation, not a lock across the SMTP exchange.
+    /// The host separately checks the signed credential and remaining budget.
+    pub async fn is_current(&self, db: &DatabaseConnection) -> Result<bool, Failure> {
+        check_scope(db, self.tenant_id(), self.intent_id())?;
+        let now = application_clock::admit_now(db).await.map_err(|_| Failure::Unavailable)?;
+        if now >= self.expires_at() {
+            return Ok(false);
+        }
+        let row = db.query_one_raw(statement(db.get_database_backend(),
+            "SELECT i.id FROM auth_recovery_email_intents i
+             JOIN users u ON u.tenant_id = i.tenant_id AND u.id = i.user_id
+             JOIN tenants t ON t.id = i.tenant_id
+             WHERE i.tenant_id = $1 AND i.id = $2 AND i.status = 'admitted'
+               AND i.attempt = $3 AND i.recovery_revision = $4
+               AND i.user_id = $5 AND i.expires_at = $6
+               AND i.attempt_started_at = $7 AND u.recovery_revision = i.recovery_revision
+               AND u.status = 'active' AND t.is_active = TRUE
+               AND (i.purpose = 'password_reset' OR u.email_verified_at IS NULL)",
+            [
+                self.tenant_id().into(), self.intent_id().into(), self.ordinal().into(),
+                self.recovery_revision().into(), self.user_id().into(),
+                self.expires_at().timestamp().into(), self.intent.attempt_started_at.into(),
+            ],
+        )).await.map_err(|_| Failure::Unavailable)?;
+        let live = application_clock::local_now().map_err(|_| Failure::Unavailable)?;
+        Ok(row.is_some() && live >= now && live < self.expires_at())
+    }
 }
 
 #[derive(Debug)]

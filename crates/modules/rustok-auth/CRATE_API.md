@@ -165,3 +165,11 @@ transport DTO. `settle_recovery_email_attempt` consumes it and checks the exact
 retained fence. Unknown results quarantine; only proven temporary refusals
 schedule a bounded retry. A consumer still must check live account and signing
 authority just before SMTP, and must classify Email outcomes conservatively.
+
+The candidate `RecoveryEmailListener` implements the existing acknowledged
+`EventHandler` contract. `AuthModule` registers it only when a host explicitly
+supplies `RecoveryEmailListenerBinding`. The `RecoveryEmailDelivery` adapter
+is trusted in-process, not a public port DTO. `RecoveryEmailAttempt::is_current`
+corroborates time and observes the retained tenant/user/ordinal fence. No
+transaction spans SMTP. Missing or waiting work refuses acknowledgement;
+settled unknown outcomes acknowledge only after quarantine commits.

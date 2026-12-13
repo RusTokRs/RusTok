@@ -53,6 +53,20 @@ impl RusToKModule for AuthModule {
         ]
     }
 
+    fn register_event_listeners(
+        &self,
+        registry: &mut rustok_core::ModuleEventListenerRegistry,
+        ctx: &rustok_core::ModuleEventListenerContext<'_>,
+    ) {
+        // No implicit installation: the host must supply a verified binding
+        // after the delivery/recovery and retention admission gates.
+        if let Some(binding) = ctx.extensions.get::<crate::recovery_email::RecoveryEmailListenerBinding>() {
+            registry.register(crate::recovery_email::RecoveryEmailListener::new(
+                ctx.db.clone(), binding.clone(),
+            ));
+        }
+    }
+
     async fn health(&self) -> HealthStatus {
         HealthStatus::Healthy
     }

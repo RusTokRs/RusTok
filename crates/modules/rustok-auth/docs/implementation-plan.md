@@ -1099,3 +1099,22 @@ operator evidence is implemented. Terminal deletion is possible for future
 owner retention, not yet scheduled. SQL cannot independently prove SMTP
 outcomes. The migration rollback refuses a populated ledger. SQLite source
 regression is authored; PostgreSQL/SQLite execution remains unverified.
+
+## Recovery email consumer candidate (source only)
+
+Auth owns the acknowledged sealed-event listener and its claim/settlement
+sequence. Registration is conditional on an explicit host extension binding;
+the server supplies a candidate factory but does not install it. The host
+adapter uses the existing cached SMTP sender and EmailDeliveryPort, current
+account and Auth JWT signing gates, bounded original expiry and the existing
+localized templates. Unknown receipt/error stays unknown, disabled is not
+acceptance, and only named proven SMTP refusals permit automatic retry.
+
+**Activation blocker:** standard Outbox retries (five, base one second) can
+exhaust before a 30/60/120/240-second Auth retry is due; the 30-second relay
+publish timeout also bounds the listener. Waiting/in-flight currently refuse
+ACK, not a durable defer operation. Existing Events deferral/recovery must
+be admitted for both profiles before registration, with no new queue or
+republishing. Retention, hard delete, reconciliation, canonical digest and
+runtime evidence also remain open. No claim of atomic SMTP or provider
+exactly-once delivery. Source tests authored and unrun.

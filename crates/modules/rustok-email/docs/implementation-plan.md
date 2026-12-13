@@ -241,3 +241,11 @@ draft PR #2490 is historical evidence, not an integration target.
 - Evidence: `PR #2490 at SHA 53f84914b37d61b7b5078a3cba42caf65c96a65a; owner port/service/template sources; server auth/email/settings and GraphQL callers; admin native adapter; platform settings migration and migration-source registry; CI run 30519187116 had not started jobs; earlier smoke stopped before compilation on an unlocked Athanor dependency and advisory validation found two expired exceptions`
 - Next action: `resume PR #2490 when targeted runners are available, fix email-specific failures, then implement one durable owner delivery path and remove the auth/settings bypasses before closing-gate completion`
 - Resume command: `cargo xtask module validate email && cargo xtask module test email && cargo test -p rustok-email ports::tests`
+
+The candidate Auth recovery consumer reuses EmailDeliveryPort and the existing
+host-rendered Auth templates over the cached sender. Its stable idempotency
+key is the tenant-scoped intent identity; Message-ID is correlation only.
+Disabled noop is cancellation, not SMTP acceptance. Only explicit SMTP
+refusals (or the port's proven before-send timeout) authorize retry; generic
+errors remain uncertain. Host listener binding is not installed pending
+Events retry scheduling, Auth retention/reconciliation and runtime checks.

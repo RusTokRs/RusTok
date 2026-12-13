@@ -12,7 +12,9 @@ use uuid::Uuid;
 
 use crate::{application_clock, lock_active_auth_tenant};
 
+mod consumer;
 mod dispatch;
+pub use consumer::{RecoveryEmailDelivery, RecoveryEmailListener, RecoveryEmailListenerBinding};
 pub use dispatch::{
     RecoveryEmailAttempt, RecoveryEmailClaim, RecoveryEmailOutcome, RecoveryEmailStatus,
     claim_recovery_email_attempt, settle_recovery_email_attempt,
