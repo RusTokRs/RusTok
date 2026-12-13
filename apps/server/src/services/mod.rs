@@ -130,11 +130,7 @@ pub mod module_event_dispatcher {
         forum_search_category_scope, forum_search_owner_revision, forum_search_result_eligibility,
     };
 
-    #[cfg(any(
-        feature = "mod-commerce",
-        feature = "mod-payment",
-        feature = "mod-product"
-    ))]
+    // Core Auth recovery uses the same registration gate as optional workers.
     pub(crate) use super::module_event_dispatcher_base::take_dispatcher_started_worker_for_shutdown;
     pub(crate) use super::module_event_dispatcher_base::take_module_dispatcher_for_shutdown;
     pub use super::module_event_dispatcher_base::{

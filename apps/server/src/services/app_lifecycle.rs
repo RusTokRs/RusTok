@@ -1666,9 +1666,7 @@ async fn drain_runtime_workers(
         }
     };
 
-    // Auth sends are request-spawned, not startup-owned. Their registry retains
-    // task ownership after HTTP callers discard JoinHandles, and closes new
-    // admission while allowing a bounded grace period for accepted sends.
+    // The Core Auth recovery worker is started through the dispatcher gate.
     let auth_recovery_email_drain = async {
         if let Some(worker) =
             crate::services::module_event_dispatcher::take_dispatcher_started_worker_for_shutdown::<
@@ -1679,6 +1677,9 @@ async fn drain_runtime_workers(
             failures.record("Auth recovery email recovery");
         }
     };
+    // Auth sends are request-spawned, not startup-owned. Their registry retains
+    // task ownership after HTTP callers discard JoinHandles, and closes new
+    // admission while allowing a bounded grace period for accepted sends.
     let auth_email_drain = async {
         if !crate::services::email::drain_auth_email_tasks(runtime_ctx).await {
             failures.record("auth email drain");
@@ -2507,15 +2508,6 @@ fn drain_runtime_worker_tasks(
 /// Drain module-owned workers after broadcasting the shutdown signal. The
 /// timeout mirrors host worker drains; durable recovery state survives a
 /// process exit even if a provider or database call is still blocked.
-#[cfg(any(
-    test,
-    feature = "mod-order",
-    feature = "commerce-marketplace-financial",
-    feature = "mod-payment",
-    feature = "mod-product",
-    feature = "mod-notifications",
-    feature = "mod-forum"
-))]
 fn await_module_worker_shutdown(
     worker: &'static str,
     task: JoinHandle<()>,
@@ -2523,15 +2515,6 @@ fn await_module_worker_shutdown(
     await_module_worker_shutdown_with_timeout(worker, task, Duration::from_secs(5))
 }
 
-#[cfg(any(
-    test,
-    feature = "mod-order",
-    feature = "commerce-marketplace-financial",
-    feature = "mod-payment",
-    feature = "mod-product",
-    feature = "mod-notifications",
-    feature = "mod-forum"
-))]
 fn await_module_worker_shutdown_with_timeout(
     worker: &'static str,
     task: JoinHandle<()>,
