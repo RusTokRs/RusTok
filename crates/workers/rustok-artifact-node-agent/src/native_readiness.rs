@@ -1,4 +1,4 @@
-//! Readiness evidence for a supervisor-owned, verified native child on Linux.
+//! Readiness evidence for a supervisor-owned, verified native child on Linux and Windows.
 //! Serving observation is separate from supervised, non-serving diagnostics.
 
 use std::time::Duration;
@@ -26,11 +26,13 @@ use crate::native_lease::{
 };
 
 mod candidate;
+mod managed;
 #[cfg_attr(target_os = "linux", path = "native_readiness/linux.rs")]
 #[cfg_attr(windows, path = "native_readiness/windows.rs")]
 mod platform;
 
 pub use candidate::{NativeCandidatePreflight, NativeCandidateStatus};
+pub use managed::{ManagedNativeDrain, ManagedNativeExit};
 
 const MAX_REPLY_BYTES: usize = 4096;
 

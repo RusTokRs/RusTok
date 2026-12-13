@@ -50,6 +50,10 @@ pub struct NativeRoleProbeSnapshot {
     executable: std::path::PathBuf,
     #[cfg(any(target_os = "linux", windows))]
     artifact_digest: String,
+    #[cfg(any(target_os = "linux", windows))]
+    operation_id: uuid::Uuid,
+    #[cfg(any(target_os = "linux", windows))]
+    role: String,
     #[cfg(target_os = "linux")]
     directory: tempfile::TempDir,
     // Close the file pin before removing the directory on Windows.
@@ -69,6 +73,14 @@ impl NativeRoleProbeSnapshot {
         &self.artifact_digest
     }
 
+    pub fn operation_id(&self) -> uuid::Uuid {
+        self.operation_id
+    }
+
+    pub fn role(&self) -> &str {
+        &self.role
+    }
+
     pub fn working_directory(&self) -> &std::path::Path {
         self.directory.path()
     }
@@ -80,7 +92,8 @@ pub fn snapshot_native_role_for_probe(
     request: &RoleMaterializationRequest,
 ) -> Result<NativeRoleProbeSnapshot, RoleMaterializationError> {
     use super::{
-        ARTIFACT_FILE, copy_and_verify, io_error, validate_request, verify_regular_digest,
+        ARTIFACT_FILE, RoleMaterializationReceipt, copy_and_verify, io_error, validate_request,
+        verify_journal_receipt, verify_regular_digest,
     };
     #[cfg(target_os = "linux")]
     use std::{
@@ -89,9 +102,26 @@ pub fn snapshot_native_role_for_probe(
     };
 
     validate_request(request)?;
-    let artifact = layout
-        .platform_role(&request.bundle_digest, &request.role)?
-        .join(ARTIFACT_FILE);
+    let role_path = layout.platform_role(&request.bundle_digest, &request.role)?;
+    let receipt_path = layout
+        .deployment_operation_journal(&request.operation_id.to_string())?
+        .join(format!("{}.json", request.role));
+    crate::layout::reject_managed_links(layout.root(), &receipt_path)?;
+    let metadata = std::fs::symlink_metadata(&receipt_path)
+        .map_err(|source| io_error(&receipt_path, source))?;
+    verify_journal_receipt(
+        &receipt_path,
+        &metadata,
+        &RoleMaterializationReceipt {
+            operation_id: request.operation_id,
+            role: request.role.clone(),
+            bundle_digest: request.bundle_digest.clone(),
+            artifact_digest: request.artifact_digest.clone(),
+            materialization_path: role_path.display().to_string(),
+            resumed: false,
+        },
+    )?;
+    let artifact = role_path.join(ARTIFACT_FILE);
     crate::layout::reject_managed_links(layout.root(), &artifact)?;
     verify_regular_digest(&artifact, &request.artifact_digest)?;
 
@@ -125,6 +155,8 @@ pub fn snapshot_native_role_for_probe(
     Ok(NativeRoleProbeSnapshot {
         executable,
         artifact_digest: request.artifact_digest.clone(),
+        operation_id: request.operation_id,
+        role: request.role.clone(),
         #[cfg(windows)]
         _pin: pin,
         directory,

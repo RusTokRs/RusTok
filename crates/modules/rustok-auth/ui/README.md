@@ -86,6 +86,14 @@ No token, identity or proof enters localStorage. A routine refresh invalidates
 other projections conservatively; seamless cross-tab restoration, late
 noncooperating cookie delivery and mounted expected-lineage verification remain open. Backend authentication and authorization remain authoritative.
 
+Access-token request admission now uses the same safety window as restoration
+in both provider and storage-backed bearer readers. Native authenticated
+server functions also require the verified user, refuse email-verification
+pending identities, and recheck the exact usable session before dispatch.
+Expired access does not clear the retained lineage or imply refresh-cookie
+revocation. Source regression added; native/WASM checks and mounted expiry,
+refresh and logout verification have not been run.
+
 Full host checks and mounted-provider verification remain open. Standalone state-machine tests do
 not prove the browser protocol. The Blog reference plan records earlier bounded package/WASM
 compilation, not validation of this change.

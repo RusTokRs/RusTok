@@ -1,4 +1,5 @@
 use leptos::prelude::*;
+use rustok_forms_leptos::{FormField, FormInput, FormLabel};
 use leptos::task::spawn_local;
 use rustok_auth_ui::model::ClientAuthScope;
 use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
@@ -25,7 +26,7 @@ use crate::transport::{
     fetch_invite_ledger, fetch_invite_role_choices, issue_user_invite, revoke_user_invite,
     user_creation_scope,
 };
-use crate::ui::components::{Button, Input};
+use crate::ui::components::{Button};
 
 /// Absolute origin for building shareable invite links (browser only).
 fn current_origin() -> String {
@@ -770,13 +771,10 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
                             None => {
                                 view! {
                                     <fieldset disabled=write_pending class="space-y-4">
-                                        <Input
-                                            value=invite_email
-                                            set_value=set_invite_email
-                                            placeholder="teammate@example.com"
-                                            type_="email"
-                                            label=t_local("users.invites.emailLabel", "Email")
-                                        />
+                                        <FormField name="email" id="invite-email">
+                                            <FormLabel>{t_local("users.invites.emailLabel", "Email")}</FormLabel>
+                                            <FormInput value=invite_email on_input=move |value: String| set_invite_email.set(value) placeholder="teammate@example.com" input_type="email" autocomplete="off" omit_initial_value=true />
+                                        </FormField>
                                         {access.can_manage.then(|| view! {
                                             <label for="invite-role" class="text-sm font-medium">
                                                 {t_local("users.invites.roleLabel", "Role (optional)")}

@@ -8,8 +8,8 @@ const CONTROLLER_TLS_PREFIX: &str = "RUSTOK_ARTIFACT_NODE_AGENT_CONTROLLER";
 pub(super) async fn run(
     startup_probe: bool,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    if startup_probe && !cfg!(target_os = "linux") {
-        return Err("native startup probing currently requires Linux".into());
+    if startup_probe && !cfg!(any(target_os = "linux", windows)) {
+        return Err("native startup probing requires Linux or Windows".into());
     }
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));

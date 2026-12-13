@@ -18,43 +18,13 @@ pub fn Button(
 
     view! {
         <button
+            type="button"
             class=merged_class
             on:click=move |ev| on_click.run(ev)
             disabled=move || disabled.get()
         >
             {children.map(|c| c())}
         </button>
-    }
-}
-
-#[component]
-pub fn Input(
-    #[prop(into)] value: Signal<String>,
-    #[prop(into)] set_value: WriteSignal<String>,
-    #[prop(into)] placeholder: TextProp,
-    #[prop(default = "text")] type_: &'static str,
-    #[prop(default = String::new().into(), into)] label: TextProp,
-) -> impl IntoView {
-    view! {
-        <div class="flex flex-col gap-2">
-            {move || {
-                let label_value = label.get();
-                (!label_value.is_empty()).then(|| {
-                    view! {
-                        <label class="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70">
-                            {label_value}
-                        </label>
-                    }
-                })
-            }}
-            <input
-                type=type_
-                placeholder=placeholder
-                prop:value=value
-                on:input=move |ev| set_value.set(event_target_value(&ev))
-                class="flex h-9 w-full min-w-0 rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs outline-none transition-[color,box-shadow] placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
-            />
-        </div>
     }
 }
 

@@ -1079,6 +1079,57 @@ pub fn spawn_email_change_notification_send(
     })
 }
 
+/// Sticky per-runtime choice, elected only by explicit host composition.
+pub(crate) struct DurableRecoveryEmailAdmission;
+
+/// Return whether the durable route owns this request. Even a refused or
+/// unconfirmed owner commit must not fall through to the legacy sender.
+async fn admit_selected_recovery_email(
+    ctx: &ServerRuntimeContext,
+    user: &users::Model,
+    locale: &str,
+    purpose: rustok_auth::recovery_email::RecoveryEmailPurpose,
+    requested_at: DateTime<Utc>,
+) -> bool {
+    use rustok_auth::recovery_email::{
+        RecoveryEmailListenerBinding, RecoveryEmailRequest, admit_recovery_email_intent,
+    };
+    if !ctx.shared_contains::<DurableRecoveryEmailAdmission>() {
+        // The immutable deployment choice is already authoritative even if
+        // composition has not published its marker/binding yet. Never start a
+        // legacy effect on a configured durable host during a failed startup.
+        return (ctx.settings().email.durable_auth_recovery_enabled
+            && !ctx.settings().runtime.is_registry_only())
+            || ctx.shared_get::<Arc<rustok_core::ModuleRuntimeExtensions>>()
+                .is_some_and(|extensions| extensions.get::<RecoveryEmailListenerBinding>().is_some());
+    }
+    if ctx.shared_get::<crate::services::stop_handle::StopHandle>()
+        .is_some_and(|stop| stop.is_stopping())
+    {
+        return true;
+    }
+    let Ok(locale) = rustok_api::locale::RuntimeLocale::new(locale) else {
+        tracing::warn!(error_code = "auth_recovery_email_locale_invalid", "Recovery email admission refused");
+        return true;
+    };
+    let events = crate::services::event_bus::transactional_event_bus_from_context(ctx);
+    let request = RecoveryEmailRequest {
+        tenant_id: user.tenant_id,
+        user_id: user.id,
+        recovery_revision: user.recovery_revision,
+        purpose,
+        locale,
+        requested_at,
+    };
+    if let Err(error) = admit_recovery_email_intent(ctx.db(), &events, request).await {
+        // Auth's admission error has fixed, credential-free variants. Never
+        // retry a potentially committed intent or reveal account existence.
+        tracing::warn!(error_code = "auth_recovery_email_admission_unconfirmed", %error,
+            "Recovery email admission could not be confirmed");
+    }
+    true
+}
+
 /// Common public-request boundary for both recovery purposes. Capture the
 /// corroborated clock before lookup, preserve the timing mask even when the
 /// tenant is inactive, and do not expose account-dependent preparation errors.
@@ -1106,6 +1157,9 @@ pub(crate) async fn request_recovery_email_runtime(
     let (Some(tenant), Some(user)) = (tenant, user.filter(users::Model::is_active)) else {
         return Ok(());
     };
+    if admit_selected_recovery_email(ctx, &user, locale, purpose, requested_at).await {
+        return Ok(());
+    }
     match purpose {
         RecoveryEmailPurpose::PasswordReset => {
             let prepared = (|| {
@@ -1154,6 +1208,13 @@ pub async fn spawn_email_verification(
         );
         return;
     };
+    if admit_selected_recovery_email(
+        ctx, user, locale,
+        rustok_auth::recovery_email::RecoveryEmailPurpose::EmailVerification,
+        requested_at,
+    ).await {
+        return;
+    }
     spawn_email_verification_at(ctx, config, user, locale, requested_at);
 }
 
@@ -1273,6 +1334,66 @@ pub fn email_service_from_ctx(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn explicitly_selected_recovery_admission_never_falls_back_to_legacy_sender() {
+        use crate::models::{tenants, users};
+        use rustok_auth::recovery_email::RecoveryEmailPurpose;
+        use rustok_migrations::SqliteTestMigrator;
+        use rustok_test_utils::db::setup_test_db_with_migrations;
+        use sea_orm::{ActiveModelTrait, ConnectionTrait, Statement};
+
+        let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
+        let tenant = tenants::ActiveModel::new("Recovery tenant", "durable-recovery")
+            .insert(&db).await.unwrap();
+        let user = users::ActiveModel::new(tenant.id, "recovery@example.test", "hash")
+            .insert(&db).await.unwrap();
+        let ctx = crate::services::event_bus::outbox_test_context(db.clone(), Default::default());
+        let config = crate::auth::test_auth_config("durable-recovery-request-test".to_string());
+        ctx.shared_insert(DurableRecoveryEmailAdmission);
+        let requested_at = rustok_auth::application_clock::admit_now(&db).await.unwrap();
+        for purpose in [RecoveryEmailPurpose::PasswordReset, RecoveryEmailPurpose::EmailVerification] {
+            assert!(admit_selected_recovery_email(&ctx, &user, "ru-RU", purpose, requested_at).await);
+        }
+        let count = |table: &'static str| {
+            let db = db.clone();
+            async move {
+                db.query_one_raw(Statement::from_string(
+                    sea_orm::DbBackend::Sqlite, format!("SELECT COUNT(*) AS total FROM {table}"),
+                )).await.unwrap().unwrap().try_get::<i64>("", "total").unwrap()
+            }
+        };
+        assert_eq!(count("auth_recovery_email_intents").await, 2);
+        assert_eq!(count("sys_events").await, 2);
+        assert!(!ctx.shared_contains::<Arc<AuthEmailTaskRegistry>>());
+
+        // With no selected writer the owner rolls back; the public request
+        // still has its generic response and cannot start a detached send.
+        let unavailable = ServerRuntimeContext::new(db.clone(), Default::default());
+        unavailable.shared_insert(DurableRecoveryEmailAdmission);
+        request_recovery_email_runtime(
+            &unavailable, &config, tenant.id, &user.email, "en", RecoveryEmailPurpose::PasswordReset,
+        ).await.unwrap();
+        spawn_email_verification(&unavailable, &config, &user, "en").await;
+        assert!(!unavailable.shared_contains::<Arc<AuthEmailTaskRegistry>>());
+        let row = unavailable.db().query_one_raw(Statement::from_string(
+            sea_orm::DbBackend::Sqlite, "SELECT COUNT(*) AS total FROM auth_recovery_email_intents",
+        )).await.unwrap().unwrap();
+        assert_eq!(row.try_get::<i64>("", "total").unwrap(), 2);
+
+        // Even a working writer must not admit work or launch a legacy
+        // sender before the configured durable composition is confirmed.
+        let mut settings = crate::common::settings::RustokSettings::default();
+        settings.email.durable_auth_recovery_enabled = true;
+        let configuring = crate::services::event_bus::outbox_test_context(db.clone(), settings);
+        request_recovery_email_runtime(
+            &configuring, &config, tenant.id, &user.email, "en", RecoveryEmailPurpose::PasswordReset,
+        ).await.unwrap();
+        spawn_email_verification(&configuring, &config, &user, "en").await;
+        assert!(!configuring.shared_contains::<Arc<AuthEmailTaskRegistry>>());
+        assert_eq!(count("auth_recovery_email_intents").await, 2);
+        assert_eq!(count("sys_events").await, 2);
+    }
 
     #[tokio::test]
     async fn verification_request_preserves_original_deadline_and_masks_signing_failure() {

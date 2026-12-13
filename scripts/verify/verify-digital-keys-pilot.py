@@ -327,13 +327,17 @@ def candidate_preflight(base, process, binary, status=200):
 
 
 @contextlib.contextmanager
-def host(binary, env, work, name, *, exact=False, candidate_status=None):
+def host(binary, env, work, name, *, exact=False, candidate_status=None, managed=False):
     port = free_port()
     base = f"http://127.0.0.1:{port}"
     log = work / f"{name}.log"
     with log.open("w") as stream:
         args = [binary] if candidate_status is None else [binary, "native-candidate", str(port)]
+        require(not managed or candidate_status is None, "managed serving and candidate modes are distinct")
+        if managed:
+            args.append("native-managed")
         process = subprocess.Popen(args, cwd=work, env={**env, "RUSTOK_PORT": str(port)},
+                                   stdin=subprocess.PIPE if managed else None,
                                    stdout=stream, stderr=subprocess.STDOUT)
         try:
             deadline = time.monotonic() + 180
@@ -357,6 +361,8 @@ def host(binary, env, work, name, *, exact=False, candidate_status=None):
             print("\n".join(log.read_text().splitlines()[-30:]), file=sys.stderr)
             raise
         finally:
+            if process.stdin is not None:
+                process.stdin.close()
             if process.poll() is None:
                 process.terminate()
                 try:
@@ -531,7 +537,7 @@ def core_readiness(binary, work, db, config, jwt, pg_bin):
     snapshot.chmod(0o500)
     require(binary_digest(snapshot) == digest, "Core changed while taking a private copy")
 
-    with host(snapshot, env, work, "core-readiness", exact=True) as (base, process):
+    with host(snapshot, env, work, "core-readiness", exact=True, managed=True) as (base, process):
         public = exact_readiness(base, process, snapshot)
         require(set(public) == {"status"}, "public readiness leaked diagnostic data")
         details = exact_readiness(base, process, snapshot, headers=operator)
@@ -557,6 +563,10 @@ def core_readiness(binary, work, db, config, jwt, pg_bin):
             else:
                 raise RuntimeError("an unrelated listener was accepted")
         verify_candidate(snapshot, env, work, db, pg_bin, base, password)
+        process.stdin.close()
+        require(process.wait(timeout=30) == 0,
+                "managed Core did not exit cleanly after its parent closed stdin")
+        print("[core] managed predecessor drained and exited before restart", flush=True)
     require(process.poll() is not None, "the first Core process was not reaped")
     print(f"[core] exact binary ready ({state}), login and foreign-listener rejection passed", flush=True)
 
@@ -639,6 +649,7 @@ def verify_candidate(binary, env, work, db, pg_bin, predecessor, password):
            AND NOT has_table_privilege('candidate_reader', 'public.users', 'UPDATE')
            AND NOT has_schema_privilege('candidate_reader', 'public', 'CREATE');
     """) == "t", "candidate role has write privileges")
+    port = urlsplit(db).port
     candidate["DATABASE_URL"] = f"postgres://candidate_reader:{secret}@127.0.0.1:{port}/core"
     with host(binary, candidate, work, "candidate-readonly", candidate_status=200) as (base, process):
         for path in ("/health/ready", "/health/live", "/admin/", "/metrics"):

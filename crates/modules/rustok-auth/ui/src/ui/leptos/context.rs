@@ -6,7 +6,7 @@ use leptos_use::use_interval_fn;
 
 use super::storage;
 use crate::model::{AuthError, AuthSession, AuthUser, ClientAuthScope, ProtectedRouteStatus};
-use crate::transport::{self, browser_epoch};
+use crate::transport::{self, browser_epoch, now_unix_secs};
 
 pub use browser_epoch::{AUTH_SCOPE_CHANGE_EVENT, AUTH_SCOPE_CHANGE_STORAGE_KEY};
 
@@ -115,20 +115,6 @@ impl Drop for ScopeTransition {
                 }
             }
         }
-    }
-}
-
-fn now_unix_secs() -> i64 {
-    #[cfg(target_arch = "wasm32")]
-    {
-        (js_sys::Date::now() / 1000.0) as i64
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs() as i64)
-            .unwrap_or(0)
     }
 }
 
@@ -347,17 +333,40 @@ impl AuthContext {
         actor_id: &str,
         confirmed_email: &str,
     ) -> bool {
+        self.observe_account_email(expected_scope, actor_id, Some(confirmed_email)).await
+    }
+
+    /// Reconcile a lost confirmation receipt without claiming the mutation
+    /// succeeded. Only the current verified actor's observed mailbox is used.
+    pub async fn refresh_account_email(
+        &self,
+        expected_scope: ClientAuthScope,
+        actor_id: &str,
+    ) -> bool {
+        self.observe_account_email(expected_scope, actor_id, None).await
+    }
+
+    async fn observe_account_email(
+        &self,
+        expected_scope: ClientAuthScope,
+        actor_id: &str,
+        confirmed_email: Option<&str>,
+    ) -> bool {
         let Some((session, _, _)) = self.account_projection(expected_scope, actor_id) else {
             return false;
         };
-        if confirmed_email.trim().is_empty() || !storage::matches_request_tenant(&session.tenant) {
+        if !storage::matches_request_tenant(&session.tenant) {
             return false;
         }
-        let Ok(Some(user)) = transport::fetch_current_user(session.token, session.tenant).await
+        let Ok(Some(user)) = transport::fetch_current_user(session.token.clone(), session.tenant.clone()).await
         else {
             return false;
         };
-        if !mailbox_observation_matches(&user, actor_id, confirmed_email) {
+        if !mailbox_observation_matches(&user, actor_id, confirmed_email)
+            || !storage::matches_request_tenant(&session.tenant)
+            || self.account_projection(expected_scope, actor_id)
+                .is_none_or(|(current, _, _)| current != session)
+        {
             return false;
         }
         self.update_account_projection(expected_scope, actor_id, |current| {
@@ -997,16 +1006,16 @@ impl AuthContext {
 
     /// Do not hand an unverified or otherwise uncertain session to transport consumers.
     pub fn get_token(&self) -> Option<String> {
-        if !self.client_scope().is_ready()
-            || !self
-                .user
-                .try_get()
-                .flatten()
-                .is_some_and(|user| !user.email_verification_required)
-        {
+        self.get_token_at(now_unix_secs())
+    }
+
+    fn get_token_at(&self, now: i64) -> Option<String> {
+        if !self.client_scope().is_ready() {
             return None;
         }
-        self.session.try_get().flatten().map(|s| s.token)
+        let user = self.user.try_get().flatten()?;
+        let session = self.session.try_get().flatten()?;
+        crate::model::access_session_is_usable(&session, &user, now).then_some(session.token)
     }
 
     pub fn get_tenant(&self) -> Option<String> {
@@ -1017,8 +1026,11 @@ impl AuthContext {
     }
 }
 
-fn mailbox_observation_matches(user: &AuthUser, actor_id: &str, confirmed_email: &str) -> bool {
-    !user.email_verification_required && user.id == actor_id && user.email == confirmed_email
+fn mailbox_observation_matches(user: &AuthUser, actor_id: &str, confirmed_email: Option<&str>) -> bool {
+    !user.email_verification_required
+        && user.id == actor_id
+        && !user.email.trim().is_empty()
+        && confirmed_email.is_none_or(|email| user.email == email)
 }
 
 /// A refresh may update role/permissions, but never silently replace the
@@ -1282,23 +1294,29 @@ mod tests {
         assert!(mailbox_observation_matches(
             &observed,
             &observed.id,
-            &observed.email
+            Some(&observed.email)
         ));
         assert!(!mailbox_observation_matches(
             &observed,
             "another-user",
-            &observed.email
+            Some(&observed.email)
         ));
         assert!(!mailbox_observation_matches(
             &observed,
             &observed.id,
-            "different@example.test"
+            Some("different@example.test")
         ));
+        assert!(mailbox_observation_matches(&observed, &observed.id, None));
+        assert!(!mailbox_observation_matches(&observed, "another-user", None));
+        let mut empty = observed.clone();
+        empty.email.clear();
+        assert!(!mailbox_observation_matches(&empty, &empty.id, None));
         observed.email_verification_required = true;
+        assert!(!mailbox_observation_matches(&observed, &observed.id, None));
         assert!(!mailbox_observation_matches(
             &observed,
             &observed.id,
-            &observed.email
+            Some(&observed.email)
         ));
     }
 
@@ -1549,6 +1567,28 @@ mod tests {
             assert_eq!(auth.get_token(), None);
             // The tenant remains available to the public verification flow.
             assert_eq!(auth.get_tenant().as_deref(), Some("shop"));
+        });
+    }
+
+    #[test]
+    fn credentials_stop_at_the_refresh_safety_boundary_without_losing_lineage() {
+        let owner = Owner::new();
+        owner.with(|| {
+            let auth = AuthContext::new();
+            let retained = AuthSession {
+                expires_at: 1_000,
+                ..logout_session()
+            };
+            auth.session_state.set(Some(retained.clone()));
+            auth.user_state.set(Some(user()));
+
+            assert_eq!(auth.get_token_at(939), Some(retained.token.clone()));
+            assert_eq!(auth.get_token_at(940), None);
+            assert_eq!(auth.get_token_at(1_000), None);
+            assert_eq!(auth.get_token(), None);
+            assert_eq!(auth.session().get_untracked(), Some(retained));
+            assert!(auth.expected_session_id().unwrap().is_some());
+            assert!(auth.observed_logout_target().is_ok());
         });
     }
 

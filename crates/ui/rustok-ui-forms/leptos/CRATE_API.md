@@ -64,3 +64,5 @@
 schema keys or submission payload. Provide a unique stable prefix for repeated forms.
 Controls and actions use responsive sizes and wrapping; split OTP uses the shared
 positional edit helper, not full-code paste or autofill.
+
+`FormInput.omit_initial_value` suppresses the initial HTML value attribute for sensitive non-password fields, without disabling reactive DOM value updates. It is not a transport, cache or authorization boundary. Password and file values remain unconditionally excluded.

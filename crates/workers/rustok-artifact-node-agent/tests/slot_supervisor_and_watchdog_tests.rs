@@ -234,3 +234,50 @@ fn test_fenced_worker_generation_handoff_and_rollback() {
     let second_rollback = coordinator.rollback_generation(0);
     assert!(second_rollback.is_err());
 }
+
+#[test]
+fn worker_handoff_rejects_substitution_and_reuse_after_rollback() {
+    let mut coordinator = FencedWorkerGenerationCoordinator::new("outbox_worker", 4);
+    assert!(coordinator.rollback_generation(3).is_err());
+    coordinator.prepare_candidate(7).unwrap();
+    assert!(coordinator.authorize_candidate_generation().is_err());
+    coordinator.fence_active_generation().unwrap();
+    assert!(coordinator.prepare_candidate(8).is_err());
+    coordinator.prepare_candidate(7).unwrap();
+    assert!(!coordinator.claims_permitted());
+
+    assert_eq!(
+        coordinator
+            .authorize_candidate_generation()
+            .unwrap()
+            .active_generation,
+        7
+    );
+    assert!(coordinator.rollback_generation(6).is_err());
+    assert_eq!(coordinator.active_generation(), 7);
+    assert_eq!(coordinator.recovery_attempts_consumed(), 0);
+
+    coordinator.rollback_generation(4).unwrap();
+    assert!(coordinator.prepare_candidate(7).is_err());
+    assert!(coordinator.prepare_candidate(5).is_err());
+    coordinator.prepare_candidate(8).unwrap();
+}
+
+#[test]
+fn worker_rollback_does_not_erase_a_new_pending_handoff() {
+    let mut coordinator = FencedWorkerGenerationCoordinator::new("outbox_worker", 4);
+    coordinator.prepare_candidate(7).unwrap();
+    coordinator.fence_active_generation().unwrap();
+    coordinator.authorize_candidate_generation().unwrap();
+    coordinator.prepare_candidate(8).unwrap();
+    coordinator.fence_active_generation().unwrap();
+    assert!(coordinator.rollback_generation(4).is_err());
+    assert!(!coordinator.claims_permitted());
+    assert_eq!(
+        coordinator
+            .authorize_candidate_generation()
+            .unwrap()
+            .active_generation,
+        8
+    );
+}

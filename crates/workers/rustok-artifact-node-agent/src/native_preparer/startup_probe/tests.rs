@@ -83,6 +83,15 @@ fn rejects_a_changed_role_before_launch() {
     ));
 }
 
+#[test]
+fn probe_snapshot_requires_the_exact_operation_journal() {
+    let (_root, layout, request) = stage_exit_zero();
+    let mut unrelated = request.clone();
+    unrelated.operation_id = Uuid::new_v4();
+    assert!(snapshot_native_role_for_probe(&layout, &unrelated).is_err());
+    assert!(snapshot_native_role_for_probe(&layout, &request).is_ok());
+}
+
 #[tokio::test]
 async fn a_successful_exit_without_the_challenge_reply_is_not_evidence() {
     let (_root, layout, request) = stage_exit_zero();

@@ -141,10 +141,54 @@ pub async fn validate_jwt_keyring_bootstrap() -> Result<()> {
 
 /// Starts the HTTP-only Axum host.
 pub async fn run() -> Result<()> {
+    run_with_shutdown(wait_for_shutdown_signal()).await
+}
+
+/// Starts the same host with an additional shutdown signal from its parent.
+/// This does not grant worker or traffic admission.
+pub async fn run_managed() -> Result<()> {
+    run_with_shutdown(async {
+        tokio::select! {
+            biased;
+            result = wait_for_managed_shutdown() => result,
+            result = wait_for_shutdown_signal() => result,
+        }
+    })
+    .await
+}
+
+async fn wait_for_managed_shutdown() -> Result<()> {
+    let (done, wait) = tokio::sync::oneshot::channel();
+    // A blocked console/pipe read must not hold up Tokio runtime teardown on
+    // an OS signal or fatal startup error. This thread owns no runtime state.
+    std::thread::Builder::new()
+        .name("rustok-managed-stdin".into())
+        .spawn(move || {
+            let _ = done.send(read_managed_shutdown(std::io::stdin().lock()));
+        })?;
+    wait.await
+        .map_err(|_| Error::Message("Managed shutdown watcher exited".into()))??;
+    Ok(())
+}
+
+fn read_managed_shutdown(mut input: impl std::io::Read) -> std::io::Result<()> {
+    match input.read_exact(&mut [0]) {
+        Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => Ok(()),
+        Err(error) => Err(error),
+        Ok(()) => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "Managed shutdown pipe accepts EOF only",
+        )),
+    }
+}
+
+async fn run_with_shutdown(
+    shutdown_signal: impl std::future::Future<Output = Result<()>>,
+) -> Result<()> {
     // Poll this future before the first asynchronous startup operation so
     // SIGTERM/CTRL-C is handled during config loading, DB connection, and
     // migrations—not only after the HTTP listener is ready.
-    let mut shutdown_signal = Box::pin(wait_for_shutdown_signal());
+    let mut shutdown_signal = Box::pin(shutdown_signal);
     let config = tokio::select! {
         biased;
         signal = &mut shutdown_signal => {
@@ -1290,6 +1334,13 @@ async fn wait_for_shutdown_signal() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn managed_shutdown_accepts_pipe_close_but_not_input() {
+        assert!(super::read_managed_shutdown(std::io::empty()).is_ok());
+        let error = super::read_managed_shutdown(&b"unexpected"[..]).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    }
+
     use super::{
         HostConfig, application_router, required_jwt_keyring_file_path_from, resolve_database_uri,
         validate_auth_deployment, validate_https_deployment, validate_oauth_metadata_issuer,

@@ -4,6 +4,7 @@ use leptos_router::hooks::use_query_map;
 use rustok_auth_ui::ui::leptos::hooks::use_tenant;
 use rustok_ui_core::UiRouteContext;
 use rustok_ui_forms::FormState;
+use rustok_forms_leptos::{Form, FormField, FormInput, FormLabel, SubmitButton};
 
 use crate::core::{
     AuthFormInputError, ConfirmationFailure, PasswordConfirmationInputError, confirmation_failure,
@@ -11,7 +12,6 @@ use crate::core::{
 };
 use crate::i18n::t;
 use crate::transport;
-use crate::ui::components::{Button, Input};
 
 use super::public_confirmation::{ConfirmationCompletion, clear_finished_confirmation_link};
 
@@ -43,7 +43,8 @@ where
     let (token, set_token) = signal(initial_token);
     let (password, set_password) = signal(String::new());
     let (confirm_password, set_confirm_password) = signal(String::new());
-    let (form_state, set_form_state) = signal(FormState::idle());
+    let form_state = RwSignal::new(FormState::idle());
+    let set_form_state = form_state;
     let (success_message, set_success_message) = signal(Option::<String>::None);
     let (completed, set_completed) = signal(None::<ConfirmationCompletion>);
 
@@ -193,11 +194,11 @@ where
 
     view! {
         <section class="grid min-h-screen grid-cols-1 lg:grid-cols-[1.2fr_1fr]">
-            <aside class="flex flex-col justify-center gap-6 bg-primary p-12 text-primary-foreground lg:p-16">
+            <aside class="flex flex-col justify-center gap-6 bg-primary p-6 text-primary-foreground sm:p-12 lg:p-16">
                 <span class="inline-flex w-fit items-center rounded-full bg-primary-foreground/10 px-3 py-1 text-xs font-semibold text-primary-foreground/80">
                     {t_local("reset.badge", "Password recovery")}
                 </span>
-                <h1 class="text-4xl font-semibold">{t_local("reset.heroTitle", "Recover access safely")}</h1>
+                <h1 class="text-3xl font-semibold sm:text-4xl">{t_local("reset.heroTitle", "Recover access safely")}</h1>
                 <p class="text-lg text-primary-foreground/80">
                     {t_local("reset.heroSubtitle", "Request a reset email, then finish the update with a secure token.")}
                 </p>
@@ -210,8 +211,8 @@ where
                     </p>
                 </div>
             </aside>
-            <div class="flex flex-col justify-center gap-7 bg-background p-12 lg:p-20">
-                <div class="flex flex-col gap-5 rounded-xl border border-border bg-card p-8 shadow-md">
+            <div class="flex flex-col justify-center gap-7 min-w-0 bg-background p-4 sm:p-12 lg:p-20">
+                <div class="flex flex-col min-w-0 gap-5 rounded-xl border border-border bg-card p-4 shadow-md sm:p-8">
                     <div>
                         <h2 class="text-2xl font-semibold text-card-foreground">
                             {if confirmation_mode {
@@ -233,7 +234,7 @@ where
                         {language_toggle()}
                     </div>
                     <Show when=move || form_state.get().form_error.is_some()>
-                        <div role="alert" class="rounded-md bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
+                        <div role="alert" class="rounded-md bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive [overflow-wrap:anywhere]">
                             {move || form_state.get().form_error.unwrap_or_default()}
                         </div>
                     </Show>
@@ -245,35 +246,41 @@ where
                     {if confirmation_mode {
                         view! {
                             <Show when=move || completed.get().is_none()>
-                                <fieldset disabled=move || form_state.get().is_submitting class="grid gap-4">
-                                    <Input value=tenant set_value=set_tenant placeholder="demo" label=t_local("reset.tenantLabel", "Tenant Slug") />
-                                    <Input value=token set_value=set_token placeholder="reset-token" label=t_local("reset.tokenLabel", "Reset token") />
-                                    <Input value=password set_value=set_password type_="password" placeholder="••••••••" label=t_local("reset.newPasswordLabel", "New password") />
-                                    <Input value=confirm_password set_value=set_confirm_password type_="password" placeholder="••••••••" label=t_local("reset.confirmPasswordLabel", "Confirm new password") />
-                                    <Button on_click=on_confirm disabled=Signal::derive(move || form_state.get().is_submitting) class="w-full">
-                                        {move || if form_state.get().is_submitting {
-                                            t_local("reset.confirmSubmitting", "Updating password...")
-                                        } else {
-                                            t_local("reset.confirmSubmit", "Update password")
-                                        }}
-                                    </Button>
-                                </fieldset>
+                                <Form state=form_state auto_submitting=false method="post" on_submit=on_confirm class="grid gap-4">
+                                    <FormField name="tenant" id="reset-confirm-tenant">
+                                        <FormLabel>{t_local("reset.tenantLabel", "Tenant Slug")}</FormLabel>
+                                        <FormInput value=tenant on_input=move |value: String| set_tenant.set(value) required=true placeholder="demo" autocomplete="organization" />
+                                    </FormField>
+                                    <FormField name="token" id="reset-token">
+                                        <FormLabel>{t_local("reset.tokenLabel", "Reset token")}</FormLabel>
+                                        <FormInput value=token on_input=move |value: String| set_token.set(value) required=true placeholder="reset-token" autocomplete="off" omit_initial_value=true />
+                                    </FormField>
+                                    <FormField name="password" id="reset-password">
+                                        <FormLabel>{t_local("reset.newPasswordLabel", "New password")}</FormLabel>
+                                        <FormInput value=password on_input=move |value: String| set_password.set(value) required=true input_type="password" autocomplete="new-password" />
+                                    </FormField>
+                                    <FormField name="confirm_password" id="reset-confirm-password">
+                                        <FormLabel>{t_local("reset.confirmPasswordLabel", "Confirm new password")}</FormLabel>
+                                        <FormInput value=confirm_password on_input=move |value: String| set_confirm_password.set(value) required=true input_type="password" autocomplete="new-password" />
+                                    </FormField>
+                                    <SubmitButton full_width=true submitting_text=t_local("reset.confirmSubmitting", "Updating password...")>{t_local("reset.confirmSubmit", "Update password")}</SubmitButton>
+                                </Form>
                             </Show>
                         }
                         .into_any()
                     } else {
                         view! {
-                            <fieldset disabled=move || form_state.get().is_submitting class="grid gap-4">
-                                <Input value=tenant set_value=set_tenant placeholder="demo" label=t_local("reset.tenantLabel", "Tenant Slug") />
-                                <Input value=email set_value=set_email placeholder="admin@rustok.io" label=t_local("reset.emailLabel", "Email") />
-                                <Button on_click=on_request disabled=Signal::derive(move || form_state.get().is_submitting) class="w-full">
-                                    {move || if form_state.get().is_submitting {
-                                        t_local("reset.requestSubmitting", "Sending...")
-                                    } else {
-                                        t_local("reset.requestSubmit", "Send reset link")
-                                    }}
-                                </Button>
-                            </fieldset>
+                            <Form state=form_state auto_submitting=false method="post" on_submit=on_request class="grid gap-4">
+                                <FormField name="tenant" id="reset-request-tenant">
+                                    <FormLabel>{t_local("reset.tenantLabel", "Tenant Slug")}</FormLabel>
+                                    <FormInput value=tenant on_input=move |value: String| set_tenant.set(value) required=true placeholder="demo" autocomplete="organization" />
+                                </FormField>
+                                <FormField name="email" id="reset-email">
+                                    <FormLabel>{t_local("reset.emailLabel", "Email")}</FormLabel>
+                                    <FormInput value=email on_input=move |value: String| set_email.set(value) required=true input_type="email" placeholder="admin@rustok.io" autocomplete="email" omit_initial_value=true />
+                                </FormField>
+                                <SubmitButton full_width=true submitting_text=t_local("reset.requestSubmitting", "Sending...")>{t_local("reset.requestSubmit", "Send reset link")}</SubmitButton>
+                            </Form>
                         }
                         .into_any()
                     }}
@@ -282,7 +289,7 @@ where
                             {t_local("reset.title", "Request reset email")}
                         </a>
                     </Show>
-                    <div class="flex justify-between gap-3 text-sm">
+                    <div class="flex flex-wrap justify-between gap-3 text-sm">
                         <a class="text-primary hover:underline underline-offset-4" href="./login" rel="external noreferrer">
                             {t_local("reset.loginLink", "Back to sign in")}
                         </a>

@@ -28,6 +28,10 @@ pub fn FormInput(
     /// Value signal.
     #[prop(into)]
     value: Signal<String>,
+    /// Suppress the initial value attribute in HTML for sensitive non-password fields.
+    /// The live DOM value remains controlled by the value signal.
+    #[prop(optional)]
+    omit_initial_value: bool,
     /// Callback on input.
     #[prop(optional, into)]
     on_input: Option<Callback<String>>,
@@ -103,7 +107,9 @@ pub fn FormInput(
     let t = input_type.unwrap_or("text");
     // HTML must carry the initial value for document rendering, independently
     // of DOM property writes. Never serialize password or file values.
-    let initial_html_value = (!t.eq_ignore_ascii_case("password") && !t.eq_ignore_ascii_case("file"))
+    let initial_html_value = (!omit_initial_value
+        && !t.eq_ignore_ascii_case("password")
+        && !t.eq_ignore_ascii_case("file"))
         .then(|| value.get_untracked());
     let name_attr = name.or_else(|| field.as_ref().map(|f| f.name.clone()));
     let input_id = id.or_else(|| {
@@ -439,6 +445,7 @@ pub fn FormNumberInput(
 
     FormInput(FormInputProps {
         value,
+        omit_initial_value: false,
         on_input,
         on_change,
         on_blur,
@@ -522,6 +529,7 @@ pub fn FormSearchInput(
             </span>
             {FormInput(FormInputProps {
                 value,
+                omit_initial_value: false,
                 on_input,
                 on_change: None,
                 on_blur: None,
@@ -1705,6 +1713,17 @@ mod tests {
         assert!(html.contains("aria-describedby=\"username-description\""));
         assert!(html.contains("required"));
         assert!(html.contains("custom-input"));
+    }
+
+    #[test]
+    fn sensitive_text_value_is_not_serialized_into_document_markup() {
+        let owner = Owner::new();
+        let html = owner.with(|| view! {
+            <FormInput name="token" value=Signal::derive(|| "private-token-value".to_string())
+                omit_initial_value=true />
+        }.to_html());
+        assert!(html.contains("name=\"token\""));
+        assert!(!html.contains("private-token-value"));
     }
 
     #[test]

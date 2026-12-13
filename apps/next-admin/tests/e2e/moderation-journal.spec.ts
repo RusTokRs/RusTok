@@ -1,8 +1,9 @@
 import { expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 const source = readFileSync(
-  new URL('../../../../crates/ui/rustok-ui/leptos/js/retained_journal.js', import.meta.url),
+  resolve(__dirname, '../../../../crates/ui/rustok-ui/leptos/js/retained_journal.js'),
   'utf8'
 );
 const origin = 'http://localhost:41789';

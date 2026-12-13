@@ -183,3 +183,5 @@ errors and multi-select option IDs without changing the payload field names. Ord
 forms continue to use explicit `FormField.id` values for repeated field names.
 Prefixes must be valid DOM ID fragments and unique within the page. Browser verification
 in narrow dialogs, at high zoom and with touch input remains required.
+
+`FormInput.omit_initial_value` suppresses the initial HTML value attribute for sensitive non-password fields, without disabling reactive DOM value updates. It is not a transport, cache or authorization boundary. Password and file values remain unconditionally excluded.

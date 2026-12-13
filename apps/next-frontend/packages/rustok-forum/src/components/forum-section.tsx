@@ -51,7 +51,7 @@ export function ForumSection({
   initialView = 'topics',
 }: ForumSectionProps) {
   const forum = useTranslations('Forum');
-  const auth = useForumAuth();
+  const auth = useForumAuth(tenantSlug);
   const token = auth && (!tenantSlug || auth.tenant === tenantSlug) ? auth.token : '';
   // The key is kept in component memory only. It never becomes an HTML attribute or cache key.
   const viewerKey = `${tenantId ?? ''}:${tenantSlug ?? ''}:${locale}:${token}`;

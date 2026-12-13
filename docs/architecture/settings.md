@@ -533,3 +533,13 @@ A setting is complete only when all applicable cells are answered:
 - [`rustok-module.toml` contract](../modules/manifest.md)
 - [`rustok-modules` owner documentation](../../crates/modules/rustok-modules/docs/README.md)
 - [Module release and rollback plan](../modules/module-release-rollback-plan.md)
+
+### Auth recovery email deployment cutover
+
+`rustok.email.durable_auth_recovery_enabled` (default `false`) is a deployment
+restart-only selector, not a tenant policy. Environment override:
+`RUSTOK_EMAIL_DURABLE_AUTH_RECOVERY_ENABLED`. Use a consistent value across
+Auth-serving and recovery-worker hosts sharing a deployment. Registry-only
+hosts do not select the binding. Production activation requires the accepted
+[Auth recovery delivery ADR](../../DECISIONS/2026-12-13-auth-recovery-email-delivery.md)
+and the [Email acceptance procedure](../../crates/modules/rustok-email/docs/implementation-plan.md#deployment-cutover-rehearsal-and-acceptance-source-only).

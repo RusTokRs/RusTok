@@ -414,11 +414,14 @@ fn validate_standby_digest(
     }
 }
 
-/// Fenced worker generation handoff coordinator ensuring no concurrent job execution across generations.
+/// Local worker handoff state. Callers must enforce these decisions at the
+/// worker boundary and confirm actual stop/drain before admitting a successor.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FencedWorkerGenerationCoordinator {
     role: String,
     active_generation: u64,
+    highest_admitted_generation: u64,
+    predecessor_generation: Option<u64>,
     fenced_generation: Option<u64>,
     candidate_generation: Option<u64>,
     claims_permitted: bool,
@@ -454,6 +457,8 @@ impl FencedWorkerGenerationCoordinator {
         Self {
             role: role.into(),
             active_generation: initial_generation,
+            highest_admitted_generation: initial_generation,
+            predecessor_generation: None,
             fenced_generation: None,
             candidate_generation: None,
             claims_permitted: true,
@@ -482,10 +487,18 @@ impl FencedWorkerGenerationCoordinator {
         &mut self,
         candidate_generation: u64,
     ) -> Result<(), SlotSupervisorError> {
-        if candidate_generation <= self.active_generation {
+        if let Some(prepared) = self.candidate_generation {
+            if candidate_generation == prepared {
+                return Ok(());
+            }
+            return Err(SlotSupervisorError::InvalidTransition(
+                "Cannot replace the prepared worker generation during a handoff".to_string(),
+            ));
+        }
+        if candidate_generation <= self.highest_admitted_generation {
             return Err(SlotSupervisorError::InvalidTransition(format!(
-                "Candidate generation {candidate_generation} must be greater than active generation {}",
-                self.active_generation
+                "Candidate generation {candidate_generation} must be newer than every admitted generation (latest {})",
+                self.highest_admitted_generation
             )));
         }
         self.candidate_generation = Some(candidate_generation);
@@ -526,6 +539,8 @@ impl FencedWorkerGenerationCoordinator {
 
         let previous = self.active_generation;
         self.active_generation = candidate;
+        self.highest_admitted_generation = candidate;
+        self.predecessor_generation = Some(previous);
         self.candidate_generation = None;
         self.fenced_generation = None;
         self.claims_permitted = true;
@@ -548,15 +563,20 @@ impl FencedWorkerGenerationCoordinator {
                 "Worker generation recovery already exhausted (max 1 attempt)".to_string(),
             ));
         }
-        if predecessor_generation >= self.active_generation {
-            return Err(SlotSupervisorError::InvalidTransition(format!(
-                "Predecessor generation {predecessor_generation} must be less than active generation {}",
-                self.active_generation
-            )));
+        if self.predecessor_generation != Some(predecessor_generation) {
+            return Err(SlotSupervisorError::InvalidTransition(
+                "Rollback must restore the recorded worker predecessor".to_string(),
+            ));
+        }
+        if self.candidate_generation.is_some() || self.fenced_generation.is_some() {
+            return Err(SlotSupervisorError::InvalidTransition(
+                "Cannot roll back over a pending worker handoff".to_string(),
+            ));
         }
 
         let revoked = self.active_generation;
         self.active_generation = predecessor_generation;
+        self.predecessor_generation = None;
         self.candidate_generation = None;
         self.fenced_generation = None;
         self.claims_permitted = true;

@@ -100,6 +100,9 @@ pub enum EmailProvider {
 pub struct EmailSettings {
     #[serde(default)]
     pub enabled: bool,
+    /// Deployment-wide cutover switch; enable only after recovery admission evidence.
+    #[serde(default)]
+    pub durable_auth_recovery_enabled: bool,
     #[serde(default)]
     pub provider: EmailProvider,
     #[serde(default)]
@@ -139,6 +142,7 @@ impl Default for EmailSettings {
     fn default() -> Self {
         Self {
             enabled: false,
+            durable_auth_recovery_enabled: false,
             provider: EmailProvider::Smtp,
             allow_disabled_in_production: false,
             smtp: SmtpSettings::default(),
@@ -195,6 +199,7 @@ impl std::fmt::Debug for EmailSettings {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("EmailSettings")
             .field("enabled", &self.enabled)
+            .field("durable_auth_recovery_enabled", &self.durable_auth_recovery_enabled)
             .field("provider", &self.provider)
             .field(
                 "allow_disabled_in_production",
@@ -1433,6 +1438,10 @@ fn parse_email_environment_bool(name: &str, value: &str) -> Result<bool, serde_j
 }
 
 fn apply_email_environment_overrides(email: &mut EmailSettings) -> Result<(), serde_json::Error> {
+    const DURABLE_RECOVERY_ENV: &str = "RUSTOK_EMAIL_DURABLE_AUTH_RECOVERY_ENABLED";
+    if let Some(value) = read_optional_environment_value(DURABLE_RECOVERY_ENV)? {
+        email.durable_auth_recovery_enabled = parse_email_environment_bool(DURABLE_RECOVERY_ENV, &value)?;
+    }
     if let Some(value) = read_optional_environment_value("EMAIL_ENABLED")? {
         email.enabled = parse_email_environment_bool("EMAIL_ENABLED", &value)?;
     }
@@ -1737,6 +1746,7 @@ mod tests {
     const RUST_ENV_ENV: &str = "RUST_ENV";
     const APP_ENV_ENV: &str = "APP_ENV";
     const EMAIL_ENV_KEYS: &[&str] = &[
+        "RUSTOK_EMAIL_DURABLE_AUTH_RECOVERY_ENABLED",
         "EMAIL_ENABLED",
         "EMAIL_PROVIDER",
         "EMAIL_FROM",
@@ -2108,6 +2118,17 @@ mod tests {
     }
 
     #[test]
+    fn durable_auth_recovery_switch_is_explicit_and_defaults_off() {
+        assert!(!super::EmailSettings::default().durable_auth_recovery_enabled);
+        let legacy: super::EmailSettings = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(!legacy.durable_auth_recovery_enabled);
+        let selected: super::EmailSettings = serde_json::from_value(serde_json::json!({
+            "durable_auth_recovery_enabled": true,
+        })).unwrap();
+        assert!(selected.durable_auth_recovery_enabled);
+    }
+
+    #[test]
     fn email_environment_variables_override_yaml_settings() {
         let _guard = env_lock().lock().expect("env lock poisoned");
         let _rustok_env = EnvVarGuard::set(RUSTOK_ENV_ENV, "development");
@@ -2118,6 +2139,7 @@ mod tests {
         let _redis_guard = EnvVarGuard::clear(RUSTOK_REDIS_URL_ENV);
         let _redis_url_guard = EnvVarGuard::clear(REDIS_URL_ENV);
         let _email_env = clear_email_environment();
+        let _durable = EnvVarGuard::set("RUSTOK_EMAIL_DURABLE_AUTH_RECOVERY_ENABLED", "true");
         let _enabled = EnvVarGuard::set("EMAIL_ENABLED", "yes");
         let _provider = EnvVarGuard::set("EMAIL_PROVIDER", "smtp");
         let _from = EnvVarGuard::set("EMAIL_FROM", "no-reply@dev.internal");
@@ -2147,6 +2169,7 @@ mod tests {
         let settings = RustokSettings::from_settings(&Some(raw)).expect("settings parsed");
         assert!(settings.email.enabled);
         assert_eq!(settings.email.provider, EmailProvider::Smtp);
+        assert!(settings.email.durable_auth_recovery_enabled);
         assert_eq!(settings.email.from, "no-reply@dev.internal");
         assert_eq!(
             settings.email.reset_base_url,

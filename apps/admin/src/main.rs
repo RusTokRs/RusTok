@@ -502,8 +502,9 @@ async fn main() {
         .route("/health", get(|| async { StatusCode::OK }))
         .route(
             rustok_admin::app::preferences::PREFERENCES_PATH,
-            post(rustok_admin::app::preferences::update_preferences)
-                .layer(DefaultBodyLimit::max(rustok_admin::app::preferences::PREFERENCES_FORM_LIMIT)),
+            post(rustok_admin::app::preferences::update_preferences).layer(DefaultBodyLimit::max(
+                rustok_admin::app::preferences::PREFERENCES_FORM_LIMIT,
+            )),
         )
         .route(
             ADMIN_SIGN_OUT_FORM_PATH,
