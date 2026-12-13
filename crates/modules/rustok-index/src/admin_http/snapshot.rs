@@ -5,8 +5,8 @@ use crate::{
     SharedIndexQueryRuntime, SharedIndexReplayRuntime, SharedIndexSchemaRegistry,
     SharedIndexSourceRegistry,
 };
-use rustok_api::{HostRuntimeContext, TenantContext};
 use rustok_core::RusToKModule;
+use rustok_runtime::HostRuntimeContext;
 use sea_orm::{
     ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, QueryResult, Statement,
     TransactionTrait,
@@ -15,9 +15,11 @@ use uuid::Uuid;
 
 use rustok_index_ports::admin_http::*;
 
+use super::IndexAdminTenant;
+
 pub(super) async fn read(
     host: &HostRuntimeContext,
-    tenant: TenantContext,
+    tenant: IndexAdminTenant,
     can_manage: bool,
 ) -> Result<IndexAdminBootstrap, DbErr> {
     let db = host.db_clone();
