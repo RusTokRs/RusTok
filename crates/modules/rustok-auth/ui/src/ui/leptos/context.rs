@@ -219,9 +219,18 @@ impl AuthContext {
             return false;
         };
         let auth = self.clone();
-        let listener = Closure::<dyn FnMut(web_sys::Event)>::new(move |_event| {
+        let listener = Closure::<dyn FnMut(web_sys::Event)>::new(move |event| {
+            // Unrelated localStorage writes are not Auth transitions.
+            if let Some(event) = event.dyn_ref::<web_sys::StorageEvent>()
+                && event.key().is_some_and(|key| {
+                    key != AUTH_SCOPE_CHANGE_STORAGE_KEY && key != crate::core::ADMIN_TENANT_KEY
+                })
+            {
+                return;
+            }
             // Read the current storage value, not an asynchronously delivered
-            // event payload. Ignore this provider's own start/end notifications.
+            // event payload. Ignore this provider's own start/end notifications
+            // only while its tenant binding is still valid.
             let current = browser_epoch::read();
             let own = current
                 .as_ref()
@@ -232,16 +241,10 @@ impl AuthContext {
                         .split_once(':')
                         .is_some_and(|(source, _)| source == auth.source)
                 });
-            if own || auth.epoch_is_current() {
+            if (own && auth.request_tenant_is_current()) || auth.epoch_is_current() {
                 return;
             }
-            let _ = auth.scope.try_update(|scope| scope.set_verified(false));
-            let _ = auth.user_state.try_update(|user| *user = None);
-            let _ = auth.session_state.try_update(|session| *session = None);
-            let _ = auth.loading_state.try_update(|loading| *loading = false);
-            let _ = auth
-                .error_state
-                .try_update(|error| *error = Some(AuthError::Http(409).to_string()));
+            auth.invalidate_foreign_projection();
             // Do not adopt the foreign epoch: stale logout/refresh intents
             // remain inadmissible until explicit sign-in or document reload.
         });
@@ -284,6 +287,30 @@ impl AuthContext {
             }
         });
         true
+    }
+
+    #[cfg(any(test, target_arch = "wasm32"))]
+    fn invalidate_foreign_projection(&self) {
+        let error = AuthError::Http(409).to_string();
+        // The same foreign epoch can arrive through custom, storage, focus
+        // and pageshow notifications. Invalidate once, without adopting it.
+        if self.scope.try_get_untracked().is_some_and(|scope| !scope.is_ready())
+            && self.user.try_get_untracked() == Some(None)
+            && self.session.try_get_untracked() == Some(None)
+            && self.is_loading.try_get_untracked() == Some(false)
+            && self.error.try_get_untracked().flatten().as_deref() == Some(error.as_str())
+        {
+            return;
+        }
+        let _ = self.scope.try_update(|scope| scope.set_verified(false));
+        let _ = self.user_state.try_update(|user| *user = None);
+        let _ = self.session_state.try_update(|session| *session = None);
+        let _ = self.loading_state.try_update(|loading| *loading = false);
+        let _ = self.error_state.try_update(|slot| *slot = Some(error));
+    }
+
+    fn can_reuse_for_tenant(&self, tenant: Option<&str>) -> bool {
+        tenant.is_none() || self.request_tenant.as_deref() == tenant
     }
 
     /// Read-only handles are created with the provider's owner and remain stable across clones.
@@ -1105,6 +1132,13 @@ pub fn AuthProvider(
     children: Children,
     #[prop(optional)] tenant_slug: Option<String>,
 ) -> impl IntoView {
+    if let Some(parent) = use_context::<AuthContext>()
+        && parent.can_reuse_for_tenant(tenant_slug.as_deref())
+    {
+        // The existing owner already supplies the signals, listener and
+        // refresh timer. A nested view must not start a second lifecycle.
+        return children();
+    }
     let auth_context = AuthContext::for_request_tenant(tenant_slug);
     provide_context(auth_context.clone());
 
@@ -1130,15 +1164,20 @@ pub fn AuthProvider(
         // refresh), keeping the loading flag up so protected routes
         // do not flash the login form first.
         let auth_for_init = auth_context.clone();
+        let initial_scope = auth_context.scope.get_untracked();
         Effect::new(move |previous: Option<()>| {
             if previous.is_none() {
                 let auth = auth_for_init.clone();
                 spawn_local(async move {
-                    if auth
-                        .loading_state
-                        .try_update(|loading| *loading = true)
-                        .is_none()
+                    // An explicit credential action or foreign event may win
+                    // before this deferred mount task is first polled.
+                    if auth.scope.try_get_untracked() != Some(initial_scope)
+                        || auth.is_loading.try_get_untracked() != Some(true)
                     {
+                        return;
+                    }
+                    if !auth.epoch_is_current() {
+                        auth.invalidate_foreign_projection();
                         return;
                     }
                     if let Err(err) = auth.restore_session().await {
@@ -1158,6 +1197,10 @@ pub fn AuthProvider(
                 let auth = auth_for_interval.clone();
                 spawn_local(async move {
                     if auth.logout_is_unconfirmed()
+                        || !auth.epoch_is_current()
+                        || auth.scope.try_get_untracked().is_none_or(|scope| {
+                            scope.is_pending() || scope.generation == u64::MAX
+                        })
                         || auth.session.try_get_untracked().flatten().is_none()
                     {
                         return;
@@ -1182,6 +1225,37 @@ pub fn AuthProvider(
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compatible_nested_provider_reuses_owner_without_weakening_tenant_binding() {
+        let owner = Owner::new();
+        owner.with(|| {
+            let auth = AuthContext::for_request_tenant(Some("shop".into()));
+            assert!(auth.can_reuse_for_tenant(None));
+            assert!(auth.can_reuse_for_tenant(Some("shop")));
+            assert!(!auth.can_reuse_for_tenant(Some("other")));
+            assert!(!AuthContext::new().can_reuse_for_tenant(Some("shop")));
+        });
+    }
+
+    #[test]
+    fn duplicate_foreign_notifications_do_not_churn_the_invalidated_scope() {
+        let owner = Owner::new();
+        owner.with(|| {
+            let auth = AuthContext::new();
+            auth.session_state.set(Some(session()));
+            auth.user_state.set(Some(user()));
+            let before = auth.scope.get_untracked();
+            auth.invalidate_foreign_projection();
+            let invalidated = auth.scope.get_untracked();
+            assert_ne!(before, invalidated);
+            assert!(!invalidated.is_ready());
+            assert_eq!(auth.get_token(), None);
+            assert_eq!(auth.user().get_untracked(), None);
+            auth.invalidate_foreign_projection();
+            assert_eq!(auth.scope.get_untracked(), invalidated);
+        });
+    }
 
     #[test]
     fn foreign_host_binding_never_exposes_snapshot_or_admits_a_transition() {

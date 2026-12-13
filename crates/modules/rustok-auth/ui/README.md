@@ -107,6 +107,13 @@ refresh must still be verified and resolved without introducing a second
 credential authority. Tenant-binding and Cart bearer-refusal source regressions
 are unrun.
 
+Compatible nested AuthProvider mounts inherit the existing owner and do not
+register another restore effect, refresh timer or browser listener. Unrelated
+storage events are ignored; repeated foreign invalidation does not churn an
+already cleared scope. Deferred startup refuses a scope already changed by
+another action, and the periodic refresh skips stale or pending scopes.
+These source changes do not join distinct WASM instances.
+
 Full host checks and mounted-provider verification remain open. Standalone state-machine tests do
 not prove the browser protocol. The Blog reference plan records earlier bounded package/WASM
 compilation, not validation of this change.

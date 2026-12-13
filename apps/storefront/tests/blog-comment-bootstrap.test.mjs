@@ -18,17 +18,24 @@ function fixture() {
     "[data-blog-comment-island='true']": [root],
     "[data-rustok-storefront-tenant]": [host],
   };
-  const win = {
-    document: { querySelectorAll: (selector) => nodes[selector] },
-    location: { href: "https://shop.example/en/modules/blog?slug=post" },
-    get localStorage() { throw new Error("Credential storage must not be read"); },
+  const win = new EventTarget();
+  win.document = { querySelectorAll: (selector) => nodes[selector] };
+  let reloads = 0;
+  win.location = {
+    href: "https://shop.example/en/modules/blog?slug=post",
+    reload() { reloads++; },
   };
+  Object.defineProperty(win, "localStorage", {
+    get() { throw new Error("Credential storage must not be read"); },
+  });
   let mounts = 0;
+  let stops = 0;
   const load = async () => ({
     default: async () => {},
     start_blog_comment_client() { mounts++; root.setAttribute("data-blog-comment-client-mounted", "true"); },
+    stop_blog_comment_client() { stops++; },
   });
-  return { win, root, host, nodes, load, mounts: () => mounts };
+  return { win, root, host, nodes, load, mounts: () => mounts, stops: () => stops, reloads: () => reloads };
 }
 
 test("Blog island starts without a legacy stored credential and does not mount twice", async () => {
@@ -36,6 +43,39 @@ test("Blog island starts without a legacy stored credential and does not mount t
   await startBlogCommentClient(f.win, f.load);
   await startBlogCommentClient(f.win, f.load);
   assert.equal(f.mounts(), 1);
+});
+
+test("concurrent startups mount exactly one discussion", async () => {
+  const f = fixture();
+  await Promise.all([
+    startBlogCommentClient(f.win, f.load),
+    startBlogCommentClient(f.win, f.load),
+  ]);
+  assert.equal(f.mounts(), 1);
+});
+
+test("pagehide during asset loading prevents a late mount", async () => {
+  const f = fixture();
+  const load = async (path) => {
+    const module = await f.load(path);
+    return { ...module, default: async () => f.win.dispatchEvent(new Event("pagehide")) };
+  };
+  await assert.rejects(startBlogCommentClient(f.win, load));
+  assert.equal(f.mounts(), 0);
+  await assert.rejects(startBlogCommentClient(f.win, f.load));
+});
+
+test("pagehide disposes the mounted owner and persisted pageshow reloads", async () => {
+  const f = fixture();
+  await startBlogCommentClient(f.win, f.load);
+  f.win.dispatchEvent(new Event("pagehide"));
+  assert.equal(f.stops(), 1);
+  const event = new Event("pageshow");
+  Object.defineProperty(event, "persisted", { value: true });
+  f.win.dispatchEvent(event);
+  assert.equal(f.reloads(), 1);
+  assert.equal(f.stops(), 1);
+  await assert.rejects(startBlogCommentClient(f.win, f.load));
 });
 
 test("missing or ambiguous host scope never starts the client", async () => {
