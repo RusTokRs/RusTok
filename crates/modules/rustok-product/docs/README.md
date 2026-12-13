@@ -215,7 +215,7 @@ and [native transaction contract](./product-lifecycle-collaboration.md#atomicity
   GraphQL create adapters pass the rule text to the same Product decoder so that integer
   price bounds retain their precision. Product validates both predicates and references when
   creating the category.
-- Virtual category uses a bounded V1 rule contract. All filled predicates are combined with AND: `statuses`, `primary_category_subtree_id`, overlapping range `price_min`/`price_max`, `in_stock` and a list of `attributes` with `eq`/`range` operators. Attribute rules work only with stable option codes and locale-neutral product values; localized and variant-only attributes are rejected on the write-side.
+- Virtual category uses a bounded V1 rule contract. All filled predicates are combined with AND: `statuses`, `primary_category_subtree_id`, overlapping range `price_min`/`price_max`, `in_stock` and a list of `attributes` with `eq`/`range` operators. Attribute rules work only with stable option codes and locale-neutral product values; localized and variant-only attributes are rejected on the write-side. Equality predicates must use the catalog's typed scalar value syntax; attribute and option codes must match the stored identities exactly. Unknown or operator-incompatible rule fields are rejected without changing the flat V1 wire format. Catalog title searches, attribute filter values and virtual category equality values reject embedded NUL before storage access. Regression tests are authored, not executed.
 
 ```json
 {

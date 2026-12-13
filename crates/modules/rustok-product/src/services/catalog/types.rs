@@ -78,6 +78,11 @@ fn validate_attribute_filter(filter: &ProductAttributeFilter) -> CommerceResult<
             "attribute filter value must contain 1..512 characters".to_string(),
         ));
     }
+    if filter.value.contains('\0') {
+        return Err(CommerceError::Validation(
+            "attribute filter value must not contain NUL".to_string(),
+        ));
+    }
     Ok(())
 }
 
@@ -335,6 +340,11 @@ pub(crate) fn validate_storefront_product_search(search: Option<&str>) -> Commer
     let Some(search) = effective_product_title_search(search) else {
         return Ok(());
     };
+    if search.contains('\0') {
+        return Err(CommerceError::Validation(
+            "search must not contain NUL".to_string(),
+        ));
+    }
     if search.len() > MAX_STOREFRONT_PRODUCT_SEARCH_BYTES {
         return Err(CommerceError::Validation(format!(
             "search must contain at most {MAX_STOREFRONT_PRODUCT_SEARCH_BYTES} UTF-8 bytes"
@@ -398,6 +408,33 @@ mod tests {
                 None,
                 None,
             )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn catalog_text_filters_reject_nul_before_storage() {
+        let search = "camera\0lens";
+        assert!(validate_storefront_product_search(Some(search)).is_err());
+        assert!(
+            StorefrontProductListQuery::try_new(Some(search.to_owned()), None, None, None).is_err()
+        );
+        assert!(
+            AdminProductListQuery::try_from_transport(
+                Some(search.to_owned()),
+                None,
+                None,
+                None,
+                None,
+            )
+            .is_err()
+        );
+        assert!(parse_product_attribute_filter("color=red\0blue".to_owned()).is_err());
+        assert!(
+            validate_product_attribute_filters(&[ProductAttributeFilter {
+                code: "color".to_owned(),
+                value: "red\0blue".to_owned(),
+            }])
             .is_err()
         );
     }
