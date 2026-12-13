@@ -20,7 +20,8 @@ its own Cargo workspace with no platform patches. Its only RusToK dependency
 is `rustok-search-ports`. Use `--data-only` to stop after that check.
 
 The full smoke test links that same producer into an embedded supplier.
-That host adapter still uses Core and SeaORM for registration and
+It checks that the supplier uses the Search-owned `embedded` adapter, not the
+Search engine. The adapter uses Core and SeaORM for host registration and
 transaction-aware reads. The host workspace mirrors the platform's Fluent
 Cargo patches for its transitive i18n dependencies. The probe runs the real
 module registry and Search listener to check registration, event routing,

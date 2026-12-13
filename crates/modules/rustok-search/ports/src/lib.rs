@@ -1,6 +1,9 @@
 //! Search-owned projection data shared by producers and the Search runtime.
 //! This crate does not register modules, grant public visibility, or open a database.
 
+#[cfg(feature = "embedded")]
+pub mod embedded;
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

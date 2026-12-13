@@ -1,9 +1,6 @@
-use rustok_core::{
-    ModuleEventListenerContext, ModuleRegistry, RusToKModule,
-    search_projection::search_projection_source_registry_from_extensions,
-};
+use rustok_core::{ModuleEventListenerContext, ModuleRegistry, RusToKModule};
 use rustok_events::{DomainEvent, ValidateEvent};
-use rustok_search::SearchModule;
+use rustok_search::{SearchModule, search_projection_source_registry_from_extensions};
 use sea_orm::{DbBackend, MockDatabase};
 use third_party_classifieds::{Classifieds, SLUG};
 

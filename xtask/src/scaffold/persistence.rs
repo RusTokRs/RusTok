@@ -183,7 +183,7 @@ pub(super) fn render(
             .replace("__MAX_PAGE_SIZE__", &MAX_PAGE_SIZE.to_string())
             .replace("__MAX_TITLE_CHARS__", &MAX_TITLE_CHARS.to_string())
             .replace("__MAX_LOCALIZED_COPIES__", if publication {
-                "rustok_core::search_projection::MAX_SEARCH_PROJECTION_DOCUMENTS_PER_ENTITY"
+                "rustok_search::projection_source::MAX_SEARCH_PROJECTION_DOCUMENTS_PER_ENTITY"
             } else { "32" })
     };
     let migration_path = format!("src/migrations/{migration}.rs");

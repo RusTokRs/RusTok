@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rustok_api::{TenantLocale, search_publication::TenantSearchPublicationSources};
-use rustok_core::search_projection::{
+use rustok_search::projection_source::{
     MAX_SEARCH_PROJECTION_PAGE_SIZE, SearchProjectionDocument, SearchProjectionPage,
     SearchProjectionSource, SearchProjectionSourceFactory, register_search_projection_source,
 };

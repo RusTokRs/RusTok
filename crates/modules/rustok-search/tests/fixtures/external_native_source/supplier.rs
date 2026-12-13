@@ -6,10 +6,10 @@ use rustok_api::search_publication::{
     TenantSearchPublication, TenantSearchPublicationSource, TenantSearchPublicationSources,
 };
 use rustok_api::{PortError, SharedStaticModuleSettingsReader};
-use rustok_core::search_projection::{
+use rustok_core::{Error, MigrationSource, ModuleRuntimeExtensions, Result, RusToKModule};
+use rustok_search_ports::embedded::{
     SearchProjectionSource, SearchProjectionSourceFactory, register_search_projection_source,
 };
-use rustok_core::{Error, MigrationSource, ModuleRuntimeExtensions, Result, RusToKModule};
 use rustok_search_ports::{
     MAX_SEARCH_PROJECTION_PAGE_SIZE, SearchProjectionDocument, SearchProjectionPage,
 };

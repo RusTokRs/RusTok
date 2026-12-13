@@ -600,7 +600,7 @@ pub fn build_shared_runtime_extensions_with_host_providers(
         let tag_search_sources = if registry.contains("search")
             && db.get_database_backend() == sea_orm::DbBackend::Postgres
         {
-            rustok_core::search_projection::search_projection_source_registry_from_extensions(
+            rustok_search::projection_source::search_projection_source_registry_from_extensions(
                 &extensions,
             )
             .into_iter()

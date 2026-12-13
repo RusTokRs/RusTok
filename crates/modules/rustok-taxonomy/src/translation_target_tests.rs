@@ -77,7 +77,7 @@ struct TagSearchSource {
 }
 
 #[async_trait]
-impl rustok_core::search_projection::SearchProjectionSource for TagSearchSource {
+impl rustok_search_ports::embedded::SearchProjectionSource for TagSearchSource {
     fn source_module(&self) -> &'static str {
         "blog"
     }
@@ -102,7 +102,7 @@ impl rustok_core::search_projection::SearchProjectionSource for TagSearchSource 
         _tenant_id: Uuid,
         _after: Option<String>,
         _limit: usize,
-    ) -> rustok_core::Result<rustok_core::search_projection::SearchProjectionPage> {
+    ) -> rustok_core::Result<rustok_search_ports::embedded::SearchProjectionPage> {
         Err(rustok_core::Error::Internal(
             "Taxonomy test only provides attachment IDs".into(),
         ))
@@ -113,7 +113,7 @@ impl rustok_core::search_projection::SearchProjectionSource for TagSearchSource 
         _tenant_id: Uuid,
         _entity_type: &str,
         _entity_id: Uuid,
-    ) -> rustok_core::Result<Vec<rustok_core::search_projection::SearchProjectionDocument>> {
+    ) -> rustok_core::Result<Vec<rustok_search_ports::embedded::SearchProjectionDocument>> {
         Err(rustok_core::Error::Internal(
             "Taxonomy test only provides attachment IDs".into(),
         ))

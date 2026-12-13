@@ -322,9 +322,21 @@ crate.
   only, for the PostgreSQL lifecycle harness. The published crate still depends on no
   module crate, which keeps the driver module-neutral by construction.
 
+## Contract-first follow-up
+
+The neutral projection data now lives in Search's default, storage-independent
+`rustok-search-ports` package. The same package's optional `embedded` feature
+owns the native source factory and registry previously in Core. The host still
+passes its existing database transaction to embedded providers; deployment and
+live audience admission are unchanged. This implements the
+[contract-first ownership decision](2026-12-13-contract-first-fluid-architecture.md)
+without making a provider depend on the Search engine.
+
 ## References
 
-- `crates/libs/rustok-core/src/search_projection.rs`
+- `crates/modules/rustok-search/ports/src/lib.rs`
+
+- `crates/modules/rustok-search/ports/src/embedded.rs`
 - `crates/modules/rustok-search/src/projection_driver.rs`
 - `crates/modules/rustok-forum/src/search_projection.rs`
 - `crates/modules/rustok-search/tests/search_scope_preservation_contract.rs`

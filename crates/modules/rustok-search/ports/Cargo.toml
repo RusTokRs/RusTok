@@ -8,7 +8,14 @@ repository.workspace = true
 description = "Storage-independent RusToK Search projection data contract"
 readme = "README.md"
 
+[features]
+default = []
+embedded = ["dep:async-trait", "dep:rustok-core", "dep:sea-orm"]
+
 [dependencies]
+async-trait = { workspace = true, optional = true }
+rustok-core = { workspace = true, optional = true }
+sea-orm = { workspace = true, optional = true }
 chrono.workspace = true
 serde.workspace = true
 serde_json.workspace = true

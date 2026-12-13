@@ -20,6 +20,7 @@ async-trait.workspace = true
 chrono = { workspace = true, features = ["serde"] }
 rustok-api = { workspace = true }
 rustok-core.workspace = true
+rustok-search-ports = { workspace = true, features = ["embedded"] }
 sea-orm-migration = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true

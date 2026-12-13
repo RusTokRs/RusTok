@@ -15,12 +15,12 @@ use sea_orm::Database;
 use uuid::Uuid;
 
 use rustok_core::events::EventHandler;
-use rustok_core::search_projection::{
-    SearchProjectionDocument, SearchProjectionPage, SearchProjectionSource,
-};
 use rustok_events::DomainEvent;
 use rustok_search::engine::{SearchResultItem, canonical_search_result_url};
 use rustok_search::ingestion::SearchIngestionHandler;
+use rustok_search_ports::embedded::{
+    SearchProjectionDocument, SearchProjectionPage, SearchProjectionSource,
+};
 
 struct MockDocsSource;
 

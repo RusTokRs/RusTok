@@ -6,7 +6,7 @@ use rustok_api::localized_index::{
     LocalizedPublicationTimes, MAX_LOCALIZED_INDEX_LOAD, MAX_LOCALIZED_INDEX_SCAN,
 };
 use rustok_api::{PortError, TenantLocale};
-use rustok_core::search_projection::MAX_SEARCH_PROJECTION_DOCUMENTS_PER_ENTITY;
+use rustok_search::projection_source::MAX_SEARCH_PROJECTION_DOCUMENTS_PER_ENTITY;
 use sea_orm::{
     ColumnTrait, Condition, DatabaseConnection, EntityTrait, JoinType, QueryFilter, QueryOrder,
     QuerySelect, SelectTwo,

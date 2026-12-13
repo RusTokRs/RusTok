@@ -1,3 +1,6 @@
+//! Register an embedded Search source and retain the host's database transaction.
+//! Requires the `embedded` feature; portable data producers do not need it.
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -5,11 +8,9 @@ use async_trait::async_trait;
 use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use uuid::Uuid;
 
-use crate::{Error, ModuleRuntimeExtensions, Result};
+use rustok_core::{Error, ModuleRuntimeExtensions, Result};
 
-// The embedded runtime adapter below still exposes these types to its existing
-// consumers, but their sole definition and public owner are rustok-search-ports.
-pub use rustok_search_ports::{
+pub use super::{
     MAX_SEARCH_PROJECTION_DOCUMENTS_PER_ENTITY, MAX_SEARCH_PROJECTION_PAGE_SIZE,
     SearchProjectionDocument, SearchProjectionPage, SearchProjectionRefreshScope,
 };

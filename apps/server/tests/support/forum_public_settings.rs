@@ -8,10 +8,10 @@ use rustok_api::{
     StaticModuleSettingsSnapshot,
 };
 use rustok_core::ModuleRuntimeExtensions;
-use rustok_core::search_projection::{SearchProjectionSource, SearchProjectionSourceFactory};
 use rustok_forum::{
     ForumSearchProjectionSourceFactory, ForumSearchResultEligibilityService, ForumSettingsProviders,
 };
+use rustok_search::projection_source::{SearchProjectionSource, SearchProjectionSourceFactory};
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 

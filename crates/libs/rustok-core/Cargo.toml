@@ -14,7 +14,6 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 rustok-cache-ports.workspace = true
-rustok-search-ports.workspace = true
 rustok-api.workspace = true
 sea-orm.workspace = true
 uuid.workspace = true

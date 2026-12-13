@@ -4,12 +4,12 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use rustok_api::SharedStaticModuleSettingsReader;
 use rustok_core::events::TransactionalEventBus;
-use rustok_core::search_projection::{
+use rustok_core::{Error, ModuleRuntimeExtensions, Result};
+use rustok_profiles_ports::ProfileSummaryReader;
+use rustok_search_ports::embedded::{
     MAX_SEARCH_PROJECTION_PAGE_SIZE, SearchProjectionDocument, SearchProjectionPage,
     SearchProjectionRefreshScope, SearchProjectionSource, SearchProjectionSourceFactory,
 };
-use rustok_core::{Error, ModuleRuntimeExtensions, Result};
-use rustok_profiles_ports::ProfileSummaryReader;
 use sea_orm::{
     ColumnTrait, Condition, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect,

@@ -70,7 +70,7 @@ publish = false
 
 [dependencies]
 classifieds-projection = { path = "../data/classifieds-projection" }
-rustok-search-ports = { path = "$module_root/ports" }
+rustok-search-ports = { path = "$module_root/ports", features = ["embedded"] }
 rustok-core = { path = "$repo/crates/libs/rustok-core" }
 rustok-api = { path = "$repo/crates/libs/rustok-api", features = ["server"] }
 chrono = "0.4"

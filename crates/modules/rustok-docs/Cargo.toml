@@ -27,6 +27,7 @@ async-trait.workspace = true
 sea-orm = { workspace = true, features = ["sqlx-postgres", "runtime-tokio-rustls", "macros"] }
 sea-orm-migration.workspace = true
 rustok-core.workspace = true
+rustok-search-ports = { workspace = true, features = ["embedded"] }
 rustok-api = { workspace = true, features = ["server", "runtime"] }
 rustok-web.workspace = true
 axum.workspace = true
