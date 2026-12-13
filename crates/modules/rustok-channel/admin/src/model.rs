@@ -247,17 +247,36 @@ pub struct CreateChannelTargetPayload {
     pub settings: Option<Value>,
 }
 
+/// Observed binding identity and state, compared under the owner write fence.
+/// Missing is create-only; Existing cannot recreate a deleted association.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum BindingExpectation<T> {
+    Missing,
+    Existing { id: uuid::Uuid, value: T },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModuleBindingState {
+    pub is_enabled: bool,
+    pub settings: Value,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct BindChannelModulePayload {
     pub module_slug: String,
     pub is_enabled: bool,
     pub settings: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected: Option<BindingExpectation<ModuleBindingState>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct BindChannelOauthAppPayload {
     pub oauth_app_id: String,
     pub role: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected: Option<BindingExpectation<Option<String>>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]

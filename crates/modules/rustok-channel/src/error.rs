@@ -62,6 +62,17 @@ impl ChannelError {
         matches!(self, Self::Conflict(message) if message == Self::STALE_RULE_ORDER)
     }
 
+    const STALE_BINDING_EDIT: &str =
+        "The binding changed. Reload the channel before saving.";
+
+    pub fn stale_binding_edit() -> Self {
+        Self::Conflict(Self::STALE_BINDING_EDIT.into())
+    }
+
+    pub fn is_stale_binding_edit(&self) -> bool {
+        matches!(self, Self::Conflict(message) if message == Self::STALE_BINDING_EDIT)
+    }
+
     const STALE_NAME_EDIT: &str =
         "The name or its editing language changed. Reload the Channel editor before saving.";
 

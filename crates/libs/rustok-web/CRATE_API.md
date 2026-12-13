@@ -29,6 +29,7 @@ Axum HTTP boundary helpers providing neutral error response mapping, status code
 - **Not outcome evidence**: retry advice does not establish whether an operation committed,
   authorize transport fallback or automatic mutation replay, or permit a new idempotency key.
   Operation owners retain immutable request, receipt, journal, and recovery authority.
+- **Cookie security**: `protect_response_cookies(&mut HeaderMap, bool)` adds `Secure` when required by the caller, never removes an existing attribute, preserves each separate field and marks values sensitive. The host owns environment and proxy trust policy; the helper does not infer HTTPS.
 - **Cache immutability**: Release-qualified assets use content-addressed hashes with long-term cache headers and strong `ETag` / `If-None-Match` validation.
 - **Fail-closed routing**: Unknown asset paths or corrupted ETag requests return strict 404/400 responses without path traversal.
 

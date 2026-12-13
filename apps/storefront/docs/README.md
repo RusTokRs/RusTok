@@ -27,7 +27,7 @@ The first host-level FFA slice has already been applied to the storefront header
 `src/widgets/header/core.rs` without Leptos dependencies, while `header/mod.rs` remains the Leptos
 render adapter. This split is enforced by the fast verifier `npm run verify:frontend:host-ffa-contract`.
 
-Host-shell copy and demo-card copy are resolved from Fluent catalogs by `rustok-ui-i18n` using the
+Host-shell copy is resolved from Fluent catalogs by `rustok-ui-i18n` using the
 effective locale already supplied by the runtime. The storefront host has no framework-owned i18n
 catalog generator or package-local locale fallback chain.
 
@@ -49,6 +49,13 @@ route facade and perform only HTTP composition in the host.
 - GraphQL transport is not removed and remains a mandatory external contract.
 - Native Leptos `#[server]` functions are used as the preferred internal data-layer path in the SSR/hydrate runtime in parallel with GraphQL.
 - CSR/WASM for Leptos storefront packages is a compatibility/debug profile. If a package must run standalone, it must have a GraphQL/REST fallback and not require `/api/fn/*`.
+- The home shell renders only host introduction and registered owner slots. No synthetic
+  products, prices, ratings, service telemetry or unwired newsletter controls are presented
+  as live data. Catalog links are available only when the registered Product page is enabled.
+- Standalone CSR admits query selectors through the same bounded single-value decoder as SSR.
+  Invalid or duplicate selectors render a localized error before Auth or module initialization.
+- A changed enabled-module set remounts the provider's host composition so static page and
+  slot selections cannot retain the previous policy. Identical sets do not invalidate the memo.
 - Generic storefront routes live under the `/modules/{route_segment}` and `/{locale}/modules/{route_segment}` families.
 - The localized Forum topic route lives at `/{locale}/forum/t/{short_id}/{slug}` and delegates admission to `rustok-forum-storefront` before SSR. The host checks the canonical descriptor against the package's topic href builder (16 hexadecimal characters derived from the topic UUID), and preserves the encoded `reply` anchor on private no-store redirects without forwarding unrelated selectors.
 - The host selects the transport path by build/runtime profile: native `#[server]` for SSR/hydrate and GraphQL for headless/CSR.
@@ -143,8 +150,15 @@ The GraphQL path remains a working and supported headless contract for module-ow
 ## Canonical routing and locale
 
 - Canonical and alias state is stored in backend/domain layers, not in the storefront host.
-- Storefront uses SEO preflight before rendering a generic module page: it first reads `SeoPageContext`, and the canonical-only path remains a fallback branch.
-- All host document redirects, including SEO 301/302/307/308 and canonical fallback, are
+- Storefront admits the enabled-module projection before owner route or SEO preflight.
+  Disabled pages return the same localized private noindex 404 as unregistered pages.
+  Unregistered source URLs may still receive an explicit SEO-owned redirect.
+  Pages and canonical Forum routes reuse the admitted module projection for rendering;
+  policy-read failures return 503 before route resolution.
+  A failed SEO read on a registered page renders without SEO metadata or redirect;
+  the content-only canonical resolver is not a public redirect fallback because it
+  lacks the request channel and SEO provider visibility admission.
+- All host document redirects, including SEO 301/302/307/308 and owner canonical redirects, are
   private/no-store: their decisions depend on the current tenant, channel, locale and owner
   state. Invalid redirect status or HTTP Location values return private 503.
   Generic shell/module HTML is also private/no-store, even without a CSP nonce.

@@ -116,6 +116,12 @@ evidence before it can be called verified:
   in immediate write mode. The PostgreSQL suite covers promotion against an
   edit and creation after parent deletion; SQLite covers rollback on a duplicate
   web-host claim. These scenarios require maintainer execution.
+- **Target creation does not implicitly replace the primary.** The admin core
+  suggests Primary only for the first attachment. Subsequent creations default
+  to non-primary, and editing retains the stored flag. The card uses confirmed
+  create/delete responses to keep its draft default current until the catalog
+  reloads. Explicit primary promotion still uses the existing owner transaction.
+  Core regression authored; browser and Rust verification are pending.
 - **A target conflict is classified from state, not from the driver message.**
   `classify_target_conflict` decides between a real duplicate
   (`uq_channel_targets_tenant_host` → `TargetAlreadyExists`) and a lost primary
@@ -146,6 +152,16 @@ evidence before it can be called verified:
   lookup was removed in favor of the real transport regression. The inactive
   channel fixture now uses the owner lifecycle command rather than violating
   the default-active database constraint. No Tenant or Auth owner changes.
+- **Binding creation and editing use separate admin choices.** The core
+  excludes already-bound identities from create forms, preserves the selected
+  key during edits, and rejects empty or stale local selections before
+  dispatch. Confirmed mutations update the local choice set until reload.
+  Both transports carry the exact observed binding ID/state (or an explicit
+  missing expectation) into the owner transaction. Stale creates, changed
+  values and delete/recreate identities conflict before any DML; generation
+  stays unchanged. Legacy callers without a precondition still upsert.
+  SQLite/PostgreSQL and wire regressions are authored; execution is pending.
+  Value comparisons do not detect an ABA that restores the identical state.
 - **A foreign identifier answers `404` everywhere.** The controller's OAuth-app
   guard now matches the channel and policy-set guards: a `400` for "belongs to
   another tenant" told the caller that the app exists elsewhere.

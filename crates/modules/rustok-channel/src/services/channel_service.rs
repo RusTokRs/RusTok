@@ -15,7 +15,8 @@ use rustok_core::{events::TransactionalEventBus, generate_id};
 use rustok_events::SalesChannelIndexRefreshEvent;
 
 use crate::dto::{
-    BindChannelModuleInput, BindChannelOauthAppInput, ChannelAdminCatalog, ChannelAdminExactNames,
+    BindChannelModuleInput, BindChannelOauthAppInput, BindingExpectation, ModuleBindingState,
+    ChannelAdminCatalog, ChannelAdminExactNames,
     ChannelAdminLegacyNames, ChannelAdminOption, ChannelAdminPage, ChannelBootstrapRequest,
     ChannelDetailResponse, ChannelModuleBindingResponse, ChannelNameDisplaySource, ChannelNameEdit,
     ChannelOauthAppResponse, ChannelResolutionPolicySetDetailResponse,
@@ -1501,11 +1502,20 @@ impl ChannelService {
         }
     }
 
-    #[instrument(skip(self, input), fields(channel_id = %channel_id, module_slug = %input.module_slug))]
     pub async fn bind_module(
         &self,
         channel_id: Uuid,
         input: BindChannelModuleInput,
+    ) -> ChannelResult<ChannelModuleBindingResponse> {
+        self.bind_module_checked(channel_id, input, None).await
+    }
+
+    #[instrument(skip(self, input, expected), fields(channel_id = %channel_id, module_slug = %input.module_slug))]
+    pub async fn bind_module_checked(
+        &self,
+        channel_id: Uuid,
+        input: BindChannelModuleInput,
+        expected: Option<BindingExpectation<ModuleBindingState>>,
     ) -> ChannelResult<ChannelModuleBindingResponse> {
         if channel_id.is_nil() {
             return Err(ChannelError::NotFound(channel_id));
@@ -1526,10 +1536,22 @@ impl ChannelService {
         let selection = channel_module_binding::Entity::find()
             .filter(channel_module_binding::Column::ChannelId.eq(channel_id))
             .filter(channel_module_binding::Column::ModuleSlug.eq(&module_slug));
-        if let Some(existing) = Self::lock_channel_child_selection(&txn, selection.clone())
+        let existing = Self::lock_channel_child_selection(&txn, selection.clone())
             .one(&txn)
-            .await?
-        {
+            .await?;
+        if let Some(expected) = expected {
+            require_binding_expectation(
+                expected,
+                existing.as_ref().map(|row| (
+                    row.id,
+                    ModuleBindingState {
+                        is_enabled: row.is_enabled,
+                        settings: row.settings.clone(),
+                    },
+                )),
+            )?;
+        }
+        if let Some(existing) = existing {
             if existing.is_enabled == input.is_enabled
                 && settings.as_ref().is_none_or(|value| value == &existing.settings)
             {
@@ -1610,11 +1632,20 @@ impl ChannelService {
         Ok(response)
     }
 
-    #[instrument(skip(self, input), fields(channel_id = %channel_id, oauth_app_id = %input.oauth_app_id))]
     pub async fn bind_oauth_app(
         &self,
         channel_id: Uuid,
         input: BindChannelOauthAppInput,
+    ) -> ChannelResult<ChannelOauthAppResponse> {
+        self.bind_oauth_app_checked(channel_id, input, None).await
+    }
+
+    #[instrument(skip(self, input, expected), fields(channel_id = %channel_id, oauth_app_id = %input.oauth_app_id))]
+    pub async fn bind_oauth_app_checked(
+        &self,
+        channel_id: Uuid,
+        input: BindChannelOauthAppInput,
+        expected: Option<BindingExpectation<Option<String>>>,
     ) -> ChannelResult<ChannelOauthAppResponse> {
         if channel_id.is_nil() {
             return Err(ChannelError::NotFound(channel_id));
@@ -1648,10 +1679,13 @@ impl ChannelService {
         let selection = channel_oauth_app::Entity::find()
             .filter(channel_oauth_app::Column::ChannelId.eq(channel_id))
             .filter(channel_oauth_app::Column::OauthAppId.eq(input.oauth_app_id));
-        if let Some(existing) = Self::lock_channel_child_selection(&txn, selection.clone())
+        let existing = Self::lock_channel_child_selection(&txn, selection.clone())
             .one(&txn)
-            .await?
-        {
+            .await?;
+        if let Some(expected) = expected {
+            require_binding_expectation(expected, existing.as_ref().map(|row| (row.id, row.role.clone())))?;
+        }
+        if let Some(existing) = existing {
             if existing.role == input.role {
                 let response = to_channel_oauth_app_response(existing);
                 txn.commit().await?;
@@ -3472,6 +3506,24 @@ fn validate_rule_permutation(expected: &[Uuid], desired: &[Uuid]) -> ChannelResu
     Ok(())
 }
 
+fn require_binding_expectation<T: PartialEq>(
+    expected: BindingExpectation<T>,
+    current: Option<(Uuid, T)>,
+) -> ChannelResult<()> {
+    let matches = match (expected, current) {
+        (BindingExpectation::Missing, None) => true,
+        (BindingExpectation::Existing { id, value }, Some((current_id, current_value))) => {
+            id == current_id && value == current_value
+        }
+        _ => false,
+    };
+    if matches {
+        Ok(())
+    } else {
+        Err(ChannelError::stale_binding_edit())
+    }
+}
+
 fn require_rule_field<T: PartialEq>(
     field: &'static str,
     current: &T,
@@ -4224,6 +4276,75 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(updated.settings, json!({}));
+    }
+
+    #[tokio::test]
+    async fn binding_expectations_reject_stale_creates_edits_and_replacements() {
+        use crate::{BindingExpectation, BindChannelModuleInput, ModuleBindingState, read_resolution_invalidation_generation};
+
+        let db = setup_channel_db().await;
+        let tenant = Uuid::new_v4();
+        seed_tenant(&db, tenant, "binding-expectations").await;
+        let service = ChannelService::new(db.clone());
+        let channel_id = create_channel(&service, tenant, "web").await;
+        let app_id = seed_oauth_app(&db, tenant, "app").await;
+        let module_input = |is_enabled, settings| BindChannelModuleInput {
+            module_slug: "pages".into(), is_enabled, settings,
+        };
+        let oauth_input = |role: Option<&str>| BindChannelOauthAppInput {
+            oauth_app_id: app_id, role: role.map(str::to_owned),
+        };
+        let module = service.bind_module_checked(channel_id, module_input(true, Some(serde_json::json!({"key": "value"}))), Some(BindingExpectation::Missing)).await.unwrap();
+        let oauth = service.bind_oauth_app_checked(channel_id, oauth_input(Some("reader")), Some(BindingExpectation::Missing)).await.unwrap();
+        let module_expected = || BindingExpectation::Existing {
+            id: module.id,
+            value: ModuleBindingState {
+                is_enabled: module.is_enabled,
+                settings: module.settings.clone(),
+            },
+        };
+        let oauth_expected = || BindingExpectation::Existing {
+            id: oauth.id,
+            value: oauth.role.clone(),
+        };
+        let generation = read_resolution_invalidation_generation(&db).await.unwrap();
+        assert!(matches!(
+            service.bind_module_checked(channel_id, module_input(false, None), Some(BindingExpectation::Missing)).await,
+            Err(ChannelError::Conflict(_))
+        ));
+        assert!(matches!(
+            service.bind_oauth_app_checked(channel_id, oauth_input(None), Some(BindingExpectation::Missing)).await,
+            Err(ChannelError::Conflict(_))
+        ));
+        assert_eq!(read_resolution_invalidation_generation(&db).await.unwrap(), generation);
+        service.bind_module_checked(channel_id, module_input(false, None), Some(module_expected())).await.unwrap();
+        service.bind_oauth_app_checked(channel_id, oauth_input(None), Some(oauth_expected())).await.unwrap();
+        let generation = read_resolution_invalidation_generation(&db).await.unwrap();
+        assert!(matches!(
+            service.bind_module_checked(channel_id, module_input(true, None), Some(module_expected())).await,
+            Err(ChannelError::Conflict(_))
+        ));
+        assert!(matches!(
+            service.bind_oauth_app_checked(channel_id, oauth_input(Some("reader")), Some(oauth_expected())).await,
+            Err(ChannelError::Conflict(_))
+        ));
+        assert_eq!(read_resolution_invalidation_generation(&db).await.unwrap(), generation);
+        service.remove_module_binding(channel_id, module.id).await.unwrap();
+        service.revoke_oauth_app_binding(channel_id, oauth.id).await.unwrap();
+        let new_module = service.bind_module_checked(channel_id, module_input(true, Some(module.settings.clone())), Some(BindingExpectation::Missing)).await.unwrap();
+        let new_oauth = service.bind_oauth_app_checked(channel_id, oauth_input(Some("reader")), Some(BindingExpectation::Missing)).await.unwrap();
+        assert_ne!(new_module.id, module.id);
+        assert_ne!(new_oauth.id, oauth.id);
+        let generation = read_resolution_invalidation_generation(&db).await.unwrap();
+        assert!(matches!(
+            service.bind_module_checked(channel_id, module_input(false, None), Some(module_expected())).await,
+            Err(ChannelError::Conflict(_))
+        ));
+        assert!(matches!(
+            service.bind_oauth_app_checked(channel_id, oauth_input(None), Some(oauth_expected())).await,
+            Err(ChannelError::Conflict(_))
+        ));
+        assert_eq!(read_resolution_invalidation_generation(&db).await.unwrap(), generation);
     }
 
     #[tokio::test]

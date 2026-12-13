@@ -19,7 +19,7 @@ use crate::modules::{
 use crate::shared::context::canonical_route::{
     ResolvedCanonicalRoute, build_module_route, build_redirect_location,
 };
-use crate::shared::local::{featured_products, locale_strings};
+use crate::shared::local::{invalid_query_strings, locale_strings};
 
 #[test]
 fn test_storefront_i18n_catalog_contract() {
@@ -32,11 +32,8 @@ fn test_storefront_i18n_catalog_contract() {
     assert_eq!(en.cta_primary, "Browse catalog");
     assert_eq!(ru.cta_primary, "Открыть каталог");
 
-    let products_en = featured_products("en");
-    let products_ru = featured_products("ru");
-    assert!(!products_en.is_empty());
-    assert_eq!(products_en.len(), products_ru.len());
-    assert_ne!(products_en[0].title, products_ru[0].title);
+    assert_eq!(invalid_query_strings("en").0, "Invalid address");
+    assert_eq!(invalid_query_strings("ru").0, "Некорректный адрес");
 }
 
 #[test]

@@ -5,7 +5,6 @@ use self::core::build_search_target_url;
 use self::core::{
     SearchScope, build_language_links, resolve_default_scope, storefront_root_for_locale,
 };
-use crate::shared::ui::UiButton;
 use leptos::prelude::*;
 use rustok_ui_core::UiRouteContext;
 
@@ -168,13 +167,16 @@ pub fn Header(
     nav_home: String,
     nav_catalog: String,
     nav_about: String,
-    nav_contact: String,
     nav_language: String,
     cta_primary: String,
+    catalog_href: Option<String>,
+    search_available: bool,
     navigation_views: Vec<AnyView>,
     #[prop(optional)] action_views: Vec<AnyView>,
 ) -> impl IntoView {
     let home_href = storefront_root_for_locale(&locale);
+    let about_href = format!("{home_href}#about");
+    let nav_catalog_href = catalog_href.clone();
     #[cfg(feature = "ssr")]
     let policy = use_context::<axum::http::request::Parts>().and_then(|parts| {
         parts
@@ -206,10 +208,11 @@ pub fn Header(
     let navigation = if navigation_views.is_empty() {
         view! {
             <nav class="hidden md:flex items-center gap-1" aria-label="Primary navigation">
-                <a class="rounded-xl px-3.5 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-secondary/70 transition-all duration-200" href="#home">{nav_home}</a>
-                <a class="rounded-xl px-3.5 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-secondary/70 transition-all duration-200" href="#catalog">{nav_catalog}</a>
-                <a class="rounded-xl px-3.5 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-secondary/70 transition-all duration-200" href="#about">{nav_about}</a>
-                <a class="rounded-xl px-3.5 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-secondary/70 transition-all duration-200" href="#contact">{nav_contact}</a>
+                <a class="rounded-xl px-3.5 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-secondary/70 transition-all duration-200" href=home_href.clone()>{nav_home}</a>
+                {nav_catalog_href.map(|href| view! {
+                    <a class="rounded-xl px-3.5 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-secondary/70" href=href>{nav_catalog}</a>
+                })}
+                <a class="rounded-xl px-3.5 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-secondary/70 transition-all duration-200" href=about_href>{nav_about}</a>
             </nav>
         }
         .into_any()
@@ -244,7 +247,7 @@ pub fn Header(
                     {navigation}
                 </div>
 
-                <HeaderSearchInput locale=locale.clone() />
+                {search_available.then(|| view! { <HeaderSearchInput locale=locale.clone() /> })}
 
                 <div class="flex items-center gap-3">
                     <div class="contents" data-storefront-header-actions="true">
@@ -272,17 +275,11 @@ pub fn Header(
                     </div>
                     })}
 
-                    // Primary Header Action
-                    <a href="#catalog" class="inline-flex">
-                        <UiButton class="px-4 py-2 text-xs font-semibold rounded-xl bg-primary text-primary-foreground shadow-sm shadow-primary/20 hover:shadow-md hover:shadow-primary/30 transition-all flex items-center gap-1.5">
-                            <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                <path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z" />
-                                <line x1="3" y1="6" x2="21" y2="6" />
-                                <path d="M16 10a4 4 0 0 1-8 0" />
-                            </svg>
-                            <span>{cta_primary}</span>
-                        </UiButton>
-                    </a>
+                    {catalog_href.map(|href| view! {
+                        <a href=href class="rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground">
+                            {cta_primary}
+                        </a>
+                    })}
                 </div>
             </div>
         </header>

@@ -369,6 +369,11 @@ The standalone security middleware also makes nonce-bearing HTML private/no-stor
 regardless of credential or speculative-navigation state, removing validators.
 Static CSS/JS/WASM assets retain their own cache policy. Preview responses
 preserve existing Vary dimensions when adding Cookie and Authorization.
+The standalone Admin response boundary uses the same `rustok-web` cookie protection
+as the composed server. Production or declared `RUSTOK_HTTPS` requires `Secure`
+on every outgoing cookie, including rotation and deletion, even without Origin or
+forwarding metadata. All cookie-bearing responses are private/no-store; local HTTP
+development does not force `Secure` and never removes an existing attribute.
 Explicit Page Builder preview/intents and cookie-consuming native POST calls
 retain snapshot admission; explicit bearer requests never exchange the cookie.
 Cookie-consuming POST requests must have exactly one `Sec-Fetch-Site: same-origin`

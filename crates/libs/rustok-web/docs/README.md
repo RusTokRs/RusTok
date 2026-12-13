@@ -21,6 +21,8 @@ Current entry points:
 - `HttpError::with_retryable(bool)` for adapters that already own a final retry decision.
   `ErrorBody.retryable` is optional/non-nullable in JSON and OpenAPI; a present false is retained,
   absent is unknown, and malformed present values are refused. It is never write-outcome evidence.
+- `protect_response_cookies(headers, require_secure)` for monotonic outgoing cookie protection;
+  the HTTP host supplies the trusted HTTPS decision.
 - `BrowserAssetRegistry`, `ReleaseQualifiedAsset`, and `ReleaseAssetSet` for serving
   immutable, content-addressed browser assets with strict 404s and dual N/N+1 retention.
 

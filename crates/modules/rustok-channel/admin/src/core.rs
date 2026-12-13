@@ -247,6 +247,83 @@ fn normalized_optional_text(value: &str) -> Option<String> {
     (!value.is_empty()).then(|| value.to_string())
 }
 
+/// Creation offers only unbound identities. Editing retains the existing key
+/// even if its descriptor is no longer available in the catalog.
+pub(crate) fn binding_form_options(
+    available: &[(String, String)],
+    bound: &[String],
+    editing: Option<&str>,
+) -> Vec<(String, String)> {
+    if let Some(key) = editing {
+        if !bound.iter().any(|value| value == key) {
+            return Vec::new();
+        }
+        return vec![available
+            .iter()
+            .find(|(value, _)| value == key)
+            .cloned()
+            .unwrap_or_else(|| (key.to_owned(), key.to_owned()))];
+    }
+    available
+        .iter()
+        .filter(|(key, _)| !key.is_empty() && !bound.contains(key))
+        .cloned()
+        .collect()
+}
+
+pub(crate) fn module_binding_expectation(
+    editing: Option<&str>,
+    bindings: &[crate::model::ChannelModuleBindingRecord],
+) -> Option<crate::model::BindingExpectation<crate::model::ModuleBindingState>> {
+    use crate::model::{BindingExpectation, ModuleBindingState};
+    let Some(key) = editing else {
+        return Some(BindingExpectation::Missing);
+    };
+    let row = bindings.iter().find(|row| row.module_slug == key)?;
+    Some(BindingExpectation::Existing {
+        id: uuid::Uuid::parse_str(&row.id).ok()?,
+        value: ModuleBindingState {
+            is_enabled: row.is_enabled,
+            settings: row.settings.clone(),
+        },
+    })
+}
+
+pub(crate) fn oauth_binding_expectation(
+    editing: Option<&str>,
+    bindings: &[crate::model::ChannelOauthAppRecord],
+) -> Option<crate::model::BindingExpectation<Option<String>>> {
+    use crate::model::BindingExpectation;
+    let Some(key) = editing else {
+        return Some(BindingExpectation::Missing);
+    };
+    let row = bindings.iter().find(|row| row.oauth_app_id == key)?;
+    Some(BindingExpectation::Existing {
+        id: uuid::Uuid::parse_str(&row.id).ok()?,
+        value: row.role.clone(),
+    })
+}
+
+/// Do not submit an empty, stale or already-bound create selection, even
+/// when the form is submitted without using its disabled button.
+pub(crate) fn binding_form_key(
+    options: &[(String, String)],
+    editing: Option<&str>,
+    selected: &str,
+) -> Option<String> {
+    let key = editing.unwrap_or(selected);
+    options
+        .iter()
+        .any(|(value, _)| value == key)
+        .then(|| key.to_owned())
+}
+
+/// Suggest a primary target only for the first attachment. Adding another
+/// surface must not implicitly replace the existing primary.
+pub(crate) fn new_target_defaults_to_primary(target_count: usize) -> bool {
+    target_count == 0
+}
+
 /// Owner command and operator copy implied by a channel's activation state.
 ///
 /// The lifecycle toggle is a state transition, not a view detail: which command to
@@ -524,6 +601,39 @@ mod tests {
         ChannelResolutionPredicateRecord, ChannelResolutionRuleDefinitionRecord,
         ChannelResolutionRuleRecord,
     };
+
+    #[test]
+    fn binding_creation_and_editing_have_distinct_choices() {
+        let available = vec![
+            ("a".into(), "Alpha".into()),
+            ("b".into(), "Beta".into()),
+        ];
+        let bound = vec!["a".into(), "retired".into()];
+        let create = binding_form_options(&available, &bound, None);
+        assert_eq!(create, vec![("b".into(), "Beta".into())]);
+        assert_eq!(binding_form_key(&create, None, "a"), None);
+        assert_eq!(binding_form_key(&create, None, ""), None);
+        assert_eq!(binding_form_key(&create, None, "b").as_deref(), Some("b"));
+        let edit = binding_form_options(&available, &bound, Some("a"));
+        assert_eq!(edit, vec![("a".into(), "Alpha".into())]);
+        assert_eq!(binding_form_key(&edit, Some("a"), "b").as_deref(), Some("a"));
+        let retired = binding_form_options(&available, &bound, Some("retired"));
+        assert_eq!(retired, vec![("retired".into(), "retired".into())]);
+        assert!(binding_form_options(&available, &bound, Some("missing")).is_empty());
+        let all_bound = vec!["a".into(), "b".into()];
+        assert!(binding_form_options(&available, &all_bound, None).is_empty());
+        assert_eq!(
+            binding_form_options(&available, &[], None),
+            available
+        );
+    }
+
+    #[test]
+    fn only_the_first_target_defaults_to_primary() {
+        assert!(new_target_defaults_to_primary(0));
+        assert!(!new_target_defaults_to_primary(1));
+        assert!(!new_target_defaults_to_primary(2));
+    }
 
     #[test]
     fn declared_child_pages_select_their_own_workspace() {

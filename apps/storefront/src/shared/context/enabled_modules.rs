@@ -171,9 +171,15 @@ pub fn EnabledModulesProvider(
         });
     }
 
+    // The composition children construct their slot/page views from a policy
+    // snapshot. Rebuild that composition only when the admitted set changes.
+    let projection = Memo::new(move |_| context.modules.get());
     view! {
         {move || match state.get() {
-            AvailabilityState::Ready => children().into_any(),
+            AvailabilityState::Ready => {
+                let _ = projection.get();
+                children().into_any()
+            },
             AvailabilityState::Loading => view! {
                 <main aria-busy="true" class="p-6">{crate::shared::local::module_policy_loading(&locale)}</main>
             }.into_any(),

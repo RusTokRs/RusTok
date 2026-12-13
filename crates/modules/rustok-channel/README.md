@@ -151,6 +151,12 @@ another command's result. A new or updated OAuth binding requires an
 active app in the channel's tenant. The owner checks that FK parent inside
 the write transaction, so an unavailable, inactive or foreign app is treated
 as not found. Unbinding remains available even after app deactivation.
+Binding writes accept optional observed-state preconditions: missing for a
+create-only operation, or existing binding ID and exact state for an edit.
+The owner checks these inside the same lifecycle transaction before the
+no-op/upsert decision. Stale observations return a conflict without advancing
+the durable generation; delete/recreate changes the binding identity.
+Legacy callers omitting the expectation retain the upsert contract.
 
 ## Interactions
 

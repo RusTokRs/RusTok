@@ -574,15 +574,65 @@ async fn verify_binding_replay_preserves_generation(db: &DatabaseConnection) -> 
     );
     assert_eq!(read_resolution_invalidation_generation(db).await?, generation);
 
-    let changed = service.bind_module(channel_id, module_input(false, None)).await?;
+    use rustok_channel::{BindingExpectation, ModuleBindingState};
+    let module_expected = || BindingExpectation::Existing {
+        id: module.id,
+        value: ModuleBindingState {
+            is_enabled: module.is_enabled,
+            settings: module.settings.clone(),
+        },
+    };
+    let oauth_expected = || BindingExpectation::Existing {
+        id: oauth.id,
+        value: oauth.role.clone(),
+    };
+    let generation = read_resolution_invalidation_generation(db).await?;
+    assert!(matches!(
+        service.bind_module_checked(channel_id, module_input(false, None), Some(BindingExpectation::Missing)).await,
+        Err(ChannelError::Conflict(_))
+    ));
+    assert!(matches!(
+        service.bind_oauth_app_checked(channel_id, oauth_input(None), Some(BindingExpectation::Missing)).await,
+        Err(ChannelError::Conflict(_))
+    ));
+    assert_eq!(read_resolution_invalidation_generation(db).await?, generation);
+    let changed = service.bind_module_checked(channel_id, module_input(false, None), Some(module_expected())).await?;
     assert_eq!(changed.id, module.id);
     assert!(!changed.is_enabled);
+    assert_eq!(changed.settings, module.settings);
     let next_generation = read_resolution_invalidation_generation(db).await?;
     assert!(next_generation > generation);
-    let changed = service.bind_oauth_app(channel_id, oauth_input(None)).await?;
+    let changed = service.bind_oauth_app_checked(channel_id, oauth_input(None), Some(oauth_expected())).await?;
     assert_eq!(changed.id, oauth.id);
     assert!(changed.role.is_none());
-    assert!(read_resolution_invalidation_generation(db).await? > next_generation);
+    let generation = read_resolution_invalidation_generation(db).await?;
+    assert!(generation > next_generation);
+    assert!(matches!(
+        service.bind_module_checked(channel_id, module_input(true, None), Some(module_expected())).await,
+        Err(ChannelError::Conflict(_))
+    ));
+    assert!(matches!(
+        service.bind_oauth_app_checked(channel_id, oauth_input(Some("reader")), Some(oauth_expected())).await,
+        Err(ChannelError::Conflict(_))
+    ));
+    assert_eq!(read_resolution_invalidation_generation(db).await?, generation);
+    service.remove_module_binding(channel_id, module.id).await?;
+    service.revoke_oauth_app_binding(channel_id, oauth.id).await?;
+    let new_module = service.bind_module_checked(channel_id, module_input(true, Some(module.settings.clone())), Some(BindingExpectation::Missing)).await?;
+    let new_oauth = service.bind_oauth_app_checked(channel_id, oauth_input(Some("reader")), Some(BindingExpectation::Missing)).await?;
+    assert_ne!(new_module.id, module.id);
+    assert_ne!(new_oauth.id, oauth.id);
+    let generation = read_resolution_invalidation_generation(db).await?;
+    assert!(matches!(
+        service.bind_module_checked(channel_id, module_input(false, None), Some(module_expected())).await,
+        Err(ChannelError::Conflict(_))
+    ));
+    assert!(matches!(
+        service.bind_oauth_app_checked(channel_id, oauth_input(None), Some(oauth_expected())).await,
+        Err(ChannelError::Conflict(_))
+    ));
+    assert_eq!(read_resolution_invalidation_generation(db).await?, generation);
+
     Ok(())
 }
 
