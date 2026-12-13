@@ -5,7 +5,7 @@ use sea_orm::{
 };
 
 use crate::auth::{
-    AuthConfig, decode_password_reset_token, encode_password_reset_token, hash_password_async,
+    AuthConfig, decode_password_reset_token, encode_password_reset_token_bounded, hash_password_async,
     mask_auth_lookup_timing, password_reset_credential_matches, validate_password_policy,
 };
 use crate::models::{tenants, users};
@@ -28,7 +28,7 @@ impl AuthLifecycleService {
         email: &str,
         locale: &str,
     ) -> Result<(), AuthLifecycleError> {
-        rustok_auth::application_clock::admit_now(ctx.db()).await?;
+        let requested_at = rustok_auth::application_clock::admit_now(ctx.db()).await?;
         let tenant_slug = tenants::Entity::find_by_id(tenant_id)
             .filter(tenants::Column::IsActive.eq(true))
             .one(ctx.db())
@@ -49,7 +49,12 @@ impl AuthLifecycleService {
             return Ok(());
         };
         let prepared = (|| {
-            let token = encode_password_reset_token(config, &user, PASSWORD_RESET_TOKEN_TTL_SECS)?;
+            let deadline = requested_at
+                .checked_add_signed(chrono::Duration::seconds(PASSWORD_RESET_TOKEN_TTL_SECS as i64))
+                .ok_or(crate::error::Error::InternalServerError)?;
+            let token = encode_password_reset_token_bounded(
+                config, &user, PASSWORD_RESET_TOKEN_TTL_SECS, Some(deadline),
+            )?;
             let service = email_service_from_ctx(ctx, locale)?;
             let url = password_reset_url(ctx, &token, &tenant_slug)?;
             Ok::<_, crate::error::Error>((service, url, token))
@@ -238,6 +243,7 @@ async fn update_password_if_active<C: ConnectionTrait>(
 
 #[cfg(test)]
 mod tests {
+    use crate::auth::encode_password_reset_token;
     use super::*;
     use chrono::Duration;
     use sea_orm::{ActiveModelTrait, EntityTrait, PaginatorTrait, Set};

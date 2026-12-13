@@ -23,6 +23,7 @@ excluded from this public count.
   - `encode_invite_token`, `decode_invite_token`
   - `encode_password_reset_token`, `decode_password_reset_token`
   - `encode_email_verification_token`, `decode_email_verification_token`
+  - `issue_password_reset_token`, `issue_email_verification_token`: optional absolute expiry cap, under the same live purpose key gate. Signed NumericDate is never rounded up; callers must admit the original tenant/user/recovery revision. Existing encoders retain their signatures.
   - `encode_oauth_access_token`
 - **Purpose-separated host MACs**: `AuthMacPurpose`, `auth_purpose_mac` (HKDF-SHA256 and HMAC-SHA256; no raw key export).
 - **Credential Management**:

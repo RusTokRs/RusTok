@@ -53,6 +53,7 @@ Non-ADR plans and research documents do not belong in this registry.
 
 | ADR | Title | Decision status | Implementation status | Relations |
 | --- | --- | --- | --- | --- |
+| [2026-12-13](./2026-12-13-auth-recovery-email-delivery.md) | Durable Auth recovery email delivery | Proposed | In progress | Extends [Durable side-effect recovery](./2026-11-12-durable-side-effect-recovery.md), [Owner-local operations](./2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md) and [Account recovery revision](./2026-11-26-auth-recovery-revision.md) |
 | [2026-12-13](./2026-12-13-contract-first-fluid-architecture.md) | Contract-First Fluid Architecture | Accepted | In progress | Extends [Canonical FBA owner ports](./2026-11-11-canonical-fba-owner-ports.md), [Runtime extensions](./2026-04-20-module-runtime-extensions-for-capabilities.md) and [Owner-local operations](./2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md) |
 | [2026-12-12](./2026-12-12-standalone-athanor-build.md) | Dedicated Athanor build | Accepted | Implemented | Supersedes [Athanor-owned RAG data plane](./2026-07-18-rag-postgres-capability-profiles.md) |
 | [2026-12-12](./2026-12-12-managed-value-cache-lifecycle.md) | Managed value-cache lifecycle | Accepted | In progress | Extends [Cache namespace write fencing](./2026-12-12-cache-namespace-write-fencing.md) and [Single-generation runtime bootstrap](./2026-12-01-runtime-bootstrap-single-generation.md) |

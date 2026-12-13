@@ -177,10 +177,19 @@ pub fn encode_password_reset_token(
     user: &crate::models::users::Model,
     ttl_seconds: u64,
 ) -> Result<String> {
+    encode_password_reset_token_bounded(config, user, ttl_seconds, None)
+}
+
+pub(crate) fn encode_password_reset_token_bounded(
+    config: &AuthConfig,
+    user: &crate::models::users::Model,
+    ttl_seconds: u64,
+    deadline: Option<chrono::DateTime<chrono::Utc>>,
+) -> Result<String> {
     let prefix = recovery_subject(user)?;
     let fingerprint = password_reset_credential_fingerprint(config, &user.password_hash)?;
     let subject = format!("{prefix}{TOKEN_SUBJECT_SEPARATOR}{fingerprint}");
-    rustok_auth::encode_password_reset_token(config, user.tenant_id, &subject, ttl_seconds)
+    rustok_auth::issue_password_reset_token(config, user.tenant_id, &subject, ttl_seconds, deadline)
         .map_err(auth_err)
 }
 
@@ -514,6 +523,12 @@ mod tests {
         assert_eq!(claims.tenant_id, tenant_id);
         assert_eq!(claims.user_id, user.id);
         assert_eq!(claims.recovery_revision, 7);
+        let cap = chrono::Utc::now() + chrono::Duration::seconds(60);
+        let bounded = encode_password_reset_token_bounded(&config, &user, 900, Some(cap)).unwrap();
+        let bounded_claims = decode_password_reset_token(&config, &bounded).unwrap();
+        assert_eq!(bounded_claims.expires_at.timestamp(), cap.timestamp());
+        assert_eq!(bounded_claims.recovery_revision, 7);
+        assert_eq!(bounded_claims.user_id, user.id);
         assert!(is_canonical_auth_mac_tag(&claims.credential_fingerprint));
         assert!(password_reset_credential_matches(
             &config,
