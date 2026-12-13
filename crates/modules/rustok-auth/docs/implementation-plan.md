@@ -1145,3 +1145,45 @@ The restart regression additionally seeds a due explicit refusal and an
 abandoned admitted attempt. The recovery pass increments only the due refusal's
 ordinal and quarantines the abandoned attempt without invoking SMTP. Candidate
 readiness and startup tolerate absent runtime extensions (unbound hosts).
+
+## Operator reconciliation (source only)
+
+An additive migration and Auth owner service record the operator UUID,
+external evidence UUID, decision and reconciliation time on the exact
+quarantined intent without replacing the original attempt or quarantine time.
+The initial supported policy is terminal-only: confirmed SMTP acceptance or
+proven nonacceptance after expiry and sender quiescence. No manual resend;
+new recovery requires a fresh ordinary authorized request. Evidence UUIDs
+reference externally maintained restricted evidence, not raw mail content.
+Identical repeat returns the retained receipt; stale/conflicting commands are
+refused. PostgreSQL/SQLite guards reject ordinary status reset, forged partial
+evidence and later evidence mutation. Retention must use the later of
+settlement and reconciliation timestamps. Source regressions unrun.
+
+The existing deployment Auth CLI exposes `recovery-email-reconcile` with
+strict normalized arguments, explicit confirmation and a separate sender-
+quiescence attestation for nonacceptance. Operator access control and
+restricted evidence custody remain deployment responsibilities; no public
+endpoint or resend command was introduced. CLI source regressions are unrun.
+
+## Recovery email retention / hard-delete (source only)
+
+The full Auth retention transaction now cancels expired pending/retryable
+intent rows and deletes terminal rows only when expiry, settlement and any
+reconciliation timestamp all precede the conservative 30-day cutoff.
+Admitted and unresolved rows remain protected; the owner recovery pass
+quarantines abandoned attempts. The PostgreSQL/SQLite additive parent fences
+refuse physical user/tenant deletion while any intent remains. PostgreSQL
+uses complete visibility and NOWAIT row/relation probes. The existing soft
+user deletion remains deactivation; wait for owner retention before physical
+removal. No automatic cascade or manual evidence-erasing override. A second
+DB-time deletion fence rejects early direct deletion even for terminal rows.
+Retention report exposes cancellation and removal counts. Full sweep tests
+with minimal schema fixtures include the new table; runtime tests unrun.
+
+The owner recovery candidate scan also selects newly ineligible pending and
+retryable rows without waiting for initial grace or the next retry deadline;
+the locked owner claim repeats eligibility before cancelling. No SMTP is
+performed for those rows. Added SQLite source regressions exercising actual
+storage guards, old and recent reconciliation, unresolved evidence, early
+terminal deletion and successful physical deletion only after retention.

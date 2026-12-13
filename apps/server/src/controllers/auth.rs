@@ -17,16 +17,12 @@ use rustok_telemetry::metrics;
 use rustok_web::json_response;
 use std::net::SocketAddr;
 
-use crate::auth::encode_email_verification_token;
 use crate::common::{RequestContext, RustokSettings};
 use crate::context::TenantContextExt;
 use crate::extractors::{auth::CurrentUser, tenant::CurrentTenant};
-use crate::models::users::{self, Entity as Users};
+use crate::models::users;
 use crate::services::auth_lifecycle::{AuthLifecycleError, AuthLifecycleService, AuthTokens};
-use crate::services::email::{
-    EMAIL_VERIFICATION_TOKEN_TTL_SECS, email_service_from_ctx, spawn_email_verification,
-    spawn_email_verification_send,
-};
+use crate::services::email::spawn_email_verification;
 use crate::services::server_runtime_context::ServerAuthRuntime;
 pub use rustok_auth::{
     AcceptInviteParams, ActiveSessionListParams, AuthResponse, ChangePasswordParams,
@@ -121,7 +117,7 @@ async fn register(
     .map_err(|e: AuthLifecycleError| Error::from(e))?;
 
     if runtime_ctx.settings().features.email_verification {
-        spawn_email_verification(runtime_ctx, &config, &user, request_context.locale.as_str());
+        spawn_email_verification(runtime_ctx, &config, &user, request_context.locale.as_str()).await;
     }
 
     tokens
@@ -543,7 +539,7 @@ async fn session_register(
     .map_err(|e: AuthLifecycleError| Error::from(e))?;
 
     if runtime_ctx.settings().features.email_verification {
-        spawn_email_verification(runtime_ctx, &config, &user, request_context.locale.as_str());
+        spawn_email_verification(runtime_ctx, &config, &user, request_context.locale.as_str()).await;
     }
 
     let credential = rustok_auth::AuthRefreshCookie::new(&tokens.refresh_token, seed)
@@ -848,28 +844,6 @@ async fn confirm_reset(
     Ok(json_response(GenericStatusResponse { status: "ok" }))
 }
 
-// Like password recovery, account-dependent token preparation must not
-// change the public response. Keep diagnostics fixed and never log the
-// recipient, token, or signing error payload.
-fn prepare_verification_token(
-    config: &crate::auth::AuthConfig,
-    tenant_id: uuid::Uuid,
-    user: Option<users::Model>,
-) -> Option<(String, String)> {
-    let user = user.filter(|record| {
-        record.tenant_id == tenant_id && record.is_active() && record.email_verified_at.is_none()
-    })?;
-    match encode_email_verification_token(config, &user, EMAIL_VERIFICATION_TOKEN_TTL_SECS) {
-        Ok(token) => Some((user.email, token)),
-        Err(_) => {
-            tracing::warn!(
-                "Email verification token could not be prepared; keeping the public response generic"
-            );
-            None
-        }
-    }
-}
-
 #[utoipa::path(post, path = "/api/auth/verify/request", tag = "auth", request_body = RequestVerificationParams,
     responses((status = 200, description = "Verification request accepted", body = VerificationRequestResponse)))]
 async fn request_verification(
@@ -878,48 +852,14 @@ async fn request_verification(
     request_context: RequestContext,
     Json(params): Json<RequestVerificationParams>,
 ) -> Result<Response> {
-    let email = params.email.trim();
     tracing::debug!("auth::request_verification entry");
-    let settings = ctx.runtime_ctx().settings();
-    if !settings.features.email_verification {
+    if !ctx.runtime_ctx().settings().features.email_verification {
         return Ok(json_response(VerificationRequestResponse { status: "ok" }));
     }
-
-    let config = ctx
-        .auth_config()
-        .cloned()
-        .ok_or(Error::InternalServerError)?;
-    rustok_auth::application_clock::admit_now(ctx.runtime_ctx().db()).await?;
-    let user = Users::find_by_email(ctx.runtime_ctx().db(), tenant.id, email).await?;
-    crate::auth::mask_auth_lookup_timing().await?;
-
-    if let Some((recipient, verification_token_value)) =
-        prepare_verification_token(&config, tenant.id, user)
-    {
-        let runtime_ctx = ctx.runtime_ctx();
-        let email_service = match email_service_from_ctx(
-            runtime_ctx,
-            request_context.locale.as_str(),
-        ) {
-            Ok(service) => service,
-            Err(_) => {
-                tracing::warn!(
-                    "Email verification could not be prepared; keeping the public response generic"
-                );
-                return Ok(json_response(VerificationRequestResponse { status: "ok" }));
-            }
-        };
-        let verification_token = verification_token_value;
-
-        let _email_task = spawn_email_verification_send(
-            runtime_ctx,
-            email_service,
-            recipient,
-            verification_token,
-            tenant.id,
-            &config,
-        );
-    }
+    let config = ctx.auth_config().cloned().ok_or(Error::InternalServerError)?;
+    AuthLifecycleService::request_email_verification_runtime(
+        ctx.runtime_ctx(), &config, tenant.id, &params.email, request_context.locale.as_str(),
+    ).await.map_err(Error::from)?;
 
     Ok(json_response(VerificationRequestResponse { status: "ok" }))
 }
@@ -1311,46 +1251,6 @@ mod tests {
                 .expect("invalid invite body");
             assert_eq!(error.into_response().status(), StatusCode::BAD_REQUEST);
         }
-    }
-
-    #[tokio::test]
-    async fn verification_request_masks_account_dependent_signing_failure() {
-        use crate::models::{tenants, users};
-        use rustok_migrations::SqliteTestMigrator;
-        use rustok_test_utils::db::setup_test_db_with_migrations;
-        use sea_orm::ActiveModelTrait;
-
-        let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
-        let tenant = tenants::ActiveModel::new("Verification tenant", "verify-signing")
-            .insert(&db)
-            .await
-            .unwrap();
-        let user = users::ActiveModel::new(tenant.id, "verify@example.com", "hash")
-            .insert(&db)
-            .await
-            .unwrap();
-        let config = crate::auth::test_auth_config(
-            "verification-request-signing-failure-test-secret".to_string(),
-        );
-        let (recipient, token) =
-            super::prepare_verification_token(&config, tenant.id, Some(user.clone()))
-                .expect("healthy signer prepares a verification token");
-        assert_eq!(recipient, user.email);
-        assert!(!token.is_empty());
-
-        let (unleased, _publisher) = config
-            .into_cluster_jwt(1)
-            .expect("prepare runtime without granting a signing lease");
-        assert!(
-            crate::auth::encode_email_verification_token(
-                &unleased,
-                &user,
-                super::EMAIL_VERIFICATION_TOKEN_TTL_SECS,
-            )
-            .is_err()
-        );
-        assert!(super::prepare_verification_token(&unleased, tenant.id, Some(user)).is_none());
-        assert!(super::prepare_verification_token(&unleased, tenant.id, None).is_none());
     }
 
     #[test]

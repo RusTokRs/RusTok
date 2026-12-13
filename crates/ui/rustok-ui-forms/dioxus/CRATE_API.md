@@ -27,12 +27,12 @@
 - `FormHiddenInput`: Hidden input control.
 - `FormTextarea`: Multi-line text input control.
 - `FormSelect`: Accessible dropdown select control.
-- `FormCheckbox`: Accessible checkbox control.
-- `FormSwitch`: Accessible toggle switch control.
-- `FormRadioGroup`: Accessible radio group control.
+- `FormCheckbox`: Native checkbox with optional submitted value; unchecked controls are omitted from native form data.
+- `FormSwitch`: Native checkbox with switch semantics, optional submitted value and required validation.
+- `FormRadioGroup`: Native radio group with field-scoped option IDs, accessible group name and required validation.
 - `FormFileInput`: Browser-safe file input control; `on_change` receives the native `FormEvent` and its `files()` handles.
 - `SubmitButton`: Lifecycle-aware submit button with spinner and double-submit guard.
-- `ResetButton`: Reset button clearing errors and dirty states.
+- `ResetButton`: Dispatches native reset to `Form.on_reset` by default; a supplied button-local callback opts into a separate button action. Interactive reset clears errors and dirty state before the callback and cannot unlock an in-flight submission.
 
 ### Public Types & Contexts
 - `FormContext`: Reactive context managing form lifecycle signals, dirty state, and field errors.
@@ -43,6 +43,8 @@
 ## Invariants & Guarantees
 - **Framework Parity**: Maintained with 1:1 structural and component parity against `rustok-forms-leptos`.
 - **WAI-ARIA Accessibility**: Automated and complete `for`/`id` linking, `aria-invalid`, `aria-describedby`, and `aria-errormessage` bindings.
+- **Dynamic Dirty Tracking**: The supplied tracker is reconciled reactively against the mount-time payload; restoring values removes dirty marks. The baseline is not automatically changed by success.
+- **Async Ownership**: Request correlation belongs to the owner; presentation state is not a request token.
 - **Double-Submit Prevention**: Submission triggers are disabled whenever the underlying `FormState` reports `is_submitting`.
 - **Boundary Isolation**: Depends purely on `rustok-ui-forms` core models and `dioxus`; never accesses backend storage or private tables directly.
 
@@ -52,3 +54,10 @@
   - `dioxus`: Dioxus 0.7 reactive framework primitives, RSX macro, and component hooks.
   - `serde`: Serialization traits for component props and options.
 - **Zero Host Coupling**: Can be used in any Dioxus 0.7 web, desktop, or mobile application.
+
+### Responsive and identity contract
+
+`DynamicForm.id_prefix` optionally scopes generated DOM IDs without changing the
+schema keys or submission payload. Provide a unique stable prefix for repeated forms.
+Controls and actions use responsive sizes and wrapping; split OTP uses the shared
+positional edit helper, not full-code paste or autofill.

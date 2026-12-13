@@ -40,12 +40,12 @@ impl ButtonVariant {
 /// Button size preset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ButtonSize {
-    /// Small compact size (height 8, text-xs).
+    /// Small compact desktop size; mobile minimum height 44px.
     Sm,
-    /// Medium standard size (height 9, text-xs).
+    /// Medium standard desktop size; mobile minimum height 44px.
     #[default]
     Md,
-    /// Large prominent size (height 10, text-sm).
+    /// Large prominent desktop size; mobile minimum height 44px.
     Lg,
 }
 
@@ -53,9 +53,9 @@ impl ButtonSize {
     /// Return Tailwind CSS class names corresponding to this size preset.
     pub fn class_names(&self) -> &'static str {
         match self {
-            Self::Sm => "h-8 px-3 text-xs rounded-lg gap-1.5",
-            Self::Md => "h-9 px-4 text-xs rounded-xl gap-2",
-            Self::Lg => "h-10 px-5 text-sm rounded-xl gap-2.5",
+            Self::Sm => "min-h-11 sm:min-h-8 px-3 py-2 text-sm sm:text-xs rounded-lg gap-1.5",
+            Self::Md => "min-h-11 sm:min-h-9 px-4 py-2 text-sm sm:text-xs rounded-xl gap-2",
+            Self::Lg => "min-h-11 sm:min-h-10 px-5 py-2 text-sm rounded-xl gap-2.5",
         }
     }
 }
@@ -88,7 +88,7 @@ pub fn SubmitButton(
     let is_submitting = form_ctx.map(|ctx| ctx.is_submitting()).unwrap_or(false);
     let is_disabled = disabled || is_submitting;
 
-    let base = "inline-flex items-center justify-center font-semibold transition select-none disabled:cursor-not-allowed disabled:opacity-60";
+    let base = "inline-flex min-w-0 max-w-full flex-wrap items-center justify-center text-center [overflow-wrap:anywhere] focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary font-semibold transition select-none disabled:cursor-not-allowed disabled:opacity-60";
     let var_cls = variant.class_names();
     let size_cls = size.class_names();
     let width_cls = if full_width { "w-full" } else { "" };
@@ -117,7 +117,7 @@ pub fn SubmitButton(
             }
             if !is_submitting || !has_submitting_text {
                 span {
-                    class: "inline-flex items-center gap-1.5",
+                    class: "inline-flex min-w-0 flex-wrap items-center justify-center gap-1.5",
                     {children}
                 }
             }
@@ -137,7 +137,7 @@ pub fn ResetButton(
     /// Whether the button occupies 100% of the container width.
     #[props(default = false)]
     full_width: bool,
-    /// Callback executed on reset.
+    /// Optional button-local reset action. Without it, dispatch the native form reset event.
     #[props(default)]
     on_reset: Option<EventHandler<()>>,
     /// Additional disabled condition.
@@ -153,7 +153,7 @@ pub fn ResetButton(
     let is_submitting = form_ctx.map(|ctx| ctx.is_submitting()).unwrap_or(false);
     let is_disabled = disabled || is_submitting;
 
-    let base = "inline-flex items-center justify-center font-medium transition select-none disabled:cursor-not-allowed disabled:opacity-60";
+    let base = "inline-flex min-w-0 max-w-full flex-wrap items-center justify-center text-center [overflow-wrap:anywhere] focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary font-medium transition select-none disabled:cursor-not-allowed disabled:opacity-60";
     let var_cls = variant.class_names();
     let size_cls = size.class_names();
     let width_cls = if full_width { "w-full" } else { "" };
@@ -162,15 +162,16 @@ pub fn ResetButton(
         .trim()
         .to_string();
 
+    let button_type = if on_reset.is_some() { "button" } else { "reset" };
     rsx! {
         button {
-            r#type: "button",
+            r#type: button_type,
             disabled: is_disabled,
             class: "{btn_class}",
             onclick: move |_| {
-                if !is_disabled {
-                    if let Some(cb) = on_reset {
-                        cb.call(());
+                if let Some(cb) = on_reset {
+                    if disabled || form_ctx.is_some_and(|ctx| ctx.is_submitting()) {
+                        return;
                     }
                     if let Some(mut ctx) = form_ctx {
                         ctx.state.write().reset();
@@ -178,6 +179,7 @@ pub fn ResetButton(
                             tracker.write().reset();
                         }
                     }
+                    cb.call(());
                 }
             },
             {children}

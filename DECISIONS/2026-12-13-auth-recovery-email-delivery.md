@@ -210,3 +210,49 @@ source-authored; binding, real PostgreSQL query-plan/throughput and crash
 verification, canonical digest, retention and operator reconciliation remain
 cutover gates. The earlier relay-only retry assumption is superseded by this
 narrow refinement; existing production request paths are unchanged.
+
+### Terminal operator reconciliation refinement (2026-12-13)
+
+The initial operator contract deliberately permits terminal closure only,
+not manual resend. SMTP has no dependable remote attempt fence. A deployment-
+authorized operator must correlate restricted external evidence to the exact
+intent and ordinal, attest confirmed SMTP acceptance or confirmed nonacceptance
+and prior sender quiescence, and supply operator/evidence UUIDs. Nonacceptance
+closure additionally requires original expiry. An unresolved outcome remains
+quarantined. The evidence and original quarantine timestamp are retained on
+the owner row; exact replay returns the same receipt, no new dispatch is
+permitted. An ordinary fresh recovery request is required for a new intent.
+Operator UUID is attribution, not authentication; the deployment operator
+boundary must provide access control and preserve the referenced evidence.
+No raw SMTP response, recipient, URL or credential is stored. Retention must
+use the later reconciliation/settlement timestamp. Source implementation
+and regression authored; candidate deployment CLI composition is now present.
+The CLI requires exact IDs, ordinal, typed decision, confirmation, and a
+sender-quiescence attestation for nonacceptance. It cannot authenticate the
+operator or verify SMTP evidence from those IDs alone; access control and
+custody are deployment requirements. Runtime verification remains pending.
+
+### Retention and physical deletion refinement (2026-12-13)
+
+Use the existing Auth artifact retention worker, not a new cleanup scheduler.
+Expired undispatched intents are cancelled, never directly deleted. Terminal
+intent rows remain for at least 30 days after the latest of original expiry,
+settlement and reconciliation, using conservative corroborated clock cutoff.
+An additional database-time guard refuses premature terminal deletion.
+Admitted/uncertain attempts survive retention; reconciliation remains required.
+Existing administrative user deletion is deactivation, not physical deletion.
+A physical user or tenant DELETE refuses all retained recovery intents; it
+must not implicitly cancel them in a transaction that subsequently rolls back.
+Deactivate first, allow owner cancellation/recovery and retention, then retry
+physical deletion. PostgreSQL parent fences require complete visibility and
+NOWAIT locks; SQLite retains explicit parent fences and composite RESTRICT.
+No new tables or indexes. Late replay after retention never recreates intent
+or sends mail; missing owner state remains a fail-closed delivery refusal
+(potential operator-visible transport DLQ). Runtime verification pending.
+
+A newly inactive tenant/account, changed recovery revision or verified mailbox
+is also an immediate owner-recovery candidate (without waiting for retry due
+or initial wakeup grace). Candidate selection is not a cancellation decision;
+the locked owner claim still checks current eligibility. No physical deletion
+is performed by the recovery scan. Regression source covers this staged
+cancellation and the actual SQLite retention/parent guards.

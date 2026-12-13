@@ -38,3 +38,10 @@
 
 ### Errors / Failure Codes
 - `CliCoreError`: standardized CLI execution errors (e.g. invalid arguments, execution failure, missing tenant).
+
+### Recovery email reconciliation
+
+- `auth recovery-email-reconcile --tenant-id UUID --intent-id UUID --ordinal N --operator-id UUID --evidence-id UUID --decision smtp-accepted|smtp-not-accepted --confirm`
+- Nonacceptance additionally requires `--sender-quiesced` and an expired original deadline.
+- Trusted deployment operator CLI only; the operator UUID is a claimed attribution and must be backed by the deployment's authenticated access and external evidence record. No HTTP/GraphQL endpoint, raw transcript input, resend, or dry-run.
+- Owner transaction records exact evidence, preserves quarantine time and returns the retained receipt for an identical replay; stale/conflicting requests fail.

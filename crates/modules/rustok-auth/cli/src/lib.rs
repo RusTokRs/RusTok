@@ -9,6 +9,10 @@
 mod contract_tests;
 
 use rustok_auth::{generate_refresh_token, hash_password};
+use rustok_auth::recovery_email::{
+    RecoveryEmailReconciliation, RecoveryEmailReconciliationDecision,
+    reconcile_recovery_email_attempt,
+};
 use rustok_cli_core::{
     CliCoreError, CliCoreResult, CommandDescriptor, CommandOutcome, CommandProvider, CommandRequest,
 };
@@ -57,6 +61,10 @@ impl CommandProvider for AuthCommandProvider {
                 "jwt-revoke",
                 "Irreversibly revoke an enrolled JWT key across the deployment",
             ),
+            CommandDescriptor::new(
+                "auth", "recovery-email-reconcile",
+                "Record evidence and terminally settle one quarantined recovery email attempt",
+            ),
         ]
     }
 
@@ -72,11 +80,13 @@ impl CommandProvider for AuthCommandProvider {
             ("auth", "sessions-cleanup") => self.cleanup_sessions().await,
             (
                 "auth",
-                "jwt-revoke" | "jwt-authority-init" | "jwt-witness-init" | "jwt-witness-recover",
+                "jwt-revoke" | "jwt-authority-init" | "jwt-witness-init" | "jwt-witness-recover"
+                    | "recovery-email-reconcile",
             ) if request.dry_run => Err(CliCoreError::DryRunNotSupported {
                 namespace: request.namespace,
                 name: request.name,
             }),
+            ("auth", "recovery-email-reconcile") => self.reconcile_recovery_email(request.args).await,
             ("auth", "jwt-revoke") => self.revoke_jwt(request.args).await,
             ("auth", "jwt-authority-init") => self.init_jwt_authority(request.args).await,
             ("auth", "jwt-witness-init") => self.manage_jwt_witness(request.args, false).await,
@@ -177,6 +187,33 @@ impl AuthCommandProvider {
                 "Independent JWT rollback witness initialized",
             ))
         }
+    }
+
+    async fn reconcile_recovery_email(&self, args: serde_json::Value) -> CliCoreResult<CommandOutcome> {
+        let request = recovery_reconciliation_options(&args)?;
+        // This command runs at the deployment operator/DB privilege boundary.
+        // The operator UUID is attribution, never an authentication factor.
+        let db = db_clone(self.runtime.require_host().map_err(command_failed)?);
+        let database_uri = std::env::var("RUSTOK_DATABASE_URL")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| std::env::var("DATABASE_URL").ok().filter(|value| !value.trim().is_empty()))
+            .unwrap_or_default();
+        rustok_auth::application_clock::configure_late_observation_store(&db, &database_uri)
+            .await.map_err(command_failed)?;
+        let receipt = reconcile_recovery_email_attempt(&db, request).await
+            .map_err(command_failed)?
+            .ok_or_else(|| command_failed("recovery email reconciliation refused: scope, fence, evidence or deadline mismatch"))?;
+        Ok(CommandOutcome::success("Recovery email reconciliation recorded").with_data(serde_json::json!({
+            "tenant_id": request.tenant_id,
+            "intent_id": request.intent_id,
+            "ordinal": request.ordinal,
+            "operator_id": request.operator_id,
+            "evidence_id": request.evidence_id,
+            "decision": request.decision.as_str(),
+            "quarantined_at": receipt.quarantined_at.timestamp(),
+            "reconciled_at": receipt.reconciled_at.timestamp(),
+        })))
     }
 
     async fn cleanup_sessions(&self) -> CliCoreResult<CommandOutcome> {
@@ -383,6 +420,37 @@ fn jwt_revocation_options(args: &serde_json::Value) -> CliCoreResult<(&str, &str
         return Err(invalid());
     }
     Ok((purpose, kid))
+}
+
+fn recovery_reconciliation_options(args: &serde_json::Value) -> CliCoreResult<RecoveryEmailReconciliation> {
+    let invalid = || CliCoreError::InvalidInput {
+        message: "auth recovery-email-reconcile requires --tenant-id UUID --intent-id UUID --ordinal 1..5 --operator-id UUID --evidence-id UUID --decision smtp-accepted|smtp-not-accepted --confirm; smtp-not-accepted also requires --sender-quiesced".into(),
+    };
+    let opts = args.get("options").and_then(serde_json::Value::as_object).ok_or_else(invalid)?;
+    if opts.get("confirm").and_then(serde_json::Value::as_bool) != Some(true)
+        || args.get("positionals").and_then(serde_json::Value::as_array).is_some_and(|p| !p.is_empty())
+    {
+        return Err(invalid());
+    }
+    let decision = match option(opts, "decision") {
+        Some("smtp-accepted") if opts.len() == 7 => RecoveryEmailReconciliationDecision::SmtpAccepted,
+        Some("smtp-not-accepted") if opts.len() == 8
+            && opts.get("sender_quiesced").and_then(serde_json::Value::as_bool) == Some(true) =>
+            RecoveryEmailReconciliationDecision::SmtpNotAccepted,
+        _ => return Err(invalid()),
+    };
+    let uuid = |name| option(opts, name).and_then(|s| Uuid::parse_str(s).ok())
+        .filter(|id| !id.is_nil()).ok_or_else(invalid);
+    let ordinal = option(opts, "ordinal").and_then(|s| s.parse::<i32>().ok())
+        .filter(|n| (1..=5).contains(n)).ok_or_else(invalid)?;
+    Ok(RecoveryEmailReconciliation {
+        tenant_id: uuid("tenant_id")?,
+        intent_id: uuid("intent_id")?,
+        ordinal,
+        operator_id: uuid("operator_id")?,
+        evidence_id: uuid("evidence_id")?,
+        decision,
+    })
 }
 
 fn options(args: &serde_json::Value) -> CliCoreResult<&serde_json::Map<String, serde_json::Value>> {

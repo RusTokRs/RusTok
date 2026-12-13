@@ -28,6 +28,11 @@ HTML alternative for scriptless SSR and ordinary browser navigation. It renders 
 validation remains enabled. POST authorization, CSRF, duplicate-write protection,
 validation and post/redirect/error recovery belong to the owner HTTP contract, not this UI crate.
 `FormInput` emits initial non-secret values and accepts an optional native datalist ID.
+Hidden fields (including owner-provided form tokens), textarea, color and range controls
+also render their initial values in the document. Password and file values must not be
+serialized into HTML. Interactive controls combine explicit disabled conditions with the
+pending form state, including controls placed directly inside the form.
+A default `ResetButton` works natively in document mode; interactive button callbacks require hydration.
 Do not use document GET for secrets or mutations. Interactive reset cannot unlock a pending submit.
 
 ## Components
@@ -51,7 +56,7 @@ Do not use document GET for secrets or mutations. Interactive reset cannot unloc
 - `<FormOtpInput value=... [length=6] [on_complete=...]>`: Split-cell 2FA / OTP verification code input.
 - `<FormHiddenInput value=... name=...>`: Hidden input for IDs, tokens, or fixed metadata.
 - `<FormTextarea value=... [on_input=...] [rows=3] [cols=...]>`: Multi-line text input.
-- `<FormSelect value=... options=... [placeholder=...] [multiple=false]>`: Dropdown select with SSR `selected` attribute support.
+- `<FormSelect value=... options=... [placeholder=...]>`: Dropdown select with SSR `selected` attribute support.
 - `<FormCheckbox checked=... [on_change=...] [label=...] [description=...]>`: Boolean checkbox with invalid state indicator.
 - `<FormSwitch checked=... [on_change=...] [label=...] [description=...]>`: iOS-style animated toggle switch with ARIA switch semantics.
 - `<FormRadioGroup value=... options=... [horizontal=false]>`: Accessible radio option group (`role="radiogroup"`).
@@ -126,7 +131,23 @@ pub fn PostEditor() -> impl IntoView {
 `DynamicForm` requires a caller-owned `state` signal. The submit handler must transition it
 to success or failure when its work finishes; otherwise the double-submit guard keeps the form
 disabled. The `DynamicFormPayload` contains scalar `values` and typed multiple `selections`. Multiple
-selections render as checkbox groups and are validated by the shared schema. Reset clears selections.
+selections render as checkbox groups and are validated by the shared schema. Reset restores the
+mount-time scalar values (including defaults for missing fields) and ordered selections.
+When a dirty tracker is supplied, interactive dynamic forms reconcile it against the
+mount-time payload after reactive updates, including externally controlled changes in
+Leptos. Reverting a scalar or ordered selection clears its dirty mark. Missing and empty
+selections compare equally; selection order is significant. The tracker is derived
+for this form and should not be shared with unrelated forms. A successful submission
+does not implicitly change the reset baseline; the owner remounts for a new saved baseline.
+For ordinary `Form`, input events mark fields modified; the owner remains responsible
+for comparing custom values and correlating async replies with the active request before
+applying completion state. The form guard alone does not fence responses after an
+owner-driven reset, record switch or remount.
+
+Remount the form for a new record or a new reset baseline. A default `ResetButton` dispatches
+the native reset event to `Form.on_reset`; a button-local callback is an explicit alternative.
+Interactive reset is blocked during submission, and clears form errors and dirty tracking
+before invoking the owner callback.
 File fields remain unsupported: they display a limitation message, are disabled, and block submission;
 use dedicated controls and an owner-defined typed upload/selection flow instead.
 Leptos `values` and `selections` are optional writable signals.
@@ -135,3 +156,30 @@ Leptos `values` and `selections` are optional writable signals.
 
 Standalone `FormFileInput` forwards its native change event via `on_change`; file handling and
 upload belong to the owning media/transport flow. This does not yet enable file fields in `DynamicForm`.
+
+## Native control semantics
+
+Checkboxes and switches use native checkbox inputs. The optional `value` prop supplies
+the checked submission value (HTML defaults to `on`); unchecked controls are omitted
+from native form data. Dynamic multi-select options use their actual option values.
+Switches support native required validation, and radio groups support native keyboard
+navigation and required validation. Supply a field-specific ID for repeated forms and
+an accessible group label (via `FormLabel` or `aria_label`); radio option IDs use the
+field ID and indexed suffixes. A password visibility button is keyboard reachable and
+disabled during submission, but changing visibility requires an interactive renderer.
+Browser-level keyboard and accessibility verification remains necessary.
+
+## Responsive forms
+
+Text inputs use mobile-first text sizing and a 44px minimum height on the default
+spacing scale; desktop density is preserved with responsive classes. Form actions
+stack on narrow screens and wrap at larger widths. Long messages can wrap without
+forcing the form wider than its container. Split OTP cells wrap, expose digit labels
+and use shared positional editing; full-code paste/autofill is not implemented.
+
+When rendering multiple dynamic forms with the same schema, pass a distinct stable
+`id_prefix` to each instance. This scopes visible and hidden control IDs, labels,
+errors and multi-select option IDs without changing the payload field names. Ordinary
+forms continue to use explicit `FormField.id` values for repeated field names.
+Prefixes must be valid DOM ID fragments and unique within the page. Browser verification
+in narrow dialogs, at high zoom and with touch input remains required.

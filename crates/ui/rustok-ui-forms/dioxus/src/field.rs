@@ -48,7 +48,7 @@ pub fn FormField(
     provide_context(FieldContext::new(name, field_id, form_ctx));
 
     let custom_class = class.unwrap_or_default();
-    let merged_class = format!("grid gap-2 {custom_class}").trim().to_string();
+    let merged_class = format!("grid min-w-0 gap-2 {custom_class}").trim().to_string();
 
     rsx! {
         div {
@@ -61,7 +61,7 @@ pub fn FormField(
 
 // ─── FormItem ───────────────────────────────────────────────────────────────
 
-/// Bare layout wrapper (`<div class="grid gap-2">`).
+/// Bare layout wrapper (`<div class="grid min-w-0 gap-2">`).
 ///
 /// Useful when you need the spacing without a `FieldContext`. Prefer
 /// `<FormField>` for fields that should show automatic error messages.
@@ -74,7 +74,7 @@ pub fn FormItem(
     children: Element,
 ) -> Element {
     let custom_class = class.unwrap_or_default();
-    let merged_class = format!("grid gap-2 {custom_class}").trim().to_string();
+    let merged_class = format!("grid min-w-0 gap-2 {custom_class}").trim().to_string();
 
     rsx! {
         div {
@@ -107,9 +107,10 @@ pub fn FormLabel(
 ) -> Element {
     let field = try_use_context::<FieldContext>();
     let for_attr = html_for.or_else(|| field.as_ref().map(|f| f.id.to_string()));
+    let label_id = field.as_ref().map(|f| format!("{}-label", f.id));
 
     let is_invalid = field.as_ref().map(|f| f.is_invalid()).unwrap_or(false);
-    let base = "text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70";
+    let base = "text-sm font-medium leading-snug [overflow-wrap:anywhere] peer-disabled:cursor-not-allowed peer-disabled:opacity-70";
     let error_class = if is_invalid { " text-destructive" } else { "" };
     let custom_class = class.unwrap_or_default();
     let label_class = format!("{base}{error_class} {custom_class}")
@@ -118,6 +119,7 @@ pub fn FormLabel(
 
     rsx! {
         label {
+            id: label_id,
             r#for: for_attr,
             "data-slot": "form-label",
             class: "{label_class}",
@@ -203,7 +205,7 @@ pub fn FormMessage(
     }
 
     let custom_class = class.unwrap_or_default();
-    let text_class = format!("text-destructive text-sm font-medium {custom_class}")
+    let text_class = format!("text-destructive text-sm font-medium [overflow-wrap:anywhere] {custom_class}")
         .trim()
         .to_string();
 
@@ -238,7 +240,7 @@ pub fn FormDescription(
     let desc_id = field_ctx.map(|f| format!("{}-description", f.id));
 
     let custom_class = class.unwrap_or_default();
-    let merged_class = format!("text-muted-foreground text-sm {custom_class}")
+    let merged_class = format!("text-muted-foreground text-sm [overflow-wrap:anywhere] {custom_class}")
         .trim()
         .to_string();
 
@@ -289,7 +291,7 @@ pub fn FormError(
     };
 
     let custom_class = class.unwrap_or_default();
-    let base = "rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-destructive text-sm relative flex items-start justify-between gap-3";
+    let base = "rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-destructive text-sm relative flex min-w-0 items-start justify-between gap-3";
     let merged_class = format!("{base} {custom_class}").trim().to_string();
 
     let has_dismiss = on_dismiss.is_some() || form_ctx.is_some();
@@ -300,7 +302,7 @@ pub fn FormError(
             "data-slot": "form-error",
             class: "{merged_class}",
             div {
-                class: "flex-1",
+                class: "min-w-0 flex-1 [overflow-wrap:anywhere]",
                 if let Some(ref t) = title {
                     div { class: "font-semibold mb-0.5", "{t}" }
                 }
@@ -310,7 +312,7 @@ pub fn FormError(
                 button {
                     r#type: "button",
                     "aria-label": "Dismiss error",
-                    class: "text-destructive/80 hover:text-destructive p-0.5 rounded transition outline-none",
+                    class: "inline-flex h-11 w-11 sm:h-8 sm:w-8 shrink-0 items-center justify-center text-destructive/80 hover:text-destructive rounded transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary",
                     onclick: move |_| {
                         if let Some(cb) = on_dismiss {
                             cb.call(());

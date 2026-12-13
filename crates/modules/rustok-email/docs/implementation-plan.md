@@ -261,3 +261,26 @@ row, independent of Outbox/Iggy failure budgets. The transport ACK confirms
 owner handoff/settlement, not SMTP success. No additional Email queue or
 transport retry configuration is introduced. Candidate listener and recovery
 worker must be selected together after the remaining activation gates.
+
+The candidate binding now uses the existing weak host runtime link, resolving
+an owning reference only for a delivery operation. Retaining the binding in
+its own runtime cannot create a reference cycle. Exact Email port validation
+and rendering failures are terminal proven nonacceptance rather than ambiguous
+SMTP outcomes; unknown provider failures remain quarantined. Regression source
+is authored and unrun. This hardening does not select production admission.
+
+The candidate dispatcher now records Auth recovery worker election before
+listener publication. Readiness retains the obligation when extensions or
+the handle disappear; late recovery-only binding and binding without the Auth
+module are rejected. Host-profile and sticky-readiness regression source is
+unrun. This does not activate the production writer or consumer.
+
+Password reset and public verification resend now share the host request lookup,
+corroborated original clock and generic preparation-error boundary. Resend no
+longer signs in the REST controller; registration and administrative verification
+reuse the same bounded preparation helper with an awaited post-commit clock
+observation. Inactive tenants also pass through the lookup timing mask. These
+callers still select the existing sender until the durable cutover gates pass;
+post-commit registration mail is not yet a durable effect. Regression source is
+unrun. The next change replaces the shared request/send boundary with Auth-owned
+intent admission, without changing transport DTOs or the email-change flow.

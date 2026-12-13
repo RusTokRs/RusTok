@@ -33,11 +33,11 @@ pub(crate) use recovery_worker::{RecoveryEmailWorkerHandle, spawn_recovery_email
 /// Candidate host binding. Deliberately not inserted into runtime extensions
 /// until the durable retry, retention and contract admission gates are closed.
 pub(crate) fn recovery_email_listener_binding(
-    ctx: ServerRuntimeContext,
+    ctx: &ServerRuntimeContext,
     config: crate::auth::AuthConfig,
 ) -> rustok_auth::recovery_email::RecoveryEmailListenerBinding {
     rustok_auth::recovery_email::RecoveryEmailListenerBinding(Arc::new(
-        recovery_delivery::ServerRecoveryEmailDelivery::new(ctx, config),
+        recovery_delivery::ServerRecoveryEmailDelivery::attached(ctx, config),
     ))
 }
 
@@ -1079,35 +1079,122 @@ pub fn spawn_email_change_notification_send(
     })
 }
 
-/// Best-effort verification email used by registration flows when the
-/// platform requires verified addresses. Failures are logged, never
-/// surfaced: the account exists and the resend endpoint stays available.
-pub fn spawn_email_verification(
+/// Common public-request boundary for both recovery purposes. Capture the
+/// corroborated clock before lookup, preserve the timing mask even when the
+/// tenant is inactive, and do not expose account-dependent preparation errors.
+pub(crate) async fn request_recovery_email_runtime(
     ctx: &ServerRuntimeContext,
     config: &crate::auth::AuthConfig,
-    user: &crate::models::users::Model,
+    tenant_id: Uuid,
+    address: &str,
+    locale: &str,
+    purpose: rustok_auth::recovery_email::RecoveryEmailPurpose,
+) -> std::result::Result<(), super::auth_lifecycle::AuthLifecycleError> {
+    use rustok_auth::recovery_email::RecoveryEmailPurpose;
+    use super::auth_lifecycle::AuthLifecycleError;
+    let requested_at = rustok_auth::application_clock::admit_now(ctx.db()).await?;
+    let tenant = tenant_rows::Entity::find_by_id(tenant_id)
+        .filter(tenant_rows::Column::IsActive.eq(true))
+        .one(ctx.db()).await.map_err(AuthLifecycleError::from)?;
+    let user = if tenant.is_some() {
+        users::Entity::find_by_email(ctx.db(), tenant_id, address.trim())
+            .await.map_err(AuthLifecycleError::from)?
+    } else {
+        None
+    };
+    crate::auth::mask_auth_lookup_timing().await.map_err(AuthLifecycleError::from)?;
+    let (Some(tenant), Some(user)) = (tenant, user.filter(users::Model::is_active)) else {
+        return Ok(());
+    };
+    match purpose {
+        RecoveryEmailPurpose::PasswordReset => {
+            let prepared = (|| {
+                let deadline = requested_at.checked_add_signed(
+                    chrono::Duration::seconds(PASSWORD_RESET_TOKEN_TTL_SECS as i64),
+                ).ok_or(Error::InternalServerError)?;
+                let token = crate::auth::encode_password_reset_token_bounded(
+                    config, &user, PASSWORD_RESET_TOKEN_TTL_SECS, Some(deadline),
+                )?;
+                let service = email_service_from_ctx(ctx, locale)?;
+                let url = password_reset_url(ctx, &token, &tenant.slug)?;
+                Ok::<_, Error>((service, url, token))
+            })();
+            match prepared {
+                Ok((service, url, token)) => {
+                    let _task = spawn_password_reset_email(ctx, service, user.email, url, config, token);
+                }
+                Err(_) => tracing::warn!(
+                    error_code = "password_reset_preparation_failed",
+                    "Password reset email could not be prepared"
+                ),
+            }
+        }
+        RecoveryEmailPurpose::EmailVerification => {
+            spawn_email_verification_at(ctx, config, &user, locale, requested_at);
+        }
+    }
+    Ok(())
+}
+
+/// Best-effort post-commit verification for registration and administrative
+/// account changes. Failure cannot undo an already committed account mutation.
+pub async fn spawn_email_verification(
+    ctx: &ServerRuntimeContext,
+    config: &crate::auth::AuthConfig,
+    user: &users::Model,
     locale: &str,
 ) {
     if !user.is_active() || user.is_email_verified() {
         return;
     }
-    let token = match crate::auth::encode_email_verification_token(
-        config,
-        user,
-        EMAIL_VERIFICATION_TOKEN_TTL_SECS,
+    let Ok(requested_at) = rustok_auth::application_clock::admit_now(ctx.db()).await else {
+        tracing::warn!(
+            error_code = "email_verification_clock_unavailable",
+            "Email verification request could not be admitted"
+        );
+        return;
+    };
+    spawn_email_verification_at(ctx, config, user, locale, requested_at);
+}
+
+fn prepare_verification_token(
+    config: &crate::auth::AuthConfig,
+    user: &users::Model,
+    requested_at: DateTime<Utc>,
+) -> Option<String> {
+    if !user.is_active() || user.is_email_verified() {
+        return None;
+    }
+    let deadline = requested_at.checked_add_signed(
+        chrono::Duration::seconds(EMAIL_VERIFICATION_TOKEN_TTL_SECS as i64),
+    )?;
+    match crate::auth::encode_email_verification_token_bounded(
+        config, user, EMAIL_VERIFICATION_TOKEN_TTL_SECS, Some(deadline),
     ) {
-        Ok(token) => token,
-        Err(_error) => {
+        Ok(token) => Some(token),
+        Err(_) => {
             tracing::warn!(
                 error_code = "email_verification_token_encode_failed",
                 "Failed to encode email verification token"
             );
-            return;
+            None
         }
+    }
+}
+
+fn spawn_email_verification_at(
+    ctx: &ServerRuntimeContext,
+    config: &crate::auth::AuthConfig,
+    user: &users::Model,
+    locale: &str,
+    requested_at: DateTime<Utc>,
+) {
+    let Some(token) = prepare_verification_token(config, user, requested_at) else {
+        return;
     };
     let email_service = match email_service_from_ctx(ctx, locale) {
         Ok(service) => service,
-        Err(_error) => {
+        Err(_) => {
             tracing::warn!(
                 error_code = "email_verification_sender_unavailable",
                 "Failed to prepare email verification sender"
@@ -1115,9 +1202,9 @@ pub fn spawn_email_verification(
             return;
         }
     };
-    let recipient = user.email.clone();
-    let _task =
-        spawn_email_verification_send(ctx, email_service, recipient, token, user.tenant_id, config);
+    let _task = spawn_email_verification_send(
+        ctx, email_service, user.email.clone(), token, user.tenant_id, config,
+    );
 }
 
 /// Build a localized built-in auth email sender from server runtime context.
@@ -1186,6 +1273,35 @@ pub fn email_service_from_ctx(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn verification_request_preserves_original_deadline_and_masks_signing_failure() {
+        use crate::models::{tenants, users};
+        use rustok_migrations::SqliteTestMigrator;
+        use rustok_test_utils::db::setup_test_db_with_migrations;
+        use sea_orm::ActiveModelTrait;
+
+        let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
+        let tenant = tenants::ActiveModel::new("Verification tenant", "verify-signing")
+            .insert(&db).await.unwrap();
+        let user = users::ActiveModel::new(tenant.id, "verify@example.com", "hash")
+            .insert(&db).await.unwrap();
+        let config = crate::auth::test_auth_config(
+            "verification-request-signing-failure-test-secret".to_string(),
+        );
+        let requested_at = Utc::now() - chrono::Duration::minutes(5);
+        let token = prepare_verification_token(&config, &user, requested_at)
+            .expect("healthy signer prepares a verification token");
+        let claims = crate::auth::decode_email_verification_token(&config, &token).unwrap();
+        assert_eq!(claims.expires_at.timestamp(),
+            requested_at.timestamp() + EMAIL_VERIFICATION_TOKEN_TTL_SECS as i64);
+        let expired = Utc::now() - chrono::Duration::days(2);
+        assert!(prepare_verification_token(&config, &user, expired).is_none());
+
+        let (unleased, _publisher) = config.into_cluster_jwt(1)
+            .expect("prepare runtime without granting a signing lease");
+        assert!(prepare_verification_token(&unleased, &user, requested_at).is_none());
+    }
 
     #[tokio::test]
     async fn auth_email_admission_fails_closed_on_timeout_or_denial() {

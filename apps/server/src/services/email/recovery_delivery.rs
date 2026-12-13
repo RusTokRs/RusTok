@@ -1,6 +1,7 @@
 //! Host composition of the Auth attempt and existing Email delivery port.
 //! Not installed by default; durable retry/retention admission is pending.
 use super::*;
+use crate::services::server_runtime_context::ServerRuntimeContextLink;
 use rustok_api::{PortActor, PortContext, PortError};
 use rustok_auth::recovery_email::{
     RecoveryEmailAttempt, RecoveryEmailDelivery, RecoveryEmailOutcome, RecoveryEmailPurpose,
@@ -33,20 +34,28 @@ impl EmailTemplateProvider for RecoveryTemplates {
 }
 
 pub(super) struct ServerRecoveryEmailDelivery {
-    ctx: ServerRuntimeContext,
+    ctx: ServerRuntimeContextLink,
     config: crate::auth::AuthConfig,
 }
 
 impl ServerRecoveryEmailDelivery {
-    pub(super) fn new(ctx: ServerRuntimeContext, config: crate::auth::AuthConfig) -> Self {
-        Self { ctx, config }
+    pub(super) fn attached(ctx: &ServerRuntimeContext, config: crate::auth::AuthConfig) -> Self {
+        Self {
+            ctx: ServerRuntimeContextLink::attached(ctx),
+            config,
+        }
     }
 
     async fn deliver_once(&self, attempt: &RecoveryEmailAttempt) -> RecoveryEmailOutcome {
         use RecoveryEmailOutcome::*;
         use RecoveryEmailPurpose::*;
 
-        let sender = match smtp_sender_from_ctx(&self.ctx) {
+        // A binding may be retained by the runtime it serves. Hold a strong
+        // reference only for this operation, not for the binding lifetime.
+        let Ok(ctx) = self.ctx.resolve() else {
+            return ProvenTemporaryRefusal;
+        };
+        let sender = match smtp_sender_from_ctx(&ctx) {
             Ok(Some(sender)) => sender,
             Ok(None) => return CancelledBeforeDispatch,
             Err(_) => return ProvenTemporaryRefusal,
@@ -55,7 +64,7 @@ impl ServerRecoveryEmailDelivery {
         // provider. No new configured SMTP backend or parallel connection pool.
         let service = EmailService::Smtp(Box::new((*sender).clone()
             .with_provider(Arc::new(RecoveryTemplates))));
-        let db = self.ctx.db();
+        let db = ctx.db();
         let tenant = match tenant_rows::Entity::find_by_id(attempt.tenant_id())
             .filter(tenant_rows::Column::IsActive.eq(true)).one(db).await
         {
@@ -82,7 +91,7 @@ impl ServerRecoveryEmailDelivery {
         let Ok(token) = token else { return ProvenTemporaryRefusal };
         let (template_id, vars, credential) = match attempt.purpose() {
             PasswordReset => {
-                let Ok(url) = password_reset_url(&self.ctx, &token, &tenant.slug) else {
+                let Ok(url) = password_reset_url(&ctx, &token, &tenant.slug) else {
                     return ProvenPermanentRefusal;
                 };
                 ("auth/password_reset", serde_json::json!({"reset_url": url}),
@@ -91,7 +100,7 @@ impl ServerRecoveryEmailDelivery {
                     })
             }
             EmailVerification => {
-                let Ok(url) = email_verification_url(&self.ctx, &token, &tenant.slug) else {
+                let Ok(url) = email_verification_url(&ctx, &token, &tenant.slug) else {
                     return ProvenPermanentRefusal;
                 };
                 ("auth/email_verification", serde_json::json!({
@@ -170,7 +179,14 @@ fn classify(result: std::result::Result<EmailDeliveryReceipt, PortError>) -> Rec
             "email.smtp_temporary_refusal" | "email.deadline_before_send"
                 | "auth.recovery_pre_dispatch_refusal" => ProvenTemporaryRefusal,
             "auth.recovery_attempt_cancelled" => CancelledBeforeDispatch,
-            "email.smtp_permanent_refusal" => ProvenPermanentRefusal,
+            "email.disabled" => CancelledBeforeDispatch,
+            // The Email port validates and renders before polling SMTP.
+            // These exact codes establish nonacceptance, not ambiguity.
+            "email.smtp_permanent_refusal" | "email.template_failed"
+                | "email.delivery_invalid" | "email.template_id_empty"
+                | "email.locale_empty" | "email.recipient_empty"
+                | "email.recipient_invalid" | "email.vars_invalid"
+                | "email.idempotency_required" => ProvenPermanentRefusal,
             // Never infer no effect from a generic retryable flag or timeout.
             _ => Unknown,
         }
@@ -182,6 +198,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn registered_binding_does_not_retain_its_own_runtime() {
+        let ctx = ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            crate::common::settings::RustokSettings::default(),
+        );
+        let link = ServerRuntimeContextLink::attached(&ctx);
+        let config = crate::auth::test_auth_config("recovery-binding-test".to_string());
+        let binding = recovery_email_listener_binding(&ctx, config);
+        ctx.shared_insert(binding.clone());
+        drop(ctx);
+        assert!(link.resolve().is_err());
+        drop(binding);
+    }
+
+    #[test]
     fn smtp_outcome_classification_is_conservative() {
         use RecoveryEmailOutcome::*;
         assert_eq!(classify(Ok(EmailDeliveryReceipt { accepted: true, provider_mode: EmailProviderMode::Smtp })), SmtpAccepted);
@@ -189,6 +220,15 @@ mod tests {
         assert_eq!(classify(Err(PortError::unavailable("email.smtp_temporary_refusal", "refused"))), ProvenTemporaryRefusal);
         assert_eq!(classify(Err(PortError::conflict("email.smtp_permanent_refusal", "refused"))), ProvenPermanentRefusal);
         assert_eq!(classify(Err(pre_dispatch_refusal())), ProvenTemporaryRefusal);
+        for code in [
+            "email.template_failed", "email.delivery_invalid", "email.template_id_empty",
+            "email.locale_empty", "email.recipient_empty", "email.recipient_invalid",
+            "email.vars_invalid", "email.idempotency_required",
+        ] {
+            assert_eq!(classify(Err(PortError::validation(code, "invalid"))), ProvenPermanentRefusal);
+        }
+        assert_eq!(classify(Err(PortError::unavailable("email.disabled", "disabled"))), CancelledBeforeDispatch);
+        assert_eq!(classify(Err(PortError::unavailable("email.delivery_failed", "unconfirmed"))), Unknown);
         assert_eq!(classify(Err(PortError::timeout("email.unknown", "unknown"))), Unknown);
         assert_eq!(classify(Err(PortError::conflict("email.smtp_outcome_unknown", "unknown"))), Unknown);
     }
