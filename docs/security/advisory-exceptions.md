@@ -189,11 +189,14 @@ waiver must also fail the gate.
 
 ```bash
 node scripts/verify/verify-advisory-exceptions.mjs
-cargo tree --locked -i rsa --workspace --all-features --target all
-cargo tree --locked -i atomic-polyfill --workspace --all-features --target all
+cargo metadata --locked --all-features --format-version 1 >/dev/null
 cargo deny check advisories --all-features
 cargo audit
 ```
+
+For removed packages such as `rsa` and `atomic-polyfill`, confirm absence from the validated
+lockfile. If `atomic-polyfill` is present, the Dependency Advisory Reachability workflow still
+requires empty inverse dependency trees across its target matrix.
 
 The preferred resolution is dependency remediation or removal, not extension of an exception.
 Any future exception requires a new dated approval, current dependency-path evidence and a

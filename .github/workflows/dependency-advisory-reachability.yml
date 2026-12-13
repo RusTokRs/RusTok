@@ -69,18 +69,27 @@ jobs:
           node scripts/verify/verify-dependency-feature-hygiene.mjs
           node scripts/verify/verify-advisory-exceptions.mjs
           node scripts/verify/verify-dependency-advisory-reachability-contract.mjs
-      - name: Verify ignored packages remain lockfile-only
+      - name: Verify atomic-polyfill is not build-reachable
         shell: bash
         run: |
           set -euo pipefail
-          grep -q '^name = "atomic-polyfill"$' Cargo.lock
+          if grep -qxF 'name = "atomic-polyfill"' Cargo.lock; then
+            echo "atomic-polyfill is in Cargo.lock; checking inverse trees"
+          else
+            grep_status=$?
+            if [ "$grep_status" -ne 1 ]; then
+              exit "$grep_status"
+            fi
+            echo "atomic-polyfill is absent from Cargo.lock"
+            exit 0
+          fi
 
           check_empty_tree() {
             local package=$1
             local target=$2
             local output="/tmp/${package}-${target}.tree"
             cargo tree --locked --workspace --all-features --target "$target" -i "$package" \
-              > "$output" 2> "/tmp/${package}-${target}.stderr"
+              > "$output"
             if [ -s "$output" ]; then
               cat "$output"
               echo "$package became build-reachable for target $target" >&2
