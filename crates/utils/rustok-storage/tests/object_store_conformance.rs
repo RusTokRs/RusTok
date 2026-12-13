@@ -7,7 +7,36 @@ use object_store::{ObjectStoreExt, PutMode, PutOptions, path::Path};
 use rustok_storage::{LocalStorageConfig, ObjectKey, ObjectScope, ObjectZone, StorageRuntime};
 use uuid::Uuid;
 
-type FenceResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;
+type FenceError = Box<dyn std::error::Error + Send + Sync>;
+type FenceResult = Result<(), FenceError>;
+
+fn multipart_failure(primary: FenceError, abort: object_store::Result<()>) -> FenceError {
+    match abort {
+        Ok(()) => primary,
+        Err(abort) => io::Error::other(format!(
+            "{primary}; aborting the multipart upload also failed: {abort}"
+        ))
+        .into(),
+    }
+}
+
+#[test]
+fn multipart_failure_reports_primary_and_abort_errors() {
+    let primary = || io::Error::other("part failed").into();
+    assert_eq!(
+        multipart_failure(primary(), Ok(())).to_string(),
+        "part failed"
+    );
+    let error = multipart_failure(
+        primary(),
+        Err(object_store::Error::Generic {
+            store: "test",
+            source: Box::new(io::Error::other("abort failed")),
+        }),
+    );
+    assert!(error.to_string().contains("part failed"));
+    assert!(error.to_string().contains("abort failed"));
+}
 
 async fn exercise_runtime(runtime: &StorageRuntime) -> FenceResult {
     let root = format!("storage-conformance/objects/tenants/{}/", Uuid::new_v4());
@@ -71,8 +100,7 @@ async fn exercise_runtime(runtime: &StorageRuntime) -> FenceResult {
         let tail = Bytes::from_static(b"multipart-tail");
         let mut upload = runtime.objects.put_multipart(&aborted).await?;
         if let Err(error) = upload.put_part(first_part.clone().into()).await {
-            let _ = upload.abort().await;
-            return Err(error.into());
+            return Err(multipart_failure(error.into(), upload.abort().await));
         }
         let hidden = matches!(
             runtime.objects.head(&aborted).await,
@@ -127,8 +155,7 @@ async fn exercise_runtime(runtime: &StorageRuntime) -> FenceResult {
         if let Err(error) = completed {
             // Completion can be ambiguous. Abort is best-effort; the common
             // cleanup below also removes any visible synthetic object.
-            let _ = upload.abort().await;
-            return Err(error);
+            return Err(multipart_failure(error, upload.abort().await));
         }
         let stored = runtime.objects.get(&multipart).await?.bytes().await?;
         if stored.len() != first_part.len() + tail.len()
