@@ -5317,6 +5317,20 @@ invariant violations. Detect with `rg -n 'validate_slug_selector|normalize_chann
 Category: typed read boundary; dimensions: identity, bounds, branch completeness.
 Regression sources authored, unrun.
 
+### P-CHANNEL-CATALOG-AUTH-SCOPE
+
+The Channel admin resource was tagged by tenant/page but not Auth generation;
+the rendering branch did not check even the tenant before binding its rows to
+current transport credentials. Capture the credential-free ready Auth generation
+and tenant alongside the result, refuse stale or unready catalogs and bind
+channel-name drafts and create receipts to the same scope. Never serialize the
+access token in the SSR resource. Local mutation callbacks must check busy at
+entry rather than rely on a disabled control, and shared action feedback must
+be mounted in every workspace. Detect with
+`rg -n 'catalog_scope_matches|auth_generation|busy.get_untracked' crates/modules/rustok-channel/admin/src`.
+Category: client scope; dimensions: identity, concurrency and transport feedback.
+Source regressions authored, unrun; cross-card coordination remains open.
+
 ### P-HOST-MUTATION-ADMISSION — Serialize workspace command admission and reconciliation
 
 - **Category:** UI lifecycle. **Failure:** per-card loading indicators did not prevent two callbacks sharing form state and owner revisions from dispatching concurrently; an old poll or an old-session receipt could publish after a command.

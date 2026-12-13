@@ -418,6 +418,9 @@ pub(super) fn PolicySetCard(
     });
     let on_rename = move |ev: SubmitEvent| {
         ev.prevent_default();
+        if busy.get_untracked() {
+            return;
+        }
         let (token, tenant, id, required, saved) = rename_ctx.get_value();
         let Some(payload) = crate::core::policy_set_rename_payload(
             &rename_name.get_untracked(),
@@ -467,6 +470,9 @@ pub(super) fn PolicySetCard(
                         variant=ButtonVariant::Outline
                         disabled=move || busy.get()
                         on_click=Box::new(move || {
+                            if busy.get_untracked() {
+                                return;
+                            }
                             busy.set(true);
                             set_feedback.set(None);
                             set_error.set(None);
@@ -630,6 +636,9 @@ pub(super) fn PolicySetCard(
                                                 size=Size::Xs
                                                 disabled=move || busy.get() || !can_move_up
                                                 on_click=Box::new(move || {
+                                                    if busy.get_untracked() {
+                                                        return;
+                                                    }
                                                     busy.set(true);
                                                     set_feedback.set(None);
                                                     set_error.set(None);
@@ -677,6 +686,9 @@ pub(super) fn PolicySetCard(
                                                 size=Size::Xs
                                                 disabled=move || busy.get() || !can_move_down
                                                 on_click=Box::new(move || {
+                                                    if busy.get_untracked() {
+                                                        return;
+                                                    }
                                                     busy.set(true);
                                                     set_feedback.set(None);
                                                     set_error.set(None);
@@ -724,6 +736,9 @@ pub(super) fn PolicySetCard(
                                                 size=Size::Xs
                                                 disabled=move || busy.get()
                                                 on_click=Box::new(move || {
+                                                    if busy.get_untracked() {
+                                                        return;
+                                                    }
                                                     busy.set(true);
                                                     set_feedback.set(None);
                                                     set_error.set(None);
@@ -787,6 +802,9 @@ pub(super) fn PolicySetCard(
                                                 class="text-destructive"
                                                 disabled=move || busy.get()
                                                 on_click=Box::new(move || {
+                                                    if busy.get_untracked() {
+                                                        return;
+                                                    }
                                                     busy.set(true);
                                                     set_feedback.set(None);
                                                     set_error.set(None);

@@ -65,6 +65,12 @@ pub fn ChannelAdmin() -> impl IntoView {
     let query_writer = use_route_query_writer();
     let token = rustok_auth_ui::ui::leptos::hooks::use_token();
     let tenant = rustok_auth_ui::ui::leptos::hooks::use_tenant();
+    let auth = rustok_auth_ui::ui::leptos::hooks::use_auth();
+    // Only a credential-free stamp may be returned in the SSR resource.
+    let auth_generation = Signal::derive(move || {
+        let scope = auth.client_scope();
+        scope.is_ready().then_some(scope.generation)
+    });
     let badge_label = t(ui_locale.as_deref(), "channel.badge", "Experimental Core");
     let title_label = t(ui_locale.as_deref(), "channel.title", "Channel Management");
     let subtitle_label = t(
@@ -123,6 +129,12 @@ pub fn ChannelAdmin() -> impl IntoView {
     let (refresh_nonce, set_refresh_nonce) = signal(0_u64);
     let (feedback, set_feedback) = signal(Option::<String>::None);
     let (error, set_error) = signal(Option::<String>::None);
+    Effect::new(move |_| {
+        // Feedback belongs to the observed authenticated tenant.
+        let _scope = (auth_generation.get(), tenant.get());
+        set_feedback.set(None);
+        set_error.set(None);
+    });
     let create_slug = RwSignal::new(String::new());
     let create_name = RwSignal::new(String::new());
     let create_busy = RwSignal::new(false);
@@ -141,25 +153,31 @@ pub fn ChannelAdmin() -> impl IntoView {
         )
     };
     let bootstrap = loaded_resource(
-        move || (token.get(), tenant.get(), refresh_nonce.get(), selection()),
-        move |(token_value, tenant_value, refresh, input)| async move {
-            let request = transport::fetch_bootstrap(token_value, tenant_value.clone(), input);
+        move || (token.get(), auth_generation.get(), tenant.get(), refresh_nonce.get(), selection()),
+        move |(token_value, generation, tenant_value, refresh, input)| async move {
+            let loaded = (generation, tenant_value.clone(), refresh, input);
+            if generation.is_none() {
+                return (loaded, None);
+            }
+            let request = transport::fetch_bootstrap(token_value, tenant_value, input);
             // Leptos polls browser resources on the JS thread. Keep fetch state
             // on that thread without changing the server's Resource semantics.
             #[cfg(target_arch = "wasm32")]
             let request = send_wrapper::SendWrapper::new(request);
-            ((tenant_value, refresh, input), request.await)
+            (loaded, Some(request.await))
         },
     );
     // Bind the non-empty draft to the catalog language and tenant observed when
     // typing began. A later resource refresh must not relabel an existing draft.
     let create_scope = Memo::new(move |_| {
-        let expected = (tenant.get(), refresh_nonce.get(), selection());
+        let expected = (auth_generation.get(), tenant.get(), refresh_nonce.get(), selection());
+        let generation = expected.0?;
         let (loaded, data) = bootstrap.get()?;
-        let data = data.ok()?;
+        let data = data?.ok()?;
         (loaded == expected && !data.exact_names.locale.is_empty()).then_some(
             crate::core::CreateNameScope {
-                tenant: loaded.0,
+                auth_generation: generation,
+                tenant: loaded.1,
                 locale: data.exact_names.locale,
             },
         )
@@ -181,15 +199,15 @@ pub fn ChannelAdmin() -> impl IntoView {
     let create_channel_query_writer = query_writer.clone();
 
     Effect::new(move |_| {
-        let expected = (tenant.get(), refresh_nonce.get(), selection());
+        let expected = (auth_generation.get(), tenant.get(), refresh_nonce.get(), selection());
         let selected_channel_id = selected_channel_query.get();
         let selected_policy_set_id = selected_policy_set_query.get();
         let selected_policy_rule_id = selected_policy_rule_query.get();
-        let Some((loaded, Ok(data))) = bootstrap.get() else {
+        let Some((loaded, Some(Ok(data)))) = bootstrap.get() else {
             return;
         };
         // A previous page is not evidence that a newly selected id is gone.
-        if loaded != expected {
+        if loaded != expected || expected.0.is_none() {
             return;
         }
         let mut updates = Vec::new();
@@ -234,6 +252,7 @@ pub fn ChannelAdmin() -> impl IntoView {
         };
         let expected_name_locale = scope.locale.clone();
         let draft_tenant = scope.tenant.clone();
+        let started_generation = Some(scope.auth_generation);
         create_busy.set(true);
         set_feedback.set(None);
         set_error.set(None);
@@ -243,9 +262,17 @@ pub fn ChannelAdmin() -> impl IntoView {
         spawn_local({
             let token_value = token.get_untracked();
             let tenant_value = draft_tenant;
+            let started_tenant = tenant_value.clone();
             let slug = create_slug.get_untracked();
             let name = create_name.get_untracked();
             async move {
+                if auth_generation.try_get_untracked() != Some(started_generation)
+                    || tenant.try_get_untracked() != Some(started_tenant.clone())
+                {
+                    // The mounted form may already have been disposed.
+                    let _ = create_busy.try_update(|busy| *busy = false);
+                    return;
+                }
                 let result = transport::create_channel(
                     token_value,
                     tenant_value,
@@ -259,6 +286,14 @@ pub fn ChannelAdmin() -> impl IntoView {
                 )
                 .await;
 
+                // A late receipt must not select a channel or clear a draft in
+                // another authenticated session or tenant.
+                if auth_generation.try_get_untracked() != Some(started_generation)
+                    || tenant.try_get_untracked() != Some(started_tenant)
+                {
+                    let _ = create_busy.try_update(|busy| *busy = false);
+                    return;
+                }
                 match result {
                     Ok(channel) => {
                         set_feedback.set(Some(crate::i18n::format(
@@ -328,6 +363,7 @@ pub fn ChannelAdmin() -> impl IntoView {
                                 aria_label=slug_label.clone()
                                 value=create_slug.read_only()
                                 set_value=create_slug.write_only()
+                                disabled=move || create_busy.get()
                             />
                             <Input
                                 placeholder=name_placeholder.clone()
@@ -351,25 +387,34 @@ pub fn ChannelAdmin() -> impl IntoView {
                                 format!("{name_language_label}: {}", scope.locale)
                             })}
                         </p>
-                        <Show when=move || feedback.get().is_some()>
-                            <Alert variant=AlertVariant::Success class="mt-4">
-                                {move || feedback.get().unwrap_or_default()}
-                            </Alert>
-                        </Show>
-                        <Show when=move || error.get().is_some()>
-                            <Alert variant=AlertVariant::Destructive class="mt-4">
-                                {move || error.get().unwrap_or_default()}
-                            </Alert>
-                        </Show>
                     </section>
                 }.into_any()
             } else {
                 ().into_any()
             }}
 
+            <Show when=move || feedback.get().is_some()>
+                <Alert variant=AlertVariant::Success>
+                    {move || feedback.get().unwrap_or_default()}
+                </Alert>
+            </Show>
+            <Show when=move || error.get().is_some()>
+                <Alert variant=AlertVariant::Destructive>
+                    {move || error.get().unwrap_or_default()}
+                </Alert>
+            </Show>
+
             <Suspense fallback=move || view! { <div class="h-48 animate-pulse rounded-2xl bg-muted"></div> }>
                 {move || {
-                    bootstrap.get().map(|(_, result)| match result {
+                    let generation = auth_generation.get();
+                    let current_tenant = tenant.get();
+                    bootstrap.get().and_then(|(loaded, result)| {
+                        // Keep the previous page during same-scope pagination,
+                        // never across an auth transition or tenant change.
+                        crate::core::catalog_scope_matches(
+                            loaded.0, loaded.1.as_deref(), generation, current_tenant.as_deref(),
+                        ).then_some(result).flatten()
+                    }).map(|result| match result {
                         Ok(bootstrap) => view! {
                             <div class="space-y-6">
                                 <RuntimeContext current_channel=bootstrap.current_channel />

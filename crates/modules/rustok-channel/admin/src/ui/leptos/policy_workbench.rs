@@ -67,18 +67,19 @@ pub(super) fn PolicyWorkbench(
         set_error.set(None);
         let (token, tenant, ui_locale, expected_name_locale) = create_policy_ctx.get_value();
         let policy_query_writer = policy_query_writer.clone();
+        let payload = CreateResolutionPolicySetPayload {
+            slug: create_slug.get_untracked(),
+            name: create_name.get_untracked(),
+            is_active: create_is_active.get_untracked(),
+            expected_name_locale: Some(expected_name_locale),
+        };
 
         spawn_local({
             async move {
                 let result = transport::create_resolution_policy_set(
                     token,
                     tenant,
-                    &CreateResolutionPolicySetPayload {
-                        slug: create_slug.get_untracked(),
-                        name: create_name.get_untracked(),
-                        is_active: create_is_active.get_untracked(),
-                        expected_name_locale: Some(expected_name_locale),
-                    },
+                    &payload,
                 )
                 .await;
 
@@ -162,6 +163,7 @@ pub(super) fn PolicyWorkbench(
                     placeholder=t(ui_locale.as_deref(), "channel.policies.slugPlaceholder", "policy slug")
                     value=create_slug.read_only()
                     set_value=create_slug.write_only()
+                    disabled=move || create_busy.get()
                 />
                 <Input
                     aria_label=t(ui_locale.as_deref(), "channel.policies.namePlaceholder", "policy set name")

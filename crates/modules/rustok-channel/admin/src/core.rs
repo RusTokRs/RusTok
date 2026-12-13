@@ -12,8 +12,21 @@ use crate::model::{
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CreateNameScope {
+    pub(crate) auth_generation: u64,
     pub(crate) tenant: Option<String>,
     pub(crate) locale: String,
+}
+
+/// A retained catalog belongs to the ready Auth generation and tenant that loaded it.
+pub(crate) fn catalog_scope_matches(
+    loaded_generation: Option<u64>,
+    loaded_tenant: Option<&str>,
+    current_generation: Option<u64>,
+    current_tenant: Option<&str>,
+) -> bool {
+    current_generation.is_some()
+        && loaded_generation == current_generation
+        && loaded_tenant == current_tenant
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1054,12 +1067,42 @@ mod tests {
     }
 
     #[test]
+    fn retained_catalog_never_crosses_auth_generation_or_tenant() {
+        assert!(catalog_scope_matches(Some(1), Some("one"), Some(1), Some("one")));
+        assert!(!catalog_scope_matches(Some(1), Some("one"), Some(2), Some("one")));
+        assert!(!catalog_scope_matches(Some(1), Some("one"), Some(1), Some("two")));
+        assert!(!catalog_scope_matches(Some(1), Some("one"), None, Some("one")));
+        assert!(!catalog_scope_matches(None, None, None, None));
+        assert!(catalog_scope_matches(Some(1), None, Some(1), None));
+    }
+
+    #[test]
+    fn name_draft_does_not_follow_an_auth_transition_in_the_same_tenant() {
+        let original = CreateNameScope {
+            auth_generation: 1,
+            tenant: Some("site".into()),
+            locale: "en".into(),
+        };
+        let changed = CreateNameScope { auth_generation: 2, ..original.clone() };
+        let mut draft = CreateNameDraft::default();
+        draft.observe("Name", Some(original.clone()));
+        draft.observe("Edited", Some(changed.clone()));
+        assert_eq!(draft.bound(), Some(&original));
+        assert_ne!(draft.bound(), Some(&changed));
+        draft.observe("", Some(changed.clone()));
+        draft.observe("New name", Some(changed.clone()));
+        assert_eq!(draft.bound(), Some(&changed));
+    }
+
+    #[test]
     fn new_name_draft_does_not_change_language_or_tenant_until_cleared() {
         let french = CreateNameScope {
+            auth_generation: 1,
             tenant: Some("first".into()),
             locale: "fr".into(),
         };
         let english = CreateNameScope {
+            auth_generation: 2,
             tenant: Some("second".into()),
             locale: "en".into(),
         };

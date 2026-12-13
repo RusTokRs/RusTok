@@ -432,6 +432,9 @@ pub(super) fn ChannelCard(
 
     let make_default_locale = ui_locale.clone();
     let make_default = move || {
+        if busy.get_untracked() {
+            return;
+        }
         busy.set(true);
         set_feedback.set(None);
         set_error.set(None);
@@ -482,6 +485,9 @@ pub(super) fn ChannelCard(
     let lifecycle_locale_toggle = ui_locale.clone();
     let lifecycle_locale_toggle_error = ui_locale.clone();
     let toggle_active = move || {
+        if busy.get_untracked() {
+            return;
+        }
         let token = lifecycle_token_toggle.clone();
         let tenant = lifecycle_tenant_toggle.clone();
         let channel_id = lifecycle_channel_toggle.clone();
@@ -542,6 +548,9 @@ pub(super) fn ChannelCard(
     });
     let submit_rename = Callback::new(move |ev: SubmitEvent| {
         ev.prevent_default();
+        if busy.get_untracked() {
+            return;
+        }
         let token = lifecycle_token_rename.clone();
         let tenant = lifecycle_tenant_rename.clone();
         let channel_id = lifecycle_channel_rename.clone();
@@ -584,6 +593,9 @@ pub(super) fn ChannelCard(
     let lifecycle_locale_delete = ui_locale.clone();
     let confirming_delete = RwSignal::new(false);
     let delete_channel_action = Callback::new(move |_: ()| {
+        if busy.get_untracked() {
+            return;
+        }
         let lifecycle_clear_query = lifecycle_clear_query.clone();
         let token = lifecycle_token_delete.clone();
         let tenant = lifecycle_tenant_delete.clone();
