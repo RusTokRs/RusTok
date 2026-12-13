@@ -162,9 +162,21 @@ The in-fixture [baseline probe](../../../../scripts/ci/probe-m7-direct-baseline.
 asserts that the mounted native and GraphQL first page returns the exact ordered
 cards, including fallback text, a real media reference and the expected null
 price for this no-Pricing topology. It writes the checked catalog and a separate
-facet result to `bounded-first-page.json`, with one HTTP duration and response
-body size per caller. These are loopback HTTP samples, not owner SQL or gRPC
-measurements, and they do not qualify a priced catalog or an alternative plan.
+facet result to `bounded-first-page.json`. In the same file,
+`loopback_http_profiles` contains three independent repetitions for each
+combination of caller (native or GraphQL), requested locale (`en` or `de`
+with owner fallback to `en`) and client concurrency (one or eight).
+Each repetition uses one warmup request per configured client, then 40
+measured requests. Every response must match the exact fixture. The report
+retains each request duration and response body size, elapsed wall time,
+throughput and per-repetition nearest-rank p50/p95. It does not report p99
+from 40 samples or average the percentiles across runs.
+
+These samples use the small unpriced fixture and the standalone Product
+topology. They characterize the mounted HTTP calls, not owner SQL, gRPC
+bytes, embedded Product latency, materialized queries, write costs or
+representative deployment capacity. They are one input to M9.1, not
+completion evidence for that step.
 
 ### Selected Direct profile — isolated run passed
 
