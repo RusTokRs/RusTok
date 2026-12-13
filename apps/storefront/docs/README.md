@@ -68,6 +68,7 @@ not implement a separate environment or URL normalization policy.
 - A changed enabled-module set remounts the provider's host composition so static page and
   slot selections cannot retain the previous policy. Identical sets do not invalidate the memo.
 - Generic storefront routes live under the `/modules/{route_segment}` and `/{locale}/modules/{route_segment}` families.
+- Optional Forum reaction composition awaits the Forum-owned engagement mode inside the selected subject's SSR resource. It does not read tenant settings directly or request policy/revisions for unselected subjects; failed policy reads omit only the optional reaction control.
 - The localized Forum topic route lives at `/{locale}/forum/t/{short_id}/{slug}` and delegates admission to `rustok-forum-storefront` before SSR. The host checks the canonical descriptor against the package's topic href builder (16 hexadecimal characters derived from the topic UUID), and preserves the encoded `reply` anchor on private no-store redirects without forwarding unrelated selectors.
 - The host selects the transport path by build/runtime profile: native `#[server]` for SSR/hydrate and GraphQL for headless/CSR.
 - Host routing contexts keep their native adapters separate: enabled-module resolution,

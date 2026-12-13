@@ -25,6 +25,8 @@ pub use transport::{
     mark_all_storefront_topics_read, mark_storefront_category_read, mark_storefront_topic_read,
     resolve_storefront_category_route, resolve_storefront_topic_route,
 };
+#[cfg(feature = "ssr")]
+pub use transport::forum_reactions_enabled_for_tenant;
 pub use ui::ForumView;
 
 #[cfg(test)]

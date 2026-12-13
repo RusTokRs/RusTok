@@ -58,6 +58,23 @@ pub(super) fn forum_settings_providers(
     }
 }
 
+/// Host composition hint from the same Forum owner policy used by engagement commands.
+/// Missing settings authority is not evidence that reactions are disabled.
+#[cfg(feature = "ssr")]
+pub async fn forum_reactions_enabled_for_tenant(
+    runtime: &rustok_api::HostRuntimeContext,
+    tenant_id: uuid::Uuid,
+) -> Result<bool, ServerFnError> {
+    let reader = runtime
+        .shared_get::<rustok_api::SharedStaticModuleSettingsReader>()
+        .ok_or_else(|| ServerFnError::new("Forum settings authority is unavailable"))?;
+    let providers = rustok_forum::ForumSettingsProviders::default().with_static_reader(reader);
+    rustok_forum::services::ForumEngagementMode::resolve(&providers, tenant_id)
+        .await
+        .map(|mode| mode.uses_reactions())
+        .map_err(|_| ServerFnError::new("Forum engagement policy is unavailable"))
+}
+
 #[cfg(feature = "ssr")]
 pub(super) fn forum_taxonomy_port(
     runtime: &rustok_api::HostRuntimeContext,

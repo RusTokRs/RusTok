@@ -28,7 +28,7 @@ const contract = JSON.parse(
 
 requireContains(
   appCargo,
-  'rustok-reactions-storefront = { path = "../../crates/modules/rustok-reactions-storefront", default-features = false, optional = true }',
+  'rustok-reactions-storefront = { path = "../../crates/modules/rustok-reactions/storefront", default-features = false, optional = true }',
   "Storefront host must own the optional Reactions presentation dependency",
 );
 requireContains(
@@ -73,8 +73,8 @@ requireContains(
 );
 requireContains(
   composition,
-  "useReactions",
-  "Forum topic reaction composition must read the Forum useReactions setting",
+  "rustok_forum_storefront::forum_reactions_enabled_for_tenant",
+  "Forum topic reaction composition must consume the Forum owner engagement policy",
 );
 requireContains(
   composition,
@@ -113,6 +113,9 @@ requireContains(
 );
 
 for (const forbidden of [
+  "LocalResource",
+  "TenantService",
+  "useReactions",
   "forumStorefrontTopicCurrentRevision",
   "GraphqlRequest",
   "reactionSnapshot",
