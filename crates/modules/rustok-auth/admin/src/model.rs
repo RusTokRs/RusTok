@@ -199,6 +199,14 @@ pub fn matches_user_identity(requested: &str, returned: &str) -> bool {
         .is_some_and(|id| uuid::Uuid::parse_str(returned).ok() == Some(id))
 }
 
+/// Evidence for one creation attempt: only definitive rejection permits retry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UserCreationFailure {
+    InvalidInput,
+    Rejected,
+    Unconfirmed,
+}
+
 pub fn confirm_user_creation(
     expected_email: &str,
     expected_role: Option<&UserRoleTarget>,

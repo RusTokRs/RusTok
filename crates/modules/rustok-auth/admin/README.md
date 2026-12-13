@@ -59,8 +59,11 @@ PEM, deployment paths or host credentials.
   Account creation freezes the submitted form on an unconfirmed response;
   closing it refreshes the directory when authorized. Native and GraphQL
   user-update receipts must also match an explicitly requested status.
-  The Leptos creation adapter currently loses typed rejection evidence, so
-  all dispatched errors require reconciliation rather than in-dialog replay.
+  Native creation preserves typed owner rejection in its result; direct CSR
+  creation uses shared GraphQL error metadata. Only recognized GraphQL owner
+  codes with explicit rejected outcome allow another submission. Missing receipts,
+  network, decode, preflight transport and internal failures remain
+  unconfirmed. No error-message parsing or automatic mutation retry is used.
   Mounted browser and Rust compilation evidence remain pending.
 - User creation and user details reject malformed role-choice responses on both
   transports. An authoritative empty list is not a failed read; an unavailable

@@ -18,8 +18,11 @@ does not create a package-local locale fallback.
 User administration receipt hardening is source-wired: Leptos creation
 requires reconciliation on uncertain outcomes, both Leptos update adapters
 check requested status, and Next Admin deactivation checks the returned
-identity and status. Typed definitive-rejection parity for Leptos creation,
-mounted failure-injection evidence and scoped compilation remain pending.
+identity and status. Leptos creation now distinguishes definitive owner
+rejection from unconfirmed outcomes on Native and direct GraphQL paths.
+GraphQL creation emits explicit rejection evidence only for non-internal
+owner failures; internal or missing receipts stay uncertain. Mounted
+failure-injection evidence and scoped compilation remain pending.
 
 The Leptos Auth profile exposes account name, the separate email-change flow
 and the host's admin language selector. Avatar and notification locale edits

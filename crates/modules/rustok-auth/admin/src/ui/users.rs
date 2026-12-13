@@ -16,7 +16,7 @@ use crate::core::{
     user_list_page_size, user_list_query_params, user_list_status,
 };
 use crate::i18n::t;
-use crate::model::{UserAdminScope, UserRoleChoice};
+use crate::model::{UserAdminScope, UserCreationFailure, UserRoleChoice};
 use crate::transport::{create_user, fetch_user_role_choices, fetch_users, user_creation_scope};
 use crate::ui::components::{Button, PageHeader};
 
@@ -546,8 +546,36 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
                     }
                     set_created.set(true);
                 }
-                Err(_) => {
-                    // Neither transport preserves a typed definitive rejection here.
+                Err(failure @ (UserCreationFailure::InvalidInput | UserCreationFailure::Rejected)) => {
+                    let message = match failure {
+                        UserCreationFailure::InvalidInput => t_local(
+                            "users.create.invalidInput",
+                            "The server rejected the submitted data. Check the email, password, role and status.",
+                        ),
+                        _ => t_local(
+                            "users.create.rejected",
+                            "The server rejected this request. Check your access and role selection.",
+                        ),
+                    };
+                    set_create_error.set(Some(message));
+                    if !new_role.get_untracked().is_empty() {
+                        set_new_role.set(String::new());
+                        set_role_choices.set(None);
+                        set_loading_choices.set(true);
+                        let choices = fetch_user_role_choices(
+                            intent.token.clone(),
+                            intent.tenant.clone(),
+                            intent.scope.clone(),
+                            None,
+                        )
+                        .await;
+                        if is_current(&intent) {
+                            set_role_choices.set(choices.ok());
+                            set_loading_choices.set(false);
+                        }
+                    }
+                }
+                Err(UserCreationFailure::Unconfirmed) => {
                     // A missing receipt cannot authorize a replay of account creation.
                     set_create_unconfirmed.set(true);
                     set_create_error.set(Some(if access.get_untracked().can_list {
