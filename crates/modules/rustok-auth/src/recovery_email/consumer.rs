@@ -133,7 +133,15 @@ impl RecoveryEmailListener {
             "SELECT tenant_id, id, created_at FROM auth_recovery_email_intents
              WHERE ((status = 'pending' AND (created_at <= $2 OR expires_at <= $1))
                  OR (status = 'retryable_refusal' AND (next_attempt_at <= $1 OR expires_at <= $1))
-                 OR (status = 'admitted' AND (attempt_started_at <= $3 OR expires_at <= $1)))"
+                 OR (status = 'admitted' AND (attempt_started_at <= $3 OR expires_at <= $1))
+                 OR (status IN ('pending', 'retryable_refusal') AND NOT EXISTS (
+                     SELECT 1 FROM users u JOIN tenants t ON t.id = u.tenant_id
+                     WHERE u.id = auth_recovery_email_intents.user_id
+                       AND u.tenant_id = auth_recovery_email_intents.tenant_id
+                       AND u.status = 'active' AND t.is_active = TRUE
+                       AND u.recovery_revision = auth_recovery_email_intents.recovery_revision
+                       AND (auth_recovery_email_intents.purpose = 'password_reset'
+                            OR u.email_verified_at IS NULL))))"
         );
         if let Some((created, id)) = cursor.after {
             sql.push_str(" AND (created_at > $4 OR (created_at = $4 AND id > $5))");
@@ -248,6 +256,31 @@ mod tests {
             )).await.unwrap().unwrap();
             assert_eq!(row.try_get::<i32>("", "attempt").unwrap(), ordinal);
             assert_eq!(row.try_get::<String>("", "status").unwrap(), "reconciliation_required");
+        }
+    }
+
+    #[tokio::test]
+    async fn recovery_cancels_newly_ineligible_work_without_waiting_for_retry_or_initial_grace() {
+        let (db, request) = fixture().await;
+        let tenant = request.tenant_id;
+        let publisher = TransactionalEventBus::new(Arc::new(TestPublisher { refuse_after_write: false }));
+        let pending = admit_recovery_email_intent(&db, &publisher, request.clone()).await.unwrap().unwrap();
+        let retry = admit_recovery_email_intent(&db, &publisher, request).await.unwrap().unwrap();
+        let envelope = ContractEventEnvelope::new_with_envelope_id(
+            retry, tenant, None, AuthRecoveryEmailEvent { intent_id: retry },
+        ).unwrap();
+        let delivery = Arc::new(RefusingDelivery(AtomicUsize::new(0)));
+        let listener = RecoveryEmailListener::new(db.clone(), RecoveryEmailListenerBinding(delivery.clone()));
+        assert!(listener.handle_contract(&envelope).await.is_ok());
+        db.execute_unprepared("UPDATE tenants SET is_active = FALSE").await.unwrap();
+        let mut cursor = RecoveryEmailRecoveryCursor::default();
+        assert!(listener.recover_one(&mut cursor).await.unwrap());
+        assert!(listener.recover_one(&mut cursor).await.unwrap());
+        assert!(!listener.recover_one(&mut cursor).await.unwrap());
+        assert_eq!(delivery.0.load(Ordering::SeqCst), 1);
+        for id in [pending, retry] {
+            assert!(matches!(claim_recovery_email_attempt(&db, tenant, id).await.unwrap(),
+                RecoveryEmailClaim::Closed(RecoveryEmailStatus::Cancelled)));
         }
     }
 

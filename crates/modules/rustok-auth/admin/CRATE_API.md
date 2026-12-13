@@ -77,3 +77,16 @@ away as if it succeeded.
   other sessions only; the client does not chain it to a current-session logout.
 
 OAuth native admin list, create, update, rotate and revoke now require the same expected tenant/session scope DTO as user admin. Update native clients and server together; this is an internal wire cutover, not a new GraphQL API. The owner still performs current authorization and transactional checks.
+
+## Public authentication form binding
+
+Login uses shared form fields and the shared submit button while retaining its existing
+native POST action and submit interception. Registration, reset, verification/resend,
+and invitation acceptance use `rustok-forms-leptos::Form` with `auto_submitting=false`:
+the existing owner callback validates and sets the pending state itself. Verification
+keeps one workspace value and two independent submit forms sharing one pending gate.
+Interactive forms use POST markup and require hydration; no new native mutation route
+is introduced. Passwords and recovery tokens are not emitted as initial HTML values;
+non-password tokens use `omit_initial_value`. Existing confirmation receipts, terminal
+link cleanup, session fences, request preparation and transport behavior are unchanged.
+Profile, Security and user/OAuth administration remain separate integration work.

@@ -132,7 +132,23 @@ pub fn PostEditor() -> Element {
 `DynamicForm` requires a caller-owned `state` signal. The submit handler must transition it
 to success or failure when its work finishes; otherwise the double-submit guard keeps the form
 disabled. The `DynamicFormPayload` contains scalar `values` and typed multiple `selections`. Multiple
-selections render as checkbox groups and are validated by the shared schema. Reset clears selections.
+selections render as checkbox groups and are validated by the shared schema. Reset restores the
+mount-time scalar values (including defaults for missing fields) and ordered selections.
+When a dirty tracker is supplied, interactive dynamic forms reconcile it against the
+mount-time payload after reactive updates, including externally controlled changes in
+Leptos. Reverting a scalar or ordered selection clears its dirty mark. Missing and empty
+selections compare equally; selection order is significant. The tracker is derived
+for this form and should not be shared with unrelated forms. A successful submission
+does not implicitly change the reset baseline; the owner remounts for a new saved baseline.
+For ordinary `Form`, input events mark fields modified; the owner remains responsible
+for comparing custom values and correlating async replies with the active request before
+applying completion state. The form guard alone does not fence responses after an
+owner-driven reset, record switch or remount.
+
+Remount the form for a new record or a new reset baseline. A default `ResetButton` dispatches
+the native reset event to `Form.on_reset`; a button-local callback is an explicit alternative.
+Interactive reset is blocked during submission, and clears form errors and dirty tracking
+before invoking the owner callback.
 File fields remain unsupported: they display a limitation message, are disabled, and block submission;
 use dedicated controls and an owner-defined typed upload/selection flow instead.
 Dioxus `initial_values` and `initial_selections` are copied on mount, not controlled by later parent changes.
@@ -140,3 +156,30 @@ Dioxus `initial_values` and `initial_selections` are copied on mount, not contro
 Standalone `FormFileInput` forwards its native `FormEvent` via `on_change`; callers can use
 `event.files()` and must route uploads through the owning media/transport flow. This does not yet
 enable file fields in `DynamicForm`.
+
+## Native control semantics
+
+Checkboxes and switches use native checkbox inputs. The optional `value` prop supplies
+the checked submission value (HTML defaults to `on`); unchecked controls are omitted
+from native form data. Dynamic multi-select options use their actual option values.
+Switches support native required validation, and radio groups support native keyboard
+navigation and required validation. Supply a field-specific ID for repeated forms and
+an accessible group label (via `FormLabel` or `aria_label`); radio option IDs use the
+field ID and indexed suffixes. A password visibility button is keyboard reachable and
+disabled during submission, but changing visibility requires an interactive renderer.
+Browser-level keyboard and accessibility verification remains necessary.
+
+## Responsive forms
+
+Text inputs use mobile-first text sizing and a 44px minimum height on the default
+spacing scale; desktop density is preserved with responsive classes. Form actions
+stack on narrow screens and wrap at larger widths. Long messages can wrap without
+forcing the form wider than its container. Split OTP cells wrap, expose digit labels
+and use shared positional editing; full-code paste/autofill is not implemented.
+
+When rendering multiple dynamic forms with the same schema, pass a distinct stable
+`id_prefix` to each instance. This scopes visible and hidden control IDs, labels,
+errors and multi-select option IDs without changing the payload field names. Ordinary
+forms continue to use explicit `FormField.id` values for repeated field names.
+Prefixes must be valid DOM ID fragments and unique within the page. Browser verification
+in narrow dialogs, at high zoom and with touch input remains required.

@@ -18,6 +18,7 @@ pub fn Button(
 
     view! {
         <button
+            type="button"
             class=merged_class
             on:click=move |ev| on_click.run(ev)
             disabled=move || disabled.get()

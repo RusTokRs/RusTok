@@ -9,7 +9,16 @@ use leptos::ev::Event;
 use leptos::prelude::*;
 use rustok_ui_forms::FieldOption;
 
-use crate::context::FieldContext;
+use crate::context::{FieldContext, FormContext};
+
+fn control_disabled(disabled: Option<Signal<bool>>, field: Option<FieldContext>) -> Signal<bool> {
+    let form = use_context::<FormContext>();
+    Signal::derive(move || {
+        disabled.is_some_and(|signal| signal.get())
+            || field.as_ref().is_some_and(|field| field.is_submitting())
+            || form.is_some_and(|form| form.state.get().is_submitting)
+    })
+}
 
 // ─── FormInput ─────────────────────────────────────────────────────────────
 
@@ -19,6 +28,10 @@ pub fn FormInput(
     /// Value signal.
     #[prop(into)]
     value: Signal<String>,
+    /// Suppress the initial value attribute in HTML for sensitive non-password fields.
+    /// The live DOM value remains controlled by the value signal.
+    #[prop(optional)]
+    omit_initial_value: bool,
     /// Callback on input.
     #[prop(optional, into)]
     on_input: Option<Callback<String>>,
@@ -43,7 +56,7 @@ pub fn FormInput(
     /// Placeholder text.
     #[prop(optional, into)]
     placeholder: Option<String>,
-    /// Disabled state. If omitted, disables automatically during form submission.
+    /// Additional disabled state. Form submission always disables the control.
     #[prop(optional, into)]
     disabled: Option<Signal<bool>>,
     /// Required attribute.
@@ -94,7 +107,10 @@ pub fn FormInput(
     let t = input_type.unwrap_or("text");
     // HTML must carry the initial value for document rendering, independently
     // of DOM property writes. Never serialize password or file values.
-    let initial_html_value = (!matches!(t, "password" | "file")).then(|| value.get_untracked());
+    let initial_html_value = (!omit_initial_value
+        && !t.eq_ignore_ascii_case("password")
+        && !t.eq_ignore_ascii_case("file"))
+        .then(|| value.get_untracked());
     let name_attr = name.or_else(|| field.as_ref().map(|f| f.name.clone()));
     let input_id = id.or_else(|| {
         field
@@ -103,16 +119,7 @@ pub fn FormInput(
             .or_else(|| name_attr.clone())
     });
 
-    let field_for_disabled = field.clone();
-    let is_disabled = Signal::derive(move || {
-        if let Some(sig) = disabled {
-            sig.get()
-        } else if let Some(ref f) = field_for_disabled {
-            f.is_submitting()
-        } else {
-            false
-        }
-    });
+    let is_disabled = control_disabled(disabled, field.clone());
 
     let field_for_invalid = field.clone();
     let is_invalid = Signal::derive(move || {
@@ -122,7 +129,7 @@ pub fn FormInput(
             .unwrap_or(false)
     });
 
-    let id_for_desc = input_id.clone();
+    let id_for_desc = field.as_ref().map(|f| f.id.clone()).or_else(|| input_id.clone());
     let aria_describedby_signal = move || {
         if let Some(ref explicit) = aria_describedby {
             return Some(explicit.clone());
@@ -136,7 +143,7 @@ pub fn FormInput(
         })
     };
 
-    let id_for_err = input_id.clone();
+    let id_for_err = field.as_ref().map(|f| f.id.clone()).or_else(|| input_id.clone());
     let aria_errormessage_signal = move || {
         if is_invalid.get() {
             id_for_err.as_ref().map(|n| format!("{n}-message"))
@@ -146,7 +153,7 @@ pub fn FormInput(
     };
 
     let input_class = move || {
-        let base = "w-full rounded-xl border bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground/60 outline-none transition disabled:cursor-not-allowed disabled:opacity-50";
+        let base = "min-w-0 w-full min-h-11 sm:min-h-9 rounded-xl border bg-background px-3 py-2 text-base sm:text-xs text-foreground placeholder:text-muted-foreground/60 outline-none transition disabled:cursor-not-allowed disabled:opacity-50";
         let state_border = if is_invalid.get() {
             "border-destructive text-destructive focus:border-destructive focus:ring-1 focus:ring-destructive/30"
         } else {
@@ -275,16 +282,7 @@ pub fn FormPasswordInput(
 
     let show_password = RwSignal::new(false);
 
-    let field_for_disabled = field.clone();
-    let is_disabled = Signal::derive(move || {
-        if let Some(sig) = disabled {
-            sig.get()
-        } else if let Some(ref f) = field_for_disabled {
-            f.is_submitting()
-        } else {
-            false
-        }
-    });
+    let is_disabled = control_disabled(disabled, field.clone());
 
     let field_for_invalid = field.clone();
     let is_invalid = Signal::derive(move || {
@@ -294,7 +292,7 @@ pub fn FormPasswordInput(
             .unwrap_or(false)
     });
 
-    let id_for_desc = input_id.clone();
+    let id_for_desc = field.as_ref().map(|f| f.id.clone()).or_else(|| input_id.clone());
     let aria_describedby_signal = move || {
         id_for_desc.as_ref().map(|n| {
             if is_invalid.get() {
@@ -329,11 +327,13 @@ pub fn FormPasswordInput(
     };
 
     let toggle_visibility = move |_| {
-        show_password.update(|v| *v = !*v);
+        if !is_disabled.get() {
+            show_password.update(|v| *v = !*v);
+        }
     };
 
     let input_class = move || {
-        let base = "w-full rounded-xl border bg-background pl-3 pr-10 py-2 text-xs text-foreground placeholder:text-muted-foreground/60 outline-none transition disabled:cursor-not-allowed disabled:opacity-50";
+        let base = "min-w-0 w-full min-h-11 sm:min-h-9 rounded-xl border bg-background pl-3 pr-12 py-2 text-base sm:text-xs text-foreground placeholder:text-muted-foreground/60 outline-none transition disabled:cursor-not-allowed disabled:opacity-50";
         let state_border = if is_invalid.get() {
             "border-destructive text-destructive focus:border-destructive focus:ring-1 focus:ring-destructive/30"
         } else {
@@ -347,7 +347,7 @@ pub fn FormPasswordInput(
     };
 
     view! {
-        <div class="relative flex items-center">
+        <div class="relative flex min-w-0 w-full items-center">
             <input
                 id=input_id
                 type=move || if show_password.get() { "text" } else { "password" }
@@ -367,10 +367,10 @@ pub fn FormPasswordInput(
             />
             <button
                 type="button"
-                tabindex="-1"
+                disabled=move || is_disabled.get()
                 on:click=toggle_visibility
                 aria-label=move || if show_password.get() { "Hide password" } else { "Show password" }
-                class="absolute right-2.5 p-1 text-muted-foreground hover:text-foreground transition rounded outline-none"
+                class="absolute right-0.5 inline-flex h-10 w-10 sm:h-8 sm:w-8 items-center justify-center text-muted-foreground hover:text-foreground transition rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50"
             >
                 {move || if show_password.get() {
                     view! {
@@ -445,6 +445,7 @@ pub fn FormNumberInput(
 
     FormInput(FormInputProps {
         value,
+        omit_initial_value: false,
         on_input,
         on_change,
         on_blur,
@@ -464,6 +465,7 @@ pub fn FormNumberInput(
         maxlength: None,
         pattern: None,
         autocomplete: None,
+        list: None,
         aria_label: None,
         aria_describedby: None,
         class,
@@ -506,21 +508,20 @@ pub fn FormSearchInput(
     let ph = placeholder.unwrap_or_else(|| "Search...".to_string());
 
     let field = use_context::<FieldContext>();
-    let is_disabled = Signal::derive(move || {
-        disabled.map(|signal| signal.get()).unwrap_or(false)
-            || field.as_ref().map(|f| f.is_submitting()).unwrap_or(false)
-    });
+    let is_disabled = control_disabled(disabled, field);
     let val = value;
     let has_value = Signal::derive(move || !val.get().is_empty());
 
     let on_clear_click = move |_| {
-        if let Some(cb) = on_clear {
-            cb.run(());
+        if !is_disabled.get_untracked() {
+            if let Some(cb) = on_clear {
+                cb.run(());
+            }
         }
     };
 
     view! {
-        <div class="relative flex items-center">
+        <div class="relative flex min-w-0 w-full items-center">
             <span class="absolute left-3 text-muted-foreground pointer-events-none">
                 <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
@@ -528,6 +529,7 @@ pub fn FormSearchInput(
             </span>
             {FormInput(FormInputProps {
                 value,
+                omit_initial_value: false,
                 on_input,
                 on_change: None,
                 on_blur: None,
@@ -547,17 +549,18 @@ pub fn FormSearchInput(
                 maxlength: None,
                 pattern: None,
                 autocomplete: None,
+                list: None,
                 aria_label: None,
                 aria_describedby: None,
-                class: format!("pl-8 pr-8 {class}"),
+                class: format!("pl-8 pr-12 {class}"),
             })}
-            {move || has_value.get().then(|| view! {
+            {move || (on_clear.is_some() && has_value.get()).then(|| view! {
                 <button
                     type="button"
                     on:click=on_clear_click
                     disabled=move || is_disabled.get()
                     aria-label="Clear search"
-                    class="absolute right-2.5 p-1 text-muted-foreground hover:text-foreground transition rounded"
+                    class="absolute right-0.5 inline-flex h-10 w-10 sm:h-8 sm:w-8 items-center justify-center text-muted-foreground hover:text-foreground transition rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50"
                 >
                     <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                         <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
@@ -589,6 +592,7 @@ pub fn FormHiddenInput(
             type="hidden"
             id=input_id
             name=name
+            value=value.get_untracked()
             prop:value=move || value.get()
         />
     }
@@ -662,16 +666,7 @@ pub fn FormTextarea(
     });
     let r = rows.unwrap_or(3);
 
-    let field_for_disabled = field.clone();
-    let is_disabled = Signal::derive(move || {
-        if let Some(sig) = disabled {
-            sig.get()
-        } else if let Some(ref f) = field_for_disabled {
-            f.is_submitting()
-        } else {
-            false
-        }
-    });
+    let is_disabled = control_disabled(disabled, field.clone());
 
     let field_for_invalid = field.clone();
     let is_invalid = Signal::derive(move || {
@@ -681,7 +676,7 @@ pub fn FormTextarea(
             .unwrap_or(false)
     });
 
-    let id_for_desc = textarea_id.clone();
+    let id_for_desc = field.as_ref().map(|f| f.id.clone()).or_else(|| textarea_id.clone());
     let aria_describedby_signal = move || {
         if let Some(ref explicit) = aria_describedby {
             return Some(explicit.clone());
@@ -695,7 +690,7 @@ pub fn FormTextarea(
         })
     };
 
-    let id_for_err = textarea_id.clone();
+    let id_for_err = field.as_ref().map(|f| f.id.clone()).or_else(|| textarea_id.clone());
     let aria_errormessage_signal = move || {
         if is_invalid.get() {
             id_for_err.as_ref().map(|n| format!("{n}-message"))
@@ -705,7 +700,7 @@ pub fn FormTextarea(
     };
 
     let textarea_class = move || {
-        let base = "w-full rounded-xl border bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground/60 outline-none transition resize-y disabled:cursor-not-allowed disabled:opacity-50";
+        let base = "min-w-0 w-full min-h-11 sm:min-h-9 rounded-xl border bg-background px-3 py-2 text-base sm:text-xs text-foreground placeholder:text-muted-foreground/60 outline-none transition resize-y disabled:cursor-not-allowed disabled:opacity-50";
         let state_border = if is_invalid.get() {
             "border-destructive text-destructive focus:border-destructive focus:ring-1 focus:ring-destructive/30"
         } else {
@@ -762,7 +757,7 @@ pub fn FormTextarea(
             aria-describedby=aria_describedby_signal
             aria-errormessage=aria_errormessage_signal
             class=textarea_class
-        />
+        >{value.get_untracked()}</textarea>
     }
 }
 
@@ -814,16 +809,7 @@ pub fn FormSelect(
             .or_else(|| name_attr.clone())
     });
 
-    let field_for_disabled = field.clone();
-    let is_disabled = Signal::derive(move || {
-        if let Some(sig) = disabled {
-            sig.get()
-        } else if let Some(ref f) = field_for_disabled {
-            f.is_submitting()
-        } else {
-            false
-        }
-    });
+    let is_disabled = control_disabled(disabled, field.clone());
 
     let field_for_invalid = field.clone();
     let is_invalid = Signal::derive(move || {
@@ -833,7 +819,7 @@ pub fn FormSelect(
             .unwrap_or(false)
     });
 
-    let id_for_desc = select_id.clone();
+    let id_for_desc = field.as_ref().map(|f| f.id.clone()).or_else(|| select_id.clone());
     let aria_describedby_signal = move || {
         if let Some(ref explicit) = aria_describedby {
             return Some(explicit.clone());
@@ -848,7 +834,7 @@ pub fn FormSelect(
     };
 
     let select_class = move || {
-        let base = "w-full rounded-xl border bg-background px-3 py-2 text-xs text-foreground outline-none transition disabled:cursor-not-allowed disabled:opacity-50";
+        let base = "min-w-0 w-full min-h-11 sm:min-h-9 rounded-xl border bg-background px-3 py-2 text-base sm:text-xs text-foreground outline-none transition disabled:cursor-not-allowed disabled:opacity-50";
         let state_border = if is_invalid.get() {
             "border-destructive text-destructive focus:border-destructive"
         } else {
@@ -928,6 +914,9 @@ pub fn FormCheckbox(
     /// Checked signal.
     #[prop(into)]
     checked: Signal<bool>,
+    /// Submitted HTML value when checked. Defaults to the native "on" value.
+    #[prop(optional, into)]
+    value: Option<String>,
     /// Callback on toggle.
     #[prop(optional, into)]
     on_change: Option<Callback<bool>>,
@@ -966,16 +955,7 @@ pub fn FormCheckbox(
             .or_else(|| name_attr.clone())
     });
 
-    let field_for_disabled = field.clone();
-    let is_disabled = Signal::derive(move || {
-        if let Some(sig) = disabled {
-            sig.get()
-        } else if let Some(ref f) = field_for_disabled {
-            f.is_submitting()
-        } else {
-            false
-        }
-    });
+    let is_disabled = control_disabled(disabled, field.clone());
 
     let field_for_invalid = field.clone();
     let is_invalid = Signal::derive(move || {
@@ -1019,7 +999,7 @@ pub fn FormCheckbox(
     };
 
     let checkbox_class = move || {
-        let base = "w-4 h-4 rounded text-primary focus:ring-primary/20 accent-primary cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 transition";
+        let base = "w-5 h-5 shrink-0 rounded text-primary focus:ring-primary/20 accent-primary cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 transition";
         let state_border = if is_invalid.get() {
             "border-destructive ring-1 ring-destructive/30"
         } else {
@@ -1029,11 +1009,12 @@ pub fn FormCheckbox(
     };
 
     view! {
-        <label class=format!("inline-flex items-start gap-2.5 cursor-pointer select-none text-xs text-foreground {class}")>
+        <label class=format!("inline-flex min-h-11 min-w-0 items-center gap-2.5 cursor-pointer select-none text-sm text-foreground {class}")>
             <input
                 id=input_id
                 type="checkbox"
                 name=name_attr
+                value=value
                 checked=move || checked.get()
                 prop:checked=move || checked.get()
                 on:change=on_change_handler
@@ -1044,8 +1025,8 @@ pub fn FormCheckbox(
                 aria-describedby=aria_describedby_signal
                 class=checkbox_class
             />
-            <div class="flex flex-col">
-                {label.map(|lbl| view! { <span class="font-medium leading-none">{lbl}</span> })}
+            <div class="min-w-0 flex flex-col [overflow-wrap:anywhere]">
+                {label.map(|lbl| view! { <span class="font-medium leading-snug">{lbl}</span> })}
                 {description.map(|desc| view! { <span class="text-muted-foreground text-[11px] mt-0.5">{desc}</span> })}
             </div>
         </label>
@@ -1060,13 +1041,16 @@ pub fn FormSwitch(
     /// Checked signal.
     #[prop(into)]
     checked: Signal<bool>,
+    /// Submitted HTML value when checked. Defaults to the native "on" value.
+    #[prop(optional, into)]
+    value: Option<String>,
     /// Callback on toggle.
     #[prop(optional, into)]
     on_change: Option<Callback<bool>>,
     /// Field name. Defaults to the enclosing `FormField` name if omitted.
     #[prop(optional, into)]
     name: Option<String>,
-    /// Switch button ID. Defaults to enclosing `FormField` ID if omitted.
+    /// Switch input ID. Defaults to enclosing `FormField` ID if omitted.
     #[prop(optional, into)]
     id: Option<String>,
     /// Label text rendered next to the switch.
@@ -1095,16 +1079,7 @@ pub fn FormSwitch(
             .or_else(|| name_attr.clone())
     });
 
-    let field_for_disabled = field.clone();
-    let is_disabled = Signal::derive(move || {
-        if let Some(sig) = disabled {
-            sig.get()
-        } else if let Some(ref f) = field_for_disabled {
-            f.is_submitting()
-        } else {
-            false
-        }
-    });
+    let is_disabled = control_disabled(disabled, field.clone());
 
     let field_for_invalid = field.clone();
     let is_invalid = Signal::derive(move || {
@@ -1114,7 +1089,7 @@ pub fn FormSwitch(
             .unwrap_or(false)
     });
 
-    let id_for_desc = switch_id.clone();
+    let id_for_desc = field.as_ref().map(|f| f.id.clone()).or_else(|| switch_id.clone());
     let aria_describedby_signal = move || {
         id_for_desc.as_ref().map(|n| {
             if is_invalid.get() {
@@ -1125,62 +1100,44 @@ pub fn FormSwitch(
         })
     };
 
-    let field_for_dirty = field;
-    let on_toggle = move |_| {
+    let on_toggle = move |ev: Event| {
         if !is_disabled.get() {
-            let next = !checked.get();
-            if let Some(ref f) = field_for_dirty {
+            if let Some(ref f) = field {
                 f.mark_dirty();
             }
             if let Some(cb) = on_change {
-                cb.run(next);
+                cb.run(event_target_checked(&ev));
             }
         }
     };
 
-    let on_label_toggle = on_toggle.clone();
-
     view! {
-        <div class=format!("inline-flex items-start gap-2.5 {class}")>
-            <button
+        <label class=format!("inline-flex min-h-11 min-w-0 items-center gap-2.5 cursor-pointer select-none {class}")>
+            <input
                 id=switch_id
-                type="button"
+                type="checkbox"
                 role="switch"
                 name=name_attr
-                aria-checked=move || if checked.get() { "true" } else { "false" }
-                aria-required=if required { "true" } else { "false" }
+                value=value
+                checked=move || checked.get()
+                prop:checked=move || checked.get()
+                required=required
+                disabled=move || is_disabled.get()
                 aria-invalid=move || if is_invalid.get() { "true" } else { "false" }
                 aria-describedby=aria_describedby_signal
-                disabled=move || is_disabled.get()
-                on:click=on_toggle
-                class=move || {
-                    let base = "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:cursor-not-allowed disabled:opacity-50";
-                    let state_color = if checked.get() {
-                        "bg-primary"
-                    } else if is_invalid.get() {
-                        "bg-destructive/30"
-                    } else {
-                        "bg-muted"
-                    };
-                    format!("{base} {state_color}")
-                }
-            >
-                <span
-                    class=move || {
-                        let base = "pointer-events-none inline-block h-3.5 w-3.5 transform rounded-full bg-background shadow-sm ring-0 transition duration-200 ease-in-out";
-                        if checked.get() {
-                            format!("{base} translate-x-4")
-                        } else {
-                            format!("{base} translate-x-0.5")
-                        }
-                    }
-                />
-            </button>
-            <div class="flex flex-col cursor-pointer select-none" on:click=on_label_toggle>
+                on:change=on_toggle
+                class="peer sr-only"
+            />
+            <span aria-hidden="true"
+                class="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full bg-muted border-2 border-transparent transition-colors peer-checked:bg-primary peer-focus-visible:ring-2 peer-focus-visible:ring-primary peer-disabled:opacity-50 peer-disabled:cursor-not-allowed after:content-[''] after:h-4 after:w-4 after:rounded-full after:bg-background after:shadow-sm after:transition-transform peer-checked:after:translate-x-5"
+                class:ring-1=move || is_invalid.get()
+                class:ring-destructive=move || is_invalid.get()
+            />
+            <span class="min-w-0 flex flex-col [overflow-wrap:anywhere]">
                 {label.map(|lbl| view! { <span class="text-xs font-medium text-foreground leading-none">{lbl}</span> })}
                 {description.map(|desc| view! { <span class="text-muted-foreground text-[11px] mt-0.5">{desc}</span> })}
-            </div>
-        </div>
+            </span>
+        </label>
     }
 }
 
@@ -1200,6 +1157,12 @@ pub fn FormRadioGroup(
     /// Radio group name. Defaults to the enclosing `FormField` name if omitted.
     #[prop(optional, into)]
     name: Option<String>,
+    /// Group HTML ID prefix. Defaults to the enclosing field ID.
+    #[prop(optional, into)]
+    id: Option<String>,
+    /// Accessible group name (otherwise uses the enclosing FormLabel or group name).
+    #[prop(optional, into)]
+    aria_label: Option<String>,
     /// Layout orientation: horizontal or vertical. Defaults to vertical.
     #[prop(optional)]
     horizontal: bool,
@@ -1219,16 +1182,7 @@ pub fn FormRadioGroup(
         .or_else(|| field.as_ref().map(|f| f.name.clone()))
         .unwrap_or_else(|| "radio_group".to_string());
 
-    let field_for_disabled = field.clone();
-    let is_disabled = Signal::derive(move || {
-        if let Some(sig) = disabled {
-            sig.get()
-        } else if let Some(ref f) = field_for_disabled {
-            f.is_submitting()
-        } else {
-            false
-        }
-    });
+    let is_disabled = control_disabled(disabled, field.clone());
 
     let field_for_invalid = field.clone();
     let is_invalid = Signal::derive(move || {
@@ -1238,7 +1192,15 @@ pub fn FormRadioGroup(
             .unwrap_or(false)
     });
 
-    let group_name_for_desc = group_name.clone();
+    let field_id = field.as_ref().map(|f| f.id.clone());
+    let group_id = id.or_else(|| field_id.clone()).unwrap_or_else(|| group_name.clone());
+    let group_labelledby = if aria_label.is_none() {
+        field_id.as_ref().map(|id| format!("{id}-label"))
+    } else {
+        None
+    };
+    let aria_label = aria_label.or_else(|| field_id.is_none().then(|| group_name.clone()));
+    let group_name_for_desc = field_id.unwrap_or_else(|| group_id.clone());
     let aria_describedby_signal = move || {
         if is_invalid.get() {
             Some(format!("{group_name_for_desc}-message"))
@@ -1258,14 +1220,17 @@ pub fn FormRadioGroup(
     view! {
         <div
             role="radiogroup"
+            aria-label=aria_label
+            aria-labelledby=group_labelledby
+            aria-required=if required { "true" } else { "false" }
             aria-invalid=move || if is_invalid.get() { "true" } else { "false" }
             aria-describedby=aria_describedby_signal
             class=format!("{layout_class} {class}")
         >
-            {options.into_iter().map(|opt| {
+            {options.into_iter().enumerate().map(|(index, opt)| {
                 let opt_val = opt.value.clone();
                 let opt_val_for_click = opt.value.clone();
-                let opt_id = format!("{}-{}", group_name, opt.value);
+                let opt_id = if index == 0 { group_id.clone() } else { format!("{group_id}-option-{index}") };
                 let is_checked = {
                     let opt_v = opt_val.clone();
                     let val = value;
@@ -1289,7 +1254,7 @@ pub fn FormRadioGroup(
                 view! {
                     <label
                         for=opt_id
-                        class="inline-flex items-center gap-2 cursor-pointer select-none text-xs text-foreground"
+                        class="inline-flex min-h-11 min-w-0 items-center gap-2 cursor-pointer select-none text-sm [overflow-wrap:anywhere] text-foreground"
                     >
                         <input
                             id=opt_input_id
@@ -1299,9 +1264,10 @@ pub fn FormRadioGroup(
                             checked=move || is_checked.get()
                             prop:checked=move || is_checked.get()
                             on:change=on_click
+                            aria-invalid=move || if is_invalid.get() { "true" } else { "false" }
                             required=required
                             disabled=move || is_disabled.get() || opt_disabled
-                            class="w-4 h-4 border-border text-primary focus:ring-primary/20 accent-primary cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+                            class="w-5 h-5 shrink-0 border-border text-primary focus:ring-primary/20 accent-primary cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
                         />
                         <span>{opt.label}</span>
                     </label>
@@ -1348,16 +1314,7 @@ pub fn FormColorInput(
             .or_else(|| name_attr.clone())
     });
 
-    let field_for_disabled = field.clone();
-    let is_disabled = Signal::derive(move || {
-        if let Some(sig) = disabled {
-            sig.get()
-        } else if let Some(ref f) = field_for_disabled {
-            f.is_submitting()
-        } else {
-            false
-        }
-    });
+    let is_disabled = control_disabled(disabled, field.clone());
 
     let field_for_dirty = field;
     let on_change_handler = move |ev: Event| {
@@ -1377,6 +1334,7 @@ pub fn FormColorInput(
                     id=input_id
                     type="color"
                     name=name_attr
+                    value=value.get_untracked()
                     prop:value=move || value.get()
                     on:change=on_change_handler
                     disabled=move || is_disabled.get()
@@ -1438,16 +1396,7 @@ pub fn FormRangeInput(
             .or_else(|| name_attr.clone())
     });
 
-    let field_for_disabled = field.clone();
-    let is_disabled = Signal::derive(move || {
-        if let Some(sig) = disabled {
-            sig.get()
-        } else if let Some(ref f) = field_for_disabled {
-            f.is_submitting()
-        } else {
-            false
-        }
-    });
+    let is_disabled = control_disabled(disabled, field.clone());
 
     let field_for_dirty = field;
     let on_input_handler = move |ev| {
@@ -1476,11 +1425,12 @@ pub fn FormRangeInput(
                     min=min.to_string()
                     max=max.to_string()
                     step=step.to_string()
+                    value=value.get_untracked()
                     prop:value=move || value.get()
                     on:input=on_input_handler
                     on:change=on_change_handler
                     disabled=move || is_disabled.get()
-                    class="w-full h-2 bg-muted rounded-lg appearance-none cursor-pointer accent-primary disabled:cursor-not-allowed disabled:opacity-50"
+                    class="min-w-0 w-full h-6 bg-muted rounded-lg appearance-none cursor-pointer accent-primary disabled:cursor-not-allowed disabled:opacity-50"
                 />
                 {show_value.then(|| view! {
                     <span class="min-w-[2.5rem] text-right font-mono text-xs font-semibold text-foreground">
@@ -1535,16 +1485,7 @@ pub fn FormOtpInput(
         .or_else(|| field.as_ref().map(|f| f.id.clone()))
         .unwrap_or_else(|| name_attr.clone());
 
-    let field_for_disabled = field.clone();
-    let is_disabled = Signal::derive(move || {
-        if let Some(sig) = disabled {
-            sig.get()
-        } else if let Some(ref f) = field_for_disabled {
-            f.is_submitting()
-        } else {
-            false
-        }
-    });
+    let is_disabled = control_disabled(disabled, field.clone());
 
     let field_for_invalid = field.clone();
     let is_invalid = Signal::derive(move || {
@@ -1554,27 +1495,15 @@ pub fn FormOtpInput(
             .unwrap_or(false)
     });
 
+    let desc_id = field.as_ref().map(|f| f.id.clone());
     let field_for_dirty = field;
     let on_digit_input = std::rc::Rc::new(move |idx: usize, ev: Event| {
-        let raw = event_target_value(&ev);
-        let digit = raw
-            .chars()
-            .rfind(|c| c.is_ascii_digit())
-            .map(|c| c.to_string())
-            .unwrap_or_default();
-
-        let current_val = value.get();
-        let mut chars: Vec<char> = current_val.chars().collect();
-        while chars.len() < length {
-            chars.push(' ');
-        }
-        if let Some(c) = digit.chars().next() {
-            chars[idx] = c;
-        } else {
-            chars[idx] = ' ';
-        }
-
-        let new_val: String = chars.into_iter().collect::<String>().trim_end().to_string();
+        if is_disabled.get_untracked() { return; }
+        let current_val = value.get_untracked();
+        let new_val = rustok_ui_forms::form_sanitizer::update_otp_digit(
+            &current_val, idx, &event_target_value(&ev), length,
+        );
+        if new_val == current_val { return; }
 
         if let Some(ref f) = field_for_dirty {
             f.mark_dirty();
@@ -1582,8 +1511,7 @@ pub fn FormOtpInput(
         if let Some(cb) = on_change {
             cb.run(new_val.clone());
         }
-        if new_val.len() == length
-            && !new_val.contains(' ')
+        if rustok_ui_forms::form_sanitizer::is_complete_otp(&new_val, length)
             && let Some(cb) = on_complete
         {
             cb.run(new_val);
@@ -1591,9 +1519,10 @@ pub fn FormOtpInput(
     });
 
     view! {
-        <div class=format!("flex items-center gap-2 {class}")>
+        <div class=format!("flex min-w-0 w-full flex-wrap items-center gap-1 sm:gap-2 {class}")>
             {(0..length).map(|idx| {
-                let cell_id = format!("{base_id}-{idx}");
+                let cell_id = if idx == 0 { base_id.clone() } else { format!("{base_id}-{idx}") };
+                let error_id = desc_id.clone();
                 let is_inv = is_invalid;
                 let val_sig = value;
                 let digit_val = move || {
@@ -1602,7 +1531,7 @@ pub fn FormOtpInput(
                 };
 
                 let cell_class = move || {
-                    let base = "w-10 h-12 text-center text-base font-mono font-bold rounded-xl border bg-background text-foreground outline-none transition disabled:cursor-not-allowed disabled:opacity-50";
+                    let base = "w-9 sm:w-10 h-12 min-w-0 text-center text-base font-mono font-bold rounded-xl border bg-background text-foreground outline-none transition disabled:cursor-not-allowed disabled:opacity-50";
                     let state_border = if is_inv.get() {
                         "border-destructive text-destructive focus:border-destructive focus:ring-1 focus:ring-destructive/30"
                     } else {
@@ -1619,6 +1548,9 @@ pub fn FormOtpInput(
                         inputmode="numeric"
                         pattern="[0-9]*"
                         maxlength="1"
+                        aria-label=format!("Digit {} of {}", idx + 1, length)
+                        aria-invalid=move || if is_inv.get() { "true" } else { "false" }
+                        aria-describedby=move || error_id.as_ref().filter(|_| is_inv.get()).map(|id| format!("{id}-message"))
                         name=format!("{name_attr}[{idx}]")
                         prop:value=digit_val
                         on:input=move |ev| on_input_fn(idx, ev)
@@ -1677,16 +1609,7 @@ pub fn FormFileInput(
             .or_else(|| name_attr.clone())
     });
 
-    let field_for_disabled = field.clone();
-    let is_disabled = Signal::derive(move || {
-        if let Some(sig) = disabled {
-            sig.get()
-        } else if let Some(ref f) = field_for_disabled {
-            f.is_submitting()
-        } else {
-            false
-        }
-    });
+    let is_disabled = control_disabled(disabled, field.clone());
 
     let field_for_invalid = field.clone();
     let is_invalid = Signal::derive(move || {
@@ -1696,7 +1619,7 @@ pub fn FormFileInput(
             .unwrap_or(false)
     });
 
-    let id_for_desc = input_id.clone();
+    let id_for_desc = field.as_ref().map(|f| f.id.clone()).or_else(|| input_id.clone());
     let aria_describedby = move || {
         id_for_desc.as_ref().map(|n| {
             if is_invalid.get() {
@@ -1708,7 +1631,7 @@ pub fn FormFileInput(
     };
 
     let file_class = move || {
-        let base = "w-full text-xs text-foreground file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-medium file:bg-primary/10 file:text-primary hover:file:bg-primary/20 file:cursor-pointer cursor-pointer border rounded-xl px-3 py-1.5 transition disabled:cursor-not-allowed disabled:opacity-50";
+        let base = "min-w-0 w-full min-h-11 sm:min-h-9 text-base sm:text-xs text-foreground file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-medium file:bg-primary/10 file:text-primary hover:file:bg-primary/20 file:cursor-pointer cursor-pointer border rounded-xl px-3 py-1.5 transition disabled:cursor-not-allowed disabled:opacity-50";
         let state_border = if is_invalid.get() {
             "border-destructive text-destructive"
         } else {
@@ -1793,13 +1716,77 @@ mod tests {
     }
 
     #[test]
+    fn sensitive_text_value_is_not_serialized_into_document_markup() {
+        let owner = Owner::new();
+        let html = owner.with(|| view! {
+            <FormInput name="token" value=Signal::derive(|| "private-token-value".to_string())
+                omit_initial_value=true />
+        }.to_html());
+        assert!(html.contains("name=\"token\""));
+        assert!(!html.contains("private-token-value"));
+    }
+
+    #[test]
     fn general_password_input_does_not_serialize_value() {
         let owner = Owner::new();
         let html = owner.with(|| view! {
-            <FormInput input_type="password" name="password"
-                value=Signal::derive(|| "must-not-appear".to_string()) />
+            <div>
+                <FormInput input_type="password" name="password"
+                    value=Signal::derive(|| "must-not-appear".to_string()) />
+                <FormInput input_type="PASSWORD" name="uppercase_password"
+                    value=Signal::derive(|| "must-not-appear".to_string()) />
+            </div>
         }.to_html());
         assert!(!html.contains("must-not-appear"));
+    }
+
+    #[test]
+    fn document_controls_preserve_initial_values_in_html() {
+        use crate::{DocumentForm, DocumentFormMethod};
+
+        let owner = Owner::new();
+        let html = owner.with(|| view! {
+            <DocumentForm method=DocumentFormMethod::Post action="/owner/submit">
+                <FormHiddenInput name="csrf" value=Signal::derive(|| "form-token".to_string()) />
+                <FormTextarea name="notes" value=Signal::derive(|| "restored notes".to_string()) />
+                <FormColorInput name="color" value=Signal::derive(|| "#123456".to_string()) />
+                <FormRangeInput name="range" value=Signal::derive(|| "25".to_string()) />
+            </DocumentForm>
+        }.to_html());
+
+        for (name, value) in [("csrf", "form-token"), ("color", "#123456"), ("range", "25")] {
+            let input = html.split('<').find(|tag| {
+                tag.starts_with("input ") && tag.contains(&format!("name=\"{name}\""))
+            }).expect("input must be rendered");
+            assert!(input.contains(&format!("value=\"{value}\"")), "{input}");
+        }
+        let textarea = html.split("</textarea>").next().expect("textarea must render");
+        assert!(textarea.contains("restored notes"));
+    }
+
+    #[test]
+    fn explicit_enabled_state_cannot_override_pending_form_submission() {
+        use crate::{Form, FormField};
+
+        let owner = Owner::new();
+        let html = owner.with(|| {
+            let state = RwSignal::new(FormState::submitting());
+            view! {
+                <Form state=state on_submit=Callback::new(|()| ())>
+                    <FormField name="scoped">
+                        <FormInput value=Signal::derive(String::new) disabled=Signal::derive(|| false) />
+                    </FormField>
+                    <FormInput name="direct" value=Signal::derive(String::new) disabled=Signal::derive(|| false) />
+                </Form>
+            }.to_html()
+        });
+
+        for name in ["scoped", "direct"] {
+            let input = html.split('<').find(|tag| {
+                tag.starts_with("input ") && tag.contains(&format!("name=\"{name}\""))
+            }).expect("input must be rendered");
+            assert!(input.contains(" disabled"), "{input}");
+        }
     }
 
     #[test]
@@ -1824,6 +1811,8 @@ mod tests {
         assert!(html.contains("type=\"password\""));
         assert!(html.contains("id=\"password\""));
         assert!(html.contains("aria-label=\"Show password\""));
+        assert!(!html.contains("tabindex=\"-1\""));
+        assert!(!html.contains("secret"));
     }
 
     #[test]
@@ -1922,8 +1911,26 @@ mod tests {
         assert!(html.contains("I agree to terms"));
 
         assert!(html.contains("role=\"switch\""));
-        assert!(html.contains("aria-checked=\"true\""));
+        assert!(html.contains("name=\"notifications\""));
+        assert!(!html.contains("type=\"button\""));
         assert!(html.contains("Enable notifications"));
+    }
+
+    #[test]
+    fn native_document_boolean_controls_submit_explicit_values() {
+        use crate::{DocumentForm, DocumentFormMethod};
+        let owner = Owner::new();
+        let html = owner.with(|| view! {
+            <DocumentForm method=DocumentFormMethod::Get action="/search">
+                <FormCheckbox name="tags" value="rust" checked=Signal::derive(|| true) label="Rust" />
+                <FormSwitch name="enabled" value="true" checked=Signal::derive(|| true) required=true label="Enabled" />
+            </DocumentForm>
+        }.to_html());
+        assert!(html.contains("value=\"rust\""));
+        assert!(html.contains("value=\"true\""));
+        assert!(html.contains("role=\"switch\""));
+        assert!(html.contains("required"));
+        assert_eq!(html.matches("type=\"checkbox\"").count(), 2);
     }
 
     #[test]
@@ -1952,7 +1959,7 @@ mod tests {
 
         assert!(html.contains("role=\"radiogroup\""));
         assert!(html.contains("name=\"theme\""));
-        assert!(html.contains("id=\"theme-dark\""));
+        assert!(html.contains("id=\"theme-option-1\""));
         assert!(html.contains("value=\"dark\" checked"));
         assert!(html.contains("Dark"));
     }
@@ -2011,5 +2018,7 @@ mod tests {
 
         assert!(html.contains("name=\"code[0]\""));
         assert!(html.contains("name=\"code[5]\""));
+        assert!(html.contains("aria-label=\"Digit 1 of 6\""));
+        assert!(html.contains("id=\"code\""));
     }
 }

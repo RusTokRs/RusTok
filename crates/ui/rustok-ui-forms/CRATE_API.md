@@ -23,8 +23,8 @@
 - `FieldKind`: Enum of supported field kinds (`Text`, `Email`, `Password`, `Number`, `Select`, `Checkbox`, `Radio`, `Textarea`, `Date`, etc.).
 - `FieldConstraints`: Bounds on length, range, requiredness, and patterns.
 - `FieldOption`: Value, label, and disabled state for select/radio controls.
-- `FormSchema`: Collection of field descriptors for declarative schema-driven forms. `validate_json` requires an object; `validate_dynamic_form` validates `DynamicFormPayload` scalar and multiple-selection values and rejects file fields until file transport exists.
-- `DirtyTracker`: Set-based dirty state tracker.
+- `FormSchema`: Collection of field descriptors for declarative schema-driven forms. `initial_dynamic_payload` fills missing scalar defaults while retaining caller values and ordered selections as the reset baseline; `validate_json` requires an object; `validate_dynamic_form` validates `DynamicFormPayload` scalar and multiple-selection values and rejects file fields until file transport exists.
+- `DirtyTracker`: Set-based dirty state tracker. `DynamicFormPayload::dirty_fields` derives the tracker by comparing current scalars and ordered selections to an initial snapshot, treating absent and empty selections equally.
 - `FormStepTracker`: Multi-step form/wizard navigation tracker.
 
 ### Public Modules & Utilities
@@ -46,3 +46,5 @@
   - `regex`: Custom pattern constraints.
   - `url`: HTTP(S) URL parsing (not an SSRF safety check).
 - **Zero Internal RusToK Dependencies**: `rustok-ui-forms` depends on no other RusToK internal crate, making it universally reusable across server, client, CLI, and test runners.
+
+`form_sanitizer::update_otp_digit` and `is_complete_otp` provide shared numeric split-code editing and completeness checks without framework dependencies.

@@ -801,9 +801,9 @@ pub(crate) fn additional_runtime_worker_snapshots(
         },
         RuntimeWorkerSnapshot {
             name: "auth_recovery_email_recovery",
-            required: local && ctx.shared_get::<std::sync::Arc<rustok_core::ModuleRuntimeExtensions>>()
-                .is_some_and(|extensions| extensions
-                    .get::<rustok_auth::recovery_email::RecoveryEmailListenerBinding>().is_some()),
+            required: local && ctx.runtime_worker_required::<
+                crate::services::email::RecoveryEmailWorkerHandle,
+            >(),
             finished: ctx.shared_map::<crate::services::email::RecoveryEmailWorkerHandle, _>(
                 crate::services::email::RecoveryEmailWorkerHandle::is_finished,
             ),
@@ -1666,9 +1666,7 @@ async fn drain_runtime_workers(
         }
     };
 
-    // Auth sends are request-spawned, not startup-owned. Their registry retains
-    // task ownership after HTTP callers discard JoinHandles, and closes new
-    // admission while allowing a bounded grace period for accepted sends.
+    // The Core Auth recovery worker is started through the dispatcher gate.
     let auth_recovery_email_drain = async {
         if let Some(worker) =
             crate::services::module_event_dispatcher::take_dispatcher_started_worker_for_shutdown::<
@@ -1679,6 +1677,9 @@ async fn drain_runtime_workers(
             failures.record("Auth recovery email recovery");
         }
     };
+    // Auth sends are request-spawned, not startup-owned. Their registry retains
+    // task ownership after HTTP callers discard JoinHandles, and closes new
+    // admission while allowing a bounded grace period for accepted sends.
     let auth_email_drain = async {
         if !crate::services::email::drain_auth_email_tasks(runtime_ctx).await {
             failures.record("auth email drain");
@@ -2507,15 +2508,6 @@ fn drain_runtime_worker_tasks(
 /// Drain module-owned workers after broadcasting the shutdown signal. The
 /// timeout mirrors host worker drains; durable recovery state survives a
 /// process exit even if a provider or database call is still blocked.
-#[cfg(any(
-    test,
-    feature = "mod-order",
-    feature = "commerce-marketplace-financial",
-    feature = "mod-payment",
-    feature = "mod-product",
-    feature = "mod-notifications",
-    feature = "mod-forum"
-))]
 fn await_module_worker_shutdown(
     worker: &'static str,
     task: JoinHandle<()>,
@@ -2523,15 +2515,6 @@ fn await_module_worker_shutdown(
     await_module_worker_shutdown_with_timeout(worker, task, Duration::from_secs(5))
 }
 
-#[cfg(any(
-    test,
-    feature = "mod-order",
-    feature = "commerce-marketplace-financial",
-    feature = "mod-payment",
-    feature = "mod-product",
-    feature = "mod-notifications",
-    feature = "mod-forum"
-))]
 fn await_module_worker_shutdown_with_timeout(
     worker: &'static str,
     task: JoinHandle<()>,
@@ -2619,6 +2602,8 @@ fn auth_retention_removed_artifacts(
         || purge.invite_consumptions > 0
         || purge.invites > 0
         || purge.email_change_requests > 0
+        || purge.recovery_email_intents > 0
+        || purge.recovery_email_cancelled > 0
         || purge.oauth_tokens > 0
         || purge.oauth_authorization_codes > 0
 }
@@ -2654,6 +2639,8 @@ async fn auth_retention_loop(
                     invite_consumptions = purge.invite_consumptions,
                     invites = purge.invites,
                     email_change_requests = purge.email_change_requests,
+                    recovery_email_intents = purge.recovery_email_intents,
+                    recovery_email_cancelled = purge.recovery_email_cancelled,
                     oauth_tokens = purge.oauth_tokens,
                     oauth_authorization_codes = purge.oauth_authorization_codes,
                     "Purged expired auth artifacts past retention"
@@ -3336,6 +3323,23 @@ mod tests {
         assert!(snapshot().required);
     }
 
+    #[test]
+    fn elected_auth_recovery_email_worker_remains_required_without_binding_or_handle() {
+        use crate::services::email::RecoveryEmailWorkerHandle;
+        use crate::common::settings::RuntimeHostMode;
+        let mut settings = RustokSettings::default();
+        settings.runtime.host_mode = RuntimeHostMode::Full;
+        let ctx = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
+        let snapshot = || super::additional_runtime_worker_snapshots(&ctx)
+            .into_iter()
+            .find(|worker| worker.name == "auth_recovery_email_recovery")
+            .unwrap();
+        assert!(!snapshot().required);
+        ctx.require_runtime_worker::<RecoveryEmailWorkerHandle>();
+        assert!(snapshot().required);
+        assert_eq!(snapshot().finished, None);
+    }
+
     #[tokio::test]
     async fn additional_workers_respect_host_modes_and_auth_retention_config() {
         use super::additional_runtime_worker_snapshots;
@@ -3368,6 +3372,7 @@ mod tests {
                         | "comments_schedule_audit_handoff"
                         | "paid_order_create_label"
                         | "marketplace_financial_recovery"
+                        | "auth_recovery_email_recovery"
                         | "event_forwarder"
                 );
                 let required = match worker.name {
