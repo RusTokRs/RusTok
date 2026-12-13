@@ -9,13 +9,17 @@ status: verified
 
 # Fluid Frontend Architecture for RusTok
 
-Fluid Frontend Architecture (FFA) is a proposed RusTok architectural model for
-portable web frontends, where the same frontend can operate both as an
-embedded monolithic runtime and as a separate headless client without rewriting the UI layer.
+Fluid Frontend Architecture (FFA) applies the
+[contract-first model](../architecture/overview.md#contract-first-fluid-architecture)
+to Rust UI packages. The core, model and transport facade serve the supported
+Leptos configurations. Switching between embedded and headless deployment
+changes the adapter. Backend placement is a separate choice.
 
-The key idea of FFA: `headless` describes a deployment topology, not the identity
-of the frontend application. What changes is the transport and runtime boundary, but not the components,
-routing, state management, and user logic.
+Next.js implements its own React surfaces using published GraphQL or REST
+operations. Verify equivalent features, routes, actions, localization and
+access constraints in supported clients. The [UI package contract](../UI/module-package-architecture.md)
+defines the current implementation boundary. Examples below illustrate
+topologies and do not certify individual deployments.
 
 ## Context
 

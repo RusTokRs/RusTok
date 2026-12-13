@@ -85,7 +85,7 @@ that every feature has equivalent controls.
 | Channel visibility | Editable | Editable | Empty allowlist is unrestricted across public channels |
 | Scheduled publication | RFC3339 editor for create/draft | Local-time editor for create/draft | Backend owns publish timing and state transitions |
 | Featured image | Editable URL | Editable URL | Absolute HTTP(S) or safe root-relative URLs |
-| SEO | Blog-localized fields plus explicit owner SEO panel | Blog-localized SEO fields | Effective SEO composes base copy and explicit overrides |
+| SEO | Blog-localized fields plus explicit owner SEO panel | Blog-localized SEO fields | Effective SEO composes base copy and explicit overrides. [Shared editor and availability work](../../crates/modules/rustok-seo/docs/implementation-plan.md#owner-editor-cutover). |
 | Comments moderation | Yes | Yes | Comments owner gates permissions, availability, retention |
 | Pin / unpin published posts | Yes | Yes | Only published posts may be pinned; pinned draft/archive rows may be unpinned |
 | Preview tokens | No direct controls | No direct controls | Canonical Blog owner create/revoke operations exist |

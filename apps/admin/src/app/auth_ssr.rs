@@ -8,7 +8,7 @@ use rustok_auth_ui::ui::leptos::{
     ServerAuthSnapshot,
     ssr::{
         SnapshotTenant, apply_snapshot_cookie, is_document_navigation, is_non_speculative_get,
-        mark_private, verified_snapshot_from_headers,
+        is_same_origin_rpc, mark_private, verified_snapshot_from_headers,
     },
 };
 
@@ -69,6 +69,11 @@ fn request_needs_snapshot(method: &Method, path: &str, headers: &HeaderMap) -> b
             .iter()
             .any(|prefix| path.starts_with(prefix))
     {
+        return false;
+    }
+    // Do not rotate a browser credential before a cross-origin or ambiguous
+    // POST is rejected. Handler-specific form/CSRF admission remains mandatory.
+    if method == Method::POST && !is_same_origin_rpc(headers) {
         return false;
     }
     // The Pages native form consumes a verified browser session and its CSRF token.
@@ -303,6 +308,7 @@ mod tests {
             &headers
         ));
         headers.remove("sec-purpose");
+        headers.insert("sec-fetch-site", HeaderValue::from_static("same-origin"));
         assert!(request_needs_snapshot(
             &Method::POST,
             "/api/admin/pages/123/builder/intents",
@@ -338,6 +344,7 @@ mod tests {
         let path = "/api/admin/pages/123/layout-assignment";
         let mut headers = HeaderMap::new();
         assert!(request_needs_snapshot(&Method::GET, path, &headers));
+        headers.insert("sec-fetch-site", HeaderValue::from_static("same-origin"));
         assert!(request_needs_snapshot(&Method::POST, path, &headers));
         assert!(!request_needs_snapshot(&Method::HEAD, path, &headers));
         headers.insert("sec-purpose", HeaderValue::from_static("prefetch"));
@@ -358,6 +365,7 @@ mod tests {
             rustok_pages_admin::NATIVE_LAYOUT_EDIT_PATH,
         ] {
             let mut headers = HeaderMap::new();
+            headers.insert("sec-fetch-site", HeaderValue::from_static("same-origin"));
             assert!(request_needs_snapshot(&Method::POST, path, &headers));
             assert!(!request_needs_snapshot(&Method::GET, path, &headers));
             headers.insert(
@@ -365,6 +373,29 @@ mod tests {
                 HeaderValue::from_static("Bearer explicit"),
             );
             assert!(!request_needs_snapshot(&Method::POST, path, &headers));
+        }
+    }
+
+    #[test]
+    fn cookie_consuming_posts_require_same_origin_before_refresh() {
+        for path in [
+            rustok_pages_admin::NATIVE_SYMBOL_TEXT_SAVE_PATH,
+            rustok_pages_admin::NATIVE_SYMBOL_TEXT_PREVIEW_PATH,
+            rustok_pages_admin::NATIVE_LAYOUT_EDIT_PATH,
+            "/api/admin/pages/123/layout-assignment",
+            "/api/admin/pages/123/builder/intents",
+            "/api/fn/module/write",
+        ] {
+            let mut headers = HeaderMap::new();
+            assert!(!request_needs_snapshot(&Method::POST, path, &headers), "{path}");
+            for site in ["same-site", "cross-site", "none"] {
+                headers.insert("sec-fetch-site", HeaderValue::from_static(site));
+                assert!(!request_needs_snapshot(&Method::POST, path, &headers), "{path}");
+            }
+            headers.insert("sec-fetch-site", HeaderValue::from_static("same-origin"));
+            assert!(request_needs_snapshot(&Method::POST, path, &headers), "{path}");
+            headers.append("sec-fetch-site", HeaderValue::from_static("same-origin"));
+            assert!(!request_needs_snapshot(&Method::POST, path, &headers), "{path}");
         }
     }
 

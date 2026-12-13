@@ -39,7 +39,7 @@ pub(crate) async fn resolve_channel_scope_in_tx(
 }
 
 /// Resolve both aliases once, without losing the authoritative current slug.
-pub(super) async fn resolve_channel_identity<C: ConnectionTrait>(
+pub(crate) async fn resolve_channel_identity<C: ConnectionTrait>(
     conn: &C,
     tenant_id: Uuid,
     channel_id: Option<Uuid>,

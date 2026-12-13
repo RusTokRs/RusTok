@@ -26,11 +26,13 @@ use rustok_modules::{
 };
 use rustok_modules::{
     ModuleControlPlane, ModuleReconciliationEvidence, ModuleReconciliationPhase,
+    ModuleStaticDistributionAgentPort,
     ModuleStaticDistributionAssignment, ModuleStaticDistributionAssignmentClaimCommand,
     ModuleStaticDistributionAssignmentHeartbeatCommand, ModuleStaticDistributionAssignmentReport,
     ModuleStaticDistributionRecoveryRequest, ModuleStaticDistributionRelease,
     ModuleStaticDistributionRolloutAuthorizer, ModuleStaticDistributionRolloutError,
-    ModuleStaticDistributionRolloutStatus, ModuleStaticDistributionTopologyResolveError,
+    ModuleStaticDistributionRolloutReceipt, ModuleStaticDistributionRolloutStatus,
+    ModuleStaticDistributionTopologyResolveError,
     ModuleStaticDistributionTopologyResolver, ModuleStaticDistributionTopologySnapshot,
     module_static_distribution_topology_digest,
 };
@@ -169,7 +171,9 @@ async fn postgres_signed_base_distribution_survives_install_schema() -> Result<(
         };
         let command =
             rustok_installer_persistence::bind_install_rollout_command(&install_request, command)?;
-        let owner = ModuleControlPlane::new(db.clone()).static_distribution_rollout(
+        let modules = ModuleControlPlane::new(db.clone());
+        let agent = modules.static_distribution_agent();
+        let owner = modules.static_distribution_rollout(
             FixtureAuthority(command.context.actor_id),
             MonolithFixtureTopology,
         );
@@ -221,7 +225,19 @@ async fn postgres_signed_base_distribution_survives_install_schema() -> Result<(
         let mismatch = submit_install_distribution_rollout(&owner, &different_preparation, retry)
             .await
             .expect_err("the recorded operation must reject changed recovery evidence");
-        assert!(mismatch.to_string().contains("idempotency"));
+        assert!(
+            mismatch.to_string().contains("idempotency"),
+            "changed evidence must fail as an idempotency conflict, got: {mismatch}"
+        );
+        let in_flight_replay =
+            submit_install_distribution_rollout(&owner, &install_request, command.clone()).await?;
+        assert_eq!(
+            in_flight_replay,
+            ModuleStaticDistributionRolloutReceipt {
+                created: false,
+                ..submitted.clone()
+            }
+        );
         for (phase, status) in [
             (
                 ModuleReconciliationPhase::Prepared,
@@ -241,43 +257,87 @@ async fn postgres_signed_base_distribution_survives_install_schema() -> Result<(
                     .await?
                     .is_none()
             );
-            let work = owner
-                .claim_assignment(ModuleStaticDistributionAssignmentClaimCommand {
-                    node_id: FIXTURE_NODE.into(),
-                    agent_id: FIXTURE_AGENT.into(),
-                })
-                .await?
-                .ok_or("owner did not issue the expected role claim")?;
+            let claim = ModuleStaticDistributionAssignmentClaimCommand {
+                node_id: FIXTURE_NODE.into(),
+                agent_id: FIXTURE_AGENT.into(),
+            };
+            let work = if phase == ModuleReconciliationPhase::Prepared {
+                let work = agent
+                    .claim_preparation(claim.clone())
+                    .await?
+                    .ok_or("owner did not give the pending role to the preparer")?;
+                assert_eq!(agent.claim_preparation(claim).await?.as_ref(), Some(&work));
+                work
+            } else {
+                assert!(
+                    agent.claim_preparation(claim.clone()).await?.is_none(),
+                    "the preparer must not claim a role once its bytes are prepared"
+                );
+                let work = agent
+                    .claim_assignment(claim.clone())
+                    .await?
+                    .ok_or("owner did not issue the next role action")?;
+                assert_eq!(agent.claim_assignment(claim).await?.as_ref(), Some(&work));
+                work
+            };
+            let heartbeat = ModuleStaticDistributionAssignmentHeartbeatCommand {
+                claim_id: work.claim_id,
+                agent_id: FIXTURE_AGENT.into(),
+            };
+            assert!(matches!(
+                agent.heartbeat_assignment(ModuleStaticDistributionAssignmentHeartbeatCommand {
+                    agent_id: "different-agent".into(),
+                    ..heartbeat.clone()
+                }).await,
+                Err(ModuleStaticDistributionRolloutError::ClaimConflict)
+            ));
+            let renewed = agent.heartbeat_assignment(heartbeat).await?;
+            assert_eq!(renewed.claim_id, work.claim_id);
+            assert!(renewed.lease_expires_at >= work.lease_expires_at);
             assert_eq!(work.rollout.status, status);
             assert_eq!(work.assignment.role, ModuleStaticDistributionRole::Monolith);
-            owner
-                .report(ModuleStaticDistributionAssignmentReport {
-                    claim_id: work.claim_id,
-                    rollout_id: work.rollout.rollout_id,
-                    node_id: work.assignment.node_id,
-                    role: work.assignment.role,
-                    candidate_artifact_digest: work.assignment.candidate_artifact_digest,
-                    expected_observation_revision: work.expected_observation_revision,
-                    phase,
-                    distribution_release_id: work.rollout.distribution_release_id,
-                    distribution_release_revision: work.rollout.distribution_release_revision,
-                    composition_revision: work.rollout.composition_revision,
-                    composition_digest: work.rollout.composition_digest,
-                    bundle_root_digest: work.rollout.bundle_root_digest,
-                    role_set_digest: work.rollout.role_set_digest,
-                    policy_revision: work.rollout.policy_revision,
-                    executor_mode: work.rollout.executor_mode,
-                    health_evidence: (phase != ModuleReconciliationPhase::Prepared).then(|| {
-                        ModuleReconciliationEvidence {
-                            reference: "fixture:monolith-observation".into(),
-                            digest: test_digest('e'),
-                        }
-                    }),
-                    failure: None,
-                    agent_id: FIXTURE_AGENT.into(),
+            let report = ModuleStaticDistributionAssignmentReport {
+                claim_id: work.claim_id,
+                rollout_id: work.rollout.rollout_id,
+                node_id: work.assignment.node_id,
+                role: work.assignment.role,
+                candidate_artifact_digest: work.assignment.candidate_artifact_digest,
+                expected_observation_revision: work.expected_observation_revision,
+                phase,
+                distribution_release_id: work.rollout.distribution_release_id,
+                distribution_release_revision: work.rollout.distribution_release_revision,
+                composition_revision: work.rollout.composition_revision,
+                composition_digest: work.rollout.composition_digest,
+                bundle_root_digest: work.rollout.bundle_root_digest,
+                role_set_digest: work.rollout.role_set_digest,
+                policy_revision: work.rollout.policy_revision,
+                executor_mode: work.rollout.executor_mode,
+                health_evidence: (phase != ModuleReconciliationPhase::Prepared).then(|| {
+                    ModuleReconciliationEvidence {
+                        reference: "fixture:monolith-observation".into(),
+                        digest: test_digest('e'),
+                    }
+                }),
+                failure: None,
+                agent_id: FIXTURE_AGENT.into(),
+                idempotency_key: Uuid::new_v4(),
+            };
+            if phase == ModuleReconciliationPhase::Healthy {
+                let premature_active = ModuleStaticDistributionAssignmentReport {
+                    phase: ModuleReconciliationPhase::Active,
                     idempotency_key: Uuid::new_v4(),
-                })
-                .await?;
+                    ..report.clone()
+                };
+                assert!(matches!(
+                    agent.report_assignment(premature_active).await,
+                    Err(ModuleStaticDistributionRolloutError::InvalidTransition)
+                ));
+            }
+            let mut first_report = agent.report_assignment(report.clone()).await?;
+            assert!(first_report.created);
+            let replayed_report = agent.report_assignment(report).await?;
+            first_report.created = false;
+            assert_eq!(replayed_report, first_report);
         }
         let observed =
             observe_install_distribution_deployment(&owner, &install_request, command.clone())

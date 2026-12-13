@@ -4,11 +4,22 @@ use crate::modules::{
 use crate::pages::home::HomePage;
 use crate::shared::context::enabled_modules::{EnabledModulesProvider, use_enabled_modules};
 use crate::shared::context::module_request::ModuleRequestProvider;
-use crate::shared::local::{featured_products, locale_strings};
+use crate::shared::local::locale_strings;
 use crate::widgets::footer::Footer;
 use crate::widgets::header::Header;
 use leptos::prelude::*;
-use std::collections::HashMap;
+use rustok_ui_core::UiRouteContext;
+use std::collections::{HashMap, HashSet};
+
+fn catalog_href(enabled_modules: &HashSet<String>) -> Option<String> {
+    match page_for_route_segment("products", Some(enabled_modules)) {
+        StorefrontPageLookup::Found(page) if page.module_slug == "product" => {
+            use_context::<UiRouteContext>()
+                .map(|context| context.module_route_base(page.route_segment))
+        }
+        _ => None,
+    }
+}
 
 #[component]
 fn StorefrontLayout(locale: String, body: AnyView) -> impl IntoView {
@@ -20,6 +31,11 @@ fn StorefrontLayout(locale: String, body: AnyView) -> impl IntoView {
     #[cfg(not(feature = "ssr"))]
     let cart_tenant = crate::shared::api::configured_tenant_slug().unwrap_or_default();
     let enabled_modules = use_enabled_modules().get_untracked();
+    let catalog_href = catalog_href(&enabled_modules);
+    let search_available = matches!(
+        page_for_route_segment("search", Some(&enabled_modules)),
+        StorefrontPageLookup::Found(_)
+    );
     let header_navigation_views =
         components_for_slot(StorefrontSlot::HeaderNavigation, Some(&enabled_modules))
             .into_iter()
@@ -43,9 +59,10 @@ fn StorefrontLayout(locale: String, body: AnyView) -> impl IntoView {
                 nav_home=strings.nav_home
                 nav_catalog=strings.nav_catalog
                 nav_about=strings.nav_about
-                nav_contact=strings.nav_contact
                 nav_language=strings.nav_language
                 cta_primary=strings.cta_primary
+                catalog_href=catalog_href
+                search_available=search_available
                 navigation_views=header_navigation_views
                 action_views=header_action_views
             />
@@ -68,12 +85,7 @@ fn StorefrontLayout(locale: String, body: AnyView) -> impl IntoView {
 fn StorefrontShellContent(locale: String) -> impl IntoView {
     let strings = locale_strings(locale.as_str());
     let enabled_modules = use_enabled_modules().get_untracked();
-    let has_products = enabled_modules.contains("product") || enabled_modules.contains("commerce");
-    let products = if has_products {
-        featured_products(locale.as_str())
-    } else {
-        Vec::new()
-    };
+    let catalog_href = catalog_href(&enabled_modules);
     let after_hero_views =
         components_for_slot(StorefrontSlot::HomeAfterHero, Some(&enabled_modules))
             .into_iter()
@@ -96,18 +108,9 @@ fn StorefrontShellContent(locale: String) -> impl IntoView {
             hero_subtitle=strings.hero_subtitle
             cta_primary=strings.cta_primary
             cta_secondary=strings.cta_secondary
-            featured_title=strings.featured_title
-            featured_subtitle=strings.featured_subtitle
-            products=products
-            badge_new=strings.badge_new
-            cta_view=strings.cta_view
+            catalog_href=catalog_href
             story_title=strings.story_title
             story_body=strings.story_body
-            newsletter_title=strings.newsletter_title
-            newsletter_body=strings.newsletter_body
-            newsletter_placeholder=strings.newsletter_placeholder
-            newsletter_cta=strings.newsletter_cta
-            newsletter_note=strings.newsletter_note
             after_hero_views=after_hero_views
             after_catalog_views=after_catalog_views
             before_footer_views=before_footer_views
@@ -116,6 +119,19 @@ fn StorefrontShellContent(locale: String) -> impl IntoView {
     .into_any();
 
     view! { <StorefrontLayout locale=locale body=body /> }
+}
+
+#[component]
+pub(crate) fn StorefrontRouteNotFound(locale: String) -> impl IntoView {
+    let (title, description) = crate::shared::local::route_not_found_strings(&locale);
+    view! {
+        <main class="container-app px-4 py-16">
+            <section role="alert" class="mx-auto max-w-3xl rounded-2xl border border-border bg-card p-8 shadow-sm">
+                <h1 class="text-3xl font-bold text-card-foreground">{title}</h1>
+                <p class="mt-3 text-sm text-muted-foreground">{description}</p>
+            </section>
+        </main>
+    }
 }
 
 #[component]
@@ -147,28 +163,9 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
                 .into_any()
             }
         }
-        StorefrontPageLookup::Disabled => view! {
-            <main class="container-app px-4 py-16">
-                <section class="mx-auto max-w-3xl rounded-2xl border border-border bg-card p-8 shadow-sm">
-                    <h1 class="text-3xl font-bold text-card-foreground">"Module unavailable"</h1>
-                    <p class="mt-3 text-sm text-muted-foreground">
-                        "This storefront page belongs to a module that is not enabled for the current tenant."
-                    </p>
-                </section>
-            </main>
+        StorefrontPageLookup::Disabled | StorefrontPageLookup::Missing => {
+            view! { <StorefrontRouteNotFound locale=locale.clone() /> }.into_any()
         }
-        .into_any(),
-        StorefrontPageLookup::Missing => view! {
-            <main class="container-app px-4 py-16">
-                <section class="mx-auto max-w-3xl rounded-2xl border border-border bg-card p-8 shadow-sm">
-                    <h1 class="text-3xl font-bold text-card-foreground">"Page not found"</h1>
-                    <p class="mt-3 text-sm text-muted-foreground">
-                        "The requested module page is not registered in the storefront host."
-                    </p>
-                </section>
-            </main>
-        }
-        .into_any(),
     };
 
     view! { <StorefrontLayout locale=locale body=body /> }

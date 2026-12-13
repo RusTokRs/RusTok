@@ -4,13 +4,14 @@
 
 `rustok-seo-panel` provides reusable owner-side Leptos SEO panels,
 form/view-model helpers, remediation widgets, and entity metadata GraphQL
-operations for pages, products, blog, and forum across admin and authoring surfaces. It consumes the host effective
-locale and does not own a central SEO screen, tenant runtime, storage, or an
-independent locale fallback chain.
+operations for eligible owner editors. The shared component uses the host
+effective locale. Editor mounts and module availability are tracked in the
+[SEO owner editor cutover](../../docs/implementation-plan.md#owner-editor-cutover).
 
 ## Boundary
 
-- Owner entity screens remain in `pages`, `product`, `blog`, and `forum`.
+- Owner entity screens remain in `pages`, `product`, `blog`, and `forum` and
+  mount the panel under the [optional integration UI contract](../../../../../docs/UI/module-package-architecture.md#optional-integrations-inside-module-editors).
 - Shared entity metadata uses `seoMeta`, `upsertSeoMeta`, and
   `publishSeoRevision` GraphQL helpers in this crate.
 - SEO control-plane REST parity for diagnostics, sitemap, bulk, and replay is

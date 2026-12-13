@@ -10,6 +10,7 @@
 mod agent;
 mod config;
 mod materializer;
+mod native_preparer;
 pub mod slot_supervisor;
 pub mod watchdog;
 
@@ -17,8 +18,9 @@ pub use agent::{
     ArtifactNodeAgent, ArtifactNodeAgentError, ArtifactNodeAssignmentController,
     ArtifactNodeMaterializationError, ArtifactNodeMaterializer, NodeArtifactPreparation,
 };
-pub use config::ArtifactNodeAgentConfig;
+pub use config::{ArtifactNodeAgentConfig, NativeRolePreparerConfig};
 pub use materializer::StorageArtifactNodeMaterializer;
+pub use native_preparer::NativeRolePreparer;
 pub use slot_supervisor::{
     DeploymentSlot, FencedWorkerGenerationCoordinator, HttpSsrSwitchingCoordinator,
     PostSwitchRecoveryReceipt, PreSwitchFailureReceipt, SlotState, SlotSupervisor,

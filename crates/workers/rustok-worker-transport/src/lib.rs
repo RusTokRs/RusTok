@@ -221,6 +221,17 @@ impl MutualTlsListenerConfig {
     }
 
     pub fn server(&self) -> Result<Server, tonic::transport::Error> {
+        // Unlike tonic's client, its server needs a process provider when
+        // dependency feature unification enables both ring and AWS-LC.
+        // Respect an explicitly installed provider. A racing installation
+        // can only leave us with the other caller's already selected provider.
+        if rustls::crypto::CryptoProvider::get_default().is_none()
+            && rustls::crypto::aws_lc_rs::default_provider()
+                .install_default()
+                .is_err()
+        {
+            tracing::debug!("another caller selected the worker TLS crypto provider");
+        }
         Server::builder().tls_config(
             ServerTlsConfig::new()
                 .identity(Identity::from_pem(

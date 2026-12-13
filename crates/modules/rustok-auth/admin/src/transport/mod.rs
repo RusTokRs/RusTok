@@ -487,8 +487,10 @@ pub async fn list_oauth_apps(
     token: Option<String>,
     tenant: Option<String>,
 ) -> Result<Vec<OAuthApp>, String> {
+    let scope = oauth_request_scope(token.as_deref(), tenant.clone())
+        .map_err(|error| error.to_string())?;
     match selected_transport_path() {
-        UiTransportPath::NativeServer => native_server_adapter::list_oauth_apps_native(100)
+        UiTransportPath::NativeServer => native_server_adapter::list_oauth_apps_native(scope, 100)
             .await
             .map_err(|err| err.to_string()),
         UiTransportPath::Graphql => list_oauth_apps_graphql(token, tenant)
@@ -1476,17 +1478,36 @@ async fn revoke_oauth_app_graphql(
     Ok(response.revoke_oauth_app.id)
 }
 
+// Claims bind an intent to a session; only the server owner grants authority.
+fn oauth_request_scope(
+    token: Option<&str>,
+    tenant: Option<String>,
+) -> Result<UserAdminScope, ApiError> {
+    if tenant.as_deref().is_none_or(|value| value.trim().is_empty()) {
+        return Err(ApiError::Graphql(USER_ADMIN_SCOPE_CHANGED.to_string()));
+    }
+    user_creation_scope(token, tenant)
+        .ok_or_else(|| ApiError::Graphql(USER_ADMIN_SCOPE_CHANGED.to_string()))
+}
+
 pub async fn create_oauth_app(
     token: Option<String>,
     tenant: Option<String>,
     input: CreateOAuthAppInput,
 ) -> Result<CreateOAuthAppResult, ApiError> {
-    match selected_transport_path() {
-        UiTransportPath::NativeServer => native_server_adapter::create_oauth_app_native(input)
+    let scope = oauth_request_scope(token.as_deref(), tenant.clone())?;
+    let receipt = match selected_transport_path() {
+        UiTransportPath::NativeServer => native_server_adapter::create_oauth_app_native(scope, input)
             .await
             .map_err(ApiError::from),
         UiTransportPath::Graphql => create_oauth_app_graphql(token, tenant, input).await,
+    }?;
+    if receipt.app.id.is_nil() || receipt.app.client_id.is_nil()
+        || receipt.client_secret.as_ref().is_some_and(|secret| secret.trim().is_empty())
+    {
+        return Err(ApiError::Graphql("OAuth creation acknowledgement was not confirmed".to_string()));
     }
+    Ok(receipt)
 }
 
 pub async fn update_oauth_app(
@@ -1495,12 +1516,15 @@ pub async fn update_oauth_app(
     id: uuid::Uuid,
     input: UpdateOAuthAppInput,
 ) -> Result<OAuthApp, ApiError> {
-    match selected_transport_path() {
-        UiTransportPath::NativeServer => native_server_adapter::update_oauth_app_native(id, input)
+    let scope = oauth_request_scope(token.as_deref(), tenant.clone())?;
+    let receipt = match selected_transport_path() {
+        UiTransportPath::NativeServer => native_server_adapter::update_oauth_app_native(scope, id, input)
             .await
             .map_err(ApiError::from),
         UiTransportPath::Graphql => update_oauth_app_graphql(token, tenant, id, input).await,
-    }
+    }?;
+    confirm_oauth_target(id, receipt.id)?;
+    Ok(receipt)
 }
 
 pub async fn rotate_oauth_app_secret(
@@ -1508,8 +1532,9 @@ pub async fn rotate_oauth_app_secret(
     tenant: Option<String>,
     id: uuid::Uuid,
 ) -> Result<RotateOAuthAppSecretResult, ApiError> {
+    let scope = oauth_request_scope(token.as_deref(), tenant.clone())?;
     let receipt = match selected_transport_path() {
-        UiTransportPath::NativeServer => native_server_adapter::rotate_oauth_app_secret_native(id)
+        UiTransportPath::NativeServer => native_server_adapter::rotate_oauth_app_secret_native(scope, id)
             .await
             .map_err(ApiError::from),
         UiTransportPath::Graphql => rotate_oauth_app_secret_graphql(token, tenant, id).await,
@@ -1519,12 +1544,19 @@ pub async fn rotate_oauth_app_secret(
     Ok(receipt)
 }
 
+fn confirm_oauth_target(expected: uuid::Uuid, actual: uuid::Uuid) -> Result<(), ApiError> {
+    if expected.is_nil() || expected != actual {
+        return Err(ApiError::Graphql("OAuth operation acknowledgement was not confirmed".to_string()));
+    }
+    Ok(())
+}
+
 fn confirm_oauth_secret_rotation(
     expected_app: uuid::Uuid,
     returned_app: uuid::Uuid,
     secret: &str,
 ) -> Result<(), ApiError> {
-    if returned_app != expected_app || secret.trim().is_empty() {
+    if confirm_oauth_target(expected_app, returned_app).is_err() || secret.trim().is_empty() {
         return Err(ApiError::Graphql(
             "OAuth secret rotation acknowledgement was not confirmed".to_string(),
         ));
@@ -1534,8 +1566,18 @@ fn confirm_oauth_secret_rotation(
 
 #[cfg(test)]
 mod oauth_secret_rotation_tests {
-    use super::confirm_oauth_secret_rotation;
+    use super::{confirm_oauth_secret_rotation, confirm_oauth_target, oauth_request_scope};
     use uuid::Uuid;
+
+    #[test]
+    fn oauth_receipts_and_request_scope_fail_closed() {
+        let id = Uuid::from_u128(1);
+        assert!(confirm_oauth_target(id, id).is_ok());
+        assert!(confirm_oauth_target(id, Uuid::from_u128(2)).is_err());
+        assert!(confirm_oauth_target(Uuid::nil(), Uuid::nil()).is_err());
+        assert!(oauth_request_scope(None, Some("tenant".into())).is_err());
+        assert!(oauth_request_scope(Some("invalid"), None).is_err());
+    }
 
     #[test]
     fn only_a_matching_app_and_nonblank_secret_confirm_rotation() {
@@ -1552,12 +1594,15 @@ pub async fn revoke_oauth_app(
     tenant: Option<String>,
     id: uuid::Uuid,
 ) -> Result<uuid::Uuid, ApiError> {
-    match selected_transport_path() {
-        UiTransportPath::NativeServer => native_server_adapter::revoke_oauth_app_native(id)
+    let scope = oauth_request_scope(token.as_deref(), tenant.clone())?;
+    let receipt = match selected_transport_path() {
+        UiTransportPath::NativeServer => native_server_adapter::revoke_oauth_app_native(scope, id)
             .await
             .map_err(ApiError::from),
         UiTransportPath::Graphql => revoke_oauth_app_graphql(token, tenant, id).await,
-    }
+    }?;
+    confirm_oauth_target(id, receipt)?;
+    Ok(receipt)
 }
 
 pub const SESSIONS_QUERY: &str = r#"

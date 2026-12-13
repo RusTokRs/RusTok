@@ -2,11 +2,11 @@
 
 `rustok-ai` is the RusToK capability crate for the AI host/orchestrator layer on top of `rustok-mcp`.
 
-This crate is an optional deployment extension (`required = false`), rather
-than a tenant-toggled module or a required platform module. When compiled, it is registered as a
-globally active runtime capability so tenant module toggles cannot remove provider policies,
-secret handles, or durable agent workers. Its task is to hold the layer between model provider
-and MCP tool surface, without extending `rustok-mcp` to the role of model host.
+AI is Optional in preset selection. A selected deployment currently keeps its
+provider policies, secret handles and durable workers under Core lifecycle protection.
+Deployment admission governs that runtime. The effective tenant policy and
+the individual integration settings govern access to editor operations.
+[Module preset decision and lifecycle cutover](../../../../DECISIONS/2026-12-08-module-presets.md)
 
 The existing owner schema history lives in `rustok-ai/src/migrations`.
 The `migrations` feature of this same package exposes the source without
@@ -266,3 +266,9 @@ profile default, enable the operation or explicitly refuse it. An owner
 toggle leaves the saved choice intact. Blog, Product copy and Media image
 jobs require their direct writer before inference. Product attributes can
 generate review-only suggestions without live catalogue facts.
+
+The existing direct-job screens are in AI admin. The owner-editor target puts
+generation inside the Blog, Product and Media workflows and uses the same
+task and policy contracts. If AI or the integration becomes unavailable,
+those controls disappear. Saved product copy, drafts and Media assets stay
+with their owners. [Owner editor delivery and acceptance](../../../../docs/modules/module-presets-plan.md#810-optional-integrations-in-owner-editors)

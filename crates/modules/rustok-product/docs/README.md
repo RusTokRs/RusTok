@@ -61,6 +61,10 @@ characters before writing.
   must preserve this typed result and owner visibility. Current sorting uses
   publication or creation time. The [same-variant price example](../../rustok-index/docs/implementation-plan.md#one-product-one-matching-variant)
   is a proposed test case outside the public sort contract.
+- Selecting Direct for catalog reads leaves Product refresh capture in place.
+  The [M9 write comparison](../../rustok-index/docs/implementation-plan.md#product-write-cost)
+  measures transaction cost, row counts and tenant lock waits. Verify all
+  consumers and recovery paths before retiring any optional work.
 - Storefront catalog filters, sorting, and pagination are carried together in
   `StorefrontProductListQuery`; transports construct this owner query instead
   of passing page controls as an independent positional service contract.

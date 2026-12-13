@@ -1,7 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
-import { toast } from 'sonner';
+import { useState } from 'react';
 import { useTranslations } from '@rustok/next-fluent/client';
 import {
   IconAlertTriangle,
@@ -22,9 +21,6 @@ import {
   CardTitle
 } from '@/shared/ui/shadcn/card';
 import {
-  finalizeModuleTransition,
-  rollbackModuleTransition,
-  type GqlOpts,
   type ModuleTransitionCheckpoint,
   type RetentionHold
 } from '@/shared/api/modules';
@@ -37,34 +33,34 @@ function shortDigest(digest?: string | null): string {
   return digest;
 }
 
+export type TransitionAction = { kind: 'finalize' } | { kind: 'rollback'; reason: string };
+
 interface TransitionControlCardProps {
   checkpoint: ModuleTransitionCheckpoint;
   retentionHolds?: RetentionHold[];
-  onRefresh?: () => void;
-  apiOpts?: GqlOpts;
+  busy: boolean;
+  onAction: (checkpoint: ModuleTransitionCheckpoint, action: TransitionAction) => void;
 }
 
 export function TransitionControlCard({
   checkpoint,
   retentionHolds,
-  onRefresh,
-  apiOpts = {}
+  busy: isBusy,
+  onAction
 }: TransitionControlCardProps) {
   const t = useTranslations('modules');
-  const [isBusy, setIsBusy] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
   const [showHolds, setShowHolds] = useState(false);
   const [showRollback, setShowRollback] = useState(false);
   const [rollbackReason, setRollbackReason] = useState('');
-  const pendingKeys = useRef(new Map<string, string>());
 
   const isObserving = checkpoint.state === 'OBSERVING';
   const isInterventionRequired = checkpoint.state === 'INTERVENTION_REQUIRED';
   const isConverged = checkpoint.state === 'CONVERGED';
   const recoveryLimitReached = checkpoint.recoveryAttemptCount >= 1;
   const isPastPointOfNoReturn = checkpoint.state === 'POINT_OF_NO_RETURN';
+  const revisionKnown = Number.isSafeInteger(checkpoint.revision) && checkpoint.revision > 0;
   const canRollback =
-    (isObserving || isInterventionRequired) &&
+    revisionKnown && (isObserving || isInterventionRequired) &&
     Boolean(checkpoint.predecessorDigest) &&
     !recoveryLimitReached;
 
@@ -83,74 +79,10 @@ export function TransitionControlCard({
     }
   })();
 
-  const handleFinalizeTransition = async () => {
-    setIsBusy(true);
-    setActionError(null);
-    const signature = JSON.stringify([
-      'finalize',
-      checkpoint.operationId,
-      checkpoint.revision,
-      apiOpts.tenantId,
-      apiOpts.tenantSlug,
-      apiOpts.token
-    ]);
-    const key = pendingKeys.current.get(signature) ?? crypto.randomUUID();
-    pendingKeys.current.set(signature, key);
-
-    try {
-      await finalizeModuleTransition(
-        checkpoint.operationId,
-        checkpoint.revision,
-        key,
-        apiOpts
-      );
-      pendingKeys.current.delete(signature);
-      toast.success('Module transition finalized successfully');
-      onRefresh?.();
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Finalization failed';
-      setActionError(message);
-      toast.error(message);
-    } finally {
-      setIsBusy(false);
-    }
-  };
-
-  const handleRollback = async () => {
+  const handleFinalizeTransition = () => onAction(checkpoint, { kind: 'finalize' });
+  const handleRollback = () => {
     const reason = rollbackReason.trim();
-    if (!canRollback || !reason) return;
-    setIsBusy(true);
-    setActionError(null);
-    const signature = JSON.stringify([
-      'rollback',
-      checkpoint.operationId,
-      reason,
-      apiOpts.tenantId,
-      apiOpts.tenantSlug,
-      apiOpts.token
-    ]);
-    const key = pendingKeys.current.get(signature) ?? crypto.randomUUID();
-    pendingKeys.current.set(signature, key);
-    try {
-      await rollbackModuleTransition(
-        checkpoint.operationId,
-        reason,
-        key,
-        apiOpts
-      );
-      pendingKeys.current.delete(signature);
-      setShowRollback(false);
-      toast.success(t('rollback.success'));
-      onRefresh?.();
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : t('rollback.error');
-      setActionError(message);
-      toast.error(message);
-    } finally {
-      setIsBusy(false);
-    }
+    if (!isBusy && canRollback && reason) onAction(checkpoint, { kind: 'rollback', reason });
   };
 
   return (
@@ -240,13 +172,6 @@ export function TransitionControlCard({
           </div>
         )}
 
-        {/* Action Error Message */}
-        {actionError && (
-          <div className='border-destructive/30 bg-destructive/10 text-destructive rounded-md border p-3 text-xs'>
-            {actionError}
-          </div>
-        )}
-
         {/* Retention Holds Section */}
         <div className='border-t pt-3'>
           <button
@@ -297,7 +222,7 @@ export function TransitionControlCard({
         {/* Transition action */}
         <div className='flex flex-wrap items-center justify-between gap-3 border-t pt-3'>
           <div className='flex items-center gap-2'>
-            {(isObserving || isPastPointOfNoReturn) && (
+            {revisionKnown && (isObserving || isPastPointOfNoReturn) && (
               <Button
                 variant='default'
                 size='sm'
@@ -306,7 +231,7 @@ export function TransitionControlCard({
                 className='bg-emerald-600 text-white hover:bg-emerald-500'
               >
                 <IconCheck className='mr-1.5 h-3.5 w-3.5' />
-                {isBusy ? 'Finalizing...' : 'Finalize Convergence'}
+                {isBusy ? 'Busy...' : 'Finalize Convergence'}
               </Button>
             )}
             {canRollback && (
@@ -335,6 +260,7 @@ export function TransitionControlCard({
             </label>
             <Input
               id={`rollback-reason-${checkpoint.operationId}`}
+              disabled={isBusy}
               value={rollbackReason}
               onChange={(event) => setRollbackReason(event.target.value)}
             />

@@ -1,0 +1,164 @@
+//! Narrow native agent projection of the durable rollout owner.
+
+use async_trait::async_trait;
+use sea_orm::DatabaseConnection;
+
+use crate::ControlPlaneInfrastructure;
+
+use super::{
+    ClaimScope, ModuleStaticDistributionAssignmentClaimCommand,
+    ModuleStaticDistributionAssignmentHeartbeatCommand,
+    ModuleStaticDistributionAssignmentHeartbeatReceipt, ModuleStaticDistributionAssignmentReport,
+    ModuleStaticDistributionAssignmentReportReceipt, ModuleStaticDistributionAssignmentWorkItem,
+    ModuleStaticDistributionRecoveryRequest, ModuleStaticDistributionRolloutAuthorizer,
+    ModuleStaticDistributionRolloutError, ModuleStaticDistributionRolloutRequest,
+    SeaOrmModuleStaticDistributionRolloutService,
+};
+
+/// Narrow port for authenticated native node agents. Only the durable
+/// rollout owner selects work and admits observations; agents cannot create
+/// desired rollouts, choose topology, or request recovery through this port.
+#[async_trait]
+pub trait ModuleStaticDistributionAgentPort: Send + Sync {
+    async fn claim_assignment(
+        &self,
+        command: ModuleStaticDistributionAssignmentClaimCommand,
+    ) -> Result<
+        Option<ModuleStaticDistributionAssignmentWorkItem>,
+        ModuleStaticDistributionRolloutError,
+    >;
+
+    /// Claims only work that needs local byte preparation. The owner never
+    /// gives this caller a lease on a ready-to-start or serving assignment.
+    async fn claim_preparation(
+        &self,
+        command: ModuleStaticDistributionAssignmentClaimCommand,
+    ) -> Result<
+        Option<ModuleStaticDistributionAssignmentWorkItem>,
+        ModuleStaticDistributionRolloutError,
+    >;
+
+    async fn heartbeat_assignment(
+        &self,
+        command: ModuleStaticDistributionAssignmentHeartbeatCommand,
+    ) -> Result<
+        ModuleStaticDistributionAssignmentHeartbeatReceipt,
+        ModuleStaticDistributionRolloutError,
+    >;
+
+    async fn report_assignment(
+        &self,
+        command: ModuleStaticDistributionAssignmentReport,
+    ) -> Result<ModuleStaticDistributionAssignmentReportReceipt, ModuleStaticDistributionRolloutError>;
+}
+
+/// Owner projection for an independently authenticated transport process.
+/// The inner type has no topology resolver and is not accessible to callers.
+#[derive(Clone)]
+pub struct SeaOrmModuleStaticDistributionAgentService {
+    inner: SeaOrmModuleStaticDistributionRolloutService<AgentPortOnlyAuthorizer, ()>,
+}
+
+#[derive(Clone, Copy)]
+struct AgentPortOnlyAuthorizer;
+
+#[async_trait]
+impl ModuleStaticDistributionRolloutAuthorizer for AgentPortOnlyAuthorizer {
+    async fn authorize_request(
+        &self,
+        _command: &ModuleStaticDistributionRolloutRequest,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+            "native node agents cannot request rollouts".into(),
+        ))
+    }
+
+    async fn authorize_report(
+        &self,
+        _command: &ModuleStaticDistributionAssignmentReport,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        Ok(())
+    }
+
+    async fn authorize_assignment_claim(
+        &self,
+        _command: &ModuleStaticDistributionAssignmentClaimCommand,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        Ok(())
+    }
+
+    async fn authorize_assignment_heartbeat(
+        &self,
+        _command: &ModuleStaticDistributionAssignmentHeartbeatCommand,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        Ok(())
+    }
+
+    async fn authorize_recovery(
+        &self,
+        _command: &ModuleStaticDistributionRecoveryRequest,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+            "native node agents cannot request rollout recovery".into(),
+        ))
+    }
+}
+
+impl SeaOrmModuleStaticDistributionAgentService {
+    pub(crate) fn with_infrastructure(
+        db: DatabaseConnection,
+        infrastructure: ControlPlaneInfrastructure,
+    ) -> Self {
+        Self {
+            inner: SeaOrmModuleStaticDistributionRolloutService {
+                db,
+                authorizer: AgentPortOnlyAuthorizer,
+                topology: (),
+                infrastructure,
+            },
+        }
+    }
+}
+
+#[async_trait]
+impl ModuleStaticDistributionAgentPort for SeaOrmModuleStaticDistributionAgentService {
+    async fn claim_assignment(
+        &self,
+        command: ModuleStaticDistributionAssignmentClaimCommand,
+    ) -> Result<
+        Option<ModuleStaticDistributionAssignmentWorkItem>,
+        ModuleStaticDistributionRolloutError,
+    > {
+        self.inner.claim_assignment(command).await
+    }
+
+    async fn claim_preparation(
+        &self,
+        command: ModuleStaticDistributionAssignmentClaimCommand,
+    ) -> Result<
+        Option<ModuleStaticDistributionAssignmentWorkItem>,
+        ModuleStaticDistributionRolloutError,
+    > {
+        self.inner
+            .claim_in_scope(command, ClaimScope::Preparation)
+            .await
+    }
+
+    async fn heartbeat_assignment(
+        &self,
+        command: ModuleStaticDistributionAssignmentHeartbeatCommand,
+    ) -> Result<
+        ModuleStaticDistributionAssignmentHeartbeatReceipt,
+        ModuleStaticDistributionRolloutError,
+    > {
+        self.inner.heartbeat_assignment(command).await
+    }
+
+    async fn report_assignment(
+        &self,
+        command: ModuleStaticDistributionAssignmentReport,
+    ) -> Result<ModuleStaticDistributionAssignmentReportReceipt, ModuleStaticDistributionRolloutError>
+    {
+        self.inner.report(command).await
+    }
+}

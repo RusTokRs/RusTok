@@ -10,8 +10,8 @@ use rustok_web::CspNonce;
 use crate::shared::context::seo_page_context::fetch_seo_page_context;
 
 use super::{
-    policy_document_response, private_permanent_redirect, private_status_response,
-    render_module_page_with_nonce,
+    admit_registered_module_route, private_permanent_redirect, private_status_response,
+    render_module_page_with_modules, storefront_html_response,
 };
 
 const FORUM_ROUTE_SEGMENT: &str = "forum";
@@ -31,6 +31,16 @@ pub(crate) async fn render_forum_category_route_response(
     mut query_params: HashMap<String, String>,
     csp_nonce: Option<&CspNonce>,
 ) -> Response {
+    let enabled_modules = match admit_registered_module_route(
+        FORUM_ROUTE_SEGMENT,
+        effective_locale.as_str(),
+        csp_nonce,
+    )
+    .await
+    {
+        Ok(modules) => modules,
+        Err(response) => return response,
+    };
     let resolution =
         match rustok_forum_storefront::resolve_storefront_category_route(locale_path_prefix, slug)
             .await
@@ -75,18 +85,17 @@ pub(crate) async fn render_forum_category_route_response(
                     None
                 }
             };
-            policy_document_response(
-                render_module_page_with_nonce(
+            storefront_html_response(
+                render_module_page_with_modules(
                     effective_locale.as_str(),
                     FORUM_ROUTE_SEGMENT,
                     query_params,
                     seo_context.as_ref(),
                     csp_nonce,
                     None,
+                    enabled_modules,
                 )
                 .await,
-                effective_locale.as_str(),
-                csp_nonce,
             )
         }
     }

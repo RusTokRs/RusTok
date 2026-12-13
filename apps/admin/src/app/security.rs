@@ -1,8 +1,8 @@
 use axum::{
     extract::Request,
-    http::{HeaderValue, request::Parts},
+    http::{HeaderValue, header::SET_COOKIE, request::Parts},
     middleware::Next,
-    response::Response,
+    response::{IntoResponse, Response},
 };
 use leptos::prelude::use_context;
 use rustok_web::CspNonce;
@@ -113,7 +113,30 @@ pub async fn admin_security_headers(mut request: Request, next: Next) -> Respons
         headers.insert("strict-transport-security", HeaderValue::from_static(HSTS));
     }
 
+    // The standalone host's declared HTTPS posture is authoritative even
+    // when a navigation carries no Origin or forwarded scheme header.
+    if apply_admin_cookie_policy(&mut response, hsts_enabled() || is_production_environment())
+        .is_err()
+    {
+        log::error!("could not enforce standalone admin response cookie security");
+        let mut error = rustok_web::HttpError::internal("Response cookie security unavailable")
+            .into_response();
+        rustok_auth_ui::ui::leptos::ssr::mark_private(&mut error);
+        return error;
+    }
+
     response
+}
+
+fn apply_admin_cookie_policy(
+    response: &mut Response,
+    require_secure: bool,
+) -> Result<(), axum::http::header::InvalidHeaderValue> {
+    if response.headers().contains_key(SET_COOKIE) {
+        rustok_web::protect_response_cookies(response.headers_mut(), require_secure)?;
+        rustok_auth_ui::ui::leptos::ssr::mark_private(response);
+    }
+    Ok(())
 }
 
 /// Copies the nonce installed by [`admin_security_headers`] from Axum request parts into the
@@ -486,6 +509,59 @@ mod tests {
             response.headers().get("content-security-policy").unwrap(),
             super::PAGE_PREVIEW_CSP
         );
+    }
+
+    #[test]
+    fn standalone_cookie_policy_is_secure_monotonic_and_non_cacheable() {
+        use axum::http::{HeaderValue, header};
+        use axum::response::IntoResponse;
+
+        let mut response = "fixture".into_response();
+        response.headers_mut().append(
+            header::SET_COOKIE,
+            HeaderValue::from_static(
+                "rustok-admin-refresh-v1=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0",
+            ),
+        );
+        response.headers_mut().append(
+            header::SET_COOKIE,
+            HeaderValue::from_static(
+                "other=fixture; Expires=Wed, 21 Oct 2015 07:28:00 GMT; Secure",
+            ),
+        );
+        response.headers_mut().insert(
+            header::ETAG,
+            HeaderValue::from_static("\"stale\""),
+        );
+        super::apply_admin_cookie_policy(&mut response, true).unwrap();
+        let cookies = response.headers().get_all(header::SET_COOKIE);
+        let cookies = cookies.iter().collect::<Vec<_>>();
+        assert_eq!(cookies.len(), 2);
+        assert_eq!(
+            cookies[0],
+            "rustok-admin-refresh-v1=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure"
+        );
+        assert_eq!(
+            cookies[1],
+            "other=fixture; Expires=Wed, 21 Oct 2015 07:28:00 GMT; Secure"
+        );
+        assert!(cookies.iter().all(|cookie| cookie.is_sensitive()));
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "private, no-store");
+        assert!(!response.headers().contains_key(header::ETAG));
+
+        let before = response.headers().clone();
+        super::apply_admin_cookie_policy(&mut response, false).unwrap();
+        assert_eq!(response.headers(), &before);
+
+        let mut local = "fixture".into_response();
+        local.headers_mut().insert(
+            header::SET_COOKIE,
+            HeaderValue::from_static("local=fixture; Path=/"),
+        );
+        super::apply_admin_cookie_policy(&mut local, false).unwrap();
+        assert_eq!(local.headers()[header::SET_COOKIE], "local=fixture; Path=/");
+        assert!(local.headers()[header::SET_COOKIE].is_sensitive());
+        assert_eq!(local.headers()[header::CACHE_CONTROL], "private, no-store");
     }
 
     #[tokio::test]

@@ -18,8 +18,9 @@ pub fn SearchAdminComposition() -> impl IntoView {
     // `Async`, and a `LocalResource` is `pending()` on the server, so the search surface received
     // empty filter options instead of the catalog's.
     let catalog_options = Resource::new(
-        move || {
-            (
+        {
+            let locale = locale.clone();
+            move || (
                 (product_enabled.get(), token.get(), tenant_slug.get()),
                 locale.clone(),
             )
@@ -36,35 +37,34 @@ pub fn SearchAdminComposition() -> impl IntoView {
         },
     );
 
+    let warning = crate::i18n::t(Some(&locale), "app.search.catalogUnavailable", "Catalog filter suggestions are unavailable. Manual filters still work.");
     view! {
-        {move || {
-            let options = catalog_options
-                .get()
-                .and_then(Result::ok)
-                .unwrap_or_default();
-            let category_options = options
-                .category_options
-                .into_iter()
-                .map(|option| SearchCatalogFilterOption {
-                    value: option.value,
-                    label: option.label,
-                })
-                .collect();
-            let attribute_options = options
-                .attribute_options
-                .into_iter()
-                .map(|option| SearchCatalogFilterOption {
-                    value: option.value,
-                    label: option.label,
-                })
-                .collect();
+        <Suspense fallback=|| view! { <div aria-busy="true" class="h-12 animate-pulse rounded-lg bg-muted"></div> }>
+            {move || {
+                let warning = warning.clone();
+                Suspend::new(async move {
+                    let (options, failed) = match catalog_options.await {
+                        Ok(options) => (options, false),
+                        Err(_) => (Default::default(), true),
+                    };
+                    let category_options = options.category_options.into_iter().map(|option| SearchCatalogFilterOption {
+                        value: option.value,
+                        label: option.label,
+                    }).collect();
+                    let attribute_options = options.attribute_options.into_iter().map(|option| SearchCatalogFilterOption {
+                        value: option.value,
+                        label: option.label,
+                    }).collect();
 
-            view! {
-                <SearchAdmin
-                    category_options=category_options
-                    attribute_options=attribute_options
-                />
-            }
-        }}
+                    view! {
+                        {failed.then(|| view! { <p role="status" class="mb-3 text-sm text-muted-foreground">{warning}</p> })}
+                        <SearchAdmin
+                            category_options=category_options
+                            attribute_options=attribute_options
+                        />
+                    }
+                })
+            }}
+        </Suspense>
     }
 }

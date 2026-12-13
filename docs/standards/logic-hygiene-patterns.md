@@ -1044,14 +1044,12 @@ decoder on PostgreSQL `INTEGER` (`INT4`). The failure affected build resolution
 and worker claims.
 
 Decode the physical type at the store boundary, then perform the checked
-conversion to the domain counter. Reuse the decoder for the same column.
+conversion to the domain counter. The native and dynamic rollout readers
+share the same decoder for the declared `INTEGER` assignment count and
+ordinal. SQL `BIGINT` revisions and aggregate counts keep the `i64` decoder.
 
 ```rust
-let count = match backend {
-    SupportedBackend::Postgres => row.try_get::<i32>("", "attempt_count").map(i64::from),
-    SupportedBackend::Sqlite => row.try_get::<i64>("", "attempt_count"),
-}
-.map_err(store_error)?;
+let count = backend.int4_from_row(row, "attempt_count").map_err(store_error)?;
 u32::try_from(count).map_err(|_| ModuleStaticDistributionError::AttemptOverflow)
 ```
 
@@ -1060,6 +1058,13 @@ Connector and Social Graph select `CAST(source_partition AS BIGINT) AS
 source_partition` and cast their respective attempt counters the same way.
 The existing `i64` decoder then handles initial claims, replay and readback on
 both PostgreSQL and SQLite. Indexed identity predicates use the original columns.
+
+For operation receipts, completion is a boolean, not a counter. The native
+rollout replay failed before its identity check because a numeric `CASE`
+projected PostgreSQL `INT4` into an `i64` reader. Select
+`(completed_at IS NOT NULL) AS completed` and reuse
+`SupportedBackend::bool_from_row` for both databases. Detect the old receipt
+projection with `rg 'CASE WHEN completed_at IS NULL THEN 0 ELSE 1 END AS completed'`.
 
 Use `rg 'attempt_count (INTEGER|BIGINT)|try_get.*attempt_count' crates/modules/rustok-modules/src`
 to compare the schema and readers. Run the owner path on PostgreSQL to verify
@@ -1227,6 +1232,31 @@ hydrate = ["example-admin?/hydrate"]
 ```
 
 Find these declarations with `rg -n '\?/hydrate|\?/ssr' apps/admin/Cargo.toml`.
+
+### P-OPTIONAL-EDITOR-AVAILABILITY — Guard optional editor controls
+
+- **Category:** Module integration. **Logic dimensions:** Admission and side-effect completeness.
+- **Failure mode:** Product's two editor implementations mount SEO controls
+  without checking whether SEO is enabled for the tenant. The Leptos panel
+  can request SEO data while unavailable. The Next card still offers edits
+  through Product's separate metadata fields.
+- **Owner contract:** Mount optional controls only after resolving effective
+  availability and the applicable grant. Hide and stop requests on loss of
+  availability. Keep the base editor and saved owner values intact. Reject
+  stale calls on the server. Digital Keys already separates the Accounting
+  and Flex visibility checks. [Canonical rule](../UI/module-package-architecture.md#optional-integrations-inside-module-editors)
+
+```tsx
+{enabledModules.includes('accounting') && (
+  <AccountingSection
+    scope={graphqlScope}
+    flexEnabled={enabledModules.includes('flex')}
+  />
+)}
+```
+
+The example shows module visibility. Check operation grants before loading or
+editing protected data. Find SEO mount points with `rg -n 'SeoEntityPanel|ProductSeoCard' crates/modules apps/next-admin/packages` and follow the request and its server admission.
 
 ### P-OPTIONAL-OWNER-PORT-EDGE — Keep optional provider implementations out of consumers
 
@@ -3649,6 +3679,22 @@ Detection: `cargo xtask doctor hygiene` or
 `rg -n 'danger_accept_invalid|HandshakeSignatureValid::assertion|ServerCertVerified::assertion' crates/ apps/`.
 Doctor flags any occurrence of danger-mode certificate acceptance or assertion mocks with Critical severity.
 
+## P-TLS-PROVIDER-FEATURE-UNIFICATION — Select the worker TLS provider before startup
+
+- **Category:** Service startup and transport configuration.
+- **Logic dimensions:** Preconditions and branch completeness.
+- **Observed defect:** The native worker mTLS listener panicked before a
+  handshake when Cargo enabled both Ring and AWS-LC. Tonic's server relies
+  on Rustls process-wide provider selection, which cannot infer a choice
+  from those features together.
+- **Remediation:** Select a supported provider in the shared listener before
+  constructing the TLS server, only if the process has not already selected
+  one. Do not change trust roots or certificate verification.
+
+Detect mixed features with
+`cargo tree -e features -i rustls -p rustok-artifact-node-controller`;
+verify the configured listener with a real mTLS handshake.
+
 ## P-UNBOUNDED-ALLOC-OOM — Validate length before allocating network buffers
 
 - **Category:** Memory bounds and DoS prevention.
@@ -5165,3 +5211,178 @@ if !has_effective_permission(request_grants, &required)
 Detect write paths with `rg -n 'check_admission|check_copy_admission|async fn save' crates/modules/rustok-distribution/src/ai_*.rs`.
 See [shared admission](../../crates/modules/rustok-distribution/src/ai_integration.rs)
 and the [Media revocation test](../../crates/modules/rustok-distribution/src/ai_media_tests.rs).
+
+
+### P-CHANNEL-RULE-SHARED-TENANT-FK
+
+Independent foreign keys on a policy rule prove only that its policy set and
+its action channel exist; they do not prove common tenancy. Carry their shared
+tenant on the owner row and enforce both composite references (or equivalent
+SQLite child and parent guards). Refuse inconsistent historical rows before
+backfilling; preserve the original deletion semantics. Detect with
+`rg -n 'fk_channel_rules_tenant_|channel_resolution_policy_rules' crates/modules/rustok-channel/src`.
+Category: persistence; dimensions: tenant scope, migration atomicity and direct
+write integrity. Regression sources authored, unrun.
+
+
+### P-CHANNEL-AUTH-FACT-TENANT-BINDING
+
+An OAuth identity in a request extension is routing evidence only within the
+already admitted tenant. Before projecting Channel facts, compare both the
+Auth context tenant and the authenticated admission's tenant binding with the
+selected tenant. Reject a mismatch before client-ID lookup or cache access;
+never use Channel to select a tenant or authenticate a user. Detect with
+`rg -n 'build_request_facts|HttpUserAdmission' apps/server/src/middleware/channel.rs`.
+Category: request authority; dimensions: tenant isolation and transport facts.
+Regression sources authored, unrun.
+
+
+### P-CHANNEL-BINDING-OBSERVED-STATE
+
+A create/edit form that calls an upsert can overwrite a concurrently created
+or changed binding even when its local selection is correct. Carry an explicit
+missing or existing-ID/state expectation to the owner transaction. Compare
+under the existing parent and child locks before deciding no-op or DML; on
+mismatch return a reloadable conflict with no generation advance. Legacy
+unconditional upsert remains explicit compatibility behavior. Detect with
+`rg -n 'bind_(module|oauth_app)_checked|BindingExpectation' crates/modules/rustok-channel apps/server/src/controllers/channel.rs`.
+Category: concurrent writes; dimensions: identity, stale state and invalidation.
+Regression sources authored, unrun.
+
+### P-HOST-QUERY-OUTPUT-ADMISSION — Revalidate composed URL selectors before writing history
+
+- **Category:** UI routing. **Dimensions:** bounds and side-effect ordering.
+- **Failure:** the Leptos storefront Product and Cart history writers admitted their inputs but could merge or re-encode them into a query exceeding the SSR/CSR host limits. Reloading the resulting URL then failed admission.
+- **Correction:** reuse the canonical decoder on the final encoded query before calling the history adapter: `decode_single_value_ui_query(&query).ok()?;`. Refuse the write rather than dropping unrelated host selectors or truncating values.
+- **Detection:** `rg -n 'selection_target|reference_target|decode_single_value_ui_query' apps/storefront/src/cart_buyer_route.rs apps/storefront/src/cart_buyer_client.rs`.
+- **Evidence:** [host route composition and regressions](../../apps/storefront/src/cart_buyer_route.rs), [browser history caller](../../apps/storefront/src/cart_buyer_client.rs). Regression source authored, not executed.
+
+
+### P-CHANNEL-PRIMARY-TARGET-OBSERVATION
+
+An editor promoting a non-primary target may displace a newer primary chosen
+by another operator even when the edited row itself is unchanged. Compare the
+observed primary identity (including absence) under the same parent fence as
+the promotion, as well as the exact edited row for updates. Do not reject a
+non-promoting edit solely because an unrelated primary changed. No-op and
+conflict decisions precede any primary-clearing DML. Detect with
+`rg -n 'require_primary_target|TargetWriteExpectation' crates/modules/rustok-channel`.
+Category: concurrent writes; dimensions: target selection, stale state and invalidation.
+Regression sources authored, unrun.
+
+### P-HOST-MODULE-REFRESH-PUBLICATION — Fence each operator refresh publication
+
+- **Category:** UI lifecycle. **Dimensions:** concurrency, state transitions and scope integrity.
+- **Failure:** the Leptos module workspace fenced only its installed-list response; slower registry, composition, build and marketplace reads could overwrite newer snapshots. Manual and polling catalog requests also wrote the same state independently.
+- **Correction:** bind each publication to the active request sequence and ready Auth generation, verify after every await, and use one catalog publisher for the current applied filters. Refuse disposed or stale readers; a failed composition read cannot supply a write revision.
+- **Detection:** `rg -n 'refresh_orchestration_state|refresh_marketplace_catalog|accepts_module_refresh_response' apps/admin/src/features/modules/components/modules_list.rs`.
+- **Evidence:** [Leptos workspace and regression](../../apps/admin/src/features/modules/components/modules_list.rs), [Next workspace](../../apps/next-admin/src/features/modules/components/modules-list.tsx), [Next regression](../../apps/next-admin/src/features/modules/components/module-refresh.test.mjs). Regression sources authored, not executed.
+
+### P-HOST-BUILD-SUBSCRIPTION-LIFECYCLE — Scope and release live build subscriptions
+
+- **Category:** UI lifecycle. **Dimensions:** ownership, cleanup, stale response and recovery.
+- **Failure:** leaked browser WebSocket closures survived route/session changes; connection acknowledgement prematurely disabled polling, subscription completion did not restore it, and broadcast payloads could overwrite newer owner state.
+- **Correction:** one mounted Auth/tenant scope owns the socket and detaches its handlers before closing; accept only matching subscribed operation frames; bound handshake/reconnect and stop retrying protocol/operation denials. Treat broadcast events as hints coalesced into the next polling tick and retain periodic owner reconciliation, including while idle. Fence recovery reads as well.
+- **Detection:** `rg -n 'BuildProgressSocket|SocketMaintenance|refresh_live_state' apps/admin/src/features/modules`.
+- **Evidence:** [browser adapter and protocol regression](../../apps/admin/src/features/modules/transport/build_progress_socket.rs), [Leptos workspace](../../apps/admin/src/features/modules/components/modules_list.rs), [Next polling](../../apps/next-admin/src/features/modules/components/modules-list.tsx). Regression source authored, not executed.
+
+
+### P-CHANNEL-TARGET-IDENTITY-SCOPE
+
+Web hosts are tenant-exclusive; opaque non-web identities are channel-local
+and case-sensitive. Enforce the appropriate uniqueness in storage, classify
+conflicts with the same scope, and refuse ambiguous existing data instead of
+merging settings. Category: persistence; dimensions: identity, concurrency,
+migration and invalidation. Regression sources authored, unrun.
+
+
+### P-CHANNEL-STALE-REMOVAL
+
+A delete by row ID alone can remove a row changed since an operator opened the
+catalog. Pass its observed state to the same owner fence used for edits and
+compare before deleting. The guarded REST command requires JSON, so losing a
+request body cannot silently downgrade it to legacy unconditional DELETE.
+Keep unavailable Auth applications removable from Channel without revoking
+credentials. Detect with `rg -n 'delete_target_checked|remove_module_binding_checked|revoke_oauth_app_binding_checked' crates/modules/rustok-channel apps/server/src/controllers/channel.rs`.
+Category: concurrent writes; dimensions: identity, stale state, transport compatibility and invalidation.
+Regression sources authored, unrun.
+
+### P-CHANNEL-SELECTOR-PROJECTION-BOUNDS
+
+The selected Channel read validated only blank/NUL input and accepted a
+provider-returned nonempty slug even if it contained NUL or exceeded the owner
+column width. Reuse `normalize_channel_slug` for input and returned identity;
+reject malformed requests before dispatch and malformed provider projections as
+invariant violations. Detect with `rg -n 'validate_slug_selector|normalize_channel_slug' crates/modules/rustok-channel/src/ports.rs`.
+Category: typed read boundary; dimensions: identity, bounds, branch completeness.
+Regression sources authored, unrun.
+
+### P-CHANNEL-CATALOG-AUTH-SCOPE
+
+The Channel admin resource was tagged by tenant/page but not Auth generation;
+the rendering branch did not check even the tenant before binding its rows to
+current transport credentials. Capture the credential-free ready Auth generation
+and tenant alongside the result, refuse stale or unready catalogs and bind
+channel-name drafts and create receipts to the same scope. Never serialize the
+access token in the SSR resource. Local mutation callbacks must check busy at
+entry rather than rely on a disabled control, and shared action feedback must
+be mounted in every workspace. Detect with
+`rg -n 'catalog_scope_matches|auth_generation|busy.get_untracked' crates/modules/rustok-channel/admin/src`.
+Category: client scope; dimensions: identity, concurrency and transport feedback.
+Source regressions authored, unrun; cross-card coordination remains open.
+
+### P-CHANNEL-GENERATION-WRITE-FENCE
+
+A trigger that updates a singleton generation row can succeed with zero
+affected rows when the authority is absent. This commits a routing mutation
+without any durable invalidation and may reuse a stale replica baseline after
+repair. Require a valid, incrementable generation and exactly one affected
+row in the existing PostgreSQL/SQLite triggers; abort the mutation otherwise.
+Never reconstruct the authority as a write side effect. Upgrade installed
+schemas with a separate reversible migration; verify the old generation is
+retained and that a failed trigger rolls back the changed row.
+Detect with `rg -n 'Channel resolution generation unavailable|guard_resolution_generation' crates/modules/rustok-channel`.
+Category: durable authority; dimensions: transactional integrity and cache freshness.
+Source regressions authored, unrun.
+
+### P-CHANNEL-WORKSPACE-COMMAND-ADMISSION
+
+Per-card busy flags allowed overlapping writes and releasing them before a
+fresh bootstrap made obsolete observations actionable after a write or
+ambiguous failure. Share one root-mounted admission gate across every card
+and create form. Bind each command to its ready catalog stamp (Auth
+generation, tenant, refresh and request); check before dispatch and receipt
+publication, reconcile on completion before releasing the gate, and do not
+publish into a disposed card. Detect with
+`rg -n 'MutationGate|MutationGuard|catalog_stamp' crates/modules/rustok-channel/admin/src`.
+Category: client lifecycle; dimensions: concurrency, identity and outcome integrity.
+Source regressions authored, unrun.
+
+### P-HOST-MUTATION-ADMISSION — Serialize workspace command admission and reconciliation
+
+- **Category:** UI lifecycle. **Failure:** per-card loading indicators did not prevent two callbacks sharing form state and owner revisions from dispatching concurrently; an old poll or an old-session receipt could publish after a command.
+- **Correction:** acquire a synchronous mounted-scope guard before dispatch, verify the same scope before publishing, and exclude overlapping owner reads from mutation admission. Reconcile after acknowledgement or ambiguous failure; missing active-build or tenant state cannot imply absence. Preserve the exact recovery retry key/revision within the current mount and never override owner denial.
+- **Evidence:** [Leptos workspace](../../apps/admin/src/features/modules/components/modules_list.rs), [Next workspace](../../apps/next-admin/src/features/modules/components/modules-list.tsx), [Next recovery](../../apps/next-admin/src/features/modules/components/recovery-workspace.tsx). Unit regression authored, not executed; mounted concurrency verification pending.
+
+### P-HOST-TRANSITION-COMMAND-OWNERSHIP — Keep operator intents above remountable cards
+
+- **Category:** UI lifecycle. **Failure:** transition cards owned in-flight mutation state and replay keys, so list refresh or tab replacement could dispose them while a command was pending; selected checkpoint and active list could disagree in revision.
+- **Correction:** admit commands from the current workspace checkpoint under the shared write guard; retain exact owner-input keys at the mounted scope, reconcile after outcomes and fence all reads by request, selection and Auth. Prefer the newer checkpoint observation. Do not dispatch a changed command as an automatic retry.
+- **Evidence:** [Leptos workspace](../../apps/admin/src/features/modules/components/modules_list.rs), [Next workspace](../../apps/next-admin/src/features/modules/components/modules-list.tsx). Regression authored; mounted verification pending.
+
+### P-HOST-SSR-INERT-CONTROLS — Native navigation must survive scriptless delivery
+
+- **Category / dimensions:** UI delivery; branch completeness and observable behavior.
+- **Failure:** the storefront header's scope picker depended on Leptos click
+  handlers, although the document host renders without whole-page hydration.
+  It also submitted to a route other than the registered module route.
+  The same delivery constraint applies to retry navigation in standalone Admin.
+- **Correct pattern:** use native GET forms, select controls and links for
+  navigation/read retry. Derive action paths from the admitted host route and
+  offer only current enabled source scopes. Keep actual owner authorization
+  server-side. Do not add a hydration bundle solely for ordinary navigation.
+- **Detection:** inspect `rg -n 'on:click|on:submit|HydrationScripts' apps/admin/src apps/storefront/src`
+  and verify each essential control on the actual scriptless SSR document.
+  Regression source: [storefront header](../../apps/storefront/src/widgets/header/mod.rs),
+  [admin dashboard](../../apps/admin/src/pages/dashboard.rs).
+  SSR rendering/browser checks are not established by source inspection alone.

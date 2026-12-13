@@ -97,6 +97,18 @@ evidence before it can be called verified:
   regression scenarios cover concurrent partial patches and reorder after a
   channel cascade; SQLite covers a stale order after the last rule is removed.
   Runtime execution remains with the maintainer.
+  Locale repair compares the exact observed catalog value: both transports
+  preserve the original spelling, while the desired replacement passes normal
+  validation. The Leptos core preserves the same observation. Regression
+  sources cover a malformed stored locale, stale repair rejection and a
+  successful atomic repair/re-enable through the shared DTO.
+- **Policy rule tenant scope is structural.** Migration 000017 backfills the
+  shared tenant only after checking existing policy/action references. Composite
+  PostgreSQL FKs and equivalent SQLite guards reject cross-tenant rule inserts,
+  updates and parent moves; existing delete cascades remain intact. Both
+  database regression sources cover direct writes and rollback/reapply after
+  inconsistent legacy data. Execution is pending. OAuth binding schema scope
+  remains a separate cross-owner Auth/Channel migration boundary.
 - **Target writes share lifecycle admission.** PostgreSQL takes the tenant
   lifecycle lock before rechecking and locking the channel. Updates lock the
   candidate before demoting the old primary, since demotion also locks the
@@ -104,13 +116,36 @@ evidence before it can be called verified:
   in immediate write mode. The PostgreSQL suite covers promotion against an
   edit and creation after parent deletion; SQLite covers rollback on a duplicate
   web-host claim. These scenarios require maintainer execution.
+- **Target creation does not implicitly replace the primary.** The admin core
+  suggests Primary only for the first attachment. Subsequent creations default
+  to non-primary, and editing retains the stored flag. The card uses confirmed
+  create/delete responses to keep its draft default current until the catalog
+  reloads. Explicit primary promotion still uses the existing owner transaction.
+  The admin sends the observed target state and primary identity in both
+  transports. Under the lifecycle fence, stale edits and promotions fail
+  with a reloadable conflict before any write or generation advance. A
+  non-primary edit is not blocked by an unrelated primary change. Legacy
+  requests without the optional precondition retain their existing semantics.
+  Admin removal commands likewise compare the selected row's observed
+  state under the owner fence. REST uses an explicit required-body POST
+  `/remove` action instead of optional DELETE bodies; the old DELETE
+  remains compatible. OAuth removal does not require an active Auth app.
+  State comparisons do not detect identical ABA. SQLite/PostgreSQL and wire regression sources authored; execution
+  and mounted browser verification are pending.
 - **A target conflict is classified from state, not from the driver message.**
   `classify_target_conflict` decides between a real duplicate
-  (`uq_channel_targets_tenant_host` → `TargetAlreadyExists`) and a lost primary
-  slot (`uq_channel_targets_channel_primary` → retryable `Conflict`) by querying
-  the tenant-scoped state after the rollback (excluding the row being edited),
+  (tenant-wide web host or channel-local non-web identity → `TargetAlreadyExists`)
+  and a lost primary slot (`uq_channel_targets_channel_primary` → retryable
+  `Conflict`) by querying the appropriate scope after rollback
+  (excluding the row being edited),
   because SQLite names columns while
   PostgreSQL names the index in its unique-violation message.
+- **Non-web identity is channel-local.** Migration 000018 adds a partial
+  unique index for (channel, type, value), preserving tenant-wide web-host
+  claims and case-sensitive opaque identifiers. Duplicate legacy rows stop
+  migration without deletion. SQLite and PostgreSQL regression sources cover
+  rejection and down/refused-up/repair/up; SQLite owner coverage includes
+  promotion rollback and cross-channel reuse. Execution is pending.
 - **Binding writes recheck the channel under lifecycle admission.** Bind and
   unbind serialize with channel deletion; removals lock the row used in the
   response. Both upserts keep their read-back inside the write transaction.
@@ -126,6 +161,24 @@ evidence before it can be called verified:
   Actual binding changes retain transactional invalidation. SQLite and
   PostgreSQL regression sources cover the replay behavior; execution remains
   with the maintainer.
+- **Channel request facts cannot cross the admitted tenant boundary.** The
+  host rejects a foreign Auth context or a mismatched authenticated HTTP
+  admission before deriving the OAuth routing identity. The existing scoped
+  client-ID lookup remains a host concern. Tests cover the authenticated and
+  context-only paths; the obsolete OAuth fixture that bypassed the identity
+  lookup was removed in favor of the real transport regression. The inactive
+  channel fixture now uses the owner lifecycle command rather than violating
+  the default-active database constraint. No Tenant or Auth owner changes.
+- **Binding creation and editing use separate admin choices.** The core
+  excludes already-bound identities from create forms, preserves the selected
+  key during edits, and rejects empty or stale local selections before
+  dispatch. Confirmed mutations update the local choice set until reload.
+  Both transports carry the exact observed binding ID/state (or an explicit
+  missing expectation) into the owner transaction. Stale creates, changed
+  values and delete/recreate identities conflict before any DML; generation
+  stays unchanged. Legacy callers without a precondition still upsert.
+  SQLite/PostgreSQL and wire regressions are authored; execution is pending.
+  Value comparisons do not detect an ABA that restores the identical state.
 - **A foreign identifier answers `404` everywhere.** The controller's OAuth-app
   guard now matches the channel and policy-set guards: a `400` for "belongs to
   another tenant" told the caller that the app exists elsewhere.

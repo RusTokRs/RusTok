@@ -2,7 +2,6 @@ use leptos::prelude::*;
 use leptos_router::components::A;
 use leptos_ui_routing::mounted_href;
 
-use crate::shared::ui::Button;
 use crate::use_admin_locale;
 
 #[component]
@@ -15,10 +14,8 @@ pub fn NotFound() -> impl IntoView {
                 <h1 class="text-5xl font-semibold text-card-foreground">"404"</h1>
                 <p class="text-muted-foreground">{move || i18n.translate("app.notFound.text")}</p>
                 <div class="flex justify-center">
-                    <A href=mounted_href("/dashboard")>
-                        <Button on_click=move |_| {}>
-                            {move || i18n.translate("app.notFound.back")}
-                        </Button>
+                    <A href=mounted_href("/dashboard") attr:class="inline-flex h-9 items-center justify-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90">
+                        {move || i18n.translate("app.notFound.back")}
                     </A>
                 </div>
             </div>

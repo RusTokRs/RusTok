@@ -72,7 +72,7 @@ No-JavaScript admin builds do not provide this visual editor.
 - Act as the canonical working admin vertical slice for module-owned page CRUD.
 - Expose contract-safe page-builder capability surfaces (`preview/tree/properties/publish`) on top of the vendor-neutral `grapesjs` backend payload.
 - Keep write-path error handling consistent (`validation/sanitize/runtime`) for page-builder flows.
-- Host the owner-side page SEO panel through `rustok-seo-panel` instead of delegating page metadata editing to `rustok-seo-admin`.
+- Own the page editor and its SEO mount under the [SEO authoring contract](../../rustok-seo/docs/README.md#entity-seo-authoring).
 
 ## Interactions
 
@@ -94,7 +94,9 @@ No-JavaScript admin builds do not provide this visual editor.
   therefore requires `pages:update`; `pages:publish` alone does not grant that
   editor action. Actual publication remains a separate Pages workflow. The server
   remains the authority and also applies the ownership scope of the grant.
-- Uses the shared `rustok-seo` GraphQL contract through `rustok-seo-panel` for explicit page SEO authoring.
+- The current metadata properties editor saves page-local values through
+  Pages. Mounting the shared explicit SEO editor and applying its tenant
+  availability gate are part of the [owner editor cutover](../../rustok-seo/docs/implementation-plan.md#owner-editor-cutover).
 - Follows the generic host route contract `/modules/:module_slug`.
 
 ## Entry points

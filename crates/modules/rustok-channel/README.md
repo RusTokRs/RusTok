@@ -32,7 +32,11 @@ The two modules have separate runtime contracts and storage; the Channel's
 tenant foreign keys and read-only default-locale fallback are dependencies on
 the existing tenant namespace, not ownership of Tenant state. The host rejects
 Channel headers configured as Tenant header selectors and clears pre-existing
-Channel context before resolving a request.
+Channel context before resolving a request. The host also rejects Auth
+admission or Auth context from a different tenant before deriving OAuth routing
+facts. Channel does not resolve credentials, issue tokens, manage tenant
+membership, or own the tenant lifecycle. Multiple sales/delivery channels can
+coexist in a single-tenant installation without any additional tenant setup.
 
 ## Responsibilities
 
@@ -76,7 +80,7 @@ Current v0 wiring also includes:
 - the first typed domain resolution seam for the final architecture: `RequestFacts`, `ResolutionDecision`, `ResolutionTraceStep`, and a `ChannelResolver` that keeps precedence inside `rustok-channel`,
 - persisted tenant-scoped typed resolution policies via `channel_resolution_policy_sets` and `channel_resolution_policy_rules`, with versioned JSON definitions, action-channel foreign keys, and deterministic rule order by `priority`,
 - database-enforced active default channels on PostgreSQL and SQLite, and tenant-scoped target references on both backends (composite FK on PostgreSQL, equivalent insert/update guards on SQLite); the additive migration refuses existing inconsistent rows rather than silently changing routing,
-- a trigger-backed `channel_resolution_invalidation_state` generation that advances in the same database transaction as mutations to channel, target, binding, OAuth-app binding, policy-set, and policy-rule tables; the server uses local/Redis publication as a fast path and periodically reconciles the persisted generation to recover missed delivery,
+- a trigger-backed `channel_resolution_invalidation_state` generation that advances in the same database transaction as mutations to channel, target, binding, OAuth-app binding, policy-set, and policy-rule tables; the server uses local/Redis publication as a fast path and periodically reconciles the persisted generation to recover missed delivery. Migration `000019` makes every covered mutation fail if its generation row is missing, negative or exhausted (also non-integer on SQLite), rather than committing an unversioned routing change. It retains the existing baseline and never silently repairs or resets it,
 - the first live typed predicate set for policies: `HostEquals`, `HostSuffix`, `OAuthAppEquals`, `SurfaceIs`, and `LocaleEquals`,
 - `web_domain` targets now use shared canonical normalization/validation (`scheme/path/port` trimming, lowercase, strict host validation), and host lookup reuses the same semantics as storage,
 - a thin REST bootstrap/write surface in `apps/server`, now including policy-set/rule authoring, extended rule update patches (priority/is_active/action/predicates), rule reorder endpoints, and runtime trace diagnostics in channel bootstrap,
@@ -114,7 +118,12 @@ unless the read explicitly includes them. Channel storage rejects NUL characters
 in slugs, names, target values, binding roles and JSON settings (including nested
 keys and strings) before DML, preserving PostgreSQL/SQLite parity. HTTP channel
 selectors containing a decoded NUL are rejected as malformed; owner slug
-lookups do not pass invalid selectors to SQL.
+lookups do not pass invalid selectors to SQL. The Channel read port uses the
+owner's slug normalizer for supplied slug selectors and validates returned
+selected identities against the same storage bounds (including NUL and the
+100-character limit). Invalid inputs fail before provider dispatch; malformed
+provider identities fail as invariant violations, never as a global scope.
+Regression sources are present; execution remains pending.
 
 Uncached request resolution, individual channel and policy reads, paginated
 catalog reads and the owner admin catalog all read one committed snapshot.
@@ -137,8 +146,11 @@ Target and binding mutations share the tenant lifecycle transaction with
 channel deletion. PostgreSQL takes the tenant advisory lock, then locks
 the parent and the edited target before changing the primary pointer. SQLite
 reserves the writer before the first transaction read. If channel deletion wins,
-a queued target write reports the missing channel; a duplicate web-host claim
-rolls back any primary demotion. An unchanged target patch preserves the row
+a queued target write reports the missing channel; a duplicate target claim
+rolls back any primary demotion. Web hosts are tenant-exclusive; non-web
+targets have unique (channel, type, value) identities. Trimmed non-web
+identifiers remain case-sensitive and may repeat across channels.
+Migration 000018 refuses existing duplicates instead of deleting settings. An unchanged target patch preserves the row
 and durable generation, and an already-primary target needs no demotion write.
 Explicit default selection reads its localized response in the lifecycle
 transaction before commit. A failed projection rolls back both default flags
@@ -147,6 +159,20 @@ another command's result. A new or updated OAuth binding requires an
 active app in the channel's tenant. The owner checks that FK parent inside
 the write transaction, so an unavailable, inactive or foreign app is treated
 as not found. Unbinding remains available even after app deactivation.
+Target create/update requests may supply the observed target state and primary
+identity. A stale target edit or promotion returns a conflict before DML;
+non-primary edits do not require an unchanged primary. Requests without the
+precondition retain their prior behavior. Admin target and binding removals
+also compare the observed state under the same write fence. REST uses a
+required JSON POST to the resource's `/remove` action; the legacy DELETE
+remains unconditional and is not a fallback for the admin command.
+
+Binding writes accept optional observed-state preconditions: missing for a
+create-only operation, or existing binding ID and exact state for an edit.
+The owner checks these inside the same lifecycle transaction before the
+no-op/upsert decision. Stale observations return a conflict without advancing
+the durable generation; delete/recreate changes the binding identity.
+Legacy callers omitting the expectation retain the upsert contract.
 
 ## Interactions
 
@@ -262,7 +288,9 @@ representation. Storage-only `und` is not a runtime locale. Existing rules with
 previously accepted but invalid runtime locale values remain visible for
 operator repair; resolution explicitly rejects those rules in its trace and
 continues to the next rule or default. New or edited definitions must pass
-strict runtime locale validation.
+strict runtime locale validation. A locale edit preserves the exact observed
+catalog text through both admin transports, so even noncanonical invalid
+values can be repaired without weakening the stale-field check.
 
 Policy rule commands and activation reject an unsupported policy schema version.
 An active set containing rules with an unsupported schema fails resolution
@@ -297,6 +325,11 @@ action identity, and rechecks any OAuth application for active, unrevoked
 admission. Invalid legacy rules can still be disabled, and repaired and enabled
 in one atomic patch. This does not require the target Channel to be active:
 the resolver still skips inactive targets at runtime.
+The database also enforces the shared tenant of every rule, its policy set
+and its action channel. PostgreSQL uses composite foreign keys; SQLite
+checks both child writes and parent key changes with triggers. Migration
+000017 backfills the tenant from the policy set and refuses inconsistent
+existing references rather than silently changing or removing a rule.
 Rule creation, edits, removal and reorder share transaction admission with
 channel deletion, which can remove rules through a cascade. Reorder takes the
 observed order and proposed order. Both must list the same rules exactly once;

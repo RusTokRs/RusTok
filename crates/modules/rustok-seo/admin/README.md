@@ -13,7 +13,9 @@ For full public surface, architectural invariants, and minimum contract sets, se
 ## Purpose
 
 This package ships the module-owned admin surface for cross-cutting SEO infrastructure.
-Entity-specific SEO authoring now lives in owner-module admin packages.
+The entity owner provides its per-object editor under the shared
+[SEO authoring contract](../docs/README.md#entity-seo-authoring). Current
+editor coverage is tracked in the [owner editor cutover](../docs/implementation-plan.md#owner-editor-cutover).
 
 ## Responsibilities
 

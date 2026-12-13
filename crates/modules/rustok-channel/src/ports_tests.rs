@@ -215,6 +215,42 @@ async fn selected_owner_rejects_a_contradictory_publication_status() {
 }
 
 #[tokio::test]
+async fn selected_owner_rejects_malformed_projected_slugs() {
+    for slug in [" ".to_string(), "web\0".to_string(), "x".repeat(101)] {
+        let (context, mut provider, id) = fixture();
+        provider.projection.as_mut().unwrap().detail.channel.slug = slug;
+        let error = provider
+            .read_selected_channel(context, Some(id), None)
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind, PortErrorKind::InvariantViolation);
+        assert_eq!(error.code, "channel.projection_invalid");
+        assert_eq!(provider.requests.lock().unwrap().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn overlong_slug_is_rejected_before_selected_provider_lookup() {
+    let (context, provider, id) = fixture();
+    for channel_id in [None, Some(id)] {
+        let error = provider
+            .read_selected_channel(context.clone(), channel_id, Some("x".repeat(101)))
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind, PortErrorKind::Validation);
+        assert_eq!(error.code, "channel.slug_invalid");
+    }
+    assert!(provider.requests.lock().unwrap().is_empty());
+    let request = ChannelReadRequest {
+        selector: ChannelReadSelector::Slug("x".repeat(101)),
+        include_inactive: false,
+    };
+    assert_eq!(validate_channel_read_request(&request).unwrap_err().code, "channel.slug_invalid");
+    // The storage bound is in characters, not UTF-8 bytes.
+    assert!(validate_slug_selector(&"é".repeat(100)).is_ok());
+}
+
+#[tokio::test]
 async fn missing_or_failed_selected_owner_never_tries_another_provider_or_default() {
     let (context, mut provider, id) = fixture();
     provider.failure = true;

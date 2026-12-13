@@ -1,8 +1,17 @@
 # Integrating a source module with `rustok-index`
 
-This document is the normative integration guide for an in-repository/native
-RusToK module that wants its domain data materialized and queried through
-`rustok-index`.
+This guide covers trusted native Rust sources selected into a RusToK
+distribution. It documents the current source contract. An independently
+authored crate still needs an approved host binding. The [M9.6 acceptance
+plan](implementation-plan.md#public-index-and-query-graph-contracts)
+tracks the separate-repository build, authorized consumer, upgrade and
+withdrawal proof. The host handles registration and query execution.
+Publishing fields grants no read or operator rights.
+
+Before enrolling a source, identify the consuming operation and compare
+[the cost of maintaining a copy](implementation-plan.md#selective-materialization)
+with live execution. Record how to [start, resume and retire capture](implementation-plan.md#materialization-lifecycle)
+without losing concurrent changes or breaking other consumers.
 
 The Index engine is domain-neutral. It must not depend on the source module,
 read the source module's tables directly, or accept direct writes from the

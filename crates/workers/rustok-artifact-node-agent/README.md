@@ -6,6 +6,13 @@ node. It never selects topology, resolves releases, reads the owner database,
 or receives tenant identity, policies, grants, secrets, AI, Alloy, or product
 infrastructure.
 
+The same signed executable supports explicit
+`RUSTOK_ARTIFACT_NODE_AGENT_MODE=native_preparation`. It claims only
+unprepared native roles, verifies the already staged bytes under the instance
+root, and reports `prepared` or a bounded failure to the owner. It does not
+launch native processes, probe health, or switch traffic. Unset keeps dynamic
+behavior.
+
 The agent authenticates to `rustok-artifact-node-controller` with mTLS, reads
 only the exact admitted payload digest from platform CAS, writes it atomically
 under the canonical portable instance cache, and rehashes every cache reuse.

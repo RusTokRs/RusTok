@@ -15,14 +15,16 @@ use rustok_core::{events::TransactionalEventBus, generate_id};
 use rustok_events::SalesChannelIndexRefreshEvent;
 
 use crate::dto::{
-    BindChannelModuleInput, BindChannelOauthAppInput, ChannelAdminCatalog, ChannelAdminExactNames,
+    BindChannelModuleInput, BindChannelOauthAppInput, BindingExpectation, ModuleBindingState,
+    ChannelAdminCatalog, ChannelAdminExactNames,
     ChannelAdminLegacyNames, ChannelAdminOption, ChannelAdminPage, ChannelBootstrapRequest,
     ChannelDetailResponse, ChannelModuleBindingResponse, ChannelNameDisplaySource, ChannelNameEdit,
     ChannelOauthAppResponse, ChannelResolutionPolicySetDetailResponse,
     ChannelResolutionPolicySetResponse, ChannelResolutionRuleResponse, ChannelResponse,
     ChannelRuleFieldEdit, ChannelTargetResponse, CreateChannelInput,
     CreateChannelResolutionPolicySetInput, CreateChannelResolutionRuleInput,
-    CreateChannelTargetInput, ReorderChannelResolutionRulesInput, UpdateChannelInput,
+    CreateChannelTargetInput, ReorderChannelResolutionRulesInput, TargetEditState,
+    TargetWriteExpectation, UpdateChannelInput,
     UpdateChannelResolutionRuleInput, UpdateChannelTargetInput,
 };
 use crate::entities::channel::{self, ActiveModel as ChannelActiveModel};
@@ -1300,15 +1302,25 @@ impl ChannelService {
     /// Adds a target to a channel.
     ///
     /// The database enforces both exclusive claims (`uq_channel_targets_tenant_host`
-    /// for web hosts and `uq_channel_targets_channel_primary` for the primary
+    /// for web hosts, `uq_channel_targets_channel_identity` for non-web identities
+    /// and `uq_channel_targets_channel_primary` for the primary
     /// target), so a concurrent writer cannot slip a duplicate past a
     /// check-then-insert window: the insert is the claim, and a violated index is
     /// reported as the domain conflict instead of a `500`.
-    #[instrument(skip(self, input), fields(channel_id = %channel_id, target_type = %input.target_type))]
     pub async fn add_target(
         &self,
         channel_id: Uuid,
         input: CreateChannelTargetInput,
+    ) -> ChannelResult<ChannelTargetResponse> {
+        self.add_target_checked(channel_id, input, None).await
+    }
+
+    #[instrument(skip(self, input, expected), fields(channel_id = %channel_id, target_type = %input.target_type))]
+    pub async fn add_target_checked(
+        &self,
+        channel_id: Uuid,
+        input: CreateChannelTargetInput,
+        expected: Option<TargetWriteExpectation>,
     ) -> ChannelResult<ChannelTargetResponse> {
         if channel_id.is_nil() {
             return Err(ChannelError::NotFound(channel_id));
@@ -1321,6 +1333,14 @@ impl ChannelService {
         let settings =
             normalize_channel_settings(input.settings.unwrap_or_else(|| serde_json::json!({})))?;
         let (txn, tenant_id) = self.begin_channel_child_write(channel_id).await?;
+        if let Some(expected) = expected {
+            if expected.target.is_some() {
+                return Err(ChannelError::stale_target_edit());
+            }
+            if input.is_primary {
+                Self::require_primary_target(&txn, channel_id, expected.primary_id).await?;
+            }
+        }
         let now = chrono::Utc::now().into();
         if input.is_primary {
             clear_primary_target(&txn, channel_id, None, now).await?;
@@ -1347,6 +1367,7 @@ impl ChannelService {
                 return Err(classify_target_conflict(
                     &self.db,
                     tenant_id,
+                    channel_id,
                     target_type,
                     target_value.as_str(),
                     None,
@@ -1364,12 +1385,22 @@ impl ChannelService {
         Ok(to_channel_target_response(model))
     }
 
-    #[instrument(skip(self, input), fields(channel_id = %channel_id, target_id = %target_id))]
     pub async fn update_target(
         &self,
         channel_id: Uuid,
         target_id: Uuid,
         input: UpdateChannelTargetInput,
+    ) -> ChannelResult<ChannelTargetResponse> {
+        self.update_target_checked(channel_id, target_id, input, None).await
+    }
+
+    #[instrument(skip(self, input, expected), fields(channel_id = %channel_id, target_id = %target_id))]
+    pub async fn update_target_checked(
+        &self,
+        channel_id: Uuid,
+        target_id: Uuid,
+        input: UpdateChannelTargetInput,
+        expected: Option<TargetWriteExpectation>,
     ) -> ChannelResult<ChannelTargetResponse> {
         if channel_id.is_nil() {
             return Err(ChannelError::NotFound(channel_id));
@@ -1386,6 +1417,15 @@ impl ChannelService {
         let settings = input.settings.map(normalize_channel_settings).transpose()?;
         let (txn, tenant_id) = self.begin_channel_child_write(channel_id).await?;
         let existing_target = Self::load_target_for_write(&txn, channel_id, target_id).await?;
+        if let Some(expected) = expected {
+            let current = target_edit_state(&existing_target);
+            if expected.target.as_ref() != Some(&current) {
+                return Err(ChannelError::stale_target_edit());
+            }
+            if input.is_primary && !existing_target.is_primary {
+                Self::require_primary_target(&txn, channel_id, expected.primary_id).await?;
+            }
+        }
         let settings = settings.filter(|settings| *settings != existing_target.settings);
         if existing_target.target_type == target_type.as_str()
             && existing_target.value == target_value
@@ -1417,6 +1457,7 @@ impl ChannelService {
                 return Err(classify_target_conflict(
                     &self.db,
                     tenant_id,
+                    channel_id,
                     target_type,
                     target_value.as_str(),
                     Some(target_id),
@@ -1434,11 +1475,20 @@ impl ChannelService {
         Ok(to_channel_target_response(updated))
     }
 
-    #[instrument(skip(self), fields(channel_id = %channel_id, target_id = %target_id))]
     pub async fn delete_target(
         &self,
         channel_id: Uuid,
         target_id: Uuid,
+    ) -> ChannelResult<ChannelTargetResponse> {
+        self.delete_target_checked(channel_id, target_id, None).await
+    }
+
+    #[instrument(skip(self, expected), fields(channel_id = %channel_id, target_id = %target_id))]
+    pub async fn delete_target_checked(
+        &self,
+        channel_id: Uuid,
+        target_id: Uuid,
+        expected: Option<TargetEditState>,
     ) -> ChannelResult<ChannelTargetResponse> {
         if channel_id.is_nil() {
             return Err(ChannelError::NotFound(channel_id));
@@ -1449,6 +1499,11 @@ impl ChannelService {
         let (txn, _) = self.begin_channel_child_write(channel_id).await?;
         let target = Self::load_target_for_write(&txn, channel_id, target_id).await?;
 
+        if let Some(expected) = expected {
+            if expected != target_edit_state(&target) {
+                return Err(ChannelError::stale_target_edit());
+            }
+        }
         let response = to_channel_target_response(target);
         let deleted = channel_target::Entity::delete_many()
             .filter(channel_target::Column::Id.eq(target_id))
@@ -1476,6 +1531,25 @@ impl ChannelService {
         Ok((txn, tenant_id))
     }
 
+    async fn require_primary_target(
+        txn: &DatabaseTransaction,
+        channel_id: Uuid,
+        expected_id: Option<Uuid>,
+    ) -> ChannelResult<()> {
+        // The parent write fence serializes all owner target mutations.
+        let query = channel_target::Entity::find()
+            .filter(channel_target::Column::ChannelId.eq(channel_id))
+            .filter(channel_target::Column::IsPrimary.eq(true));
+        let current = Self::lock_channel_child_selection(txn, query)
+            .one(txn)
+            .await?
+            .map(|row| row.id);
+        if current != expected_id {
+            return Err(ChannelError::stale_target_edit());
+        }
+        Ok(())
+    }
+
     async fn load_target_for_write(
         txn: &DatabaseTransaction,
         channel_id: Uuid,
@@ -1501,11 +1575,20 @@ impl ChannelService {
         }
     }
 
-    #[instrument(skip(self, input), fields(channel_id = %channel_id, module_slug = %input.module_slug))]
     pub async fn bind_module(
         &self,
         channel_id: Uuid,
         input: BindChannelModuleInput,
+    ) -> ChannelResult<ChannelModuleBindingResponse> {
+        self.bind_module_checked(channel_id, input, None).await
+    }
+
+    #[instrument(skip(self, input, expected), fields(channel_id = %channel_id, module_slug = %input.module_slug))]
+    pub async fn bind_module_checked(
+        &self,
+        channel_id: Uuid,
+        input: BindChannelModuleInput,
+        expected: Option<BindingExpectation<ModuleBindingState>>,
     ) -> ChannelResult<ChannelModuleBindingResponse> {
         if channel_id.is_nil() {
             return Err(ChannelError::NotFound(channel_id));
@@ -1526,10 +1609,22 @@ impl ChannelService {
         let selection = channel_module_binding::Entity::find()
             .filter(channel_module_binding::Column::ChannelId.eq(channel_id))
             .filter(channel_module_binding::Column::ModuleSlug.eq(&module_slug));
-        if let Some(existing) = Self::lock_channel_child_selection(&txn, selection.clone())
+        let existing = Self::lock_channel_child_selection(&txn, selection.clone())
             .one(&txn)
-            .await?
-        {
+            .await?;
+        if let Some(expected) = expected {
+            require_binding_expectation(
+                expected,
+                existing.as_ref().map(|row| (
+                    row.id,
+                    ModuleBindingState {
+                        is_enabled: row.is_enabled,
+                        settings: row.settings.clone(),
+                    },
+                )),
+            )?;
+        }
+        if let Some(existing) = existing {
             if existing.is_enabled == input.is_enabled
                 && settings.as_ref().is_none_or(|value| value == &existing.settings)
             {
@@ -1578,11 +1673,20 @@ impl ChannelService {
         Ok(to_channel_module_binding_response(model))
     }
 
-    #[instrument(skip(self), fields(channel_id = %channel_id, binding_id = %binding_id))]
     pub async fn remove_module_binding(
         &self,
         channel_id: Uuid,
         binding_id: Uuid,
+    ) -> ChannelResult<ChannelModuleBindingResponse> {
+        self.remove_module_binding_checked(channel_id, binding_id, None).await
+    }
+
+    #[instrument(skip(self, expected), fields(channel_id = %channel_id, binding_id = %binding_id))]
+    pub async fn remove_module_binding_checked(
+        &self,
+        channel_id: Uuid,
+        binding_id: Uuid,
+        expected: Option<BindingExpectation<ModuleBindingState>>,
     ) -> ChannelResult<ChannelModuleBindingResponse> {
         if channel_id.is_nil() {
             return Err(ChannelError::NotFound(channel_id));
@@ -1597,6 +1701,12 @@ impl ChannelService {
             .one(&txn)
             .await?
             .ok_or(ChannelError::NotFound(binding_id))?;
+        if let Some(expected) = expected {
+            require_binding_expectation(expected, Some((binding.id, ModuleBindingState {
+                is_enabled: binding.is_enabled,
+                settings: binding.settings.clone(),
+            })))?;
+        }
         let response = to_channel_module_binding_response(binding);
         let deleted = channel_module_binding::Entity::delete_many()
             .filter(channel_module_binding::Column::Id.eq(binding_id))
@@ -1610,11 +1720,20 @@ impl ChannelService {
         Ok(response)
     }
 
-    #[instrument(skip(self, input), fields(channel_id = %channel_id, oauth_app_id = %input.oauth_app_id))]
     pub async fn bind_oauth_app(
         &self,
         channel_id: Uuid,
         input: BindChannelOauthAppInput,
+    ) -> ChannelResult<ChannelOauthAppResponse> {
+        self.bind_oauth_app_checked(channel_id, input, None).await
+    }
+
+    #[instrument(skip(self, input, expected), fields(channel_id = %channel_id, oauth_app_id = %input.oauth_app_id))]
+    pub async fn bind_oauth_app_checked(
+        &self,
+        channel_id: Uuid,
+        input: BindChannelOauthAppInput,
+        expected: Option<BindingExpectation<Option<String>>>,
     ) -> ChannelResult<ChannelOauthAppResponse> {
         if channel_id.is_nil() {
             return Err(ChannelError::NotFound(channel_id));
@@ -1648,10 +1767,13 @@ impl ChannelService {
         let selection = channel_oauth_app::Entity::find()
             .filter(channel_oauth_app::Column::ChannelId.eq(channel_id))
             .filter(channel_oauth_app::Column::OauthAppId.eq(input.oauth_app_id));
-        if let Some(existing) = Self::lock_channel_child_selection(&txn, selection.clone())
+        let existing = Self::lock_channel_child_selection(&txn, selection.clone())
             .one(&txn)
-            .await?
-        {
+            .await?;
+        if let Some(expected) = expected {
+            require_binding_expectation(expected, existing.as_ref().map(|row| (row.id, row.role.clone())))?;
+        }
+        if let Some(existing) = existing {
             if existing.role == input.role {
                 let response = to_channel_oauth_app_response(existing);
                 txn.commit().await?;
@@ -1717,11 +1839,20 @@ impl ChannelService {
         Ok(())
     }
 
-    #[instrument(skip(self), fields(channel_id = %channel_id, binding_id = %binding_id))]
     pub async fn revoke_oauth_app_binding(
         &self,
         channel_id: Uuid,
         binding_id: Uuid,
+    ) -> ChannelResult<ChannelOauthAppResponse> {
+        self.revoke_oauth_app_binding_checked(channel_id, binding_id, None).await
+    }
+
+    #[instrument(skip(self, expected), fields(channel_id = %channel_id, binding_id = %binding_id))]
+    pub async fn revoke_oauth_app_binding_checked(
+        &self,
+        channel_id: Uuid,
+        binding_id: Uuid,
+        expected: Option<BindingExpectation<Option<String>>>,
     ) -> ChannelResult<ChannelOauthAppResponse> {
         if channel_id.is_nil() {
             return Err(ChannelError::NotFound(channel_id));
@@ -1736,6 +1867,9 @@ impl ChannelService {
             .one(&txn)
             .await?
             .ok_or(ChannelError::NotFound(binding_id))?;
+        if let Some(expected) = expected {
+            require_binding_expectation(expected, Some((binding.id, binding.role.clone())))?;
+        }
         let response = to_channel_oauth_app_response(binding);
         let deleted = channel_oauth_app::Entity::delete_many()
             .filter(channel_oauth_app::Column::Id.eq(binding_id))
@@ -1957,6 +2091,7 @@ impl ChannelService {
         let model = ChannelResolutionPolicyRuleActiveModel {
             id: Set(generate_id()),
             policy_set_id: Set(policy_set_id),
+            tenant_id: Set(tenant_id),
             priority: Set(input.priority),
             is_active: Set(input.is_active),
             action_channel_id: Set(action_channel_id),
@@ -2122,7 +2257,14 @@ impl ChannelService {
                     .transpose()?;
             }
             if let Some(edit) = input.locale {
-                locale = apply_rule_text_edit("locale", locale.as_deref(), edit)?;
+                // Invalid stored locale predicates remain visible for repair.
+                // Compare the exact catalog observation, not normalized text.
+                require_rule_field(
+                    "locale",
+                    &locale.as_deref().unwrap_or_default(),
+                    &edit.expected.as_str(),
+                )?;
+                locale = normalize_optional_patch_text(edit.value);
             }
 
             let mut predicates = Vec::new();
@@ -3243,7 +3385,7 @@ fn normalize_module_slug(raw: &str) -> ChannelResult<String> {
     Ok(slug)
 }
 
-fn normalize_channel_slug(raw: &str) -> ChannelResult<String> {
+pub(crate) fn normalize_channel_slug(raw: &str) -> ChannelResult<String> {
     let slug = raw.trim().to_ascii_lowercase();
     if slug.is_empty() {
         return Err(ChannelError::Validation(
@@ -3376,15 +3518,13 @@ fn is_policy_set_slug_conflict(error: &DbErr) -> bool {
 /// Classifies a unique violation on a target write by inspecting the state the
 /// write collided with instead of matching index names in the driver message.
 ///
-/// Two partial unique indexes can reject the same statement:
-/// `uq_channel_targets_tenant_host` (another channel of the tenant already claims
-/// the web host — a genuine duplicate) and `uq_channel_targets_channel_primary`
-/// (another target of this channel became primary concurrently — a lost race the
-/// caller may retry). PostgreSQL names the index for both, SQLite names only
-/// columns, so the collision is decided by querying the tenant-scoped state.
+/// Web hosts are exclusive within the tenant; other identities are exclusive
+/// only within the channel. The primary slot is independently unique.
+/// PostgreSQL names indexes while SQLite names columns: classify from state.
 async fn classify_target_conflict(
     db: &DatabaseConnection,
     tenant_id: Uuid,
+    channel_id: Uuid,
     target_type: ChannelTargetType,
     target_value: &str,
     updated_target_id: Option<Uuid>,
@@ -3394,15 +3534,14 @@ async fn classify_target_conflict(
         .filter(channel_target::Column::TenantId.eq(tenant_id))
         .filter(channel_target::Column::TargetType.eq(target_type.as_str()))
         .filter(channel_target::Column::Value.eq(target_value));
+    if target_type != ChannelTargetType::WebDomain {
+        claim = claim.filter(channel_target::Column::ChannelId.eq(channel_id));
+    }
     if let Some(target_id) = updated_target_id {
         claim = claim.filter(channel_target::Column::Id.ne(target_id));
     }
     match claim.one(db).await {
-        // Only `uq_channel_targets_tenant_host` enforces value uniqueness, and only
-        // for web hosts: every other target type may legitimately repeat a value on
-        // another channel of the tenant, so a collision there can only be the
-        // primary slot and must not be reported as a duplicate.
-        Ok(Some(_)) if target_type == ChannelTargetType::WebDomain => {
+        Ok(Some(_)) => {
             ChannelError::TargetAlreadyExists(
                 target_type.as_str().to_string(),
                 target_value.to_string(),
@@ -3462,6 +3601,34 @@ fn validate_rule_permutation(expected: &[Uuid], desired: &[Uuid]) -> ChannelResu
         ));
     }
     Ok(())
+}
+
+fn target_edit_state(row: &channel_target::Model) -> TargetEditState {
+    TargetEditState {
+        id: row.id,
+        target_type: row.target_type.clone(),
+        value: row.value.clone(),
+        is_primary: row.is_primary,
+        settings: row.settings.clone(),
+    }
+}
+
+fn require_binding_expectation<T: PartialEq>(
+    expected: BindingExpectation<T>,
+    current: Option<(Uuid, T)>,
+) -> ChannelResult<()> {
+    let matches = match (expected, current) {
+        (BindingExpectation::Missing, None) => true,
+        (BindingExpectation::Existing { id, value }, Some((current_id, current_value))) => {
+            id == current_id && value == current_value
+        }
+        _ => false,
+    };
+    if matches {
+        Ok(())
+    } else {
+        Err(ChannelError::stale_binding_edit())
+    }
 }
 
 fn require_rule_field<T: PartialEq>(
@@ -4011,6 +4178,115 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn non_web_targets_are_unique_only_within_channel_and_type() {
+        use crate::read_resolution_invalidation_generation;
+
+        let db = setup_channel_db().await;
+        let tenant = Uuid::new_v4();
+        seed_tenant(&db, tenant, "target-identity").await;
+        let service = ChannelService::new(db.clone());
+        let first = create_channel(&service, tenant, "first").await;
+        let second = create_channel(&service, tenant, "second").await;
+        let create = |kind: &str, value: &str, is_primary| CreateChannelTargetInput {
+            target_type: kind.into(), value: value.into(), is_primary, settings: None,
+        };
+        let primary = service.add_target(first, create("mobile_app", "App.Example", true)).await.unwrap();
+        let candidate = service.add_target(first, create("mobile_app", "Other.App", false)).await.unwrap();
+        service.add_target(second, create("mobile_app", "App.Example", true)).await.unwrap();
+        service.add_target(first, create("external", "App.Example", false)).await.unwrap();
+        service.add_target(first, create("mobile_app", "app.example", false)).await.unwrap();
+        let generation = read_resolution_invalidation_generation(&db).await.unwrap();
+        assert!(matches!(
+            service.add_target(first, create(" MOBILE_APP ", " App.Example ", true)).await,
+            Err(ChannelError::TargetAlreadyExists(_, _))
+        ));
+        assert!(matches!(
+            service.update_target(first, candidate.id, UpdateChannelTargetInput {
+                target_type: "mobile_app".into(), value: "App.Example".into(),
+                is_primary: true, settings: None,
+            }).await,
+            Err(ChannelError::TargetAlreadyExists(_, _))
+        ));
+        assert_eq!(read_resolution_invalidation_generation(&db).await.unwrap(), generation);
+        let detail = service.get_channel_detail(first).await.unwrap();
+        assert_eq!(detail.targets.iter().filter(|row| row.is_primary).map(|row| row.id).collect::<Vec<_>>(), vec![primary.id]);
+        assert!(detail.targets.iter().any(|row| row.id == candidate.id && row.value == "Other.App"));
+    }
+
+    #[tokio::test]
+    async fn target_expectations_protect_edits_and_primary_promotion() {
+        use crate::{TargetEditState, TargetWriteExpectation, read_resolution_invalidation_generation};
+        let db = setup_channel_db().await;
+        let tenant = Uuid::new_v4();
+        seed_tenant(&db, tenant, "target-expectations").await;
+        let service = ChannelService::new(db.clone());
+        let channel_id = create_channel(&service, tenant, "web").await;
+        let create = |value: &str, is_primary| CreateChannelTargetInput {
+            target_type: "web_domain".into(),
+            value: value.into(),
+            is_primary,
+            settings: None,
+        };
+        let edit = |value: &str, is_primary| UpdateChannelTargetInput {
+            target_type: "web_domain".into(),
+            value: value.into(),
+            is_primary,
+            settings: None,
+        };
+        let initial = TargetWriteExpectation { target: None, primary_id: None };
+        let first = service.add_target_checked(channel_id, create("first.example.test", true), Some(initial.clone())).await.unwrap();
+        let generation = read_resolution_invalidation_generation(&db).await.unwrap();
+        assert!(matches!(
+            service.add_target_checked(channel_id, create("second.example.test", true), Some(initial)).await,
+            Err(error) if error.is_stale_target_edit()
+        ));
+        assert_eq!(read_resolution_invalidation_generation(&db).await.unwrap(), generation);
+        let second = service.add_target(channel_id, create("second.example.test", false)).await.unwrap();
+        let observed = TargetWriteExpectation {
+            target: Some(TargetEditState {
+                id: second.id,
+                target_type: second.target_type.clone(),
+                value: second.value.clone(),
+                is_primary: second.is_primary,
+                settings: second.settings.clone(),
+            }),
+            primary_id: Some(first.id),
+        };
+        let third = service.add_target(channel_id, create("third.example.test", true)).await.unwrap();
+        let generation = read_resolution_invalidation_generation(&db).await.unwrap();
+        assert!(matches!(
+            service.update_target_checked(channel_id, second.id, edit("second.example.test", true), Some(observed.clone())).await,
+            Err(error) if error.is_stale_target_edit()
+        ));
+        assert_eq!(read_resolution_invalidation_generation(&db).await.unwrap(), generation);
+        // An unrelated primary change does not prevent an ordinary non-primary edit.
+        let changed = service.update_target_checked(channel_id, second.id, edit("renamed.example.test", false), Some(observed.clone())).await.unwrap();
+        assert_eq!(changed.value, "renamed.example.test");
+        let generation = read_resolution_invalidation_generation(&db).await.unwrap();
+        assert!(matches!(
+            service.update_target_checked(channel_id, second.id, edit("stale.example.test", false), Some(observed)).await,
+            Err(error) if error.is_stale_target_edit()
+        ));
+        assert_eq!(read_resolution_invalidation_generation(&db).await.unwrap(), generation);
+        let stale = TargetEditState {
+            id: second.id, target_type: second.target_type.clone(), value: second.value.clone(),
+            is_primary: second.is_primary, settings: second.settings.clone(),
+        };
+        assert!(matches!(
+            service.delete_target_checked(channel_id, second.id, Some(stale)).await,
+            Err(error) if error.is_stale_target_edit()
+        ));
+        assert_eq!(read_resolution_invalidation_generation(&db).await.unwrap(), generation);
+        service.delete_target_checked(channel_id, changed.id, Some(TargetEditState {
+            id: changed.id, target_type: changed.target_type, value: changed.value,
+            is_primary: changed.is_primary, settings: changed.settings,
+        })).await.unwrap();
+        let detail = service.get_channel_detail(channel_id).await.unwrap();
+        assert_eq!(detail.targets.iter().filter(|row| row.is_primary).map(|row| row.id).collect::<Vec<_>>(), vec![third.id]);
+        assert!(!detail.targets.iter().any(|row| row.id == second.id));
+    }
+
+    #[tokio::test]
     async fn updates_target_and_promotes_it_to_primary() {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
@@ -4216,6 +4492,89 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(updated.settings, json!({}));
+    }
+
+    #[tokio::test]
+    async fn binding_expectations_reject_stale_creates_edits_and_replacements() {
+        use crate::{BindingExpectation, BindChannelModuleInput, ModuleBindingState, read_resolution_invalidation_generation};
+
+        let db = setup_channel_db().await;
+        let tenant = Uuid::new_v4();
+        seed_tenant(&db, tenant, "binding-expectations").await;
+        let service = ChannelService::new(db.clone());
+        let channel_id = create_channel(&service, tenant, "web").await;
+        let app_id = seed_oauth_app(&db, tenant, "app").await;
+        let module_input = |is_enabled, settings| BindChannelModuleInput {
+            module_slug: "pages".into(), is_enabled, settings,
+        };
+        let oauth_input = |role: Option<&str>| BindChannelOauthAppInput {
+            oauth_app_id: app_id, role: role.map(str::to_owned),
+        };
+        let module = service.bind_module_checked(channel_id, module_input(true, Some(serde_json::json!({"key": "value"}))), Some(BindingExpectation::Missing)).await.unwrap();
+        let oauth = service.bind_oauth_app_checked(channel_id, oauth_input(Some("reader")), Some(BindingExpectation::Missing)).await.unwrap();
+        let module_expected = || BindingExpectation::Existing {
+            id: module.id,
+            value: ModuleBindingState {
+                is_enabled: module.is_enabled,
+                settings: module.settings.clone(),
+            },
+        };
+        let oauth_expected = || BindingExpectation::Existing {
+            id: oauth.id,
+            value: oauth.role.clone(),
+        };
+        let generation = read_resolution_invalidation_generation(&db).await.unwrap();
+        assert!(matches!(
+            service.bind_module_checked(channel_id, module_input(false, None), Some(BindingExpectation::Missing)).await,
+            Err(ChannelError::Conflict(_))
+        ));
+        assert!(matches!(
+            service.bind_oauth_app_checked(channel_id, oauth_input(None), Some(BindingExpectation::Missing)).await,
+            Err(ChannelError::Conflict(_))
+        ));
+        assert_eq!(read_resolution_invalidation_generation(&db).await.unwrap(), generation);
+        service.bind_module_checked(channel_id, module_input(false, None), Some(module_expected())).await.unwrap();
+        service.bind_oauth_app_checked(channel_id, oauth_input(None), Some(oauth_expected())).await.unwrap();
+        let generation = read_resolution_invalidation_generation(&db).await.unwrap();
+        assert!(matches!(
+            service.bind_module_checked(channel_id, module_input(true, None), Some(module_expected())).await,
+            Err(ChannelError::Conflict(_))
+        ));
+        assert!(matches!(
+            service.bind_oauth_app_checked(channel_id, oauth_input(Some("reader")), Some(oauth_expected())).await,
+            Err(ChannelError::Conflict(_))
+        ));
+        assert_eq!(read_resolution_invalidation_generation(&db).await.unwrap(), generation);
+        assert!(matches!(
+            service.remove_module_binding_checked(channel_id, module.id, Some(module_expected())).await,
+            Err(error) if error.is_stale_binding_edit()
+        ));
+        assert!(matches!(
+            service.revoke_oauth_app_binding_checked(channel_id, oauth.id, Some(oauth_expected())).await,
+            Err(error) if error.is_stale_binding_edit()
+        ));
+        assert_eq!(read_resolution_invalidation_generation(&db).await.unwrap(), generation);
+        service.remove_module_binding_checked(channel_id, module.id, Some(BindingExpectation::Existing {
+            id: module.id,
+            value: ModuleBindingState { is_enabled: false, settings: module.settings.clone() },
+        })).await.unwrap();
+        service.revoke_oauth_app_binding_checked(channel_id, oauth.id, Some(BindingExpectation::Existing {
+            id: oauth.id, value: None,
+        })).await.unwrap();
+        let new_module = service.bind_module_checked(channel_id, module_input(true, Some(module.settings.clone())), Some(BindingExpectation::Missing)).await.unwrap();
+        let new_oauth = service.bind_oauth_app_checked(channel_id, oauth_input(Some("reader")), Some(BindingExpectation::Missing)).await.unwrap();
+        assert_ne!(new_module.id, module.id);
+        assert_ne!(new_oauth.id, oauth.id);
+        let generation = read_resolution_invalidation_generation(&db).await.unwrap();
+        assert!(matches!(
+            service.bind_module_checked(channel_id, module_input(false, None), Some(module_expected())).await,
+            Err(ChannelError::Conflict(_))
+        ));
+        assert!(matches!(
+            service.bind_oauth_app_checked(channel_id, oauth_input(None), Some(oauth_expected())).await,
+            Err(ChannelError::Conflict(_))
+        ));
+        assert_eq!(read_resolution_invalidation_generation(&db).await.unwrap(), generation);
     }
 
     #[tokio::test]
@@ -5503,7 +5862,14 @@ mod tests {
             Err(ChannelError::NotFound(id)) if id == active
         ));
         let removed = service
-            .revoke_oauth_app_binding(channel_id, binding.id)
+            .revoke_oauth_app_binding_checked(
+                channel_id,
+                binding.id,
+                Some(crate::BindingExpectation::Existing {
+                    id: binding.id,
+                    value: Some(role.clone()),
+                }),
+            )
             .await
             .unwrap();
         assert_eq!(removed.role.as_deref(), Some(role.as_str()));

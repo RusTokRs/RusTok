@@ -2,9 +2,10 @@
 
 ## Purpose
 
-`rustok-ai` is RusToK's optional deployment-scoped AI host/orchestrator capability crate.
-It is not a required platform module. A deployment that selects it keeps its
-runtime handles and workers globally active; tenant toggles do not manage them.
+`rustok-ai` is RusToK's AI host and orchestrator. AI is Optional in preset
+selection. A selected deployment currently keeps runtime handles and workers
+under Core lifecycle protection. The effective tenant policy and integration
+settings control individual editor operations. [AI usage and settings](./docs/README.md#integration-settings-for-blog-product-and-media)
 The six owner migrations live inside `rustok-ai` in `src/migrations`.
 The `migrations` Cargo feature exposes their source without selecting AI's
 `server` feature or inference providers. The server feature includes it.

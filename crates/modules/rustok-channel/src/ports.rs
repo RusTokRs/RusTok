@@ -4,7 +4,10 @@ use uuid::Uuid;
 
 pub use rustok_api::{PortActor, PortCallPolicy, PortContext, PortError, PortErrorKind};
 
-use crate::{dto::ChannelDetailResponse, services::channel_service::ChannelLookupSelector};
+use crate::{
+    dto::ChannelDetailResponse,
+    services::channel_service::{ChannelLookupSelector, normalize_channel_slug},
+};
 
 /// Transport-neutral selector for channel read-projection consumers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,19 +81,10 @@ pub trait ChannelReadPort: Send + Sync {
                 "Channel selection requires non-nil identities",
             ));
         }
-        let channel_slug = channel_slug.map(|slug| slug.trim().to_ascii_lowercase());
-        if channel_slug.as_deref().is_some_and(str::is_empty) {
-            return Err(PortError::validation(
-                "channel.slug_empty",
-                "Channel selection requires a non-empty slug",
-            ));
-        }
-        if channel_slug.as_deref().is_some_and(|slug| slug.contains('\0')) {
-            return Err(PortError::validation(
-                "channel.slug_invalid",
-                "Channel selection must not contain a NUL character",
-            ));
-        }
+        let channel_slug = channel_slug
+            .as_deref()
+            .map(validate_slug_selector)
+            .transpose()?;
         let selector = channel_id
             .map(ChannelReadSelector::Id)
             .or_else(|| channel_slug.clone().map(ChannelReadSelector::Slug));
@@ -123,12 +117,13 @@ pub trait ChannelReadPort: Send + Sync {
             })?;
         ensure_tenant_scope(tenant_id, &projection.detail)?;
         let channel = &mut projection.detail.channel;
-        let slug = channel.slug.trim().to_ascii_lowercase();
-        if channel.id.is_nil()
-            || slug.is_empty()
-            || !channel.is_active
-            || !channel.status.is_active()
-        {
+        let slug = normalize_channel_slug(&channel.slug).map_err(|_| {
+            PortError::invariant_violation(
+                "channel.projection_invalid",
+                "The Channel owner returned an invalid channel slug",
+            )
+        })?;
+        if channel.id.is_nil() || !channel.is_active || !channel.status.is_active() {
             return Err(PortError::invariant_violation(
                 "channel.projection_invalid",
                 "The Channel owner returned an inconsistent active identity",
@@ -291,6 +286,21 @@ pub(crate) fn parse_tenant_id(context: &PortContext) -> Result<Uuid, PortError> 
     Ok(id)
 }
 
+fn validate_slug_selector(raw: &str) -> Result<String, PortError> {
+    if raw.trim().is_empty() {
+        return Err(PortError::validation(
+            "channel.slug_empty",
+            "Channel selection requires a non-empty slug",
+        ));
+    }
+    normalize_channel_slug(raw).map_err(|_| {
+        PortError::validation(
+            "channel.slug_invalid",
+            "Channel selection requires a valid channel slug",
+        )
+    })
+}
+
 fn validate_channel_read_request(request: &ChannelReadRequest) -> Result<(), PortError> {
     match &request.selector {
         ChannelReadSelector::Id(id) if id.is_nil() => Err(PortError::new(
@@ -299,16 +309,7 @@ fn validate_channel_read_request(request: &ChannelReadRequest) -> Result<(), Por
             "channel read port requires a non-nil ID selector",
             false,
         )),
-        ChannelReadSelector::Slug(slug) if slug.trim().is_empty() => Err(PortError::new(
-            PortErrorKind::Validation,
-            "channel.slug_empty",
-            "channel read port requires a non-empty slug selector",
-            false,
-        )),
-        ChannelReadSelector::Slug(slug) if slug.contains('\0') => Err(PortError::validation(
-            "channel.slug_invalid",
-            "Channel selection must not contain a NUL character",
-        )),
+        ChannelReadSelector::Slug(slug) => validate_slug_selector(slug).map(|_| ()),
         ChannelReadSelector::HostTargetValue(value) if value.trim().is_empty() => {
             Err(PortError::new(
                 PortErrorKind::Validation,

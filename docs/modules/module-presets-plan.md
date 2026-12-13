@@ -15,6 +15,7 @@ language: markdown
 - **Pilot and next target.** Follow [Core and Digital Case](#current-pilot-and-digital-case): Core (13) and Digital Case (17). DigiSeller is a tenant-toggleable Digital Case adapter, not a third build.
 - **Reducing modules and connectors.** Start with the [execution order](#83-execution-order). The target is zero separately installed first-party modules whose only job is to connect two owners. See the [AI Order worked example](#ai-order-worked-example) for the first source conversion. See also the [Blog, Product and Media conversions](#remaining-ai-pair-conversions).
 - **Distribution follow-up.** Use the [owner-port migration queue](#89-distribution-owner-port-migration) to move cross-module rules and data access to their owners after the connector conversions.
+- **Optional controls in owner editors.** Use the [UI integration acceptance](#810-optional-integrations-in-owner-editors) for AI actions, SEO fields and the Accounting example.
 - [Current selector results](#native-selector-recheck) supersede the [initial review](#composition-review-on-2026-12-12) for feature selection. The ten MP stages remain the full acceptance record.
 
 This is the separate feature plan for functional module sets, initial composition, optional infrastructure selection and demo content. It complements the [module control-plane plan](module-control-plane-consolidation-plan.md) and [installer owner plan](../../crates/utils/rustok-installer/docs/implementation-plan.md); it does not replace them, their lifecycle work, or any audit ledger. Track preset delivery here; owner plans link here rather than maintain competing checklists.
@@ -776,6 +777,9 @@ cargo test -p rustok-server --no-default-features --test platform_composition_bu
   execution outside dry-run, including monolith installs. Keep these guards
   until the deployment controller can apply one admitted role bundle, observe
   convergence and recover the previous release on failure.
+  A blocked CLI preflight now keeps its redacted report and exits with code 1,
+  so shell automation cannot mistake a blocked rollout for admission. A plan
+  or dry-run report is still not evidence of installation.
 - **MP-08. Add presets to a running Core deployment.** [Additive preview](../../apps/server/src/modules/manifest/dependency_preview.rs)
   allows new Blog, Forum, Forms, Tax and reviewed automatic connectors.
   Extend admission to the complete prerequisites of each supported selection,
@@ -809,6 +813,55 @@ cargo test -p rustok-server --no-default-features --test platform_composition_bu
   example against the actual CLI and checked-in manifests.
 
 ### First end-to-end scenario
+
+The Core / Digital Case runtime pilot is not the stock installer path. On
+2026-12-13 the retained `cd54fd3ca3` binaries passed the pilot on disposable
+PostgreSQL with matching source and package metadata (13 and 17 modules,
+restart, DigiSeller toggle, exactly one Accounting posting). Running those
+same binaries against the current checkout reached Core readiness and login
+but failed at GraphQL catalog projection. Neither run proves the behavior of
+fresh builds from `0e96b056d1` or successful stock installation.
+
+Separately, the stock HTTP routes on both retained profiles were exercised
+against disposable PostgreSQL. Without a trusted release binding, `plan` and
+`preflight` returned 400; `apply` returned 503
+(`distribution_deployment_unavailable`). `status` remained `not_started`,
+with no job, session or target root created. This is evidence for the
+rejection path only; successful admission, rollout and recovery remain open.
+
+The scoped installer CLI build from `0e96b056d1` also reached two Media
+compile failures before tests: TIFF 0.11.3 reports dimensions through a
+fallible mutable decoder call, and SeaORM's `ExprTrait::max` conflicts with
+the upload-signing window's numeric `max`. The local fixes preserve the
+existing frame policy and signing time bounds; neither enables rollout.
+The scoped `rustok-installer-cli` library suite passed 11 tests and the
+`rustok-media` library suite passed 80, including single- and multi-page TIFF
+behavior and the persisted signing deadline.
+
+The installer-to-Modules hand-off now passes the signed-base fixture on a
+fresh PostgreSQL database. The rollout ledger previously failed to read
+completed receipts and assignment ordinals because SQL returned `INT4`
+where the owner decoded `i64`. The fixture verifies exact request, lease and
+report replay, rejection of changed recovery evidence and premature
+activation, and observation of the admitted monolith after activation.
+The fixture drives the owner through its narrow agent port and exercises
+rejection of heartbeats from a different principal. The external controller
+now exposes the native claim, heartbeat and report service under a separate
+opt-in mTLS allowlist. In addition to 39 controller/transport unit tests, the
+wire test passed over loopback mTLS: an unlisted certificate, wrong protocol
+revision and mismatched report identities were rejected. The native process
+executor and stock installer host remain unconnected.
+
+The native agent's opt-in preparation mode now completes the local byte
+stage for owner-selected roles. It leases only pending or recoverable failed
+assignments, independently rehashes the provided artifact, and reports
+`prepared` without process health or traffic authority. A retained exact role
+can be reused under a new rollout journal. The 76 scoped unit tests and two
+loopback mTLS tests passed, including corrupt-byte rejection and no local
+materialization when the owner refused the lease renewal. On disposable
+PostgreSQL, the owner replayed the same pending preparation lease and did not
+give the preparer a lease on a Prepared or Healthy role. The full assignment
+path still advanced the admitted monolith through convergence.
 
 Use **individual module choices** for this sequence. The Blog preset already
 selects Media, which would hide the independent Media transition. Run once
@@ -1619,6 +1672,11 @@ Reuse published ports first. Give a missing operation an owner-defined contract
 and add it to the owner's `<owner>-ports` package when converting that boundary
 to the [FBA layout](../backend/module-backend-implementation.md#remote-fba-module-layout).
 
+The [unified FBA plan](../research/fluid-backend-architecture-unified-plan.md#first-command-through-the-selected-provider)
+uses this queue for owner migrations. Keep per-binding progress here. A
+verified embedded operation does not qualify a remote deployment or an
+independent package.
+
 #### Migration queue
 
 The rows below track the Distribution bindings. Digital Keys and Accounting
@@ -1627,7 +1685,7 @@ and replay plans.
 
 | Status and binding | Current evidence | Work and acceptance evidence |
 | --- | --- | --- |
-| [ ] Digital Keys → Accounting | [Accounting publishes rule-based document posting](../../crates/modules/rustok-accounting/ports/README.md). [Digital Keys](../../crates/modules/rustok-digital-key/src/controllers/mod.rs) maps a tenant stock operation to the owner request and calls the selected port. [Distribution](../../crates/modules/rustok-distribution/src/lib.rs) only binds the provider. | [Embedded regression](../../crates/modules/rustok-distribution/src/digital_key_accounting_tests.rs) covers who can post, receipt and issue postings, missing rules, retry and journal identity. The [grid projection and disclosure rules](#84-digital-keys-and-accounting-in-one-table) have separate acceptance. |
+| [x] Digital Keys → Accounting | [Accounting publishes rule-based document posting](../../crates/modules/rustok-accounting/ports/README.md). [Digital Keys](../../crates/modules/rustok-digital-key/src/controllers/mod.rs) maps a tenant stock operation to the owner request and calls the selected port. [Distribution](../../crates/modules/rustok-distribution/src/lib.rs) only binds the provider. | The two [embedded tests](../../crates/modules/rustok-distribution/src/digital_key_accounting_tests.rs) passed on 2026-12-13 with `mod-digital_key,mod-accounting`. They covered both owners' selection, tenant and permission gates, missing rules, receipt and issue, and replay returning the original journal UUID and initiator. The [grid projection and disclosure rules](#84-digital-keys-and-accounting-in-one-table) have separate acceptance. |
 | [ ] Product and Groups → Taxonomy | [Product binding](../../crates/modules/rustok-distribution/src/product_taxonomy_port.rs), [Groups binding](../../crates/modules/rustok-distribution/src/groups_taxonomy_port.rs) and [Taxonomy ports](../../crates/modules/rustok-taxonomy/ports/src/lib.rs). Taxonomy already publishes term names and Product category parents. The embedded bindings also invoke category and tag operations directly, including with a caller transaction. Product also has an explicit [server composition caller](../../apps/server/src/services/commerce_provider_runtime.rs). | Reuse the applicable read ports and define the missing Taxonomy operations. Keep the shared-transaction seam explicit for calls whose atomicity requires it. Cover rollback, repeated tag creation, locale fallback and category scope. Trace both runtime registrations and explicit callers, and preserve an explicitly supplied provider. Confirm remote support per operation before enabling that deployment. |
 | [ ] AI → Order | [Order status binding](../../crates/modules/rustok-distribution/src/ai_order.rs) constructs the embedded reader and performs persisted grants, scope and composition checks. [Order](../../crates/modules/rustok-order/src/ports.rs) already owns the status projection. | Bind a public Order status read capability of the required scope. Put authoritative order access checks behind the owning Order and policy contracts. Keep integration intent, defaults and the unresolved-installation cutover with AI and the policy authority. Verify a current tenant-wide grant, own-row-only grants, revocation, cross-tenant denial and disabled or unresolved integration. |
 | [ ] AI integration admission | The [shared Blog, Product and Media admission](../../crates/modules/rustok-distribution/src/ai_integration.rs) still resolves persisted permissions and active composition inside Distribution. The [Blog binding](../../crates/modules/rustok-distribution/src/ai_blog.rs) also resolves the caller role. The domain operations already use owner ports. | Route effective composition and caller grants through Modules and RBAC contracts. Keep AI's integration opt-in and tool policy with AI, and the operation-level authorization with each target owner. Reuse a common admission step where the semantics match. Verify inherited defaults, tenant opt-out, revoked grants and the target owner's narrower access rules. |
@@ -1681,6 +1739,28 @@ to distinguish reviewed owner SQL composed within one snapshot from SQL that
 depends directly on a foreign owner's storage model. Check for public owner
 runtime imports and registration paths as well as raw SQL when expanding this
 source inventory.
+
+### 8.10 Optional integrations in owner editors
+
+Use the [canonical UI contract](../UI/module-package-architecture.md#optional-integrations-inside-module-editors).
+Registry and owner-port tests prove backend composition. A separate mounted
+editor check proves that the user sees the controls at the right time.
+
+| Work | Current behavior | Acceptance |
+| --- | --- | --- |
+| [ ] AI controls in Product, Media and Blog | The [AI admin surfaces](../../crates/modules/rustok-ai/docs/README.md#ui-packages) run Product copy, Media image and Blog draft jobs. Product and Media currently lack the corresponding owner-editor entrypoints. | Mount localized copy generation in Product, image generation in Media and draft generation in Blog. Use the existing task and owner ports in Leptos and Next.js. Bind the current tenant, locale and a target ID when the task requires one. Check `product_catalog`, `media_images` and `blog_drafts` independently. A denied or disabled integration makes zero inference calls and owner writes. Existing copy, assets and manual editing remain available. |
+| [ ] SEO sections in owner editors | A shared Leptos widget exists. Current editor mounts and Product Next's local fields leave visibility and common-contract gaps. | Complete the [SEO owner editor cutover](../../crates/modules/rustok-seo/docs/implementation-plan.md#owner-editor-cutover). Pages, Product, Blog and Forum host their own section. SEO supplies the explicit overrides and shared behavior. Preserve saved metadata and the owner fallback while reconciling older write paths. |
+| Digital Keys reference | Both clients conditionally mount the Accounting workspace below the inventory and require Flex for journal annotations. [Leptos](../../crates/modules/rustok-digital-key/admin/src/ui/leptos/mod.rs) and [Next.js](../../apps/next-admin/packages/digital-key/src/page.tsx). | Keep base inventory, receipt and issue independent. The [inventory-grid integration](#84-digital-keys-and-accounting-in-one-table) has its own acceptance. |
+
+For each optional editor integration, verify selected and authorized, optional
+owner absent from the build, disabled for the tenant, explicit opt-out where
+supported, and missing caller permissions. Exercise stale open editors and a
+tenant switch. After re-enable, read the same saved values. Check that base
+editing works in every case and that denial produces zero integration writes.
+Run the matrix in both clients against the same effective policy and include a
+direct request to prove server enforcement. Use the lifecycle scope each
+module actually supports. AI currently has a deployment-wide runtime with
+tenant integration decisions, as defined in the [presets ADR](../../DECISIONS/2026-12-08-module-presets.md).
 
 ## 9. Verification and handover
 

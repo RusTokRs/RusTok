@@ -246,6 +246,36 @@ When an agent identifies a recurring flawed pattern, anti-pattern, or a clean re
 
 ## 5. Ownership, boundaries, and dependency direction
 
+### Contract-first development
+
+RusToK follows a [Contract-First, Embedded-First, Distributed-Capable Fluid Architecture](DECISIONS/2026-12-13-contract-first-fluid-architecture.md).
+For changes to a real cross-owner boundary, contributors MUST:
+
+1. Identify the operation, canonical owner, actual consumer and existing
+   extension point. Define the supported inputs, results, errors, authority,
+   consistency, failure and compatibility rules and observable tests before
+   changing the implementation. Keep owner-local work simple.
+2. Separate the public contract from its implementation, transport, trust
+   and deployment profile. Use the same published path for built-in and
+   independent providers in the same scope. Public means available to the
+   declared audience. Enforce current authorization for every operation.
+3. Reuse [existing registration and composition](docs/modules/module-authoring.md#select-an-extension-profile).
+   A new participant in a supported extension point MUST NOT require a
+   supplier-specific branch in shared code or handwritten Distribution wiring.
+   Reviewed selection, generated native composition and rebuilds are valid.
+   If the point lacks an operation, record the gap and change the owning
+   contract first. Never turn a guest declaration into an ambient grant.
+4. Verify preset intent, the running build and actual binding, deployment
+   readiness, tenant enablement, settings and caller authority separately.
+   Use an optional binding for a pair with no independent responsibility.
+   Test absence, revocation, incompatibility, failure and safe recovery.
+5. Record the [evidence for each claimed profile](docs/backend/module-backend-verification.md#external-contract-evidence)
+   in the owner docs. A static `boundary_ready` rating alone cannot establish
+   execution. The [unified plan](docs/research/fluid-backend-architecture-unified-plan.md#contract-first-delivery)
+   coordinates migration. Ordinary changes do not activate a platform audit.
+
+### Ownership and dependencies
+
 Ownership is semantic, not merely directory-based.
 
 - Platform foundation: crates/libs/*, apps/server composition, and shared infrastructure.
@@ -283,7 +313,8 @@ This policy is normative; see the accepted [Owner-Local Operations and Justified
 | Durable asynchronous effect for a named external consumer | A typed event through the host-selected transactional Events writer, committed with the owner mutation | Best-effort callback, synchronous side-effect chain, or a second queue |
 | Repeated expensive read with a proven latency/throughput need | One owner-owned, rebuildable projection with explicit freshness and reconciliation | A projection added merely to avoid writing a straightforward owner query |
 | Relational lookup/sort/pagination | An evidence-backed database index for the exact query shape | One index per column, foreign key, filter or sort field by habit |
-| Full-text/discovery search | The canonical Search/Index capability and its owner projection contract | Ad-hoc search tables or confusing a B-tree index with a search document |
+| Ranked discovery | Search with owner publication, channel and audience checks | Ad-hoc search tables or raw trusted ports exposed to a storefront |
+| Structured cross-owner selection | A typed operation with one admitted Query Graph plan in Index | Mandatory copies, a second public query language or access to private tables |
 
 #### Events admission and delivery ownership
 
@@ -375,9 +406,11 @@ Do not retain a narrower duplicate index merely because it existed historically;
 prove that it serves a distinct query or remove it in a safe migration.
 
 A Search document/index is a separate derived product, not a relational index.
-Use the canonical Search/Index owner and add it only for a real search/discovery
-requirement. Do not materialize ordinary list/detail reads into Search or another
-index engine.
+Use Search for a real discovery requirement. Index owns structured planning
+and optional materialized execution. Both require explicit owner contracts.
+A [published SQL projection](DECISIONS/2026-11-08-distribution-index-owner-read-contracts.md)
+can participate in an approved shared snapshot. Independent reads MUST
+preserve required completeness and consistency or reject the operation.
 
 #### Canonical implementation examples
 
@@ -436,12 +469,18 @@ The example does not authorize inventing a generic event type or publishing when
 
 ### Frontend and UI architecture (Fluid Frontend Architecture — FFA)
 
-All UI applications (`apps/*`), module-owned UI packages (`crates/modules/*/admin`, `crates/modules/*/storefront`), and UI libraries (`crates/ui/*`) follow Fluid Frontend Architecture (FFA, `docs/UI/module-package-architecture.md`):
+Follow the [UI architecture](docs/UI/module-package-architecture.md).
+Rules 1–3 below govern Rust UI packages and their Leptos hosts. Next.js
+implements React surfaces separately through GraphQL or REST. Apply the
+same owner contracts, routes, supported actions, access restrictions and
+locale behavior across clients. Check frontend and backend placement
+independently. An admitted artifact UI descriptor grants no authority to
+execute arbitrary client code.
 
 1. **Symmetric FFA boundary (Zero domain logic in UI adapters):**
-   - **`core/` is framework-agnostic:** It MUST contain zero imports of UI framework types (`leptos::*`, `dioxus::*`, etc.). All domain logic, input validation rules, command/DTO construction, computable view-models, status/badge resolution, and state transitions MUST live in `core/` and be verified with pure Rust unit tests (`#[test]`) without any UI runtime.
+   - **`core/` is framework-agnostic:** It MUST contain zero imports of UI framework types (`leptos::*`, `dioxus::*`, etc.). Client-side validation, command/DTO construction, computable view-models, status/badge resolution and presentation state transitions MUST live in the pure core/model layer and be verified with pure Rust unit tests (`#[test]`) without any UI runtime.
    - **`ui/<framework>` is strictly a render/binding adapter:** An agent or contributor MUST NOT implement validation rules, state machines, request mutations, data calculations, or domain condition branches inside framework components, signals, or templates (`view!`, `rsx!`).
-   - **Verification invariant:** If a piece of logic can be tested with `assert_eq!` on pure Rust data without a UI runtime, it MUST live in `core/`, never in the UI adapter.
+   - **Verification invariant:** If a piece of logic can be tested with `assert_eq!` on pure Rust data without a UI runtime, it MUST live in the pure core/model layer. Authoritative domain rules and authorization stay with the backend owner.
 
 2. **Transport boundary:**
    - UI adapters MUST NOT call raw API endpoints or backend server functions directly. They MUST access backend capabilities strictly through the module-owned `transport/` facade.
@@ -502,17 +541,18 @@ Every domain module in RusToK MUST reuse the canonical platform libraries, core 
 #### Layer 0: Platform Foundation Libraries (`crates/libs/*`)
 - **`rustok-core`**: Module lifecycle (`RusToKModule`, `ModuleRegistry`), migrations (`ModuleMigration`, `MigrationSource`), money/currency types (`Money`, `Currency`), tenant context (`TenantContext`), error infrastructure (`RusToKError`), validation.
   *Invariants:* MUST NOT use raw `f64` or `Decimal` for currency/money; MUST NOT define custom module lifecycle or migration traits.
-- **`rustok-api`**: Standard API response envelopes, error descriptors (`ErrorCode`, `ErrorDetail`), server traits, unified pagination DTOs (`PaginationInput`, `PageInfo`).
+- **`rustok-api`**: Shared `PortContext`, `PortCallPolicy` and `PortError` primitives, standard API response envelopes, error descriptors (`ErrorCode`, `ErrorDetail`), server traits, unified pagination DTOs (`PaginationInput`, `PageInfo`).
   *Invariants:* MUST NOT invent custom API error envelopes or ad-hoc pagination DTOs.
 - **`rustok-events`**: Canonical event envelope, event contract traits (`EventContract`, `ValidateEvent`), event serialization.
   *Invariants:* MUST NOT emit untyped raw `jsonb` payloads without an event contract.
 - **`rustok-telemetry`**: OpenTelemetry tracing and metrics instrumentation.
   *Invariants:* MUST NOT use `println!` or uninstrumented ad-hoc logging.
 - **`rustok-manifest`**: RusToK module manifest (`modules.toml`) parser, dependency graph, and metadata.
-- **`rustok-fba`**: Fluid Backend Architecture runtime primitives (typed ports, command facades, dual-transport abstractions).
+- **`rustok-fba`** supplies capability, provider, consumer, topology and transport metadata. Composition roots select providers and supply actual bindings.
+- **`rustok-runtime`** supplies executable runtime helpers. Published domain operations belong to their owners.
 
 #### Layer 1: Core Platform Modules (`crates/modules/*` — Always Active)
-- **`rustok-modules`**: Platform module registry, dynamic toggle status, discovery, and runtime extension composition.
+- **`rustok-modules`** owns module lifecycle, package admission and effective module policy. Distribution assembles the selected native registry. Hosts compose admitted runtime extensions.
   *Invariants:* MUST NOT invent ad-hoc feature-flags or local module-enabled checks; use canonical module state.
 - **`rustok-tenant`**: Multi-tenant data isolation (`TenantId`, `TenantContext`).
   *Invariants:* MUST NOT create local organization/tenant tables; all domain entities must be scoped by canonical `TenantId`.
@@ -522,10 +562,10 @@ Every domain module in RusToK MUST reuse the canonical platform libraries, core 
   *Invariants:* MUST NOT hardcode role checks (`if role == "admin"`) or local permission tables.
 - **`rustok-events-module` (Events)**: Required platform delivery capability, deployment-wide profile authority and publisher resolver. Outbox and Iggy are alternative delivery implementations behind Events; `rustok-events` owns transport-neutral event contracts.
   *Invariants:* MUST NOT use synchronous cross-module HTTP/RPC chains to emulate asynchronous side-effects. Durable asynchronous cross-module effects MUST use the host-selected transactional Events writer. Owner-local CRUD, reads, counters, revisions and validation MUST remain owner-local; cross-owner reads and request/response commands use owner ports. Events are not a generic history of every SQL mutation, and domain modules MUST NOT select or instantiate a concrete Outbox/Iggy transport.
-- **`rustok-cache`**: Multi-tier caching (L1 in-memory + L2 distributed) with tag-based invalidation.
+- **`rustok-cache`** owns backend lifecycle, bounded degradation and invalidation. A local value cannot confer distributed authority.
   *Invariants:* MUST NOT directly instantiate Redis or in-memory cache clients inside domain modules.
-- **`rustok-search` & `rustok-index`**: Full-text search engine and search projections.
-  *Invariants:* MUST NOT execute heavy `WHERE ... ILIKE %...%` queries across catalog/content tables for search.
+- **`rustok-search`** owns ranked discovery, search documents and audience-aware results. MUST NOT execute heavy `WHERE ... ILIKE %...%` queries across catalog/content tables for search.
+- **`rustok-index`** owns Query Graph and the optional materialized engine. A new schema does not authorize a query or a new copy.
 - **`rustok-channel`**: Multi-channel distribution and channel scoping.
 - **`rustok-email`**: Transactional email templates and delivery.
 
@@ -860,6 +900,7 @@ A task is complete only when every applicable item below is true:
 - transaction, concurrency, retry, and destructive-change semantics are correct;
 - events/outbox/projections/indexes are consistent with the mutation;
 - public/internal transports are synchronized with the owner contract;
+- affected consumer paths, admission and evidence are documented per supported profile, including independent provider tests for externally supported extension points;
 - UI/operator surfaces are synchronized where applicable;
 - fixtures, seeds, tests, scripts, generated/reference artifacts, and configuration match the new contract;
 - current documentation matches implementation;

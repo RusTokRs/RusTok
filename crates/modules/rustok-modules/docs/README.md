@@ -4,6 +4,12 @@ New to the crate? Start with the [architecture guide](./architecture.md) for
 the subsystem map, the main command flows, and the invariants to respect
 before changing durable behavior.
 
+For third-party packages, follow the [lifecycle boundaries](../../../../docs/architecture/modules.md#extension-and-delivery-boundaries).
+Modules decides admission based on verification evidence. Deployment
+readiness, tenant policy and authorization for a particular execution
+remain independent. [Profile checks](../../../../docs/backend/module-backend-verification.md#external-contract-evidence)
+apply only to the operations claimed by the package.
+
 
 Permission registration and serving selection (source only): the installer
 now sends empty declarations to the RBAC admission/projection port as well.

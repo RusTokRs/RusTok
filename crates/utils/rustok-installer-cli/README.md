@@ -22,6 +22,7 @@ distribution rollout availability gate remains in force.
 
 - `rustok-cli install plan` renders a validated, redacted plan without DB access.
 - `rustok-cli install preflight` evaluates installer policy without mutation.
+  A rejected report remains visible in the output and exits with code 1.
 - `rustok-cli install apply` runs the typed plan through the same installer
   state machine used by HTTP, including database readiness, schema, seed,
   admin provisioning, verification, and durable receipts.

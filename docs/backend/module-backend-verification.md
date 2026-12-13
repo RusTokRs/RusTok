@@ -363,6 +363,47 @@ No status is promoted merely because this documentation is clarified. See
 [Product open results](../../crates/modules/rustok-product/docs/implementation-plan.md#open-results)
 and the [central policy](../modules/registry.md#ffafba-readiness-board-module-owned-ui).
 
+## External contract evidence
+
+Use one independently developed package from a separate repository for one
+[declared profile](../modules/module-authoring.md#select-an-extension-profile).
+Start with a trusted native supplier for [Index M9.6](../../crates/modules/rustok-index/docs/implementation-plan.md#public-index-and-query-graph-contracts).
+Its success covers only the tested native operations. Qualify a guest, a
+remote provider and a UI contribution with separate runs when claimed.
+
+1. Pin the package, contract inputs, platform revision, build features,
+   grants, data and expected operations. Build the consumer independently
+   with the documented dependencies. Inspect its dependency tree and
+   compare the public schema, generated wire surface and behavior against
+   the last supported release when one exists.
+2. Start from a clean installation and record the change list. Permit
+   selection inputs, approved package contents and generated composition.
+   Require **zero** manual supplier-specific edits to shared libraries,
+   permission enums, Events, Search, Index, host dispatch or Distribution.
+   Report gaps even if a local patch makes the fixture pass.
+3. Verify publication, origin and digest, required versions, trust review,
+   installation, provider binding and activation. Try conflicting names,
+   missing dependencies, disallowed cycles, a tampered package, ambiguous
+   slots and unsupported operations. Reject before serving.
+4. Drive a real caller through the same positive, empty, denied, bounded
+   and failure cases as the built-in implementation. Include two tenants,
+   disabled owners, a changed grant, deadline, concurrent retry and replay.
+   Check actual data and effects. An error response alone cannot establish
+   that a write did not commit.
+5. Upgrade while work is pending. Stop admission, drain or fence requests,
+   jobs and subscriptions, rotate credentials and revoke grants. Exercise
+   restart and rollback or refusal. Remove the package, verify retained
+   data and reject a different publisher attempting to reuse its storage.
+6. Record commands, counts, failures, omissions, resource measurements
+   and actual bindings in the owner plan. Require all mandatory cases run,
+   zero unauthorized observations or effects and zero incompatible
+   activations. A claim with missing evidence remains open.
+
+For guests include denied host calls, invalid imports, loss of worker,
+memory and time limits. For services include peer replacement and uncertain
+commit. For UI exercise the actual route after revocation. See the
+[platform scenarios](../research/fluid-backend-architecture-unified-plan.md#acceptance-scenarios).
+
 ## Documentation Checks
 
 Before completing a backend documentation or contract change:

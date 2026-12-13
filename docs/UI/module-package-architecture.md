@@ -35,6 +35,22 @@ A classic Next.js host independently composes React components and routes.
 
 ---
 
+## Independent packages and deployment
+
+The [extension profile](../modules/module-authoring.md#select-an-extension-profile)
+determines which contributions a host can admit. Native UI packages are
+selected for a build. Artifact UI uses validated descriptors interpreted by
+the host. A guest permission cannot install arbitrary application code.
+
+Record backend, admin and storefront placement independently. Test the
+actual mounted Leptos routes and headless transport, and the equivalent
+Next.js GraphQL or REST routes. Compare supported actions, results,
+locales, permissions, error handling and stale-data removal after revocation.
+Next.js owns its React implementation. Rust `core/model/transport` sharing
+applies within Rust UI. If a surface reports topology, distinguish requested
+configuration from observed versions and readiness. Displaying a provider
+does not imply it can be changed live.
+
 ## Shared domain capability used by multiple surfaces
 
 The [Auth-owned client decision](../../DECISIONS/2026-11-13-auth-owned-client-ffa-boundary.md)
@@ -222,6 +238,59 @@ another module, it consumes that module's public transport contract only.
 
 Host-level FFA slices (navigation policy, header route/link policy) are enforced by
 `npm run verify:frontend:host-ffa-contract`.
+
+### Optional integrations inside module editors
+
+The module that owns the edited object owns its screen and normal workflow.
+Put actions and fields from an optional capability on that screen. Reuse the
+capability's public commands, queries and UI helpers. The capability owner
+defines its inputs, validation, permissions and persistence. The host selects
+and binds implementations through existing composition. [Runtime registration ADR](../../DECISIONS/2026-04-20-module-runtime-extensions-for-capabilities.md)
+
+- Show the integration only when its implementation is available in the
+  serving composition, the required modules are effectively enabled for the
+  current tenant, any integration setting permits it, and the caller can use
+  the operation. Apply read, edit and execute grants separately. Resolve
+  availability through existing effective-policy and owner capability contracts.
+- When a prerequisite is unavailable or the caller loses access, remove the
+  integration's controls and stop their requests. Clear rendered integration
+  data and ignore responses from the previous context when tenant, object,
+  permissions or enablement changes. The server rechecks authorization and
+  current policy for every request, including writes submitted by a stale UI.
+  A failed request for an available integration leaves the base editor usable.
+- Disabling a capability preserves its settings and saved values for later
+  authorized use. Ordinary editing and committed owner data remain available.
+  An explicit uninstall or purge follows its own lifecycle contract.
+- Apply the same availability and ownership rules in Leptos and Next.js. Verify
+  the base workflow with the capability absent, disabled and denied. Verify
+  recovery of saved values after re-enable and exercise the real server command.
+
+**AI.** Put actions such as generating localized product copy and creating a
+Media image in their owner screens. An authorized user action invokes the AI
+task. AI owns inference and the task result. Product or Media persists the
+output through its own contract. Turning AI off hides AI actions and their
+inputs. Product text and existing Media assets remain ordinary owner data.
+AI admin owns provider setup, task configuration and run diagnostics.
+[AI integration contract](../../DECISIONS/2026-12-12-ai-owner-bindings.md)
+
+**SEO.** Put the per-object SEO section inside the Pages, Product, Blog or
+Forum editor. SEO provides the shared fields, validation, metadata precedence,
+and storage for explicit overrides keyed by tenant and target, with per-locale
+values for localized fields. The
+entity owner supplies its ID, locale, route and canonical content or fallback
+data. It remains responsible for editing and publishing that content. SEO
+admin owns defaults, templates, redirects, sitemaps, diagnostics and bulk
+operations. Turning SEO off hides the section and disables SEO-specific
+operations. The object and its base title, content and accessibility data
+remain available. Saved overrides are preserved for re-enable.
+[SEO contract](../../crates/modules/rustok-seo/docs/README.md#entity-seo-authoring)
+
+**Accounting and Digital Keys.** Digital Keys owns the inventory screen.
+Accounting owns posting rules and journal documents. When both modules are
+enabled, the authorized operator can post and inspect the linked journal. Flex
+enables annotation editing on that journal. Removing either capability's
+availability hides its controls while inventory, receipt and issue keep
+working. [Digital Keys operator contract](../../crates/modules/rustok-digital-key/docs/README.md#accounting-workspace)
 
 ---
 

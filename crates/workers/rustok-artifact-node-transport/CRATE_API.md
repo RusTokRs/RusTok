@@ -4,6 +4,7 @@
 
 `rustok-artifact-node-transport` provides typed mutual TLS gRPC client and server adapters for the owner-owned ports:
 - `ArtifactNodeService`: Node agent surface for claiming, heartbeating, and reporting assignments.
+- `NativeDistributionAgentService`: Separately authenticated native rollout agent surface for the same three operations.
 - `ArtifactNodeReconciliationService`: Operator surface for submitting desired topology snapshots.
 
 The crate contains the protobuf schema definitions (`proto/rustok/artifact_node/artifact_node.proto`), client transport abstractions, server adapters, and strict error status mapping.
@@ -24,6 +25,7 @@ It operates strictly as a transport boundary:
 ### Primary public types, traits, and constants
 
 - `ARTIFACT_NODE_AGENT_PROTOCOL_REVISION`: Constant identifying the current external framing revision (`1`).
+- `NATIVE_DISTRIBUTION_AGENT_PROTOCOL_REVISION`: Separate native agent framing revision (`1`).
 - `ARTIFACT_NODE_AGENT_MAX_MESSAGE_SIZE`: Maximum allowable message size for agent payloads (`1 MiB`).
 - `ARTIFACT_NODE_RECONCILIATION_MAX_MESSAGE_SIZE`: Maximum allowable message size for reconciliation payloads (`1 MiB`).
 - `GrpcArtifactNodeAgent`: Client adapter for node agents claiming assignments, renewing lease heartbeats, and submitting status reports.
@@ -31,6 +33,7 @@ It operates strictly as a transport boundary:
 - `ModuleArtifactNodeAgentAuthenticator`: Trait for authenticating agent client certificate fingerprints.
 - `StaticModuleArtifactNodeAgentAuthenticator`: Immutable in-memory registry mapping certificate fingerprints to agent identities.
 - `ArtifactNodeGrpcService<P, A>`: Server adapter exposing `ArtifactNodeService` bounded by `WorkerAdmission`.
+- `NativeDistributionAgentGrpcService<P, A>`: Server adapter for the Modules native agent port, with its own authenticator and the same admission bound.
 - `ModuleArtifactNodeReconciliationIdentity`: Verified operator identity containing audit `actor_id` and bounded `allowed_node_ids`.
 - `ModuleArtifactNodeReconciliationAuthenticator`: Trait for authenticating operator client certificate fingerprints.
 - `StaticModuleArtifactNodeReconciliationAuthenticator`: Immutable in-memory registry mapping certificate fingerprints to operator identities.
@@ -55,12 +58,13 @@ It operates strictly as a transport boundary:
 - `ClaimAssignmentRequest`: Protocol revision handshake for claiming pending node work.
 - `HeartbeatAssignmentRequest`: Protocol revision and claim ID for active assignment lease renewal.
 - `ReportAssignmentRequest`: Protocol revision and JSON-encoded `ModuleArtifactNodeAssignmentReport`.
+- Native RPCs use the same message envelope and encode `ModuleStaticDistributionAssignmentReport`, not the dynamic DTO.
 - `ReconcileTopologyRequest`: Desired topology snapshot, policy revision, expected revision, idempotency key, and tracing context.
 
 ### Domain Invariants
 1. **Strict Mutual TLS Enforcement**: The only public connection constructor is `connect_with_tls(endpoint, tls_config)`; unencrypted transport is strictly prohibited.
 2. **Actor and Principal Derivation from Certificates**: Request bodies cannot choose an audit actor or agent identity; principals are derived exclusively from the verified leaf certificate SHA-256 fingerprint.
-3. **Strict Protocol Versioning**: Callers must match `ARTIFACT_NODE_AGENT_PROTOCOL_REVISION`; mismatches fail closed with `FailedPrecondition`.
+3. **Strict Protocol Versioning**: Callers must match their service's protocol revision; mismatches fail closed with `FailedPrecondition`.
 4. **Principal and Node Scope Verification**: Reports must match the authenticated agent principal; topology submissions must only target nodes within the operator's authorized `allowed_node_ids`.
 5. **Deterministic Protobuf Generation**: Built via `build.rs` leveraging `protoc-bin-vendored` for hermetic builds across all environments.
 

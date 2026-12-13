@@ -27,17 +27,19 @@ mod contract_tests;
 
 pub use dto::{
     AvailableChannelModuleItem, AvailableChannelOauthAppItem, BindChannelModuleInput,
-    BindChannelOauthAppInput, ChannelAdminCatalog, ChannelAdminOption, ChannelAdminPage,
+    BindChannelModuleRequest, BindChannelOauthAppInput, BindChannelOauthAppRequest,
+    BindingExpectation, ModuleBindingState, ChannelAdminCatalog, ChannelAdminOption, ChannelAdminPage,
     ChannelBootstrapRequest, ChannelBootstrapResponse, ChannelDetailResponse,
     ChannelModuleBindingResponse, ChannelNameDisplaySource, ChannelNameEdit,
     ChannelOauthAppResponse, ChannelResolutionPolicySetDetailResponse,
     ChannelResolutionPolicySetResponse, ChannelResolutionRuleResponse, ChannelResponse,
     ChannelRuleFieldEdit, ChannelTargetResponse, CreateChannelInput, CreateChannelRequest,
     CreateChannelResolutionPolicySetInput, CreateChannelResolutionRuleInput,
-    CreateChannelTargetInput, CreateResolutionPolicySetRequest, CreateResolutionRuleRequest,
+    CreateChannelTargetInput, CreateChannelTargetRequest, CreateResolutionPolicySetRequest,
+    CreateResolutionRuleRequest, TargetEditState, TargetWriteExpectation,
     RenameResolutionPolicySetRequest, ReorderChannelResolutionRulesInput,
     ReorderResolutionRulesRequest, SetChannelActiveRequest, UpdateChannelInput,
-    UpdateChannelRequest, UpdateChannelResolutionRuleInput, UpdateChannelTargetInput,
+    UpdateChannelRequest, UpdateChannelResolutionRuleInput, UpdateChannelTargetInput, UpdateChannelTargetRequest,
     UpdateResolutionRuleRequest, create_channel_input, create_resolution_policy_set_input,
     create_resolution_rule_input, update_resolution_rule_input,
 };

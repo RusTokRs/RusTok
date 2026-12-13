@@ -1059,6 +1059,9 @@ async fn test_base_price_authoring_and_discount_preview_share_channel_identity()
         .find(|row| row.channel_slug.as_deref() == Some("web-store"))
         .unwrap();
 
+    assert_eq!(original.channel_id, Some(channel_id));
+    assert_eq!(original.channel_slug.as_deref(), Some("web-store"));
+
     service
         .set_price_tier_with_channel(
             tenant_id,
@@ -1224,4 +1227,46 @@ async fn invalid_stored_price_predecessor_refuses_single_and_batch_events() {
         revision
     );
     assert!(transport.events_of_type("PriceUpdated").is_empty());
+}
+
+#[tokio::test]
+async fn batch_base_price_inserts_persist_both_channel_aliases() {
+    let (db, service, catalog) = setup().await;
+    let tenant_id = Uuid::new_v4();
+    let (_, variant_id) = create_test_product(&catalog, tenant_id).await;
+    let channel_id = Uuid::new_v4();
+    seed_pricing_channel(&db, tenant_id, channel_id, "web-store").await;
+    service
+        .set_prices(
+            tenant_id,
+            Uuid::new_v4(),
+            variant_id,
+            vec![
+                rustok_commerce_foundation::dto::PriceInput {
+                    currency_code: "USD".into(),
+                    channel_id: None,
+                    channel_slug: Some(" WEB-STORE ".into()),
+                    amount: dec!(11),
+                    compare_at_amount: None,
+                },
+                rustok_commerce_foundation::dto::PriceInput {
+                    currency_code: "EUR".into(),
+                    channel_id: Some(channel_id),
+                    channel_slug: None,
+                    amount: dec!(12),
+                    compare_at_amount: None,
+                },
+            ],
+        )
+        .await
+        .unwrap();
+    let rows = service.get_variant_prices(tenant_id, variant_id).await.unwrap();
+    for (currency, amount) in [("USD", dec!(11)), ("EUR", dec!(12))] {
+        let row = rows
+            .iter()
+            .find(|row| row.currency_code == currency && row.channel_id == Some(channel_id))
+            .unwrap();
+        assert_eq!(row.channel_slug.as_deref(), Some("web-store"));
+        assert_eq!(row.amount, amount);
+    }
 }

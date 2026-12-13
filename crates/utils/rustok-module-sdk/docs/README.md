@@ -21,6 +21,20 @@ The world exports `run(input: string) -> result<string, string>`. Both input and
 output strings carry the canonical JSON binding envelope admitted by the module
 control plane. A guest receives no WASI or ambient platform imports.
 
+## Host capabilities
+
+The [server routes](../../../../apps/server/src/services/artifact_runtime.rs)
+include `platform.data`, `platform.data.objects`, `platform.secrets`,
+`platform.http`, `platform.events` and feature-dependent `platform.mcp`.
+Every operation needs its own applicable admission and grant. The host
+does not expose arbitrary Rust ports, Index or Search source registration,
+a general cache client or arbitrary network access.
+
+[Guest publication](../../../modules/rustok-modules/src/capability_events.rs)
+uses `ModuleGuestEventEmitted` in a fenced transaction. Success covers
+publication only. It cannot establish completion of a consumer effect or
+atomicity with an earlier data call. See the [integration profiles](../../../../docs/modules/module-authoring.md#select-an-extension-profile).
+
 ## Rust Usage
 
 ```rust

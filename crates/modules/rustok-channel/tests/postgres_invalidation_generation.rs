@@ -160,6 +160,39 @@ async fn postgres_generation_is_transactional_concurrent_and_recoverable() {
         0
     );
 
+    // Upgrade the existing authority without resetting its baseline.
+    let guard = rustok_channel::migrations::migrations()
+        .into_iter()
+        .find(|migration| migration.name() == "m20261213_000019_guard_resolution_generation")
+        .expect("channel generation guard must be registered");
+    guard.up(&manager).await.unwrap();
+    assert_eq!(read_resolution_invalidation_generation(&replica).await.unwrap(), 0);
+
+    for damage in [
+        "DELETE FROM channel_resolution_invalidation_state",
+        "UPDATE channel_resolution_invalidation_state SET generation = -1",
+        "UPDATE channel_resolution_invalidation_state SET generation = 9223372036854775807",
+    ] {
+        writer.execute_unprepared(damage).await.unwrap();
+        for table in CHANNEL_TABLES {
+            for sql in [
+                format!("INSERT INTO {table} (value) VALUES ('unversioned')"),
+                format!("UPDATE {table} SET value = 'unversioned'"),
+                format!("DELETE FROM {table}"),
+            ] {
+                let error = writer.execute_unprepared(&sql).await.unwrap_err();
+                assert!(error.to_string().contains("Channel resolution generation unavailable"));
+            }
+        }
+        writer.execute_unprepared(
+            "INSERT INTO channel_resolution_invalidation_state(scope, generation)
+             VALUES ('resolution', 0)
+             ON CONFLICT(scope) DO UPDATE SET generation = excluded.generation"
+        ).await.unwrap();
+    }
+    writer.execute_unprepared("UPDATE channels SET value = 'repaired'").await.unwrap();
+    assert_eq!(read_resolution_invalidation_generation(&replica).await.unwrap(), 1);
+    guard.down(&manager).await.unwrap();
     migration.down(&manager).await.unwrap();
     for table in CHANNEL_TABLES.iter().rev() {
         writer

@@ -75,3 +75,5 @@ away as if it succeeded.
 - `transport::revoke_other_sessions` invokes the existing owner GraphQL field
   `revokeAllSessions`. Its positively acknowledged nonnegative count is for
   other sessions only; the client does not chain it to a current-session logout.
+
+OAuth native admin list, create, update, rotate and revoke now require the same expected tenant/session scope DTO as user admin. Update native clients and server together; this is an internal wire cutover, not a new GraphQL API. The owner still performs current authorization and transactional checks.

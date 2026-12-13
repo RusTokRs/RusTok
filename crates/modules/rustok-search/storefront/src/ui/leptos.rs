@@ -1,4 +1,4 @@
-use leptos::ev::{MouseEvent, SubmitEvent};
+use leptos::ev::MouseEvent;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos::web_sys;
@@ -24,7 +24,9 @@ pub fn SearchView(
     let query = read_route_query_value(&route_context, "q").unwrap_or_default();
     let (search_input, set_search_input) = signal(query.clone());
     let preset_key = read_route_query_value(&route_context, "preset").unwrap_or_default();
-    let (selected_preset, set_selected_preset) = signal(preset_key.clone());
+    let form_action = route_context.module_route_base("search");
+    let retained_pairs = core::retained_search_form_pairs(&route_context.query);
+    let preset_for_chips = preset_key.clone();
     let locale = route_context.locale.clone();
     let badge_label = t(locale.as_deref(), "search.badge", "search");
     let title_label = t(
@@ -104,22 +106,14 @@ pub fn SearchView(
         sort_attribute_code: read_route_query_value(&route_context, "sort_attribute_code"),
         sort_desc: read_route_query_value(&route_context, "sort_desc"),
     });
-    let (channel_id, set_channel_id) = signal(route_filters.channel_id.clone().unwrap_or_default());
-    let (category_ids, set_category_ids) = signal(route_filters.category_ids.join(","));
-    let (attribute_code, set_attribute_code) =
-        signal(route_filters.attribute_code.clone().unwrap_or_default());
-    let (attribute_values, set_attribute_values) = signal(route_filters.attribute_values.join(","));
-    let (attribute_min, set_attribute_min) =
-        signal(route_filters.attribute_min.clone().unwrap_or_default());
-    let (attribute_max, set_attribute_max) =
-        signal(route_filters.attribute_max.clone().unwrap_or_default());
-    let (sort_attribute_code, set_sort_attribute_code) = signal(
-        route_filters
-            .sort_attribute_code
-            .clone()
-            .unwrap_or_default(),
-    );
-    let (sort_desc, set_sort_desc) = signal(route_filters.sort_desc);
+    let channel_id = route_filters.channel_id.clone().unwrap_or_default();
+    let category_ids = route_filters.category_ids.join(",");
+    let attribute_code = route_filters.attribute_code.clone().unwrap_or_default();
+    let attribute_values = route_filters.attribute_values.join(",");
+    let attribute_min = route_filters.attribute_min.clone().unwrap_or_default();
+    let attribute_max = route_filters.attribute_max.clone().unwrap_or_default();
+    let sort_attribute_code = route_filters.sort_attribute_code.clone().unwrap_or_default();
+    let sort_desc = route_filters.sort_desc;
     let filters = core::search_preview_filters_from_route(route_filters);
     let query_for_resource = query.clone();
     let locale_for_resource = locale.clone();
@@ -189,25 +183,20 @@ pub fn SearchView(
             <div class="mt-8 space-y-4">
                 <form
                     class="rounded-2xl border border-border bg-background p-4"
-                    on:submit=move |ev| submit_search(ev, CatalogSearchSubmission {
-                        query: search_input.get(),
-                        preset_key: selected_preset.get(),
-                        channel_id: channel_id.get(),
-                        category_ids: category_ids.get(),
-                        attribute_code: attribute_code.get(),
-                        attribute_values: attribute_values.get(),
-                        attribute_min: attribute_min.get(),
-                        attribute_max: attribute_max.get(),
-                        sort_attribute_code: sort_attribute_code.get(),
-                        sort_desc: sort_desc.get(),
-                    })
+                    method="get"
+                    action=form_action
                 >
+                    {retained_pairs.into_iter().map(|(name, value)| view! {
+                        <input type="hidden" name=name value=value />
+                    }).collect_view()}
                     <label class="block text-sm font-medium text-card-foreground" for="storefront-search-input">
                         {query_label.clone()}
                     </label>
                     <div class="mt-3 flex flex-col gap-3 md:flex-row">
                         <input
                             id="storefront-search-input"
+                            name="q"
+                            value=query.clone()
                             class="min-w-0 flex-1 rounded-xl border border-border bg-card px-4 py-3 text-sm text-foreground"
                             prop:value=move || search_input.get()
                             on:input=move |ev| set_search_input.set(event_target_value(&ev))
@@ -216,6 +205,8 @@ pub fn SearchView(
                         <button
                             class="inline-flex items-center justify-center rounded-xl bg-primary px-4 py-3 text-sm font-medium text-primary-foreground"
                             type="submit"
+                            name="preset"
+                            value=preset_key.clone()
                         >
                             {submit_label.clone()}
                         </button>
@@ -223,20 +214,20 @@ pub fn SearchView(
                     <details class="mt-3 border border-border bg-muted/10 p-3">
                         <summary class="cursor-pointer text-sm font-medium text-card-foreground">{catalog_filters_label}</summary>
                         <div class="mt-3 grid gap-3 md:grid-cols-2">
-                            <CatalogFilterField label=t(locale.as_deref(), "search.filters.channelId", "Channel ID") value=channel_id set_value=set_channel_id />
-                            <CatalogFilterField label=t(locale.as_deref(), "search.filters.categoryIds", "Category IDs (CSV)") value=category_ids set_value=set_category_ids options=category_options.clone() list_id="search-storefront-category-options" />
-                            <CatalogFilterField label=t(locale.as_deref(), "search.filters.attributeCode", "Attribute code") value=attribute_code set_value=set_attribute_code options=attribute_options.clone() list_id="search-storefront-attribute-options" />
-                            <CatalogFilterField label=t(locale.as_deref(), "search.filters.attributeValues", "Attribute values (CSV)") value=attribute_values set_value=set_attribute_values />
-                            <CatalogFilterField label=t(locale.as_deref(), "search.filters.minimum", "Minimum") value=attribute_min set_value=set_attribute_min />
-                            <CatalogFilterField label=t(locale.as_deref(), "search.filters.maximum", "Maximum") value=attribute_max set_value=set_attribute_max />
-                            <CatalogFilterField label=t(locale.as_deref(), "search.filters.sortAttribute", "Sort attribute code") value=sort_attribute_code set_value=set_sort_attribute_code options=attribute_options.clone() list_id="search-storefront-sort-attribute-options" />
-                            <label class="flex items-center gap-2 text-sm font-medium text-card-foreground"><input type="checkbox" prop:checked=sort_desc on:change=move |ev| set_sort_desc.set(event_target_checked(&ev)) /><span>{t(locale.as_deref(), "search.filters.sortDesc", "Descending order")}</span></label>
+                            <CatalogFilterField label=t(locale.as_deref(), "search.filters.channelId", "Channel ID") name="channel_id" value=channel_id />
+                            <CatalogFilterField label=t(locale.as_deref(), "search.filters.categoryIds", "Category IDs (CSV)") name="category_ids" value=category_ids options=category_options.clone() list_id="search-storefront-category-options" />
+                            <CatalogFilterField label=t(locale.as_deref(), "search.filters.attributeCode", "Attribute code") name="attribute_code" value=attribute_code options=attribute_options.clone() list_id="search-storefront-attribute-options" />
+                            <CatalogFilterField label=t(locale.as_deref(), "search.filters.attributeValues", "Attribute values (CSV)") name="attribute_values" value=attribute_values />
+                            <CatalogFilterField label=t(locale.as_deref(), "search.filters.minimum", "Minimum") name="attribute_min" value=attribute_min />
+                            <CatalogFilterField label=t(locale.as_deref(), "search.filters.maximum", "Maximum") name="attribute_max" value=attribute_max />
+                            <CatalogFilterField label=t(locale.as_deref(), "search.filters.sortAttribute", "Sort attribute code") name="sort_attribute_code" value=sort_attribute_code options=attribute_options.clone() list_id="search-storefront-sort-attribute-options" />
+                            <label class="flex items-center gap-2 text-sm font-medium text-card-foreground"><input type="checkbox" name="sort_desc" value="true" checked=sort_desc /><span>{t(locale.as_deref(), "search.filters.sortDesc", "Descending order")}</span></label>
                         </div>
                     </details>
                     <Suspense fallback=|| view! { <div class="mt-3 h-10 animate-pulse rounded-xl bg-muted"></div> }>
                         {move || filter_presets.get().map(|result| match result {
                             Ok(presets) if core::has_items(presets.as_slice()) => view! {
-                                <PresetChips presets selected_preset set_selected_preset query=search_input.get() />
+                                <PresetChips presets selected_preset=preset_for_chips.clone() />
                             }.into_any(),
                             Ok(_) => ().into_any(),
                             Err(err) => view! { <div class="mt-3 rounded-xl border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">{core::error_with_context(load_presets_error.as_str(), &err.to_string())}</div> }.into_any(),
@@ -318,7 +309,8 @@ pub fn SearchView(
 
 #[component]
 fn SearchSuggestionList(suggestions: Vec<SearchSuggestion>) -> impl IntoView {
-    let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
+    let route_context = use_context::<UiRouteContext>().unwrap_or_default();
+    let locale = route_context.locale.clone();
     let suggestions_title = t(locale.as_deref(), "search.suggestions.title", "Suggestions");
     let suggestions_badge = t(
         locale.as_deref(),
@@ -344,17 +336,11 @@ fn SearchSuggestionList(suggestions: Vec<SearchSuggestion>) -> impl IntoView {
                 )
                     .into_iter()
                     .map(|suggestion| {
-                        let navigation = suggestion.navigation.clone();
+                        let href = core::search_suggestion_href(&route_context, suggestion.navigation);
                         view! {
-                            <button
+                            <a
                                 class="flex w-full items-start justify-between gap-4 rounded-xl border border-border px-4 py-3 text-left hover:bg-muted/30"
-                                on:click=move |_| match navigation.clone() {
-                                    core::SearchSuggestionNavigation::Href(href) => navigate_to_href(&href),
-                                    core::SearchSuggestionNavigation::SearchQuery(query) => {
-                                        navigate_to_search_query(&query, None)
-                                    }
-                                }
-                                type="button"
+                                href=href
                             >
                                 <span class="min-w-0">
                                     <span class="block truncate text-sm font-medium text-card-foreground">
@@ -367,7 +353,7 @@ fn SearchSuggestionList(suggestions: Vec<SearchSuggestion>) -> impl IntoView {
                                 <span class="shrink-0 text-xs text-muted-foreground">
                                     {suggestion.action_label.clone()}
                                 </span>
-                            </button>
+                            </a>
                         }
                     })
                     .collect_view()}
@@ -377,39 +363,21 @@ fn SearchSuggestionList(suggestions: Vec<SearchSuggestion>) -> impl IntoView {
 }
 
 #[component]
-fn PresetChips(
-    presets: Vec<SearchFilterPreset>,
-    selected_preset: ReadSignal<String>,
-    set_selected_preset: WriteSignal<String>,
-    query: String,
-) -> impl IntoView {
+fn PresetChips(presets: Vec<SearchFilterPreset>, selected_preset: String) -> impl IntoView {
     view! {
         <div class="mt-3 flex flex-wrap gap-2">
-            {core::build_search_preset_chip_view_models(presets, selected_preset.get().as_str())
+            {core::build_search_preset_chip_view_models(presets, selected_preset.as_str())
                 .into_iter()
-                .map(|chip| {
-                    let key = chip.key.clone();
-                    let class_key = chip.key.clone();
-                    let query_value = query.clone();
-                    view! {
-                        <button
-                            class=move || core::preset_chip_class(
-                                selected_preset.get().as_str(),
-                                class_key.as_str(),
-                            )
-                            on:click=move |_| {
-                                let next = core::next_preset_selection(
-                                    selected_preset.get().as_str(),
-                                    key.as_str(),
-                                );
-                                set_selected_preset.set(next.clone());
-                                navigate_to_search_query(&query_value, Some(next));
-                            }
-                            type="button"
-                        >
-                            {chip.label.clone()}
-                        </button>
-                    }
+                .map(|chip| view! {
+                    <button
+                        class=chip.class_name
+                        type="submit"
+                        name="preset"
+                        value=chip.next_selection
+                        aria-pressed=chip.is_selected.to_string()
+                    >
+                        {chip.label}
+                    </button>
                 })
                 .collect_view()}
         </div>
@@ -685,8 +653,8 @@ fn EmptyState(state: core::SearchEmptyStateViewModel) -> impl IntoView {
 #[component]
 fn CatalogFilterField(
     label: String,
-    value: ReadSignal<String>,
-    set_value: WriteSignal<String>,
+    name: &'static str,
+    value: String,
     #[prop(optional)] options: Vec<SearchCatalogFilterOption>,
     #[prop(optional)] list_id: &'static str,
 ) -> impl IntoView {
@@ -704,117 +672,25 @@ fn CatalogFilterField(
     view! {
         <label class="grid gap-1 text-sm font-medium text-card-foreground">
             <span>{label}</span>
-            <input type="text" class="w-full border border-input bg-background px-3 py-2 text-sm" prop:value=value list=list_attr on:input=move |ev| set_value.set(event_target_value(&ev)) />
+            <input type="text" name=name value=value class="w-full border border-input bg-background px-3 py-2 text-sm" list=list_attr />
             {option_nodes}
         </label>
     }
 }
 
-struct CatalogSearchSubmission {
-    query: String,
-    preset_key: String,
-    channel_id: String,
-    category_ids: String,
-    attribute_code: String,
-    attribute_values: String,
-    attribute_min: String,
-    attribute_max: String,
-    sort_attribute_code: String,
-    sort_desc: bool,
-}
+#[cfg(all(test, feature = "ssr"))]
+mod tests {
+    use super::*;
 
-fn submit_search(ev: SubmitEvent, submission: CatalogSearchSubmission) {
-    ev.prevent_default();
-    navigate_to_catalog_search(&submission);
-}
-
-fn navigate_to_catalog_search(submission: &CatalogSearchSubmission) {
-    let Some(window) = web_sys::window() else {
-        return;
-    };
-    let Ok(current_href) = window.location().href() else {
-        return;
-    };
-    let Ok(url) = web_sys::Url::new(&current_href) else {
-        return;
-    };
-    let route_intent =
-        core::build_storefront_search_route_intent(&submission.query, Some(&submission.preset_key));
-
-    match route_intent.query.as_deref() {
-        Some(query) => url.search_params().set("q", query),
-        None => url.search_params().delete("q"),
-    }
-    match route_intent.preset_key.as_deref() {
-        Some(preset_key) => url.search_params().set("preset", preset_key),
-        None => url.search_params().delete("preset"),
-    }
-
-    for (key, value) in [
-        ("channel_id", submission.channel_id.as_str()),
-        ("category_ids", submission.category_ids.as_str()),
-        ("attribute_code", submission.attribute_code.as_str()),
-        ("attribute_values", submission.attribute_values.as_str()),
-        ("attribute_min", submission.attribute_min.as_str()),
-        ("attribute_max", submission.attribute_max.as_str()),
-        (
-            "sort_attribute_code",
-            submission.sort_attribute_code.as_str(),
-        ),
-    ] {
-        if value.trim().is_empty() {
-            url.search_params().delete(key);
-        } else {
-            url.search_params().set(key, value.trim());
-        }
-    }
-    if submission.sort_desc {
-        url.search_params().set("sort_desc", "true");
-    } else {
-        url.search_params().delete("sort_desc");
-    }
-
-    if let Err(err) = window.location().set_href(&url.href()) {
-        tracing::warn!(error = ?err, "Failed to navigate to search filters URL");
-    }
-}
-
-fn navigate_to_search_query(query: &str, preset_key: Option<String>) {
-    let Some(window) = web_sys::window() else {
-        return;
-    };
-
-    let Ok(current_href) = window.location().href() else {
-        return;
-    };
-
-    let Ok(url) = web_sys::Url::new(&current_href) else {
-        return;
-    };
-
-    let route_intent = core::build_storefront_search_route_intent(query, preset_key.as_deref());
-
-    match route_intent.query.as_deref() {
-        Some(query) => url.search_params().set("q", query),
-        None => url.search_params().delete("q"),
-    }
-
-    match route_intent.preset_key.as_deref() {
-        Some(preset_key) => url.search_params().set("preset", preset_key),
-        None => url.search_params().delete("preset"),
-    }
-
-    if let Err(err) = window.location().set_href(&url.href()) {
-        tracing::warn!(error = ?err, "Failed to navigate to search query URL");
-    }
-}
-
-fn navigate_to_href(href: &str) {
-    let Some(window) = web_sys::window() else {
-        return;
-    };
-
-    if let Err(err) = window.location().set_href(href) {
-        tracing::warn!(error = ?err, href = %href, "Failed to navigate to href");
+    #[test]
+    fn catalog_filter_field_emits_native_name_and_value() {
+        let owner = Owner::new();
+        let html = owner.with(|| {
+            view! {
+                <CatalogFilterField name="attribute_code" value="color".to_string() label="Attribute".to_string() />
+            }.to_html()
+        });
+        assert!(html.contains("name=\"attribute_code\""));
+        assert!(html.contains("value=\"color\""));
     }
 }

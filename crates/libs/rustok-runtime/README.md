@@ -20,7 +20,10 @@ adapters away from framework-specific runtime contexts.
   reject paths that escape it when executable adapters derive local subtrees.
 - Provide the node-local static-role materialization primitive: it rehashes
   already pre-staged bytes, creates an immutable digest-addressed role
-  directory, and records a non-authoritative restart receipt. It never pulls
+  directory, and records a non-authoritative restart receipt. An already
+  materialized role can be rehashed and reused by a new operation with a
+  separate journal; only an unfinished copy is tied to its original operation.
+  It never pulls
   a registry, interprets a tag, selects a release, runs DDL, or starts an
   arbitrary command.
 

@@ -15,6 +15,20 @@ This document describes two related layers of the RusToK module contract:
 
 `modules.toml` is responsible for the composition root. `rustok-module.toml` is responsible for identity, surface wiring, UI packages and publish-ready metadata.
 
+## Selection and availability
+
+A preset proposes a set of modules. The resolved manifest selects a build.
+Check the running registry and provider bindings against that build. Tenant
+enablement, an integration setting and authorization of a particular call
+remain separate checks. See [AI and Order](../../DECISIONS/2026-12-12-ai-order-status-binding.md)
+and [the composition example](../architecture/overview.md#runtime-composition).
+
+Use an optional binding when its only role is to connect selected owners.
+Preserve existing connector identities until their reviewed cutover.
+A contract or deployment profile described in the [unified plan](../research/fluid-backend-architecture-unified-plan.md#contract-first-delivery)
+does not introduce a manifest key. Use only fields accepted by the parser
+and the owner of the relevant extension point.
+
 ## Where Each Contract Lives
 
 ### `modules.toml`
@@ -313,7 +327,7 @@ Additional sections are allowed, but this minimum must be preserved.
 - If a crate implements `RusToKModule`, its `permissions()` contains no duplicates, uses only existing `Permission::*` constants or valid `Resource::*/Action::*` pairs from `rustok-core`, and covers the minimum runtime RBAC surface where this minimum is already fixed by platform contracts;
 - For modules whose event-driven behavior has already been moved to a module-owned runtime path (`index`, `search`, `workflow`), `src/lib.rs` publishes listeners through `register_event_listeners(...)`, rather than falling back to hidden host-owned wiring;
 - For `workflow`, webhook ingress remains a module-owned surface: the module holds `controllers::webhook_routes()`, and `apps/server` only re-exports it through a shim; the cron path is not mixed with webhook/event listener wiring;
-- The `index != search` boundary remains a hard runtime contract: `index` publishes indexing/read-model substrate and module-owned listeners, while `search` publishes `SearchEngineKind`, `PgSearchEngine`, `SearchIngestionHandler`, `search_documents` and search UX/diagnostics surfaces, not mixing these layers in one module;
+- Preserve `index != search`. Index owns structured planning and optional materialized reads. Search owns ranked discovery, `search_documents`, audience checks, diagnostics and independent refresh through Events.
 - `search` holds the operator-plane contract as part of the module surface: `SearchDiagnosticsService`, `SearchAnalyticsService`, `SearchSettingsService`, `SearchDictionaryService`, documented control-plane markers in `README.md` and local `docs/observability-runbook.md` are not considered optional noise and must not be lost during refactoring;
 - If `[provides.graphql]` or `[provides.http]` are declared, the corresponding symbols actually exist in the module code; `provides.http.routes` and `provides.http.axum_router` are mutually exclusive;
 - If a server shim exists for a module in `apps/server/src/controllers/<slug>/`, it exports `pub routes()` and/or `pub webhook_routes()` for all declared HTTP surfaces;

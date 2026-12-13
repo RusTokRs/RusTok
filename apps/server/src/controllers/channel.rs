@@ -7,11 +7,12 @@ use axum::{
 };
 use rustok_api::{Permission, has_effective_permission};
 use rustok_channel::{
-    AvailableChannelModuleItem, AvailableChannelOauthAppItem, BindChannelModuleInput,
-    BindChannelOauthAppInput, ChannelBootstrapRequest, ChannelBootstrapResponse, ChannelResponse,
-    ChannelService, ChannelTargetResponse, CreateChannelRequest, CreateChannelTargetInput,
+    AvailableChannelModuleItem, AvailableChannelOauthAppItem, BindChannelModuleRequest,
+    BindChannelOauthAppRequest, BindingExpectation, ModuleBindingState, TargetEditState,
+    ChannelBootstrapRequest, ChannelBootstrapResponse, ChannelResponse,
+    ChannelService, ChannelTargetResponse, CreateChannelRequest, CreateChannelTargetRequest,
     ReorderChannelResolutionRulesInput, ReorderResolutionRulesRequest, SetChannelActiveRequest,
-    UpdateChannelRequest, UpdateChannelTargetInput, create_channel_input,
+    UpdateChannelRequest, UpdateChannelTargetRequest, create_channel_input,
     create_resolution_policy_set_input, create_resolution_rule_input, update_resolution_rule_input,
 };
 use rustok_core::ModuleRegistry;
@@ -282,8 +283,9 @@ async fn create_target(
     CurrentTenant(tenant): CurrentTenant,
     current: CurrentUser,
     Path(channel_id): Path<Uuid>,
-    Json(mut input): Json<CreateChannelTargetInput>,
+    Json(request): Json<CreateChannelTargetRequest>,
 ) -> Result<Response> {
+    let mut input = request.input;
     tracing::debug!(
         tenant_id = %tenant.id,
         user_id = %current.user.id,
@@ -305,7 +307,7 @@ async fn create_target(
 
     let service = ChannelService::new(ctx.db_clone());
     let target: ChannelTargetResponse = service
-        .add_target(channel_id, input)
+        .add_target_checked(channel_id, input, request.expected)
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
@@ -348,8 +350,9 @@ async fn update_target(
     CurrentTenant(tenant): CurrentTenant,
     current: CurrentUser,
     Path((channel_id, target_id)): Path<(Uuid, Uuid)>,
-    Json(mut input): Json<UpdateChannelTargetInput>,
+    Json(request): Json<UpdateChannelTargetRequest>,
 ) -> Result<Response> {
+    let mut input = request.input;
     tracing::debug!(
         tenant_id = %tenant.id,
         user_id = %current.user.id,
@@ -371,7 +374,7 @@ async fn update_target(
 
     let service = ChannelService::new(ctx.db_clone());
     let target: ChannelTargetResponse = service
-        .update_target(channel_id, target_id, input)
+        .update_target_checked(channel_id, target_id, input, request.expected)
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
@@ -380,10 +383,30 @@ async fn update_target(
 }
 
 async fn delete_target(
+    state: State<ServerRuntimeContext>,
+    tenant: CurrentTenant,
+    current: CurrentUser,
+    path: Path<(Uuid, Uuid)>,
+) -> Result<Response> {
+    delete_target_with_expectation(state, tenant, current, path, None).await
+}
+
+async fn delete_target_observed(
+    state: State<ServerRuntimeContext>,
+    tenant: CurrentTenant,
+    current: CurrentUser,
+    path: Path<(Uuid, Uuid)>,
+    Json(expected): Json<TargetEditState>,
+) -> Result<Response> {
+    delete_target_with_expectation(state, tenant, current, path, Some(expected)).await
+}
+
+async fn delete_target_with_expectation(
     State(ctx): State<ServerRuntimeContext>,
     CurrentTenant(tenant): CurrentTenant,
     current: CurrentUser,
     Path((channel_id, target_id)): Path<(Uuid, Uuid)>,
+    expected: Option<TargetEditState>,
 ) -> Result<Response> {
     tracing::debug!(
         tenant_id = %tenant.id,
@@ -398,7 +421,7 @@ async fn delete_target(
 
     let service = ChannelService::new(ctx.db_clone());
     let target: ChannelTargetResponse = service
-        .delete_target(channel_id, target_id)
+        .delete_target_checked(channel_id, target_id, expected)
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
@@ -411,8 +434,9 @@ async fn bind_module(
     CurrentTenant(tenant): CurrentTenant,
     current: CurrentUser,
     Path(channel_id): Path<Uuid>,
-    Json(mut input): Json<BindChannelModuleInput>,
+    Json(request): Json<BindChannelModuleRequest>,
 ) -> Result<Response> {
+    let mut input = request.input;
     tracing::debug!(
         tenant_id = %tenant.id,
         user_id = %current.user.id,
@@ -433,7 +457,7 @@ async fn bind_module(
 
     let service = ChannelService::new(ctx.db_clone());
     let binding = service
-        .bind_module(channel_id, input)
+        .bind_module_checked(channel_id, input, request.expected)
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
@@ -446,8 +470,9 @@ async fn bind_oauth_app(
     CurrentTenant(tenant): CurrentTenant,
     current: CurrentUser,
     Path(channel_id): Path<Uuid>,
-    Json(input): Json<BindChannelOauthAppInput>,
+    Json(request): Json<BindChannelOauthAppRequest>,
 ) -> Result<Response> {
+    let input = request.input;
     tracing::debug!(
         tenant_id = %tenant.id,
         user_id = %current.user.id,
@@ -461,7 +486,7 @@ async fn bind_oauth_app(
 
     let service = ChannelService::new(ctx.db_clone());
     let binding = service
-        .bind_oauth_app(channel_id, input)
+        .bind_oauth_app_checked(channel_id, input, request.expected)
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
@@ -470,10 +495,30 @@ async fn bind_oauth_app(
 }
 
 async fn delete_module_binding(
+    state: State<ServerRuntimeContext>,
+    tenant: CurrentTenant,
+    current: CurrentUser,
+    path: Path<(Uuid, Uuid)>,
+) -> Result<Response> {
+    delete_module_binding_with_expectation(state, tenant, current, path, None).await
+}
+
+async fn delete_module_binding_observed(
+    state: State<ServerRuntimeContext>,
+    tenant: CurrentTenant,
+    current: CurrentUser,
+    path: Path<(Uuid, Uuid)>,
+    Json(expected): Json<BindingExpectation<ModuleBindingState>>,
+) -> Result<Response> {
+    delete_module_binding_with_expectation(state, tenant, current, path, Some(expected)).await
+}
+
+async fn delete_module_binding_with_expectation(
     State(ctx): State<ServerRuntimeContext>,
     CurrentTenant(tenant): CurrentTenant,
     current: CurrentUser,
     Path((channel_id, binding_id)): Path<(Uuid, Uuid)>,
+    expected: Option<BindingExpectation<ModuleBindingState>>,
 ) -> Result<Response> {
     tracing::debug!(
         tenant_id = %tenant.id,
@@ -488,7 +533,7 @@ async fn delete_module_binding(
 
     let service = ChannelService::new(ctx.db_clone());
     let binding = service
-        .remove_module_binding(channel_id, binding_id)
+        .remove_module_binding_checked(channel_id, binding_id, expected)
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
@@ -497,10 +542,30 @@ async fn delete_module_binding(
 }
 
 async fn delete_oauth_app_binding(
+    state: State<ServerRuntimeContext>,
+    tenant: CurrentTenant,
+    current: CurrentUser,
+    path: Path<(Uuid, Uuid)>,
+) -> Result<Response> {
+    delete_oauth_app_binding_with_expectation(state, tenant, current, path, None).await
+}
+
+async fn delete_oauth_app_binding_observed(
+    state: State<ServerRuntimeContext>,
+    tenant: CurrentTenant,
+    current: CurrentUser,
+    path: Path<(Uuid, Uuid)>,
+    Json(expected): Json<BindingExpectation<Option<String>>>,
+) -> Result<Response> {
+    delete_oauth_app_binding_with_expectation(state, tenant, current, path, Some(expected)).await
+}
+
+async fn delete_oauth_app_binding_with_expectation(
     State(ctx): State<ServerRuntimeContext>,
     CurrentTenant(tenant): CurrentTenant,
     current: CurrentUser,
     Path((channel_id, binding_id)): Path<(Uuid, Uuid)>,
+    expected: Option<BindingExpectation<Option<String>>>,
 ) -> Result<Response> {
     tracing::debug!(
         tenant_id = %tenant.id,
@@ -515,7 +580,7 @@ async fn delete_oauth_app_binding(
 
     let service = ChannelService::new(ctx.db_clone());
     let binding = service
-        .revoke_oauth_app_binding(channel_id, binding_id)
+        .revoke_oauth_app_binding_checked(channel_id, binding_id, expected)
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
@@ -861,6 +926,16 @@ fn map_channel_error(error: rustok_channel::ChannelError) -> Error {
             "channel_name_edit_stale",
             error.to_string(),
         )),
+        ref error if error.is_stale_target_edit() => http_error(rustok_web::HttpError::new(
+            StatusCode::CONFLICT,
+            "channel_target_edit_stale",
+            error.to_string(),
+        )),
+        ref error if error.is_stale_binding_edit() => http_error(rustok_web::HttpError::new(
+            StatusCode::CONFLICT,
+            "channel_binding_edit_stale",
+            error.to_string(),
+        )),
         ref error if error.is_stale_rule_field() => http_error(rustok_web::HttpError::new(
             StatusCode::CONFLICT,
             "channel_policy_rule_field_stale",
@@ -930,10 +1005,18 @@ pub fn router() -> crate::routes::ServerRouter {
             "/api/channels/{channel_id}/targets/{target_id}",
             patch(update_target).delete(delete_target),
         )
+        .route(
+            "/api/channels/{channel_id}/targets/{target_id}/remove",
+            post(delete_target_observed),
+        )
         .route("/api/channels/{channel_id}/modules", post(bind_module))
         .route(
             "/api/channels/{channel_id}/modules/{binding_id}",
             delete(delete_module_binding),
+        )
+        .route(
+            "/api/channels/{channel_id}/modules/{binding_id}/remove",
+            post(delete_module_binding_observed),
         )
         .route(
             "/api/channels/{channel_id}/oauth-apps",
@@ -942,6 +1025,10 @@ pub fn router() -> crate::routes::ServerRouter {
         .route(
             "/api/channels/{channel_id}/oauth-apps/{binding_id}",
             delete(delete_oauth_app_binding),
+        )
+        .route(
+            "/api/channels/{channel_id}/oauth-apps/{binding_id}/remove",
+            post(delete_oauth_app_binding_observed),
         )
         .route("/api/channels/policies", post(create_resolution_policy_set))
         .route(
@@ -1070,6 +1157,18 @@ mod tests {
             "default".to_string(),
         ))
         .into_response();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+    }
+
+    #[test]
+    fn maps_stale_target_edits_to_conflict() {
+        let response = map_channel_error(ChannelError::stale_target_edit()).into_response();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+    }
+
+    #[test]
+    fn maps_stale_binding_edits_to_conflict() {
+        let response = map_channel_error(ChannelError::stale_binding_edit()).into_response();
         assert_eq!(response.status(), StatusCode::CONFLICT);
     }
 

@@ -21,7 +21,7 @@ pub enum ChannelError {
     InvalidTargetValue(String),
     #[error("channel resolution policy definition is invalid: {0}")]
     InvalidPolicyDefinition(String),
-    #[error("target `{1}` already exists for target type `{0}` in this tenant")]
+    #[error("target `{1}` already exists for target type `{0}` in its allowed scope")]
     TargetAlreadyExists(String, String),
     #[error("channel resolution policy set `{0}` already exists for this tenant")]
     PolicySetSlugAlreadyExists(String),
@@ -60,6 +60,28 @@ impl ChannelError {
 
     pub fn is_stale_rule_order(&self) -> bool {
         matches!(self, Self::Conflict(message) if message == Self::STALE_RULE_ORDER)
+    }
+
+    const STALE_TARGET_EDIT: &str =
+        "The target or primary selection changed. Reload the channel before saving.";
+
+    pub fn stale_target_edit() -> Self {
+        Self::Conflict(Self::STALE_TARGET_EDIT.into())
+    }
+
+    pub fn is_stale_target_edit(&self) -> bool {
+        matches!(self, Self::Conflict(message) if message == Self::STALE_TARGET_EDIT)
+    }
+
+    const STALE_BINDING_EDIT: &str =
+        "The binding changed. Reload the channel before saving.";
+
+    pub fn stale_binding_edit() -> Self {
+        Self::Conflict(Self::STALE_BINDING_EDIT.into())
+    }
+
+    pub fn is_stale_binding_edit(&self) -> bool {
+        matches!(self, Self::Conflict(message) if message == Self::STALE_BINDING_EDIT)
     }
 
     const STALE_NAME_EDIT: &str =

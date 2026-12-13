@@ -7,7 +7,11 @@ owner-issued assignments. `ArtifactNodeReconciliationService` is a separately
 composed deployment-operator surface for submitting a bounded desired
 topology.
 
-Both services derive a SHA-256 fingerprint from the verified mTLS leaf
+`NativeDistributionAgentService` is a separate opt-in agent surface for
+native distribution rollouts. Its own certificate map does not grant access
+to operator commands or to the dynamic assignment service.
+
+The services derive a SHA-256 fingerprint from the verified mTLS leaf
 certificate. The agent service resolves it to exactly one node/agent principal.
 The reconciliation service resolves it to one audit actor and explicit allowed
 node scope; it never accepts a caller-selected actor. The owner validates the

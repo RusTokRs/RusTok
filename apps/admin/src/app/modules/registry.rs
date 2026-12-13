@@ -52,15 +52,21 @@ static REGISTRY: RwLock<Vec<AdminComponentRegistration>> = RwLock::new(Vec::new(
 static PAGE_REGISTRY: RwLock<Vec<AdminPageRegistration>> = RwLock::new(Vec::new());
 
 pub fn register_component(component: AdminComponentRegistration) {
-    if let Ok(mut registry) = REGISTRY.write() {
-        registry.push(component);
+    let mut entries = REGISTRY.write().expect("Admin component registry poisoned");
+    if entries.iter().any(|entry| entry.id == component.id) {
+        drop(entries);
+        panic!("duplicate admin component id '{}'", component.id);
     }
+    entries.push(component);
 }
 
 pub fn register_page(page: AdminPageRegistration) {
-    if let Ok(mut registry) = PAGE_REGISTRY.write() {
-        registry.push(page);
+    let mut entries = PAGE_REGISTRY.write().expect("Admin page registry poisoned");
+    if entries.iter().any(|entry| entry.route_segment == page.route_segment) {
+        drop(entries);
+        panic!("duplicate admin route segment '{}'", page.route_segment);
     }
+    entries.push(page);
 }
 
 pub fn components_for_slot(
@@ -70,7 +76,7 @@ pub fn components_for_slot(
     super::init_modules();
     let registry = REGISTRY
         .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+        .expect("Admin registry poisoned");
     let mut components = registry
         .iter()
         .filter(|component| component.slot == slot)
@@ -105,7 +111,7 @@ pub fn lookup_page_for_route_segment(
     super::init_modules();
     let registry = PAGE_REGISTRY
         .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+        .expect("Admin registry poisoned");
     let page = registry
         .iter()
         .find(|page| page.route_segment == route_segment)
@@ -314,5 +320,52 @@ mod tests {
         let sections = components_for_slot(AdminSlot::DashboardSection, Some(&commerce_enabled));
         assert_eq!(sections.len(), 1);
         assert_eq!(sections[0].id, "test_section");
+    }
+
+    #[test]
+    fn duplicate_page_registration_is_rejected_without_replacing_owner() {
+        use super::{AdminPageRegistration, register_page};
+        let page = AdminPageRegistration {
+            module_slug: "registry-duplicate-test",
+            route_segment: "registry-duplicate-test",
+            title: "Original",
+            child_pages: &[],
+            render: || ().into_any(),
+        };
+        register_page(page.clone());
+        let mut duplicate = page;
+        duplicate.module_slug = "different-owner";
+        assert!(std::panic::catch_unwind(|| register_page(duplicate)).is_err());
+        let enabled = std::collections::HashSet::from(["registry-duplicate-test".to_string()]);
+        let result = super::lookup_page_for_route_segment(
+            "registry-duplicate-test", Some(&enabled)
+        );
+        assert!(matches!(
+            result, super::AdminPageLookup::Found(page) if page.module_slug == "registry-duplicate-test"
+        ));
+    }
+
+    #[test]
+    fn duplicate_component_registration_preserves_original_owner() {
+        use super::{AdminComponentRegistration, AdminSlot, register_component, components_for_slot};
+        let component = AdminComponentRegistration {
+            id: "registry-duplicate-component-test",
+            module_slug: Some("registry-original-owner"),
+            slot: AdminSlot::HeaderActions,
+            order: 10,
+            render: || ().into_any(),
+        };
+        register_component(component.clone());
+        let mut duplicate = component;
+        duplicate.module_slug = Some("registry-other-owner");
+        assert!(std::panic::catch_unwind(|| register_component(duplicate)).is_err());
+        let enabled = std::collections::HashSet::from([
+            "registry-original-owner".to_string(),
+            "registry-other-owner".to_string(),
+        ]);
+        let registered = components_for_slot(AdminSlot::HeaderActions, Some(&enabled));
+        let matching = registered.iter().filter(|entry| entry.id == "registry-duplicate-component-test").collect::<Vec<_>>();
+        assert_eq!(matching.len(), 1);
+        assert_eq!(matching[0].module_slug, Some("registry-original-owner"));
     }
 }

@@ -218,6 +218,14 @@ its deployment handles and worker registration through this seam; `apps/server`
 does not construct AI runtime, provider clients, secrets, policies, or GraphQL
 roots. Incomplete composition remains fail-closed at the AI factory boundary.
 
+### Optional controls in owner editors
+
+Product copy and Media image tasks already have public owner bindings and AI
+admin entrypoints. The delivery task for embedding generation in the owner
+editors and checking both clients lives in the [presets plan](../../../../docs/modules/module-presets-plan.md#810-optional-integrations-in-owner-editors).
+Use the [optional integration UI contract](../../../../docs/UI/module-package-architecture.md#optional-integrations-inside-module-editors)
+for visibility, current tenant grants and behavior when unavailable.
+
 ### Explicitly later product work
 
 Product RAG UI, vector-store schema, and remote Alloy transport are not hidden

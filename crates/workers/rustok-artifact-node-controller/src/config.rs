@@ -9,13 +9,16 @@ use uuid::Uuid;
 
 const DATABASE_URL_ENV: &str = "RUSTOK_ARTIFACT_NODE_CONTROLLER_DATABASE_URL";
 const AGENT_IDENTITIES_JSON_ENV: &str = "RUSTOK_ARTIFACT_NODE_CONTROLLER_AGENT_IDENTITIES_JSON";
+const NATIVE_AGENT_IDENTITIES_JSON_ENV: &str =
+    "RUSTOK_ARTIFACT_NODE_CONTROLLER_NATIVE_AGENT_IDENTITIES_JSON";
 
 /// All deployment-owned controller configuration that is independent from the
-/// shared mTLS listener settings. The controller holds only the agent port;
+/// shared mTLS listener settings. The controller holds only agent ports;
 /// it does not configure topology, artifact identity, or policy selection.
 pub struct ArtifactNodeControllerConfig {
     pub database_url: String,
-    pub agent_authenticator: StaticModuleArtifactNodeAgentAuthenticator,
+    pub agent_authenticator: Option<StaticModuleArtifactNodeAgentAuthenticator>,
+    pub native_agent_authenticator: Option<StaticModuleArtifactNodeAgentAuthenticator>,
 }
 
 impl std::fmt::Debug for ArtifactNodeControllerConfig {
@@ -29,11 +32,14 @@ impl std::fmt::Debug for ArtifactNodeControllerConfig {
 impl ArtifactNodeControllerConfig {
     pub fn from_environment() -> Result<Self, String> {
         let database_url = required_nonempty_env(DATABASE_URL_ENV)?;
-        let agent_authenticator =
-            parse_agent_authenticator(&required_nonempty_env(AGENT_IDENTITIES_JSON_ENV)?)?;
+        let (agent_authenticator, native_agent_authenticator) = parse_agent_maps(
+            env::var(AGENT_IDENTITIES_JSON_ENV),
+            env::var(NATIVE_AGENT_IDENTITIES_JSON_ENV),
+        )?;
         Ok(Self {
             database_url,
             agent_authenticator,
+            native_agent_authenticator,
         })
     }
 }
@@ -72,9 +78,59 @@ fn required_nonempty_env(name: &str) -> Result<String, String> {
     Ok(value)
 }
 
+fn parse_agent_maps(
+    dynamic: Result<String, env::VarError>,
+    native: Result<String, env::VarError>,
+) -> Result<
+    (
+        Option<StaticModuleArtifactNodeAgentAuthenticator>,
+        Option<StaticModuleArtifactNodeAgentAuthenticator>,
+    ),
+    String,
+> {
+    let dynamic = parse_optional_authenticator(AGENT_IDENTITIES_JSON_ENV, dynamic)?;
+    let native = parse_optional_authenticator(NATIVE_AGENT_IDENTITIES_JSON_ENV, native)?;
+    if dynamic.is_none() && native.is_none() {
+        return Err(format!(
+            "configure at least one of {AGENT_IDENTITIES_JSON_ENV} or {NATIVE_AGENT_IDENTITIES_JSON_ENV}"
+        ));
+    }
+    Ok((dynamic, native))
+}
+
+fn parse_optional_authenticator(
+    name: &str,
+    value: Result<String, env::VarError>,
+) -> Result<Option<StaticModuleArtifactNodeAgentAuthenticator>, String> {
+    match value {
+        Ok(value) => parse_agent_authenticator(&value)
+            .map(Some)
+            .map_err(|error| format!("{name}: {error}")),
+        Err(env::VarError::NotPresent) => Ok(None),
+        Err(env::VarError::NotUnicode(_)) => Err(format!("{name} must be valid UTF-8")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::parse_agent_authenticator;
+    use super::{parse_agent_authenticator, parse_agent_maps};
+
+    #[test]
+    fn services_have_independent_opt_in_maps_and_present_invalid_values_fail_closed() {
+        let absent = || Err(std::env::VarError::NotPresent);
+        let valid = || {
+            Ok(
+            r#"[{"certificate_fingerprint":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","node_id":"d7d5eaef-47f1-49d8-96c4-60f25b714d40","agent_id":"node-a"}]"#.into()
+        )
+        };
+        assert!(parse_agent_maps(absent(), absent()).is_err());
+        assert!(parse_agent_maps(valid(), Ok(String::new())).is_err());
+        assert!(parse_agent_maps(Ok("[]".into()), valid()).is_err());
+        let (dynamic, native) = parse_agent_maps(valid(), absent()).unwrap();
+        assert!(dynamic.is_some() && native.is_none());
+        let (dynamic, native) = parse_agent_maps(absent(), valid()).unwrap();
+        assert!(dynamic.is_none() && native.is_some());
+    }
 
     #[test]
     fn agent_identity_map_requires_canonical_fingerprints_and_principals() {

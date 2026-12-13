@@ -321,6 +321,14 @@ fn request_facts_include_auth_and_locale_extensions() {
     assert_eq!(facts.oauth_app_id, Some(oauth_app_id));
     assert_ne!(facts.oauth_app_id, Some(client_id));
     assert_eq!(facts.locale.as_deref(), Some("ru-RU"));
+
+    // Test the admission independently from the compatibility Auth context.
+    let foreign_tenant = Uuid::new_v4();
+    extensions.remove::<AuthContextExtension>();
+    assert!(matches!(
+        try_build_request_facts(foreign_tenant, &HeaderMap::new(), None, None, &test_settings(), &extensions),
+        Err(axum::http::StatusCode::FORBIDDEN)
+    ));
 }
 
 #[tokio::test]
@@ -363,7 +371,18 @@ async fn resolve_request_facts_maps_client_id_to_internal_oauth_app_id_and_resol
         }));
 
     let ctx = ServerRuntimeContext::new(db, test_settings());
-    let (parts, _body) = req.into_parts();
+    let (mut parts, _body) = req.into_parts();
+    let original_auth = parts.extensions.get::<AuthContextExtension>().unwrap().clone();
+    let mut foreign_auth = original_auth.0.clone();
+    foreign_auth.tenant_id = Uuid::new_v4();
+    parts.extensions.insert(AuthContextExtension(foreign_auth));
+    // Even a client ID that belongs to the selected tenant cannot turn a
+    // foreign Auth context into local OAuth routing evidence.
+    assert!(matches!(
+        super::resolve_request_facts(&ctx, tenant_id, &parts).await,
+        Err(axum::http::StatusCode::FORBIDDEN)
+    ));
+    parts.extensions.insert(original_auth);
     let facts = super::resolve_request_facts(&ctx, tenant_id, &parts)
         .await
         .expect("facts resolution should succeed");
@@ -966,15 +985,11 @@ async fn select_channel_skips_inactive_explicit_slug_and_uses_host_fallback() {
     let service = ChannelService::new(db.clone());
 
     let inactive_channel_id = create_channel(&service, tenant_id, "inactive").await;
-    db.execute_raw(Statement::from_sql_and_values(
-        db.get_database_backend(),
-        "UPDATE channels SET is_active = ? WHERE id = ?",
-        [false.into(), inactive_channel_id.into()],
-    ))
-    .await
-    .expect("channel should be deactivated");
-
     let host_channel_id = create_channel(&service, tenant_id, "host-channel").await;
+    service
+        .set_channel_active(tenant_id, inactive_channel_id, false)
+        .await
+        .expect("channel should be deactivated");
     add_web_target(&service, host_channel_id, "shop.example.test").await;
 
     let mut headers = HeaderMap::new();
@@ -1036,50 +1051,6 @@ async fn runtime_locale_extension_can_select_policy_channel() {
     .expect("locale policy channel should resolve");
 
     assert_eq!(selected.0.channel.id, locale_channel_id);
-    assert_ne!(selected.0.channel.id, default_channel_id);
-    assert_eq!(selected.1, ChannelResolutionSource::Policy);
-}
-
-#[tokio::test]
-async fn runtime_oauth_extension_can_select_policy_channel() {
-    let db = setup_channel_db().await;
-    let tenant_id = Uuid::new_v4();
-    let client_id = Uuid::new_v4();
-    seed_tenant(&db, tenant_id, "tenant").await;
-    let service = ChannelService::new(db.clone());
-
-    let default_channel_id = create_channel(&service, tenant_id, "default").await;
-    let oauth_channel_id = create_channel(&service, tenant_id, "oauth-app").await;
-    add_oauth_policy_rule(&service, tenant_id, oauth_channel_id, client_id).await;
-
-    let mut extensions = Extensions::new();
-    extensions.insert(AuthContextExtension(AuthContext {
-        user_id: Uuid::new_v4(),
-        session_id: Uuid::new_v4(),
-        tenant_id,
-        permissions: Vec::new(),
-        client_id: Some(client_id),
-        scopes: vec!["catalog:read".to_string()],
-        grant_type: "client_credentials".to_string(),
-    }));
-
-    let resolver = ChannelResolver::new(db);
-    let selected = resolved_detail_source_and_trace(
-        resolver
-            .resolve(&build_request_facts(
-                tenant_id,
-                &HeaderMap::new(),
-                None,
-                None,
-                &test_settings(),
-                &extensions,
-            ))
-            .await
-            .expect("resolution should succeed"),
-    )
-    .expect("oauth policy channel should resolve");
-
-    assert_eq!(selected.0.channel.id, oauth_channel_id);
     assert_ne!(selected.0.channel.id, default_channel_id);
     assert_eq!(selected.1, ChannelResolutionSource::Policy);
 }

@@ -413,18 +413,17 @@ fn install_preflight_command(args: &serde_json::Value) -> CliCoreResult<CommandO
         SeaOrmInstallerApplyPorts::distribution_deployment_available(),
         SeaOrmInstallerPorts::event_delivery_available(plan.topology.event_delivery),
     );
-    let message = if report.passed() {
-        "Installer preflight passed"
+    let passed = report.passed();
+    let outcome = if passed {
+        CommandOutcome::success("Installer preflight passed")
     } else {
-        "Installer preflight failed"
+        CommandOutcome::failure(1, "Installer preflight failed")
     };
-    Ok(
-        CommandOutcome::success(message).with_data(serde_json::json!({
-            "passed": report.passed(),
-            "report": report,
-            "redacted_plan": redact_install_plan(&plan),
-        })),
-    )
+    Ok(outcome.with_data(serde_json::json!({
+        "passed": passed,
+        "report": report,
+        "redacted_plan": redact_install_plan(&plan),
+    })))
 }
 
 fn parse_apply_options(args: &serde_json::Value) -> Result<InstallApplyOptions, CliCoreError> {
@@ -807,6 +806,46 @@ mod tests {
         assert_eq!(outcome.exit_code, 0);
         assert!(!outcome.data.to_string().contains("admin12345"));
         assert!(!outcome.data.to_string().contains("rustok:secret"));
+    }
+
+    #[tokio::test]
+    async fn preflight_returns_nonzero_with_redacted_report_when_rollout_is_unavailable() {
+        let (receipt_path, receipt_public_key) = write_test_receipt();
+        let runtime = RuntimeComposition::without_database(serde_json::Value::Null);
+        let provider = command_provider(&runtime);
+        let outcome = provider
+            .execute(CommandRequest {
+                namespace: "install".into(),
+                name: "preflight".into(),
+                args: serde_json::json!({
+                    "options": {
+                        "root": std::env::temp_dir()
+                            .join(format!("rustok-cli-preflight-{}", uuid::Uuid::new_v4())),
+                        "database_url": "postgres://rustok:db-password@localhost/rustok",
+                        "admin_password": "test-admin-password",
+                        "base_distribution_receipt": receipt_path,
+                        "base_distribution_public_key": receipt_public_key
+                    }
+                }),
+                dry_run: false,
+            })
+            .await;
+        std::fs::remove_file(&receipt_path).expect("remove temporary test receipt file");
+        let outcome = outcome.expect("failed preflight should still render a report");
+        assert_eq!(outcome.exit_code, 1);
+        assert_eq!(outcome.data["passed"], false);
+        assert!(
+            outcome.data["report"]["issues"]
+                .as_array()
+                .expect("reported issues")
+                .iter()
+                .any(|issue| {
+                    issue["code"] == rustok_installer::DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE
+                })
+        );
+        let report = outcome.data.to_string();
+        assert!(!report.contains("db-password"));
+        assert!(!report.contains("test-admin-password"));
     }
 
     #[tokio::test]

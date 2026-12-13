@@ -14,4 +14,7 @@ encoding, cursor behavior, and deterministic replay delivery UUIDs are shared wi
 Index runtime. Source adapters that already use a published replay UUID domain
 must retain that domain and encoding when moving to this package.
 
-See the [native source integration guide](../docs/module-source-integration.md).
+See the [native source integration guide](../docs/module-source-integration.md)
+and the [M9.6 independent supplier requirements](../docs/implementation-plan.md#public-index-and-query-graph-contracts).
+Query Graph consumer admission and a separate-repository release remain
+open. This source package does not publish the planner or a general query API.

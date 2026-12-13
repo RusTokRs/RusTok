@@ -200,6 +200,20 @@ pub async fn fetch_module_dependency_preview(
     Ok(response.module_dependency_preview)
 }
 
+pub fn validated_tenant_modules(
+    result: Result<Vec<TenantModule>, ApiError>,
+) -> Result<Vec<TenantModule>, ApiError> {
+    let modules = result?;
+    // Both native and GraphQL projections currently cap at 100, without a
+    // cursor or completeness marker. Exactly 100 is therefore ambiguous.
+    if modules.len() >= 100 {
+        return Err(ApiError::Graphql(
+            "Tenant module settings may be incomplete; refresh after the owner provides a complete projection".to_string(),
+        ));
+    }
+    Ok(modules)
+}
+
 pub async fn fetch_tenant_modules(
     token: Option<String>,
     tenant_slug: Option<String>,

@@ -95,20 +95,20 @@ pub async fn require_same_origin_form() -> Result<(), ServerFnError> {
         .ok_or_else(denied)
 }
 
+/// The browser origin must be unambiguous before a cookie-changing RPC is admitted.
+pub fn is_same_origin_rpc(headers: &HeaderMap) -> bool {
+    let mut origin = headers.get_all("sec-fetch-site").iter();
+    origin.next().and_then(|value| value.to_str().ok()) == Some("same-origin")
+        && origin.next().is_none()
+}
+
 /// Fail closed for a state-changing native admin RPC outside the serving browser origin.
 pub async fn require_same_origin_rpc() -> Result<(), ServerFnError> {
     let denied = || ServerFnError::new("A same-origin browser request is required");
     let headers = leptos_axum::extract::<HeaderMap>()
         .await
         .map_err(|_| denied())?;
-    let mut origin = headers.get_all("sec-fetch-site").iter();
-    if origin.next().and_then(|value| value.to_str().ok()) == Some("same-origin")
-        && origin.next().is_none()
-    {
-        Ok(())
-    } else {
-        Err(denied())
-    }
+    is_same_origin_rpc(&headers).then_some(()).ok_or_else(denied)
 }
 
 /// Resolve the verified cookie session after admitting the browser form.
@@ -211,6 +211,20 @@ mod tests {
         headers.append("sec-fetch-site", HeaderValue::from_static("same-origin"));
         assert!(!is_same_origin_form(&headers));
     }
+    #[test]
+    fn cookie_rpc_requires_exactly_one_same_origin_fetch_site() {
+        let mut headers = HeaderMap::new();
+        assert!(!is_same_origin_rpc(&headers));
+        for site in ["cross-site", "same-site", "none", "same-origin, same-origin"] {
+            headers.insert("sec-fetch-site", HeaderValue::from_static(site));
+            assert!(!is_same_origin_rpc(&headers), "{site}");
+        }
+        headers.insert("sec-fetch-site", HeaderValue::from_static("same-origin"));
+        assert!(is_same_origin_rpc(&headers));
+        headers.append("sec-fetch-site", HeaderValue::from_static("same-origin"));
+        assert!(!is_same_origin_rpc(&headers));
+    }
+
     #[test]
     fn tenant_and_bearer_fence_cookie_admission() {
         let mut headers = HeaderMap::new();

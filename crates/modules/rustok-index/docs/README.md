@@ -9,9 +9,12 @@ current serving behavior, proposed comparisons and historical evidence.
 | --- | --- |
 | Why keep a materialized engine when owners can answer directly? | [Benefits and trade-offs](./implementation-plan.md#mission) and [strategy selection](./implementation-plan.md#target-architecture) |
 | What serves the storefront now? | [M7 Direct checks](./m7-product-storefront-parity-gate.md#current-boundary) |
-| What comes next? | [Shared PostgreSQL joins](./implementation-plan.md#shared-postgresql-joins) and [same-variant example](./implementation-plan.md#one-product-one-matching-variant) |
+| What comes next? | [M9 delivery order](./implementation-plan.md#query-graph-delivery) and [one logical plan](./implementation-plan.md#one-logical-plan) |
+| Can an independent supplier publish data and query it? | [Current native source contract](../ports/README.md) and [M9.6 acceptance](./implementation-plan.md#public-index-and-query-graph-contracts) |
+| What will we compare? | [Shared PostgreSQL joins](./implementation-plan.md#shared-postgresql-joins) and [same-variant example](./implementation-plan.md#one-product-one-matching-variant) |
 | How do independently deployed owners participate? | [Independent providers](./implementation-plan.md#independent-providers) and [source contracts](./module-source-integration.md) |
-| When can a plan serve traffic? | [Comparison protocol](./implementation-plan.md#comparison-protocol) and [release conditions](./implementation-plan.md#release-evidence-and-withdrawal) |
+| Which writes can stop safely? | [Product write cost](./implementation-plan.md#product-write-cost) and [materialization lifecycle](./implementation-plan.md#materialization-lifecycle) |
+| When can a plan serve traffic? | [Metrics](./implementation-plan.md#acceptance-metrics), [Comparison protocol](./implementation-plan.md#comparison-protocol) and [release conditions](./implementation-plan.md#release-evidence-and-withdrawal) |
 | Who maintains ranked results? | [Search ownership and the catalog migration](../../rustok-search/docs/implementation-plan.md#catalog-search-without-retired-index-tables) |
 
 The storage and recovery sections below apply to materialized queries. The

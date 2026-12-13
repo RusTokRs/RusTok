@@ -327,7 +327,12 @@ fn upload_signing_window(
     if remaining.as_secs() == 0 {
         return Err(MediaError::UploadSessionExpired(id));
     }
-    let seconds = remaining.as_secs().saturating_sub(UPLOAD_SIGNING_MAX_BUDGET_SECONDS).max(1);
+    let seconds = std::cmp::max(
+        remaining
+            .as_secs()
+            .saturating_sub(UPLOAD_SIGNING_MAX_BUDGET_SECONDS),
+        1,
+    );
     let lifetime = std::time::Duration::from_secs(seconds);
     let budget = remaining - lifetime;
     if budget.is_zero() {

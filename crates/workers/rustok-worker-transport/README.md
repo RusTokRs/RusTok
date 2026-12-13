@@ -5,6 +5,11 @@ client configuration for isolated RusToK workers. It loads mounted server/client
 identity and trust material, applies bounded listener limits, and never exposes
 a plaintext listener.
 
+The server installs the AWS-LC crypto provider if the process has not
+already selected a Rustls provider. This keeps the listener usable when
+dependency feature unification also enables AWS-LC; it does not replace an
+existing provider or change certificate verification.
+
 The crate also owns the process-wide `WorkerAdmission` semaphore and the common
 SIGTERM/Ctrl+C shutdown future. Admission is global across authenticated
 connections, sheds excess work after a bounded wait, and is applied only to

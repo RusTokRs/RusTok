@@ -16,6 +16,9 @@ mod m20261126_000013_channel_lifecycle_invariants;
 mod m20261208_000014_localize_channel_names;
 mod m20261209_000015_channel_translation_journal;
 mod m20261213_000016_enforce_channel_default_and_target_scope;
+mod m20261213_000017_enforce_channel_rule_tenant_scope;
+mod m20261213_000018_unique_channel_target_identity;
+mod m20261213_000019_guard_resolution_generation;
 
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::MigrationTrait;
@@ -38,6 +41,9 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261208_000014_localize_channel_names::Migration),
         Box::new(m20261209_000015_channel_translation_journal::Migration),
         Box::new(m20261213_000016_enforce_channel_default_and_target_scope::Migration),
+        Box::new(m20261213_000017_enforce_channel_rule_tenant_scope::Migration),
+        Box::new(m20261213_000018_unique_channel_target_identity::Migration),
+        Box::new(m20261213_000019_guard_resolution_generation::Migration),
     ]
 }
 

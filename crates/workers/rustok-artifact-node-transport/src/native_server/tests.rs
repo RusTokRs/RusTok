@@ -1,0 +1,306 @@
+use std::{
+    path::PathBuf,
+    pin::Pin,
+    sync::Mutex,
+    task::{Context, Poll},
+    time::Duration,
+};
+
+use rustok_modules::{
+    ModuleReconciliationPhase, ModuleStaticDistributionAssignmentHeartbeatReceipt,
+    ModuleStaticDistributionAssignmentReportReceipt, ModuleStaticDistributionAssignmentWorkItem,
+    ModuleStaticDistributionExecutorMode, ModuleStaticDistributionRole,
+};
+use rustok_worker_transport::{MutualTlsListenerConfig, PeerCertificateFingerprint};
+use tokio::net::{TcpListener, TcpStream};
+use tonic::codegen::tokio_stream::Stream;
+use tonic::transport::{Certificate, Channel, ClientTlsConfig, Endpoint, Identity};
+
+use super::*;
+use crate::StaticModuleArtifactNodeAgentAuthenticator;
+use crate::proto::native_distribution_agent_service_client::NativeDistributionAgentServiceClient;
+
+#[test]
+fn native_lease_principal_is_node_scoped_and_stable() {
+    let first = ModuleArtifactNodeAgentIdentity::new(Uuid::new_v4(), "agent").unwrap();
+    let other = ModuleArtifactNodeAgentIdentity::new(Uuid::new_v4(), "agent").unwrap();
+    let original = native_principal(first.clone());
+    assert_eq!(native_principal(first).agent_id, original.agent_id);
+    assert_ne!(native_principal(other).agent_id, original.agent_id);
+}
+
+#[test]
+fn errors_are_redacted_and_plain_requests_cannot_enter_owner() {
+    let config = StaticModuleArtifactNodeAgentAuthenticator::new([(
+        PeerCertificateFingerprint::parse(format!("sha256:{}", "a".repeat(64))).unwrap(),
+        ModuleArtifactNodeAgentIdentity::new(Uuid::new_v4(), "agent").unwrap(),
+    )])
+    .unwrap();
+    let port = Arc::new(RecordingPort::default());
+    let service = NativeDistributionAgentGrpcService::new(
+        port,
+        config,
+        WorkerAdmission::new(1, Duration::from_secs(1)).unwrap(),
+    );
+    let error = service.authenticate(&Request::new(())).err().unwrap();
+    assert_eq!(error.code(), tonic::Code::Unauthenticated);
+    let error = native_owner_status(ModuleStaticDistributionRolloutError::Store(
+        "private".into(),
+    ));
+    assert_eq!(error.code(), tonic::Code::Unavailable);
+    assert!(!error.message().contains("private"));
+}
+
+#[derive(Default)]
+struct RecordingPort {
+    claims: Mutex<Vec<ModuleStaticDistributionAssignmentClaimCommand>>,
+    preparation_claims: Mutex<Vec<ModuleStaticDistributionAssignmentClaimCommand>>,
+    heartbeats: Mutex<Vec<ModuleStaticDistributionAssignmentHeartbeatCommand>>,
+    reports: Mutex<Vec<ModuleStaticDistributionAssignmentReport>>,
+}
+
+#[async_trait]
+impl ModuleStaticDistributionAgentPort for RecordingPort {
+    async fn claim_assignment(
+        &self,
+        command: ModuleStaticDistributionAssignmentClaimCommand,
+    ) -> Result<
+        Option<ModuleStaticDistributionAssignmentWorkItem>,
+        ModuleStaticDistributionRolloutError,
+    > {
+        self.claims.lock().unwrap().push(command);
+        Ok(None)
+    }
+
+    async fn claim_preparation(
+        &self,
+        command: ModuleStaticDistributionAssignmentClaimCommand,
+    ) -> Result<
+        Option<ModuleStaticDistributionAssignmentWorkItem>,
+        ModuleStaticDistributionRolloutError,
+    > {
+        self.preparation_claims.lock().unwrap().push(command);
+        Ok(None)
+    }
+
+    async fn heartbeat_assignment(
+        &self,
+        command: ModuleStaticDistributionAssignmentHeartbeatCommand,
+    ) -> Result<
+        ModuleStaticDistributionAssignmentHeartbeatReceipt,
+        ModuleStaticDistributionRolloutError,
+    > {
+        self.heartbeats.lock().unwrap().push(command);
+        Err(ModuleStaticDistributionRolloutError::ClaimConflict)
+    }
+
+    async fn report_assignment(
+        &self,
+        command: ModuleStaticDistributionAssignmentReport,
+    ) -> Result<ModuleStaticDistributionAssignmentReportReceipt, ModuleStaticDistributionRolloutError>
+    {
+        self.reports.lock().unwrap().push(command);
+        Err(ModuleStaticDistributionRolloutError::StaleRollout)
+    }
+}
+
+struct Incoming(TcpListener);
+
+impl Stream for Incoming {
+    type Item = std::io::Result<TcpStream>;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.0
+            .poll_accept(cx)
+            .map(|result| Some(result.map(|(stream, _)| stream)))
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires ephemeral mTLS fixtures at RUSTOK_NATIVE_AGENT_TEST_TLS_DIR"]
+async fn native_rpc_requires_its_own_certificate_and_binds_claim_heartbeat_and_report() {
+    let fixture = PathBuf::from(std::env::var_os("RUSTOK_NATIVE_AGENT_TEST_TLS_DIR").unwrap());
+    let read = |name: &str| std::fs::read(fixture.join(name)).unwrap();
+    let identity = ModuleArtifactNodeAgentIdentity::new(Uuid::new_v4(), "agent").unwrap();
+    let principal = native_principal(identity.clone());
+    let fingerprint = PeerCertificateFingerprint::parse(
+        std::str::from_utf8(&read("allowed.sha256")).unwrap().trim(),
+    )
+    .unwrap();
+    let auth = StaticModuleArtifactNodeAgentAuthenticator::new([(fingerprint, identity)]).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let listener_config = MutualTlsListenerConfig::new(
+        address,
+        read("server.crt"),
+        read("server.key"),
+        read("ca.crt"),
+        Duration::from_secs(5),
+        Duration::from_secs(1),
+        2,
+        ARTIFACT_NODE_AGENT_MAX_MESSAGE_SIZE,
+        ARTIFACT_NODE_AGENT_MAX_MESSAGE_SIZE,
+    )
+    .unwrap();
+    let port = Arc::new(RecordingPort::default());
+    let service = NativeDistributionAgentGrpcService::new(
+        Arc::clone(&port),
+        auth,
+        WorkerAdmission::from_listener(&listener_config).unwrap(),
+    )
+    .into_tonic_service(listener_config.max_message_size);
+    let server = tokio::spawn(async move {
+        listener_config
+            .server()
+            .unwrap()
+            .add_service(service)
+            .serve_with_incoming(Incoming(listener))
+            .await
+            .unwrap();
+    });
+
+    let client = |name: &str| {
+        let tls = ClientTlsConfig::new()
+            .domain_name("localhost")
+            .ca_certificate(Certificate::from_pem(read("ca.crt")))
+            .identity(Identity::from_pem(
+                read(&format!("{name}.crt")),
+                read(&format!("{name}.key")),
+            ));
+        Endpoint::from_shared(format!("https://{address}"))
+            .unwrap()
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(5))
+            .tls_config(tls)
+            .unwrap()
+    };
+    let make_client = |channel: Channel| NativeDistributionAgentServiceClient::new(channel);
+    let mut unlisted = make_client(client("unlisted").connect().await.unwrap());
+    let mut allowed = make_client(client("allowed").connect().await.unwrap());
+    let revision = NATIVE_DISTRIBUTION_AGENT_PROTOCOL_REVISION;
+    let claim = ClaimAssignmentRequest {
+        protocol_revision: revision,
+    };
+    assert_eq!(
+        unlisted.claim_assignment(claim).await.unwrap_err().code(),
+        tonic::Code::PermissionDenied
+    );
+    assert_eq!(
+        allowed
+            .claim_assignment(ClaimAssignmentRequest {
+                protocol_revision: revision + 1
+            })
+            .await
+            .unwrap_err()
+            .code(),
+        tonic::Code::FailedPrecondition
+    );
+    assert!(port.claims.lock().unwrap().is_empty());
+    assert_eq!(
+        unlisted.claim_preparation(claim).await.unwrap_err().code(),
+        tonic::Code::PermissionDenied
+    );
+    assert!(port.preparation_claims.lock().unwrap().is_empty());
+    let preparation = allowed.claim_preparation(claim).await.unwrap().into_inner();
+    assert!(matches!(
+        preparation.result,
+        Some(claim_assignment_response::Result::NoAssignment(_))
+    ));
+    assert!(port.claims.lock().unwrap().is_empty());
+    assert_eq!(
+        *port.preparation_claims.lock().unwrap(),
+        [ModuleStaticDistributionAssignmentClaimCommand {
+            node_id: principal.node_id.clone(),
+            agent_id: principal.agent_id.clone(),
+        }]
+    );
+    let result = allowed.claim_assignment(claim).await.unwrap().into_inner();
+    assert!(matches!(
+        result.result,
+        Some(claim_assignment_response::Result::NoAssignment(_))
+    ));
+    assert_eq!(
+        *port.claims.lock().unwrap(),
+        [ModuleStaticDistributionAssignmentClaimCommand {
+            node_id: principal.node_id.clone(),
+            agent_id: principal.agent_id.clone(),
+        }]
+    );
+
+    let claim_id = Uuid::new_v4();
+    let error = allowed
+        .heartbeat_assignment(HeartbeatAssignmentRequest {
+            protocol_revision: revision,
+            claim_id: claim_id.to_string(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), tonic::Code::Aborted);
+    assert_eq!(
+        *port.heartbeats.lock().unwrap(),
+        [ModuleStaticDistributionAssignmentHeartbeatCommand {
+            claim_id,
+            agent_id: principal.agent_id.clone(),
+        }]
+    );
+
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let mut report = ModuleStaticDistributionAssignmentReport {
+        claim_id,
+        rollout_id: Uuid::new_v4(),
+        node_id: Uuid::new_v4().to_string(),
+        role: ModuleStaticDistributionRole::Monolith,
+        candidate_artifact_digest: digest.clone(),
+        expected_observation_revision: 0,
+        phase: ModuleReconciliationPhase::Prepared,
+        distribution_release_id: Uuid::new_v4(),
+        distribution_release_revision: 1,
+        composition_revision: 1,
+        composition_digest: digest.clone(),
+        bundle_root_digest: digest.clone(),
+        role_set_digest: digest,
+        policy_revision: "test".into(),
+        executor_mode: ModuleStaticDistributionExecutorMode::StaticNative,
+        health_evidence: None,
+        failure: None,
+        agent_id: principal.agent_id,
+        idempotency_key: Uuid::new_v4(),
+    };
+    let frame = |report: &ModuleStaticDistributionAssignmentReport| ReportAssignmentRequest {
+        protocol_revision: revision,
+        report_json: serde_json::to_vec(report).unwrap(),
+    };
+    assert_eq!(
+        allowed
+            .report_assignment(frame(&report))
+            .await
+            .unwrap_err()
+            .code(),
+        tonic::Code::PermissionDenied
+    );
+    assert!(port.reports.lock().unwrap().is_empty());
+    report.node_id = principal.node_id;
+    let agent_id = std::mem::replace(&mut report.agent_id, "another-agent".into());
+    assert_eq!(
+        allowed
+            .report_assignment(frame(&report))
+            .await
+            .unwrap_err()
+            .code(),
+        tonic::Code::PermissionDenied
+    );
+    assert!(port.reports.lock().unwrap().is_empty());
+    report.agent_id = agent_id;
+    assert_eq!(
+        allowed
+            .report_assignment(frame(&report))
+            .await
+            .unwrap_err()
+            .code(),
+        tonic::Code::FailedPrecondition
+    );
+    assert_eq!(*port.reports.lock().unwrap(), [report]);
+
+    server.abort();
+    assert!(server.await.unwrap_err().is_cancelled());
+}

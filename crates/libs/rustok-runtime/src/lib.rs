@@ -31,7 +31,8 @@ pub use worker_stop::{may_admit_next_worker_operation, wait_for_worker_retry_or_
 mod contract_tests;
 
 pub use deployment::{
-    RoleMaterializationError, RoleMaterializationReceipt, RoleMaterializationRequest,
+    MAX_DEPLOYMENT_ARTIFACT_BYTES, RoleMaterializationError, RoleMaterializationReceipt,
+    RoleMaterializationRequest,
     materialize_role,
 };
 

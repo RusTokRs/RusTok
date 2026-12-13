@@ -262,6 +262,15 @@ impl SupportedBackend {
         }
     }
 
+    /// Read a declared PostgreSQL `INTEGER` or its SQLite counterpart
+    /// without narrowing SQLite's integer width before domain validation.
+    pub(crate) fn int4_from_row(self, row: &QueryResult, column: &str) -> Result<i64, DbErr> {
+        match self {
+            Self::Postgres => row.try_get::<i32>("", column).map(i64::from),
+            Self::Sqlite => row.try_get("", column),
+        }
+    }
+
     /// Decode a required boolean from either native PostgreSQL `BOOLEAN`
     /// or SQLite's integer/boolean storage.
     pub(crate) fn bool_from_row(self, row: &QueryResult, column: &str) -> Result<bool, DbErr> {

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { useTranslations } from '@rustok/next-fluent/client';
 import {
@@ -41,6 +41,7 @@ export function RecoveryWorkspace({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busyOperation, setBusyOperation] = useState<string | null>(null);
+  const busyRef = useRef(false);
   const generation = useRef(0);
   const scopeGeneration = useRef(0);
   const pending = useRef(new Map<string, PendingCommand>());
@@ -68,15 +69,20 @@ export function RecoveryWorkspace({
     }
   }, [apiOpts, t]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    busyRef.current = false;
     setBusyOperation(null);
     setPlans([]);
-    void refresh();
     return () => {
       generation.current += 1;
       scopeGeneration.current += 1;
       pending.current.clear();
     };
+  }, [apiOpts]);
+
+  useEffect(() => {
+    void refresh();
+    return () => { generation.current += 1; };
   }, [refresh]);
 
   const execute = async (
@@ -84,11 +90,12 @@ export function RecoveryWorkspace({
     action: 'retry' | 'compensate'
   ) => {
     if (
-      busyOperation ||
+      busyRef.current ||
       !plan.retryable ||
       (action === 'compensate' && plan.issue !== 'post_hook_failed')
     )
       return;
+    busyRef.current = true;
     setBusyOperation(plan.operationId);
     setError(null);
     const commandId = `${plan.operationId}:${action}`;
@@ -148,7 +155,10 @@ export function RecoveryWorkspace({
       setError(message);
       toast.error(message);
     } finally {
-      if (scope === scopeGeneration.current) setBusyOperation(null);
+      if (scope === scopeGeneration.current) {
+        busyRef.current = false;
+        setBusyOperation(null);
+      }
     }
   };
 

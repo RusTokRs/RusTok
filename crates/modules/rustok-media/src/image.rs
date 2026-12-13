@@ -392,11 +392,11 @@ fn ensure_single_frame(
             // image's TIFF adapter exposes only the first raster. Consult
             // the same underlying codec's IFD chain without decoding later
             // pages, so a single-frame recipe cannot silently discard them.
-            let decoder = tiff::decoder::Decoder::new(Cursor::new(input))
-                .map_err(|_| ImageProcessingError::InvalidRecipe(
-                    "invalid TIFF rendition input".to_string(),
-                ))?;
-            let (width, height) = decoder.dimensions();
+            let invalid_tiff =
+                |_| ImageProcessingError::InvalidRecipe("invalid TIFF rendition input".to_string());
+            let mut decoder =
+                tiff::decoder::Decoder::new(Cursor::new(input)).map_err(invalid_tiff)?;
+            let (width, height) = decoder.dimensions().map_err(invalid_tiff)?;
             validate_dimensions(width, height, limits)?;
             usize::from(decoder.more_images()) + 1
         }

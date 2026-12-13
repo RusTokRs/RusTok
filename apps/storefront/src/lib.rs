@@ -137,7 +137,7 @@ use rustok_web::CspNonce;
 #[cfg(feature = "ssr")]
 use crate::app::{StorefrontModulePage, StorefrontShell};
 #[cfg(feature = "ssr")]
-use crate::shared::context::canonical_route::{build_redirect_location, fetch_canonical_route};
+use crate::modules::{StorefrontPageLookup, init_modules, page_for_route_segment};
 #[cfg(feature = "ssr")]
 use crate::shared::context::enabled_modules::fetch_enabled_modules;
 #[cfg(feature = "ssr")]
@@ -579,6 +579,7 @@ async fn render_canonical_pages_response(
     decision: rustok_pages_storefront::StorefrontPageRouteDecision,
     csp_nonce: Option<&CspNonce>,
     if_none_match: Option<&str>,
+    enabled_modules: Vec<String>,
 ) -> Response {
     let seo_context = match fetch_seo_page_context(locale, route_segment, &query_params).await {
         Ok(Some(resolved)) => {
@@ -594,19 +595,16 @@ async fn render_canonical_pages_response(
         }
     };
     let navigation = fetch_pages_navigation_snapshot(locale).await;
-    let html = match render_module_page_with_nonce(
+    let html = render_module_page_with_modules(
         locale,
         route_segment,
         query_params,
         seo_context.as_ref(),
         csp_nonce,
         Some(navigation.clone()),
+        enabled_modules,
     )
-    .await
-    {
-        Ok(html) => html,
-        Err(()) => return policy_document_response(Err(()), locale, csp_nonce),
-    };
+    .await;
     let etag = if csp_nonce.is_some() {
         None
     } else {
@@ -678,6 +676,48 @@ fn private_status_response(status: StatusCode, message: &'static str) -> Respons
 }
 
 #[cfg(feature = "ssr")]
+fn module_route_lookup(route_segment: &str, enabled_modules: &[String]) -> StorefrontPageLookup {
+    init_modules();
+    let enabled = enabled_modules.iter().cloned().collect();
+    page_for_route_segment(route_segment, Some(&enabled))
+}
+
+#[cfg(feature = "ssr")]
+fn module_route_not_found(locale: &str, csp_nonce: Option<&CspNonce>) -> Response {
+    let owner = Owner::new();
+    let body = owner.with(|| {
+        view! { <crate::app::StorefrontRouteNotFound locale=locale.to_string() /> }.to_html()
+    });
+    let html = render_document(locale, "RusToK Storefront", "", body, csp_nonce);
+    let mut response = storefront_html_response(html);
+    *response.status_mut() = StatusCode::NOT_FOUND;
+    response
+        .headers_mut()
+        .insert("x-robots-tag", HeaderValue::from_static("noindex"));
+    response
+}
+
+/// Canonical owner-specific routes must have a mounted, enabled page before
+/// consulting their owner. Reuse the admitted module projection for rendering.
+#[cfg(all(feature = "ssr", feature = "ui-forum"))]
+async fn admit_registered_module_route(
+    route_segment: &str,
+    locale: &str,
+    csp_nonce: Option<&CspNonce>,
+) -> Result<Vec<String>, Response> {
+    let modules = read_storefront_modules()
+        .await
+        .map_err(|()| policy_document_response(Err(()), locale, csp_nonce))?;
+    if !matches!(
+        module_route_lookup(route_segment, &modules),
+        StorefrontPageLookup::Found(_)
+    ) {
+        return Err(module_route_not_found(locale, csp_nonce));
+    }
+    Ok(modules)
+}
+
+#[cfg(feature = "ssr")]
 async fn render_module_page_response(
     locale: &str,
     route_segment: &str,
@@ -686,6 +726,37 @@ async fn render_module_page_response(
     csp_nonce: Option<&CspNonce>,
     if_none_match: Option<&str>,
 ) -> Response {
+    let enabled_modules = match read_storefront_modules().await {
+        Ok(modules) => modules,
+        Err(()) => return policy_document_response(Err(()), locale, csp_nonce),
+    };
+    let pinned_product = matches!(route_segment, "product" | "products")
+        && query_params.contains_key("product_id");
+    match module_route_lookup(route_segment, &enabled_modules) {
+        StorefrontPageLookup::Disabled => return module_route_not_found(locale, csp_nonce),
+        StorefrontPageLookup::Missing => {
+            // SEO owns explicit legacy aliases even when no local page is mounted
+            // at the source URL. Never render a missing page as a successful document.
+            if !pinned_product {
+                match fetch_seo_page_context(locale, route_segment, &query_params).await {
+                    Ok(Some(resolved)) => {
+                        if let Some(redirect) = resolved.route.redirect.as_ref() {
+                            return redirect_response(
+                                redirect.target_url.as_str(),
+                                Some(redirect.status_code),
+                            );
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        tracing::warn!(%error, "failed to resolve storefront SEO alias");
+                    }
+                }
+            }
+            return module_route_not_found(locale, csp_nonce);
+        }
+        StorefrontPageLookup::Found(_) => {}
+    }
     let pages_decision = match resolve_pages_route_response(
         locale,
         route_segment,
@@ -705,87 +776,49 @@ async fn render_module_page_response(
             decision,
             csp_nonce,
             if_none_match,
+            enabled_modules,
         )
         .await;
     }
 
-    if matches!(route_segment, "product" | "products") && query_params.contains_key("product_id") {
-        // This navigation state pins a Product UUID; handle-based SEO must not
-        // redirect it to, or attach canonical metadata from, another Product.
-        let mut response = policy_document_response(
-            render_module_page_with_nonce(
-                locale,
-                route_segment,
-                query_params,
-                None,
-                csp_nonce,
-                None,
-            )
-            .await,
-            locale,
-            csp_nonce,
-        );
+    let seo_context = if pinned_product {
+        // A pinned Product UUID must not inherit another Product's handle-based SEO.
+        None
+    } else {
+        match fetch_seo_page_context(locale, route_segment, &query_params).await {
+            Ok(Some(resolved)) => {
+                if let Some(redirect) = resolved.route.redirect.as_ref() {
+                    return redirect_response(redirect.target_url.as_str(), Some(redirect.status_code));
+                }
+                Some(resolved)
+            }
+            Ok(None) => None,
+            Err(error) => {
+                // The content-only resolver does not carry the request channel or
+                // the SEO provider's public visibility admission. Do not use it
+                // to publish redirects when the authoritative SEO read failed.
+                tracing::warn!(%error, "failed to resolve SEO page context for storefront SSR");
+                None
+            }
+        }
+    };
+    let html = render_module_page_with_modules(
+        locale,
+        route_segment,
+        query_params,
+        seo_context.as_ref(),
+        csp_nonce,
+        None,
+        enabled_modules,
+    )
+    .await;
+    let mut response = storefront_html_response(html);
+    if pinned_product {
         response
             .headers_mut()
             .insert("x-robots-tag", HeaderValue::from_static("noindex"));
-        return response;
     }
-
-    match fetch_seo_page_context(locale, route_segment, &query_params).await {
-        Ok(Some(resolved)) => {
-            if let Some(redirect) = resolved.route.redirect.as_ref() {
-                redirect_response(redirect.target_url.as_str(), Some(redirect.status_code))
-            } else {
-                policy_document_response(
-                    render_module_page_with_nonce(
-                        locale,
-                        route_segment,
-                        query_params,
-                        Some(&resolved),
-                        csp_nonce,
-                        None,
-                    )
-                    .await,
-                    locale,
-                    csp_nonce,
-                )
-            }
-        }
-        Ok(None) => policy_document_response(
-            render_module_page_with_nonce(
-                locale,
-                route_segment,
-                query_params,
-                None,
-                csp_nonce,
-                None,
-            )
-            .await,
-            locale,
-            csp_nonce,
-        ),
-        Err(err) => {
-            tracing::warn!("failed to resolve SEO page context for storefront SSR: {err}");
-            match fetch_canonical_route(locale, route_segment, &query_params).await {
-                Ok(Some(resolved)) if resolved.redirect_required => private_permanent_redirect(
-                    build_redirect_location(&resolved, locale_path_prefix, &query_params).as_str(),
-                ),
-                _ => policy_document_response(
-                    render_module_page_with_nonce(
-                        locale,
-                        route_segment,
-                        query_params,
-                        None,
-                        csp_nonce,
-                        None,
-                    )
-                    .await,
-                    locale,
-                    csp_nonce,
-                ),
-            }
-        }
-    }
+    response
 }
 
 #[cfg(feature = "ssr")]
@@ -1304,6 +1337,44 @@ mod tests {
     use rustok_web::CspNonce;
     use std::collections::HashMap;
 
+    #[test]
+    fn module_route_admission_distinguishes_missing_disabled_and_enabled_pages() {
+        use crate::modules::{StorefrontPageLookup, StorefrontPageRegistration, register_page};
+        use leptos::prelude::*;
+        register_page(StorefrontPageRegistration {
+            module_slug: "host-admission-test",
+            route_segment: "host-admission-test",
+            title: "Admission test",
+            full_width: false,
+            render: || ().into_any(),
+        });
+        assert!(matches!(
+            super::module_route_lookup("host-admission-test", &[]),
+            StorefrontPageLookup::Disabled
+        ));
+        assert!(matches!(
+            super::module_route_lookup("host-admission-test", &["host-admission-test".into()]),
+            StorefrontPageLookup::Found(_)
+        ));
+        assert!(matches!(
+            super::module_route_lookup("missing-host-admission-test", &[]),
+            StorefrontPageLookup::Missing
+        ));
+    }
+
+    #[tokio::test]
+    async fn absent_module_document_is_private_localized_404_without_indexing() {
+        let response = super::module_route_not_found("ru", None);
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert_eq!(response.headers()[CACHE_CONTROL], "private, no-store");
+        assert_eq!(response.headers()["x-robots-tag"], "noindex");
+        assert!(!response.headers().contains_key(ETAG));
+        let body = axum::body::to_bytes(response.into_body(), 128 * 1024).await.unwrap();
+        let html = std::str::from_utf8(&body).unwrap();
+        assert!(html.contains("Страница не найдена"));
+        assert!(!html.contains("rustok-enabled-modules"));
+    }
+
     #[tokio::test]
     async fn native_route_reads_reject_missing_request_tenant_before_runtime_access() {
         use leptos::prelude::*;
@@ -1603,6 +1674,23 @@ mod tests {
         )
         .await;
         assert!(guest.contains("data-test-auth=\"guest\""));
+    }
+
+    #[tokio::test]
+    async fn home_without_owner_modules_does_not_fabricate_catalog_or_status() {
+        let html = render_shell_with_modules("en", HashMap::new(), Vec::new(), None).await;
+        for fake in [
+            "RusTok Pro Sound",
+            "50k+",
+            "All Systems Operational",
+            "0 pending / synced",
+            "Subscribe",
+            "images.unsplash.com",
+            "href=\"#catalog\"",
+        ] {
+            assert!(!html.contains(fake), "{fake}");
+        }
+        assert!(html.contains("RusToK Storefront"));
     }
 
     #[tokio::test]

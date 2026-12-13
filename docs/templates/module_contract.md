@@ -104,7 +104,9 @@ Briefly: what the module does and why it exists.
 - GraphQL / REST / background tasks / UI surfaces
 - host wiring and runtime boundaries
 - dependencies on other modules and crates
-- especially important cross-module contracts
+- published operations, allowed participants, prerequisites, selection and refusal rules
+- current execution profiles, transaction scope and external compatibility commitments
+- owner contract tests and measured evidence for each claimed profile, with remaining gaps
 
 ## Verification
 
@@ -118,6 +120,11 @@ Briefly: what the module does and why it exists.
 - central docs
 - neighboring host/module docs
 ```
+
+For cross-owner work use the [publication checklist](../backend/module-backend-architecture.md#publishing-a-contract)
+and [profile selection guide](../modules/module-authoring.md#select-an-extension-profile).
+Record only applicable external commitments. Keep the release status of
+an API separate from the existing module readiness fields.
 
 Additional sections are allowed if they are really needed for the module:
 

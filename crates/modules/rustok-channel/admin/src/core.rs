@@ -12,8 +12,37 @@ use crate::model::{
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CreateNameScope {
+    pub(crate) auth_generation: u64,
     pub(crate) tenant: Option<String>,
     pub(crate) locale: String,
+}
+
+/// A retained catalog belongs to the ready Auth generation and tenant that loaded it.
+pub(crate) fn catalog_scope_matches(
+    loaded_generation: Option<u64>,
+    loaded_tenant: Option<&str>,
+    current_generation: Option<u64>,
+    current_tenant: Option<&str>,
+) -> bool {
+    current_generation.is_some()
+        && loaded_generation == current_generation
+        && loaded_tenant == current_tenant
+}
+
+/// Identity of a catalog observation used to admit a single operator command.
+/// A refresh or different selection invalidates the observation even within one tenant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CatalogStamp {
+    pub(crate) generation: u64,
+    pub(crate) tenant: Option<String>,
+    pub(crate) refresh: u64,
+    pub(crate) request: ChannelAdminBootstrapRequest,
+}
+
+impl CatalogStamp {
+    pub(crate) fn same_scope(&self, generation: Option<u64>, tenant: Option<&str>) -> bool {
+        catalog_scope_matches(Some(self.generation), self.tenant.as_deref(), generation, tenant)
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -232,7 +261,11 @@ impl PolicyRuleFormState {
             host_suffix: changed_text(&before.host_suffix, &self.host_suffix),
             oauth_app_id: changed_text(&before.oauth_app_id, &self.oauth_app_id),
             surface: changed_text(&before.surface, &self.surface),
-            locale: changed_text(&before.locale, &self.locale),
+            // Keep the observed spelling even for an invalid stored locale.
+            // Only the requested replacement is trimmed.
+            locale: (before.locale != self.locale).then(|| {
+                PolicyRuleFieldEdit::new(before.locale.clone(), self.locale.trim().to_owned())
+            }),
         };
         (patch != UpdateResolutionRulePayload::default()).then_some(patch)
     }
@@ -241,6 +274,126 @@ impl PolicyRuleFormState {
 fn normalized_optional_text(value: &str) -> Option<String> {
     let value = value.trim();
     (!value.is_empty()).then(|| value.to_string())
+}
+
+/// Creation offers only unbound identities. Editing retains the existing key
+/// even if its descriptor is no longer available in the catalog.
+pub(crate) fn binding_form_options(
+    available: &[(String, String)],
+    bound: &[String],
+    editing: Option<&str>,
+) -> Vec<(String, String)> {
+    if let Some(key) = editing {
+        if !bound.iter().any(|value| value == key) {
+            return Vec::new();
+        }
+        return vec![available
+            .iter()
+            .find(|(value, _)| value == key)
+            .cloned()
+            .unwrap_or_else(|| (key.to_owned(), key.to_owned()))];
+    }
+    available
+        .iter()
+        .filter(|(key, _)| !key.is_empty() && !bound.contains(key))
+        .cloned()
+        .collect()
+}
+
+pub(crate) fn module_binding_expectation(
+    editing: Option<&str>,
+    bindings: &[crate::model::ChannelModuleBindingRecord],
+) -> Option<crate::model::BindingExpectation<crate::model::ModuleBindingState>> {
+    use crate::model::BindingExpectation;
+    let Some(key) = editing else {
+        return Some(BindingExpectation::Missing);
+    };
+    let row = bindings.iter().find(|row| row.module_slug == key)?;
+    module_binding_edit_state(row)
+}
+
+pub(crate) fn module_binding_edit_state(
+    row: &crate::model::ChannelModuleBindingRecord,
+) -> Option<crate::model::BindingExpectation<crate::model::ModuleBindingState>> {
+    use crate::model::{BindingExpectation, ModuleBindingState};
+    Some(BindingExpectation::Existing {
+        id: uuid::Uuid::parse_str(&row.id).ok()?,
+        value: ModuleBindingState {
+            is_enabled: row.is_enabled,
+            settings: row.settings.clone(),
+        },
+    })
+}
+
+pub(crate) fn oauth_binding_expectation(
+    editing: Option<&str>,
+    bindings: &[crate::model::ChannelOauthAppRecord],
+) -> Option<crate::model::BindingExpectation<Option<String>>> {
+    use crate::model::BindingExpectation;
+    let Some(key) = editing else {
+        return Some(BindingExpectation::Missing);
+    };
+    let row = bindings.iter().find(|row| row.oauth_app_id == key)?;
+    oauth_binding_edit_state(row)
+}
+
+pub(crate) fn oauth_binding_edit_state(
+    row: &crate::model::ChannelOauthAppRecord,
+) -> Option<crate::model::BindingExpectation<Option<String>>> {
+    use crate::model::BindingExpectation;
+    Some(BindingExpectation::Existing {
+        id: uuid::Uuid::parse_str(&row.id).ok()?,
+        value: row.role.clone(),
+    })
+}
+
+/// Do not submit an empty, stale or already-bound create selection, even
+/// when the form is submitted without using its disabled button.
+pub(crate) fn binding_form_key(
+    options: &[(String, String)],
+    editing: Option<&str>,
+    selected: &str,
+) -> Option<String> {
+    let key = editing.unwrap_or(selected);
+    options
+        .iter()
+        .any(|(value, _)| value == key)
+        .then(|| key.to_owned())
+}
+
+pub(crate) fn target_edit_state(row: &crate::model::ChannelTargetRecord) -> Option<crate::model::TargetEditState> {
+    Some(crate::model::TargetEditState {
+        id: uuid::Uuid::parse_str(&row.id).ok()?,
+        target_type: row.target_type.clone(),
+        value: row.value.clone(),
+        is_primary: row.is_primary,
+        settings: row.settings.clone(),
+    })
+}
+
+pub(crate) fn target_write_expectation(
+    editing: Option<&str>,
+    targets: &[crate::model::ChannelTargetRecord],
+) -> Option<crate::model::TargetWriteExpectation> {
+    use crate::model::TargetWriteExpectation;
+    let primary_id = match targets.iter().find(|row| row.is_primary) {
+        Some(row) => Some(uuid::Uuid::parse_str(&row.id).ok()?),
+        None => None,
+    };
+    let target = match editing {
+        Some(id) => {
+            let row = targets.iter().find(|row| row.id == id)?;
+            Some(target_edit_state(row)?)
+        }
+        None => None,
+    };
+    Some(TargetWriteExpectation { target, primary_id })
+}
+
+/// Suggest a primary target only for the first attachment. Adding another
+/// surface must not implicitly replace the existing primary.
+pub(crate) fn new_target_defaults_to_primary(target_count: usize) -> bool {
+    target_count == 0
 }
 
 /// Owner command and operator copy implied by a channel's activation state.
@@ -522,6 +675,75 @@ mod tests {
     };
 
     #[test]
+    fn binding_creation_and_editing_have_distinct_choices() {
+        let available = vec![
+            ("a".into(), "Alpha".into()),
+            ("b".into(), "Beta".into()),
+        ];
+        let bound = vec!["a".into(), "retired".into()];
+        let create = binding_form_options(&available, &bound, None);
+        assert_eq!(create, vec![("b".into(), "Beta".into())]);
+        assert_eq!(binding_form_key(&create, None, "a"), None);
+        assert_eq!(binding_form_key(&create, None, ""), None);
+        assert_eq!(binding_form_key(&create, None, "b").as_deref(), Some("b"));
+        let edit = binding_form_options(&available, &bound, Some("a"));
+        assert_eq!(edit, vec![("a".into(), "Alpha".into())]);
+        assert_eq!(binding_form_key(&edit, Some("a"), "b").as_deref(), Some("a"));
+        let retired = binding_form_options(&available, &bound, Some("retired"));
+        assert_eq!(retired, vec![("retired".into(), "retired".into())]);
+        assert!(binding_form_options(&available, &bound, Some("missing")).is_empty());
+        let all_bound = vec!["a".into(), "b".into()];
+        assert!(binding_form_options(&available, &all_bound, None).is_empty());
+        assert_eq!(
+            binding_form_options(&available, &[], None),
+            available
+        );
+    }
+
+    #[test]
+    fn target_write_expectation_preserves_exact_observed_state() {
+        use crate::model::{ChannelTargetRecord, TargetEditState, TargetWriteExpectation};
+        use serde_json::json;
+        let id = uuid::Uuid::from_u128(1);
+        let primary = uuid::Uuid::from_u128(2);
+        let row = |id: uuid::Uuid, is_primary| ChannelTargetRecord {
+            id: id.to_string(),
+            channel_id: uuid::Uuid::from_u128(3).to_string(),
+            target_type: "mobile_app".into(),
+            value: "App.Example".into(),
+            is_primary,
+            settings: json!({"owner": "value"}),
+            created_at: String::new(),
+            updated_at: String::new(),
+        };
+        let targets = vec![row(id, false), row(primary, true)];
+        assert_eq!(target_write_expectation(None, &targets), Some(TargetWriteExpectation {
+            target: None, primary_id: Some(primary),
+        }));
+        assert_eq!(
+            target_write_expectation(Some(&id.to_string()), &targets),
+            Some(TargetWriteExpectation {
+                target: Some(TargetEditState {
+                    id, target_type: "mobile_app".into(), value: "App.Example".into(),
+                    is_primary: false, settings: json!({"owner": "value"}),
+                }),
+                primary_id: Some(primary),
+            })
+        );
+        assert!(target_write_expectation(Some("missing"), &targets).is_none());
+        assert_eq!(target_write_expectation(None, &[]), Some(TargetWriteExpectation {
+            target: None, primary_id: None,
+        }));
+    }
+
+    #[test]
+    fn only_the_first_target_defaults_to_primary() {
+        assert!(new_target_defaults_to_primary(0));
+        assert!(!new_target_defaults_to_primary(1));
+        assert!(!new_target_defaults_to_primary(2));
+    }
+
+    #[test]
     fn declared_child_pages_select_their_own_workspace() {
         assert_eq!(
             channel_admin_section_for_subpath(Some("targets")),
@@ -738,7 +960,7 @@ mod tests {
                     "shop.example.test".into(),
                     "new.example.test".into()
                 )),
-                locale: Some(PolicyRuleFieldEdit::new("ru-by".into(), String::new())),
+                locale: Some(PolicyRuleFieldEdit::new(" ru-by ".into(), String::new())),
                 ..Default::default()
             }
         );
@@ -752,6 +974,32 @@ mod tests {
             Some(PolicyRuleFieldEdit::new(true, false))
         );
         assert_eq!(active.priority, None);
+    }
+
+    #[test]
+    fn policy_rule_locale_repair_keeps_the_exact_invalid_observation() {
+        let before = PolicyRuleFormState {
+            priority: 10,
+            is_active: false,
+            action_channel_id: "channel-a".into(),
+            host_equals: String::new(),
+            host_suffix: String::new(),
+            oauth_app_id: String::new(),
+            surface: String::new(),
+            locale: " UND ".into(),
+        };
+        assert!(before.update_payload(&before).is_none());
+        let repaired = PolicyRuleFormState {
+            locale: " en ".into(),
+            ..before.clone()
+        };
+        assert_eq!(
+            repaired.update_payload(&before),
+            Some(UpdateResolutionRulePayload {
+                locale: Some(PolicyRuleFieldEdit::new(" UND ".into(), "en".into())),
+                ..Default::default()
+            })
+        );
     }
 
     #[test]
@@ -835,12 +1083,63 @@ mod tests {
     }
 
     #[test]
+    fn command_observation_changes_on_refresh_or_selection() {
+        let stamp = CatalogStamp {
+            generation: 1,
+            tenant: Some("site".into()),
+            refresh: 0,
+            request: admin_bootstrap_request(1, 1, None, None),
+        };
+        let refreshed = CatalogStamp { refresh: 1, ..stamp.clone() };
+        let other_page = CatalogStamp {
+            request: admin_bootstrap_request(2, 1, None, None),
+            ..stamp.clone()
+        };
+        assert_ne!(stamp, refreshed);
+        assert_ne!(stamp, other_page);
+        assert!(stamp.same_scope(Some(1), Some("site")));
+        assert!(!stamp.same_scope(Some(2), Some("site")));
+        assert!(!stamp.same_scope(Some(1), Some("other")));
+        assert!(!stamp.same_scope(None, Some("site")));
+    }
+
+    #[test]
+    fn retained_catalog_never_crosses_auth_generation_or_tenant() {
+        assert!(catalog_scope_matches(Some(1), Some("one"), Some(1), Some("one")));
+        assert!(!catalog_scope_matches(Some(1), Some("one"), Some(2), Some("one")));
+        assert!(!catalog_scope_matches(Some(1), Some("one"), Some(1), Some("two")));
+        assert!(!catalog_scope_matches(Some(1), Some("one"), None, Some("one")));
+        assert!(!catalog_scope_matches(None, None, None, None));
+        assert!(catalog_scope_matches(Some(1), None, Some(1), None));
+    }
+
+    #[test]
+    fn name_draft_does_not_follow_an_auth_transition_in_the_same_tenant() {
+        let original = CreateNameScope {
+            auth_generation: 1,
+            tenant: Some("site".into()),
+            locale: "en".into(),
+        };
+        let changed = CreateNameScope { auth_generation: 2, ..original.clone() };
+        let mut draft = CreateNameDraft::default();
+        draft.observe("Name", Some(original.clone()));
+        draft.observe("Edited", Some(changed.clone()));
+        assert_eq!(draft.bound(), Some(&original));
+        assert_ne!(draft.bound(), Some(&changed));
+        draft.observe("", Some(changed.clone()));
+        draft.observe("New name", Some(changed.clone()));
+        assert_eq!(draft.bound(), Some(&changed));
+    }
+
+    #[test]
     fn new_name_draft_does_not_change_language_or_tenant_until_cleared() {
         let french = CreateNameScope {
+            auth_generation: 1,
             tenant: Some("first".into()),
             locale: "fr".into(),
         };
         let english = CreateNameScope {
+            auth_generation: 2,
             tenant: Some("second".into()),
             locale: "en".into(),
         };

@@ -155,8 +155,12 @@ pub fn App() -> impl IntoView {
                             // See DECISIONS/2026-11-13-standalone-admin-editor-delivery.md.
                             <ParentRoute path=path!("") view=AppLayout ssr=SsrMode::Async>
                                 <Route path=path!("/dashboard") view=Dashboard />
-                                <Route path=path!("/profile") view=|| view! { <Profile language_toggle=|| view! { <LanguageToggle /> } /> } />
-                                <Route path=path!("/security") view=Security />
+                                <Route path=path!("/profile") view=|| view! {
+                                    <ModuleGuard slug="auth"><Profile language_toggle=|| view! { <LanguageToggle /> } /></ModuleGuard>
+                                } />
+                                <Route path=path!("/security") view=|| view! {
+                                    <ModuleGuard slug="auth"><Security /></ModuleGuard>
+                                } />
                                 <Route path=path!("/modules/iggy-connector") view=|| view! { <Redirect path="/modules/events/connector" /> } />
                                 <Route path=path!("/modules/:module_slug") view=ModuleAdminPage />
                                 <Route
@@ -167,8 +171,12 @@ pub fn App() -> impl IntoView {
                                 <Route path=path!("/users") view=|| view! {
                                     <ModuleGuard slug="auth"><Users /></ModuleGuard>
                                 } />
-                                <Route path=path!("/users/:id") view=AdminUserDetails />
-                                <Route path=path!("/apps") view=OAuthAppsPage />
+                                <Route path=path!("/users/:id") view=|| view! {
+                                    <ModuleGuard slug="auth"><AdminUserDetails /></ModuleGuard>
+                                } />
+                                <Route path=path!("/apps") view=|| view! {
+                                    <ModuleGuard slug="auth"><OAuthAppsPage /></ModuleGuard>
+                                } />
                                 <Route path=path!("/ai") view=|| view! { <Redirect path="/modules/ai" /> } />
                                 <Route path=path!("/ai/diagnostics") view=|| view! { <Redirect path="/modules/ai/diagnostics" /> } />
                                 <Route path=path!("/mcp") view=rustok_mcp_admin::McpAdminRoute />

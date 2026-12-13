@@ -480,7 +480,8 @@ pub use distribution_release::{
     SeaOrmModuleStaticDistributionReleaseService, resolve_static_distribution_install_binding,
 };
 pub use distribution_rollout::{
-    ModuleStaticDistributionAssignment, ModuleStaticDistributionAssignmentClaimCommand,
+    ModuleStaticDistributionAgentPort, ModuleStaticDistributionAssignment,
+    ModuleStaticDistributionAssignmentClaimCommand,
     ModuleStaticDistributionAssignmentHeartbeatCommand,
     ModuleStaticDistributionAssignmentHeartbeatReceipt, ModuleStaticDistributionAssignmentReport,
     ModuleStaticDistributionAssignmentReportReceipt, ModuleStaticDistributionAssignmentWorkItem,
@@ -491,7 +492,8 @@ pub use distribution_rollout::{
     ModuleStaticDistributionRolloutWorkIdentity, ModuleStaticDistributionTopologyResolveError,
     ModuleStaticDistributionTopologyResolver, ModuleStaticDistributionTopologySnapshot,
     ModuleStaticDistributionTransitionKind, ObservedStaticDistributionRollout,
-    SeaOrmModuleStaticDistributionRolloutService, module_static_distribution_topology_digest,
+    SeaOrmModuleStaticDistributionAgentService, SeaOrmModuleStaticDistributionRolloutService,
+    module_static_distribution_topology_digest,
 };
 pub use event_delivery::{
     ARTIFACT_EVENT_DELIVERY_WORKER, ArtifactEventDeliveryCompletion, ArtifactEventDeliveryConfig,
