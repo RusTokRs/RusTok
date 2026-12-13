@@ -111,6 +111,8 @@ runtime; native document search execution and the remaining script-dependent
 shell/account controls need their own verified delivery paths. The account
 menu uses a native disclosure and standalone logout submits the rendered
 tenant and session lineage to the Auth-owned POST handler, without hydration.
-Embedded hydration
-and CSR keep interactive header search. See the local implementation plan and
+Standalone language, theme and desktop sidebar visibility use independent
+host-owned preference cookies and native document forms. Mobile navigation
+and remaining module interactions still require dedicated delivery work.
+Embedded hydration and CSR keep interactive header search and browser preferences. See the local implementation plan and
 [host documentation](./docs/README.md).

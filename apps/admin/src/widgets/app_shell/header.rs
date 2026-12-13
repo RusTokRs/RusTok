@@ -111,15 +111,7 @@ pub fn Header(
     view! {
         <header class="sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between gap-2 border-b border-border bg-background px-4">
             <div class="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
-                <button
-                    type="button"
-                    aria-label="Toggle sidebar"
-                    title="Toggle sidebar"
-                    class="hidden h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:inline-flex"
-                    on:click=move |_| set_sidebar_open.update(|open| *open = !*open)
-                >
-                    <SidebarToggleIcon sidebar_open=sidebar_open />
-                </button>
+                <SidebarToggle sidebar_open=sidebar_open set_sidebar_open=set_sidebar_open />
                 <A href=mounted_href("/dashboard") attr:class="flex items-center gap-2 font-medium text-foreground md:hidden">
                     <span class="flex h-7 w-7 items-center justify-center rounded-md bg-primary text-xs font-semibold text-primary-foreground">"R"</span>
                     <span>{move || i18n.translate("app.brand.title").to_string()}</span>
@@ -178,6 +170,34 @@ pub fn Header(
             </div>
         </header>
     }
+}
+
+#[component]
+fn SidebarToggle(sidebar_open: Signal<bool>, set_sidebar_open: WriteSignal<bool>) -> impl IntoView {
+    let i18n = use_admin_locale();
+    let class = "hidden h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:inline-flex";
+    #[cfg(feature = "ssr")]
+    if crate::app::preferences::standalone_document() {
+        let value = if sidebar_open.get_untracked() { "hidden" } else { "visible" };
+        return view! {
+            <form method="post" action=crate::app::preferences::PREFERENCES_PATH>
+                <crate::shared::ui::PreferenceFields preference="sidebar" />
+                <button type="submit" name="value" value=value class=class
+                    aria-label=move || i18n.translate("app.nav.toggleSidebar")
+                    title=move || i18n.translate("app.nav.toggleSidebar")>
+                    <SidebarToggleIcon sidebar_open=sidebar_open />
+                </button>
+            </form>
+        }.into_any();
+    }
+    view! {
+        <button type="button" class=class
+            aria-label=move || i18n.translate("app.nav.toggleSidebar")
+            title=move || i18n.translate("app.nav.toggleSidebar")
+            on:click=move |_| set_sidebar_open.update(|open| *open = !*open)>
+            <SidebarToggleIcon sidebar_open=sidebar_open />
+        </button>
+    }.into_any()
 }
 
 #[component]

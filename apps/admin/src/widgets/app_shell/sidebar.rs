@@ -17,6 +17,10 @@ use crate::widgets::app_shell::core::{
 #[component]
 pub fn Sidebar(#[prop(into)] sidebar_open: Signal<bool>) -> impl IntoView {
     let i18n = use_admin_locale();
+    #[cfg(feature = "ssr")]
+    let document = crate::app::preferences::standalone_document();
+    #[cfg(not(feature = "ssr"))]
+    let document = false;
     let current_user = use_current_user();
     let tenant = use_tenant();
     let auth = use_auth();
@@ -52,10 +56,14 @@ pub fn Sidebar(#[prop(into)] sidebar_open: Signal<bool>) -> impl IntoView {
 
     view! {
         <aside class=move || {
-            format!(
-                "hidden h-svh min-h-0 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-[width] duration-200 ease-linear md:flex {}",
-                if sidebar_open.get() { "w-64" } else { "w-14" }
-            )
+            if document && !sidebar_open.get() {
+                "hidden".to_owned()
+            } else {
+                format!(
+                    "hidden h-svh min-h-0 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-[width] duration-200 ease-linear md:flex {}",
+                    if sidebar_open.get() { "w-64" } else { "w-14" }
+                )
+            }
         }>
             <div class="flex h-16 items-center px-2">
                 <A href=mounted_href("/dashboard") attr:class=move || {

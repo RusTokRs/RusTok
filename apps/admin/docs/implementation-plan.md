@@ -136,8 +136,9 @@ display text or lifecycle correlation.
 ## Open Improvement Areas
 
 - Complete standalone SSR delivery of native Search document execution and
-  remaining script-dependent shell/account controls (excluding the now-native
-  account disclosure and standalone sign-out form), with owner permission,
+  remaining script-dependent shell/account controls (excluding the native
+  account disclosure, standalone sign-out and desktop interface preferences),
+  with owner permission,
   tenant and real browser verification. The header currently links to the Search
   workspace rather than advertising unavailable interactive autocomplete.
 

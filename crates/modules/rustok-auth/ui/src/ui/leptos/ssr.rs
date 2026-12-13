@@ -72,7 +72,7 @@ pub async fn verified_snapshot_from_headers(
     )
 }
 
-fn is_same_origin_form(headers: &HeaderMap) -> bool {
+pub fn is_same_origin_form(headers: &HeaderMap) -> bool {
     let single = |name: &str, expected: &str| {
         let mut values = headers.get_all(name).iter();
         values.next().and_then(|value| value.to_str().ok()) == Some(expected)

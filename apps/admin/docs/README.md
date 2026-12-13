@@ -64,6 +64,15 @@ a Leptos render/bind adapter. This split is enforced by a quick verifier
 Host-shell messages use Fluent catalogs through the framework-neutral `rustok-ui-i18n` owner.
 `app/providers/locale.rs` is only a Leptos lifecycle adapter for the effective locale signal and
 explicit operator selection persistence; it does not parse catalogs or define fallback semantics.
+Standalone SSR renders the selected locale and theme on the document root and
+uses the same locale for host transport requests. Locale, theme and desktop
+sidebar visibility are independent, allowlisted presentation cookies; a native
+same-origin POST changes only one cookie and redirects to the current local
+document address, preserving its query. The preference endpoint neither
+consumes nor updates Auth credentials. The existing host cookie security
+middleware enforces Secure where required. No inline styles or scripts are
+needed; embedded hydration and CSR retain their existing browser storage.
+Mobile navigation and mounted browser verification remain pending.
 
 `/workflows` redirects to the owner-owned overview and templates surface at
 `/modules/workflow`. The host still composes only the workflow detail editor, execution history,

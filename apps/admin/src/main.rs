@@ -501,6 +501,11 @@ async fn main() {
     let application = Router::new()
         .route("/health", get(|| async { StatusCode::OK }))
         .route(
+            rustok_admin::app::preferences::PREFERENCES_PATH,
+            post(rustok_admin::app::preferences::update_preferences)
+                .layer(DefaultBodyLimit::max(rustok_admin::app::preferences::PREFERENCES_FORM_LIMIT)),
+        )
+        .route(
             ADMIN_SIGN_OUT_FORM_PATH,
             post(admin_sign_out_form).layer(DefaultBodyLimit::max(ADMIN_SIGN_OUT_FORM_LIMIT)),
         )
