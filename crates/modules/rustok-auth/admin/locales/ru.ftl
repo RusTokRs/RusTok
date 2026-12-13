@@ -281,7 +281,8 @@ profile-sendEmailChangeToken = Отправить код подтвержден�
 profile-confirmEmailChange = Подтвердить новый адрес
 profile-emailChangeConfirmed = Адрес электронной почты обновлён. Остальные активные сеансы завершены.
 profile-emailChangeProfileUnconfirmed = Адрес электронной почты обновлён, но профиль не удалось обновить. Перезагрузите страницу и не используйте код повторно.
-profile-emailChangeUnconfirmed = Не удалось подтвердить смену адреса. Проверьте текущий адрес перед повторной попыткой.
+profile-emailChangeUnconfirmed = Смена адреса не подтверждена. Текущий адрес обновлён. Проверьте его перед запросом нового кода.
+profile-emailChangeRecoveryRequired = Смена адреса не подтверждена, и текущий адрес не удалось обновить. Перезагрузите страницу перед запросом нового кода.
 
 auth-verifyEmailLink = Подтвердить email
 verifyEmail-confirmedLoginRequired = Адрес электронной почты подтверждён. Войдите, чтобы продолжить.

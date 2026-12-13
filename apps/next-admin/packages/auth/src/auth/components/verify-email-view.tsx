@@ -50,6 +50,11 @@ export default function VerifyEmailView({
     setIsLoading(true);
     try {
       await requestEmailVerification(tenantSlug.trim(), email.trim());
+      if (completed.current !== null) {
+        setToken('');
+        completed.current = null;
+        setOutcome(null);
+      }
       toast.success(t('verifySent'));
     } catch {
       toast.error(t('verifyResendFailed'));

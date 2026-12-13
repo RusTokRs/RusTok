@@ -347,17 +347,40 @@ impl AuthContext {
         actor_id: &str,
         confirmed_email: &str,
     ) -> bool {
+        self.observe_account_email(expected_scope, actor_id, Some(confirmed_email)).await
+    }
+
+    /// Reconcile a lost confirmation receipt without claiming the mutation
+    /// succeeded. Only the current verified actor's observed mailbox is used.
+    pub async fn refresh_account_email(
+        &self,
+        expected_scope: ClientAuthScope,
+        actor_id: &str,
+    ) -> bool {
+        self.observe_account_email(expected_scope, actor_id, None).await
+    }
+
+    async fn observe_account_email(
+        &self,
+        expected_scope: ClientAuthScope,
+        actor_id: &str,
+        confirmed_email: Option<&str>,
+    ) -> bool {
         let Some((session, _, _)) = self.account_projection(expected_scope, actor_id) else {
             return false;
         };
-        if confirmed_email.trim().is_empty() || !storage::matches_request_tenant(&session.tenant) {
+        if !storage::matches_request_tenant(&session.tenant) {
             return false;
         }
-        let Ok(Some(user)) = transport::fetch_current_user(session.token, session.tenant).await
+        let Ok(Some(user)) = transport::fetch_current_user(session.token.clone(), session.tenant.clone()).await
         else {
             return false;
         };
-        if !mailbox_observation_matches(&user, actor_id, confirmed_email) {
+        if !mailbox_observation_matches(&user, actor_id, confirmed_email)
+            || !storage::matches_request_tenant(&session.tenant)
+            || self.account_projection(expected_scope, actor_id)
+                .is_none_or(|(current, _, _)| current != session)
+        {
             return false;
         }
         self.update_account_projection(expected_scope, actor_id, |current| {
@@ -1017,8 +1040,11 @@ impl AuthContext {
     }
 }
 
-fn mailbox_observation_matches(user: &AuthUser, actor_id: &str, confirmed_email: &str) -> bool {
-    !user.email_verification_required && user.id == actor_id && user.email == confirmed_email
+fn mailbox_observation_matches(user: &AuthUser, actor_id: &str, confirmed_email: Option<&str>) -> bool {
+    !user.email_verification_required
+        && user.id == actor_id
+        && !user.email.trim().is_empty()
+        && confirmed_email.is_none_or(|email| user.email == email)
 }
 
 /// A refresh may update role/permissions, but never silently replace the
@@ -1282,23 +1308,29 @@ mod tests {
         assert!(mailbox_observation_matches(
             &observed,
             &observed.id,
-            &observed.email
+            Some(&observed.email)
         ));
         assert!(!mailbox_observation_matches(
             &observed,
             "another-user",
-            &observed.email
+            Some(&observed.email)
         ));
         assert!(!mailbox_observation_matches(
             &observed,
             &observed.id,
-            "different@example.test"
+            Some("different@example.test")
         ));
+        assert!(mailbox_observation_matches(&observed, &observed.id, None));
+        assert!(!mailbox_observation_matches(&observed, "another-user", None));
+        let mut empty = observed.clone();
+        empty.email.clear();
+        assert!(!mailbox_observation_matches(&empty, &empty.id, None));
         observed.email_verification_required = true;
+        assert!(!mailbox_observation_matches(&observed, &observed.id, None));
         assert!(!mailbox_observation_matches(
             &observed,
             &observed.id,
-            &observed.email
+            Some(&observed.email)
         ));
     }
 

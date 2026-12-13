@@ -227,6 +227,13 @@ PEM, deployment paths or host credentials.
 ## Known limitations / pending implementation
 
 The Auth profile saves the account name and uses a separate confirmed email-change flow.
+Submitted email-change passwords and proofs are cleared before dispatch. On
+a missing receipt, both admin clients re-read the current actor's mailbox
+without inferring confirmation or retrying the write. Leptos blocks further
+email changes when that read fails; Next Admin retires the profile projection
+and reloads it. Public registration verification retains its revision-bound
+idempotent server contract; a successful resend request reopens empty manual
+token entry after a terminal unsuccessful attempt.
 The admin interface language remains a host preference. Public avatar and preferred
 locale belong to [Profiles](../../rustok-profiles/docs/README.md), not Auth identity.
 This screen does not edit those public fields or offer a time-zone setting,

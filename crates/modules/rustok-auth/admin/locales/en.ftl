@@ -281,7 +281,8 @@ profile-sendEmailChangeToken = Send confirmation token
 profile-confirmEmailChange = Confirm new email
 profile-emailChangeConfirmed = Email address updated. Other active sessions were signed out.
 profile-emailChangeProfileUnconfirmed = Email address updated, but this profile could not be refreshed. Reload the page; do not reuse the token.
-profile-emailChangeUnconfirmed = Could not confirm the email change. Check the current email before trying again.
+profile-emailChangeUnconfirmed = Email change not confirmed. The current address was refreshed. Review it before requesting a new token.
+profile-emailChangeRecoveryRequired = Email change not confirmed and the current address could not be refreshed. Reload this page before requesting a new token.
 
 auth-verifyEmailLink = Verify email
 verifyEmail-confirmedLoginRequired = Your email address has been confirmed. Sign in to continue.

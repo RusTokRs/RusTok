@@ -28,6 +28,14 @@ reconcile uncertain results by reading rather than replaying writes, and
 preserve explicit name clearing. Legacy Leptos delete remains a deactivation
 lifecycle operation; the operator label no longer promises physical erasure.
 
+Email confirmation recovery is source-wired in both admin clients: submitted
+email-change credentials are retired, missing receipts trigger same-actor
+mailbox observation, and failed observations require a fresh profile read.
+Public verification can accept a newly entered token after an acknowledged
+resend; registration verification remains revision-bound and idempotent,
+while email-change proofs remain consumable once. Mounted lost-response,
+scope-transition and browser verification remain pending.
+
 The Leptos Auth profile exposes account name, the separate email-change flow
 and the host's admin language selector. Avatar and notification locale edits
 must use the Profiles owner, not the Auth name patch. A personal Auth audit
