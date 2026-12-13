@@ -245,8 +245,7 @@ image mutations retain the same projection. The shared Media panel initializes
 edits from the exact locale, omits position from alt-only changes, and forwards
 an explicit empty string instead of treating it as an omitted patch. Next Admin
 uses its active Product language and the same exact rows. The standalone mounted
-Leptos editor now mounts the same Media panel, with durable Media write recovery
-still outstanding.
+Leptos editor mounts the same Media panel and uses the Media write recovery described below.
 Tests and compilation were not executed.
 
 ### Mounted Media gallery parity (2026-12-13; source only)
@@ -258,3 +257,19 @@ extends through the gallery reload; on failure a refresh action is required
 before another image mutation. The shared panel defaults to append, accepts an
 explicit insertion position, and refuses unconfirmed Boolean write results.
 Regression sources are authored, not executed.
+
+### Durable Media caller recovery (source only)
+
+Both Leptos Media compositions use the existing per-tab Product write journal,
+scoped to tenant, actor and Product. The full attach, exact-locale ALT patch,
+remove or reorder request and UUID caller key are persisted before owner IO.
+Unknown responses (including an unconfirmed Boolean) leave the immutable
+request pending; the explicit retry uses the original locale, body and key.
+Only a confirmed response or durable non-retryable owner refusal advances the
+journal. Missing or changed storage with an existing URL recovery marker fails
+closed. Gallery refresh remains separate from document and SKU draft hydration.
+Recovery currently requires the Product projection and authenticated bootstrap to
+be available; it does not certify cross-tab or cross-client recovery. The Media
+library picker and cross-operation Product editor recovery admission remain open.
+Rust regressions are authored; compilation, browser and owner receipt replay
+checks have not been executed.

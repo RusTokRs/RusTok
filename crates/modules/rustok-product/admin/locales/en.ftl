@@ -351,3 +351,8 @@ product-variantMutation-notFound = The Product or Variant no longer exists. Relo
 product-variantMutation-conflict = The Variant changed or the request conflicts with current Product rules. Reload the current Variant and review the changes.
 product-variantMutation-inventoryBlocked = Inventory history or stock prevents deleting this Variant. Resolve the Inventory dependency before retrying as a new operation.
 product-variantMutation-invalid = The saved Variant request is invalid. Review its fields and expected revision before submitting a new operation.
+
+product-media-recoveryUnavailable = Media recovery is unavailable. Reload the page without clearing browser storage.
+product-media-invalidRequest = Invalid image request: check the UUID, position, and alt text (up to 255 characters, no NUL).
+product-media-pending = An image operation is unresolved. Retry the saved request before making another image change.
+product-media-retry = Retry saved image operation

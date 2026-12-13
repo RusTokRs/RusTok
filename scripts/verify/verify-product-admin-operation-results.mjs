@@ -97,16 +97,34 @@ for (const entry of readdirSync(repoPath(uiDir))) {
 }
 
 // 2. The mounted editor reports image, status, and variant failures.
-assertContains(
-  editor,
-  'Could not add the image: {err}',
-  `${editorPath}: a rejected image upload must reach the operator`
-);
-assertContains(
-  editor,
-  'Could not delete the image: {err}',
-  `${editorPath}: a rejected image deletion must reach the operator`
-);
+const mediaPanelPath = `${uiDir}/leptos.rs`;
+const mediaPanel = readRepo(mediaPanelPath);
+const mediaTransportPath = 'crates/modules/rustok-product/admin/src/transport/media_write.rs';
+const mediaTransport = readRepo(mediaTransportPath);
+assertContains(editor, '<ProductMediaPanel', `${editorPath}: the shared Media panel must stay mounted`);
+for (const marker of [
+  'media_write::prepare(&saved, request, scope.locale)',
+  'media_write::send(tok.clone(), ten.clone(), &pending).await',
+  'MediaWriteOutcome::Confirmed(settled)',
+  'MediaWriteOutcome::Rejected(settled, message)',
+  'MediaWriteOutcome::Unknown(message)',
+  'set_error.set(Some(message))',
+  'on_media_mutated.run(pending.scope.product_id)',
+  'submit_media.run(None)'
+]) {
+  assertContains(mediaPanel, marker, `${mediaPanelPath}: Media writes must surface outcomes and keep explicit retry (${marker})`);
+}
+for (const marker of [
+  'write_journal::store(&ready, &pending)?',
+  'write_journal::verify(pending)?',
+  'let key = pending.intent.to_string()',
+  'write_journal::store(pending, &settled)?',
+  'Ok(false) =>',
+  'extensions.outcome.as_deref() == Some("rejected")',
+  'extensions.retryable == Some(false)'
+]) {
+  assertContains(mediaTransport, marker, `${mediaTransportPath}: immutable Media journal and owner evidence (${marker})`);
+}
 assertContains(
   editor,
   'status: Some(target_status.clone())',

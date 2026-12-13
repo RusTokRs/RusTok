@@ -7,9 +7,7 @@ use super::product_lifecycle_graphql;
 use crate::lifecycle_retry_identity::{
     ProductAdminLifecycleOperation, ProductAdminLifecycleRetryIdentity,
 };
-use crate::model::{
-    ProductDetail, ProductDraft, ProductImage, ProductImageDraft, UpdateProductImageDraft,
-};
+use crate::model::{ProductDetail, ProductDraft};
 
 type RetryIdentity = ProductAdminLifecycleRetryIdentity<String>;
 
@@ -24,10 +22,6 @@ fn lifecycle_operation_segment(operation: ProductAdminLifecycleOperation) -> &'s
         ProductAdminLifecycleOperation::UpdateProduct => "update-product",
         ProductAdminLifecycleOperation::ChangeStatus => "change-status",
         ProductAdminLifecycleOperation::DeleteProduct => "delete-product",
-        ProductAdminLifecycleOperation::AddImage => "add-image",
-        ProductAdminLifecycleOperation::UpdateImage => "update-image",
-        ProductAdminLifecycleOperation::DeleteImage => "delete-image",
-        ProductAdminLifecycleOperation::ReorderImages => "reorder-images",
     }
 }
 
@@ -210,115 +204,6 @@ pub(crate) async fn delete_product(
         tenant_id,
         user_id,
         id,
-        idempotency_key.clone(),
-    )
-    .await;
-    finish_lifecycle_result(&slot, &idempotency_key, result)
-}
-
-pub(crate) async fn add_product_image(
-    token: Option<String>,
-    tenant_slug: Option<String>,
-    tenant_id: String,
-    user_id: String,
-    product_id: String,
-    draft: ProductImageDraft,
-) -> Result<ProductImage, GraphqlHttpError> {
-    let operation = ProductAdminLifecycleOperation::AddImage;
-    let slot = lifecycle_slot(operation, &tenant_id, &user_id, Some(&product_id));
-    let intent = format!(
-        "operation=add-image;tenant={tenant_id:?};actor={user_id:?};product={product_id:?};media={:?}",
-        draft.media_id
-    );
-    let idempotency_key = retained_caller_key(&slot, operation, intent);
-    let result = product_lifecycle_graphql::add_product_image(
-        token,
-        tenant_slug,
-        tenant_id,
-        user_id,
-        product_id,
-        idempotency_key.clone(),
-        draft,
-    )
-    .await;
-    finish_lifecycle_result(&slot, &idempotency_key, result)
-}
-
-pub(crate) async fn update_product_image(
-    token: Option<String>,
-    tenant_slug: Option<String>,
-    tenant_id: String,
-    user_id: String,
-    product_id: String,
-    image_id: String,
-    draft: UpdateProductImageDraft,
-) -> Result<ProductImage, GraphqlHttpError> {
-    let operation = ProductAdminLifecycleOperation::UpdateImage;
-    let slot = lifecycle_slot(operation, &tenant_id, &user_id, Some(&image_id));
-    let intent =
-        format!("operation=update-image;tenant={tenant_id:?};actor={user_id:?};image={image_id:?}");
-    let idempotency_key = retained_caller_key(&slot, operation, intent);
-    let result = product_lifecycle_graphql::update_product_image(
-        token,
-        tenant_slug,
-        tenant_id,
-        user_id,
-        product_id,
-        image_id,
-        idempotency_key.clone(),
-        draft,
-    )
-    .await;
-    finish_lifecycle_result(&slot, &idempotency_key, result)
-}
-
-pub(crate) async fn delete_product_image(
-    token: Option<String>,
-    tenant_slug: Option<String>,
-    tenant_id: String,
-    user_id: String,
-    product_id: String,
-    image_id: String,
-) -> Result<bool, GraphqlHttpError> {
-    let operation = ProductAdminLifecycleOperation::DeleteImage;
-    let slot = lifecycle_slot(operation, &tenant_id, &user_id, Some(&image_id));
-    let intent =
-        format!("operation=delete-image;tenant={tenant_id:?};actor={user_id:?};image={image_id:?}");
-    let idempotency_key = retained_caller_key(&slot, operation, intent);
-    let result = product_lifecycle_graphql::delete_product_image(
-        token,
-        tenant_slug,
-        tenant_id,
-        user_id,
-        product_id,
-        image_id,
-        idempotency_key.clone(),
-    )
-    .await;
-    finish_lifecycle_result(&slot, &idempotency_key, result)
-}
-
-pub(crate) async fn reorder_product_images(
-    token: Option<String>,
-    tenant_slug: Option<String>,
-    tenant_id: String,
-    user_id: String,
-    product_id: String,
-    image_ids: Vec<String>,
-) -> Result<bool, GraphqlHttpError> {
-    let operation = ProductAdminLifecycleOperation::ReorderImages;
-    let slot = lifecycle_slot(operation, &tenant_id, &user_id, Some(&product_id));
-    let intent = format!(
-        "operation=reorder-images;tenant={tenant_id:?};actor={user_id:?};product={product_id:?};images={image_ids:?}"
-    );
-    let idempotency_key = retained_caller_key(&slot, operation, intent);
-    let result = product_lifecycle_graphql::reorder_product_images(
-        token,
-        tenant_slug,
-        tenant_id,
-        user_id,
-        product_id,
-        image_ids,
         idempotency_key.clone(),
     )
     .await;
