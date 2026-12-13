@@ -243,7 +243,6 @@ async fn update_password_if_active<C: ConnectionTrait>(
 
 #[cfg(test)]
 mod tests {
-    use crate::auth::encode_password_reset_token;
     use super::*;
     use chrono::Duration;
     use sea_orm::{ActiveModelTrait, EntityTrait, PaginatorTrait, Set};
