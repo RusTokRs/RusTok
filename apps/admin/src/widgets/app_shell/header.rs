@@ -11,7 +11,8 @@ use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
 use rustok_ui_transport::UiTransportPath;
 use serde::{Deserialize, Serialize};
 
-use crate::app::modules::module_shell_links;
+use crate::app::modules::{AdminPageLookup, lookup_page_for_route_segment, module_shell_links};
+use rustok_ui_core::AdminQueryKey;
 use crate::app::providers::enabled_modules::use_enabled_modules;
 use crate::features::auth::UserMenu;
 use crate::shared::api::queries::ADMIN_GLOBAL_SEARCH_QUERY;
@@ -146,7 +147,9 @@ pub fn Header(
             </div>
 
             <div class="flex shrink-0 items-center gap-2">
-                <HeaderGlobalSearch />
+                <Show when=move || search_route_available(&enabled_modules.get())>
+                    <HeaderGlobalSearch />
+                </Show>
                 <LanguageToggle />
                 <ThemeModeToggle />
                 <UserMenu />
@@ -188,6 +191,7 @@ fn HeaderGlobalSearch() -> impl IntoView {
     let auth = use_auth();
     let transport_path = use_context::<UiTransportPath>().unwrap_or_else(selected_transport_path);
     let navigate = use_navigate();
+    let enabled_modules = use_enabled_modules();
 
     let (query, set_query) = signal(String::new());
     let (debounced_query, set_debounced_query) = signal(String::new());
@@ -322,17 +326,18 @@ fn HeaderGlobalSearch() -> impl IntoView {
         };
         if is_open.try_get_untracked() != Some(true)
             || !full_search_auth.client_scope_untracked().is_ready()
+            || !enabled_modules.try_get_untracked().is_some_and(|modules| search_route_available(&modules))
             || current_query.trim().len() < 2
         {
             return;
         }
-        let href = build_search_fallback_href(&current_query, None);
+        let href = build_search_fallback_href(&current_query);
         close_search();
         navigate_open(&href, NavigateOptions::default());
     });
     let selection_auth = auth.clone();
     let navigate_to_result = Callback::new(
-        move |(href, seq, scope, submitted_query): (String, u64, ClientAuthScope, String)| {
+        move |(item, seq, scope, submitted_query): (AdminGlobalSearchItem, u64, ClientAuthScope, String)| {
             let Some(current_query) = query.try_get_untracked() else {
                 return;
             };
@@ -347,6 +352,18 @@ fn HeaderGlobalSearch() -> impl IntoView {
             ) {
                 return;
             }
+            let Some(enabled) = enabled_modules.try_get_untracked() else {
+                return;
+            };
+            if !search_route_available(&enabled) {
+                return;
+            }
+            let href = resolve_admin_href(&item, &submitted_query, |segment| {
+                matches!(
+                    lookup_page_for_route_segment(segment, Some(&enabled)),
+                    AdminPageLookup::Found(_)
+                )
+            });
             close_search();
             navigate(&href, NavigateOptions::default());
         },
@@ -357,8 +374,7 @@ fn HeaderGlobalSearch() -> impl IntoView {
             ev.prevent_default();
             if let Some((seq, scope, submitted_query, Ok(items))) = current_read.get_untracked() {
                 if let Some(first) = items.first() {
-                    let href = resolve_admin_href(first, &submitted_query);
-                    navigate_to_result.run((href, seq, scope, submitted_query));
+                    navigate_to_result.run((first.clone(), seq, scope, submitted_query));
                     return;
                 }
             }
@@ -445,10 +461,10 @@ fn HeaderGlobalSearch() -> impl IntoView {
                             current_read.get().into_iter().flat_map(
                                 |(seq, scope, submitted_query, result)| {
                                     result.unwrap_or_default().into_iter().map(move |item| {
-                                        let href = resolve_admin_href(&item, &submitted_query);
+                                        let selected_item = item.clone();
                                         let submitted_query = submitted_query.clone();
                                         let on_select = Callback::new(move |_| {
-                                            navigate_to_result.run((href.clone(), seq, scope, submitted_query.clone()));
+                                            navigate_to_result.run((selected_item.clone(), seq, scope, submitted_query.clone()));
                                         });
                                         view! { <HeaderGlobalSearchResultRow item=item on_select=on_select /> }
                                     })
@@ -533,41 +549,45 @@ fn resolve_breadcrumbs(
     }]
 }
 
-fn build_search_fallback_href(query: &str, item: Option<&AdminGlobalSearchItem>) -> String {
-    let mut params: Vec<(&str, String)> = Vec::new();
-
-    if !query.trim().is_empty() {
-        params.push(("q", query.trim().to_string()));
-    }
-
-    if let Some(item) = item {
-        params.push(("focusId", item.id.clone()));
-        params.push(("entityType", item.entity_type.clone()));
-        params.push(("sourceModule", item.source_module.clone()));
-    }
-
-    let encoded = serde_urlencoded::to_string(params)
-        .ok()
-        .filter(|value| !value.is_empty())
-        .map(|value| format!("?{value}"))
-        .unwrap_or_default();
-
-    format!("/modules/search/playground{encoded}")
+fn search_route_available(enabled: &std::collections::HashSet<String>) -> bool {
+    matches!(
+        lookup_page_for_route_segment("search", Some(enabled)),
+        AdminPageLookup::Found(_)
+    )
 }
 
-fn resolve_admin_href(item: &AdminGlobalSearchItem, query: &str) -> String {
-    match item.entity_type.as_str() {
-        "node" => {
-            let module_slug = if item.source_module.trim().is_empty() {
-                "content"
-            } else {
-                item.source_module.as_str()
-            };
-            format!("/modules/{module_slug}?id={}", item.id)
-        }
-        "product" => build_search_fallback_href(query, Some(item)),
-        _ => build_search_fallback_href(query, Some(item)),
+fn build_search_fallback_href(query: &str) -> String {
+    let encoded = serde_urlencoded::to_string([(AdminQueryKey::Query.as_str(), query.trim())])
+        .expect("encoding a string query cannot fail");
+    format!("/modules/search/playground?{encoded}")
+}
+
+// Only map result types whose owning Leptos page has a verified selection
+// contract. Unknown or unmounted targets stay on the search playground.
+fn resolve_admin_href(
+    item: &AdminGlobalSearchItem,
+    query: &str,
+    available: impl Fn(&str) -> bool,
+) -> String {
+    use AdminQueryKey::*;
+    let target = match (item.entity_type.as_str(), item.source_module.as_str()) {
+        ("product", "product" | "rustok-product" | "catalog") => Some(("product", ProductId)),
+        ("blog_post" | "node", "blog" | "rustok-blog") => Some(("blog", PostId)),
+        ("node", "pages" | "rustok-pages") => Some(("pages", PageId)),
+        ("forum_category", "forum" | "rustok-forum") => Some(("forum", CategoryId)),
+        ("forum_topic", "forum" | "rustok-forum") => Some(("forum", TopicId)),
+        _ => None,
+    };
+    if let Some((segment, key)) = target
+        && available(segment)
+        && let Ok(id) = uuid::Uuid::parse_str(&item.id)
+        && !id.is_nil()
+    {
+        let encoded = serde_urlencoded::to_string([(key.as_str(), id.to_string())])
+            .expect("encoding a UUID query cannot fail");
+        return format!("/modules/{segment}?{encoded}");
     }
+    build_search_fallback_href(query)
 }
 
 fn admin_result_subtitle(item: &AdminGlobalSearchItem) -> String {
@@ -605,6 +625,56 @@ fn search_response_is_current(
 #[cfg(test)]
 mod search_lifecycle_tests {
     use super::*;
+
+    fn item(entity_type: &str, source_module: &str, id: &str) -> AdminGlobalSearchItem {
+        AdminGlobalSearchItem {
+            id: id.into(),
+            entity_type: entity_type.into(),
+            source_module: source_module.into(),
+            title: String::new(),
+            snippet: None,
+            score: 0.0,
+            locale: None,
+            url: None,
+            payload: String::new(),
+        }
+    }
+
+    #[test]
+    fn search_navigation_uses_owner_selectors_not_legacy_ids() {
+        let id = "550e8400-e29b-41d4-a716-446655440000";
+        for (kind, source, segment, key) in [
+            ("product", "product", "product", "product_id"),
+            ("blog_post", "blog", "blog", "post_id"),
+            ("node", "rustok-pages", "pages", "page_id"),
+            ("forum_category", "forum", "forum", "category_id"),
+            ("forum_topic", "rustok-forum", "forum", "topic_id"),
+        ] {
+            let href = resolve_admin_href(&item(kind, source, id), "book", |_| true);
+            assert_eq!(href, format!("/modules/{segment}?{key}={id}"));
+            let (_, encoded) = href.split_once('?').unwrap();
+            let query = serde_urlencoded::from_str(encoded).unwrap();
+            assert_eq!(
+                rustok_ui_core::sanitize_admin_route_query(Some(segment), None, &query),
+                query
+            );
+        }
+    }
+
+    #[test]
+    fn search_navigation_falls_back_for_unavailable_or_unverified_targets() {
+        let id = "550e8400-e29b-41d4-a716-446655440000";
+        let fallback = "/modules/search/playground?q=a%26b";
+        for entry in [
+            item("node", "../../admin", id),
+            item("forum_reply", "forum", id),
+            item("node", "pages", "invalid"),
+            item("node", "pages", "00000000-0000-0000-0000-000000000000"),
+        ] {
+            assert_eq!(resolve_admin_href(&entry, "a&b", |_| true), fallback);
+        }
+        assert_eq!(resolve_admin_href(&item("node", "pages", id), "a&b", |_| false), fallback);
+    }
 
     #[test]
     fn search_completion_requires_live_request_panel_scope_and_input() {
