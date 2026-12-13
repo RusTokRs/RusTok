@@ -499,9 +499,9 @@ impl ProductWriteTransaction {
         }
 
         if let Some((product_id, variant_id)) = variant_attribute_value_translation_change_target {
-            // Localized Variant EAV values are independent row-owned Translation resources. Canonical
-            // Variant EAV writes surface as VariantUpdated, while Variant/Product hard-delete records
-            // tombstones from the durable journal after storage cascade deletion.
+            // Localized Variant EAV values are independent row-owned Translation resources. Capture
+            // initial values on Product/Variant creation and subsequent Variant updates; hard-delete
+            // records tombstones from the durable journal after storage cascade deletion.
             ProductCatalogSchemaService::record_variant_attribute_value_translation_changes_in_tx(
                 self.active_transaction(),
                 tenant_id,
@@ -675,8 +675,13 @@ fn product_variant_attribute_value_translation_change_target(
     event: &DomainEvent,
 ) -> Option<(Uuid, Option<Uuid>)> {
     match event {
-        DomainEvent::ProductDeleted { product_id } => Some((*product_id, None)),
-        DomainEvent::VariantUpdated {
+        DomainEvent::ProductCreated { product_id }
+        | DomainEvent::ProductDeleted { product_id } => Some((*product_id, None)),
+        DomainEvent::VariantCreated {
+            variant_id,
+            product_id,
+        }
+        | DomainEvent::VariantUpdated {
             variant_id,
             product_id,
         }
@@ -693,6 +698,8 @@ fn product_variant_translation_change_target(event: &DomainEvent) -> Option<(Uui
         DomainEvent::ProductCreated { product_id }
         | DomainEvent::ProductUpdated { product_id }
         | DomainEvent::ProductPublished { product_id }
+        | DomainEvent::ProductUnpublished { product_id }
+        | DomainEvent::ProductArchived { product_id }
         | DomainEvent::ProductDeleted { product_id } => Some((*product_id, None)),
         DomainEvent::VariantCreated {
             variant_id,
@@ -790,6 +797,58 @@ mod tests {
         sync::{Arc, Mutex},
     };
     use uuid::Uuid;
+
+    #[test]
+    fn variant_translation_journal_covers_every_product_lifecycle_transition() {
+        use super::product_variant_translation_change_target;
+        use rustok_events::DomainEvent;
+
+        let product_id = Uuid::from_u128(1);
+        for event in [
+            DomainEvent::ProductCreated { product_id },
+            DomainEvent::ProductUpdated { product_id },
+            DomainEvent::ProductPublished { product_id },
+            DomainEvent::ProductUnpublished { product_id },
+            DomainEvent::ProductArchived { product_id },
+            DomainEvent::ProductDeleted { product_id },
+        ] {
+            assert_eq!(product_variant_translation_change_target(&event), Some((product_id, None)));
+        }
+    }
+
+    #[test]
+    fn variant_eav_journal_captures_initial_values_at_both_creation_boundaries() {
+        use super::product_variant_attribute_value_translation_change_target;
+        use rustok_events::DomainEvent;
+
+        let product_id = Uuid::from_u128(1);
+        let variant_id = Uuid::from_u128(2);
+        for event in [
+            DomainEvent::ProductCreated { product_id },
+            DomainEvent::ProductDeleted { product_id },
+        ] {
+            assert_eq!(
+                product_variant_attribute_value_translation_change_target(&event),
+                Some((product_id, None)),
+            );
+        }
+        for event in [
+            DomainEvent::VariantCreated { variant_id, product_id },
+            DomainEvent::VariantUpdated { variant_id, product_id },
+            DomainEvent::VariantDeleted { variant_id, product_id },
+        ] {
+            assert_eq!(
+                product_variant_attribute_value_translation_change_target(&event),
+                Some((product_id, Some(variant_id))),
+            );
+        }
+        assert_eq!(
+            product_variant_attribute_value_translation_change_target(
+                &DomainEvent::ProductArchived { product_id },
+            ),
+            None,
+        );
+    }
 
     async fn receipt_probe_database() -> sea_orm::DatabaseConnection {
         let database = Database::connect("sqlite::memory:")
