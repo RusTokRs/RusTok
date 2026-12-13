@@ -4,7 +4,7 @@ Module-owned header and footer navigation contributions for the RusToK Storefron
 
 ## Responsibilities
 
-- Render responsive header and footer navigation menus via Fluid Frontend Architecture (FFA) slots.
+- Render responsive header and footer navigation menus via Fluid Frontend Architecture (FFA) slots. The header contribution is visible at every viewport when its host panel is open; nested disclosures stay in flow on small screens.
 - Dual-path transport support: native Leptos Server Functions (`ssr`) and headless GraphQL queries.
 - Storefront navigation snapshot state management (`StorefrontNavigationSnapshot`).
 - Active menu fetching based on channel slot and locale (`fetch_active_menu`).

@@ -72,7 +72,10 @@ document address, preserving its query. The preference endpoint neither
 consumes nor updates Auth credentials. The existing host cookie security
 middleware enforces Secure where required. No inline styles or scripts are
 needed; embedded hydration and CSR retain their existing browser storage.
-Mobile navigation and mounted browser verification remain pending.
+Mobile navigation uses a native checkbox, independent of the desktop preference.
+The same sidebar and its module/permission filters are available below the desktop
+breakpoint, including in scriptless documents. The panel is bounded and scrollable.
+Mounted browser verification remains pending.
 
 `/workflows` redirects to the owner-owned overview and templates surface at
 `/modules/workflow`. The host still composes only the workflow detail editor, execution history,

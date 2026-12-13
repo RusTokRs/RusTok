@@ -109,7 +109,7 @@ pub fn Header(
     });
 
     view! {
-        <header class="sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between gap-2 border-b border-border bg-background px-4">
+        <header class="sticky top-0 z-30 flex min-h-16 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-background px-4 py-2 md:h-16 md:flex-nowrap md:py-0">
             <div class="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
                 <SidebarToggle sidebar_open=sidebar_open set_sidebar_open=set_sidebar_open />
                 <A href=mounted_href("/dashboard") attr:class="flex items-center gap-2 font-medium text-foreground md:hidden">
@@ -132,7 +132,7 @@ pub fn Header(
                                 view! { <span class="text-foreground">{label}</span> }.into_any()
                             };
                             view! {
-                                <div class="flex items-center gap-2">
+                                <div class="hidden items-center gap-2 md:flex">
                                     {content}
                                     <Show when=move || !is_last>
                                         <span>"/"</span>
@@ -144,7 +144,7 @@ pub fn Header(
                 }}
             </div>
 
-            <div class="flex shrink-0 items-center gap-2">
+            <div class="flex min-w-0 flex-wrap items-center gap-2 md:shrink-0 md:flex-nowrap">
                 <Show when=move || {
                     auth.client_scope().is_ready()
                         && current_user.with(|user| user.as_ref().is_some_and(|user| {
