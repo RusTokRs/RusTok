@@ -2180,6 +2180,14 @@ pub(super) fn ProductMediaPanel(
     Effect::new(move |_| {
         let Some(scope) = media_scope.get() else {
             journal.set(None);
+            // A selected Media UUID is an unsubmitted draft, not an owner receipt.
+            // Never carry it across an unavailable or changed authenticated scope.
+            set_show_add.set(false);
+            set_media_id.set(String::new());
+            set_alt_text.set(String::new());
+            set_position.set(String::new());
+            set_editing_image_id.set(None);
+            set_edit_alt_text.set(String::new());
             return;
         };
         match write_journal::load::<MediaWritePhase>(&scope) {
@@ -2192,8 +2200,14 @@ pub(super) fn ProductMediaPanel(
     });
 
     let new_media_blocked = move || {
-        storage_error.get() || journal.get().is_none_or(|saved| saved.state.is_pending())
+        storage_error.get()
+            || media_scope.get().is_none_or(|scope| {
+                journal.get().is_none_or(|saved| {
+                    !saved.scope.same_identity(&scope) || saved.state.is_pending()
+                })
+            })
     };
+    let picker_disabled = Signal::derive(move || busy.get() || new_media_blocked());
     let recovery_copy = StoredValue::new(crate::i18n::t(
         locale.as_deref(), "product-media-recoveryUnavailable", "Media recovery is unavailable. Reload the page without clearing browser storage.",
     ));
@@ -2336,7 +2350,22 @@ pub(super) fn ProductMediaPanel(
                 </div>
             </Show>
             <Show when=move || show_add.get()>
-                <form class="mt-4 rounded-2xl border border-border/70 bg-background/50 p-4 space-y-3" on:submit={
+                <div class="mt-4 rounded-2xl border border-border/70 bg-background/50 p-4 space-y-3">
+                    // Keep the library outside the submit form: selecting or searching
+                    // Media only changes the UUID draft, never sends a Product command.
+                    <rustok_media_admin::MediaImagePicker
+                        disabled=picker_disabled
+                        on_pick=Callback::new(move |id: String| {
+                            if picker_disabled.get_untracked() || !before_begin.run(()) {
+                                return;
+                            }
+                            match parse_product_media_asset_id(&id) {
+                                Ok(id) => set_media_id.set(id),
+                                Err(message) => set_error.set(Some(message)),
+                            }
+                        })
+                    />
+                <form class="space-y-3" on:submit={
                     let on_submit = on_add_submit.clone();
                     move |ev| on_submit(ev)
                 }>
@@ -2344,12 +2373,14 @@ pub(super) fn ProductMediaPanel(
                         <input
                             class="rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground outline-none transition focus:border-primary font-mono text-xs"
                             placeholder="Media UUID"
+                            disabled=picker_disabled
                             prop:value=move || media_id.get()
                             on:input=move |ev| set_media_id.set(event_target_value(&ev))
                         />
                         <input
                             class="rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground outline-none transition focus:border-primary"
                             placeholder="Alt text"
+                            disabled=picker_disabled
                             prop:value=move || alt_text.get()
                             on:input=move |ev| set_alt_text.set(event_target_value(&ev))
                         />
@@ -2357,6 +2388,7 @@ pub(super) fn ProductMediaPanel(
                             type="number"
                             class=move || if (position.get().trim().is_empty() || parse_product_admin_quantity_input(&position.get()).is_ok()) { "rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground outline-none transition focus:border-primary" } else { "rounded-xl border border-rose-400 bg-background px-3 py-2 text-sm text-foreground outline-none transition focus:border-rose-400" }
                             placeholder="Position (empty = append)"
+                            disabled=picker_disabled
                             prop:value=move || position.get()
                             on:input=move |ev| set_position.set(event_target_value(&ev))
                         />
@@ -2378,6 +2410,7 @@ pub(super) fn ProductMediaPanel(
                         </button>
                     </div>
                 </form>
+                </div>
             </Show>
 
             <div class="mt-4">

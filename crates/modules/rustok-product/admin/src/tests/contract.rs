@@ -31,3 +31,29 @@ fn mounted_editor_uses_shared_media_panel_and_preserves_document_draft() {
     assert!(panel.contains("MediaWriteOutcome::Confirmed(settled)"));
     assert!(panel.contains("submit_media.run(None)"));
 }
+
+#[test]
+fn media_picker_prefills_the_existing_journaled_attach_form() {
+    let manifest = include_str!("../../Cargo.toml");
+    let panel = include_str!("../ui/leptos.rs");
+    for marker in [
+        "rustok-media-admin = { path = \"../../rustok-media/admin\", default-features = false }",
+        "rustok-media-admin/hydrate",
+        "rustok-media-admin/ssr",
+    ] {
+        assert!(manifest.contains(marker), "missing Media UI composition: {marker}");
+    }
+    let (_, media_panel) = panel.split_once("pub(super) fn ProductMediaPanel(").unwrap();
+    let (media_panel, _) = media_panel.split_once("/// Mounted editor section").unwrap();
+    let (_, picker) = media_panel.split_once("<rustok_media_admin::MediaImagePicker").unwrap();
+    let (picker, _) = picker.split_once("/>").unwrap();
+    assert!(picker.contains("disabled=picker_disabled"));
+    assert!(picker.contains("picker_disabled.get_untracked()"));
+    assert!(picker.contains("parse_product_media_asset_id(&id)"));
+    assert!(picker.contains("set_media_id.set(id)"));
+    assert!(!picker.contains("submit_media.run"));
+    assert!(media_panel.contains("submit_media.run(Some(MediaRequest::Add"));
+    assert!(media_panel.contains("media_write::prepare(&saved, request, scope.locale)"));
+    assert!(media_panel.contains("!saved.scope.same_identity(&scope) || saved.state.is_pending()"));
+    assert!(media_panel.contains("prop:value=move || media_id.get()"));
+}

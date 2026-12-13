@@ -269,7 +269,23 @@ Only a confirmed response or durable non-retryable owner refusal advances the
 journal. Missing or changed storage with an existing URL recovery marker fails
 closed. Gallery refresh remains separate from document and SKU draft hydration.
 Recovery currently requires the Product projection and authenticated bootstrap to
-be available; it does not certify cross-tab or cross-client recovery. The Media
-library picker and cross-operation Product editor recovery admission remain open.
+be available; it does not certify cross-tab or cross-client recovery.
+Cross-operation Product editor recovery admission remains open.
 Rust regressions are authored; compilation, browser and owner receipt replay
 checks have not been executed.
+
+### Media library picker (source only)
+
+The shared Product Media panel embeds the public `rustok_media_admin::MediaImagePicker`,
+using the existing Media-owned filtered search and paginated library rather than a
+Product-specific Media query. A pick only fills the same validated UUID draft as
+manual entry; Add image still explicitly submits through the Product durable write
+journal. The picker is outside the submit form, and is disabled while the Product
+Media request is busy, unresolved, or lacks its authenticated journal scope.
+The Product admin crate forwards SSR/hydrate features to the Media admin UI helper,
+following the Brand and Pages composition. This is a UI dependency, not a Product
+backend or deployment dependency: unavailable/disabled Media or denied library reads
+remain owner-reported errors; manual UUID entry remains available when Product
+admission permits it. The Product owner still validates and retains the reference.
+Source regression coverage is authored; Cargo, SSR/hydration, Media permission and
+browser interaction checks have not been executed.

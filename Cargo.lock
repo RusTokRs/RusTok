@@ -16513,6 +16513,7 @@ dependencies = [
  "rustok-graphql",
  "rustok-grid",
  "rustok-grid-leptos",
+ "rustok-media-admin",
  "rustok-product",
  "rustok-product-ports",
  "rustok-product-relations-admin",

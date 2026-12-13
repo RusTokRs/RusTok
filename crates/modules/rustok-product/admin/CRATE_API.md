@@ -24,6 +24,7 @@
 - **`rustok-product`**: Core domain module providing product entities, variants, and validation logic.
 - **`rustok-pricing`**: Deep-links directly to pricing admin panels and renders authoritative pricing previews.
 - **`rustok-seo-panel`**: Integrates product-level SEO metadata editing within the product form.
+- **`rustok-media-admin`**: Reuses its public `MediaImagePicker` to fill an unsubmitted asset UUID; Product retains ownership of admission, durable writes, image relations and translations. Media remains optional at runtime.
 - **`rustok-grid-leptos`**: Standard data grid component rendering the product catalog with sorting and pagination.
 
 ## Minimum Contract Set
