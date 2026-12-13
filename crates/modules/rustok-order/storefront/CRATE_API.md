@@ -2,7 +2,7 @@
 
 ## Platform Capability Bindings
 - Implements Leptos FFA storefront UI components for order placement, checkout completion, and order history.
-- Integrates with `rustok-ui-core`, `rustok-ui-transport`, and `rustok-ui-i18n`.
+- Integrates with `rustok-ui-core`, `rustok-ui-transport`, `rustok-ui-i18n`, and the Auth-owned `rustok-auth-ui` client.
 
 ## Domain Collaborations
 - Collaborates with `rustok-order` for order domain records and history queries.
@@ -26,6 +26,7 @@
 - FFA boundary separation: `core/` contains no UI framework types.
 - Action components emit order-owned typed request DTOs instead of raw cart IDs.
 - Presentation logic respects localized status mapping and order state machines.
+- Private reads require an authenticated client scope and server-side customer/tenant admission. Native reads use the host-selected Order read port; GraphQL uses the captured bearer and tenant.
 
 ### Events / Outbox Side Effects
 - Storefront UI adapter; completion handlers delegate event publication to `rustok-order` and `rustok-commerce`.

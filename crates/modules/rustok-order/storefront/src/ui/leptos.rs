@@ -1,4 +1,5 @@
 use leptos::prelude::*;
+use rustok_auth_ui::{model::ClientAuthScope, ui::leptos::AuthContext};
 use rustok_ui_core::UiRouteContext;
 
 use crate::core::{
@@ -13,6 +14,28 @@ use crate::transport::{
 
 #[component]
 pub fn OrderView() -> impl IntoView {
+    let auth = use_context::<AuthContext>();
+    move || {
+        let auth = auth.as_ref()?;
+        let scope = auth.client_scope();
+        if !scope.is_ready() || !auth.is_authenticated() {
+            return None;
+        }
+        Some(view! { <ScopedOrderView auth=auth.clone() scope=scope /> })
+    }
+}
+
+fn order_scope_is_current(auth: StoredValue<AuthContext>, scope: ClientAuthScope) -> bool {
+    scope.is_ready()
+        && auth.try_get_value().is_some_and(|auth| {
+            auth.client_scope_untracked() == scope && auth.is_authenticated()
+        })
+}
+
+#[component]
+fn ScopedOrderView(auth: AuthContext, scope: ClientAuthScope) -> impl IntoView {
+    let credentials = StoredValue::new((auth.get_token(), auth.get_tenant()));
+    let auth = StoredValue::new(auth);
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let locale = route_context.locale.clone();
     let is_ru = locale
@@ -37,11 +60,16 @@ pub fn OrderView() -> impl IntoView {
     let order_resource = Resource::new_blocking(
         move || order_id.get(),
         move |id| async move {
-            let id = id.trim().to_string();
-            if id.is_empty() || id == "pending" {
-                return Ok(None);
+            if !order_scope_is_current(auth, scope) {
+                return (id, None);
             }
-            fetch_order(id).await
+            let (token, tenant) = credentials.get_value();
+            let result = if id.is_empty() || id == "pending" {
+                Ok(None)
+            } else {
+                fetch_order(id.clone(), token, tenant).await
+            };
+            (id, order_scope_is_current(auth, scope).then_some(result))
         },
     );
 
@@ -68,7 +96,8 @@ pub fn OrderView() -> impl IntoView {
                     on:submit=move |ev| {
                         ev.prevent_default();
                         let clean = search_input.get().trim().to_string();
-                        if !clean.is_empty() {
+                        if order_scope_is_current(auth, scope) && !clean.is_empty() {
+                            set_copied_tracking.set(false);
                             set_order_id.set(clean);
                         }
                     }
@@ -101,7 +130,12 @@ pub fn OrderView() -> impl IntoView {
                     let current_id = order_id.get();
                     let labels = labels.clone();
                     let loc = locale.clone();
-                    order_resource.get().map(|result| match result {
+                    if !order_scope_is_current(auth, scope) {
+                        return None;
+                    }
+                    order_resource.get().and_then(|(id, result)| {
+                        (id == current_id).then_some(result).flatten()
+                    }).map(|result| match result {
                         Ok(Some(order)) => {
                             let steps = build_order_tracking_steps(&order.status, is_ru);
                             let status_badge_cls = order_status_badge_style(&order.status);
@@ -230,6 +264,9 @@ pub fn OrderView() -> impl IntoView {
                                                                 type="button"
                                                                 class="text-xs text-primary font-semibold hover:underline cursor-pointer"
                                                                 on:click=move |_| {
+                                                                    if !order_scope_is_current(auth, scope) {
+                                                                        return;
+                                                                    }
                                                                     set_copied_tracking.set(true);
                                                                     #[cfg(target_arch = "wasm32")]
                                                                     if let Some(win) = web_sys::window() {
@@ -342,7 +379,10 @@ pub fn OrderView() -> impl IntoView {
             // Customer Orders History view embedded below
             <div class="pt-6">
                 <OrdersHistoryView on_select_order=Callback::new(move |id: String| {
-                    set_order_id.set(id);
+                    if order_scope_is_current(auth, scope) {
+                        set_copied_tracking.set(false);
+                        set_order_id.set(id);
+                    }
                 }) />
             </div>
         </section>
@@ -353,6 +393,27 @@ pub fn OrderView() -> impl IntoView {
 pub fn OrdersHistoryView(
     #[prop(optional)] on_select_order: Option<Callback<String>>,
 ) -> impl IntoView {
+    let auth = use_context::<AuthContext>();
+    move || {
+        let auth = auth.as_ref()?;
+        let scope = auth.client_scope();
+        if !scope.is_ready() || !auth.is_authenticated() {
+            return None;
+        }
+        Some(view! {
+            <ScopedOrdersHistoryView auth=auth.clone() scope=scope on_select_order=on_select_order />
+        })
+    }
+}
+
+#[component]
+fn ScopedOrdersHistoryView(
+    auth: AuthContext,
+    scope: ClientAuthScope,
+    on_select_order: Option<Callback<String>>,
+) -> impl IntoView {
+    let credentials = StoredValue::new((auth.get_token(), auth.get_tenant()));
+    let auth = StoredValue::new(auth);
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let locale = route_context.locale.clone();
     let is_ru = locale
@@ -361,13 +422,16 @@ pub fn OrdersHistoryView(
         .unwrap_or(false);
 
     let (active_tab, set_active_tab) = signal("ALL".to_string());
-    let (refresh_nonce, _) = signal(0_u64);
-
     let orders_resource = Resource::new_blocking(
-        move || (active_tab.get(), refresh_nonce.get()),
-        move |(tab, _)| async move {
-            let status = if tab == "ALL" { None } else { Some(tab) };
-            fetch_orders(Some(1), Some(30), status).await
+        move || active_tab.get(),
+        move |tab| async move {
+            if !order_scope_is_current(auth, scope) {
+                return (tab, None);
+            }
+            let status = (tab != "ALL").then(|| tab.clone());
+            let (token, tenant) = credentials.get_value();
+            let result = fetch_orders(Some(1), Some(30), status, token, tenant).await;
+            (tab, order_scope_is_current(auth, scope).then_some(result))
         },
     );
 
@@ -408,7 +472,11 @@ pub fn OrdersHistoryView(
                                         "px-3 py-1 text-xs font-semibold rounded-lg text-muted-foreground hover:text-foreground transition cursor-pointer"
                                     }
                                 }
-                                on:click=move |_| set_active_tab.set(status_val_btn.clone())
+                                on:click=move |_| {
+                                    if order_scope_is_current(auth, scope) {
+                                        set_active_tab.set(status_val_btn.clone());
+                                    }
+                                }
                             >
                                 {label}
                             </button>
@@ -427,7 +495,12 @@ pub fn OrdersHistoryView(
                 {move || {
                     let on_select = on_select_order;
                     let loc = locale.clone();
-                    orders_resource.get().map(|res| match res {
+                    if !order_scope_is_current(auth, scope) {
+                        return None;
+                    }
+                    orders_resource.get().and_then(|(tab, result)| {
+                        (tab == active_tab.get()).then_some(result).flatten()
+                    }).map(|res| match res {
                         Ok(data) => {
                             if data.items.is_empty() {
                                 view! {
@@ -478,7 +551,11 @@ pub fn OrdersHistoryView(
                                                                 <button
                                                                     type="button"
                                                                     class="inline-flex items-center rounded-xl bg-primary/10 border border-primary/25 px-3 py-1 text-xs font-semibold text-primary hover:bg-primary/20 transition cursor-pointer"
-                                                                    on:click=move |_| cb.run(id_sel.clone())
+                                                                    on:click=move |_| {
+                                                                        if order_scope_is_current(auth, scope) {
+                                                                            cb.run(id_sel.clone());
+                                                                        }
+                                                                    }
                                                                 >
                                                                     {if is_ru { "Детали" } else { "Details" }}
                                                                 </button>
