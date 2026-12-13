@@ -150,8 +150,15 @@ The GraphQL path remains a working and supported headless contract for module-ow
 ## Canonical routing and locale
 
 - Canonical and alias state is stored in backend/domain layers, not in the storefront host.
-- Storefront uses SEO preflight before rendering a generic module page: it first reads `SeoPageContext`, and the canonical-only path remains a fallback branch.
-- All host document redirects, including SEO 301/302/307/308 and canonical fallback, are
+- Storefront admits the enabled-module projection before owner route or SEO preflight.
+  Disabled pages return the same localized private noindex 404 as unregistered pages.
+  Unregistered source URLs may still receive an explicit SEO-owned redirect.
+  Pages and canonical Forum routes reuse the admitted module projection for rendering;
+  policy-read failures return 503 before route resolution.
+  A failed SEO read on a registered page renders without SEO metadata or redirect;
+  the content-only canonical resolver is not a public redirect fallback because it
+  lacks the request channel and SEO provider visibility admission.
+- All host document redirects, including SEO 301/302/307/308 and owner canonical redirects, are
   private/no-store: their decisions depend on the current tenant, channel, locale and owner
   state. Invalid redirect status or HTTP Location values return private 503.
   Generic shell/module HTML is also private/no-store, even without a CSP nonce.

@@ -16,3 +16,5 @@ module-policy-retry = Try again
 module-policy-loading = Checking module availability…
 query-invalid-title = Invalid address
 query-invalid-description = Query parameters must be unique and within the allowed limits.
+route-not-found-title = Page not found
+route-not-found-description = The requested page is not available.

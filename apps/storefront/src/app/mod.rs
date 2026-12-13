@@ -122,6 +122,19 @@ fn StorefrontShellContent(locale: String) -> impl IntoView {
 }
 
 #[component]
+pub(crate) fn StorefrontRouteNotFound(locale: String) -> impl IntoView {
+    let (title, description) = crate::shared::local::route_not_found_strings(&locale);
+    view! {
+        <main class="container-app px-4 py-16">
+            <section role="alert" class="mx-auto max-w-3xl rounded-2xl border border-border bg-card p-8 shadow-sm">
+                <h1 class="text-3xl font-bold text-card-foreground">{title}</h1>
+                <p class="mt-3 text-sm text-muted-foreground">{description}</p>
+            </section>
+        </main>
+    }
+}
+
+#[component]
 fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl IntoView {
     let enabled_modules = use_enabled_modules().get_untracked();
     let body = match page_for_route_segment(route_segment.as_str(), Some(&enabled_modules)) {
@@ -150,28 +163,9 @@ fn StorefrontModulePageContent(locale: String, route_segment: String) -> impl In
                 .into_any()
             }
         }
-        StorefrontPageLookup::Disabled => view! {
-            <main class="container-app px-4 py-16">
-                <section class="mx-auto max-w-3xl rounded-2xl border border-border bg-card p-8 shadow-sm">
-                    <h1 class="text-3xl font-bold text-card-foreground">"Module unavailable"</h1>
-                    <p class="mt-3 text-sm text-muted-foreground">
-                        "This storefront page belongs to a module that is not enabled for the current tenant."
-                    </p>
-                </section>
-            </main>
+        StorefrontPageLookup::Disabled | StorefrontPageLookup::Missing => {
+            view! { <StorefrontRouteNotFound locale=locale.clone() /> }.into_any()
         }
-        .into_any(),
-        StorefrontPageLookup::Missing => view! {
-            <main class="container-app px-4 py-16">
-                <section class="mx-auto max-w-3xl rounded-2xl border border-border bg-card p-8 shadow-sm">
-                    <h1 class="text-3xl font-bold text-card-foreground">"Page not found"</h1>
-                    <p class="mt-3 text-sm text-muted-foreground">
-                        "The requested module page is not registered in the storefront host."
-                    </p>
-                </section>
-            </main>
-        }
-        .into_any(),
     };
 
     view! { <StorefrontLayout locale=locale body=body /> }

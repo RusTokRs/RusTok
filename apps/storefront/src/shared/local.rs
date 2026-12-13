@@ -41,6 +41,13 @@ pub fn module_policy_strings(locale: &str) -> (String, String, String) {
     )
 }
 
+pub fn route_not_found_strings(locale: &str) -> (String, String) {
+    (
+        message(locale, "route.not.found.title"),
+        message(locale, "route.not.found.description"),
+    )
+}
+
 pub fn invalid_query_strings(locale: &str) -> (String, String) {
     (
         message(locale, "query.invalid.title"),
