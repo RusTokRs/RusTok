@@ -69,6 +69,7 @@ async fn channel_lifecycle_invariants_hold_on_postgres() -> TestResult {
         verify_tenant_parent_precedes_channel_locks(&db).await?;
         verify_oauth_bind_rechecks_app_after_deactivation(&db).await?;
         verify_channel_delete_rejects_pending_oauth_cascade(&db).await?;
+        verify_oauth_unbind_rejects_pending_auth_cascade(&db).await?;
         verify_consumer_identity_write_fence(&db).await?;
         verify_binding_replay_preserves_generation(&db).await?;
         verify_policy_rule_write_order(&db).await?;
@@ -751,6 +752,98 @@ async fn verify_channel_delete_rejects_pending_oauth_cascade(
             .id,
         successor_id
     );
+    Ok(())
+}
+
+async fn verify_oauth_unbind_rejects_pending_auth_cascade(db: &DatabaseConnection) -> TestResult {
+    let tenant = Uuid::new_v4();
+    seed_tenant(db, tenant, "oauth-unbind-cascade").await?;
+    let service = ChannelService::new(db.clone());
+    let channel_id = service
+        .create_channel(CreateChannelInput {
+            tenant_id: tenant,
+            slug: "unbind".into(),
+            name: "Unbind".into(),
+            settings: None,
+        })
+        .await?
+        .id;
+    let app_id = Uuid::new_v4();
+    let other_app_id = Uuid::new_v4();
+    for (id, slug) in [(app_id, "app"), (other_app_id, "other-app")] {
+        execute(
+            db,
+            "INSERT INTO oauth_apps (id, tenant_id, name, slug) VALUES ($1, $2, 'App', $3)",
+            vec![id.into(), tenant.into(), slug.into()],
+        )
+        .await?;
+    }
+    let binding = service
+        .bind_oauth_app(
+            channel_id,
+            BindChannelOauthAppInput {
+                oauth_app_id: app_id,
+                role: None,
+            },
+        )
+        .await?;
+    let other_binding = service
+        .bind_oauth_app(
+            channel_id,
+            BindChannelOauthAppInput {
+                oauth_app_id: other_app_id,
+                role: None,
+            },
+        )
+        .await?;
+
+    // Auth can own the app before its cascade reaches the binding. The owner
+    // must reject before touching the binding or the global generation row.
+    let gate = db.begin().await?;
+    gate.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT id FROM oauth_apps WHERE id = $1 FOR UPDATE",
+        [app_id.into()],
+    ))
+    .await?
+    .ok_or("missing app")?;
+    let baseline = rustok_channel::read_resolution_invalidation_generation(db).await?;
+    let refused = tokio::time::timeout(
+        Duration::from_secs(3),
+        service.revoke_oauth_app_binding(channel_id, binding.id),
+    )
+    .await?;
+    assert!(matches!(refused, Err(ChannelError::Conflict(_))));
+    assert_eq!(rustok_channel::read_resolution_invalidation_generation(db).await?, baseline);
+    assert_eq!(service.get_channel_detail(channel_id).await?.oauth_apps.len(), 2);
+    // An unrelated binding on the same channel must not be blocked by this app.
+    let removed = tokio::time::timeout(
+        Duration::from_secs(3),
+        service.revoke_oauth_app_binding(channel_id, other_binding.id),
+    )
+    .await??;
+    assert_eq!(removed.id, other_binding.id);
+
+    gate.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE oauth_apps SET is_active = FALSE WHERE id = $1",
+        [app_id.into()],
+    ))
+    .await?;
+    gate.commit().await?;
+    // Revocation does not require an active app; only new binding writes do.
+    let removed = service.revoke_oauth_app_binding(channel_id, binding.id).await?;
+    assert_eq!(removed.id, binding.id);
+    assert!(service.get_channel_detail(channel_id).await?.oauth_apps.is_empty());
+    assert!(matches!(
+        service.revoke_oauth_app_binding(channel_id, binding.id).await,
+        Err(ChannelError::NotFound(id)) if id == binding.id
+    ));
+    assert!(db.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT id FROM oauth_apps WHERE id = $1",
+        [app_id.into()],
+    )).await?.is_some());
     Ok(())
 }
 

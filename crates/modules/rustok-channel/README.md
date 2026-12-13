@@ -168,9 +168,10 @@ OAuth predicates in policy creation and re-enablement. Retry the entire
 command, not the failed SQL statement. Unbinding remains available even after
 app deactivation. Hard Channel deletion pins existing bound OAuth parents in
 UUID order using PostgreSQL KEY SHARE NOWAIT before its first cascading write.
-It does not require active OAuth apps or delete any Auth-owned data. A pending
-Auth parent deletion or key update returns a retryable conflict without
-changing the default, generation or bindings. After Auth commits, retry the
+Individual OAuth unbinding uses the same admission on only its selected app,
+before locking the binding row. Neither operation requires active OAuth apps
+or deletes Auth-owned data. A pending Auth parent deletion or key update returns
+a retryable conflict without changing the default, generation or bindings. After Auth commits, retry the
 whole Channel command. The PostgreSQL contention regression is authored but
 not executed. These fences protect the named owner write paths; they do not
 certify arbitrary direct SQL or all cross-owner cascade orders.

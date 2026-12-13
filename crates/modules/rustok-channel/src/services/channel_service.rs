@@ -621,7 +621,7 @@ impl ChannelService {
         let txn = self.begin_lifecycle_tx(tenant_id).await?;
         let channel = Self::load_channel_for_write(&txn, tenant_id, channel_id).await?;
         let id = channel.id;
-        Self::pin_oauth_cascade_parents_for_delete(&txn, id).await?;
+        Self::pin_oauth_cascade_parents(&txn, id, None).await?;
         let successor = if channel.is_default {
             Self::lock_oldest_active_successor(&txn, tenant_id, id).await?
         } else {
@@ -1832,12 +1832,13 @@ impl ChannelService {
         Ok(to_channel_oauth_app_response(model))
     }
 
-    /// Auth can cascade into the same binding rows as Channel deletion.
-    /// Pin the FK parents before any cascade can take the resolution generation,
-    /// without waiting on an Auth deletion that may already hold that generation.
-    async fn pin_oauth_cascade_parents_for_delete(
+    /// Auth can cascade into the same binding rows as Channel deletion or unbinding.
+    /// Pin the relevant FK parents before locking child rows or changing the
+    /// resolution generation, without waiting on a competing Auth deletion.
+    async fn pin_oauth_cascade_parents(
         txn: &DatabaseTransaction,
         channel_id: Uuid,
+        binding_id: Option<Uuid>,
     ) -> ChannelResult<()> {
         let backend = txn.get_database_backend();
         if backend != DbBackend::Postgres {
@@ -1849,8 +1850,9 @@ impl ChannelService {
             "SELECT app.id FROM oauth_apps app
              JOIN channel_oauth_apps binding ON binding.oauth_app_id = app.id
              WHERE binding.channel_id = $1
+               AND ($2::uuid IS NULL OR binding.id = $2)
              ORDER BY app.id FOR KEY SHARE OF app NOWAIT",
-            [channel_id.into()],
+            [channel_id.into(), binding_id.into()],
         ))
         .await
         .map_err(|error| {
@@ -1858,7 +1860,7 @@ impl ChannelService {
                 == Some(PostgresTransactionConflict::LockUnavailable)
             {
                 ChannelError::Conflict(
-                    "An OAuth application is being removed or its identity changed. Retry the Channel deletion."
+                    "An OAuth application is being removed or its identity changed. Retry the Channel operation."
                         .into(),
                 )
             } else {
@@ -1930,6 +1932,9 @@ impl ChannelService {
             return Err(ChannelError::NotFound(binding_id));
         }
         let (txn, _) = self.begin_channel_child_write(channel_id).await?;
+        // Unlike a new binding, removal is valid for inactive/revoked apps.
+        // Pin only the selected parent, before the cascaded child row.
+        Self::pin_oauth_cascade_parents(&txn, channel_id, Some(binding_id)).await?;
         let query = channel_oauth_app::Entity::find_by_id(binding_id)
             .filter(channel_oauth_app::Column::ChannelId.eq(channel_id));
         let binding = Self::lock_channel_child_selection(&txn, query)

@@ -154,6 +154,12 @@ evidence before it can be called verified:
   check, not an OAuth app or token lifecycle; the transaction-aware Auth port
   remains follow-up work. PostgreSQL scenarios cover bind after a cascade and
   deactivation racing a bind; the SQLite owner test covers scope and role bounds.
+  Individual OAuth unbinding now pins its selected Auth parent with KEY SHARE
+  NOWAIT before locking the binding row, reusing Channel deletion's cascade
+  admission. It returns a retryable conflict without touching the generation
+  when Auth owns the parent, does not block on unrelated apps, and still
+  removes inactive-app bindings without deleting Auth data. The PostgreSQL
+  regression is authored, not executed.
   Exact module and OAuth binding replays now return the locked existing row
   without executing an UPSERT or advancing the durable resolution generation.
   Omitted module settings preserve the existing document; explicit equal
