@@ -60,7 +60,9 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
             Callback::new(|_| None),
         )
     });
-    let cycle = Memo::new(move |_| BuyerQuoteCycle {
+    // Read the current owner generations at every admission/settlement,
+    // rather than trusting a cached cycle between reactive evaluations.
+    let cycle = Signal::derive(move || BuyerQuoteCycle {
         input: generation.get(),
         scope: cart.generation(),
         capability: cart.capability_generation(),
@@ -70,7 +72,8 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
         move || {
             (
                 if generation.get() < u64::MAX
-                    && (cfg!(feature = "ssr") || cart.quote_context_ready())
+                    && ((!cfg!(target_arch = "wasm32") && cfg!(feature = "ssr"))
+                        || cart.quote_context_ready())
                 {
                     snapshot.with_value(|snapshot| {
                         buyer::quote_request(&snapshot.product, &input.get())
@@ -109,13 +112,18 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
             }
         },
     );
-    let view_model = Memo::new(move |_| {
+    let view_model = Signal::derive(move || {
+        let observation = if !cfg!(target_arch = "wasm32") || cart.quote_context_ready() {
+            quote.get().flatten()
+        } else {
+            None
+        };
         snapshot.with_value(|snapshot| {
             buyer::build_view(
                 &snapshot.product,
                 &input.get(),
                 cycle.get(),
-                quote.get().flatten().as_ref(),
+                observation.as_ref(),
                 snapshot.route.locale.as_deref(),
             )
         })
@@ -136,15 +144,18 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
         let selection_cycle = cycle.get();
         if interactive.get() && cart.quote_context_ready() {
             let saved = cart.persist_selection(href.clone());
-            let still_current = cycle.try_get_untracked() == Some(selection_cycle)
-                && cart.quote_context_ready_untracked();
-            // The host callback may synchronously dispose this Product owner.
-            let _disposed = link_error.try_set(saved.is_none() || !still_current);
-            let _disposed = saved_href.try_set(
-                saved
-                    .filter(|_| still_current)
-                    .map(|actual| (selection_cycle, href, actual)),
-            );
+            if cycle.try_get_untracked() != Some(selection_cycle)
+                || !cart.quote_context_ready_untracked()
+            {
+                // A synchronous host callback can retire or dispose the
+                // owner; do not publish its old URL or feedback.
+                return;
+            }
+            let _disposed = link_error.try_set(saved.is_none());
+            let _disposed = saved_href.try_set(saved.map(|actual| (selection_cycle, href, actual)));
+        } else {
+            let _disposed = link_error.try_set(false);
+            let _disposed = saved_href.try_set(None);
         }
     });
     let locked = Signal::derive(move || !interactive.get() || cart.busy.try_get().unwrap_or(true));
@@ -222,6 +233,8 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
                     request.locale,
                 )
                 .await
+                && cycle.try_get_untracked() == Some(submitted_cycle)
+                && cart.quote_context_ready_untracked()
             {
                 let _disposed = added_cycle.try_set(Some(submitted_cycle));
             }
@@ -266,7 +279,7 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
                         .map(|notice| view! { <Alert>{notice}</Alert> })
                 }
             }}
-            {move || link_error.get().then(|| view! { <Alert>{labels.get_value().link_error}</Alert> })}
+            {move || (cart.quote_context_ready() && link_error.get()).then(|| view! { <Alert>{labels.get_value().link_error}</Alert> })}
             <div class="flex flex-wrap gap-2">
                 <Button on_click=Box::new(add) disabled=purchase_disabled loading=Signal::derive(move || cart.busy.try_get().unwrap_or(true))>{labels.get_value().add}</Button>
                 {move || view_model.get().unavailable.then(|| view! { <Button variant=ButtonVariant::Outline disabled=locked on_click=Box::new(move || generation.update(|value| *value = value.saturating_add(1)))>{labels.get_value().retry}</Button> })}

@@ -516,8 +516,14 @@ even on an unbound Admin provider. A retired foreign logout target is discarded.
 Blog discussion scopes its action, reply target and composer subtree to the
 rendered Auth generation; ambiguous command IDs remain in the mount-local
 actor/payload journal. A failed-switch source regression is authored, unrun.
-Full consumer isolation, mounted account switching and draft lifecycle verification
-remain open. Direct 401 remains distinct from verified native absence; late noncooperating
+Consumer source hardening now includes generation-keyed Reactions bindings with
+direct Auth owner admission and no unverified-to-guest downgrade; Cart retires
+private projections without discarding pending checkpoints or operation guards;
+Product fences quote display and late selection/add receipts with live owner
+generations; Fly's Leptos counter cache is cleared on Auth/tenant and browser
+lifecycle events. Source regressions for Reactions, Cart and Fly are authored,
+unrun. Full consumer isolation (including other Fly provider actions), mounted
+account switching and draft lifecycle verification remain open. Direct 401 remains distinct from verified native absence; late noncooperating
 cookie delivery, SSR navigation and mounted multi-tab CSR/hydrate verification
 remain open.
 Expected-lineage admission is source-wired for raw/cookie REST refresh/logout
