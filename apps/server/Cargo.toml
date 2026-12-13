@@ -86,9 +86,9 @@ native-composition-opt-ins = [
     "mod-marketplace",
 ]
 redis-cache = []
-embed-admin = ["dep:rustok-admin", "embed-admin-assets", "richtext-assets"]
+embed-admin = ["dep:rustok-admin", "dep:leptos", "dep:leptos_axum", "embed-admin-assets", "richtext-assets"]
 embed-admin-assets = ["dep:rust-embed"]
-embed-storefront = ["dep:rustok-storefront"]
+embed-storefront = ["dep:rustok-storefront", "dep:leptos", "dep:leptos_axum"]
 richtext-assets = ["mod-content", "rustok-content/richtext-assets"]
 blog-comment-assets = [
     "embed-storefront",
@@ -174,7 +174,7 @@ mod-digiseller_connector = ["mod-digital_key", "dep:rustok-digiseller-connector"
 libc.workspace = true
 rustok-core = { workspace = true, features = ["redis-cache", "server"] }
 rustok-modules.workspace = true
-rustok-sandbox = { workspace = true, features = ["rhai", "wasm-component"] }
+rustok-sandbox = { workspace = true, features = ["wasm-component"] }
 rustok-sandbox-transport.workspace = true
 rustok-verification-transport = { path = "../../crates/workers/rustok-verification-transport" }
 rustok-worker-transport.workspace = true
@@ -250,8 +250,8 @@ rustok-media-ports = { workspace = true, optional = true, features = ["grpc-clie
 rustok-translation-targets = { workspace = true, optional = true }
 rustok-translation = { workspace = true, optional = true }
 rustok-seo       = { workspace = true, optional = true, features = ["server"] }
-rustok-index.workspace = true
-rustok-index-admin = { path = "../../crates/modules/rustok-index/admin", default-features = false, features = ["ssr"] }
+rustok-index = { workspace = true, features = ["admin-http"] }
+rustok-index-ports.workspace = true
 rustok-search = { workspace = true, features = ["graphql"] }
 rustok-tenant.workspace = true
 rustok-rbac = { workspace = true, features = ["graphql"] }
@@ -278,8 +278,8 @@ http-body.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
 tower = { workspace = true, features = ["limit"] }
-leptos.workspace = true
-leptos_axum.workspace = true
+leptos = { workspace = true, optional = true }
+leptos_axum = { workspace = true, optional = true }
 axum-extra = { version = "0.12", features = ["typed-header"] }
 sea-orm.workspace = true
 async-graphql = { workspace = true, features = ["dataloader"] }
@@ -298,7 +298,6 @@ async-trait.workspace = true
 thiserror.workspace = true
 anyhow.workspace = true
 hex.workspace = true
-rhai = { workspace = true, features = ["sync", "metadata"] }
 sha2.workspace = true
 moka = { workspace = true, features = ["future"] }
 once_cell.workspace = true
@@ -333,6 +332,9 @@ rustok-digiseller-connector = { workspace = true, optional = true }
 rustok-digital-key = { workspace = true, optional = true, features = ["server"] }
 
 [dev-dependencies]
+leptos.workspace = true
+leptos_axum.workspace = true
+rustok-index-admin = { path = "../../crates/modules/rustok-index/admin", default-features = false, features = ["ssr"] }
 rustok-module-build-dispatcher = { path = "../../crates/workers/rustok-module-build-dispatcher" }
 hyper = { workspace = true, features = ["client"] }
 # Raw owner-store fixture methods are available only to tests.

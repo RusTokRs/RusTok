@@ -94,16 +94,17 @@ pub use mcp::{McpClientAdapter, ToolExecutionResult, ToolSourceLineage};
 pub use metrics::{AiMetricBucket, AiRuntimeMetricsSnapshot};
 #[cfg(feature = "migrations")]
 pub use migrations::AiMigrationSource;
+#[cfg(feature = "server")]
+pub use model::AiAlloyTaskInput;
 pub use model::{
-    AgentPromptTemplateEvidence, AgentUsageEvidence, AiAlloyTaskInput, AiBlogDraftTaskInput,
-    AiImageAssetTaskInput, AiProductCopyTaskInput, AiProviderConfig, AiRunDecisionTrace,
-    AiRunRequest, ChatMessage, ChatMessageRole, DirectExecutionTarget, ExecutionMode,
-    ExecutionOverride, PendingApproval, ProviderCapability, ProviderChatRequest,
-    ProviderChatResponse, ProviderImageRequest, ProviderImageResponse, ProviderStreamEmitter,
-    ProviderStreamEvent, ProviderStructuredRequest, ProviderStructuredResponse, ProviderTestResult,
-    ProviderUsage, ProviderUsagePolicy, RuntimeOutcome, RuntimeRequest, TaskProfile, ToolCall,
-    ToolDefinition, ToolOperationClass, ToolPolicyEvidence, ToolTrace,
-    default_provider_capabilities,
+    AgentPromptTemplateEvidence, AgentUsageEvidence, AiBlogDraftTaskInput, AiImageAssetTaskInput,
+    AiProductCopyTaskInput, AiProviderConfig, AiRunDecisionTrace, AiRunRequest, ChatMessage,
+    ChatMessageRole, DirectExecutionTarget, ExecutionMode, ExecutionOverride, PendingApproval,
+    ProviderCapability, ProviderChatRequest, ProviderChatResponse, ProviderImageRequest,
+    ProviderImageResponse, ProviderStreamEmitter, ProviderStreamEvent, ProviderStructuredRequest,
+    ProviderStructuredResponse, ProviderTestResult, ProviderUsage, ProviderUsagePolicy,
+    RuntimeOutcome, RuntimeRequest, TaskProfile, ToolCall, ToolDefinition, ToolOperationClass,
+    ToolPolicyEvidence, ToolTrace, default_provider_capabilities,
 };
 pub use policy::ToolExecutionPolicy;
 pub use ports::{

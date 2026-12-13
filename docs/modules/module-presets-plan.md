@@ -62,6 +62,12 @@ disposable PostgreSQL acceptance pilot is separate and runs on Linux.
   toggle on the same Digital Case server. The consolidated local PostgreSQL
   run passed on `cd54fd3ca3`, using the previously built Core and project
   binaries with identical manifest contents.
+  A fresh Linux dev build of both profiles from `ff86482939` also
+  passed the consolidated pilot: 13 and 17 registered modules, restart,
+  DigiSeller toggle, synthetic key issuance and one Accounting posting on
+  replay. Core's separate exact-binary probe passed the loss-and-recovery
+  scenario; aggregate readiness remained degraded. None of these checks
+  invokes stock installer apply.
 
 - [x] **Business flow through the API:** import synthetic keys, issue a unit and
   verify immutable Accounting posting on replay. The two-profile acceptance
@@ -207,7 +213,9 @@ GraphQL surfaces, authentication bypass for protocol credentials, and
 artifact capability registration are omitted together. Readiness uses the
 same advertised capability set. Alloy then also resolves to migrations
 only in the reduced profiles; regular MCP authoring still enables the Alloy
-runtime.
+runtime. The reduced server talks to the isolated Rhai worker without linking
+the Rhai engine. The pilot checks that the engine stays out of both server
+dependency graphs, including build dependencies.
 
 Flex stays one owner. Historical migration consumers enable only
 `migrations`; the host selects the shared `attached` capability used for
@@ -215,6 +223,56 @@ existing donor fields. Only `mod-flex` selects the standalone server,
 generic Flex API surface and standalone service adapters. The pilot graph
 allows exactly `attached,migrations` when Flex is not selected. None of
 these checks replaces the consolidated PostgreSQL acceptance run.
+
+### Reduced server Cargo dependency inventory
+
+Run `python scripts/verify/verify-digital-keys-pilot.py --dependency-audit TARGET`
+with `x86_64-unknown-linux-gnu` and `x86_64-pc-windows-msvc`. The JSON lists
+resolved package versions and feature sets, including build dependencies but
+excluding the separate node-agent and test graphs. The command exits nonzero
+on forbidden edges, but still prints the inventory. Historical migration
+membership is independent of enabling an optional module runtime.
+
+| Dependency family | Current owner and isolation boundary |
+| --- | --- |
+| Rhai and AI/Alloy integration | Absent from both reduced server graphs. The remote Rhai transport stays, and AI selects its Alloy integration only with the server runtime. |
+| AWS Secrets Manager/SSO, Azure Key Vault, GCP Secret Manager | Absent from both reduced server graphs. AI server selects the secret provider SDKs explicitly; the neutral registry and its local/remote resolvers still work without them. This is separate from S3 object storage. |
+| Digital Key tabular formats | CSV and spreadsheet parsing are owned by Digital Key import. The schema contribution alone adds neither. |
+| Media/image codecs | Media enables resize, AVIF, WebP and other image formats. They are exclusive to Digital Case in this comparison, not to Core. Removing Media from that preset would change its current four-module contract. |
+| Index Leptos | The Index JSON routes now mount through Axum. The headless server graph excludes Leptos, while embedded and standalone Leptos hosts retain it. |
+| Iggy SDK | Events `profile-control` still selects broker worker/publisher and the Outbox bridge although default delivery runs through Outbox. Keep the mandatory connector contract and put broker-specific runtime code behind the explicit broker selection. |
+| Wasmtime/Cranelift | The host's artifact runtime registers an in-process component executor, independently of the preset's native modules. Separating this requires a reviewed execution/admission boundary, not pretending to support WASM without an executor. |
+| SQLite | Workspace SeaORM and migration features enable it alongside PostgreSQL. Dev/test and compatibility paths still use it. Do not remove it globally to slim down the production server. |
+
+On `ff86482939` plus the local Rhai cleanup, the graphs contained 840/924
+package versions (Core/Digital Case) on Linux and 843/927 on Windows. After
+isolating cloud secrets and AI/Alloy, the same counts are 793/877 and 794/878.
+The 84 Digital Case additions on each target are reachable through the four
+selected owners. On Windows the feature-graph-only comparison resolves 808
+packages for Core + Digital Key + Accounting, 809 with DigiSeller, and 878
+with Media. Keep Media in Digital Case. An isolated `mod-media` comparison
+on both targets shows 69 additions: the Media port crate without gRPC and 68
+packages reachable from Media's image processing libraries. The other domain
+modules and their feature sets are unchanged. The comparison is not runtime
+evidence for a new preset.
+
+Native package validation and the Cargo graph checks do not prove successful
+linking or runtime acceptance. Verify those separately on the exact binaries.
+
+### Headless Index transport boundary
+
+The four `POST /api/fn/index/*` JSON endpoints (bootstrap, trigger-replay,
+cancel-job and retry-job) now mount directly in the server's Axum router.
+The standalone Leptos admin still relays the same contract to its configured
+API origin. CSR uses the bootstrap endpoint for diagnostics and GraphQL for
+commands. Embedded Leptos keeps the generic dispatcher and the registered
+credential-route limits. The UI relay, embedded entry point and Axum
+transport use shared wire types and Index-owned operations; admission,
+tenant scope, permission checks and replay stop remain in force.
+
+The reduced Cargo graphs exclude Leptos and all UI hosts on Linux and
+Windows. Link and test the exact builds separately; the pilot checks the
+authenticated Index snapshot and denies an anonymous request over HTTP.
 
 ### Events transport dependency map
 
@@ -233,6 +291,23 @@ both pilot profiles before starting any server build.
 | Profile changes and recovery | [delivery settings](../../apps/server/src/services/event_delivery_settings_service.rs) → Events retirement and [journal rebind](../../apps/server/src/services/journal_rebind_preflight.rs) | Keep the durable profile and integration state; use the connector for broker-specific operations. Never silently redirect an admitted Iggy route to Outbox. |
 | Broker consumers and diagnostics | [Forum search](../../apps/server/src/services/forum_search_contract_consumer.rs), [Social Graph index](../../apps/server/src/services/social_graph_index_worker.rs), and [DLQ observer](../../apps/server/src/services/event_dlq_duplicate_alert_observer.rs) | Preserve owner handlers and evidence; start broker cursor drivers only for an admitted broker route. Keep SQL queue health separate from Iggy health. |
 | Configuration and admin | [Iggy settings](../../apps/server/src/services/iggy_connector_settings_service.rs), connector control and GraphQL status | Expose neutral Events state in Core; broker settings and readiness are optional adapter operations. |
+
+The dependency audit verifies both feature paths on Linux and Windows.
+`profile-read,outbox-worker` and connector `migrations` resolve without the
+broker SDK; full `profile-control` and connector `iggy,migrations` retain it.
+The full Events adapter resolves 93 additional package versions on Linux and
+98 on Windows compared with its isolated Outbox feature selection. These are
+adapter-graph counts, not expected reductions in the complete server.
+The disposable pilot verifies that a successful login commits exactly one
+`user.logged_in` row to SQL Outbox without a broker.
+
+To use this boundary in the server, separate runtime availability from
+mandatory connector membership and preserve the stored configuration.
+Do not select Outbox from the absence of a driver: deny startup of a database
+pinned to an initialized unretired journal or an unsupported persisted
+profile, and deny switching to a backend the binary cannot run. Keep the
+full server's existing lazy broker startup and reverse-drain safety. Verify
+both deployment modes before changing either stock composition.
 
 The host startup now separates broker-only setup into
 [`event_transport_factory/iggy.rs`](../../apps/server/src/services/event_transport_factory/iggy.rs).

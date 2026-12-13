@@ -13,9 +13,11 @@ values for at most 60 seconds and can be invalidated after profile changes or ro
 owners do not need to unwrap secret material into an ordinary `String`.
 
 Built-in resolvers cover environment variables, mounted files, Vault (token or
-Kubernetes auth), Kubernetes Secrets, AWS Secrets Manager via the default AWS
-credential chain, GCP Secret Manager via ADC, and Azure Key Vault via workload,
-managed, or developer identity selection. Resolver endpoints, namespaces,
+Kubernetes auth) and Kubernetes Secrets. The opt-in `cloud-providers` feature adds
+AWS Secrets Manager via the default AWS credential chain, GCP Secret Manager
+via ADC, and Azure Key Vault via workload, managed, or developer identity
+selection. AI server runtime selects the feature; the neutral registry and
+AI migration inventory do not. Resolver endpoints, namespaces,
 projects, vault names, identities, and access policies are constructor-only
 server configuration.
 

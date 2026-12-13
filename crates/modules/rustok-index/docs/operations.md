@@ -52,7 +52,10 @@ Replay retains its last checkpoint. Reconciliation restarts the configured passe
 `NotFailed` and `ScopeUnavailable` are not successful requeues. The Cancel control targets
 replay only. Both run transports honor the host's graceful stop at durable safe points.
 
-The snapshot requires `settings:read`. Native browser requests use `AuthorizedBrowserClient`
+The snapshot requires `settings:read`. The server mounts the four Index
+JSON routes directly in Axum, including in a headless build. The native
+route types and paths are shared with the Leptos client, and both entry
+points use the same Index-owned operations. Native browser requests use `AuthorizedBrowserClient`
 with bearer and tenant headers. Standalone SSR relays to the admin host's configured API
 origin; the backend validates the bearer and tenant. Relay requests do not rotate the
 standalone host's SSR refresh cookie. Trunk CSR sends commands through `/api/graphql`, not
