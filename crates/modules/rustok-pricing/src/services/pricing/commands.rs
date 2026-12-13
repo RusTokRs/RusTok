@@ -218,8 +218,13 @@ impl PricingService {
         }
         let txn = self.db.begin().await?;
         let price_list = resolve_active_price_list_tx(&txn, tenant_id, price_list_id).await?;
-        let channel_slug = normalize_channel_slug(channel_slug.as_deref());
-        validate_channel_scope_in_tx(&txn, tenant_id, channel_id, channel_slug.as_deref()).await?;
+        let (channel_id, channel_slug) =
+            match resolve_channel_scope_in_tx(&txn, tenant_id, channel_id, channel_slug.as_deref())
+                .await?
+            {
+                Some((id, slug)) => (Some(id), Some(slug)),
+                None => (None, None),
+            };
 
         let mut active_price_list: entities::price_list::ActiveModel = price_list.clone().into();
         active_price_list.channel_id = Set(channel_id);

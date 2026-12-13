@@ -214,6 +214,18 @@ other channels remain distinct. Price-list overrides retain their exact
 inherited scope. Historical duplicates are not automatically merged.
 Focused regression sources are authored, not executed.
 
+Price-list creation and explicit scope changes resolve the supplied Channel
+selector through the existing Channel owner in the Pricing transaction.
+ID-only or slug-only authoring persists the resolved UUID and canonical slug
+as a pair; a missing, foreign or contradictory selector is rejected before
+mutating the list, its overrides or the localized-copy journal. An explicit
+unscoped list still stores two NULLs. Existing price-list scopes are not
+rewritten by migration. A newly authored paired scope cannot silently match a
+new Channel UUID merely because its slug was reused after deletion. This is
+admission at write time, not a foreign-key cascade or a permanent Channel
+existence guarantee. Source regressions cover owner admission and scope
+propagation; execution remains pending.
+
 Direct embedded Pricing base-price authoring advances the Product-owned Variant
 predecessor using its co-located transaction seam; the exact PriceUpdated envelope
 causes the corresponding Variant Index refresh. Batch writes advance once after

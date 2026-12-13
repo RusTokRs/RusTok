@@ -304,8 +304,8 @@ async fn test_set_price_list_scope_propagates_to_existing_override_rows() {
             tenant_id,
             actor_id,
             price_list_id,
-            Some(channel_id),
-            Some("web-store".to_string()),
+            None,
+            Some(" Web-Store ".to_string()),
         )
         .await
         .unwrap();
@@ -477,4 +477,61 @@ async fn test_scoped_price_list_rule_projection_returns_saved_rule_and_refuses_r
         .unwrap();
     assert_eq!(cleared.rule_kind, None);
     assert_eq!(cleared.adjustment_percent, None);
+}
+
+#[tokio::test]
+async fn price_list_owner_admits_channel_identity_before_writing() {
+    use rustok_pricing::{
+        CreatePriceListOwnerInput, PriceListOwnerService, PriceListOwnerTranslationInput,
+    };
+
+    let (db, _, _) = setup().await;
+    let tenant_id = Uuid::new_v4();
+    let channel_id = Uuid::new_v4();
+    let foreign_channel_id = Uuid::new_v4();
+    seed_pricing_channel(&db, tenant_id, channel_id, "web-store").await;
+    seed_pricing_channel(&db, Uuid::new_v4(), foreign_channel_id, "foreign").await;
+    let owner = PriceListOwnerService::new(db.clone());
+    let input = |channel_id, channel_slug: Option<&str>| CreatePriceListOwnerInput {
+        translations: vec![PriceListOwnerTranslationInput {
+            locale: "en".into(),
+            name: "Scoped list".into(),
+            description: None,
+        }],
+        list_type: "sale".into(),
+        status: "active".into(),
+        channel_id,
+        channel_slug: channel_slug.map(str::to_owned),
+        starts_at: None,
+        ends_at: None,
+    };
+
+    for invalid in [
+        input(Some(foreign_channel_id), None),
+        input(Some(Uuid::new_v4()), None),
+        input(None, Some("missing")),
+        input(Some(channel_id), Some("foreign")),
+    ] {
+        assert!(matches!(
+            owner.create_price_list(tenant_id, invalid).await,
+            Err(CommerceError::Validation(_))
+        ));
+    }
+    assert_eq!(
+        entities::price_list::Entity::find()
+            .filter(entities::price_list::Column::TenantId.eq(tenant_id))
+            .count(&db)
+            .await
+            .unwrap(),
+        0
+    );
+
+    for valid in [
+        input(Some(channel_id), None),
+        input(None, Some(" Web-Store ")),
+    ] {
+        let saved = owner.create_price_list(tenant_id, valid).await.unwrap();
+        assert_eq!(saved.channel_id, Some(channel_id));
+        assert_eq!(saved.channel_slug.as_deref(), Some("web-store"));
+    }
 }
