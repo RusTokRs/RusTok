@@ -2,8 +2,9 @@
 use super::ServerAuthSnapshot;
 use crate::core::{ADMIN_REFRESH_COOKIE, RefreshCredential, inspect_refresh_cookie_headers};
 use axum::{
-    http::{HeaderMap, HeaderValue, Method, header},
-    response::Response,
+    Form,
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
+    response::{IntoResponse, Redirect, Response},
 };
 use leptos::prelude::{ServerFnError, use_context};
 
@@ -81,6 +82,59 @@ fn is_same_origin_form(headers: &HeaderMap) -> bool {
         && single("sec-fetch-site", "same-origin")
         && single("sec-fetch-mode", "navigate")
         && single("sec-fetch-dest", "document")
+}
+
+/// The standalone host mounts this owner handler without exchanging a refresh
+/// snapshot. A session UUID is a precondition, not authority.
+pub const ADMIN_SIGN_OUT_FORM_PATH: &str = "/api/admin/auth/sign-out";
+pub const ADMIN_SIGN_OUT_FORM_LIMIT: usize = 1024;
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AdminSignOutForm {
+    tenant: String,
+    expected_session_id: String,
+}
+
+/// Native document logout uses the same confirmed revocation as the Auth RPC.
+/// An unconfirmed outcome never clears the cookie or redirects to sign-in.
+pub async fn admin_sign_out_form(headers: HeaderMap, Form(form): Form<AdminSignOutForm>) -> Response {
+    if !is_same_origin_form(&headers) {
+        return logout_form_failure(StatusCode::FORBIDDEN);
+    }
+    if !crate::core::canonical_session_id(&form.expected_session_id) {
+        return logout_form_failure(StatusCode::BAD_REQUEST);
+    }
+    let Ok(mut deletion) = HeaderValue::from_str(&crate::core::clear_refresh_cookie_header(
+        crate::transport::cookie_request_is_secure(&headers),
+    )) else {
+        return logout_form_failure(StatusCode::INTERNAL_SERVER_ERROR);
+    };
+    deletion.set_sensitive(true);
+    if crate::transport::revoke_cookie_session(
+        &headers,
+        &form.tenant,
+        Some(&form.expected_session_id),
+    )
+    .await
+    .is_err()
+    {
+        return logout_form_failure(StatusCode::BAD_GATEWAY);
+    }
+    let mut response = Redirect::to("/login").into_response();
+    response.headers_mut().append(header::SET_COOKIE, deletion);
+    mark_private(&mut response);
+    response
+}
+
+fn logout_form_failure(status: StatusCode) -> Response {
+    let mut response = (
+        status,
+        "Sign-out could not be confirmed. The session may still be active. Return to the admin and try again.",
+    )
+        .into_response();
+    mark_private(&mut response);
+    response
 }
 
 /// Admit a plain HTML form on the standalone host. Browser Fetch Metadata
@@ -211,6 +265,54 @@ mod tests {
         headers.append("sec-fetch-site", HeaderValue::from_static("same-origin"));
         assert!(!is_same_origin_form(&headers));
     }
+    #[tokio::test]
+    async fn document_logout_rejects_unsafe_or_unconfirmed_requests_without_clearing() {
+        let valid_id = "a1111111-1111-4111-8111-111111111111";
+        let mut headers = HeaderMap::new();
+        headers.insert("sec-fetch-mode", HeaderValue::from_static("navigate"));
+        headers.insert("sec-fetch-dest", HeaderValue::from_static("document"));
+        for (site, id, expected) in [
+            ("cross-site", valid_id, StatusCode::FORBIDDEN),
+            ("same-origin", "invalid", StatusCode::BAD_REQUEST),
+            // A missing cookie does not confirm revocation of this session.
+            ("same-origin", valid_id, StatusCode::BAD_GATEWAY),
+        ] {
+            headers.insert("sec-fetch-site", HeaderValue::from_str(site).unwrap());
+            let response = admin_sign_out_form(
+                headers.clone(),
+                Form(AdminSignOutForm {
+                    tenant: "shop".into(),
+                    expected_session_id: id.into(),
+                }),
+            )
+            .await;
+            assert_eq!(response.status(), expected);
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "private, no-store");
+            assert!(!response.headers().contains_key(header::SET_COOKIE));
+            assert!(!response.headers().contains_key(header::LOCATION));
+        }
+        headers.insert(
+            header::COOKIE,
+            HeaderValue::from_str(&format!(
+                "{ADMIN_REFRESH_COOKIE}=other.{}.{}",
+                "a1".repeat(32),
+                "b2".repeat(32)
+            ))
+            .unwrap(),
+        );
+        let response = admin_sign_out_form(
+            headers,
+            Form(AdminSignOutForm {
+                tenant: "shop".into(),
+                expected_session_id: valid_id.into(),
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+        assert!(!response.headers().contains_key(header::SET_COOKIE));
+        assert!(!response.headers().contains_key(header::LOCATION));
+    }
+
     #[test]
     fn cookie_rpc_requires_exactly_one_same_origin_fetch_site() {
         let mut headers = HeaderMap::new();

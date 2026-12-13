@@ -33,7 +33,10 @@ async fn main() {
         validate_admin_security_profile,
     };
     use rustok_auth_ui::model::AuthError;
-    use rustok_auth_ui::ui::leptos::{ServerAuthSnapshot, provide_server_auth_snapshot};
+    use rustok_auth_ui::ui::leptos::{
+        ServerAuthSnapshot, provide_server_auth_snapshot,
+        ssr::{ADMIN_SIGN_OUT_FORM_LIMIT, ADMIN_SIGN_OUT_FORM_PATH, admin_sign_out_form},
+    };
     use rustok_pages_admin::{
         BrowserIntentEnvelope, DOCUMENT_LOCALE_QUERY_KEY, DraftSessionOwner, FLY_CSRF_HEADER_NAME,
         PagesBrowserIntentAccessError, PagesBrowserIntentProblem, PagesBrowserIntentResponse,
@@ -497,6 +500,10 @@ async fn main() {
     );
     let application = Router::new()
         .route("/health", get(|| async { StatusCode::OK }))
+        .route(
+            ADMIN_SIGN_OUT_FORM_PATH,
+            post(admin_sign_out_form).layer(DefaultBodyLimit::max(ADMIN_SIGN_OUT_FORM_LIMIT)),
+        )
         .route(
             "/api/admin/pages/{page_id}/builder/intents",
             post(page_builder_intent),

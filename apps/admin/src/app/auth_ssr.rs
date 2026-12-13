@@ -7,8 +7,8 @@ use axum::{
 use rustok_auth_ui::ui::leptos::{
     ServerAuthSnapshot,
     ssr::{
-        SnapshotTenant, apply_snapshot_cookie, is_document_navigation, is_non_speculative_get,
-        is_same_origin_rpc, mark_private, verified_snapshot_from_headers,
+        ADMIN_SIGN_OUT_FORM_PATH, SnapshotTenant, apply_snapshot_cookie, is_document_navigation,
+        is_non_speculative_get, is_same_origin_rpc, mark_private, verified_snapshot_from_headers,
     },
 };
 
@@ -55,9 +55,9 @@ pub fn bearer_tenant_slug_from_headers(headers: &HeaderMap) -> Option<String> {
     Some(value.to_string())
 }
 
-/// Auth-owned server functions consume and update the browser cookie themselves.
+/// Auth-owned RPCs and the standalone sign-out form manage the cookie themselves.
 fn auth_function_owns_cookie(path: &str) -> bool {
-    path.starts_with("/api/fn/auth/")
+    path.starts_with("/api/fn/auth/") || path == ADMIN_SIGN_OUT_FORM_PATH
 }
 
 /// The GraphQL relay forwards the explicit token and tenant in its request body.
@@ -133,13 +133,18 @@ pub async fn verify_auth_snapshot(mut request: Request<Body>, next: Next) -> Res
     // Auth functions must not race a second middleware exchange or append an
     // obsolete cookie after the function issued or cleared its own credential.
     if auth_function_owns_cookie(request.uri().path()) {
+        let document_logout = request.uri().path() == ADMIN_SIGN_OUT_FORM_PATH;
         request
             .extensions_mut()
             .insert(ServerAuthSnapshot::default());
         let mut response = next.run(request).await;
-        response
-            .headers_mut()
-            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        if document_logout {
+            mark_private(&mut response);
+        } else {
+            response
+                .headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        }
         return response;
     }
     let explicit_relay = is_explicit_graphql_relay(request.uri().path());
@@ -278,6 +283,7 @@ mod tests {
             "/api/fn/auth/sign-up",
             "/api/fn/auth/sign-out",
             "/api/fn/auth/refresh-token",
+            ADMIN_SIGN_OUT_FORM_PATH,
         ] {
             assert!(auth_function_owns_cookie(path));
         }
@@ -285,6 +291,66 @@ mod tests {
             "/api/admin/pages/1/builder/intents"
         ));
         assert!(!auth_function_owns_cookie("/dashboard"));
+        assert!(!auth_function_owns_cookie("/api/admin/auth/sign-out-other"));
+        let mut headers = HeaderMap::new();
+        headers.insert("sec-fetch-site", HeaderValue::from_static("same-origin"));
+        assert!(!request_needs_snapshot(
+            &Method::POST,
+            ADMIN_SIGN_OUT_FORM_PATH,
+            &headers
+        ));
+    }
+
+    #[tokio::test]
+    async fn document_logout_route_rejects_foreign_and_ambiguous_forms() {
+        use axum::{Router, middleware, routing::post};
+        use rustok_auth_ui::ui::leptos::ssr::admin_sign_out_form;
+        use tower::ServiceExt;
+
+        let app = Router::new()
+            .route(ADMIN_SIGN_OUT_FORM_PATH, post(admin_sign_out_form))
+            .layer(middleware::from_fn(verify_auth_snapshot));
+        let id = "a1111111-1111-4111-8111-111111111111";
+        for (site, body, status) in [
+            (
+                "cross-site",
+                format!("tenant=shop&expected_session_id={id}"),
+                axum::http::StatusCode::FORBIDDEN,
+            ),
+            (
+                "same-origin",
+                format!("tenant=shop&tenant=other&expected_session_id={id}"),
+                axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+            ),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(Method::POST)
+                        .uri(ADMIN_SIGN_OUT_FORM_PATH)
+                        .header("sec-fetch-site", site)
+                        .header("sec-fetch-mode", "navigate")
+                        .header("sec-fetch-dest", "document")
+                        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                        .body(Body::from(body))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            // The extractor can choose 400 or 422 for invalid form data.
+            if site == "same-origin" {
+                assert!(matches!(
+                    response.status(),
+                    axum::http::StatusCode::BAD_REQUEST | axum::http::StatusCode::UNPROCESSABLE_ENTITY
+                ));
+            } else {
+                assert_eq!(response.status(), status);
+            }
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "private, no-store");
+            assert!(!response.headers().contains_key(header::SET_COOKIE));
+            assert!(!response.headers().contains_key(header::LOCATION));
+        }
     }
 
     #[test]

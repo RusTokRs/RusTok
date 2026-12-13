@@ -394,6 +394,15 @@ forwarding metadata. All cookie-bearing responses are private/no-store; local HT
 development does not force `Secure` and never removes an existing attribute.
 Explicit Page Builder preview/intents and cookie-consuming native POST calls
 retain snapshot admission; explicit bearer requests never exchange the cookie.
+The account menu uses a native disclosure in every profile. Standalone logout
+posts the rendered tenant and expected session UUID to the Auth-owned document
+handler. It admits only same-origin document forms, does not exchange the
+refresh cookie in middleware, and clears it with a 303 to sign-in only after
+the Auth owner confirms revocation. Rejected or unconfirmed requests are
+private/no-store, preserve the cookie, and report failure. The form contains
+no bearer or refresh token. Embedded/CSR logout retains the Auth client
+transition and its browser fence. Mounted browser verification remains pending.
+
 The `/api/fn/admin/graphql` relay uses only its explicit request-body token and tenant,
 never exchanges the ambient refresh cookie, and returns private/no-store responses
 without validators even when the upstream response is anonymous.

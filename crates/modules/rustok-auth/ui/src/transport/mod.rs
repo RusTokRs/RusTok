@@ -5,7 +5,7 @@ mod cookie_adapter;
 mod graphql_adapter;
 mod native_server_adapter;
 #[cfg(feature = "ssr")]
-pub(crate) use native_server_adapter::cookie_request_is_secure;
+pub(crate) use native_server_adapter::{cookie_request_is_secure, revoke_cookie_session};
 
 use rustok_ui_transport::UiTransportPath;
 use serde::{Deserialize, Serialize};

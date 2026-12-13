@@ -108,6 +108,9 @@ Standalone SSR deliberately has no whole-page hydration. The header exposes
 an admitted Search workspace link, not an inert autocomplete field. Interactive
 search preview submission in the Search owner package still requires a browser
 runtime; native document search execution and the remaining script-dependent
-shell/account controls need their own verified delivery paths. Embedded hydration
+shell/account controls need their own verified delivery paths. The account
+menu uses a native disclosure and standalone logout submits the rendered
+tenant and session lineage to the Auth-owned POST handler, without hydration.
+Embedded hydration
 and CSR keep interactive header search. See the local implementation plan and
 [host documentation](./docs/README.md).
