@@ -177,10 +177,9 @@ Auth listener and server EmailDeliveryPort adapter are now source-authored;
 AuthModule registers only on explicit host binding, not supplied by the
 production composition. The adapter reuses bounded signing and current account
 checks, stable intent correlation and existing templates. Standard Outbox
-retry exhaustion precedes the Auth backoff horizon, so waiting/in-flight
-refusal is not sufficient for eventual retry. Admit existing Events deferral/
-recovery for both profiles before selecting the binding. No new queue, and no
-production cutover. The additive attempt-guard
+retry exhaustion precedes the Auth backoff horizon. The owner recovery
+refinement below addresses that mismatch in source; its runtime evidence is
+required before selecting the binding. No new queue and no production cutover. The additive attempt-guard
 migration rejects state reset, skipped or premature claims, noncanonical
 backoff and destruction of unresolved evidence at the database boundary.
 Reconciliation cannot be reset through ordinary DML; an explicit evidence-

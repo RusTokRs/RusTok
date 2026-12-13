@@ -212,6 +212,45 @@ mod tests {
         assert_eq!(delivery.0.load(Ordering::SeqCst), 1);
     }
 
+    #[tokio::test]
+    async fn restarted_pass_handles_due_refusal_and_quarantines_abandoned_attempt() {
+        let (db, mut request) = fixture().await;
+        request.requested_at -= chrono::Duration::seconds(120);
+        let started = request.requested_at.timestamp() + 1;
+        let tenant = request.tenant_id;
+        let publisher = TransactionalEventBus::new(Arc::new(TestPublisher { refuse_after_write: false }));
+        let due = admit_recovery_email_intent(&db, &publisher, request.clone()).await.unwrap().unwrap();
+        let abandoned = admit_recovery_email_intent(&db, &publisher, request).await.unwrap().unwrap();
+        for id in [due, abandoned] {
+            db.execute_raw(statement(DbBackend::Sqlite,
+                "UPDATE auth_recovery_email_intents SET status = 'admitted',
+                 attempt = 1, attempt_started_at = $1 WHERE tenant_id = $2 AND id = $3",
+                [Value::from(started), tenant.into(), id.into()],
+            )).await.unwrap();
+        }
+        db.execute_raw(statement(DbBackend::Sqlite,
+            "UPDATE auth_recovery_email_intents SET status = 'retryable_refusal',
+             settled_at = $1, next_attempt_at = $2 WHERE tenant_id = $3 AND id = $4",
+            [Value::from(started + 1), Value::from(started + 31), tenant.into(), due.into()],
+        )).await.unwrap();
+        let delivery = Arc::new(UnknownDelivery(AtomicUsize::new(0)));
+        // No transport redelivery is required after process restart.
+        let listener = RecoveryEmailListener::new(db.clone(), RecoveryEmailListenerBinding(delivery.clone()));
+        let mut cursor = RecoveryEmailRecoveryCursor::default();
+        assert!(listener.recover_one(&mut cursor).await.unwrap());
+        assert!(listener.recover_one(&mut cursor).await.unwrap());
+        assert!(!listener.recover_one(&mut cursor).await.unwrap());
+        assert_eq!(delivery.0.load(Ordering::SeqCst), 1);
+        for (id, ordinal) in [(due, 2), (abandoned, 1)] {
+            let row = db.query_one_raw(statement(DbBackend::Sqlite,
+                "SELECT attempt, status FROM auth_recovery_email_intents WHERE tenant_id = $1 AND id = $2",
+                [tenant.into(), id.into()],
+            )).await.unwrap().unwrap();
+            assert_eq!(row.try_get::<i32>("", "attempt").unwrap(), ordinal);
+            assert_eq!(row.try_get::<String>("", "status").unwrap(), "reconciliation_required");
+        }
+    }
+
     struct UnknownDelivery(AtomicUsize);
 
     #[async_trait]

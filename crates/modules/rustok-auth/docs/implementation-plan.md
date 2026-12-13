@@ -1110,7 +1110,7 @@ account and Auth JWT signing gates, bounded original expiry and the existing
 localized templates. Unknown receipt/error stays unknown, disabled is not
 acceptance, and only named proven SMTP refusals permit automatic retry.
 
-**Activation blocker:** standard Outbox retries (five, base one second) can
+**Original activation blocker (addressed in source by the retry ownership refinement below):** standard Outbox retries (five, base one second) can
 exhaust before a 30/60/120/240-second Auth retry is due; the 30-second relay
 publish timeout also bounds the listener. Waiting/in-flight currently refuse
 ACK, not a durable defer operation. Existing Events deferral/recovery must
@@ -1140,3 +1140,8 @@ PostgreSQL query-plan, concurrency, throughput and crash evidence remain
 pending; no additional index without evidence. Source regressions cover
 transport ACK not burning the owner retry budget and recovering an aged
 pending intent without republishing; compilation and tests remain unrun.
+
+The restart regression additionally seeds a due explicit refusal and an
+abandoned admitted attempt. The recovery pass increments only the due refusal's
+ordinal and quarantines the abandoned attempt without invoking SMTP. Candidate
+readiness and startup tolerate absent runtime extensions (unbound hosts).

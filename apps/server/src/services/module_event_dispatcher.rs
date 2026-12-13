@@ -398,7 +398,9 @@ fn spawn_auth_recovery_email_worker_if_bound(ctx: &ServerRuntimeContext) -> Resu
     use crate::services::email::{RecoveryEmailWorkerHandle, spawn_recovery_email_worker};
     use rustok_auth::recovery_email::RecoveryEmailListenerBinding;
     struct RecoveryEmailWorkerReservation;
-    let extensions = ctx.module_runtime_extensions();
+    let Some(extensions) = ctx.shared_get::<Arc<ModuleRuntimeExtensions>>() else {
+        return Ok(());
+    };
     let Some(binding) = extensions.get::<RecoveryEmailListenerBinding>().cloned() else {
         return Ok(());
     };

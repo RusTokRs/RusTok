@@ -801,8 +801,9 @@ pub(crate) fn additional_runtime_worker_snapshots(
         },
         RuntimeWorkerSnapshot {
             name: "auth_recovery_email_recovery",
-            required: local && ctx.module_runtime_extensions()
-                .get::<rustok_auth::recovery_email::RecoveryEmailListenerBinding>().is_some(),
+            required: local && ctx.shared_get::<std::sync::Arc<rustok_core::ModuleRuntimeExtensions>>()
+                .is_some_and(|extensions| extensions
+                    .get::<rustok_auth::recovery_email::RecoveryEmailListenerBinding>().is_some()),
             finished: ctx.shared_map::<crate::services::email::RecoveryEmailWorkerHandle, _>(
                 crate::services::email::RecoveryEmailWorkerHandle::is_finished,
             ),
