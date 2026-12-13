@@ -67,6 +67,7 @@ async fn channel_lifecycle_invariants_hold_on_postgres() -> TestResult {
         verify_child_write_after_parent_delete(&db, false).await?;
         verify_child_write_after_parent_delete(&db, true).await?;
         verify_oauth_bind_rechecks_app_after_deactivation(&db).await?;
+        verify_binding_replay_preserves_generation(&db).await?;
         verify_policy_rule_write_order(&db).await?;
         verify_policy_activation_locks_before_generation(&db, false).await?;
         verify_policy_activation_locks_before_generation(&db, true).await?;
@@ -521,6 +522,66 @@ async fn verify_oauth_bind_rechecks_app_after_deactivation(db: &DatabaseConnecti
             .oauth_apps
             .is_empty()
     );
+    Ok(())
+}
+
+async fn verify_binding_replay_preserves_generation(db: &DatabaseConnection) -> TestResult {
+    use rustok_channel::read_resolution_invalidation_generation;
+
+    let tenant = Uuid::new_v4();
+    seed_tenant(db, tenant, "binding-replay").await?;
+    let service = ChannelService::new(db.clone());
+    service.ensure_initial_default_channel(tenant).await?;
+    let channel_id = service
+        .get_default_channel(tenant)
+        .await?
+        .ok_or("missing default")?
+        .channel
+        .id;
+    let app_id = Uuid::new_v4();
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO oauth_apps (id, tenant_id, name, slug) VALUES ($1, $2, 'App', 'app')",
+        [app_id.into(), tenant.into()],
+    ))
+    .await?;
+    let settings = serde_json::json!({"key": "value"});
+    let module_input = |is_enabled, settings| BindChannelModuleInput {
+        module_slug: "pages".into(),
+        is_enabled,
+        settings,
+    };
+    let oauth_input = |role: Option<&str>| BindChannelOauthAppInput {
+        oauth_app_id: app_id,
+        role: role.map(str::to_owned),
+    };
+    let module = service
+        .bind_module(channel_id, module_input(true, Some(settings.clone())))
+        .await?;
+    let oauth = service.bind_oauth_app(channel_id, oauth_input(Some("reader"))).await?;
+    let generation = read_resolution_invalidation_generation(db).await?;
+
+    for replay_settings in [None, Some(settings)] {
+        assert_eq!(
+            service.bind_module(channel_id, module_input(true, replay_settings)).await?,
+            module
+        );
+    }
+    assert_eq!(
+        service.bind_oauth_app(channel_id, oauth_input(Some("reader"))).await?,
+        oauth
+    );
+    assert_eq!(read_resolution_invalidation_generation(db).await?, generation);
+
+    let changed = service.bind_module(channel_id, module_input(false, None)).await?;
+    assert_eq!(changed.id, module.id);
+    assert!(!changed.is_enabled);
+    let next_generation = read_resolution_invalidation_generation(db).await?;
+    assert!(next_generation > generation);
+    let changed = service.bind_oauth_app(channel_id, oauth_input(None)).await?;
+    assert_eq!(changed.id, oauth.id);
+    assert!(changed.role.is_none());
+    assert!(read_resolution_invalidation_generation(db).await? > next_generation);
     Ok(())
 }
 

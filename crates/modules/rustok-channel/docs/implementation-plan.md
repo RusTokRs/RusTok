@@ -119,6 +119,13 @@ evidence before it can be called verified:
   check, not an OAuth app or token lifecycle; the transaction-aware Auth port
   remains follow-up work. PostgreSQL scenarios cover bind after a cascade and
   deactivation racing a bind; the SQLite owner test covers scope and role bounds.
+  Exact module and OAuth binding replays now return the locked existing row
+  without executing an UPSERT or advancing the durable resolution generation.
+  Omitted module settings preserve the existing document; explicit equal
+  settings are also a no-op. OAuth admission is still checked on every replay.
+  Actual binding changes retain transactional invalidation. SQLite and
+  PostgreSQL regression sources cover the replay behavior; execution remains
+  with the maintainer.
 - **A foreign identifier answers `404` everywhere.** The controller's OAuth-app
   guard now matches the channel and policy-set guards: a `400` for "belongs to
   another tenant" told the caller that the app exists elsewhere.

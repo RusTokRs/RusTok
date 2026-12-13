@@ -1519,6 +1519,23 @@ impl ChannelService {
         // delete the row between the upsert and the read and turn a successful
         // bind into a spurious storage error.
         let (txn, _) = self.begin_channel_child_write(channel_id).await?;
+        // Decide replay under the same parent fence as every binding mutation.
+        // Even a redundant UPSERT fires the durable invalidation triggers.
+        let selection = channel_module_binding::Entity::find()
+            .filter(channel_module_binding::Column::ChannelId.eq(channel_id))
+            .filter(channel_module_binding::Column::ModuleSlug.eq(&module_slug));
+        if let Some(existing) = Self::lock_channel_child_selection(&txn, selection.clone())
+            .one(&txn)
+            .await?
+        {
+            if existing.is_enabled == input.is_enabled
+                && settings.as_ref().is_none_or(|value| value == &existing.settings)
+            {
+                let response = to_channel_module_binding_response(existing);
+                txn.commit().await?;
+                return Ok(response);
+            }
+        }
         let now = chrono::Utc::now().into();
         // On an existing binding omission is not a replacement. Let the
         // upsert preserve the stored document without a read/modify/write race.
@@ -1550,9 +1567,7 @@ impl ChannelService {
         // The upsert above either inserted or updated the row, so a missing row here
         // is an owner defect rather than a missing channel: report it as such
         // instead of answering `404` for a channel that does exist.
-        let model = channel_module_binding::Entity::find()
-            .filter(channel_module_binding::Column::ChannelId.eq(channel_id))
-            .filter(channel_module_binding::Column::ModuleSlug.eq(&module_slug))
+        let model = selection
             .one(&txn)
             .await?
             .ok_or(ChannelError::Database(DbErr::RecordNotInserted))?;
@@ -1621,6 +1636,22 @@ impl ChannelService {
         let (txn, tenant_id) = self.begin_channel_child_write(channel_id).await?;
         Self::lock_active_oauth_app(&txn, tenant_id, input.oauth_app_id).await?;
 
+        // Recheck Auth admission even on an exact replay, then compare the
+        // stored association before any generation-advancing statement.
+        let selection = channel_oauth_app::Entity::find()
+            .filter(channel_oauth_app::Column::ChannelId.eq(channel_id))
+            .filter(channel_oauth_app::Column::OauthAppId.eq(input.oauth_app_id));
+        if let Some(existing) = Self::lock_channel_child_selection(&txn, selection.clone())
+            .one(&txn)
+            .await?
+        {
+            if existing.role == input.role {
+                let response = to_channel_oauth_app_response(existing);
+                txn.commit().await?;
+                return Ok(response);
+            }
+        }
+
         // Same upsert reasoning as `bind_module`: `idx_channel_oauth_apps_unique`
         // decides the winner, so a retried bind cannot create a duplicate row and
         // the stored role is always the last writer's value.
@@ -1643,9 +1674,7 @@ impl ChannelService {
         .exec_without_returning(&txn)
         .await?;
 
-        let model = channel_oauth_app::Entity::find()
-            .filter(channel_oauth_app::Column::ChannelId.eq(channel_id))
-            .filter(channel_oauth_app::Column::OauthAppId.eq(input.oauth_app_id))
+        let model = selection
             .one(&txn)
             .await?
             .ok_or(ChannelError::Database(DbErr::RecordNotInserted))?;
@@ -4003,6 +4032,22 @@ mod tests {
         assert_eq!(updated.id, binding.id);
         assert!(!updated.is_enabled);
         assert_eq!(updated.settings, settings);
+        let generation = crate::read_resolution_invalidation_generation(&service.db)
+            .await
+            .unwrap();
+        for replay_settings in [None, Some(settings.clone())] {
+            let replay = service
+                .bind_module(channel_id, binding_input(false, replay_settings))
+                .await
+                .unwrap();
+            assert_eq!(replay, updated);
+            assert_eq!(
+                crate::read_resolution_invalidation_generation(&service.db)
+                    .await
+                    .unwrap(),
+                generation
+            );
+        }
 
         for invalid in [json!([]), json!(true), json!({"large": "x".repeat(64 * 1024)})] {
             assert!(matches!(
@@ -5286,6 +5331,39 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(error, ChannelError::Validation(message) if message.contains("role")));
+        let generation = crate::read_resolution_invalidation_generation(&db).await.unwrap();
+        let replay = service
+            .bind_oauth_app(
+                channel_id,
+                BindChannelOauthAppInput {
+                    oauth_app_id: active,
+                    role: Some(role.clone()),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(replay, binding);
+        assert_eq!(
+            crate::read_resolution_invalidation_generation(&db).await.unwrap(),
+            generation
+        );
+        db.execute_raw(Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "UPDATE oauth_apps SET is_active = FALSE WHERE id = ?",
+            [active.into()],
+        ))
+        .await
+        .unwrap();
+        assert!(matches!(
+            service.bind_oauth_app(
+                channel_id,
+                BindChannelOauthAppInput {
+                    oauth_app_id: active,
+                    role: Some(role.clone()),
+                },
+            ).await,
+            Err(ChannelError::NotFound(id)) if id == active
+        ));
         let removed = service
             .revoke_oauth_app_binding(channel_id, binding.id)
             .await
