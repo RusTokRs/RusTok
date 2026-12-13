@@ -379,17 +379,17 @@ impl ContractEventEnvelope {
         }
         self.event.validate()?;
         // A write-once owner fact, not an actor command.
-        if let ContractEventPayload::AuthRecoveryEmail(event) = &self.event {
-            if self.id != event.intent_id
+        if let ContractEventPayload::AuthRecoveryEmail(event) = &self.event
+            && (self.id != event.intent_id
                 || self.correlation_id != event.intent_id
                 || self.actor_id.is_some()
-                || self.causation_id.is_some()
-            {
-                return Err(EventValidationError::InvalidValue(
-                    "intent_id",
-                    "recovery email requires exact intent identity and no actor or causation".into(),
-                ).into());
-            }
+                || self.causation_id.is_some())
+        {
+            return Err(EventValidationError::InvalidValue(
+                "intent_id",
+                "recovery email requires exact intent identity and no actor or causation".into(),
+            )
+            .into());
         }
         let schema = crate::event_schema(&self.event_type).ok_or_else(|| {
             EventContractEnvelopeError::UnregisteredEventType(self.event_type.clone())

@@ -2275,19 +2275,25 @@ mod tests {
         let (started_tx, started_rx) = oneshot::channel();
         let (release_tx, release_rx) = oneshot::channel();
         let construction = tokio::spawn(async move {
-            clone.shared_backend_slot(key, || async {
-                let _ = started_tx.send(());
-                release_rx.await.unwrap();
-                Arc::new(InMemoryCacheBackend::new(Duration::from_secs(30), 8))
-                    as Arc<dyn CacheBackend>
-            }).await
+            clone
+                .shared_backend_slot(key, || async {
+                    started_tx.send(()).expect("started receiver dropped");
+                    release_rx.await.unwrap();
+                    Arc::new(InMemoryCacheBackend::new(Duration::from_secs(30), 8))
+                        as Arc<dyn CacheBackend>
+                })
+                .await
         });
         started_rx.await.unwrap();
         service.retire_value_backends();
-        assert!(tokio::time::timeout(
-            Duration::from_millis(10),
-            service.wait_for_retired_value_backends(),
-        ).await.is_err());
+        assert!(
+            tokio::time::timeout(
+                Duration::from_millis(10),
+                service.wait_for_retired_value_backends(),
+            )
+            .await
+            .is_err()
+        );
         release_tx.send(()).unwrap();
         service.wait_for_retired_value_backends().await.unwrap();
         assert!(construction.await.unwrap().health().await.is_err());
