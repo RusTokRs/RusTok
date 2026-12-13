@@ -26,11 +26,12 @@ use crate::inputs::{
 #[component]
 fn DynamicFieldItem(
     field: FieldDescriptor,
+    field_id: String,
     values: RwSignal<HashMap<String, String>>,
     selections: RwSignal<HashMap<String, Vec<String>>>,
 ) -> impl IntoView {
     if matches!(field.kind, FieldKind::Hidden) {
-        return view! { <DynamicFieldControl field=field values=values selections=selections /> }
+        return view! { <DynamicFieldControl field=field field_id=field_id values=values selections=selections /> }
             .into_any();
     }
 
@@ -49,11 +50,11 @@ fn DynamicFieldItem(
         })
     };
     view! {
-        <FormField name=name>
+        <FormField name=name id=field_id.clone()>
             {(!is_boolean && !is_multi).then(|| label.map(|label| view! {
                 <FormLabel required=required>{label}</FormLabel>
             })).flatten()}
-            <DynamicFieldControl field=field values=values selections=selections />
+            <DynamicFieldControl field=field field_id=field_id values=values selections=selections />
             {(!is_boolean).then(|| description.map(|description| view! {
                 <FormDescription>{description}</FormDescription>
             })).flatten()}
@@ -67,6 +68,7 @@ fn DynamicFieldItem(
 #[component]
 fn DynamicFieldControl(
     field: FieldDescriptor,
+    field_id: String,
     values: RwSignal<HashMap<String, String>>,
     selections: RwSignal<HashMap<String, Vec<String>>>,
 ) -> impl IntoView {
@@ -177,7 +179,7 @@ fn DynamicFieldControl(
                         }));
                         let option_disabled = option.disabled;
                         let disabled = Signal::derive(move || option_disabled || disabled_sig.get());
-                        let id = format!("{}-option-{}", group_name, index);
+                        let id = format!("{}-option-{}", field_id, index);
                         view! {
                             <FormCheckbox id=id name=group_name.clone() value=option.value label=option.label
                                 checked=checked on_change=on_change disabled=disabled />
@@ -375,6 +377,7 @@ fn DynamicFieldControl(
             <FormHiddenInput
                 value=value_sig
                 name=name.clone()
+                id=field_id
             />
         }
         .into_any(),
@@ -451,6 +454,9 @@ pub fn DynamicForm(
     /// Optional callback fired on form reset.
     #[prop(optional, into)]
     on_reset: Option<Callback<()>>,
+    /// Optional stable DOM ID prefix, unique to this mounted form instance.
+    #[prop(optional, into)]
+    id_prefix: Option<String>,
     /// Additional CSS classes on the `<form>` element.
     #[prop(optional, into)]
     class: String,
@@ -513,9 +519,9 @@ pub fn DynamicForm(
     let reset_txt = reset_label.unwrap_or_else(|| "Reset".to_string());
 
     let form_class = if class.is_empty() {
-        "space-y-6".to_string()
+        "min-w-0 space-y-6".to_string()
     } else {
-        format!("space-y-6 {class}")
+        format!("min-w-0 space-y-6 {class}")
     };
 
     let fields = schema.fields.clone();
@@ -523,12 +529,12 @@ pub fn DynamicForm(
     let header_view = schema.title.clone().map(|title| {
         let desc_view = schema.description.clone().map(|desc| {
             view! {
-                <p class="text-sm text-muted-foreground">{desc}</p>
+                <p class="text-sm text-muted-foreground [overflow-wrap:anywhere]">{desc}</p>
             }
         });
         view! {
             <div class="space-y-1 mb-6">
-                <h3 class="text-lg font-semibold text-foreground tracking-tight">{title}</h3>
+                <h3 class="text-lg font-semibold text-foreground tracking-tight [overflow-wrap:anywhere]">{title}</h3>
                 {desc_view}
             </div>
         }
@@ -545,12 +551,13 @@ pub fn DynamicForm(
         >
             {header_view}
             <FormError />
-            <div class="space-y-4">
-                {fields.into_iter().map(|field| view! {
-                    <DynamicFieldItem field=field values=local_values selections=local_selections />
+            <div class="min-w-0 space-y-4">
+                {fields.into_iter().map(|field| {
+                    let field_id = id_prefix.as_ref().map(|prefix| format!("{prefix}-{}", field.name)).unwrap_or_else(|| field.name.clone());
+                    view! { <DynamicFieldItem field=field field_id=field_id values=local_values selections=local_selections /> }
                 }).collect_view()}
             </div>
-            <div class="flex items-center gap-3 pt-4">
+            <div class="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-3 pt-4">
                 <SubmitButton submitting_text=submitting_txt>{submit_txt}</SubmitButton>
                 {show_reset.then(|| view! {
                     <ResetButton>{reset_txt}</ResetButton>
@@ -563,6 +570,29 @@ pub fn DynamicForm(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dynamic_form_prefix_namespaces_dom_ids_not_payload_keys() {
+        let owner = Owner::new();
+        let html = owner.with(|| {
+            let schema = FormSchema::new("edit")
+                .with_field(FieldDescriptor::new("title", FieldKind::Text))
+                .with_field(FieldDescriptor::new("tags", FieldKind::Select).multiple(true)
+                    .options(vec![rustok_ui_forms::FieldOption::new("a", "Alpha")]));
+            let first = RwSignal::new(FormState::idle().with_field_error("title", "Required"));
+            let second = RwSignal::new(FormState::idle());
+            view! {
+                <DynamicForm schema=schema.clone() state=first id_prefix="left" on_submit=Callback::new(|_| ()) />
+                <DynamicForm schema=schema state=second id_prefix="right" on_submit=Callback::new(|_| ()) />
+            }.to_html()
+        });
+        for id in ["left-title", "right-title", "left-tags-option-0", "right-tags-option-0", "left-title-message"] {
+            assert!(html.contains(&format!("id=\"{id}\"")));
+        }
+        assert_eq!(html.matches("name=\"title\"").count(), 2);
+        assert!(html.contains("for=\"left-title\""));
+        assert!(html.contains("aria-describedby=\"left-title-message\""));
+    }
 
     #[test]
     fn unsupported_fields_are_disabled_and_explained() {

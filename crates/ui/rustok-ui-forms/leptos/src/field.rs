@@ -54,7 +54,7 @@ pub fn FormField(
         form: form_ctx,
     });
 
-    let base = "grid gap-2";
+    let base = "grid min-w-0 gap-2";
     let merged = if class.is_empty() {
         base.to_string()
     } else {
@@ -70,7 +70,7 @@ pub fn FormField(
 
 // ─── FormItem ───────────────────────────────────────────────────────────────
 
-/// Bare layout wrapper (`<div class="grid gap-2">`).
+/// Bare layout wrapper (`<div class="grid min-w-0 gap-2">`).
 ///
 /// Useful when you need the spacing without a `FieldContext`. Prefer
 /// `<FormField>` for fields that should show automatic error messages.
@@ -81,7 +81,7 @@ pub fn FormItem(
     class: String,
     children: Children,
 ) -> impl IntoView {
-    let base = "grid gap-2";
+    let base = "grid min-w-0 gap-2";
     let merged = if class.is_empty() {
         base.to_string()
     } else {
@@ -114,7 +114,7 @@ pub fn FormLabel(
     let label_id = field.as_ref().map(|f| format!("{}-label", f.id));
 
     let label_class = move || {
-        let base = "text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70";
+        let base = "text-sm font-medium leading-snug [overflow-wrap:anywhere] peer-disabled:cursor-not-allowed peer-disabled:opacity-70";
         let error_class = field
             .as_ref()
             .map(|f| {
@@ -209,7 +209,7 @@ pub fn FormMessage(
         }
     };
 
-    let base = "text-destructive text-sm font-medium";
+    let base = "text-destructive text-sm font-medium [overflow-wrap:anywhere]";
     let merged = if class.is_empty() {
         base.to_string()
     } else {
@@ -248,7 +248,7 @@ pub fn FormDescription(
     let field_ctx = use_context::<FieldContext>();
     let desc_id = field_ctx.as_ref().map(|f| format!("{}-description", f.id));
 
-    let base = "text-muted-foreground text-sm";
+    let base = "text-muted-foreground text-sm [overflow-wrap:anywhere]";
     let merged = if class.is_empty() {
         base.to_string()
     } else {
@@ -308,7 +308,7 @@ pub fn FormError(
         }
     };
 
-    let base = "rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-destructive text-sm relative flex items-start justify-between gap-3";
+    let base = "rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-destructive text-sm relative flex min-w-0 items-start justify-between gap-3";
     let merged = if class.is_empty() {
         base.to_string()
     } else {
@@ -331,7 +331,7 @@ pub fn FormError(
     view! {
         {move || error_text().map(|msg| view! {
             <div role="alert" data-slot="form-error" class=merged.clone()>
-                <div class="flex-1">
+                <div class="min-w-0 flex-1 [overflow-wrap:anywhere]">
                     {title.as_ref().map(|t| view! {
                         <div class="font-semibold mb-0.5">{t.clone()}</div>
                     })}
@@ -342,7 +342,7 @@ pub fn FormError(
                         type="button"
                         aria-label="Dismiss error"
                         on:click=on_dismiss_click
-                        class="text-destructive/80 hover:text-destructive p-0.5 rounded transition outline-none"
+                        class="inline-flex h-11 w-11 sm:h-8 sm:w-8 shrink-0 items-center justify-center text-destructive/80 hover:text-destructive rounded transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
                     >
                         <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />

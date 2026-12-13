@@ -117,7 +117,7 @@ pub fn FormInput(
         None
     };
 
-    let base = "w-full rounded-xl border bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground/60 outline-none transition disabled:cursor-not-allowed disabled:opacity-50";
+    let base = "min-w-0 w-full min-h-11 sm:min-h-9 rounded-xl border bg-background px-3 py-2 text-base sm:text-xs text-foreground placeholder:text-muted-foreground/60 outline-none transition disabled:cursor-not-allowed disabled:opacity-50";
     let state_border = if is_invalid {
         "border-destructive text-destructive focus:border-destructive focus:ring-1 focus:ring-destructive/30"
     } else {
@@ -235,11 +235,11 @@ pub fn FormPasswordInput(
         "password"
     };
     let custom_class = class.unwrap_or_default();
-    let input_class = format!("pr-9 {custom_class}").trim().to_string();
+    let input_class = format!("pr-12 {custom_class}").trim().to_string();
 
     rsx! {
         div {
-            class: "relative flex items-center",
+            class: "relative flex min-w-0 w-full items-center",
             FormInput {
                 value: value,
                 on_input: on_input,
@@ -261,7 +261,7 @@ pub fn FormPasswordInput(
                 r#type: "button",
                 disabled: is_disabled,
                 aria_label: if *show_password.read() { "Hide password" } else { "Show password" },
-                class: "absolute right-2.5 p-1 text-muted-foreground hover:text-foreground transition rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50",
+                class: "absolute right-0.5 inline-flex h-10 w-10 sm:h-8 sm:w-8 items-center justify-center text-muted-foreground hover:text-foreground transition rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50",
                 onclick: move |_| {
                     if is_disabled { return; }
                     let cur = *show_password.read();
@@ -394,12 +394,14 @@ pub fn FormSearchInput(
     class: Option<String>,
 ) -> Element {
     let has_value = !value.is_empty();
+    let field = try_use_context::<FieldContext>();
+    let is_disabled = control_disabled(disabled, field.as_ref());
     let custom_class = class.unwrap_or_default();
-    let input_class = format!("pl-8 pr-8 {custom_class}").trim().to_string();
+    let input_class = format!("pl-8 pr-12 {custom_class}").trim().to_string();
 
     rsx! {
         div {
-            class: "relative flex items-center",
+            class: "relative flex min-w-0 w-full items-center",
             svg {
                 class: "absolute left-2.5 w-3.5 h-3.5 text-muted-foreground pointer-events-none",
                 fill: "none",
@@ -425,10 +427,11 @@ pub fn FormSearchInput(
             if has_value && on_clear.is_some() {
                 button {
                     r#type: "button",
-                    tabindex: "-1",
+                    disabled: is_disabled,
                     aria_label: "Clear search",
-                    class: "absolute right-2.5 p-1 text-muted-foreground hover:text-foreground transition rounded",
+                    class: "absolute right-0.5 inline-flex h-10 w-10 sm:h-8 sm:w-8 items-center justify-center text-muted-foreground hover:text-foreground transition rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50",
                     onclick: move |_| {
+                        if is_disabled { return; }
                         if let Some(ref cb) = on_clear {
                             cb.call(());
                         }
@@ -550,7 +553,7 @@ pub fn FormTextarea(
         })
     };
 
-    let base = "w-full rounded-xl border bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground/60 outline-none transition disabled:cursor-not-allowed disabled:opacity-50 resize-y";
+    let base = "min-w-0 w-full min-h-11 sm:min-h-9 rounded-xl border bg-background px-3 py-2 text-base sm:text-xs text-foreground placeholder:text-muted-foreground/60 outline-none transition disabled:cursor-not-allowed disabled:opacity-50 resize-y";
     let state_border = if is_invalid {
         "border-destructive text-destructive focus:border-destructive focus:ring-1 focus:ring-destructive/30"
     } else {
@@ -648,7 +651,7 @@ pub fn FormSelect(
         }
     });
 
-    let base = "w-full rounded-xl border bg-background px-3 py-2 text-xs text-foreground outline-none transition disabled:cursor-not-allowed disabled:opacity-50 appearance-none";
+    let base = "min-w-0 w-full min-h-11 sm:min-h-9 rounded-xl border bg-background pl-3 pr-9 py-2 text-base sm:text-xs text-foreground outline-none transition disabled:cursor-not-allowed disabled:opacity-50 appearance-none";
     let state_border = if is_invalid {
         "border-destructive text-destructive focus:border-destructive focus:ring-1 focus:ring-destructive/30"
     } else {
@@ -661,7 +664,7 @@ pub fn FormSelect(
 
     rsx! {
         div {
-            class: "relative flex items-center",
+            class: "relative flex min-w-0 w-full items-center",
             select {
                 id: select_id,
                 name: name_attr,
@@ -772,8 +775,8 @@ pub fn FormCheckbox(
     let custom_class = class.unwrap_or_default();
 
     rsx! {
-        div {
-            class: "flex items-start gap-2.5 {custom_class}",
+        label {
+            class: "flex min-h-11 min-w-0 items-center gap-2.5 cursor-pointer {custom_class}",
             input {
                 id: checkbox_id.as_deref(),
                 r#type: "checkbox",
@@ -785,7 +788,7 @@ pub fn FormCheckbox(
                 "aria-invalid": if is_invalid { "true" } else { "false" },
                 aria_describedby: message_id.clone(),
                 aria_errormessage: message_id,
-                class: "mt-0.5 h-4 w-4 rounded border {border_color} text-primary focus:ring-1 focus:ring-offset-0 disabled:opacity-50 transition cursor-pointer",
+                class: "h-5 w-5 shrink-0 rounded border {border_color} text-primary focus:ring-1 focus:ring-offset-0 disabled:opacity-50 transition cursor-pointer",
                 onchange: move |ev| {
                     if let Some(ref f) = field {
                         f.mark_dirty();
@@ -796,14 +799,13 @@ pub fn FormCheckbox(
                 }
             }
             if label.is_some() || description.is_some() {
-                label {
-                    r#for: checkbox_id.as_deref(),
-                    class: "text-xs font-medium text-foreground cursor-pointer select-none leading-relaxed",
+                span {
+                    class: "min-w-0 text-sm font-medium text-foreground cursor-pointer select-none leading-relaxed [overflow-wrap:anywhere]",
                     if let Some(ref l) = label {
                         span { "{l}" }
                     }
                     if let Some(ref d) = description {
-                        p { class: "text-muted-foreground text-xs font-normal mt-0.5", "{d}" }
+                        span { class: "block text-muted-foreground text-xs font-normal mt-0.5", "{d}" }
                     }
                 }
             }
@@ -862,7 +864,7 @@ pub fn FormSwitch(
 
     rsx! {
         label {
-            class: "inline-flex items-center gap-2.5 cursor-pointer select-none {custom_class}",
+            class: "inline-flex min-h-11 min-w-0 items-center gap-2.5 cursor-pointer select-none {custom_class}",
             input {
                 id: switch_id,
                 r#type: "checkbox",
@@ -889,7 +891,7 @@ pub fn FormSwitch(
                 class: "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full bg-muted border-2 border-transparent transition-colors peer-checked:bg-primary peer-focus-visible:ring-2 peer-focus-visible:ring-primary peer-disabled:opacity-50 peer-disabled:cursor-not-allowed after:content-[''] after:h-4 after:w-4 after:rounded-full after:bg-background after:shadow-sm after:transition-transform peer-checked:after:translate-x-5",
             }
             span {
-                class: "flex flex-col",
+                class: "min-w-0 flex flex-col [overflow-wrap:anywhere]",
                 if let Some(ref l) = label {
                     span { class: "text-xs font-medium text-foreground", "{l}" }
                 }
@@ -983,8 +985,8 @@ pub fn FormRadioGroup(
                     let name_attr_item = name_attr.clone();
 
                     rsx! {
-                        div {
-                            class: "flex items-center gap-2",
+                        label {
+                            class: "flex min-h-11 min-w-0 items-center gap-2 cursor-pointer",
                             input {
                                 id: "{item_id}",
                                 r#type: "radio",
@@ -994,7 +996,7 @@ pub fn FormRadioGroup(
                                 disabled: opt_disabled,
                                 required: required,
                                 "aria-invalid": if is_invalid { "true" } else { "false" },
-                                class: "h-3.5 w-3.5 border-border text-primary focus:ring-primary/20 disabled:opacity-50 cursor-pointer",
+                                class: "h-5 w-5 shrink-0 border-border text-primary focus:ring-primary/20 disabled:opacity-50 cursor-pointer",
                                 onchange: move |_| {
                                     if let Some(ref f) = field_opt {
                                         f.mark_dirty();
@@ -1004,9 +1006,8 @@ pub fn FormRadioGroup(
                                     }
                                 }
                             }
-                            label {
-                                r#for: "{item_id}",
-                                class: "text-xs font-medium text-foreground cursor-pointer select-none",
+                            span {
+                                class: "min-w-0 text-sm font-medium text-foreground cursor-pointer select-none [overflow-wrap:anywhere]",
                                 "{opt.label}"
                             }
                         }
@@ -1065,7 +1066,7 @@ pub fn FormFileInput(
         }
     });
 
-    let base = "w-full rounded-xl border bg-background px-3 py-1.5 text-xs text-foreground file:mr-3 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:text-xs file:font-medium file:bg-primary/10 file:text-primary hover:file:bg-primary/20 outline-none transition disabled:cursor-not-allowed disabled:opacity-50";
+    let base = "min-w-0 w-full min-h-11 sm:min-h-9 rounded-xl border bg-background px-3 py-1.5 text-base sm:text-xs text-foreground file:mr-3 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:text-xs file:font-medium file:bg-primary/10 file:text-primary hover:file:bg-primary/20 outline-none transition disabled:cursor-not-allowed disabled:opacity-50";
     let state_border = if is_invalid {
         "border-destructive text-destructive"
     } else {
@@ -1223,7 +1224,7 @@ pub fn FormRangeInput(
                 step: "{step}",
                 value: "{value}",
                 disabled: is_disabled,
-                class: "w-full h-1.5 bg-muted rounded-lg appearance-none cursor-pointer accent-primary disabled:opacity-50 disabled:cursor-not-allowed",
+                class: "min-w-0 w-full h-6 bg-muted rounded-lg appearance-none cursor-pointer accent-primary disabled:opacity-50 disabled:cursor-not-allowed",
                 oninput: move |ev| {
                     if let Some(ref f) = field {
                         f.mark_dirty();
@@ -1280,7 +1281,8 @@ pub fn FormOtpInput(
     let is_invalid = field.as_ref().map(|f| f.is_invalid()).unwrap_or(false);
 
     let name_attr = name.or(field_name);
-    let input_id = id.or(field_id).or_else(|| name_attr.clone());
+    let input_id = id.or(field_id.clone()).or_else(|| name_attr.clone());
+    let error_id = field_id.filter(|_| is_invalid).map(|id| format!("{id}-message"));
 
     let state_border = if is_invalid {
         "border-destructive text-destructive"
@@ -1293,12 +1295,14 @@ pub fn FormOtpInput(
 
     rsx! {
         div {
-            class: "flex items-center gap-2 {custom_class}",
+            class: "flex min-w-0 w-full flex-wrap items-center gap-1 sm:gap-2 {custom_class}",
             for i in 0..length {
                 {
                     let char_val = chars.get(i).copied().unwrap_or(' ');
                     let display_str = if char_val != ' ' { char_val.to_string() } else { String::new() };
-                    let cell_id = input_id.as_ref().map(|n| format!("{n}-digit-{i}"));
+                    let cell_id = input_id.as_ref().map(|n| if i == 0 { n.clone() } else { format!("{n}-{i}") });
+                    let cell_name = name_attr.as_ref().map(|n| format!("{n}[{i}]"));
+                    let cell_error = error_id.clone();
                     let field_opt = field.clone();
                     let on_change_opt = on_change;
                     let on_complete_opt = on_complete;
@@ -1307,30 +1311,30 @@ pub fn FormOtpInput(
                     rsx! {
                         input {
                             id: cell_id,
+                            name: cell_name,
+                            aria_label: format!("Digit {} of {}", i + 1, length),
+                            "aria-invalid": if is_invalid { "true" } else { "false" },
+                            aria_describedby: cell_error,
                             r#type: "text",
                             maxlength: "1",
                             inputmode: "numeric",
                             pattern: "[0-9]*",
                             disabled: is_disabled,
                             value: "{display_str}",
-                            class: "w-10 h-11 text-center font-mono text-base font-semibold rounded-xl border bg-background {state_border} outline-none transition disabled:opacity-50",
+                            class: "w-9 sm:w-10 h-12 min-w-0 text-center font-mono text-base font-semibold rounded-xl border bg-background {state_border} outline-none transition disabled:opacity-50",
                             oninput: move |ev| {
-                                let entered = ev.value();
-                                let mut new_code = cur_value.clone();
-                                if let Some(ch) = entered.chars().last() {
-                                    if i < new_code.len() {
-                                        new_code.replace_range(i..=i, &ch.to_string());
-                                    } else {
-                                        new_code.push(ch);
-                                    }
-                                }
+                                if is_disabled { return; }
+                                let new_code = rustok_ui_forms::form_sanitizer::update_otp_digit(
+                                    &cur_value, i, &ev.value(), length,
+                                );
+                                if new_code == cur_value { return; }
                                 if let Some(ref f) = field_opt {
                                     f.mark_dirty();
                                 }
                                 if let Some(ref cb) = on_change_opt {
                                     cb.call(new_code.clone());
                                 }
-                                if let (true, Some(cb_comp)) = (new_code.len() == length, on_complete_opt) {
+                                if let (true, Some(cb_comp)) = (rustok_ui_forms::form_sanitizer::is_complete_otp(&new_code, length), on_complete_opt) {
                                     cb_comp.call(new_code);
                                 }
                             }

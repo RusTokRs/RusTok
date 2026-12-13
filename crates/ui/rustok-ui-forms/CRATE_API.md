@@ -46,3 +46,5 @@
   - `regex`: Custom pattern constraints.
   - `url`: HTTP(S) URL parsing (not an SSRF safety check).
 - **Zero Internal RusToK Dependencies**: `rustok-ui-forms` depends on no other RusToK internal crate, making it universally reusable across server, client, CLI, and test runners.
+
+`form_sanitizer::update_otp_digit` and `is_complete_otp` provide shared numeric split-code editing and completeness checks without framework dependencies.

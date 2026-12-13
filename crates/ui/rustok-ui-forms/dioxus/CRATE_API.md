@@ -54,3 +54,10 @@
   - `dioxus`: Dioxus 0.7 reactive framework primitives, RSX macro, and component hooks.
   - `serde`: Serialization traits for component props and options.
 - **Zero Host Coupling**: Can be used in any Dioxus 0.7 web, desktop, or mobile application.
+
+### Responsive and identity contract
+
+`DynamicForm.id_prefix` optionally scopes generated DOM IDs without changing the
+schema keys or submission payload. Provide a unique stable prefix for repeated forms.
+Controls and actions use responsive sizes and wrapping; split OTP uses the shared
+positional edit helper, not full-code paste or autofill.

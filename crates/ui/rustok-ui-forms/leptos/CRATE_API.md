@@ -57,3 +57,10 @@
   - `rustok-ui-forms`: Framework-agnostic form state, validation, field contracts, and dirty tracking core.
   - `leptos`: Leptos 0.8 reactive framework primitives, view macro, signals, and SSR/hydration support.
 - **Zero Host Coupling**: Can be used in any Leptos 0.8 SSR, CSR, or hybrid application.
+
+### Responsive and identity contract
+
+`DynamicForm.id_prefix` optionally scopes generated DOM IDs without changing the
+schema keys or submission payload. Provide a unique stable prefix for repeated forms.
+Controls and actions use responsive sizes and wrapping; split OTP uses the shared
+positional edit helper, not full-code paste or autofill.
