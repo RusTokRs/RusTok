@@ -92,6 +92,7 @@ hex = { workspace = true, optional = true }
 regex = { version = "1.12", optional = true }
 
 [dev-dependencies]
+flex = { workspace = true, features = ["attached"] }
 tokio.workspace = true
 flex-ports = { workspace = true, features = ["grpc-client", "grpc-server"] }
 rustok-outbox.workspace = true
