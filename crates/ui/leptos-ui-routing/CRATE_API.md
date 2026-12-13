@@ -41,5 +41,4 @@
   - `rustok-ui-core`: Framework-agnostic route context and query intent primitives (`UiRouteContext`, `UiRouteQueryIntent`, `UiRouteQueryUpdate`, `UiRouteQueryWrite`).
   - `leptos`: Reactive primitives, component hooks, signal derivation, and hydration.
   - `leptos_router`: Client-side routing, navigation hooks, and location abstractions.
-  - `serde_urlencoded`: URL query parameter serialization.
 - **No Downstream Domain Dependencies**: Prohibited from importing domain modules (`rustok-commerce`, `rustok-content`, etc.) or host-specific state.
