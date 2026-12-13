@@ -206,7 +206,7 @@ fn render_document(
   {buyer_bootstrap}
 </body>
 </html>"#,
-        locale = locale,
+        locale = rustok_core::html_escape(locale),
         title = rustok_core::html_escape(title),
         extra_head = extra_head,
         app_html = app_html,
@@ -890,19 +890,33 @@ fn resolve_storefront_locale(
 }
 
 #[cfg(feature = "ssr")]
+fn storefront_query_rejection(query: &str) -> Option<Response> {
+    rustok_ui_core::decode_single_value_ui_query(query)
+        .err()
+        .map(|_| {
+            private_status_response(
+                StatusCode::BAD_REQUEST,
+                "Query selectors must be unique and bounded",
+            )
+        })
+}
+
+/// Reject malformed selectors before any document authentication or refresh
+/// exchange. Public resource routes share the same existing query contract.
+#[cfg(feature = "ssr")]
+async fn admit_storefront_query(request: Request, next: Next) -> Response {
+    if let Some(response) = storefront_query_rejection(request.uri().query().unwrap_or_default()) {
+        return response;
+    }
+    next.run(request).await
+}
+
+#[cfg(feature = "ssr")]
 async fn provide_leptos_request_context(
     State(runtime): State<rustok_api::HostRuntimeContext>,
     request: Request,
     next: Next,
 ) -> Response {
-    if rustok_ui_core::decode_single_value_ui_query(request.uri().query().unwrap_or_default())
-        .is_err()
-    {
-        return private_status_response(
-            StatusCode::BAD_REQUEST,
-            "Query selectors must be unique and bounded",
-        );
-    }
     let (request, parts) = leptos_axum::generate_request_and_parts(request);
     let tenant = parts
         .extensions
@@ -1303,7 +1317,9 @@ pub fn router(runtime: rustok_api::HostRuntimeContext) -> Router {
         )
         .layer(from_fn_with_state(runtime, provide_leptos_request_context))
         .layer(from_fn(verify_storefront_snapshot));
-    let router = documents.merge(public_resources);
+    let router = documents
+        .merge(public_resources)
+        .route_layer(from_fn(admit_storefront_query));
     #[cfg(feature = "product-buyer-assets")]
     let router = router.merge(product_buyer_assets::router());
     router
@@ -1336,6 +1352,35 @@ mod tests {
     use rustok_pages_storefront::{StorefrontPageRouteDecision, StorefrontPageRouteDisposition};
     use rustok_web::CspNonce;
     use std::collections::HashMap;
+
+    #[test]
+    fn invalid_query_admission_is_private_and_never_produces_cookie_updates() {
+        for query in [
+            "quantity=1&quantity=2".to_string(),
+            "quantity=1&%71uantity=2".to_string(),
+            format!("q={}", "x".repeat(16 * 1024)),
+        ] {
+            let response = super::storefront_query_rejection(&query).unwrap();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+            assert_eq!(response.headers()[CACHE_CONTROL], "private, no-store");
+            assert!(!response.headers().contains_key(axum::http::header::SET_COOKIE));
+        }
+        assert!(super::storefront_query_rejection("").is_none());
+        assert!(super::storefront_query_rejection("quantity=1&lang=ru").is_none());
+    }
+
+    #[test]
+    fn document_escapes_locale_attribute_at_the_html_boundary() {
+        let html = super::render_document(
+            "en\" onload=\"injected",
+            "Title",
+            "",
+            String::new(),
+            None,
+        );
+        assert!(html.contains("lang=\"en&quot; onload=&quot;injected\""));
+        assert!(!html.contains("onload=\"injected\""));
+    }
 
     #[test]
     fn module_route_admission_distinguishes_missing_disabled_and_enabled_pages() {

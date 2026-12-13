@@ -371,6 +371,9 @@ The standalone security middleware also makes nonce-bearing HTML private/no-stor
 regardless of credential or speculative-navigation state, removing validators.
 Static CSS/JS/WASM assets retain their own cache policy. Preview responses
 preserve existing Vary dimensions when adding Cookie and Authorization.
+Only the mounted `/api/admin/pages/{page_id}/preview` route shape (including
+layout draft preview) receives the preview framing policy; arbitrary nested
+paths under the API prefix retain the restrictive API policy.
 The standalone Admin response boundary uses the same `rustok-web` cookie protection
 as the composed server. Production or declared `RUSTOK_HTTPS` requires `Secure`
 on every outgoing cookie, including rotation and deletion, even without Origin or
