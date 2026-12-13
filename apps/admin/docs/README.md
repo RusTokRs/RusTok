@@ -136,7 +136,7 @@ The host-owned cache health operator page keeps its read model in
 `src/features/cache/transport/`. The page renders the transport result and does not own a raw
 GraphQL request or server-function call.
 
-Dashboard reads and header search respect the host-selected transport (GraphQL for standalone SSR, native for the embedded server). Dashboard resource payloads are scoped to the current verified Auth generation and redact upstream failure text. Header search invalidates on every edit/close and accepts results only for the current request, raw query and verified scope; retired owners and late replies cannot publish or navigate stale suggestions.
+Dashboard reads and header search respect the host-selected transport (GraphQL for standalone SSR, native for the embedded server). Dashboard resource payloads are scoped to the current verified Auth generation and redact upstream failure text. Header search invalidates on every edit/close and accepts results only for the current request, raw query and verified scope; retired owners and late replies cannot publish stale suggestions. Each rendered result action carries the response generation, Auth scope and original query and checks them again before navigation. Result rows are buttons rather than independent links so a retired action cannot bypass the check through default link navigation. Module navigation validates a complete page with the canonical slug grammar before adding it to the accumulated snapshot. Mounted browser verification remains pending.
 
 Query-only navigation and Admin route sanitization use the shared Leptos URL builder,
 preserving the existing mount path and fragment when selectors are replaced or removed.
