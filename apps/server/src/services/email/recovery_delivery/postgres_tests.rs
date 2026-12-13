@@ -554,7 +554,7 @@ async fn admit_public_recovery_requests(
     // boundary, rather than calling the owner admission service directly.
     crate::services::email::request_recovery_email_runtime(
         ctx, config, user.tenant_id, &user.email, "en", RecoveryEmailPurpose::PasswordReset,
-    ).await?;
+    ).await.map_err(|_| "public recovery request failed")?;
     crate::services::email::spawn_email_verification(ctx, config, user, "en").await;
     assert!(!ctx.shared_contains::<Arc<crate::services::email::AuthEmailTaskRegistry>>());
     let rows = ctx.db().query_all_raw(Statement::from_sql_and_values(
