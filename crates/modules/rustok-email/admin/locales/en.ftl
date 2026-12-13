@@ -11,7 +11,7 @@ email-smtp-description = SMTP server configuration
 email-smtp-host = SMTP Host
 email-smtp-port = SMTP Port
 email-smtp-username = SMTP Username
-email-deploymentNotice = Saved tenant settings are not applied to the active SMTP transport. Configure SMTP credentials through the deployment configuration.
+email-deploymentNotice = Active deployment configuration. Change it in deployment settings and restart the server.
 email-smtp-fromAddress = From Address
 email-save = Save Settings
 email-saving = Saving…
@@ -19,3 +19,11 @@ email-saved = Settings saved.
 email-error = Failed to save settings.
 email-loadError = Email settings are unavailable.
 email-invalidPort = Enter an SMTP port between 1 and 65535.
+
+email-provider = Provider
+
+email-stateEnabled = Enabled
+
+email-stateDisabled = Disabled
+
+email-notAvailable = Unavailable

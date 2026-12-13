@@ -512,7 +512,7 @@ email-smtp-description = Настройки SMTP-сервера
 email-smtp-host = Хост
 email-smtp-port = Порт
 email-smtp-username = Пользователь
-email-deploymentNotice = Сохранённые настройки арендатора не применяются к активному SMTP-транспорту. Настройте учётные данные SMTP в конфигурации развёртывания.
+email-deploymentNotice = Активная конфигурация развёртывания. Для изменения обновите конфигурацию и перезапустите сервер.
 email-save = Сохранить настройки
 email-saving = Сохранение…
 email-savedToast = Настройки email сохранены
@@ -1871,3 +1871,11 @@ blog-moderation-retry = Повторить модерацию
 blog-moderation-journalError = Не удалось получить доступ к записи восстановления модерации. Обновите страницу перед продолжением.
 blog-moderation-rejected = Решение модерации отклонено. Проверьте обновлённый комментарий перед новой попыткой.
 blog-moderation-staleRevision = Комментарий изменился после проверки. Изучите актуальную версию перед новым решением.
+
+email-provider = Провайдер
+
+email-stateEnabled = Включено
+
+email-stateDisabled = Выключено
+
+email-notAvailable = Недоступно
