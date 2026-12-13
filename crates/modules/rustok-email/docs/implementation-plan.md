@@ -57,14 +57,11 @@ on one SHA, so they do not count as a completed release fix.
    **Done when:** auth no longer owns SMTP/rendering policy, background work is
    supervised, and targeted restart/cancellation tests preserve delivery intent.
 
-3. **Make the settings control plane authoritative or remove it.** GraphQL and
-   admin write tenant email JSON, while the actual sender reads bootstrap
-   `ctx.settings()`. A successful save therefore does not change runtime SMTP
-   behavior. Define which non-secret tenant fields are supported and resolve
-   them in the owner sender, or remove the misleading write surface.
-   **Depends on:** provider/configuration ownership and reload semantics.
-   **Done when:** reads, writes, runtime delivery, health and operator docs use
-   one configuration source with explicit restart or live-reload behavior.
+3. **Make the settings control plane authoritative or remove it.** Backend source
+   cutover implemented: deployment configuration is the sole SMTP authority.
+   Single and aggregate Settings reads project active values and tenant writes
+   fail before persistence. Deployment edits require restart. Both client
+   read-only surfaces and mounted runtime evidence must match this contract.
 
 4. **Scrub historical email secrets with an owned migration.** Existing
    `platform_settings.email` rows may contain SMTP passwords or other secret
@@ -142,8 +139,8 @@ Next admin no longer presents a password field or converts corrupt responses or
 unsuccessful writes into successful snapshots. Both admin clients disclose that
 stored tenant values are not active SMTP configuration.
 
-Durable auth delivery across process restart, authoritative email settings,
-historical secret cleanup and live SMTP readiness are still open. The closed
+Durable auth delivery across process restart, historical secret cleanup and live
+SMTP readiness are still open; the deployment projection cutover is source-only. The closed
 draft PR #2490 is historical evidence, not an integration target.
 
 ## Verification

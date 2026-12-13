@@ -142,20 +142,8 @@ impl SettingsValidator for EmailSettingsValidator {
         category::EMAIL
     }
 
-    fn validate(&self, settings: &Value) -> Result<(), Vec<String>> {
-        let mut errors = Vec::new();
-
-        if !settings.is_object() || *settings != project_email_settings(settings) {
-            errors.push(
-                "Email settings contain unsupported, secret, or invalid fields".to_string(),
-            );
-        }
-
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(errors)
-        }
+    fn validate(&self, _settings: &Value) -> Result<(), Vec<String>> {
+        Err(vec!["Email transport settings are deployment-owned and read-only".to_string()])
     }
 }
 
@@ -633,6 +621,13 @@ impl SettingsService {
             "Retrieving platform settings"
         );
 
+        if cat == category::EMAIL {
+            return Ok(SettingsSnapshot {
+                settings: deployment_email_settings(ctx),
+                schema_version: 0,
+            });
+        }
+
         // 1. DB row
         //
         // The entire `cache` category is a deployment projection: its Redis target is deployment
@@ -703,12 +698,13 @@ impl SettingsService {
             .filter(|row| category::ALL.contains(&row.category.as_str()))
             .map(|row| {
                 let category = row.category;
+                let schema_version = if category == category::EMAIL { 0 } else { row.schema_version };
                 let settings = project_settings_document(ctx, &category, row.settings);
                 (
                     category,
                     SettingsSnapshot {
                         settings,
-                        schema_version: row.schema_version,
+                        schema_version,
                     },
                 )
             })
@@ -721,7 +717,9 @@ impl SettingsService {
         for &cat in category::ALL {
             if !existing.contains(cat) {
                 let v = Self::yaml_defaults_for(ctx, cat);
-                let settings = if v.is_null() {
+                let settings = if cat == category::EMAIL {
+                    v
+                } else if v.is_null() {
                     serde_json::json!({})
                 } else {
                     redact_secrets(cat, v)
@@ -818,6 +816,12 @@ impl SettingsService {
     ) -> Result<SettingsSnapshot, SettingsError> {
         let cat = ensure_supported_category(cat)?;
 
+        if cat == category::EMAIL {
+            return Err(SettingsError::ValidationFailed(vec![
+                "Email transport settings are deployment-owned and read-only".to_string(),
+            ]));
+        }
+
         // The change event requires a non-nil actor. Rejecting here keeps the
         // failure a clear validation error instead of a mid-transaction event
         // serialization failure after the row has been written.
@@ -884,11 +888,6 @@ impl SettingsService {
                 tx.rollback().await?;
                 return Err(SettingsError::WriteConflict);
             }
-        }
-        if cat == category::EMAIL {
-            EmailSettingsValidator
-                .validate(settings)
-                .map_err(SettingsError::ValidationFailed)?;
         }
         let settings = preserve_secrets_from_row(cat, existing.as_ref(), settings.clone());
         validators
@@ -975,7 +974,7 @@ impl SettingsService {
     fn yaml_defaults_for(ctx: &ServerRuntimeContext, cat: &str) -> Value {
         let rs = ctx.settings();
         match cat {
-            category::EMAIL => serde_json::to_value(&rs.email).unwrap_or(Value::Null),
+            category::EMAIL => deployment_email_settings(ctx),
             category::RATE_LIMIT => serde_json::to_value(&rs.rate_limit).unwrap_or(Value::Null),
             category::FEATURES => serde_json::to_value(&rs.features).unwrap_or(Value::Null),
             category::CACHE => serde_json::to_value(deployment_cache_settings(ctx))
@@ -986,6 +985,9 @@ impl SettingsService {
 }
 
 fn project_settings_document(ctx: &ServerRuntimeContext, cat: &str, settings: Value) -> Value {
+    if cat == category::EMAIL {
+        return deployment_email_settings(ctx);
+    }
     if cat == category::CACHE {
         return redact_secrets(cat, SettingsService::yaml_defaults_for(ctx, cat));
     }
@@ -1378,6 +1380,30 @@ fn prepare_cache_settings_for_write(
     })
 }
 
+// Construct the active projection without serializing deployment credentials.
+fn deployment_email_settings(ctx: &ServerRuntimeContext) -> Value {
+    let email = &ctx.settings().email;
+    let reset_base_url = url::Url::parse(&email.reset_base_url).ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https")
+            && url.host().is_some() && url.username().is_empty() && url.password().is_none())
+        .map(|mut url| {
+            url.set_query(None);
+            url.set_fragment(None);
+            url.to_string()
+        });
+    serde_json::json!({
+        "enabled": email.enabled,
+        "provider": email.provider,
+        "from": email.from,
+        "reset_base_url": reset_base_url,
+        "smtp": {
+            "host": email.smtp.host,
+            "port": email.smtp.port,
+            "username": email.smtp.username
+        }
+    })
+}
+
 // Only explicitly supported non-secret settings may cross the tenant JSON boundary.
 // Historical unknown keys and password fields must not be returned or restored.
 fn project_email_settings(settings: &Value) -> Value {
@@ -1472,7 +1498,7 @@ mod tests {
         });
         assert_eq!(redact_secrets(category::EMAIL, historical.clone()), safe);
         assert!(EmailSettingsValidator.validate(&historical).is_err());
-        assert!(EmailSettingsValidator.validate(&safe).is_ok());
+        assert!(EmailSettingsValidator.validate(&safe).is_err());
         for invalid in [
             json!({"smtp": {"port": 0}}),
             json!({"smtp": {"password": ""}}),
@@ -1574,43 +1600,10 @@ mod tests {
     }
 
     #[test]
-    fn email_validator_rejects_bad_from_address() {
-        let v = EmailSettingsValidator;
-        let errs = v.validate(&json!({ "from": "not-an-email" })).unwrap_err();
-        assert!(errs.iter().any(|e| e.contains("from")));
-    }
-
-    #[test]
-    fn email_validator_rejects_unknown_provider() {
-        let v = EmailSettingsValidator;
-        let errs = v.validate(&json!({ "provider": "pigeon" })).unwrap_err();
-        assert!(errs.iter().any(|e| e.contains("provider")));
-    }
-
-    #[test]
-    fn email_validator_accepts_only_implemented_providers() {
-        let v = EmailSettingsValidator;
-        for provider in ["smtp", "none"] {
-            assert!(
-                v.validate(&json!({ "provider": provider })).is_ok(),
-                "should accept implemented provider '{provider}'"
-            );
-        }
-    }
-
-    #[test]
-    fn email_validator_rejects_unimplemented_providers() {
-        let v = EmailSettingsValidator;
-        for provider in ["sendgrid", "mailgun", "ses"] {
-            let errors = v
-                .validate(&json!({ "provider": provider }))
-                .expect_err("an unimplemented provider must not be persisted as supported");
-            assert!(
-                errors
-                    .iter()
-                    .any(|error| error.contains("supported providers: smtp, none")),
-                "unexpected validation errors for '{provider}': {errors:?}"
-            );
+    fn email_validator_rejects_all_tenant_writes() {
+        let validator = EmailSettingsValidator;
+        for document in [json!({}), json!({"provider": "smtp"}), json!({"enabled": false})] {
+            assert!(validator.validate(&document).is_err());
         }
     }
 
@@ -1643,43 +1636,9 @@ mod tests {
             }),
         );
 
-        assert_eq!(value["smtpPassword"], "");
-        assert_eq!(value["smtp"]["password"], "");
+        assert!(value.get("smtpPassword").is_none());
+        assert!(value["smtp"].get("password").is_none());
         assert_eq!(value["from"], "mail@example.com");
-    }
-
-    #[test]
-    fn empty_email_password_preserves_existing_secret() {
-        let value = preserve_email_secret_fields(
-            json!({
-                "smtpPassword": "super-secret",
-                "smtp": { "password": "nested-secret" }
-            }),
-            json!({
-                "smtpPassword": "",
-                "smtp": { "password": "" }
-            }),
-        );
-
-        assert_eq!(value["smtpPassword"], "super-secret");
-        assert_eq!(value["smtp"]["password"], "nested-secret");
-    }
-
-    #[test]
-    fn non_empty_email_password_replaces_existing_secret() {
-        let value = preserve_email_secret_fields(
-            json!({
-                "smtpPassword": "old-secret",
-                "smtp": { "password": "old-nested-secret" }
-            }),
-            json!({
-                "smtpPassword": "new-secret",
-                "smtp": { "password": "new-nested-secret" }
-            }),
-        );
-
-        assert_eq!(value["smtpPassword"], "new-secret");
-        assert_eq!(value["smtp"]["password"], "new-nested-secret");
     }
 
     #[test]
@@ -1770,24 +1729,6 @@ mod tests {
         let v = CacheSettingsValidator;
         let errs = v.validate(&json!({ "redis_db": 300 })).unwrap_err();
         assert!(errs.iter().any(|e| e.contains("redis_db")));
-    }
-
-    #[test]
-    fn email_validator_rejects_non_string_types() {
-        let v = EmailSettingsValidator;
-        let errs_from = v.validate(&json!({ "from": 12345 })).unwrap_err();
-        assert!(
-            errs_from
-                .iter()
-                .any(|e| e.contains("email.from must be a string"))
-        );
-
-        let errs_prov = v.validate(&json!({ "provider": true })).unwrap_err();
-        assert!(
-            errs_prov
-                .iter()
-                .any(|e| e.contains("email.provider must be a string"))
-        );
     }
 
     #[test]
@@ -2238,28 +2179,37 @@ mod tests {
         assert!(matches!(negative, SettingsError::ValidationFailed(_)));
     }
 
-    #[test]
-    fn secret_preservation_uses_the_transactional_row_snapshot() {
-        let existing = platform_settings::Model {
-            id: Uuid::new_v4(),
-            tenant_id: Uuid::new_v4(),
-            category: category::EMAIL.to_string(),
-            settings: json!({ "smtp_password": "stored-secret" }),
-            schema_version: 7,
-            updated_by: None,
-            created_at: chrono::Utc::now().into(),
-            updated_at: chrono::Utc::now().into(),
-        };
-        let merged = preserve_secrets_from_row(
-            category::EMAIL,
-            Some(&existing),
-            json!({ "smtp_password": "" }),
-        );
-        assert_eq!(merged["smtp_password"], json!("stored-secret"));
+    #[tokio::test]
+    async fn email_settings_read_is_deployment_owned_and_write_fails_before_sql() {
+        use rustok_outbox::OutboxTransport;
+        use std::sync::Arc;
+
+        let db = sea_orm::DatabaseConnection::default();
+        let mut settings = crate::common::settings::RustokSettings::default();
+        settings.email.smtp.host = "active.example.test".into();
+        settings.email.smtp.password = "private-password".into();
+        settings.email.reset_base_url = "https://example.test/reset?token=private-token".into();
+        let ctx = ServerRuntimeContext::new(db.clone(), settings);
+        let bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db)));
+        let tenant = Uuid::new_v4();
+        let snapshot = SettingsService::get_snapshot(&ctx, tenant, category::EMAIL)
+            .await
+            .unwrap();
+        assert_eq!(snapshot.schema_version, 0);
+        assert_eq!(snapshot.settings["smtp"]["host"], "active.example.test");
+        assert_eq!(snapshot.settings["reset_base_url"], "https://example.test/reset");
+        assert!(!snapshot.settings.to_string().contains("private-"));
         assert_eq!(
-            preserve_secrets_from_row(category::EMAIL, None, json!({ "smtp_password": "" }))["smtp_password"],
-            json!("")
+            project_settings_document(&ctx, category::EMAIL, json!({"smtp_host": "stale.example.test"})),
+            snapshot.settings
         );
+        assert!(matches!(
+            SettingsService::update_if_current(
+                &ctx, &bus, tenant, category::EMAIL, json!({"enabled": true}),
+                Some(Uuid::new_v4()), &ValidatorRegistry::default(), 0
+            ).await,
+            Err(SettingsError::ValidationFailed(_))
+        ));
     }
 
     #[test]

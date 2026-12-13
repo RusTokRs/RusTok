@@ -49,7 +49,7 @@ impl EmailAdminSettings for ServerEmailAdminSettings {
         )
         .await
         .map_err(|_| {
-            PortError::unavailable("email.settings_write", "Email settings could not be saved")
+            PortError::validation("email.settings_read_only", "Email transport settings are deployment-owned and read-only")
         })?;
         Ok(project_email_admin_snapshot(snapshot))
     }
@@ -91,7 +91,7 @@ mod tests {
 
         assert_eq!(native.schema_version, owner.schema_version);
         assert_eq!(native.settings, owner.settings);
-        assert_eq!(native.settings["smtp"]["password"], "");
+        assert!(native.settings["smtp"].get("password").is_none());
         assert!(
             !native
                 .settings
