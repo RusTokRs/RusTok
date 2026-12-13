@@ -384,3 +384,12 @@ inside the Auth-owned adapter before upstream IO.
 Old bare-cookie sessions require coordinated revocation and reauthentication.
 Mounted SSR/hydration, response-loss and out-of-order cookie tests are pending.
 See [Auth UI](../../../crates/modules/rustok-auth/ui/README.md).
+
+### Admin registry admission
+
+The host build rejects missing local package manifests, mismatched module slugs,
+missing selected surface Cargo dependencies, simultaneous surface/support declarations,
+invalid or duplicate route segments and duplicate component IDs. Invalid admin slots and duplicate child paths are errors, not silently omitted navigation.
+Runtime registry registration rejects duplicate ownership rather than selecting the
+first registered route. Installed build selection and tenant availability remain
+separate; this does not convert hardwired packages to removable Cargo features.

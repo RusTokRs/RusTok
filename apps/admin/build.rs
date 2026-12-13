@@ -146,6 +146,13 @@ enum AdminSlot {
     SidebarFooter,
 }
 
+fn valid_route_segment(value: &str) -> bool {
+    !value.is_empty()
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
 fn admin_slot_from_manifest(raw: Option<&str>) -> Result<AdminSlot, Box<dyn Error>> {
     match raw
         .map(str::trim)
@@ -208,41 +215,37 @@ fn generate_admin_module_codegen() -> Result<(), Box<dyn Error>> {
     let mut entries = Vec::new();
     let mut core_modules = Vec::new();
 
-    for spec in modules.modules.into_values() {
-        if spec.required
-            && let Some(module_root) = spec.path.as_ref().map(|value| workspace_root().join(value))
-        {
-            let package_manifest_path = module_root.join("rustok-module.toml");
-            if package_manifest_path.exists() {
-                let package_manifest: ModulePackageManifest =
-                    toml::from_str(&fs::read_to_string(&package_manifest_path)?)?;
-                core_modules.push(CoreModuleEntry {
-                    slug: package_manifest.module.slug,
-                });
-            }
-        }
-
+    for (manifest_slug, spec) in modules.modules {
+        let required = spec.required;
         let Some(module_root) = spec.path.map(|value| workspace_root().join(value)) else {
             continue;
         };
         let package_manifest_path = module_root.join("rustok-module.toml");
-        if !package_manifest_path.exists() {
-            continue;
+        println!("cargo::rerun-if-changed={}", package_manifest_path.display());
+        if !package_manifest_path.is_file() {
+            return Err(format!(
+                "module '{manifest_slug}' is missing {}",
+                package_manifest_path.display()
+            ).into());
         }
-        println!(
-            "cargo::rerun-if-changed={}",
-            package_manifest_path.display()
-        );
-
         let package_manifest: ModulePackageManifest =
             toml::from_str(&fs::read_to_string(&package_manifest_path)?)?;
+        if package_manifest.module.slug != manifest_slug {
+            return Err(format!(
+                "module '{manifest_slug}' has mismatched package slug '{}'",
+                package_manifest.module.slug
+            ).into());
+        }
         validate_admin_ui_wiring(&module_root, &package_manifest)?;
+        if required {
+            core_modules.push(CoreModuleEntry { slug: manifest_slug.clone() });
+        }
         let Some(admin_ui) = package_manifest.provides.admin_ui else {
             continue;
         };
-        let Some(leptos_crate) = admin_ui.leptos_crate else {
-            continue;
-        };
+        let leptos_crate = admin_ui.leptos_crate
+            .filter(|name| !name.trim().is_empty())
+            .ok_or_else(|| format!("module '{manifest_slug}' admin surface has no Leptos crate"))?;
 
         let slug = package_manifest.module.slug;
         let feature = format!("ui-{}", slug.replace('_', "-"));
@@ -255,6 +258,9 @@ fn generate_admin_module_codegen() -> Result<(), Box<dyn Error>> {
         );
         if declared_feature.is_some() && std::env::var_os(cargo_feature_env).is_none() {
             continue;
+        }
+        if host_cargo.get("dependencies").and_then(|deps| deps.get(leptos_crate.as_str())).is_none() {
+            return Err(format!("module '{slug}' admin UI dependency '{leptos_crate}' is missing from host Cargo.toml").into());
         }
         let name = package_manifest.module.name;
         let nav_group = admin_ui
@@ -278,26 +284,29 @@ fn generate_admin_module_codegen() -> Result<(), Box<dyn Error>> {
             child_pages: admin_ui
                 .child_pages
                 .into_iter()
-                .filter_map(|page| {
+                .map(|page| {
                     let subpath = page.subpath.trim_matches('/').to_string();
-                    if subpath.is_empty() {
-                        return None;
+                    if subpath.is_empty() || !subpath.split('/').all(valid_route_segment) {
+                        return Err(format!("module '{slug}' has invalid admin child path '{}'", page.subpath).into());
                     }
                     let fallback = title_case(subpath.rsplit('/').next().unwrap_or("page"));
-                    Some(AdminChildPageEntry {
+                    Ok(AdminChildPageEntry {
                         title: page.title.unwrap_or_else(|| fallback.clone()),
                         nav_label: page.nav_label.unwrap_or_else(|| fallback.clone()),
                         nav_label_key: page.nav_label_key,
                         subpath,
                     })
                 })
-                .collect(),
+                .collect::<Result<Vec<_>, Box<dyn Error>>>()?,
             components: admin_ui
                 .components
                 .into_iter()
                 .enumerate()
-                .filter_map(|(idx, comp)| {
-                    let slot = admin_slot_from_manifest(Some(&comp.slot)).ok()?;
+                .map(|(idx, comp)| {
+                    if comp.slot.trim().is_empty() {
+                        return Err(format!("module '{slug}' has an empty admin component slot").into());
+                    }
+                    let slot = admin_slot_from_manifest(Some(&comp.slot))?;
                     let component_name = if comp.component.trim().is_empty() {
                         format!("{}Admin", pascal_case(&slug))
                     } else {
@@ -308,17 +317,36 @@ fn generate_admin_module_codegen() -> Result<(), Box<dyn Error>> {
                     } else {
                         comp.id.trim().to_string()
                     };
-                    Some(AdminUiComponentEntry {
+                    Ok(AdminUiComponentEntry {
                         id,
                         component_name,
                         slot,
                         order: comp.order.unwrap_or(50 + idx * 10),
                     })
                 })
-                .collect(),
+                .collect::<Result<Vec<_>, Box<dyn Error>>>()?,
             slug,
             crate_ident: leptos_crate.replace('-', "_"),
         });
+    }
+
+    let mut routes = std::collections::HashSet::new();
+    let mut ids = std::collections::HashSet::new();
+    for entry in &entries {
+        if !valid_route_segment(&entry.route_segment) || !routes.insert(entry.route_segment.as_str()) {
+            return Err(format!("invalid or duplicate admin route '{}' from module '{}'", entry.route_segment, entry.slug).into());
+        }
+        let mut children = std::collections::HashSet::new();
+        for page in &entry.child_pages {
+            if !children.insert(page.subpath.as_str()) {
+                return Err(format!("duplicate admin child path '{}' from module '{}'", page.subpath, entry.slug).into());
+            }
+        }
+        for component in &entry.components {
+            if !ids.insert(component.id.as_str()) {
+                return Err(format!("duplicate admin component id '{}' from module '{}'", component.id, entry.slug).into());
+            }
+        }
     }
 
     let mut claimed =
@@ -357,6 +385,14 @@ fn validate_admin_ui_wiring(
     package_manifest: &ModulePackageManifest,
 ) -> Result<(), Box<dyn Error>> {
     let ui_manifest_path = module_root.join("admin").join("Cargo.toml");
+    if ui_manifest_path.is_file() {
+        println!("cargo::rerun-if-changed={}", ui_manifest_path.display());
+    }
+    if package_manifest.provides.admin_ui.is_some()
+        && package_manifest.provides.admin_support.is_some()
+    {
+        return Err(format!("module '{}' declares both admin surface and support", package_manifest.module.slug).into());
+    }
     // The admin/ sub-crate is declared either as a UI surface
     // ([provides.admin_ui]) or as a support crate
     // ([provides.admin_support]) whose components are composed into other
@@ -526,7 +562,7 @@ fn render_admin_registry_codegen(
             ));
             for component in &entry.components {
                 out.push_str(&format!(
-                    "    register_component(AdminComponentRegistration {{ id: \"{id}\", module_slug: Some(\"{slug}\"), slot: {slot_expr}, order: {order}, render: {fn_name} }});\n",
+                    "    register_component(AdminComponentRegistration {{ id: {id:?}, module_slug: Some({slug:?}), slot: {slot_expr}, order: {order}, render: {fn_name} }});\n",
                     id = component.id,
                     slug = entry.slug,
                     slot_expr = admin_slot_expr(component.slot),
