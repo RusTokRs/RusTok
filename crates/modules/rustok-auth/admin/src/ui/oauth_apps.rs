@@ -865,6 +865,15 @@ pub fn OAuthAppsPage() -> impl IntoView {
     }
 }
 
+fn current_oauth_apps_result(
+    response: Option<(u64, Result<Vec<OAuthApp>, String>)>,
+    scope_current: bool,
+    refresh: u64,
+) -> Option<Result<Vec<OAuthApp>, String>> {
+    let (observed_refresh, result) = response?;
+    (scope_current && observed_refresh == refresh).then_some(result)
+}
+
 #[component]
 fn OAuthAppsWorkspace(generation: u64, expected: UserAdminScope) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
@@ -895,8 +904,7 @@ fn OAuthAppsWorkspace(generation: u64, expected: UserAdminScope) -> impl IntoVie
         },
     );
     let current_apps = Signal::derive(move || {
-        let (refresh, result) = apps.get()?;
-        (scope_current.get() && refresh == refresh_counter.get()).then_some(result)
+        current_oauth_apps_result(apps.get(), scope_current.get(), refresh_counter.get())
     });
     let can_open = move || scope_current.try_get_untracked() == Some(true)
         && modal_state.try_get_untracked() == Some(ModalState::None);
@@ -916,8 +924,15 @@ fn OAuthAppsWorkspace(generation: u64, expected: UserAdminScope) -> impl IntoVie
         { set_modal_state.set(ModalState::RevokeApp(app)); }
     });
     let close_modal = move || {
-        if modal_state.try_get_untracked().is_some() {
-            set_modal_state.set(ModalState::None);
+        if scope_current.try_get_untracked() == Some(true)
+            && modal_state.try_get_untracked().is_some_and(|state| state != ModalState::None)
+        {
+            // Closing an uncertain mutation is not confirmation of rollback.
+            // Retire the old list before admitting another operation.
+            batch(move || {
+                set_refresh_counter.update(|value| *value = value.wrapping_add(1));
+                set_modal_state.set(ModalState::None);
+            });
         }
     };
 
@@ -932,16 +947,18 @@ fn OAuthAppsWorkspace(generation: u64, expected: UserAdminScope) -> impl IntoVie
                         {t_local("oauthApps.description", "Manage manual integrations, inspect manifest-managed frontends, and rotate client credentials.")}
                     </p>
                 </div>
-                <Button
-                    disabled=Signal::derive(move || !scope_current.get() || !current_apps.with(|value| value.as_ref().is_some_and(Result::is_ok)) || modal_state.get() != ModalState::None)
-                    on_click=Callback::new(move |_| {
-                        if can_open() && current_apps.try_get_untracked().flatten().is_some_and(|result| result.is_ok()) {
-                            set_modal_state.set(ModalState::CreateApp);
-                        }
-                    })
-                >
-                    {t_local("oauthApps.create", "Create New App")}
-                </Button>
+                <Suspense fallback=|| ()>
+                    <Button
+                        disabled=Signal::derive(move || !scope_current.get() || !current_apps.with(|value| value.as_ref().is_some_and(Result::is_ok)) || modal_state.get() != ModalState::None)
+                        on_click=Callback::new(move |_| {
+                            if can_open() && current_apps.try_get_untracked().flatten().is_some_and(|result| result.is_ok()) {
+                                set_modal_state.set(ModalState::CreateApp);
+                            }
+                        })
+                    >
+                        {t_local("oauthApps.create", "Create New App")}
+                    </Button>
+                </Suspense>
             </div>
 
             <AccessSigningPanel />
@@ -975,7 +992,6 @@ fn OAuthAppsWorkspace(generation: u64, expected: UserAdminScope) -> impl IntoVie
                                         tenant=tenant_value
                                         on_success=move |result| {
                                             if scope_current.try_get_untracked() != Some(true) || modal_state.try_get_untracked().is_none() { return; }
-                                            set_refresh_counter.update(|value| *value = value.wrapping_add(1));
                                             if let Some(secret) = result.client_secret {
                                                 set_modal_state.set(ModalState::SecretRevealed {
                                                     secret,
@@ -1001,7 +1017,6 @@ fn OAuthAppsWorkspace(generation: u64, expected: UserAdminScope) -> impl IntoVie
                                         app=app
                                         on_success=move |_| {
                                             if scope_current.try_get_untracked() != Some(true) || modal_state.try_get_untracked().is_none() { return; }
-                                            set_refresh_counter.update(|value| *value = value.wrapping_add(1));
                                             close();
                                         }
                                         on_cancel=move || close()
@@ -1016,7 +1031,6 @@ fn OAuthAppsWorkspace(generation: u64, expected: UserAdminScope) -> impl IntoVie
                                         app=app
                                         on_success=move |new_secret| {
                                             if scope_current.try_get_untracked() != Some(true) || modal_state.try_get_untracked().is_none() { return; }
-                                            set_refresh_counter.update(|value| *value = value.wrapping_add(1));
                                             set_modal_state.set(ModalState::SecretRevealed {
                                                 secret: new_secret,
                                                 rotated: true,
@@ -1039,7 +1053,6 @@ fn OAuthAppsWorkspace(generation: u64, expected: UserAdminScope) -> impl IntoVie
                                         app=app
                                         on_success=move || {
                                             if scope_current.try_get_untracked() != Some(true) || modal_state.try_get_untracked().is_none() { return; }
-                                            set_refresh_counter.update(|value| *value = value.wrapping_add(1));
                                             close_for_success();
                                         }
                                         on_cancel=move || close_for_cancel()
@@ -1079,5 +1092,21 @@ fn OAuthAppsWorkspace(generation: u64, expected: UserAdminScope) -> impl IntoVie
                 </div>
             </Show>
         </div>
+    }
+}
+
+#[cfg(test)]
+mod oauth_workspace_tests {
+    use super::current_oauth_apps_result;
+
+    #[test]
+    fn only_the_current_scope_and_refresh_can_publish_the_list() {
+        let list = || Some((4, Ok(Vec::new())));
+        assert!(current_oauth_apps_result(list(), true, 4).unwrap().is_ok());
+        assert!(current_oauth_apps_result(list(), false, 4).is_none());
+        assert!(current_oauth_apps_result(list(), true, 5).is_none());
+        assert!(current_oauth_apps_result(None, true, 4).is_none());
+        let failed = Some((4, Err("owner denied".into())));
+        assert!(current_oauth_apps_result(failed, true, 4).unwrap().is_err());
     }
 }

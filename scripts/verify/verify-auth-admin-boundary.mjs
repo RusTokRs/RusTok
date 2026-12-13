@@ -460,6 +460,21 @@ assertOrder(
   ["leptos_axum::extract::<rustok_api::TenantContext>()", "require_auth_admin_tenant_scope("],
   `${nativeTransportPath}: native administration must bind the independently resolved tenant`,
 );
+// OAuth native requests must bind the observed session and tenant before
+// resolving the owner runtime, including list reads.
+assertOrder(
+  rustFunction(nativeTransport, "oauth_mutation_context"),
+  ["extract_auth_admin_tenant().await?", "expected_scope.matches_native(tenant.id, auth.session_id)", "bind_admin_credential("],
+  "OAuth admin must bind the original tenant/session to the authenticated request",
+);
+for (const name of [
+  "list_oauth_apps_native", "create_oauth_app_native", "update_oauth_app_native",
+  "rotate_oauth_app_secret_native", "revoke_oauth_app_native",
+]) {
+  const section = rustFunction(nativeTransport, name);
+  assertOrder(section, ["scope: UserAdminScope", "oauth_mutation_context(&scope).await?", ".port()"],
+    `${name}: expected scope must be checked before the owner call`);
+}
 for (const name of ["user_mutation_context", "oauth_mutation_context"]) {
   assertOrder(
     rustFunction(nativeTransport, name),
