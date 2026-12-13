@@ -83,13 +83,12 @@ on one SHA, so they do not count as a completed release fix.
    **Done when:** targeted owner, server and admin tests pass on one PR SHA and
    the reviewed changes are merged without weakening the explicit blockers.
 
-6. **Probe SMTP readiness rather than configuration shape only.** Current health
-   validates configured fields but does not prove DNS/connectivity/TLS/auth.
-   Add a bounded provider probe or document a deliberately weaker readiness
-   contract with separate delivery-failure alerting.
-   **Depends on:** provider operational policy and safe probe semantics.
-   **Done when:** outage/authentication failure is observable without leaking
-   credentials or blocking unrelated traffic indefinitely.
+6. **Probe SMTP readiness rather than configuration shape only.** Source
+   implemented using the active sender's SMTP connection and NOOP, under the
+   existing host dependency deadline and circuit guard. It reports sanitized
+   degradation without submitting mail or preventing unrelated traffic.
+   **Remaining:** maintainer-run SMTP success, outage, TLS and authentication
+   verification; relay readiness does not establish acceptance or mailbox delivery.
 
 7. **Extend typed delivery payloads only with an owned contract.** Add a new
    template, delivery field, or receipt behavior together with module docs and
@@ -140,8 +139,8 @@ unsupported fields; historical password fields are never restored on save. The
 Next admin no longer presents a password field or converts corrupt responses or
 unsuccessful writes into successful snapshots. Both admin clients now show the active deployment projection and expose no save action.
 
-Durable auth delivery across process restart and live SMTP readiness are still
-open. The deployment projection and historical secret cleanup are source-only;
+Durable auth delivery across process restart remains open. The SMTP readiness
+probe is implemented in source, with runtime verification pending. The deployment projection and historical secret cleanup are source-only;
 operator migration execution, rotation and verification remain pending. The closed
 draft PR #2490 is historical evidence, not an integration target.
 

@@ -25,6 +25,7 @@
 - `pub struct EmailModule`
 - `pub enum EmailService`
 - `EmailService::from_config_with_ca` constructs an SMTP service with an additional trusted PEM CA and the configured relay hostname.
+- `SmtpEmailSender::check_connection` uses the configured SMTP connection and NOOP without submitting mail. Callers must bound the probe deadline; failures expose no raw relay reply.
 - `pub trait EmailDeliveryPort`
 - `pub struct EmailDeliveryRequest`
 - `pub struct EmailDeliveryReceipt`

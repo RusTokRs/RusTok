@@ -239,6 +239,11 @@ and override their YAML counterparts. `EMAIL_ENABLED` accepts true/false,
 `SMTP_PORT` must be an integer from 1 through 65535. SMTP username and
 password must either both be set or both be empty.
 
+The runtime readiness check connects to the configured SMTP relay and issues a
+NOOP under the existing bounded dependency check. Failure degrades readiness
+without taking unrelated HTTP traffic offline. This check submits no mail and
+does not prove recipient delivery.
+
 In production, enabled SMTP email requires a non-local, non-placeholder SMTP
 host and sender domain, an HTTPS reset URL on a non-placeholder host, and no
 placeholder credentials. Reserved example domains and common `CHANGE_ME`

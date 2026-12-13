@@ -224,6 +224,19 @@ impl SmtpEmailSender {
         self
     }
 
+    /// Check the configured SMTP transport without submitting a message.
+    ///
+    /// The caller supplies the bounded readiness deadline. Raw provider replies
+    /// are never returned, and a failed probe says nothing about send outcomes.
+    pub async fn check_connection(&self) -> Result<()> {
+        match self.transport.test_connection().await {
+            Ok(true) => Ok(()),
+            Ok(false) | Err(_) => Err(EmailError::SmtpConfig(
+                "SMTP connection probe failed".into(),
+            )),
+        }
+    }
+
     /// Send a pre-rendered email to the given recipient.
     pub async fn send_rendered(&self, to: &str, rendered: &RenderedEmail) -> Result<()> {
         let message = self.build_message(to, rendered, None)?;
@@ -398,6 +411,57 @@ mod tests {
                 html: "<p>Test message</p>".into(),
             }))
         }
+    }
+
+    #[tokio::test]
+    async fn connection_probe_does_not_submit_a_message() {
+        use std::time::Duration;
+        use tokio::{
+            io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+            net::TcpListener,
+            time::timeout,
+        };
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let sender = SmtpEmailSender {
+            from: "sender@example.test".parse().unwrap(),
+            transport: AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous("127.0.0.1")
+                .port(listener.local_addr().unwrap().port())
+                .build(),
+            providers: Vec::new(),
+        };
+        timeout(Duration::from_secs(5), async {
+            let (result, ()) = tokio::join!(sender.check_connection(), async {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut peer = BufReader::new(stream);
+                peer.get_mut().write_all(b"220 test SMTP\r\n").await.unwrap();
+                let mut line = String::new();
+                peer.read_line(&mut line).await.unwrap();
+                assert!(line.starts_with("EHLO "));
+                peer.get_mut().write_all(b"250 test SMTP\r\n").await.unwrap();
+                // Some pool configurations may test the connection more than once.
+                let mut saw_noop = false;
+                loop {
+                    line.clear();
+                    if peer.read_line(&mut line).await.unwrap() == 0 {
+                        break;
+                    }
+                    match line.as_str() {
+                        "NOOP\r\n" => {
+                            saw_noop = true;
+                            peer.get_mut().write_all(b"250 ok\r\n").await.unwrap();
+                        }
+                        "QUIT\r\n" => {
+                            peer.get_mut().write_all(b"221 goodbye\r\n").await.unwrap();
+                            break;
+                        }
+                        _ => panic!("probe attempted a non-readiness SMTP command"),
+                    }
+                }
+                assert!(saw_noop);
+            });
+            result.unwrap();
+        }).await.expect("SMTP probe test deadline");
     }
 
     async fn smtp_exchange(final_reply: Option<&str>) -> (

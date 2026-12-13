@@ -43,7 +43,7 @@ across restart. Both Email admin clients expose a read-only, non-secret deployme
 tenant writes are rejected. The platform settings migration
 `m20261213_000900_scrub_legacy_email_settings` scrubs obsolete tenant
 email JSON; operators must apply it and rotate historically exposed credentials.
-Provider readiness and durable auth delivery remain open in the implementation plan.
+Server readiness probes the configured SMTP sender with the existing non-critical deadline and circuit guard, without submitting mail. Durable auth delivery remains open; SMTP runtime verification is pending.
 
 ## Docs
 

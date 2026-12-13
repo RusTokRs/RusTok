@@ -403,7 +403,18 @@ async fn collect_readiness(
                 async move { check_search_index_lag(&ctx, ctx.settings()).await },
             ));
         }
-        checks.push(email_backend_check(settings));
+        if let Some(disabled) = email_backend_disabled_check(settings) {
+            checks.push(disabled);
+        } else {
+            let ctx = ctx.clone();
+            pending.push(PendingReadinessCheck::guarded(
+                &circuits,
+                "email_backend",
+                "dependency",
+                DependencyCriticality::NonCritical,
+                move || async move { crate::services::email::check_email_backend(&ctx).await },
+            ));
+        }
         {
             let ctx = ctx.clone();
             pending.push(PendingReadinessCheck::guarded(
@@ -1162,27 +1173,21 @@ fn runtime_worker_check(
     }
 }
 
-fn email_backend_check(settings: &RustokSettings) -> ReadinessCheck {
-    let (status, reason) = match settings.email.provider {
-        EmailProvider::None => (
-            ReadinessStatus::Degraded,
-            Some("email provider disabled by configuration".to_string()),
-        ),
-        EmailProvider::Smtp if !settings.email.enabled => (
-            ReadinessStatus::Degraded,
-            Some("smtp email provider disabled by configuration".to_string()),
-        ),
-        EmailProvider::Smtp => (ReadinessStatus::Ok, None),
+fn email_backend_disabled_check(settings: &RustokSettings) -> Option<ReadinessCheck> {
+    let reason = match settings.email.provider {
+        EmailProvider::None => "email provider disabled by configuration",
+        EmailProvider::Smtp if !settings.email.enabled => "smtp email provider disabled by configuration",
+        EmailProvider::Smtp => return None,
     };
 
-    ReadinessCheck {
+    Some(ReadinessCheck {
         name: "email_backend".to_string(),
         kind: "dependency",
         criticality: DependencyCriticality::NonCritical,
-        status,
+        status: ReadinessStatus::Degraded,
         latency_ms: 0,
-        reason,
-    }
+        reason: Some(reason.to_string()),
+    })
 }
 
 async fn check_rate_limit_backend(
@@ -2930,7 +2935,7 @@ mod tests {
         let mut settings = RustokSettings::default();
         settings.email.provider = EmailProvider::None;
 
-        let check = email_backend_check(&settings);
+        let check = email_backend_disabled_check(&settings).expect("disabled provider");
 
         assert_eq!(check.name, "email_backend");
         assert_eq!(check.criticality, DependencyCriticality::NonCritical);
@@ -2944,15 +2949,12 @@ mod tests {
     }
 
     #[test]
-    fn email_backend_is_ready_when_smtp_enabled() {
+    fn enabled_smtp_requires_a_real_readiness_probe() {
         let mut settings = RustokSettings::default();
         settings.email.provider = EmailProvider::Smtp;
         settings.email.enabled = true;
 
-        let check = email_backend_check(&settings);
-
-        assert_eq!(check.status, ReadinessStatus::Ok);
-        assert!(check.reason.is_none());
+        assert!(email_backend_disabled_check(&settings).is_none());
     }
 
     #[test]
@@ -2961,7 +2963,7 @@ mod tests {
         settings.email.provider = EmailProvider::Smtp;
         settings.email.enabled = false;
 
-        let check = email_backend_check(&settings);
+        let check = email_backend_disabled_check(&settings).expect("disabled provider");
 
         assert_eq!(check.status, ReadinessStatus::Degraded);
         assert!(

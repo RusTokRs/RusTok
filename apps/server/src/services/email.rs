@@ -1102,45 +1102,53 @@ pub fn auth_email_delivery_enabled(ctx: &ServerRuntimeContext) -> bool {
     settings.email.enabled && matches!(settings.email.provider, EmailProvider::Smtp)
 }
 
+fn smtp_sender_from_ctx(
+    ctx: &ServerRuntimeContext,
+) -> Result<Option<Arc<rustok_email::SmtpEmailSender>>> {
+    if !auth_email_delivery_enabled(ctx) {
+        return Ok(None);
+    }
+    if let Some(shared) = ctx.shared_get::<SharedSmtpEmailService>() {
+        return Ok(Some(shared.0));
+    }
+
+    let settings = &ctx.settings().email;
+    let config = rustok_email::EmailConfig {
+        enabled: settings.enabled,
+        smtp: rustok_email::SmtpConfig {
+            host: settings.smtp.host.clone(),
+            port: settings.smtp.port,
+            username: settings.smtp.username.clone(),
+            password: settings.smtp.password.clone(),
+        },
+        from: settings.from.clone(),
+        reset_base_url: settings.reset_base_url.clone(),
+    };
+    let service = EmailService::from_config(&config).map_err(email_err)?;
+    let EmailService::Smtp(sender) = service else {
+        return Ok(None);
+    };
+    let shared = ctx.shared_get_or_insert(SharedSmtpEmailService(Arc::new(*sender)));
+    Ok(Some(shared.0))
+}
+
+/// Readiness checks use the same configured sender as the actual auth path.
+/// The health controller supplies the overall timeout and circuit guard.
+pub(crate) async fn check_email_backend(ctx: &ServerRuntimeContext) -> std::result::Result<(), String> {
+    let sender = smtp_sender_from_ctx(ctx)
+        .map_err(|_| "SMTP transport configuration is invalid".to_string())?
+        .ok_or_else(|| "SMTP provider is disabled".to_string())?;
+    sender.check_connection().await
+        .map_err(|_| "SMTP connection probe failed".to_string())
+}
+
 pub fn email_service_from_ctx(
     ctx: &ServerRuntimeContext,
     locale: &str,
 ) -> Result<Box<dyn BuiltInAuthEmailSender>> {
-    let settings = ctx.settings();
-
-    match settings.email.provider {
-        EmailProvider::None => Ok(Box::new(DisabledBuiltInAuthEmailSender)),
-
-        EmailProvider::Smtp => {
-            // Return cached transport if already initialised (connection pool reuse).
-            if let Some(shared) = ctx.shared_get::<SharedSmtpEmailService>() {
-                return Ok(Box::new(TemplatedSmtpMailerAdapter::new(
-                    shared.0.clone(),
-                    locale,
-                )));
-            }
-
-            let config = rustok_email::EmailConfig {
-                enabled: settings.email.enabled,
-                smtp: rustok_email::SmtpConfig {
-                    host: settings.email.smtp.host.clone(),
-                    port: settings.email.smtp.port,
-                    username: settings.email.smtp.username.clone(),
-                    password: settings.email.smtp.password.clone(),
-                },
-                from: settings.email.from.clone(),
-                reset_base_url: settings.email.reset_base_url.clone(),
-            };
-            let service = EmailService::from_config(&config).map_err(email_err)?;
-            let EmailService::Smtp(sender) = service else {
-                return Ok(Box::new(DisabledBuiltInAuthEmailSender));
-            };
-            // Concurrent requests may create provisional transports, but all
-            // callers must end up using the same cached pool. Never overwrite
-            // a transport another request has already registered.
-            let shared = ctx.shared_get_or_insert(SharedSmtpEmailService(Arc::new(*sender)));
-            Ok(Box::new(TemplatedSmtpMailerAdapter::new(shared.0, locale)))
-        }
+    match smtp_sender_from_ctx(ctx)? {
+        Some(sender) => Ok(Box::new(TemplatedSmtpMailerAdapter::new(sender, locale))),
+        None => Ok(Box::new(DisabledBuiltInAuthEmailSender)),
     }
 }
 
