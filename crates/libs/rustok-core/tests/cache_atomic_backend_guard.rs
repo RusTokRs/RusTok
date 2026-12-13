@@ -87,7 +87,12 @@ fn shared_redis_backend_connects_lazily_and_recovers_generation_through_monitor(
 
     assert!(cache_lib.contains("mod backend_generation_recovery;"));
     assert!(shared.contains("self.wrap_generation_recovery_health(prefix, backend)"));
-    assert!(weighted.contains("self.wrap_generation_recovery_health(prefix, backend)"));
+    // The weighted factory delegates to the same Redis and recovery path
+    // as the entry-count factory, with only the capacity policy switched.
+    assert!(
+        weighted
+            .contains("self.shared_value_backend(prefix, ttl, max_weight_bytes, true, options)")
+    );
     assert!(generation_recovery.contains("MAX_GENERATION_RECOVERIES_PER_PROBE"));
     assert!(generation_recovery.contains("generation_store_identity()"));
     assert!(generation_recovery.contains("CacheGenerationSource::SharedRedis"));
@@ -126,16 +131,15 @@ fn memory_only_cache_feature_matrix_remains_enforced() {
     assert!(shared.contains(
         "#[cfg(feature = \"redis-cache\")]\nuse crate::fallback::DegradationAwareFallbackBackend;"
     ));
-    assert!(weighted.contains(
-        "#[cfg(feature = \"redis-cache\")]\nuse crate::fallback::DegradationAwareFallbackBackend;"
-    ));
+    assert!(!weighted.contains("DegradationAwareFallbackBackend"));
+    assert!(!weighted.contains("redis::"));
     assert!(
         shared
             .contains("#[cfg(not(feature = \"redis-cache\"))]\n        let _ = (prefix, options);")
     );
     assert!(
         weighted
-            .contains("#[cfg(not(feature = \"redis-cache\"))]\n        let _ = (prefix, options);")
+            .contains("self.shared_value_backend(prefix, ttl, max_weight_bytes, true, options)")
     );
     for target in ["fallback_cas_live", "real_redis_hardening"] {
         assert!(cache_manifest.contains(&format!("name = \"{target}\"")));
