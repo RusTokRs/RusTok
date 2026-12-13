@@ -233,3 +233,6 @@ mod tests {
         assert_eq!(classify(Err(PortError::conflict("email.smtp_outcome_unknown", "unknown"))), Unknown);
     }
 }
+
+#[cfg(test)]
+mod postgres_tests;

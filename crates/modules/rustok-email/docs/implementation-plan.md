@@ -345,3 +345,36 @@ fallback. Delete the legacy paths only after the acceptance record is reviewed.
 The switch is not enabled in checked-in deployment examples. Source tests for
 defaults, override and host selection are authored but unrun. No runtime,
 PostgreSQL, SMTP or fleet verification is claimed.
+
+### Executable PostgreSQL acceptance candidates
+
+Two explicitly ignored server test harnesses create disposable PostgreSQL
+ databases with the full migration set and independent pools.
+`recovery_postgres_acceptance_atomic_restart_and_duplicate` exercises
+publication refusal rollback, real Outbox envelope/intent correlation,
+concurrent duplicate wakeups, uncertain-effect quarantine and aged pending
+recovery with the real disabled-provider adapter.
+`recovery_postgres_acceptance_real_smtp` submits both purposes through the
+existing TLS SMTP sender, reconstructs the consumer after producer teardown,
+and checks acceptance and stable attempt counts after duplicate wakeups.
+Neither silently skips missing fixture configuration.
+
+Generate the canonical Events digest first, then use a disposable PostgreSQL
+admin URL (`RUSTOK_MIGRATION_SMOKE_ADMIN_URL`) and run:
+
+```sh
+cargo test --locked -p rustok-server --lib recovery_postgres_acceptance_atomic_restart_and_duplicate -- --ignored --test-threads=1
+cargo test --locked -p rustok-server --lib recovery_postgres_acceptance_real_smtp -- --ignored --test-threads=1
+```
+
+The second command additionally requires dedicated sink-only TLS SMTP
+`RUSTOK_RECOVERY_TEST_SMTP_HOST`, `RUSTOK_RECOVERY_TEST_SMTP_PORT`,
+`RUSTOK_RECOVERY_TEST_SMTP_FROM`, `RUSTOK_RECOVERY_TEST_SMTP_RECIPIENT` and,
+when required, `RUSTOK_RECOVERY_TEST_SMTP_USERNAME` and
+`RUSTOK_RECOVERY_TEST_SMTP_PASSWORD`. Use only controlled test relay
+credentials and a dedicated mailbox. Verify exactly one accepted message per
+intent in the sink without retaining tokens as evidence. The harness observes
+SMTP acceptance, not inbox delivery. It calls the owner listener directly
+using committed Outbox envelopes; it is not a full relay, separate-process
+restart, Iggy, real refusal/lost-ACK or fleet-profile test. Those gates remain
+open. Source authored; not executed.
