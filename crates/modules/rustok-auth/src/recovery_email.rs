@@ -133,10 +133,12 @@ async fn admit_on(
     // Tenant -> user -> intent -> Events. SQLite already holds its writer.
     let select = if backend == DbBackend::Postgres {
         "SELECT recovery_revision, email_verified_at IS NOT NULL AS verified FROM users
-         WHERE tenant_id = $1 AND id = $2 AND status = 'active' FOR UPDATE"
+         WHERE tenant_id = $1 AND id = $2 AND status = 'active'
+           AND EXISTS (SELECT 1 FROM tenants WHERE id = $1 AND is_active = TRUE) FOR UPDATE"
     } else {
         "SELECT recovery_revision, email_verified_at IS NOT NULL AS verified FROM users
-         WHERE tenant_id = $1 AND id = $2 AND status = 'active'"
+         WHERE tenant_id = $1 AND id = $2 AND status = 'active'
+           AND EXISTS (SELECT 1 FROM tenants WHERE id = $1 AND is_active = 1)"
     };
     let subject_values: [Value; 2] = [request.tenant_id.into(), request.user_id.into()];
     let Some(user) = tx.query_one_raw(statement(backend, select, subject_values.clone()))
@@ -185,10 +187,11 @@ async fn admit_on(
         .await.map_err(|_| Failure::Unavailable)?;
     let current = tx.query_one_raw(statement(backend, select, subject_values))
         .await.map_err(|_| Failure::Unavailable)?;
-    if retained.is_none() || !match current {
+    let subject_retained = match current {
         Some(row) => eligible(&row, request)?,
         None => false,
-    } {
+    };
+    if retained.is_none() || !subject_retained {
         return Err(Failure::Unavailable);
     }
     if application_clock::verified_now(tx).await.map_err(|_| Failure::Unavailable)?.timestamp() >= deadline {
@@ -202,4 +205,155 @@ fn eligible(row: &sea_orm::QueryResult, request: &RecoveryEmailRequest) -> Resul
     let verified: bool = row.try_get("", "verified").map_err(|_| Failure::Unavailable)?;
     Ok(revision == request.recovery_revision
         && !(request.purpose == RecoveryEmailPurpose::EmailVerification && verified))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustok_core::events::{ContractEventWriteOnceError, EventTransport, ReliabilityLevel};
+    use rustok_events::EventEnvelope;
+    use sea_orm::Database;
+    use sea_orm_migration::SchemaManager;
+    use std::{any::Any, sync::Arc};
+
+    // Test-only transactional publisher: simulate refusal after writing the
+    // event to the same transaction. Production uses only the host-selected
+    // Events runtime, never this fixture.
+    struct TestPublisher {
+        refuse_after_write: bool,
+    }
+
+    #[async_trait::async_trait]
+    impl EventTransport for TestPublisher {
+        async fn publish(&self, _: EventEnvelope) -> rustok_core::Result<()> {
+            Err(rustok_core::Error::Validation("unexpected nontransactional publish".into()))
+        }
+
+        fn reliability_level(&self) -> ReliabilityLevel {
+            ReliabilityLevel::Outbox
+        }
+
+        fn supports_transactional_writes(&self) -> bool {
+            true
+        }
+
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+
+        async fn write_contract_once_in_transaction(
+            &self,
+            tx: &DatabaseTransaction,
+            envelope: ContractEventEnvelope,
+        ) -> Result<Uuid, ContractEventWriteOnceError> {
+            let id = envelope.id();
+            let wire = serde_json::to_string(&envelope)
+                .map_err(|_| ContractEventWriteOnceError::Unavailable)?;
+            tx.execute_raw(statement(
+                tx.get_database_backend(),
+                "INSERT INTO test_recovery_events (id, wire) VALUES ($1, $2)",
+                [id.into(), wire.into()],
+            )).await.map_err(|_| ContractEventWriteOnceError::Unavailable)?;
+            if self.refuse_after_write {
+                return Err(ContractEventWriteOnceError::Unavailable);
+            }
+            Ok(id)
+        }
+    }
+
+    async fn fixture() -> (DatabaseConnection, RecoveryEmailRequest) {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        for sql in [
+            "CREATE TABLE tenants (id UUID PRIMARY KEY, is_active BOOLEAN NOT NULL, updated_at TEXT)",
+            "CREATE TABLE users (id UUID PRIMARY KEY, tenant_id UUID NOT NULL, status TEXT NOT NULL, recovery_revision BIGINT NOT NULL, email_verified_at TEXT)",
+            "CREATE TABLE test_recovery_events (id UUID PRIMARY KEY, wire TEXT NOT NULL)",
+        ] {
+            db.execute_unprepared(sql).await.unwrap();
+        }
+        let manager = SchemaManager::new(&db);
+        for name in [
+            "m20261126_000062_create_auth_application_clock",
+            "m20261213_000001_create_auth_recovery_email_intents",
+        ] {
+            let migration = crate::migrations::migrations().into_iter()
+                .find(|migration| migration.name() == name).unwrap();
+            migration.up(&manager).await.unwrap();
+        }
+        let tenant_id = Uuid::new_v4();
+        let user_id = Uuid::new_v4();
+        db.execute_raw(statement(DbBackend::Sqlite,
+            "INSERT INTO tenants (id, is_active) VALUES ($1, 1)", [tenant_id.into()]))
+            .await.unwrap();
+        db.execute_raw(statement(DbBackend::Sqlite,
+            "INSERT INTO users (id, tenant_id, status, recovery_revision) VALUES ($1, $2, 'active', 7)",
+            [user_id.into(), tenant_id.into()])).await.unwrap();
+        let request = RecoveryEmailRequest {
+            tenant_id,
+            user_id,
+            recovery_revision: 7,
+            purpose: RecoveryEmailPurpose::PasswordReset,
+            locale: RuntimeLocale::new("ru-RU").unwrap(),
+            requested_at: application_clock::admit_now(&db).await.unwrap(),
+        };
+        (db, request)
+    }
+
+    async fn count(db: &DatabaseConnection, table: &str) -> i64 {
+        db.query_one_raw(Statement::from_string(
+            DbBackend::Sqlite, format!("SELECT COUNT(*) AS total FROM {table}"),
+        )).await.unwrap().unwrap().try_get("", "total").unwrap()
+    }
+
+    #[tokio::test]
+    async fn admission_commits_intent_and_event_or_rolls_back_both() {
+        let (db, request) = fixture().await;
+        let refusing = TransactionalEventBus::new(Arc::new(TestPublisher { refuse_after_write: true }));
+        assert_eq!(
+            admit_recovery_email_intent(&db, &refusing, request.clone()).await,
+            Err(Failure::Publication),
+        );
+        assert_eq!(count(&db, "auth_recovery_email_intents").await, 0);
+        assert_eq!(count(&db, "test_recovery_events").await, 0);
+
+        let publisher = TransactionalEventBus::new(Arc::new(TestPublisher { refuse_after_write: false }));
+        let id = admit_recovery_email_intent(&db, &publisher, request.clone())
+            .await.unwrap().unwrap();
+        assert_eq!(count(&db, "auth_recovery_email_intents").await, 1);
+        assert_eq!(count(&db, "test_recovery_events").await, 1);
+        let row = db.query_one_raw(statement(DbBackend::Sqlite,
+            "SELECT i.created_at, i.expires_at, i.status, e.wire
+             FROM auth_recovery_email_intents i JOIN test_recovery_events e ON i.id = e.id
+             WHERE i.id = $1", [id.into()])).await.unwrap().unwrap();
+        assert_eq!(row.try_get::<i64>("", "created_at").unwrap(), request.requested_at.timestamp());
+        assert_eq!(row.try_get::<i64>("", "expires_at").unwrap(),
+            request.requested_at.timestamp() + PASSWORD_RESET_TOKEN_TTL_SECS as i64);
+        assert_eq!(row.try_get::<String>("", "status").unwrap(), "pending");
+        let wire: String = row.try_get("", "wire").unwrap();
+        let envelope: ContractEventEnvelope = serde_json::from_str(&wire).unwrap();
+        assert_eq!(envelope.id(), id);
+        assert_eq!(envelope.tenant_id(), request.tenant_id);
+        assert_eq!(envelope.actor_id(), None);
+        assert!(envelope.payload().unwrap().requires_module_delivery());
+    }
+
+    #[tokio::test]
+    async fn stale_wrong_tenant_verified_and_expired_requests_do_not_publish() {
+        let (db, request) = fixture().await;
+        let publisher = TransactionalEventBus::new(Arc::new(TestPublisher { refuse_after_write: false }));
+        let mut stale = request.clone();
+        stale.recovery_revision += 1;
+        let mut foreign = request.clone();
+        foreign.tenant_id = Uuid::new_v4();
+        let mut expired = request.clone();
+        expired.requested_at -= Duration::seconds(PASSWORD_RESET_TOKEN_TTL_SECS as i64);
+        let mut verified = request;
+        verified.purpose = RecoveryEmailPurpose::EmailVerification;
+        db.execute_unprepared("UPDATE users SET email_verified_at = '2026-01-01T00:00:00Z'")
+            .await.unwrap();
+        for denied in [stale, foreign, expired, verified] {
+            assert_eq!(admit_recovery_email_intent(&db, &publisher, denied).await.unwrap(), None);
+        }
+        assert_eq!(count(&db, "auth_recovery_email_intents").await, 0);
+        assert_eq!(count(&db, "test_recovery_events").await, 0);
+    }
 }

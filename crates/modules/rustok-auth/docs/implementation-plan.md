@@ -1070,3 +1070,8 @@ but no production caller, consumer or reconciliation path is active. Complete su
 admission, regenerate the Events digest with the canonical generator, and
 verify the PostgreSQL transaction and real SMTP boundary. The existing
 sender is unchanged; source migration and SQLite regression are unrun.
+
+Admission regression sources exercise rollback after a transactional publisher
+writes then refuses, exact persisted event identity and original deadline,
+foreign tenant, changed revision, expired request and already-verified mailbox.
+The SQLite fixture is not real Outbox/Iggy or PostgreSQL evidence; tests remain unrun.
