@@ -31,6 +31,7 @@ struct ScopeTransition {
     session: RwSignal<Option<AuthSession>>,
     loading: RwSignal<bool>,
     realm: Option<super::realm::RealmTransition>,
+    request_tenant: Option<String>,
     source: String,
     identity_change: bool,
     completed: bool,
@@ -42,6 +43,7 @@ impl ScopeTransition {
     fn is_current(&self) -> bool {
         self.scope.try_get_untracked() == Some(self.started_scope)
             && browser_epoch::matches(&self.stamp)
+            && self.request_tenant.as_deref().is_none_or(storage::matches_request_tenant)
             && self.realm.as_ref().is_some_and(|realm| realm.is_current())
     }
 
@@ -162,21 +164,35 @@ pub struct AuthContext {
     logout_recovery: RwSignal<Option<LogoutRecovery>>,
     scope: RwSignal<ClientAuthScope>,
     projection_epoch: RwSignal<browser_epoch::Epoch>,
+    request_tenant: Option<String>,
     source: String,
 }
 
 impl AuthContext {
     pub fn new() -> Self {
+        Self::for_request_tenant(None)
+    }
+
+    fn for_request_tenant(request_tenant: Option<String>) -> Self {
+        let binding = request_tenant
+            .as_deref()
+            .map(storage::bind_request_tenant)
+            .transpose();
         let observed_epoch = browser_epoch::read().unwrap_or_default();
         let (mut session, mut user) = storage::load_identity();
-        if !browser_epoch::matches(&observed_epoch) {
+        if binding.is_err() || !browser_epoch::matches(&observed_epoch) {
             session = None;
             user = None;
         }
+        let mut scope = ClientAuthScope::new(!cfg!(target_arch = "wasm32"));
+        if binding.is_err() {
+            // A refused host binding cannot be recovered by a later credential action.
+            scope.abandon();
+        }
         let user = RwSignal::new(user);
         let session = RwSignal::new(session);
-        let is_loading = RwSignal::new(cfg!(target_arch = "wasm32"));
-        let error = RwSignal::new(None);
+        let is_loading = RwSignal::new(cfg!(target_arch = "wasm32") && binding.is_ok());
+        let error = RwSignal::new(binding.err().map(|error| error.to_string()));
 
         Self {
             user: user.read_only(),
@@ -189,8 +205,9 @@ impl AuthContext {
             error_state: error,
             reauthentication_generation: RwSignal::new(None),
             logout_recovery: RwSignal::new(None),
-            scope: RwSignal::new(ClientAuthScope::new(!cfg!(target_arch = "wasm32"))),
+            scope: RwSignal::new(scope),
             projection_epoch: RwSignal::new(observed_epoch),
+            request_tenant,
             source: provider_id(),
         }
     }
@@ -296,6 +313,7 @@ impl AuthContext {
             .projection_epoch
             .try_get()
             .is_some_and(|epoch| browser_epoch::matches(&epoch))
+            || !self.request_tenant_is_current()
         {
             scope.set_verified(false);
         }
@@ -414,10 +432,24 @@ impl AuthContext {
         &self.source
     }
 
+    fn request_tenant_is_current(&self) -> bool {
+        self.request_tenant
+            .as_deref()
+            .is_none_or(storage::matches_request_tenant)
+    }
+
+    fn check_credential_tenant(&self, tenant: &str) -> Result<(), AuthError> {
+        if self.request_tenant.as_deref().is_some_and(|bound| bound != tenant) {
+            return Err(AuthError::Unauthorized);
+        }
+        Ok(())
+    }
+
     fn epoch_is_current(&self) -> bool {
         self.projection_epoch
             .try_get_untracked()
             .is_some_and(|epoch| browser_epoch::matches(&epoch))
+            && self.request_tenant_is_current()
     }
 
     /// Hold the origin-wide lock across admission, network and publication.
@@ -453,6 +485,9 @@ impl AuthContext {
     }
 
     fn begin_scope_transition(&self, identity_change: bool) -> Result<ScopeTransition, AuthError> {
+        if !self.request_tenant_is_current() {
+            return Err(AuthError::Unauthorized);
+        }
         let previously_current = self.epoch_is_current();
         let started = self
             .scope
@@ -505,6 +540,7 @@ impl AuthContext {
             session: self.session_state,
             loading: self.loading_state,
             realm: Some(realm),
+            request_tenant: self.request_tenant.clone(),
             source: self.source.clone(),
             identity_change,
             completed: false,
@@ -530,6 +566,7 @@ impl AuthContext {
         password: String,
         tenant: String,
     ) -> Result<(), AuthError> {
+        self.check_credential_tenant(&tenant)?;
         let transition = self.begin_scope_transition(true)?;
         self.error_state.set(None);
         if !transition.is_current() {
@@ -580,6 +617,7 @@ impl AuthContext {
         name: Option<String>,
         tenant: String,
     ) -> Result<(), AuthError> {
+        self.check_credential_tenant(&tenant)?;
         let transition = self.begin_scope_transition(true)?;
         self.error_state.set(None);
         if !transition.is_current() {
@@ -1067,24 +1105,18 @@ pub fn AuthProvider(
     children: Children,
     #[prop(optional)] tenant_slug: Option<String>,
 ) -> impl IntoView {
-    let binding = tenant_slug
-        .as_deref()
-        .map(storage::bind_request_tenant)
-        .transpose();
-    let auth_context = AuthContext::new();
-    if let Err(error) = &binding {
-        auth_context.error_state.set(Some(error.to_string()));
-        auth_context.scope.update(|scope| scope.set_verified(false));
-        auth_context.loading_state.set(false);
-    }
-
+    let auth_context = AuthContext::for_request_tenant(tenant_slug);
     provide_context(auth_context.clone());
 
     #[cfg(target_arch = "wasm32")]
-    let listeners_ready = auth_context.install_epoch_listeners();
+    let binding_ready = auth_context.scope.get_untracked().generation < u64::MAX;
     #[cfg(target_arch = "wasm32")]
-    if !listeners_ready {
-        auth_context.scope.update(|scope| scope.set_verified(false));
+    let listeners_ready = binding_ready && auth_context.install_epoch_listeners();
+    #[cfg(target_arch = "wasm32")]
+    if binding_ready && !listeners_ready {
+        auth_context.scope.update(ClientAuthScope::abandon);
+        auth_context.user_state.set(None);
+        auth_context.session_state.set(None);
         auth_context.loading_state.set(false);
         auth_context
             .error_state
@@ -1092,7 +1124,7 @@ pub fn AuthProvider(
     }
 
     #[cfg(target_arch = "wasm32")]
-    if binding.is_ok() && listeners_ready {
+    if listeners_ready {
         // Credentials are never read from browser storage: restore the
         // session from the server-held HttpOnly cookie (silent
         // refresh), keeping the loading flag up so protected routes
@@ -1150,6 +1182,47 @@ pub fn AuthProvider(
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn foreign_host_binding_never_exposes_snapshot_or_admits_a_transition() {
+        let owner = Owner::new();
+        owner.with(|| {
+            storage::provide_server_auth_snapshot(storage::ServerAuthSnapshot {
+                session: Some(session()),
+                user: Some(user()),
+            });
+            let auth = AuthContext::for_request_tenant(Some("other-shop".into()));
+            assert_eq!(auth.user().get_untracked(), None);
+            assert_eq!(auth.session().get_untracked(), None);
+            assert_eq!(auth.get_token(), None);
+            assert!(!auth.client_scope().is_ready());
+            assert_eq!(auth.client_scope().generation, u64::MAX);
+            assert!(auth.begin_scope_transition(true).is_err());
+            assert!(auth.begin_scope_transition(false).is_err());
+            assert_eq!(storage::get_tenant().as_deref(), Some("shop"));
+        });
+    }
+
+    #[test]
+    fn bound_provider_rejects_foreign_credential_intents_before_io() {
+        use futures_util::FutureExt;
+        let owner = Owner::new();
+        owner.with(|| {
+            let auth = AuthContext::for_request_tenant(Some("shop".into()));
+            let scope = auth.client_scope_untracked();
+            assert_eq!(
+                auth.sign_in_locked("a@example.test".into(), "password".into(), "other".into())
+                    .now_or_never(),
+                Some(Err(AuthError::Unauthorized))
+            );
+            assert_eq!(
+                auth.sign_up_locked("a@example.test".into(), "password".into(), None, "other".into())
+                    .now_or_never(),
+                Some(Err(AuthError::Unauthorized))
+            );
+            assert_eq!(auth.client_scope_untracked(), scope);
+        });
+    }
 
     #[test]
     fn invalidated_transition_cannot_verify_a_different_scope() {

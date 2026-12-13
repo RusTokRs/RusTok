@@ -935,7 +935,7 @@ pub fn use_buyer_cart(
                 };
                 auth.get_tenant()
                     .is_some_and(|tenant| tenant != tenant_slug)
-                    || (session.is_some() && auth.is_token_expired())
+                    || (session.is_some() && auth.get_token().is_none())
                     || !rustok_auth_ui::ui::leptos::storage::matches_request_tenant(&tenant_slug)
             })
     });
@@ -1174,6 +1174,46 @@ mod tests {
             drop(pending);
             assert!(state.get_untracked().is_busy());
             assert_eq!(state.try_update(CartOperationState::begin), Some(None));
+        });
+    }
+
+    #[test]
+    fn retained_session_without_usable_bearer_cannot_restore_guest_cart() {
+        init_test_executor();
+        let owner = Owner::new();
+        owner.with(|| {
+            use rustok_auth_ui::{
+                model::{AuthSession, AuthUser},
+                ui::leptos::{ServerAuthSnapshot, provide_server_auth_snapshot},
+            };
+            provide_server_auth_snapshot(ServerAuthSnapshot {
+                session: Some(AuthSession {
+                    token: "access".into(),
+                    expires_at: i64::MAX,
+                    tenant: "shop".into(),
+                }),
+                user: Some(AuthUser {
+                    id: "customer".into(),
+                    email: "customer@example.test".into(),
+                    name: None,
+                    role: "customer".into(),
+                    permissions: Vec::new(),
+                    email_verification_required: true,
+                }),
+            });
+            provide_context(rustok_auth_ui::ui::leptos::AuthContext::new());
+            let controller = use_buyer_cart(
+                None,
+                Some("en".into()),
+                "shop".into(),
+                CartCapability::new(true),
+                Callback::new(|_| true),
+                Callback::new(Some),
+            );
+            assert!(controller.auth_refused.get_untracked());
+            assert_eq!(controller.session.get_untracked().phase, BuyerCartPhase::AuthRefused);
+            assert!(!controller.context_ready());
+            assert!(!controller.can_write());
         });
     }
 

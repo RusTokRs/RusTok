@@ -59,7 +59,12 @@ owner response before acknowledging success.
 `AuthProvider` accepts optional `tenant_slug`. Before browser silent refresh, it calls
 `storage::bind_request_tenant`: a missing public tenant may populate the existing canonical
 `ADMIN_TENANT_KEY`, but a foreign existing tenant/session is never overwritten. Failed binding
-refuses restoration rather than silently borrowing a default tenant. It issues no credentials,
+refuses restoration and subsequent credential transitions in that provider,
+clears its local projections without changing another provider's identity, and
+requires a correctly bound mount. A bound provider rejects foreign credential
+intents and rechecks tenant metadata before dispatch and transition publication.
+Malformed or unreadable stored tenant metadata is not treated as absence.
+It issues no credentials,
 creates no auth storage key/protocol and does not invent an SSR session. Browser native headers
 read the epoch-verified canonical auth pair; absent or invalid metadata refuses before IO. SSR hosts
 must validate and supply their own auth snapshot where required; native Product reads use the
@@ -93,6 +98,14 @@ pending identities, and recheck the exact usable session before dispatch.
 Expired access does not clear the retained lineage or imply refresh-cookie
 revocation. Source regression added; native/WASM checks and mounted expiry,
 refresh and logout verification have not been run.
+
+Blog discussion and Cart/Product SSR islands use separate feature-selected WASM
+bundles; their Rust memory is not shared. The existing origin epoch and
+document lease fence competing transitions but do not yet provide a common
+live projection across these bundles. Simultaneous startup and same-identity
+refresh must still be verified and resolved without introducing a second
+credential authority. Tenant-binding and Cart bearer-refusal source regressions
+are unrun.
 
 Full host checks and mounted-provider verification remain open. Standalone state-machine tests do
 not prove the browser protocol. The Blog reference plan records earlier bounded package/WASM

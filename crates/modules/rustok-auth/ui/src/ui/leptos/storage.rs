@@ -121,8 +121,16 @@ fn browser_storage() -> Result<web_sys::Storage, AuthError> {
 
 #[cfg(target_arch = "wasm32")]
 fn read_tenant() -> Option<String> {
-    let encoded = browser_storage().ok()?.get_item(ADMIN_TENANT_KEY).ok()??;
-    serde_json::from_str(&encoded).ok()
+    read_tenant_checked().ok().flatten()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn read_tenant_checked() -> Result<Option<String>, AuthError> {
+    browser_storage()?
+        .get_item(ADMIN_TENANT_KEY)
+        .map_err(|_| AuthError::Network)?
+        .map(|encoded| serde_json::from_str(&encoded).map_err(|_| AuthError::Unauthorized))
+        .transpose()
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -261,22 +269,33 @@ pub fn matches_request_tenant(tenant: &str) -> bool {
 /// This is request metadata, not authentication: never replace an existing foreign tenant or
 /// manufacture a session. Guest requests and silent refresh must use the page's resolved tenant.
 pub fn bind_request_tenant(tenant: &str) -> Result<(), AuthError> {
-    if tenant.trim().is_empty() || tenant != tenant.trim() || tenant.len() > 255 {
+    if tenant.trim().is_empty()
+        || tenant != tenant.trim()
+        || tenant.len() > 255
+        || tenant.chars().any(char::is_control)
+    {
         return Err(AuthError::Unauthorized);
     }
-    match get_tenant() {
-        Some(current) if current == tenant => Ok(()),
-        Some(_) => Err(AuthError::Unauthorized),
-        None => {
-            #[cfg(target_arch = "wasm32")]
-            {
-                write_tenant(tenant)
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                Ok(())
-            } // SSR transport uses the validated request; no browser/session override.
+    #[cfg(target_arch = "wasm32")]
+    {
+        // Malformed or unreadable metadata is not proof that the key is absent.
+        match read_tenant_checked()? {
+            Some(current) if current == tenant => {}
+            Some(_) => return Err(AuthError::Unauthorized),
+            None => write_tenant(tenant)?,
         }
+        if !matches_request_tenant(tenant) {
+            return Err(AuthError::Unauthorized);
+        }
+        Ok(())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        // SSR uses the validated request; no browser/session override.
+        if !matches_request_tenant(tenant) {
+            return Err(AuthError::Unauthorized);
+        }
+        Ok(())
     }
 }
 
@@ -382,6 +401,7 @@ mod tests {
             assert!(bind_request_tenant("other-shop").is_err());
             assert_eq!(get_tenant().as_deref(), Some("shop"));
             assert!(bind_request_tenant(" ").is_err());
+            assert!(bind_request_tenant("sh\nop").is_err());
         });
     }
 }
