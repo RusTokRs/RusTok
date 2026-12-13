@@ -1,6 +1,8 @@
 use crate::features::dashboard::transport;
 use leptos::prelude::*;
-use rustok_auth_ui::ui::leptos::hooks::{use_current_user, use_tenant, use_token};
+use rustok_auth_ui::model::ClientAuthScope;
+use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_current_user, use_tenant, use_token};
+use rustok_ui_transport::UiTransportPath;
 
 use crate::app::modules::{AdminSlot, components_for_slot};
 use crate::app::providers::enabled_modules::use_enabled_modules;
@@ -17,19 +19,46 @@ pub fn Dashboard() -> impl IntoView {
     let token = use_token();
     let tenant = use_tenant();
 
+    let auth = use_auth();
+    let path = use_context::<UiTransportPath>();
+    let stats_auth = auth.clone();
     let dashboard_stats = Resource::new(
-        move || (token.get(), tenant.get()),
-        move |(token_value, tenant_value)| async move {
-            transport::fetch_dashboard_stats(token_value, tenant_value).await
+        move || {
+            let scope = stats_auth.client_scope();
+            (token.get(), tenant.get(), scope.generation, scope.is_ready())
+        },
+        move |(token_value, tenant_value, generation, ready)| async move {
+            let result = if ready
+                && token_value.as_deref().is_some_and(|value| !value.is_empty())
+                && tenant_value.as_deref().is_some_and(|value| !value.is_empty())
+            {
+                transport::fetch_dashboard_stats(token_value, tenant_value, path).await
+            } else {
+                Err("Dashboard scope unavailable".to_string())
+            };
+            (generation, result)
         },
     );
 
+    let activity_auth = auth.clone();
     let recent_activity = Resource::new(
-        move || (token.get(), tenant.get()),
-        move |(token_value, tenant_value)| async move {
-            transport::fetch_recent_activity(token_value, tenant_value, 10).await
+        move || {
+            let scope = activity_auth.client_scope();
+            (token.get(), tenant.get(), scope.generation, scope.is_ready())
+        },
+        move |(token_value, tenant_value, generation, ready)| async move {
+            let result = if ready
+                && token_value.as_deref().is_some_and(|value| !value.is_empty())
+                && tenant_value.as_deref().is_some_and(|value| !value.is_empty())
+            {
+                transport::fetch_recent_activity(token_value, tenant_value, 10, path).await
+            } else {
+                Err("Dashboard scope unavailable".to_string())
+            };
+            (generation, result)
         },
     );
+    let stats_render_auth = auth.clone();
 
     let enabled_modules = use_enabled_modules();
 
@@ -69,7 +98,7 @@ pub fn Dashboard() -> impl IntoView {
                 }
             >
                 {move || {
-                    let stats_card = match dashboard_stats.get() {
+                    let stats_card = match current_dashboard_result(dashboard_stats.get(), stats_render_auth.client_scope()) {
                         Some(Ok(crate::features::dashboard::model::DashboardStatsResponse { dashboard_stats: Some(stats) })) => {
                             view! {
                                 <StatsCard
@@ -119,7 +148,7 @@ pub fn Dashboard() -> impl IntoView {
                         }
                     >
                         {move || {
-                            let activities = match recent_activity.get() {
+                            let activities = match current_dashboard_result(recent_activity.get(), auth.client_scope()) {
                                 Some(Ok(response)) => response.recent_activity,
                                 Some(Err(_)) => return view! {
                                     <DashboardReadUnavailable
@@ -184,6 +213,17 @@ pub fn Dashboard() -> impl IntoView {
     }
 }
 
+// A Resource retains its previous value during refetch; only the currently
+// verified auth generation can render a dashboard payload.
+fn current_dashboard_result<T>(
+    result: Option<(u64, Result<T, String>)>,
+    scope: ClientAuthScope,
+) -> Option<Result<T, String>> {
+    result.and_then(|(generation, result)| {
+        (scope.is_ready() && generation == scope.generation).then_some(result)
+    })
+}
+
 #[component]
 fn DashboardReadUnavailable(message: String, retry: String) -> impl IntoView {
     // The standalone SSR shell deliberately has no hydration scripts.
@@ -228,6 +268,15 @@ fn format_time_ago(timestamp: &str) -> String {
 #[cfg(all(test, feature = "ssr"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dashboard_read_rejects_retired_or_unverified_scope() {
+        let mut scope = ClientAuthScope::new(true);
+        assert_eq!(current_dashboard_result(Some((0, Ok(42))), scope), Some(Ok(42)));
+        scope.generation += 1;
+        assert_eq!(current_dashboard_result(Some((0, Ok(42))), scope), None);
+        assert_eq!(current_dashboard_result(Some((0, Ok(42))), ClientAuthScope::new(false)), None);
+    }
 
     #[test]
     fn unavailable_dashboard_read_has_a_native_retry_link() {
