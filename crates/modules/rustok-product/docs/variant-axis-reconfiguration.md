@@ -27,6 +27,12 @@ ordering, complete Variant membership/SKU/combination identity, relevant EAV row
 state, and the exact ordered proposal. `expected_state` is excluded from its own fingerprint.
 Independent Inventory/Pricing state is not a tuple predecessor. Schema eligibility is revalidated
 under the schema fence rather than accepted from the client or inferred from this token.
+Every configured option must independently satisfy the effective single-select EAV rules;
+standalone SKU creation and tuple edits also recheck the current effective rules. A conflicting
+standalone tuple is rejected under the parent lock before catalog or collaborator mutations.
+Tuple edits retain existing EAV value IDs through the canonical upsert. Active Products are
+checked for required attribute completeness after tuple edits and changed axis applications,
+before the same transaction commits. Focused regressions are authored, not executed.
 
 Apply recomputes the plan under schema → Product locks and compares the expected token before
 mutation. It retains Variant UUIDs and retained configuration row UUIDs. Unique combination
