@@ -46,6 +46,10 @@ Next.js surfaces or native lifecycle admission.
 
 `apps/admin` must not become the owner of module business logic. If a module provides its own admin UI, that surface remains alongside the module and is connected via a manifest-driven contract.
 
+Unknown host routes and missing module registrations render their localized
+not-found views with HTTP 404 in SSR. A known disabled module remains a distinct
+availability decision; this does not change owner authorization or browser-only routing.
+
 The module route provides the tenant's effective module slugs via
 `UiEnabledModules`. Module pages use the same host policy result to mount
 optional panels. Each owner authorizes its own requests independently.

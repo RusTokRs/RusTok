@@ -185,7 +185,10 @@ The GraphQL path remains a working and supported headless contract for module-ow
 - `SeoPageContext.document.structured_data_blocks` contains typed JSON-LD blocks (`schema_kind`, `schema_type`, `source`, payload), not host-local raw schema mapping.
 - `storefront/seo-page-context` on SSR now also passes the host `RequestContext.channel_slug` to `rustok-seo`, so channel-restricted forum topics receive SEO head only in the matching public channel.
 - Rust-side head serialization is extracted to `rustok-seo-render`, so the host does not maintain its own second renderer over the same SEO contract.
-- Locale-prefixed routes are the primary route contract.
+- Locale-prefixed routes are the primary route contract. A malformed locale path
+  selector (or reserved host route segment) returns a localized private noindex
+  404 before owner route resolution. Valid locale tags still pass through the
+  tenant site-locale policy, including its existing fallback for disabled locales.
 - Host locale normalization goes through the shared `rustok_api::normalize_locale_tag`, not through package-local rules.
 - Legacy query-based locale fallback is only allowed as a backward-compatible generic module path.
 
