@@ -64,6 +64,8 @@ caller deadline. Expiry during an exchange is an unknown acceptance outcome,
 not permission to retry. Loopback regression sources are unrun.
 
 The legacy Auth recovery admission is bounded to five seconds before dispatch.
-A timeout fails closed without calling SMTP. Restart-safe Auth delivery still
-requires the consumer-owned durable intent and recovery contract described in
+A timeout fails closed without calling SMTP. The candidate Auth-owned durable intent and recovery path is selectable by an
+explicit deployment switch (off by default). Local Outbox/TLS SMTP fault and
+separate-process acceptance-loss harnesses are source-authored but unrun.
+Production selection requires the runtime, Iggy and fleet acceptance gates in
 [the implementation plan](docs/implementation-plan.md).

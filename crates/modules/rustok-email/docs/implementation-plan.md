@@ -378,3 +378,41 @@ SMTP acceptance, not inbox delivery. It calls the owner listener directly
 using committed Outbox envelopes; it is not a full relay, separate-process
 restart, Iggy, real refusal/lost-ACK or fleet-profile test. Those gates remain
 open. Source authored; not executed.
+
+
+### Transport fault-injection candidates (source only)
+
+Use the isolated PostgreSQL and controlled TLS SMTP variables above.
+Configure the relay response after complete DATA; the fault variable only
+selects the expected outcome, not relay configuration.
+
+```sh
+RUSTOK_RECOVERY_TEST_SMTP_FAULT=temporary_refusal cargo test --locked -p rustok-server --lib recovery_postgres_acceptance_smtp_faults_through_outbox -- --ignored --test-threads=1
+RUSTOK_RECOVERY_TEST_SMTP_FAULT=permanent_refusal cargo test --locked -p rustok-server --lib recovery_postgres_acceptance_smtp_faults_through_outbox -- --ignored --test-threads=1
+RUSTOK_RECOVERY_TEST_SMTP_FAULT=lost_ack cargo test --locked -p rustok-server --lib recovery_postgres_acceptance_smtp_faults_through_outbox -- --ignored --test-threads=1
+```
+
+Temporary: return 451 on both submissions; expect owner retry after the real
+30-second backoff, without republishing. Permanent: return 550; one terminal
+attempt. Lost ACK: accept DATA into the controlled sink then close without
+the final reply; one quarantined attempt, no automatic resend.
+
+For normal final 250 run:
+
+```sh
+cargo test --locked -p rustok-server --lib recovery_postgres_acceptance_process_loss_after_smtp -- --ignored --test-threads=1
+```
+
+The subprocess exits immediately after the real SMTP adapter confirms
+acceptance and before owner settlement. The parent observes the committed
+admitted fence, waits for the abandoned-attempt horizon, quarantines and
+acknowledges the pending event through the SQL relay and acknowledged
+dispatcher. Child-only environment variables are set by the parent; do not
+set them manually. Child output is suppressed. Inspect only opaque Message-ID
+metadata and submission counts: two for temporary refusal, one per other
+case. Never use production SMTP or production PostgreSQL.
+
+Local Outbox composition is exercised in source, not full host startup or
+Iggy. External relay setup and sink counts, Iggy journal/broker, split/full
+fleet rehearsal, canonical digest generation, compilation and execution
+remain cutover gates. Production selection remains off by default.
