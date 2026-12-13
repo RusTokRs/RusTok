@@ -11,7 +11,9 @@ use tracing::instrument;
 use uuid::Uuid;
 
 use rustok_api::{RuntimeLocale, TenantLocale, locale::resolve_by_locale_with_fallback};
-use rustok_core::{events::TransactionalEventBus, generate_id};
+use rustok_core::{
+    events::TransactionalEventBus, generate_id, resilience::retry::PostgresTransactionConflict,
+};
 use rustok_events::SalesChannelIndexRefreshEvent;
 
 use crate::dto::{
@@ -283,22 +285,39 @@ impl ChannelService {
         })
     }
 
-    pub(crate) async fn begin_write_tx(&self) -> ChannelResult<DatabaseTransaction> {
+    pub(crate) async fn begin_write_tx(
+        &self,
+        tenant_id: Uuid,
+    ) -> ChannelResult<DatabaseTransaction> {
         // Reserve the SQLite writer before the first transaction read, rather
         // than upgrading a potentially stale deferred snapshot.
-        Ok(self
+        let txn = self
             .db
             .begin_with_options(TransactionOptions {
                 sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
                 ..Default::default()
             })
-            .await?)
+            .await?;
+        if txn.get_database_backend() == DbBackend::Postgres {
+            // A tenant DELETE owns the outer parent before cascading into
+            // Channel. Admit the existing tenant before taking any lifecycle,
+            // resource, generation or journal lock. KEY SHARE prevents deletion
+            // and identity movement without blocking ordinary tenant settings.
+            txn.query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT id FROM tenants WHERE id = $1 FOR KEY SHARE",
+                [tenant_id.into()],
+            ))
+            .await?
+            .ok_or(ChannelError::NotFound(tenant_id))?;
+        }
+        Ok(txn)
     }
 
     /// Order default election, channel deletion, target writes, and policy
     /// mutations for a tenant before taking any row locks.
     async fn begin_lifecycle_tx(&self, tenant_id: Uuid) -> ChannelResult<DatabaseTransaction> {
-        let txn = self.begin_write_tx().await?;
+        let txn = self.begin_write_tx(tenant_id).await?;
         if txn.get_database_backend() == DbBackend::Postgres {
             txn.execute_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
@@ -492,7 +511,7 @@ impl ChannelService {
             ));
         }
 
-        let txn = self.begin_write_tx().await?;
+        let txn = self.begin_write_tx(tenant_id).await?;
         let channel = Self::load_channel_for_write(&txn, tenant_id, channel_id).await?;
         let name_change = if let Some(name) = name {
             let locale = self.write_locale(&txn, tenant_id).await?;
@@ -1820,11 +1839,13 @@ impl ChannelService {
         // Pin the existing Auth identity and its active/unrevoked tenant admission.
         // Auth still owns application lifecycle. A key-share lock would allow
         // an admission-changing update to commit before the Channel write.
+        // Channel already owns lower-ranked resource/lifecycle locks, so never
+        // wait for an Auth writer that may need those rows or their cascades.
         let backend = txn.get_database_backend();
         let query =
             "SELECT id FROM oauth_apps WHERE id = $1 AND tenant_id = $2 AND is_active = TRUE AND revoked_at IS NULL";
         let sql = if backend == DbBackend::Postgres {
-            format!("{query} FOR SHARE")
+            format!("{query} FOR SHARE NOWAIT")
         } else {
             // INVARIANT: SQLite transaction uses BEGIN IMMEDIATE.
             query.to_string()
@@ -1834,7 +1855,18 @@ impl ChannelService {
             sql,
             [oauth_app_id.into(), tenant_id.into()],
         ))
-        .await?
+        .await
+        .map_err(|error| {
+            if PostgresTransactionConflict::classify(backend, &error)
+                == Some(PostgresTransactionConflict::LockUnavailable)
+            {
+                ChannelError::Conflict(
+                    "OAuth application is being modified. Retry the Channel operation.".into(),
+                )
+            } else {
+                ChannelError::Database(error)
+            }
+        })?
         .ok_or(ChannelError::NotFound(oauth_app_id))?;
         Ok(())
     }
@@ -1981,7 +2013,7 @@ impl ChannelService {
         edit: Option<&ChannelNameEdit>,
     ) -> ChannelResult<ChannelResolutionPolicySetResponse> {
         let name = normalize_policy_set_name(name)?;
-        let txn = self.begin_write_tx().await?;
+        let txn = self.begin_write_tx(tenant_id).await?;
         let model = Self::load_policy_for_write(&txn, tenant_id, policy_set_id).await?;
         let locale = self.write_locale(&txn, tenant_id).await?;
         let exact = current_name_for_edit(

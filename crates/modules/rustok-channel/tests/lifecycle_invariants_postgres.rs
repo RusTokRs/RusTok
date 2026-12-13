@@ -66,6 +66,7 @@ async fn channel_lifecycle_invariants_hold_on_postgres() -> TestResult {
         verify_primary_target_write_order(&db).await?;
         verify_child_write_after_parent_delete(&db, false).await?;
         verify_child_write_after_parent_delete(&db, true).await?;
+        verify_tenant_parent_precedes_channel_locks(&db).await?;
         verify_oauth_bind_rechecks_app_after_deactivation(&db).await?;
         verify_binding_replay_preserves_generation(&db).await?;
         verify_policy_rule_write_order(&db).await?;
@@ -529,6 +530,69 @@ async fn verify_child_write_after_parent_delete(
     Ok(())
 }
 
+async fn verify_tenant_parent_precedes_channel_locks(db: &DatabaseConnection) -> TestResult {
+    let tenant = Uuid::new_v4();
+    seed_tenant(db, tenant, "tenant-parent-channel-admission").await?;
+    let service = ChannelService::new(db.clone());
+    service.ensure_initial_default_channel(tenant).await?;
+    let channel_id = service
+        .get_default_channel(tenant)
+        .await?
+        .ok_or("missing default")?
+        .channel
+        .id;
+
+    // Hold the outer tenant row as a parent deletion would. Both the ordinary
+    // update and a lifecycle command must wait before owning any lower lock.
+    for lifecycle in [false, true] {
+        let gate = db.begin().await?;
+        let gate_pid: i32 = gate
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT pg_backend_pid() AS pid FROM tenants WHERE id = $1 FOR UPDATE",
+                [tenant.into()],
+            ))
+            .await?
+            .ok_or("missing tenant row")?
+            .try_get("", "pid")?;
+        let writer = service.clone();
+        let pending = tokio::spawn(async move {
+            if lifecycle {
+                writer.set_channel_active(tenant, channel_id, false).await
+            } else {
+                writer.update_channel(
+                    tenant,
+                    channel_id,
+                    UpdateChannelInput {
+                        name: Some("Renamed".into()),
+                        settings: None,
+                    },
+                ).await
+            }
+        });
+        wait_for_blocked_backend(db, gate_pid, None).await?;
+        gate.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT id FROM channels WHERE id = $1 FOR UPDATE NOWAIT",
+            [channel_id.into()],
+        ))
+        .await?
+        .ok_or("missing channel row")?;
+        let advisory: bool = gate.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT pg_try_advisory_xact_lock(hashtextextended('rustok:channel:lifecycle:' || $1::uuid::text, 0)) AS acquired",
+            [tenant.into()],
+        ))
+        .await?
+        .ok_or("missing advisory result")?
+        .try_get("", "acquired")?;
+        assert!(advisory, "waiting writer must not own the lifecycle lock");
+        gate.commit().await?;
+        pending.await??;
+    }
+    Ok(())
+}
+
 async fn verify_oauth_bind_rechecks_app_after_deactivation(db: &DatabaseConnection) -> TestResult {
     let tenant = Uuid::new_v4();
     seed_tenant(db, tenant, "oauth-after-deactivation").await?;
@@ -549,26 +613,38 @@ async fn verify_oauth_bind_rechecks_app_after_deactivation(db: &DatabaseConnecti
     .await?;
 
     let gate = db.begin().await?;
-    let gate_pid: i32 = gate.query_one_raw(Statement::from_sql_and_values(
+    gate.execute_raw(Statement::from_sql_and_values(
         DbBackend::Postgres,
-        "UPDATE oauth_apps SET is_active = FALSE WHERE id = $1 RETURNING pg_backend_pid() AS pid",
+        "UPDATE oauth_apps SET is_active = FALSE WHERE id = $1",
         [app_id.into()],
-    )).await?.ok_or("missing OAuth app")?.try_get("", "pid")?;
-    let binder = service.clone();
-    let bind = tokio::spawn(async move {
-        binder
-            .bind_oauth_app(
-                channel_id,
-                BindChannelOauthAppInput {
-                    oauth_app_id: app_id,
-                    role: None,
-                },
-            )
-            .await
-    });
-    wait_for_blocked_backend(db, gate_pid, None).await?;
+    ))
+    .await?;
+    let baseline = rustok_channel::read_resolution_invalidation_generation(db).await?;
+    let input = || BindChannelOauthAppInput {
+        oauth_app_id: app_id,
+        role: None,
+    };
+    let refused = tokio::time::timeout(
+        Duration::from_secs(3),
+        service.bind_oauth_app(channel_id, input()),
+    )
+    .await?;
+    assert!(matches!(refused, Err(ChannelError::Conflict(_))));
+    assert_eq!(rustok_channel::read_resolution_invalidation_generation(db).await?, baseline);
+
+    // The losing Channel transaction must release its parent and lifecycle locks.
+    gate.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT id FROM channels WHERE id = $1 FOR UPDATE NOWAIT",
+        [channel_id.into()],
+    ))
+    .await?
+    .ok_or("missing channel row")?;
     gate.commit().await?;
-    assert!(matches!(bind.await?, Err(ChannelError::NotFound(id)) if id == app_id));
+    assert!(matches!(
+        service.bind_oauth_app(channel_id, input()).await,
+        Err(ChannelError::NotFound(id)) if id == app_id
+    ));
     assert!(
         service
             .get_channel_detail(channel_id)

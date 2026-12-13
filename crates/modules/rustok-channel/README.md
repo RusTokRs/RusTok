@@ -143,8 +143,11 @@ exact input because the resolution trace reports it. When a non-host route
 has no primary target, ties in target creation time are resolved by ID.
 
 Target and binding mutations share the tenant lifecycle transaction with
-channel deletion. PostgreSQL takes the tenant advisory lock, then locks
-the parent and the edited target before changing the primary pointer. SQLite
+channel deletion. PostgreSQL first pins the tenant tuple with KEY SHARE
+against parent deletion, then takes the tenant lifecycle advisory lock and
+locks the Channel parent and edited target before changing the primary pointer.
+Ordinary Channel/policy name writes and Translation apply use the same outer
+tenant admission before their resource, generation and journal locks. SQLite
 reserves the writer before the first transaction read. If channel deletion wins,
 a queued target write reports the missing channel; a duplicate target claim
 rolls back any primary demotion. Web hosts are tenant-exclusive; non-web
@@ -157,8 +160,14 @@ transaction before commit. A failed projection rolls back both default flags
 and their invalidation and event effects; no post-commit read can substitute
 another command's result. A new or updated OAuth binding requires an
 active app in the channel's tenant. The owner checks that FK parent inside
-the write transaction, so an unavailable, inactive or foreign app is treated
-as not found. Unbinding remains available even after app deactivation.
+the write transaction. An absent, inactive or foreign app is treated as not
+found. PostgreSQL acquires the Auth app's shared row lock with NOWAIT: a busy
+Auth parent returns a retryable Channel write conflict rather than waiting
+while holding Channel lifecycle/resource locks. The same admission applies to
+OAuth predicates in policy creation and re-enablement. Retry the entire
+command, not the failed SQL statement. Unbinding remains available even after
+app deactivation. These fences protect the named owner write paths; they do
+not certify arbitrary direct SQL or all cross-owner cascade orders.
 Target create/update requests may supply the observed target state and primary
 identity. A stale target edit or promotion returns a conflict before DML;
 non-primary edits do not require an unchanged primary. Requests without the

@@ -395,7 +395,7 @@ impl ChannelTranslationTargetProvider {
         request: &TranslationPatchRequest,
         lease: Lease,
     ) -> Result<TranslationApplicationReceipt, PortError> {
-        let txn = self.0.begin_write_tx().await.map_err(owner_error)?;
+        let txn = self.0.begin_write_tx(tenant).await.map_err(owner_error)?;
         // Use the same owner locks as the ordinary Channel and policy commands.
         let (channel, policy) = match id.0 {
             NameKind::Channel => (
