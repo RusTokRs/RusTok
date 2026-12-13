@@ -51,6 +51,45 @@ impl CspNonce {
     }
 }
 
+/// Protect each outgoing Set-Cookie field without changing its value or other attributes.
+///
+/// The calling host owns the HTTPS/trusted-proxy decision. This helper only adds
+/// Secure when required, never removes it, and marks all cookie values sensitive.
+/// Build the complete replacement before mutating the header map.
+pub fn protect_response_cookies(
+    headers: &mut HeaderMap,
+    require_secure: bool,
+) -> Result<(), axum::http::header::InvalidHeaderValue> {
+    use axum::http::{HeaderValue, header::SET_COOKIE};
+    let mut protected = Vec::new();
+    for cookie in headers.get_all(SET_COOKIE).iter() {
+        // Set-Cookie is a separate field for each cookie. Do not join fields
+        // or split on commas (Expires may contain a comma). The first
+        // segment is the name/value, never a Secure attribute.
+        let has_secure = cookie
+            .as_bytes()
+            .split(|byte| *byte == b';')
+            .skip(1)
+            .any(|attribute| attribute.trim_ascii().eq_ignore_ascii_case(b"secure"));
+        let mut value = if require_secure && !has_secure {
+            let mut bytes = cookie.as_bytes().to_vec();
+            bytes.extend_from_slice(b"; Secure");
+            HeaderValue::from_bytes(&bytes)?
+        } else {
+            cookie.clone()
+        };
+        value.set_sensitive(true);
+        protected.push(value);
+    }
+    if !protected.is_empty() {
+        headers.remove(SET_COOKIE);
+        for value in protected {
+            headers.append(SET_COOKIE, value);
+        }
+    }
+    Ok(())
+}
+
 /// Canonical public HTTP error body. Retry advice is independent of HTTP status and outcome.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, utoipa::ToSchema)]
 pub struct ErrorBody {

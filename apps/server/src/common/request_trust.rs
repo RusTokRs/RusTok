@@ -9,6 +9,7 @@ use axum::http::{
     header::{FORWARDED, HOST},
 };
 use ipnet::IpNet;
+use rustok_web::protect_response_cookies;
 
 use super::settings::{ForwardedHeadersMode, RequestTrustSettings};
 
@@ -479,39 +480,6 @@ pub(crate) async fn enforce_response_cookie_security(
     response
 }
 
-fn protect_response_cookies(
-    headers: &mut HeaderMap,
-    require_secure: bool,
-) -> Result<(), axum::http::header::InvalidHeaderValue> {
-    use axum::http::{HeaderValue, header::SET_COOKIE};
-    let mut protected = Vec::new();
-    for cookie in headers.get_all(SET_COOKIE).iter() {
-        // Set-Cookie is a separate field for each cookie. Do not join fields
-        // or split on commas (Expires may contain a comma). The first
-        // segment is the name/value, never a Secure attribute.
-        let has_secure = cookie
-            .as_bytes()
-            .split(|byte| *byte == b';')
-            .skip(1)
-            .any(|attribute| attribute.trim_ascii().eq_ignore_ascii_case(b"secure"));
-        let mut value = if require_secure && !has_secure {
-            let mut bytes = cookie.as_bytes().to_vec();
-            bytes.extend_from_slice(b"; Secure");
-            HeaderValue::from_bytes(&bytes)?
-        } else {
-            cookie.clone()
-        };
-        value.set_sensitive(true);
-        protected.push(value);
-    }
-    if !protected.is_empty() {
-        headers.remove(SET_COOKIE);
-        for value in protected {
-            headers.append(SET_COOKIE, value);
-        }
-    }
-    Ok(())
-}
 
 pub fn extract_effective_proto(
     headers: &HeaderMap,
