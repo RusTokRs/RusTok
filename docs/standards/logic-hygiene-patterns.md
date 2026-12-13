@@ -2414,6 +2414,27 @@ let category = self.taxonomy()?
   `rg -n 'published_revision|current_title' crates/modules/rustok-distribution/src/localized_record_index`.
   [Cache binding](../../crates/modules/rustok-distribution/src/localized_record_index/cache.rs)
 
+### Owner contract for a composed command (`P-DISTRIBUTION-OWNER-COMMAND`)
+
+* **Category:** Module isolation. **Dimensions:** Ownership, side effects and replay.
+* **Problem:** The Digital Keys posting adapter assembled the stock document in
+  Distribution and called the concrete journal service. The same kind of
+  concrete owner call appears in the Product Taxonomy binding. An owner API or
+  storage change can then require edits in the composition crate, even when
+  the operation's public semantics still hold.
+* **Pattern Solution:** Publish the missing operation in the owner's ports
+  package. The consumer maps its own facts to the typed request. Composition
+  supplies the selected provider. The owner retains the authorization contract,
+  transaction, receipt and conflict behavior.
+  ```rust
+  let journal_id = accounting
+      .post_document(context, request, Some(initiated_by))
+      .await?;
+  ```
+* **Detection:** Run `rg -n 'Service::new|::services::|_in_tx\(' crates/modules/rustok-distribution/src -g '!**/*test*'`. Trace hits from registration to the owner operation. Separate factory selection from execution and identify explicit shared-transaction boundaries before moving a call.
+  [Accounting contract](../../crates/modules/rustok-accounting/ports/src/lib.rs),
+  [Digital Keys caller](../../crates/modules/rustok-digital-key/src/controllers/mod.rs)
+
 ---
 
 ### Pattern 25: Observe Trigger-Derived Revisions (`P-TRIGGER-ROW-CHANGE`)

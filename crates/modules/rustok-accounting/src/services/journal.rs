@@ -1,10 +1,12 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
+    sync::Arc,
     time::Duration,
 };
 
 use async_trait::async_trait;
 use chrono::Utc;
+use rustok_accounting_ports::AccountingDocumentPostingPort;
 use rustok_api::{PortActorKind, PortContext, PortError, manifest_hash::hash_manifest};
 use rustok_core::money::normalize_currency_code;
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, TransactionTrait, Value};
@@ -324,6 +326,26 @@ impl AccountingJournalService {
     ) -> Result<JournalTransactionResponse, PortError> {
         let tenant_id = admit(&context, false)?;
         with_deadline(&context, load_journal(&self.db, tenant_id, id)).await
+    }
+}
+
+pub fn in_process_document_posting_port(
+    db: DatabaseConnection,
+) -> Arc<dyn AccountingDocumentPostingPort> {
+    Arc::new(AccountingJournalService::new(db))
+}
+
+#[async_trait]
+impl AccountingDocumentPostingPort for AccountingJournalService {
+    async fn post_document(
+        &self,
+        context: PortContext,
+        request: PostingRuleRequest,
+        initiated_by: Option<Uuid>,
+    ) -> Result<Uuid, PortError> {
+        let journal = AccountingJournalService::post_document(self, context, request, initiated_by)
+            .await?;
+        Ok(journal.id)
     }
 }
 

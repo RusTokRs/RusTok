@@ -4,7 +4,9 @@
 
 - Runtime kind: Optional native, embedded.
 - FFA status: `not_started`. Operator HTTP API.
-- FBA status: `boundary_ready`. Live embedded journal and balance ports.
+- FBA status: `boundary_ready`. Embedded journal, balance and document posting
+  ports. The published [document posting contract](../ports/README.md) is used by
+  Digital Keys through the provider selected by Distribution.
 - Storage: chart of accounts, posting rules, journals, posting lines, number
   sequences and request receipts.
 
@@ -42,6 +44,8 @@ apply in both modules. See [Document custom fields](../CRATE_API.md#document-cus
 
 ## Verification
 
+- `cargo check -p rustok-accounting-ports`
+- `cargo test -p rustok-distribution --no-default-features --features mod-digital_key,mod-accounting --lib digital_key_accounting_tests`
 - `cargo check -p rustok-accounting --lib`
 - `cargo test -p rustok-accounting --lib`
 - `RUSTOK_ACCOUNTING_POSTGRES_TEST_URL=<test database> cargo test -p rustok-accounting --lib postgres_replays_concurrent_posts_and_retains_storno -- --ignored`

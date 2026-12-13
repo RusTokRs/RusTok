@@ -30,8 +30,8 @@ pub mod collection_index;
 ))]
 pub mod commerce_index;
 
-#[cfg(all(feature = "mod-digital_key", feature = "mod-accounting"))]
-mod digital_key_accounting;
+#[cfg(all(test, feature = "mod-digital_key", feature = "mod-accounting"))]
+mod digital_key_accounting_tests;
 mod generated_promotions;
 mod generation;
 #[cfg(all(feature = "mod-groups", feature = "mod-taxonomy"))]
@@ -134,8 +134,8 @@ pub fn build_runtime_extensions(
     }
     #[cfg(all(feature = "mod-digital_key", feature = "mod-accounting"))]
     if registry.contains("digital_key") && registry.contains("accounting") {
-        extensions.insert(rustok_digital_key::integrations::StockPostingPortFactory(
-            digital_key_accounting::posting_port,
+        extensions.insert(rustok_digital_key::integrations::DocumentPostingProvider(
+            rustok_accounting::in_process_document_posting_port,
         ));
     }
     #[cfg(all(feature = "mod-groups", feature = "mod-taxonomy"))]

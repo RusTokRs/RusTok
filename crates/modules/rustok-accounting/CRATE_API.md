@@ -11,6 +11,8 @@ and `ports`.
 - `AccountingMigrationSource` contributes the tenant-local journal schema.
 - `AccountingJournalService` implements `AccountingJournalPort` and
   `AccountingBalanceReadPort`. It owns storage, replay and rule resolution.
+- `in_process_document_posting_port` supplies the embedded implementation of
+  the [document posting contract](./ports/README.md).
 - The host registers `controllers::axum_router` from the package manifest.
 
 ## Domain Collaborations
@@ -24,6 +26,8 @@ provided and applies the chart's dimension requirements.
 ## Primary Public Types and Signatures
 
 - `AccountingJournalPort::{post_transaction,post_storno_reversal}`
+- `rustok_accounting_ports::AccountingDocumentPostingPort::post_document`
+  applies the tenant rule and returns the committed journal UUID.
 - `AccountingBalanceReadPort::{read_trial_balance,read_account_balance}`
 - `AccountingJournalService::{create_account,create_posting_rule,post_document,read_transaction}`
 - `AccountingJournalService::list_transactions` returns tenant-scoped journal
@@ -43,6 +47,9 @@ provided and applies the chart's dimension requirements.
 - `PostingRuleRequest` supplies document ID, document and operation types, and
   exact amounts grouped as required by the source fact. The owner generates
   one debit and one credit line per amount using the tenant rule.
+- Supply the authorized tenant and actor, a deadline and a stable idempotency
+  key in `PortContext`. A missing rule returns `NotFound`. Reusing a committed
+  key with a different request returns `Conflict`.
 - A trusted service calling `post_document` can pass the authenticated user
   who initiated the posting. The immutable journal receipt retains that user
   independently of the service's replay identity. A replay by a different

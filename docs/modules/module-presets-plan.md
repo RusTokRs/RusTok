@@ -1148,8 +1148,9 @@ existing ten MP stages remain the acceptance record.
 ### 8.4 Digital Keys and Accounting in one table
 
 **Existing behavior.** [Distribution](../../crates/modules/rustok-distribution/src/lib.rs)
-checks both Cargo features and both registry entries, then supplies
-`StockPostingPortFactory` through [the posting adapter](../../crates/modules/rustok-distribution/src/digital_key_accounting.rs).
+checks both Cargo features and both registry entries, then binds the
+[Accounting posting provider](../../crates/modules/rustok-accounting/ports/README.md)
+to Digital Keys.
 [Leptos](../../crates/modules/rustok-digital-key/admin/src/ui/leptos/mod.rs)
 and [Next.js](../../apps/next-admin/packages/digital-key/src/page.tsx)
 explicitly render the [journal below inventory](../../crates/modules/rustok-digital-key/docs/README.md#accounting-workspace).
@@ -1620,14 +1621,13 @@ to the [FBA layout](../backend/module-backend-implementation.md#remote-fba-modul
 
 #### Migration queue
 
-The rows below record current source evidence and proposed cutovers. Start with
-Digital Keys and Accounting as a bounded pilot, then apply the same procedure to
-the other bindings. Index changes follow the active Index serving and replay
-plans, with the same owner boundary.
+The rows below track the Distribution bindings. Digital Keys and Accounting
+form the first command-port pilot. Index changes follow the active Index serving
+and replay plans.
 
 | Status and binding | Current evidence | Work and acceptance evidence |
 | --- | --- | --- |
-| [ ] Digital Keys → Accounting | [Stock posting binding](../../crates/modules/rustok-distribution/src/digital_key_accounting.rs) constructs `AccountingJournalService` and calls `post_document` directly. The [Accounting journal port](../../crates/modules/rustok-accounting/src/ports/journal.rs) covers direct entries and reversals. | Expose or reuse an Accounting command for rule-based posting with the posting receipt and actor context. Digital Keys owns the mapping from its stock operation to the posting intent and retains its existing retry and receipt flow. Accounting owns rule selection and the journal write. Exercise receipts and issues through the selected extension, repeat delivery and missing posting rules. Keep the [grid projection and disclosure rules](#84-digital-keys-and-accounting-in-one-table) within the existing owner contracts. |
+| [ ] Digital Keys → Accounting | [Accounting publishes rule-based document posting](../../crates/modules/rustok-accounting/ports/README.md). [Digital Keys](../../crates/modules/rustok-digital-key/src/controllers/mod.rs) maps a tenant stock operation to the owner request and calls the selected port. [Distribution](../../crates/modules/rustok-distribution/src/lib.rs) only binds the provider. | [Embedded regression](../../crates/modules/rustok-distribution/src/digital_key_accounting_tests.rs) covers who can post, receipt and issue postings, missing rules, retry and journal identity. The [grid projection and disclosure rules](#84-digital-keys-and-accounting-in-one-table) have separate acceptance. |
 | [ ] Product and Groups → Taxonomy | [Product binding](../../crates/modules/rustok-distribution/src/product_taxonomy_port.rs), [Groups binding](../../crates/modules/rustok-distribution/src/groups_taxonomy_port.rs) and [Taxonomy ports](../../crates/modules/rustok-taxonomy/ports/src/lib.rs). Taxonomy already publishes term names and Product category parents. The embedded bindings also invoke category and tag operations directly, including with a caller transaction. Product also has an explicit [server composition caller](../../apps/server/src/services/commerce_provider_runtime.rs). | Reuse the applicable read ports and define the missing Taxonomy operations. Keep the shared-transaction seam explicit for calls whose atomicity requires it. Cover rollback, repeated tag creation, locale fallback and category scope. Trace both runtime registrations and explicit callers, and preserve an explicitly supplied provider. Confirm remote support per operation before enabling that deployment. |
 | [ ] AI → Order | [Order status binding](../../crates/modules/rustok-distribution/src/ai_order.rs) constructs the embedded reader and performs persisted grants, scope and composition checks. [Order](../../crates/modules/rustok-order/src/ports.rs) already owns the status projection. | Bind a public Order status read capability of the required scope. Put authoritative order access checks behind the owning Order and policy contracts. Keep integration intent, defaults and the unresolved-installation cutover with AI and the policy authority. Verify a current tenant-wide grant, own-row-only grants, revocation, cross-tenant denial and disabled or unresolved integration. |
 | [ ] AI integration admission | The [shared Blog, Product and Media admission](../../crates/modules/rustok-distribution/src/ai_integration.rs) still resolves persisted permissions and active composition inside Distribution. The [Blog binding](../../crates/modules/rustok-distribution/src/ai_blog.rs) also resolves the caller role. The domain operations already use owner ports. | Route effective composition and caller grants through Modules and RBAC contracts. Keep AI's integration opt-in and tool policy with AI, and the operation-level authorization with each target owner. Reuse a common admission step where the semantics match. Verify inherited defaults, tenant opt-out, revoked grants and the target owner's narrower access rules. |
@@ -1635,6 +1635,7 @@ plans, with the same owner boundary.
 | [ ] Product and Channel → Index | [Product adapters](../../crates/modules/rustok-distribution/src/product_index/), [variant replay](../../crates/modules/rustok-distribution/src/product_variant_index.rs) and [Channel adapter](../../crates/modules/rustok-distribution/src/channel_index.rs). Variant replay already calls the Product port. Channel exposes owner SQL for embedded reads. | Trace replay, absence, relation resolution and serving admission separately. Product and Channel publish their own revisions, generations and query semantics. Index owns derived storage, query execution and replay. Compose owner-published SQL on the same approved snapshot for exact freshness, page and count where required. Preserve identity, ordering and tombstones and keep unsupported standalone combinations gated until their consistency contract is proved. Follow the [Index owner-read ADR](../../DECISIONS/2026-11-08-distribution-index-owner-read-contracts.md) and [Index plan](../../crates/modules/rustok-index/docs/implementation-plan.md). |
 | [ ] Localized records → Index | [Localized-record adapters](../../crates/modules/rustok-distribution/src/localized_record_index/) consume registered owner replay ports and owner-published exact locale admission. | Classify the remaining lifecycle and query code as owner authority, Index execution or deployment binding. Keep exact locale, publication and revision decisions with the owner. Keep the Index refresh workflow with Index and selected registration with Distribution. Verify edit or withdrawal before outbox delivery, a behind owner, a stale page candidate and acknowledgement after Index persistence. Follow the same [Index owner-read ADR](../../DECISIONS/2026-11-08-distribution-index-owner-read-contracts.md). |
 | [ ] Inventory and Pricing → Index | [Inventory source and admission](../../crates/modules/rustok-distribution/src/inventory_index/), [Pricing refresh](../../crates/modules/rustok-distribution/src/pricing_index.rs), [Pricing links and admission](../../crates/modules/rustok-distribution/src/pricing_index/) and the [server sweep](../../apps/server/src/services/pricing_index_sweep.rs). | Reuse Inventory and Pricing authority contracts for stock, channel scope, prices and revisions. Assign projection lifecycle, refresh and retry execution to Index where it owns the derived state. Check synchronous serving callers as well as replay and scheduled refresh. Preserve source identity, tenant/channel scope, tombstones and the persistence-before-acknowledgement boundary. Verify stale stock and price, repeat delivery and exact page/count for any affected serving path. |
+| [ ] Marketplace Listing → Index | [Marketplace publication and shadow reads](../../crates/modules/rustok-distribution/src/marketplace_index.rs) combine Listing owner observations with Index writes. | Keep offer visibility, scope and observations with Listing. Keep projection persistence and freshness execution with Index. Preserve tenant, seller, market and channel identity, source revision, and the separate PostgreSQL store checks. Verify shadow equivalence and stale or withdrawn offers before promoting any buyer-facing read. |
 
 The `ai-translation` branch in [Distribution registration](../../crates/modules/rustok-distribution/src/lib.rs)
 already binds a [provider factory](../../crates/modules/rustok-ai-translation/src/lib.rs)
@@ -1710,7 +1711,7 @@ of tests executed. A filter matching zero tests is a failure.
 
 ```sh
 cargo test --locked -p rustok-distribution --lib --no-default-features \
-  --features mod-digital_key,mod-accounting posts_receipt_and_issue_through_tenant_rules_once
+  --features mod-digital_key,mod-accounting digital_key_accounting_tests
 node scripts/verify/verify-ui-digital-key-grid.mjs
 npm run verify:ui:grid-parity
 npm run verify:blog:admin-boundary

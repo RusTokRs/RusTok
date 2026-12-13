@@ -12554,6 +12554,7 @@ dependencies = [
  "async-trait",
  "axum",
  "chrono",
+ "rustok-accounting-ports",
  "rustok-api",
  "rustok-core",
  "rustok-web",
@@ -12566,6 +12567,16 @@ dependencies = [
  "tower",
  "tracing",
  "utoipa",
+ "uuid",
+]
+
+[[package]]
+name = "rustok-accounting-ports"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "rustok-api",
+ "serde",
  "uuid",
 ]
 
@@ -14195,6 +14206,7 @@ dependencies = [
  "hmac 0.13.0",
  "quick-xml 0.41.0",
  "rust_decimal",
+ "rustok-accounting-ports",
  "rustok-api",
  "rustok-core",
  "rustok-secrets",
@@ -14239,6 +14251,7 @@ dependencies = [
  "alloy",
  "async-graphql",
  "async-trait",
+ "axum",
  "base64 0.23.1",
  "chrono",
  "flex",
@@ -14336,6 +14349,7 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tonic",
+ "tower",
  "tracing",
  "uuid",
 ]

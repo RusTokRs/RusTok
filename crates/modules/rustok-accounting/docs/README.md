@@ -46,10 +46,11 @@ Authorization header. Each POST requires a stable `Idempotency-Key`.
    `contract_id`, `item_id`, or `warehouse_id` for the corresponding posting lines.
 
 An embedded integration may apply a configured rule using
-`AccountingJournalService::post_document`. Each call supplies an authorized
-tenant context, immutable document identity, a stable operation key and
-amounts. The same key and payload return the original result. A conflicting
-payload produces an error before any financial effect.
+`rustok_accounting_ports::AccountingDocumentPostingPort`. Each call supplies
+an authorized tenant context, immutable document identity, a stable operation
+key and amounts. The same key and payload return the original journal UUID.
+A conflicting payload produces an error before any additional financial effect.
+See the [ports package](../ports/README.md).
 
 ## Verification
 

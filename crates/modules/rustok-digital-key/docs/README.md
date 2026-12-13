@@ -18,8 +18,8 @@ Magento sells and sends emails using only the per-invoice delivery response.
    [modules.digital-case.toml](../../../../modules.digital-case.toml).
    It selects the thirteen Core owners plus Digital Keys, Accounting, Media and the DigiSeller adapter,
    with external Next.js Admin and no embedded storefront. The existing
-   Distribution posting adapter is available when both owners are present;
-   Magento remains a separately configured external client, not a server module.
+   Distribution binds Accounting's document posting provider when both owners
+   are present. Magento connects as a separately configured external client.
    The stock Cargo build does not include Digital Keys. From the workspace root:
 
    ```sh

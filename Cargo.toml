@@ -22,6 +22,7 @@ members = [
     "crates/workers/*",
     "crates/modules/*",
     "crates/modules/flex/ports",
+    "crates/modules/rustok-accounting/ports",
     "crates/modules/rustok-forms/admin",
     "crates/modules/rustok-digital-key/admin",
     "crates/modules/rustok-seo/admin",
@@ -381,6 +382,7 @@ rustok-marketplace-commission = { path = "crates/modules/rustok-marketplace-comm
 rustok-marketplace-balance = { path = "crates/modules/rustok-marketplace-balance", default-features = false }
 rustok-marketplace-payout = { path = "crates/modules/rustok-marketplace-payout", default-features = false }
 rustok-accounting = { path = "crates/modules/rustok-accounting" }
+rustok-accounting-ports = { path = "crates/modules/rustok-accounting/ports" }
 rustok-moderation = { path = "crates/modules/rustok-moderation", default-features = false }
 rustok-cart = { path = "crates/modules/rustok-cart" }
 rustok-cart-ports = { path = "crates/modules/rustok-cart/ports" }

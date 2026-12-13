@@ -14,6 +14,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
+use rustok_accounting_ports::{AccountingDocumentPostingPort, PostingRuleAmount, PostingRuleRequest};
 use rustok_api::{
     HostRuntimeContext, Permission, PortActor, PortContext, PortErrorKind,
     context::{AuthContext, AuthPrincipalContext, TenantContext},
@@ -31,8 +32,8 @@ use crate::{
         StockQuery, StockRow, UnitsQuery, label,
     },
     error::DigitalKeyError,
-    integrations::StockPostingPortFactory,
-    ports::{StockOperation, StockPostingPort},
+    integrations::DocumentPostingProvider,
+    ports::StockOperation,
     services::{Crypto, MAX_IMPORT_BYTES, Vault},
 };
 
@@ -45,7 +46,7 @@ struct HttpState {
     vault: Vault,
     policy: Option<SharedModuleEffectivePolicyReader>,
     stores: Arc<BTreeMap<Uuid, StoreBinding>>,
-    accounting: Option<Arc<dyn StockPostingPort>>,
+    accounting: Option<Arc<dyn AccountingDocumentPostingPort>>,
 }
 
 #[derive(Deserialize)]
@@ -100,7 +101,7 @@ fn http_state(runtime: &HostRuntimeContext) -> Result<HttpState, DigitalKeyError
         policy: runtime.shared_get::<SharedModuleEffectivePolicyReader>(),
         stores: Arc::new(store_bindings()?),
         accounting: runtime
-            .shared_get::<StockPostingPortFactory>()
+            .shared_get::<DocumentPostingProvider>()
             .map(|factory| (factory.0)(runtime.db_clone())),
     })
 }
@@ -735,8 +736,24 @@ async fn post_stock(
     )
     .with_idempotency_key(document_key)
     .with_deadline(std::time::Duration::from_secs(5));
+    let request = PostingRuleRequest {
+        document_type: "digital_key".into(),
+        operation_type: operation.operation_type().into(),
+        document_id: id,
+        amounts: amounts
+            .into_iter()
+            .map(|(currency_code, amount_minor)| PostingRuleAmount {
+                currency_code,
+                amount_minor,
+                party_id: None,
+                contract_id: None,
+                item_id: None,
+                warehouse_id: None,
+            })
+            .collect(),
+    };
     let journal_id = accounting
-        .post(context, initiated_by, operation, id, amounts)
+        .post_document(context, request, Some(initiated_by))
         .await
         .map_err(|failure| {
             let (status, message) = match failure.kind {

@@ -47,9 +47,12 @@ database stores ciphertext, key IDs and keyed fingerprints. Deployment-owned
 ## Domain Collaborations
 
 The external app supplies invoice metadata. Digital Keys owns stock and
-operational cost of issue. Magento sends the customer email. Configured
-accounting rules post stock documents through the Accounting owner when both modules are enabled. The native Commerce cutover remains tracked
-in the implementation plan.
+operational cost of issue. Magento sends the customer email. Digital Keys
+passes its document ID and stock amounts to Accounting's
+`AccountingDocumentPostingPort`. Distribution supplies the embedded provider
+when both owners are selected. Digital Keys checks tenant enablement and both
+posting permissions before calling it. The native Commerce cutover remains
+tracked in the implementation plan.
 
 ## Minimum Contract Set
 

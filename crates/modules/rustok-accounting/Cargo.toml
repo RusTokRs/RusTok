@@ -33,6 +33,7 @@ async-graphql = { workspace = true, optional = true }
 async-trait = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
 chrono = { workspace = true, optional = true }
+rustok-accounting-ports.workspace = true
 rustok-api = { workspace = true, features = ["runtime", "server"], optional = true }
 rustok-core = { workspace = true, optional = true }
 rustok-web = { workspace = true, optional = true }

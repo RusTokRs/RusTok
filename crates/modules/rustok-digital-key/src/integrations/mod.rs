@@ -1,9 +1,10 @@
 use std::sync::Arc;
 
+use rustok_accounting_ports::AccountingDocumentPostingPort;
 use sea_orm::DatabaseConnection;
-
-use crate::ports::StockPostingPort;
 
 /// Embedded composition of the selected Accounting provider.
 #[derive(Clone)]
-pub struct StockPostingPortFactory(pub fn(DatabaseConnection) -> Arc<dyn StockPostingPort>);
+pub struct DocumentPostingProvider(
+    pub fn(DatabaseConnection) -> Arc<dyn AccountingDocumentPostingPort>,
+);

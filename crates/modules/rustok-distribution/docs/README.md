@@ -73,6 +73,14 @@ tests, signing, evidence publication, and the bound terminal receipt.
 The current control-plane work permits only lightweight formatting, diff, and
 metadata checks; the compile commands above remain the target verification gate.
 
+## Digital Keys document posting
+
+With both Digital Keys and Accounting selected, `build_runtime_extensions`
+binds the [Accounting document posting provider](../../rustok-accounting/ports/README.md)
+to Digital Keys. Digital Keys maps receipt and issue operations to the owner
+request. Accounting resolves the tenant rule and commits the journal. See the
+[migration queue](../../../../docs/modules/module-presets-plan.md#89-distribution-owner-port-migration).
+
 ## Related documents
 
 - [Selected Inventory → generic Index consumption](./inventory-index.md)
