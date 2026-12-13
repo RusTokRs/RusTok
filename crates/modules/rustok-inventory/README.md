@@ -96,8 +96,12 @@ reads use Product's canonical 256-SKU bound.
 
 Public-channel availability proves every requested ProductVariant belongs to
 the requested tenant before querying tenant-less Inventory items and levels.
-Malformed non-empty location channel allowlists fail closed, matching Product's
-catalog visibility policy.
+Malformed location channel settings and explicit allowlists fail closed: the
+entire array must contain unique canonical nonblank strings, without NULs,
+before any entry can admit stock. Missing allowlists in valid settings objects
+and explicit empty arrays remain unrestricted, consistent with location owner
+authoring. Best-effort extraction is not an admission check. Product retains
+its own stricter metadata contract.
 
 ## Purpose
 

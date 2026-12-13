@@ -19,6 +19,8 @@ pub fn normalize_public_channel_slug(channel_slug: Option<&str>) -> Option<Strin
         .map(|slug| slug.to_ascii_lowercase())
 }
 
+/// Best-effort extraction for display/legacy callers, not a visibility decision.
+/// Use `is_metadata_visible_for_public_channel` for admission.
 pub fn extract_allowed_channel_slugs(metadata: &Value) -> Vec<String> {
     let Some(values) = metadata
         .as_object()
@@ -64,22 +66,43 @@ pub fn is_metadata_visible_for_public_channel(
     metadata: &Value,
     public_channel_slug: Option<&str>,
 ) -> bool {
-    let allowed_channel_slugs = extract_allowed_channel_slugs(metadata);
-    let explicit_allowlist = metadata
-        .as_object()
-        .and_then(|object| object.get("channel_visibility"))
-        .and_then(Value::as_object)
-        .and_then(|object| object.get("allowed_channel_slugs"));
-    let malformed_nonempty_allowlist = match explicit_allowlist {
-        Some(Value::Array(values)) => !values.is_empty() && allowed_channel_slugs.is_empty(),
-        Some(_) => true,
-        None => false,
-    };
-    if malformed_nonempty_allowlist {
+    let Some(object) = metadata.as_object() else {
         return false;
+    };
+    let Some(visibility) = object.get("channel_visibility") else {
+        return true;
+    };
+    let Some(visibility) = visibility.as_object() else {
+        return false;
+    };
+    // The location owner also treats an omitted allowlist in a valid settings
+    // object as unrestricted. A malformed explicit value is never unrestricted.
+    let Some(values) = visibility.get("allowed_channel_slugs") else {
+        return true;
+    };
+    let Some(values) = values.as_array() else {
+        return false;
+    };
+    let mut seen = BTreeSet::new();
+    for value in values {
+        let Some(raw) = value.as_str() else {
+            return false;
+        };
+        if raw.contains('\0')
+            || normalize_public_channel_slug(Some(raw)).as_deref() != Some(raw)
+            || !seen.insert(raw)
+        {
+            return false;
+        }
     }
-
-    is_allowlist_visible_for_public_channel(&allowed_channel_slugs, public_channel_slug)
+    // Validate the entire array before matching: a valid first entry must not
+    // hide an invalid later one. This also prevents duplicate/blank entries
+    // from becoming a weaker restriction through lossy extraction.
+    if seen.is_empty() {
+        return true;
+    }
+    normalize_public_channel_slug(public_channel_slug)
+        .is_some_and(|slug| seen.contains(slug.as_str()))
 }
 
 pub(super) async fn require_tenant_variant_identities<C: ConnectionTrait>(
@@ -557,6 +580,43 @@ mod tests {
             &serde_json::json!({}),
             Some("web")
         ));
+    }
+
+    #[test]
+    fn malformed_channel_settings_cannot_admit_stock_by_partial_match() {
+        for metadata in [
+            serde_json::json!(null),
+            serde_json::json!([]),
+            serde_json::json!({"channel_visibility": null}),
+            serde_json::json!({"channel_visibility": "web"}),
+            serde_json::json!({"channel_visibility": {"allowed_channel_slugs": ["web", null]}}),
+            serde_json::json!({"channel_visibility": {"allowed_channel_slugs": ["web", "WEB"]}}),
+            serde_json::json!({"channel_visibility": {"allowed_channel_slugs": ["web", "web"]}}),
+            serde_json::json!({"channel_visibility": {"allowed_channel_slugs": ["web", ""]}}),
+            serde_json::json!({"channel_visibility": {"allowed_channel_slugs": ["web", "bad\0slug"]}}),
+        ] {
+            for channel in [None, Some("web"), Some("mobile")] {
+                assert!(
+                    !is_metadata_visible_for_public_channel(&metadata, channel),
+                    "invalid metadata admitted: {metadata:?}, {channel:?}"
+                );
+            }
+        }
+        for metadata in [
+            serde_json::json!({}),
+            serde_json::json!({"channel_visibility": {}}),
+            serde_json::json!({"channel_visibility": {"allowed_channel_slugs": []}}),
+        ] {
+            assert!(is_metadata_visible_for_public_channel(&metadata, None));
+            assert!(is_metadata_visible_for_public_channel(&metadata, Some("web")));
+        }
+        let restricted = serde_json::json!({
+            "channel_visibility": {"allowed_channel_slugs": ["web", "mobile"]}
+        });
+        assert!(is_metadata_visible_for_public_channel(&restricted, Some(" WEB ")));
+        assert!(is_metadata_visible_for_public_channel(&restricted, Some("mobile")));
+        assert!(!is_metadata_visible_for_public_channel(&restricted, None));
+        assert!(!is_metadata_visible_for_public_channel(&restricted, Some("other")));
     }
 
     #[tokio::test]
