@@ -79,17 +79,27 @@ transitions. Both CSR and hydrate use the same exclusive origin-wide Web Lock
 through admission, I/O and publication. The existing localStorage epoch
 changes at start and finish, and queued intents recheck it at lock admission.
 Auth providers subscribe to the existing custom event, storage, focus and
-pageshow notifications; foreign epochs invalidate projections without adopting
-the new identity. Explicit sign-in or reload establishes a new scope. Shared
+pageshow notifications. Foreign epochs immediately invalidate usable projections.
+A successful same-lineage refresh may reconcile a previously verified pair; an
+identity change, logout, failed/abandoned transition or malformed epoch never
+adopts a foreign identity. Explicit sign-in or reload can establish a new scope. Shared
 memory contains one verified user/session pair tagged with the completed epoch;
 all readers refuse stale epochs synchronously. Authenticated native functions
 refuse absent credentials rather than falling back to ambient cookies, and
 recheck epoch before dispatch. Refresh must preserve tenant, subject and session
 lineage. Failed logout retains provider signals only for explicit retry, not
 verified memory. The document lease still poisons an abandoned transition.
-No token, identity or proof enters localStorage. A routine refresh invalidates
-other projections conservatively; seamless cross-tab restoration, late
-noncooperating cookie delivery and mounted expected-lineage verification remain open. Backend authentication and authorization remain authoritative.
+No token, identity or proof enters localStorage. The existing epoch key carries
+an opaque random continuity nonce and pending/ready/blocked phase. Only a verified
+same-lineage completion preserves continuity. A peer retains its old pair privately
+while unverified, then under the Web Lock rechecks tenant, subject, canonical session
+lineage and exact epoch. A still-usable bearer is revalidated by the owner without
+another cookie rotation; expired access uses expected-lineage refresh. A current-user
+read cannot lift an existing email-verification restriction. Duplicate notifications
+are coalesced per epoch; transient read failures may retry on focus/pageshow.
+Unbound simultaneous cold restoration, confirmed foreign logout presentation,
+late noncooperating cookie delivery and mounted multi-tab verification remain open.
+Backend authentication and authorization remain authoritative.
 
 Access-token request admission now uses the same safety window as restoration
 in both provider and storage-backed bearer readers. Native authenticated
@@ -117,7 +127,7 @@ and both asset features are built, the combined Storefront WASM profile installs
 the canonical provider under one explicit Leptos Owner and injects its context
 into both roots. The host disposes both consumers before that owner; no bearer
 or user crosses a JS event or shared browser storage. Single-island documents
-retain independent bundles. This does not solve cross-tab restoration or
+retain independent bundles. This does not solve unbound simultaneous cold restoration or
 arbitrary independent WASM instances. Compilation and mounted verification
 of the combined profile are unrun.
 
