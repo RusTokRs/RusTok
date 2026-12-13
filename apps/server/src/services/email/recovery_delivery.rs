@@ -139,7 +139,7 @@ impl ServerRecoveryEmailDelivery {
         }, || async {
             // This callback runs after rendering and inside the port's
             // original monotonic budget, before SMTP is first polled.
-            if !recovery_email_admitted(db, credential).await {
+            if !recovery_email_admitted(db, &credential).await {
                 // The existing gate masks account/clock/JWT denial.
                 // No SMTP effect occurred, so only bounded retry is safe.
                 return Err(pre_dispatch_refusal());
@@ -155,7 +155,12 @@ impl ServerRecoveryEmailDelivery {
                     "auth.recovery_attempt_cancelled", "recovery attempt is not current")),
                 Err(_) => return Err(pre_dispatch_refusal()),
             }
-            if rustok_auth::application_clock::local_now().map_or(true, |now| now >= dispatch_deadline) {
+            // The Events and owner fence checks can suspend. Recheck the
+            // exact signed token against the live key gate after both, with
+            // no further asynchronous admission work before SMTP.
+            if !recovery_email_key_is_current(&credential, deadline)
+                || rustok_auth::application_clock::local_now().map_or(true, |now| now >= dispatch_deadline)
+            {
                 return Err(pre_dispatch_refusal());
             }
             Ok(())

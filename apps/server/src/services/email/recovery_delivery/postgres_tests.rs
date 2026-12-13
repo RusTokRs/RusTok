@@ -389,12 +389,23 @@ async fn recovery_postgres_acceptance_smtp_faults_through_events() -> TestResult
 }
 
 // Test-only process exit after real SMTP acceptance, before owner settlement.
-struct ExitAfterSmtpAcceptance(RecoveryEmailListenerBinding);
+struct ExitAfterSmtpAcceptance {
+    inner: RecoveryEmailListenerBinding,
+    tenant: Uuid,
+    intent: Uuid,
+}
 
 #[async_trait]
 impl RecoveryEmailDelivery for ExitAfterSmtpAcceptance {
     async fn deliver(&self, attempt: &RecoveryEmailAttempt) -> RecoveryEmailOutcome {
-        let code = if self.0.0.deliver(attempt).await == RecoveryEmailOutcome::SmtpAccepted {
+        // A foreign/stale event or a retry must not count as evidence that
+        // the intended first submission reached the SMTP boundary.
+        if attempt.tenant_id() != self.tenant || attempt.intent_id() != self.intent
+            || attempt.ordinal() != 1
+        {
+            std::process::exit(75);
+        }
+        let code = if self.inner.0.deliver(attempt).await == RecoveryEmailOutcome::SmtpAccepted {
             73
         } else {
             74
@@ -414,6 +425,18 @@ async fn recovery_postgres_acceptance_process_loss_after_smtp() -> TestResult<()
         let tenant: Uuid = std::env::var("RUSTOK_RECOVERY_TEST_CHILD_TENANT")?.parse()?;
         assert_postgres_url(&url);
         let db = connect_postgres(&url).await?;
+        let row = db.query_one_raw(Statement::from_string(
+            DbBackend::Postgres, "SELECT current_database() AS name",
+        )).await?.ok_or("missing child database identity")?;
+        if !row.try_get::<String>("", "name")?.starts_with("rustok_recovery_email") {
+            return Err("SMTP acceptance subprocess requires a dedicated recovery database".into());
+        }
+        let row = db.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT tenant_id FROM auth_recovery_email_intents WHERE id = $1",
+            [id.into()],
+        )).await?.ok_or("missing child recovery intent")?;
+        assert_eq!(row.try_get::<Uuid>("", "tenant_id")?, tenant);
         assert_eq!(state(&db, id).await?, ("pending".into(), 0));
         let ctx = ServerRuntimeContext::new(db, settings);
         return with_events_acceptance_runtime(&ctx, || async {
@@ -421,7 +444,7 @@ async fn recovery_postgres_acceptance_process_loss_after_smtp() -> TestResult<()
                 &ctx, crate::auth::test_auth_config("smtp-process-loss-acceptance-test".into()),
             );
             let observed = start_delivery(&ctx, RecoveryEmailListenerBinding(
-                Arc::new(ExitAfterSmtpAcceptance(binding)),
+                Arc::new(ExitAfterSmtpAcceptance { inner: binding, tenant, intent: id }),
             )).await?;
             await_delivery(&observed, tenant, id).await?;
             Err("child returned without reaching the SMTP acceptance boundary".into())

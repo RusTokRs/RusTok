@@ -426,7 +426,9 @@ real SMTP adapter confirms acceptance and before owner settlement. The parent
 observes the committed admitted fence, starts the real Auth owner worker
 without Events delivery workers, waits for quarantine at the abandoned-attempt
 horizon, and observes the original event through the reopened Events runtime. Child-only environment variables are set by the parent; do not set
-them manually. Child output is suppressed. Inspect only opaque Message-ID
+them manually. The child checks the dedicated database and expected tenant,
+intent and first attempt before any SMTP call; an unrelated dispatch cannot
+satisfy the acceptance exit status. Child output is suppressed. Inspect only opaque Message-ID
 metadata and submission counts: two for temporary refusal, one per other case.
 
 The owner recovery worker also has a standalone acceptance scenario using
@@ -441,7 +443,10 @@ cancellation of fresh pending work after tenant deactivation, without an
 SMTP attempt. The SMTP exchange budget is additionally bounded by the
 Auth attempt's exclusive abandoned-attempt horizon as well as original
 expiry; the final owner fence observation follows credential and Events
-admission. This is not a distributed SMTP fence or a takeover lease.
+admission, then the exact signed JWT and original expiry are revalidated
+against the live key gate without another asynchronous admission step.
+This is not a distributed SMTP fence or a takeover lease. Source regression
+is authored, not executed.
 
 ### Auth host composition acceptance
 
