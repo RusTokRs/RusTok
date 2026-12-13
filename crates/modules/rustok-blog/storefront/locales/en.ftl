@@ -85,3 +85,6 @@ blog-search-pages = Search pages
 blog-search-results = Page { $page } · Results: { $total }
 
 blog-reactions-invalid = Reactions are unavailable for this article.
+
+blog-comments-composer-submitError = The comment could not be confirmed. Retry the same comment.
+blog-comments-composer-journalFull = Too many unconfirmed comments. Retry an earlier submission before sending a new one.
