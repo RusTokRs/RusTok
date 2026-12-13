@@ -246,9 +246,7 @@ fn validate_variant_weight(weight: Option<&rust_decimal::Decimal>) -> CommerceRe
     }
     // PostgreSQL NUMERIC(20,6) permits 14 integral and 6 fractional digits.
     // Reject values that storage would round or overflow; trailing zeroes are exact.
-    if *weight >= rust_decimal::Decimal::from(100_000_000_000_000_i64)
-        || weight.normalize().scale() > 6
-    {
+    if !crate::services::fits_catalog_decimal_storage(weight) {
         return Err(CommerceError::Validation(
             "Product variant weight must fit NUMERIC(20,6) without rounding".to_owned(),
         ));

@@ -577,6 +577,23 @@ pub(crate) fn validate_attribute_value_rules(
     value_type: AttributeValueType,
     value: &ProductAttributeValuePatchValue,
 ) -> CommerceResult<()> {
+    // Storage admission is unconditional, even when no custom rules are declared.
+    match value {
+        ProductAttributeValuePatchValue::Text(text) if text.contains('\0') => {
+            return Err(CommerceError::Validation(
+                "Product attribute text must not contain NUL".into(),
+            ));
+        }
+        ProductAttributeValuePatchValue::Decimal(number)
+            if !crate::services::fits_catalog_decimal_storage(number) =>
+        {
+            return Err(CommerceError::Validation(
+                "Product attribute decimal must fit NUMERIC(20,6) without rounding".into(),
+            ));
+        }
+        _ => {}
+    }
+
     if rules.is_empty() || matches!(value, ProductAttributeValuePatchValue::Clear) {
         return Ok(());
     }
@@ -855,6 +872,21 @@ mod tests {
 
     fn date(year: i32, month: u32, day: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(year, month, day).expect("fixture date")
+    }
+
+    #[test]
+    fn storage_validation_is_enforced_without_custom_rules() {
+        let rules = ProductAttributeValidationRules::default();
+        assert_rules_fail(&rules, AttributeValueType::Text, &text("a\0b"));
+        assert_rules_pass(&rules, AttributeValueType::Text, &text("a b"));
+        for raw in ["-99999999999999.999999", "99999999999999.999999", "1.123456000"] {
+            let value = ProductAttributeValuePatchValue::Decimal(raw.parse().unwrap());
+            assert_rules_pass(&rules, AttributeValueType::Decimal, &value);
+        }
+        for raw in ["-100000000000000", "100000000000000", "0.0000001", "-0.0000001"] {
+            let value = ProductAttributeValuePatchValue::Decimal(raw.parse().unwrap());
+            assert_rules_fail(&rules, AttributeValueType::Decimal, &value);
+        }
     }
 
     #[test]
