@@ -15,7 +15,7 @@ use crate::core::{
     prepare_create_user_input, selected_user_role, user_grid_columns, user_list_page,
     user_list_page_size, user_list_query_params, user_list_status,
 };
-use crate::i18n::{auth_transport_error_message, t};
+use crate::i18n::t;
 use crate::model::{UserAdminScope, UserRoleChoice};
 use crate::transport::{create_user, fetch_user_role_choices, fetch_users, user_creation_scope};
 use crate::ui::components::{Button, PageHeader};
@@ -340,6 +340,8 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
     let (new_status, set_new_status) = signal(String::new());
     let (create_error, set_create_error) = signal(Option::<String>::None);
     let (is_creating, set_is_creating) = signal(false);
+    let (create_unconfirmed, set_create_unconfirmed) = signal(false);
+    let create_disabled = Signal::derive(move || is_creating.get() || create_unconfirmed.get());
     let (created, set_created) = signal(false);
     let (role_choices, set_role_choices) = signal(None::<Vec<UserRoleChoice>>);
     let (loading_choices, set_loading_choices) = signal(false);
@@ -364,6 +366,7 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
         set_new_role.set(String::new());
         set_new_status.set(String::new());
         set_create_error.set(None);
+        set_create_unconfirmed.set(false);
         set_create_intent.set(None);
         set_is_creating.set(false);
         set_loading_choices.set(false);
@@ -371,6 +374,9 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
     };
     let close_create_modal = Callback::new(move |_| {
         if !is_creating.get_untracked() {
+            if create_unconfirmed.get_untracked() && access.get_untracked().can_list {
+                set_refresh_counter.update(|value| *value = value.wrapping_add(1));
+            }
             clear_draft();
         }
     });
@@ -470,7 +476,7 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
     ));
 
     let create_user_action = Callback::new(move |_| {
-        if is_creating.get_untracked() {
+        if create_disabled.try_get_untracked() != Some(false) {
             return;
         }
         let Some(intent) = create_intent.get_untracked() else {
@@ -518,6 +524,9 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
         set_create_error.set(None);
 
         spawn_local(async move {
+            if !is_current(&intent) {
+                return;
+            }
             let result = create_user(
                 intent.token.clone(),
                 intent.tenant.clone(),
@@ -537,10 +546,15 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
                     }
                     set_created.set(true);
                 }
-                Err(error) => {
-                    set_create_error.set(Some(locale.with_value(|locale| {
-                        auth_transport_error_message(locale.as_deref(), &error.to_string())
-                    })));
+                Err(_) => {
+                    // Neither transport preserves a typed definitive rejection here.
+                    // A missing receipt cannot authorize a replay of account creation.
+                    set_create_unconfirmed.set(true);
+                    set_create_error.set(Some(if access.get_untracked().can_list {
+                        t_local("users.create.unconfirmed", "User creation could not be confirmed. Close the form and check the refreshed user list before trying again.")
+                    } else {
+                        t_local("users.create.unconfirmedNoList", "User creation could not be confirmed. Close the form and ask an authorized operator to verify the account before trying again.")
+                    }));
                 }
             }
         });
@@ -679,12 +693,12 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
                         </h3>
 
                         <Show when=move || create_error.get().is_some()>
-                            <div class="mb-4 rounded-xl bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
+                            <div role="alert" class="mb-4 rounded-xl bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
                                 {move || create_error.get().unwrap_or_default()}
                             </div>
                         </Show>
 
-                        <fieldset disabled=is_creating class="space-y-4">
+                        <fieldset disabled=move || create_disabled.get() class="space-y-4">
                             <FormField name="email" id="create-user-email">
                                 <FormLabel>{t_local("users.create.emailLabel", "Email")}</FormLabel>
                                 <FormInput value=new_email on_input=move |value: String| set_new_email.set(value) placeholder="admin@rustok.io" input_type="email" autocomplete="off" omit_initial_value=true />
@@ -711,7 +725,7 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
                                 </label>
                                 <Select id="create-user-role" options=role_options
                                     value=new_role set_value=set_new_role
-                                    disabled=Signal::derive(move || is_creating.get() || role_choices.with(|choices|
+                                    disabled=Signal::derive(move || create_disabled.get() || role_choices.with(|choices|
                                         choices.as_ref().is_none_or(Vec::is_empty)
                                     )) />
                                 <Show when=move || loading_choices.get()>
@@ -742,7 +756,7 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
                         <div class="mt-6 flex gap-3">
                             <Button
                                 on_click=create_user_action
-                                disabled=is_creating.into()
+                                disabled=create_disabled
                                 class="flex-1"
                             >
                                 {move || if is_creating.get() {
@@ -756,7 +770,15 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
                                 disabled=is_creating.into()
                                 class="border border-input bg-transparent text-foreground hover:bg-accent hover:text-accent-foreground"
                             >
-                                {t_local("users.create.cancel", "Cancel")}
+                                {move || if create_unconfirmed.get() {
+                                    if access.get().can_list {
+                                        t_local("users.create.closeAndRefresh", "Close and refresh")
+                                    } else {
+                                        t_local("users.create.close", "Close")
+                                    }
+                                } else {
+                                    t_local("users.create.cancel", "Cancel")
+                                }}
                             </Button>
                         </div>
                     </div>

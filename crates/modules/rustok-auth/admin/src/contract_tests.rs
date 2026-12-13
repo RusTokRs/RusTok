@@ -45,7 +45,7 @@ fn user_detail_scope_is_bound_to_the_observed_transport_tenant_and_session() {
 }
 
 #[test]
-fn user_update_requires_a_receipt_for_the_target_user_and_selected_role() {
+fn user_update_requires_a_receipt_for_the_target_user_role_and_status() {
     use crate::model::{GraphqlUser, UserRoleTarget, confirm_user_update};
     use uuid::Uuid;
 
@@ -63,12 +63,13 @@ fn user_update_requires_a_receipt_for_the_target_user_and_selected_role() {
         id: Uuid::from_u128(2),
         slug: "support".into(),
     };
-    assert!(confirm_user_update(&user_id, Some(&role), Some(receipt.clone())).is_some());
-    assert!(confirm_user_update(&user_id, Some(&role), None).is_none());
+    assert!(confirm_user_update(&user_id, Some(&role), Some("active"), Some(receipt.clone())).is_some());
+    assert!(confirm_user_update(&user_id, Some(&role), None, None).is_none());
     assert!(
         confirm_user_update(
             &Uuid::from_u128(3).to_string(),
             Some(&role),
+            None,
             Some(receipt.clone()),
         )
         .is_none()
@@ -77,7 +78,9 @@ fn user_update_requires_a_receipt_for_the_target_user_and_selected_role() {
         slug: "editor".into(),
         ..role
     };
-    assert!(confirm_user_update(&user_id, Some(&other_role), Some(receipt)).is_none());
+    assert!(confirm_user_update(&user_id, None, Some("INACTIVE"), Some(receipt.clone())).is_none());
+    assert!(confirm_user_update(&user_id, None, None, Some(receipt.clone())).is_some());
+    assert!(confirm_user_update(&user_id, Some(&other_role), None, Some(receipt)).is_none());
 }
 
 #[test]

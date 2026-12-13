@@ -56,6 +56,11 @@ PEM, deployment paths or host credentials.
   while results reload. User creation, details, invitations and OAuth app
   dialogs use shared field controls; the former local Input is removed.
   OAuth form fields are frozen during writes and after unconfirmed outcomes.
+  Account creation freezes the submitted form on an unconfirmed response;
+  closing it refreshes the directory when authorized. Native and GraphQL
+  user-update receipts must also match an explicitly requested status.
+  The Leptos creation adapter currently loses typed rejection evidence, so
+  all dispatched errors require reconciliation rather than in-dialog replay.
   Mounted browser and Rust compilation evidence remain pending.
 - User creation and user details reject malformed role-choice responses on both
   transports. An authoritative empty list is not a failed read; an unavailable
