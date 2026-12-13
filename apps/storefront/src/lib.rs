@@ -213,9 +213,11 @@ fn render_document(
     extra_head: &str,
     app_html: String,
     csp_nonce: Option<&CspNonce>,
+    enabled_modules: &[String],
 ) -> String {
-    #[cfg(feature = "blog-comment-assets")]
-    let comment_bootstrap = if app_html.contains(r#"data-blog-comment-island="true""#) {
+    let (needs_blog, needs_buyer) =
+        enabled_module_events::required_islands(enabled_modules, &app_html);
+    let comment_bootstrap = if cfg!(feature = "blog-comment-assets") && needs_blog {
         csp_nonce.map(|nonce| {
             format!(
                 r#"<script nonce="{}" type="module" src="/assets/blog-comment-bootstrap.js"></script>"#,
@@ -226,21 +228,11 @@ fn render_document(
     } else {
         String::new()
     };
-    #[cfg(not(feature = "blog-comment-assets"))]
-    let comment_bootstrap = {
-        let _ = csp_nonce;
-        String::new()
-    };
-    #[cfg(feature = "product-buyer-assets")]
-    let buyer_bootstrap = if app_html.contains(r#"data-rustok-cart-host="true""#)
-        || app_html.contains(r#"data-product-buyer-island="true""#)
-    {
+    let buyer_bootstrap = if cfg!(feature = "product-buyer-assets") && needs_buyer {
         csp_nonce.map(|nonce| format!(r#"<script nonce="{}" type="module" src="/assets/product-buyer-bootstrap.js"></script>"#, nonce.as_str())).unwrap_or_default()
     } else {
         String::new()
     };
-    #[cfg(not(feature = "product-buyer-assets"))]
-    let buyer_bootstrap = String::new();
     format!(
         r#"<!DOCTYPE html>
 <html lang="{locale}">
@@ -282,7 +274,7 @@ fn render_policy_error_document(locale: &str, csp_nonce: Option<&CspNonce>) -> S
         }
         .to_html()
     });
-    render_document(locale, "RusToK Storefront", "", app_html, csp_nonce)
+    render_document(locale, "RusToK Storefront", "", app_html, csp_nonce, &[])
 }
 
 #[cfg(feature = "ssr")]
@@ -369,6 +361,7 @@ async fn render_shell_with_modules(
         &modules_meta,
         app_html,
         csp_nonce,
+        &enabled_modules,
     )
 }
 
@@ -488,7 +481,14 @@ async fn render_module_page_with_modules(
         head.push('\n');
     }
     head.push_str(&modules_meta);
-    render_document(locale, title.as_str(), head.as_str(), app_html, csp_nonce)
+    render_document(
+        locale,
+        title.as_str(),
+        head.as_str(),
+        app_html,
+        csp_nonce,
+        &enabled_modules,
+    )
 }
 
 #[cfg(feature = "ssr")]
@@ -739,7 +739,7 @@ fn module_route_not_found(locale: &str, csp_nonce: Option<&CspNonce>) -> Respons
     let body = owner.with(|| {
         view! { <crate::app::StorefrontRouteNotFound locale=locale.to_string() /> }.to_html()
     });
-    let html = render_document(locale, "RusToK Storefront", "", body, csp_nonce);
+    let html = render_document(locale, "RusToK Storefront", "", body, csp_nonce, &[]);
     let mut response = storefront_html_response(html);
     *response.status_mut() = StatusCode::NOT_FOUND;
     response
@@ -1482,9 +1482,37 @@ mod tests {
             "",
             String::new(),
             None,
+            &[],
         );
         assert!(html.contains("lang=\"en&quot; onload=&quot;injected\""));
         assert!(!html.contains("onload=\"injected\""));
+    }
+
+    #[test]
+    fn document_bootstraps_respect_tenant_policy_build_features_and_nonce() {
+        let nonce = CspNonce::generate();
+        let markers = r#"<span data-rustok-cart-host="true"></span><section data-blog-comment-island="true"></section>"#;
+        let blog_only = super::render_document(
+            "en", "Title", "", markers.into(), Some(&nonce), &["blog".into()],
+        );
+        assert!(!blog_only.contains("/assets/product-buyer-bootstrap.js"));
+        assert_eq!(
+            blog_only.contains("/assets/blog-comment-bootstrap.js"),
+            cfg!(feature = "blog-comment-assets")
+        );
+        let both = vec!["blog".into(), "cart".into(), "commerce".into()];
+        let html = super::render_document("en", "Title", "", markers.into(), Some(&nonce), &both);
+        assert_eq!(
+            html.contains("/assets/product-buyer-bootstrap.js"),
+            cfg!(feature = "product-buyer-assets")
+        );
+        assert_eq!(
+            html.contains("/assets/blog-comment-bootstrap.js"),
+            cfg!(feature = "blog-comment-assets")
+        );
+        let no_nonce = super::render_document("en", "Title", "", markers.into(), None, &both);
+        assert!(!no_nonce.contains("/assets/product-buyer-bootstrap.js"));
+        assert!(!no_nonce.contains("/assets/blog-comment-bootstrap.js"));
     }
 
     #[test]

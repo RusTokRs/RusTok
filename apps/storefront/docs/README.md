@@ -236,6 +236,15 @@ into a request Leptos Owner. Tenant resolution is an outer middleware in the ser
 child render Owners inherit it through scoped futures. Native SSR auth remains Axum request
 metadata, not a browser-auth snapshot fabricated by the host.
 
+The SSR document selects Blog and buyer bootstrap scripts using both the
+admitted enabled-module snapshot and the rendered mount markers. The generic
+Cart host anchor alone does not load Commerce on Blog-only pages: Cart requires
+both Cart and Commerce, while a real enabled Product buyer mount still needs
+its quote controller even if Cart writes are disabled. Error and not-found
+documents have no admitted island policy. Both scripts also require their
+existing build features and a CSP nonce. This is host composition, not
+authorization; the combined-island single Auth owner remains open.
+
 The public Product snapshot includes only resolved tenant slug, catalog and route state. One
 browser AuthProvider and Cart controller are mounted by the host; the Product owner receives that
 controller rather than creating a separate Cart session. The provider binds a missing canonical

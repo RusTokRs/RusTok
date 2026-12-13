@@ -114,6 +114,11 @@ already cleared scope. Deferred startup refuses a scope already changed by
 another action, and the periodic refresh skips stale or pending scopes.
 These source changes do not join distinct WASM instances.
 
+SSR host bootstrap selection now avoids starting Cart/Product solely because
+the generic shell has a Cart anchor: a Blog-only tenant does not need a second
+Auth provider. When both enabled surfaces actually mount, their independent
+WASM instances still compete under the existing fail-closed epoch contract.
+
 Full host checks and mounted-provider verification remain open. Standalone state-machine tests do
 not prove the browser protocol. The Blog reference plan records earlier bounded package/WASM
 compilation, not validation of this change.
