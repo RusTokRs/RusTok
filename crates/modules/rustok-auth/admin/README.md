@@ -69,7 +69,14 @@ PEM, deployment paths or host credentials.
   changes require a positive owner receipt before showing success. Auth keeps
   the proving session, revokes the others, and the page refreshes its session
   list on confirmation. Password and session-revocation actions share a local
-  in-flight gate and discard late results from an obsolete auth scope. Native
+  in-flight gate and discard late results from an obsolete auth scope. The
+  security workspace is mounted per ready Auth generation, so password drafts,
+  session selection, and feedback cannot survive a scope transition. An error
+  response from password change also triggers a read-only session refresh,
+  without replaying the write. Email and password inputs use shared form
+  controls with associated labels, credential-specific autocomplete, and no
+  initial HTML serialization of password or confirmation-token values.
+  These changes still require mounted SSR/hydrate and CSR verification. Native
   profile and password requests use the tenant-slug header, require HTTP 200,
   and do not follow backend redirects.
 - Email-change request and confirmation share a single pending operation and
