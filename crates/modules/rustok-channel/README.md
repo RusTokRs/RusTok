@@ -299,6 +299,11 @@ action identity, and rechecks any OAuth application for active, unrevoked
 admission. Invalid legacy rules can still be disabled, and repaired and enabled
 in one atomic patch. This does not require the target Channel to be active:
 the resolver still skips inactive targets at runtime.
+The database also enforces the shared tenant of every rule, its policy set
+and its action channel. PostgreSQL uses composite foreign keys; SQLite
+checks both child writes and parent key changes with triggers. Migration
+000017 backfills the tenant from the policy set and refuses inconsistent
+existing references rather than silently changing or removing a rule.
 Rule creation, edits, removal and reorder share transaction admission with
 channel deletion, which can remove rules through a cascade. Reorder takes the
 observed order and proposed order. Both must list the same rules exactly once;

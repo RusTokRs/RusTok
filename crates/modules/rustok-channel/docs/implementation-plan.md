@@ -102,6 +102,13 @@ evidence before it can be called verified:
   validation. The Leptos core preserves the same observation. Regression
   sources cover a malformed stored locale, stale repair rejection and a
   successful atomic repair/re-enable through the shared DTO.
+- **Policy rule tenant scope is structural.** Migration 000017 backfills the
+  shared tenant only after checking existing policy/action references. Composite
+  PostgreSQL FKs and equivalent SQLite guards reject cross-tenant rule inserts,
+  updates and parent moves; existing delete cascades remain intact. Both
+  database regression sources cover direct writes and rollback/reapply after
+  inconsistent legacy data. Execution is pending. OAuth binding schema scope
+  remains a separate cross-owner Auth/Channel migration boundary.
 - **Target writes share lifecycle admission.** PostgreSQL takes the tenant
   lifecycle lock before rechecking and locking the channel. Updates lock the
   candidate before demoting the old primary, since demotion also locks the

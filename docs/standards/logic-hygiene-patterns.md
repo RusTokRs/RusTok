@@ -5165,3 +5165,15 @@ if !has_effective_permission(request_grants, &required)
 Detect write paths with `rg -n 'check_admission|check_copy_admission|async fn save' crates/modules/rustok-distribution/src/ai_*.rs`.
 See [shared admission](../../crates/modules/rustok-distribution/src/ai_integration.rs)
 and the [Media revocation test](../../crates/modules/rustok-distribution/src/ai_media_tests.rs).
+
+
+### P-CHANNEL-RULE-SHARED-TENANT-FK
+
+Independent foreign keys on a policy rule prove only that its policy set and
+its action channel exist; they do not prove common tenancy. Carry their shared
+tenant on the owner row and enforce both composite references (or equivalent
+SQLite child and parent guards). Refuse inconsistent historical rows before
+backfilling; preserve the original deletion semantics. Detect with
+`rg -n 'fk_channel_rules_tenant_|channel_resolution_policy_rules' crates/modules/rustok-channel/src`.
+Category: persistence; dimensions: tenant scope, migration atomicity and direct
+write integrity. Regression sources authored, unrun.

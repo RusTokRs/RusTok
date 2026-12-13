@@ -1957,6 +1957,7 @@ impl ChannelService {
         let model = ChannelResolutionPolicyRuleActiveModel {
             id: Set(generate_id()),
             policy_set_id: Set(policy_set_id),
+            tenant_id: Set(tenant_id),
             priority: Set(input.priority),
             is_active: Set(input.is_active),
             action_channel_id: Set(action_channel_id),
