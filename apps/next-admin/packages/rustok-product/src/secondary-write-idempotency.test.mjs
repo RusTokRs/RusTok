@@ -470,3 +470,14 @@ test('host pages forward the intent key from the dialogs to the actions', () => 
     'bundles page must forward the intent key'
   );
 });
+
+
+test('media gallery follows refreshed owner props and rejects nil asset IDs', () => {
+  const editor = read('./pages/product-editor-page.tsx');
+  const card = read('./components/products/product-media-card.tsx');
+  assert.match(editor, /const images: ProductImage\[\] = initialProduct\?\.images \?\? \[\]/);
+  assert.doesNotMatch(editor, /\[images, setImages\]/);
+  assert.match(card, /mediaIdInput\.trim\(\) === '00000000-0000-0000-0000-000000000000'/);
+  assert.match(card, /setMediaIdInput\(''\);\s*setSelectedMedia\(null\)/);
+  assert.match(card, /if \(onListMedia && !mediaLoading\)/);
+});

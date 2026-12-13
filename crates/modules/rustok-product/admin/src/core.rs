@@ -2004,6 +2004,15 @@ pub(crate) fn text_or_none(value: String) -> Option<String> {
     normalize_ui_text(value.as_str())
 }
 
+/// Product attaches an existing Media asset, never an external URL or a fabricated ID.
+pub(crate) fn parse_product_media_asset_id(value: &str) -> Result<String, String> {
+    uuid::Uuid::parse_str(value.trim())
+        .ok()
+        .filter(|id| !id.is_nil())
+        .map(|id| id.to_string())
+        .ok_or_else(|| "Enter a valid, non-nil Media asset UUID.".to_string())
+}
+
 /// Parses a quantity typed into an admin form (inventory, image position).
 ///
 /// A typo must never silently become `0`, which would zero live stock or jump an
@@ -4466,6 +4475,15 @@ mod tests {
         ));
         assert!(cleared.inventory_quantity.is_none());
         assert!(!cleared.prices_changed);
+    }
+
+    #[test]
+    fn media_asset_input_accepts_only_existing_asset_identity_syntax() {
+        let id = "550e8400-e29b-41d4-a716-446655440000";
+        assert_eq!(parse_product_media_asset_id(&format!(" {id} ")).unwrap(), id);
+        assert!(parse_product_media_asset_id("").is_err());
+        assert!(parse_product_media_asset_id("https://example.com/image.jpg").is_err());
+        assert!(parse_product_media_asset_id("00000000-0000-0000-0000-000000000000").is_err());
     }
 
     #[test]

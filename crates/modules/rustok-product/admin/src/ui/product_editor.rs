@@ -11,7 +11,8 @@ use super::variant_create::ProductVariantCreateSection;
 use super::variant_mutation::ProductVariantMutationSection;
 use crate::catalog_transport;
 use crate::core::{
-    ProductAttributeEditorState, ProductKind, build_product_image_view_models, slugify,
+    ProductAttributeEditorState, ProductKind, build_product_image_view_models,
+    parse_product_media_asset_id, slugify,
     validate_editor_variant_draft, variant_price_editor_fields_for_currency,
 };
 use crate::model::{
@@ -116,7 +117,7 @@ pub fn ProductEditorPage(
     let (meta_description, set_meta_description) = signal(String::new());
 
     // Image addition form
-    let (new_image_url, set_new_image_url) = signal(String::new());
+    let (new_image_media_id, set_new_image_media_id) = signal(String::new());
     let (new_image_alt, set_new_image_alt) = signal(String::new());
 
     // Product state in edit mode
@@ -382,10 +383,17 @@ pub fn ProductEditorPage(
             if is_busy.get_untracked() || product_write_blocked() {
                 return;
             }
-            let url = new_image_url.get_untracked().trim().to_string();
-            if url.is_empty() {
-                return;
-            }
+            let media_id = match parse_product_media_asset_id(&new_image_media_id.get_untracked()) {
+                Ok(id) => id,
+                Err(_) => {
+                    set_error_msg.set(Some(if is_ru {
+                        "Введите UUID существующего ресурса Media, а не URL.".to_string()
+                    } else {
+                        "Enter an existing Media asset UUID, not a URL.".to_string()
+                    }));
+                    return;
+                }
+            };
             let alt = new_image_alt.get_untracked().trim().to_string();
             let Some(pid) = edit_id.clone() else {
                 return;
@@ -409,12 +417,6 @@ pub fn ProductEditorPage(
                     return;
                 };
 
-                let media_id = if uuid::Uuid::parse_str(&url).is_ok() {
-                    url
-                } else {
-                    uuid::Uuid::new_v4().to_string()
-                };
-
                 let draft = ProductImageDraft {
                     media_id,
                     alt_text: if alt.is_empty() { None } else { Some(alt) },
@@ -433,7 +435,7 @@ pub fn ProductEditorPage(
                 .await
                 {
                     Ok(_) => {
-                        set_new_image_url.set(String::new());
+                        set_new_image_media_id.set(String::new());
                         set_new_image_alt.set(String::new());
                         set_refresh_nonce.update(|n| *n += 1);
                     }
@@ -1621,9 +1623,9 @@ pub fn ProductEditorPage(
                             <div class="pt-3 border-t border-border/60 flex flex-col sm:flex-row gap-2 items-center">
                                 <input
                                     type="text"
-                                    placeholder="https://example.com/image.jpg"
-                                    prop:value=move || new_image_url.get()
-                                    on:input=move |ev| set_new_image_url.set(event_target_value(&ev))
+                                    placeholder="Media asset UUID"
+                                    prop:value=move || new_image_media_id.get()
+                                    on:input=move |ev| set_new_image_media_id.set(event_target_value(&ev))
                                     class="w-full sm:w-2/3 text-xs rounded-xl border border-border bg-background px-3 py-2 text-foreground font-mono outline-none focus:border-primary"
                                 />
                                 <input

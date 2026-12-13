@@ -231,3 +231,9 @@ an exact Product vendor match, matching the owner and Next admin contract.
 Leptos text/number filter cells invalidate their inner debounce on browser
 Back/Forward, including when the restored filter value itself is unchanged.
 Rust/source regression coverage is authored but not executed.
+
+### Media asset admission (2026-12-13; source only)
+
+Both Leptos image-add forms now share the core non-nil UUID parser. Invalid input
+is rejected before transport or retry identity creation; URLs are never converted
+to random asset IDs. Upload remains owned by Media. Source regression is unrun.

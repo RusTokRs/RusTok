@@ -28,7 +28,7 @@ use crate::core::{
     build_selected_product_summary_view_model, build_status_command,
     build_status_result_view_model, build_variant_row_update_draft_with_price_clear,
     build_variant_row_view_models, empty_product_admin_editor_form_state,
-    parse_product_admin_quantity_input, pricing_preview_request_from_product,
+    parse_product_admin_quantity_input, parse_product_media_asset_id, pricing_preview_request_from_product,
     pricing_preview_state_from_result, product_admin_clear_product_query_intent,
     product_admin_list_actions_disabled, product_admin_open_product_query_intent,
     product_admin_products_load_view_from_result, product_admin_saved_product_query_intent,
@@ -2169,11 +2169,13 @@ fn ProductMediaPanel(
             let tenant_val = tenant.get_untracked();
             let product_id_val = product_id_val.clone();
 
-            let media_id_val = media_id.get_untracked().trim().to_string();
-            if media_id_val.is_empty() {
-                set_error.set(Some("Media ID is required.".to_string()));
-                return;
-            }
+            let media_id_val = match parse_product_media_asset_id(&media_id.get_untracked()) {
+                Ok(id) => id,
+                Err(message) => {
+                    set_error.set(Some(message));
+                    return;
+                }
+            };
 
             let position_val = match parse_product_admin_quantity_input(&position.get_untracked()) {
                 Ok(value) => Some(value),

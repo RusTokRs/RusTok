@@ -95,11 +95,15 @@ export function ProductMediaCard({
 
   const openAddDialog = () => {
     setDialogOpen(true);
-    if (onListMedia && mediaItems === null) {
+    if (onListMedia && !mediaLoading) {
+      setMediaItems(null);
       setMediaLoading(true);
       onListMedia()
         .then((items) => setMediaItems(items))
-        .catch(() => setMediaItems([]))
+        .catch(() => {
+          setMediaItems(null);
+          toast.error('Could not load the Media library. Enter an asset UUID or reopen to retry.');
+        })
         .finally(() => setMediaLoading(false));
     }
   };
@@ -149,7 +153,10 @@ export function ProductMediaCard({
     if (!mediaIdInput.trim() || !onAddImage) return;
     // The owner accepts a Media asset UUID only; rejecting anything else here
     // gives the operator a clear message instead of a failed GraphQL request.
-    if (!MEDIA_UUID_PATTERN.test(mediaIdInput.trim())) {
+    if (
+      !MEDIA_UUID_PATTERN.test(mediaIdInput.trim()) ||
+      mediaIdInput.trim() === '00000000-0000-0000-0000-000000000000'
+    ) {
       toast.error('Media ID must be a Media module asset UUID.');
       return;
     }
@@ -160,6 +167,7 @@ export function ProductMediaCard({
         altText: altTextInput.trim() || undefined
       });
       setMediaIdInput('');
+      setSelectedMedia(null);
       setAltTextInput('');
       setDialogOpen(false);
     } catch (err) {
@@ -236,8 +244,8 @@ export function ProductMediaCard({
             <ImageIcon className='h-8 w-8 opacity-40' />
             <p className='text-xs font-medium'>No product images added yet</p>
             <p className='max-w-xs text-[11px] opacity-75'>
-              Add media assets by ID or URL to showcase your product in the
-              catalog.
+              Upload files in Media, then attach assets by UUID to showcase
+              your product in the catalog.
             </p>
           </div>
         ) : (
@@ -361,7 +369,7 @@ export function ProductMediaCard({
                     mediaLoading ? 'Loading media…' : 'Choose from library…'
                   }
                   searchPlaceholder='Search media by name...'
-                  disabled={disabled || mediaLoading}
+                  disabled={disabled || isBusy || mediaLoading}
                   onChange={(value) => {
                     const item = mediaItems.find(
                       (candidate) => candidate.id === value

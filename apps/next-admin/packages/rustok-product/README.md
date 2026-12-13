@@ -101,3 +101,10 @@ overlaid on server route props so local state is recognized before the RSC
 refresh. An older route response does not discard a newer edit, while a newer
 committed route supersedes earlier writes. Source regression coverage is
 authored; no runtime test or build has been run.
+
+### Media gallery owner refresh (2026-12-13; source only)
+
+The gallery renders the current Product owner snapshot rather than retaining the
+initial images in React state across router refresh. The Media picker reloads
+when reopened, reports failures, clears a confirmed selection, and rejects nil
+asset IDs. Upload remains in Media; source regression is unrun.
