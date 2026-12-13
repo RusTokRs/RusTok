@@ -249,3 +249,10 @@ NOWAIT locks; SQLite retains explicit parent fences and composite RESTRICT.
 No new tables or indexes. Late replay after retention never recreates intent
 or sends mail; missing owner state remains a fail-closed delivery refusal
 (potential operator-visible transport DLQ). Runtime verification pending.
+
+A newly inactive tenant/account, changed recovery revision or verified mailbox
+is also an immediate owner-recovery candidate (without waiting for retry due
+or initial wakeup grace). Candidate selection is not a cancellation decision;
+the locked owner claim still checks current eligibility. No physical deletion
+is performed by the recovery scan. Regression source covers this staged
+cancellation and the actual SQLite retention/parent guards.

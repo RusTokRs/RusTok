@@ -1180,3 +1180,10 @@ removal. No automatic cascade or manual evidence-erasing override. A second
 DB-time deletion fence rejects early direct deletion even for terminal rows.
 Retention report exposes cancellation and removal counts. Full sweep tests
 with minimal schema fixtures include the new table; runtime tests unrun.
+
+The owner recovery candidate scan also selects newly ineligible pending and
+retryable rows without waiting for initial grace or the next retry deadline;
+the locked owner claim repeats eligibility before cancelling. No SMTP is
+performed for those rows. Added SQLite source regressions exercising actual
+storage guards, old and recent reconciliation, unresolved evidence, early
+terminal deletion and successful physical deletion only after retention.
