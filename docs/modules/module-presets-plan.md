@@ -147,6 +147,89 @@ runtime was exercised in this check.
 
 ### Dependency isolation before the consolidated run
 
+The migration audit lists schema-only packages and their direct Cargo parents
+separately from the total package and manifest module counts. The pilot gate
+also checks that the Core package graph is a strict subset of Digital Case.
+A migration-only edge is not permission to delete schema: first
+check reverse runtime dependencies, migration descriptors and actual SQL
+references from the owners that remain. Keep the existing full historical
+inventory and only choose a scoped plan for a compatible new installation.
+
+The base inventory excludes Marketplace Seller, Listing, Allocation,
+Commission, Balance and Payout, as well as MCP, Moderation, Navigation, Product
+Relations and Workflow. Seller and Listing retain their original migrations.
+Listing requires Seller at runtime, and Allocation requires Listing; the
+scoped schema features preserve that closure. Retained pilot migrations
+do not reference Seller or Listing tables. Forum and Groups use Moderation
+contracts and register adapters; the host only materializes those adapters
+with the Moderation owner selected. Groups stores decision provenance, not a
+foreign key to the Moderation journal. The owner still uses its original four
+migrations, including their historical ordering after Fulfillment. Comments
+is also excluded from the pilot. Blog alone links its port, not its tables.
+Server Comments enables its original schema for native providers and
+Blog-to-Forum demotion. Embedded Admin enables the schema for its native
+moderation reads. Pages is likewise excluded from the pilot. Its original
+schema and release-safety metadata remain selected by Pages and the embedded
+Leptos storefront, whose SSR route resolver reads page data directly. The
+Pages admin UI uses the backend routes; no UI package was removed. SEO is
+also scoped to its module and both embedded hosts, which use its native
+services. The shared locale widening for `meta_translations` still runs
+under Content even when SEO is omitted. Blog is also scoped: ordinary SEO,
+Search and Forum do not require Blog. The Blog feature and Comments runtime
+retain the original Blog migrations. The latter needs Blog-owned PostgreSQL
+tables for its TCP delegation schedule and audit persistence, even without
+Blog runtime. The original Blog dependency on Taxonomy is unchanged. AI
+is also scoped: opt-in AI retains its six owner migrations together with
+the three original platform AI entries, with their original ownership and
+identifiers. Translation alone does not select AI storage; the AI
+translation provider does. Forum retains its original Standard and Iggy
+plans, including their migration safety descriptors and Content, Taxonomy,
+Flex and Media integrations. The scoped plan without Forum omits only the
+Forum donor branches of two shared field-definition/Flex migrations. The
+user, product and order branches and the historical full plan are unchanged.
+Content remains schema-only in both pilot hosts. This is not just an SEO
+dependency: Search tenant rebuild previously called the native node and product rebuilds
+unconditionally. The node path reads Content tables; the product path joins
+Inventory and Pricing tables. Removing these tables solely because the
+corresponding runtimes are absent breaks tenant changes and Search rebuilds.
+The distribution now passes registry-derived Content and Product scopes
+to Search. Tenant rebuild, direct event refresh, the Forum sweeper, and
+Product channel repair do not touch absent sources. An enabled source with
+missing storage still fails; no table-presence heuristic is used. Schema removal is separate from this change: Search diagnostics still
+queries native owner tables, and the Commerce/Inventory migration dependency
+has not changed.
+
+Commerce and Inventory remain in the scoped schema. Commerce order
+confirmation depends on Inventory invariants; the Inventory duplicate
+reservation repair depends on that Commerce step and reads Order lines.
+They cannot be dropped independently from the historical plan. Commerce also
+owns the Flex Order definitions that remain used by Order and its Flex
+adapter. Preserve the full journal and ordering. First separate the Search
+source selection and the Order Flex storage requirement; then scope the
+checkout/stock group together, retaining the original migrations wherever
+checkout is supported. The Commerce Marketplace Financial extension depends on the Allocation,
+Commission and Balance migration IDs and links the Marketplace aggregate,
+which also pulls Payout. Ordinary Commerce does not enable these edges.
+Keep their schema in runtime dependency order (Seller, Listing, Allocation,
+Commission, Balance, Payout) and retain all six in the historical full plan.
+The Payout migration owns payout, item and receipt tables, with no reverse
+reference from retained migrations. Product Relations owns its table and
+points to Product; it is
+not needed just to read a Product record, but the full Commerce runtime and
+embedded Admin retain its schema. Product Bundles is a different case:
+the existing Product SQLite migration rebuilds and copies
+`product_bundle_items`, so the bundle edge stays until that dependency is
+separated without losing data. No extra owner packages are introduced.
+Core and Digital Case use that same scoped plan in the host and embedded
+installer. The embedded Leptos storefront retains Navigation schema for its
+existing menu surface. One bounded hash of the omitted owner slugs identifies
+the selected plan in the journal instead of accumulating a marker per owner.
+A separate installer CLI built with
+`--no-default-features` selects that same plan; its ordinary Cargo defaults
+continue to use the historical plan. A fresh scoped journal binds its
+identity before applying any owner schema. The host rejects the other
+Standard composition without changing an existing journal.
+
 Manifest membership is not evidence of compile-time isolation. The historical
 migration inventory now selects schema-only features for Comments,
 Moderation, SEO and Pages. The owner slug, migration identifiers, SQL, order and

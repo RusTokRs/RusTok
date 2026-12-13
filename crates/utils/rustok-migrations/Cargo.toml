@@ -32,7 +32,28 @@ path = "src/bin/verify_migrations.rs"
 [features]
 default = ["composition"]
 iggy-schema = ["composition"]
-composition = [
+# Keep the full historical plan for existing server/installer callers. A
+# narrower plan is selected explicitly, never by dropping journal entries.
+composition = ["composition-base", "ai-schema", "blog-schema", "comments-schema", "forum-schema", "marketplace-balance-schema", "marketplace-payout-schema", "mcp-schema", "moderation-schema", "navigation-schema", "pages-schema", "product-relations-schema", "seo-schema", "workflow-schema"]
+ai-schema = ["composition-base", "dep:rustok-ai"]
+blog-schema = ["composition-base", "dep:rustok-blog"]
+comments-schema = ["composition-base", "dep:rustok-comments"]
+forum-schema = ["composition-base", "dep:rustok-forum"]
+marketplace-seller-schema = ["composition-base", "dep:rustok-marketplace-seller"]
+marketplace-listing-schema = ["marketplace-seller-schema", "dep:rustok-marketplace-listing"]
+marketplace-allocation-schema = ["marketplace-listing-schema", "dep:rustok-marketplace-allocation"]
+marketplace-commission-schema = ["marketplace-allocation-schema", "dep:rustok-marketplace-commission"]
+marketplace-balance-schema = ["marketplace-commission-schema", "dep:rustok-marketplace-balance"]
+marketplace-payout-schema = ["composition-base", "dep:rustok-marketplace-payout"]
+mcp-schema = ["composition-base", "dep:rustok-mcp"]
+moderation-schema = ["composition-base", "dep:rustok-moderation"]
+navigation-schema = ["composition-base", "dep:rustok-navigation"]
+pages-schema = ["composition-base", "dep:rustok-pages"]
+product-relations-schema = ["composition-base", "dep:rustok-product-relations"]
+seo-schema = ["composition-base", "dep:rustok-seo"]
+workflow-schema = ["composition-base", "dep:rustok-workflow"]
+composition-base = [
+    "dep:rustok-content",
     "dep:rustok-api",
     "dep:rustok-modules",
     "dep:rustok-tenant",
@@ -41,12 +62,10 @@ composition = [
     "dep:rustok-auth",
     "dep:rustok-rbac",
     "dep:rustok-channel",
-    "dep:rustok-navigation",
     "dep:rustok-cart",
     "dep:rustok-customer",
     "dep:rustok-product",
     "dep:rustok-product-bundles",
-    "dep:rustok-product-relations",
     "dep:rustok-region",
     "dep:rustok-pricing",
     "dep:rustok-inventory",
@@ -55,34 +74,18 @@ composition = [
     "dep:rustok-payment",
     "dep:rustok-fulfillment",
     "dep:rustok-commerce",
-    "dep:rustok-marketplace-seller",
-    "dep:rustok-marketplace-listing",
-    "dep:rustok-marketplace-allocation",
-    "dep:rustok-marketplace-commission",
-    "dep:rustok-marketplace-balance",
-    "dep:rustok-marketplace-payout",
-    "dep:rustok-moderation",
-    "dep:rustok-content",
-    "dep:rustok-blog",
     "dep:rustok-digital-key",
-    "dep:rustok-comments",
-    "dep:rustok-pages",
-    "dep:rustok-seo",
-    "dep:rustok-forum",
     "dep:rustok-forms",
     "dep:rustok-index",
     "dep:rustok-search",
     "dep:rustok-taxonomy",
-    "dep:rustok-workflow",
     "dep:rustok-media",
     "dep:rustok-profiles",
     "dep:rustok-social-graph",
     "dep:rustok-translation",
-    "dep:rustok-ai",
     "dep:rustok-outbox",
     "dep:rustok-iggy-connector",
     "dep:rustok-iggy",
-    "dep:rustok-mcp",
 ]
 
 [dependencies]

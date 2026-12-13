@@ -450,7 +450,7 @@ rustok-cli-platform = { path = "crates/utils/rustok-cli-platform" }
 rustok-distribution = { path = "crates/modules/rustok-distribution", default-features = false }
 rustok-migrations = { path = "crates/utils/rustok-migrations", default-features = false }
 rustok-installer = { path = "crates/utils/rustok-installer" }
-rustok-installer-persistence = { path = "crates/utils/rustok-installer-persistence" }
+rustok-installer-persistence = { path = "crates/utils/rustok-installer-persistence", default-features = false }
 rustok-installer-cli = { path = "crates/utils/rustok-installer-cli" }
 rustok-starter = { path = "crates/utils/rustok-starter" }
 rustok-build = { path = "crates/utils/rustok-build" }

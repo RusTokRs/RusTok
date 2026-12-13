@@ -7,7 +7,7 @@ use sea_orm::DbBackend;
 use sea_orm_migration::MigrationTrait;
 
 use crate::{
-    SearchConnectorDescriptor, SearchIngestionHandler,
+    SearchConnectorDescriptor, SearchIngestionHandler, SearchNativeProjectionScopes,
     search_projection_source_registry_from_extensions,
 };
 
@@ -56,6 +56,11 @@ impl RusToKModule for SearchModule {
         if ctx.db.get_database_backend() != DbBackend::Postgres {
             return;
         }
+        let native_scopes = ctx
+            .extensions
+            .get::<SearchNativeProjectionScopes>()
+            .copied()
+            .unwrap_or_default();
         let sources = search_projection_source_registry_from_extensions(ctx.extensions);
         let forum_source = sources
             .as_ref()
@@ -88,6 +93,7 @@ impl RusToKModule for SearchModule {
                 pages_source,
                 docs_source,
             )
+            .with_native_scopes(&ctx.db, native_scopes)
             .with_additional_projection_sources(&ctx.db, additional_sources),
         );
     }

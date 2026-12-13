@@ -7,6 +7,7 @@ import contextlib
 from hashlib import file_digest, sha256
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import shlex
@@ -66,24 +67,31 @@ EXTRA_SCHEMA_ONLY_CRATES = {
 
 
 PILOT_EXCLUDED_CRATES = {
-    "rhai", "rustok-ai-alloy", "aws-sdk-secretsmanager", "aws-sdk-sso", "aws-sdk-ssooidc",
+    "rhai", "rustok-ai", "rustok-ai-alloy", "aws-sdk-secretsmanager", "aws-sdk-sso", "aws-sdk-ssooidc",
     "azure_security_keyvault_secrets", "google-cloud-secretmanager-v1",
     "leptos", "leptos_axum", "rustok-index-admin", "rustok-admin", "rustok-storefront",
+    "rustok-blog", "rustok-comments", "rustok-forum", "rustok-marketplace-allocation", "rustok-marketplace-balance", "rustok-marketplace-commission",
+    "rustok-marketplace-listing", "rustok-marketplace-payout", "rustok-marketplace-seller",
+    "rustok-mcp", "rustok-moderation", "rustok-navigation", "rustok-pages", "rustok-product-relations", "rustok-seo", "rustok-workflow",
 }
 
 
-def server_graph(features, env, target=None):
+def server_graph(features, env, target=None, *, with_depth=False):
     args = ["cargo", "tree", "--locked", "-p", "rustok-server",
             "--no-default-features", "--features", features,
-            "-e", "normal,build", "--prefix", "none", "--format", "{p}|{f}"]
+            "-e", "normal,build", "--prefix", "depth" if with_depth else "none", "--format", "{p}|{f}"]
     if target:
         args.extend(("--target", target))
     return run(*args, env=env, output=True).splitlines()
 
 
+def selected_crates(manifest):
+    return {spec["crate"] for spec in tomllib.loads(manifest.read_text())["modules"].values()}
+
+
 def optional_graph_violations(edges, env):
     manifest = ROOT / env["RUSTOK_MODULES_MANIFEST"]
-    selected = {spec["crate"] for spec in tomllib.loads(manifest.read_text())["modules"].values()}
+    selected = selected_crates(manifest)
     violations = set()
     for line in edges:
         package, _, active = line.partition("|")
@@ -144,19 +152,68 @@ def pilot_selections(env):
     return selections
 
 
+def graph_paths(lines):
+    """Keep direct callers even when Cargo abbreviates a repeated subtree."""
+    edges = []
+    parents = {}
+    stack = []
+    for line in lines:
+        match = re.fullmatch(r"(\d+)(.+)", line)
+        if match is None:
+            continue
+        depth = int(match[1])
+        edge = match[2]
+        crate = edge.split(" ", 1)[0]
+        del stack[depth:]
+        require(len(stack) == depth, f"unexpected Cargo graph depth: {line}")
+        if stack:
+            parents.setdefault(crate, set()).add(stack[-1])
+        stack.append(crate)
+        edges.append(edge)
+    require(bool(edges), "Cargo dependency graph is empty")
+    return edges, parents
+
+
+def graph_package_id(edge):
+    # Retain version, but not machine-specific path or active features.
+    return edge.partition("|")[0].partition(" (")[0]
+
+
+def pilot_package_comparison(core, digital_case):
+    core, digital_case = set(core), set(digital_case)
+    core_only = sorted(core - digital_case)
+    digital_case_only = sorted(digital_case - core)
+    violations = []
+    if not core < digital_case:
+        violations.append("Core must be a strict subset of Digital Case in the Cargo graph")
+    return {"core_only": core_only, "digital_case_only": digital_case_only, "violations": violations}
+
+
 def dependency_audit(target):
     profiles = {}
     for name, features, env in pilot_selections(os.environ):
-        edges = server_graph(features, env, target)
+        edges, parents = graph_paths(server_graph(features, env, target, with_depth=True))
         packages = {}
         for edge in edges:
-            package, _, active = edge.partition("|")
-            # Omit machine-specific path annotations and keep each resolved
-            # feature set (host and target builds can differ for one crate).
-            package = package.partition(" (")[0]
+            active = edge.partition("|")[2]
+            # Keep each resolved host or target feature set.
+            package = graph_package_id(edge)
             packages.setdefault(package, set()).add(active.removesuffix(" (*)"))
+        selected = selected_crates(ROOT / env["RUSTOK_MODULES_MANIFEST"])
+        historical_schema_packages = sorted(
+            package for package, variants in packages.items()
+            if (crate := package.split(" ", 1)[0]) not in selected
+            and (crate.endswith("-migrations") or variants == {"migrations"})
+        )
         profiles[name] = {
+            "package_count": len(packages),
+            "manifest_module_count": len(selected),
             "packages": {package: sorted(variants) for package, variants in packages.items()},
+            "historical_schema_packages": historical_schema_packages,
+            "historical_schema_required_by": {
+                package: sorted(parents.get(package.split(" ", 1)[0], ()))
+                for package in historical_schema_packages
+            },
             "violations": optional_graph_violations(edges, env),
         }
     adapter_profiles = (
@@ -179,9 +236,11 @@ def dependency_audit(target):
                 "expected the Iggy SDK" if expects_sdk else "unexpected Iggy SDK"
             ],
         })
-    print(json.dumps({"target": target, "profiles": profiles, "events_adapters": adapters},
-                     indent=2, sort_keys=True))
-    return int(any(entry["violations"] for entry in [*profiles.values(), *adapters]))
+    comparison = pilot_package_comparison(profiles["core"]["packages"],
+                                          profiles["digital_case"]["packages"])
+    print(json.dumps({"target": target, "profiles": profiles, "comparison": comparison,
+                      "events_adapters": adapters}, indent=2, sort_keys=True))
+    return int(any(entry["violations"] for entry in [*profiles.values(), comparison, *adapters]))
 
 
 def build_servers(destination):
@@ -192,11 +251,16 @@ def build_servers(destination):
     env.setdefault("CARGO_BUILD_JOBS", "2")
     revision = run("git", "rev-parse", "HEAD", output=True).strip()
     selections = pilot_selections(env)
+    graphs = {name: server_graph(features, build_env)
+              for name, features, build_env in selections}
     violations = [
         f"[{name}] {violation}"
-        for name, features, build_env in selections
-        for violation in optional_graph_violations(server_graph(features, build_env), build_env)
+        for name, _, build_env in selections
+        for violation in optional_graph_violations(graphs[name], build_env)
     ]
+    comparison = pilot_package_comparison(map(graph_package_id, graphs["core"]),
+                                          map(graph_package_id, graphs["digital_case"]))
+    violations.extend(comparison["violations"])
 
     require(not violations, "Unexpected optional dependencies before build:\n" + "\n".join(violations))
     for name, features, build_env in selections:
@@ -512,6 +576,59 @@ def pilot_environment(work, config, jwt, password):
     return env
 
 
+def check_scoped_schema(pg_bin, work, db, profile):
+    excluded = (
+        "ai", "blog", "comments", "forum", "marketplace_allocation", "marketplace_balance", "marketplace_commission",
+        "marketplace_listing", "marketplace_payout", "marketplace_seller",
+        "mcp", "moderation", "navigation", "pages", "product_relations", "seo", "workflow",
+    )
+    digest = sha256(",".join(excluded).encode("ascii")).hexdigest()
+    binding = f"m20250101_000000_bind_standard_scope_{digest}"
+    observed = pilot_sql(pg_bin, work, db, profile, f"""
+        SELECT to_regclass('public.nodes') IS NOT NULL
+           AND to_regclass('public.node_translations') IS NOT NULL
+           AND to_regclass('public.ai_provider_profiles') IS NULL
+           AND to_regclass('public.ai_chat_sessions') IS NULL
+           AND to_regclass('public.ai_structured_executions') IS NULL
+           AND to_regclass('public.blog_posts') IS NULL
+           AND to_regclass('public.blog_post_routes') IS NULL
+           AND to_regclass('public.blog_comments_tcp_delegation_schedule_state') IS NULL
+           AND to_regclass('public.forum_topics') IS NULL
+           AND to_regclass('public.forum_replies') IS NULL
+           AND to_regclass('public.topic_field_definitions') IS NULL
+           AND to_regclass('public.comments') IS NULL
+           AND to_regclass('public.comment_threads') IS NULL
+           AND to_regclass('public.marketplace_sellers') IS NULL
+           AND to_regclass('public.marketplace_listings') IS NULL
+           AND to_regclass('public.marketplace_payouts') IS NULL
+           AND to_regclass('public.marketplace_order_allocations') IS NULL
+           AND to_regclass('public.marketplace_commission_assessments') IS NULL
+           AND to_regclass('public.marketplace_ledger_entries') IS NULL
+           AND to_regclass('public.mcp_clients') IS NULL
+           AND to_regclass('public.pages') IS NULL
+           AND to_regclass('public.page_translations') IS NULL
+           AND to_regclass('public.page_templates') IS NULL
+           AND to_regclass('public.seo_redirects') IS NULL
+           AND to_regclass('public.seo_sitemap_jobs') IS NULL
+           AND to_regclass('public.moderation_cases') IS NULL
+           AND to_regclass('public.moderation_application_operations') IS NULL
+           AND to_regclass('public.workflows') IS NULL
+           AND to_regclass('public.product_relations') IS NULL
+           AND to_regclass('public.menus') IS NULL
+           AND to_regclass('public.menu_items') IS NULL
+           AND NOT EXISTS (
+               SELECT 1 FROM public.seaql_migrations
+               WHERE version = 'm20260722_000001_create_navigation_tables'
+           )
+           AND EXISTS (
+               SELECT 1 FROM public.seaql_migrations
+               WHERE version = '{binding}'
+           );
+    """)
+    require(observed == "t", f"{profile}: expected the scoped journal and no tables for excluded owners")
+    print(f"[{profile}] scoped journal bound; no tables for {', '.join(excluded)}", flush=True)
+
+
 def core_readiness(binary, work, db, config, jwt, pg_bin):
     require(sys.platform == "linux", "exact process validation requires Linux /proc")
     password = "Pilot-Aa1!" + secrets.token_hex(16)
@@ -538,6 +655,7 @@ def core_readiness(binary, work, db, config, jwt, pg_bin):
     require(binary_digest(snapshot) == digest, "Core changed while taking a private copy")
 
     with host(snapshot, env, work, "core-readiness", exact=True, managed=True) as (base, process):
+        check_scoped_schema(pg_bin, work, db, "core")
         public = exact_readiness(base, process, snapshot)
         require(set(public) == {"status"}, "public readiness leaked diagnostic data")
         details = exact_readiness(base, process, snapshot, headers=operator)
@@ -730,6 +848,7 @@ def pilot(bins, work, db, config, jwt, pg_bin):
             profile_env.update(PILOT_ENCRYPTION=secrets.token_hex(32), PILOT_FINGERPRINT=secrets.token_hex(32))
         print(f"[{name}] migration, startup, login and registry", flush=True)
         with host(bins / name, profile_env, work, name) as (base, _process):
+            check_scoped_schema(pg_bin, work, db, name)
             login_event_count = "SELECT count(*) FROM public.sys_events WHERE event_type = 'user.logged_in'"
             before = int(pilot_sql(pg_bin, work, db, name, login_event_count))
             token = login(base, password)

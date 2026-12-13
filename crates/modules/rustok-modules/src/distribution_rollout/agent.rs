@@ -12,6 +12,7 @@ use super::{
     ModuleStaticDistributionAssignmentReportReceipt, ModuleStaticDistributionAssignmentWorkItem,
     ModuleStaticDistributionRecoveryRequest, ModuleStaticDistributionRolloutAuthorizer,
     ModuleStaticDistributionRolloutError, ModuleStaticDistributionRolloutRequest,
+    ModuleStaticNativePredecessorDrainCommand, ModuleStaticNativePredecessorDrainReceipt,
     SeaOrmModuleStaticDistributionRolloutService,
 };
 
@@ -20,6 +21,17 @@ use super::{
 /// desired rollouts, choose topology, or request recovery through this port.
 #[async_trait]
 pub trait ModuleStaticDistributionAgentPort: Send + Sync {
+    /// Only the authenticated drain-supervisor transport may call this port.
+    async fn record_attested_native_predecessor_drain(
+        &self,
+        _command: ModuleStaticNativePredecessorDrainCommand,
+    ) -> Result<ModuleStaticNativePredecessorDrainReceipt, ModuleStaticDistributionRolloutError>
+    {
+        Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+            "native predecessor drain is not configured".into(),
+        ))
+    }
+
     async fn claim_assignment(
         &self,
         command: ModuleStaticDistributionAssignmentClaimCommand,
@@ -122,6 +134,16 @@ impl SeaOrmModuleStaticDistributionAgentService {
 
 #[async_trait]
 impl ModuleStaticDistributionAgentPort for SeaOrmModuleStaticDistributionAgentService {
+    async fn record_attested_native_predecessor_drain(
+        &self,
+        command: ModuleStaticNativePredecessorDrainCommand,
+    ) -> Result<ModuleStaticNativePredecessorDrainReceipt, ModuleStaticDistributionRolloutError>
+    {
+        self.inner
+            .record_authenticated_native_predecessor_drain(command)
+            .await
+    }
+
     async fn claim_assignment(
         &self,
         command: ModuleStaticDistributionAssignmentClaimCommand,

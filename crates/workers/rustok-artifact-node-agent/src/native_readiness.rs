@@ -32,7 +32,9 @@ mod managed;
 mod platform;
 
 pub use candidate::{NativeCandidatePreflight, NativeCandidateStatus};
-pub use managed::{ManagedNativeDrain, ManagedNativeExit};
+pub use managed::{
+    ManagedNativeDrain, ManagedNativeExit, NativeDrainRecordContext, NativeDrainReporter,
+};
 
 const MAX_REPLY_BYTES: usize = 4096;
 

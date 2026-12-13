@@ -149,6 +149,7 @@ mod m20261212_000320_storage_principal_history;
 mod m20261212_000321_storage_principal_registration_mirror;
 mod m20261212_000322_storage_principal_changes;
 mod m20261212_000323_storage_principal_change_fence;
+pub(crate) mod m20261213_000324_native_predecessor_drains;
 
 use sea_orm_migration::prelude::MigrationTrait;
 
@@ -305,6 +306,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261212_000321_storage_principal_registration_mirror::Migration),
         Box::new(m20261212_000322_storage_principal_changes::Migration),
         Box::new(m20261212_000323_storage_principal_change_fence::Migration),
+        Box::new(m20261213_000324_native_predecessor_drains::Migration),
     ]
 }
 

@@ -63,6 +63,18 @@ pub fn start_product_channel_projection_reconciliation_if_ready(
         return Ok(());
     }
 
+    let scopes = ctx
+        .shared_get::<std::sync::Arc<rustok_core::ModuleRuntimeExtensions>>()
+        .and_then(|extensions| {
+            extensions
+                .get::<rustok_search::SearchNativeProjectionScopes>()
+                .copied()
+        })
+        .ok_or_else(|| Error::Message("Search projection scopes are unavailable".to_string()))?;
+    if !scopes.product {
+        return Ok(());
+    }
+
     let reconciler = ProductChannelProjectionReconciler::new(ctx.db_clone());
     if !reconciler.supports_background_reconciliation() {
         tracing::info!(
@@ -146,6 +158,17 @@ mod tests {
         let mut settings = RustokSettings::default();
         settings.runtime.host_mode = RuntimeHostMode::Worker;
         ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings)
+    }
+
+    #[tokio::test]
+    async fn product_repair_does_not_start_without_product_owner() {
+        let ctx = worker_context();
+        let mut extensions = rustok_core::ModuleRuntimeExtensions::default();
+        extensions.insert(rustok_search::SearchNativeProjectionScopes::default());
+        ctx.shared_insert(std::sync::Arc::new(extensions));
+
+        start_product_channel_projection_reconciliation_if_ready(&ctx).unwrap();
+        assert!(!ctx.shared_contains::<ProductChannelProjectionWorkerHandle>());
     }
 
     #[tokio::test]

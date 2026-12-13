@@ -4,6 +4,8 @@
 //! agents perform the actual binary rollout outside this crate.
 
 mod agent;
+mod native_drain;
+pub use native_drain::{ModuleStaticNativePredecessorDrainCommand, ModuleStaticNativePredecessorDrainReceipt};
 pub use agent::{ModuleStaticDistributionAgentPort, SeaOrmModuleStaticDistributionAgentService};
 
 use async_trait::async_trait;
@@ -288,6 +290,16 @@ impl ModuleStaticDistributionAssignmentHeartbeatReceipt {
 
 #[async_trait]
 pub trait ModuleStaticDistributionRolloutAuthorizer: Send + Sync {
+    /// Disabled until an explicitly trusted supervisor is composed.
+    async fn authorize_native_predecessor_drain(
+        &self,
+        _command: &ModuleStaticNativePredecessorDrainCommand,
+    ) -> Result<(), ModuleStaticDistributionRolloutError> {
+        Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(
+            "native predecessor drain recording requires a trusted supervisor".into(),
+        ))
+    }
+
     async fn authorize_request(
         &self,
         command: &ModuleStaticDistributionRolloutRequest,
@@ -3436,9 +3448,12 @@ mod tests {
         let preparation_phases = super::ClaimScope::Preparation.phases(
             ModuleStaticDistributionRolloutStatus::Preparing,
         );
-        assert!(super::heartbeat_rollout_assignment_in_phases(
+        let preparation_expiry = super::heartbeat_rollout_assignment_in_phases(
             &tx, rollout, &heartbeat, preparation_phases,
-        ).await.is_ok());
+        )
+        .await
+        .unwrap();
+        assert!(preparation_expiry >= renewed);
         tx.execute_unprepared("UPDATE module_static_distribution_rollout_assignments SET phase = 'prepared'")
             .await.unwrap();
         assert!(matches!(super::heartbeat_rollout_assignment_in_phases(
@@ -3481,9 +3496,11 @@ mod tests {
         .unwrap();
         assert_eq!(
             super::replayable_assignment_claim(&live, "agent-a", now),
-            Some((fresh, renewed))
+            Some((fresh, preparation_expiry))
         );
-        assert!(super::replayable_assignment_claim(&live, "agent-a", renewed).is_none());
+        assert!(
+            super::replayable_assignment_claim(&live, "agent-a", preparation_expiry).is_none()
+        );
         // A stale report cannot consume the replacement claim.
         let mut report = ModuleStaticDistributionAssignmentReport {
             claim_id: expired,

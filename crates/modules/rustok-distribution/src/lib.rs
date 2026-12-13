@@ -115,6 +115,10 @@ pub fn build_runtime_extensions(
     registry: &ModuleRegistry,
 ) -> rustok_core::Result<ModuleRuntimeExtensions> {
     let mut extensions = registry.build_runtime_extensions()?;
+    extensions.insert(rustok_search::SearchNativeProjectionScopes {
+        content: registry.contains("content"),
+        product: registry.contains("product"),
+    });
     register_runtime_bridges(&mut extensions)?;
     #[cfg(all(feature = "mod-ai", feature = "mod-order"))]
     if registry.contains("ai") && registry.contains("order") {

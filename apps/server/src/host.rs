@@ -543,10 +543,17 @@ async fn migrate_database_if_enabled(
     db: &sea_orm::DatabaseConnection,
     auto_migrate: bool,
 ) -> Result<()> {
+    let scoped = rustok_migrations::standard_plan_is_scoped();
     if !auto_migrate {
+        if scoped {
+            rustok_migrations::verify_installed_journal_read_only(db).await?;
+        } else {
+            rustok_migrations::validate_installed_host_journal_binding(db).await?;
+        }
         return Ok(());
     }
 
+    rustok_migrations::validate_standard_host_journal_binding(db).await?;
     rustok_migrations::Migrator::up(db, None).await?;
     let pending = rustok_migrations::Migrator::get_pending_migrations(db).await?;
     if !pending.is_empty() {
@@ -554,6 +561,9 @@ async fn migrate_database_if_enabled(
             "database migration completed with {} migration(s) still pending",
             pending.len()
         )));
+    }
+    if scoped {
+        rustok_migrations::verify_installed_journal_read_only(db).await?;
     }
     tracing::info!("All database migrations are applied");
     Ok(())

@@ -21,16 +21,16 @@ use std::{
 };
 use thiserror::Error;
 
-#[cfg(any(feature = "composition", test))]
+#[cfg(any(feature = "composition-base", test))]
 use crate::{MigrationInventory, MigrationInventoryError};
-#[cfg(any(feature = "composition", test))]
+#[cfg(any(feature = "composition-base", test))]
 use sea_orm_migration::sea_orm::{DatabaseTransaction, TransactionError, TransactionTrait};
 
 const MIGRATION_LOCK_KEY: &str = "hashtext('rustok-migrate'), 1";
 
 /// The installer uses the same PostgreSQL writer lock as the session-bound
 /// runner, released with the transaction that commits the selected schema step.
-#[cfg(any(feature = "composition", test))]
+#[cfg(any(feature = "composition-base", test))]
 async fn lock_schema_transaction(
     transaction: &DatabaseTransaction,
 ) -> std::result::Result<(), DbErr> {
@@ -173,17 +173,17 @@ impl MigratorTraitSelf for Step {
     }
 }
 
-#[cfg(any(feature = "composition", test))]
+#[cfg(any(feature = "composition-base", test))]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InstallerSchemaPhase {
     Owner,
     Remaining,
 }
 
-#[cfg(any(feature = "composition", test))]
+#[cfg(any(feature = "composition-base", test))]
 pub(crate) struct CheckedMigrationPlan(Vec<Step>);
 
-#[cfg(any(feature = "composition", test))]
+#[cfg(any(feature = "composition-base", test))]
 impl CheckedMigrationPlan {
     pub(crate) fn from_inventory(
         inventory: std::result::Result<MigrationInventory, MigrationInventoryError>,
@@ -198,7 +198,7 @@ impl CheckedMigrationPlan {
         ))
     }
 
-    #[cfg(feature = "composition")]
+    #[cfg(feature = "composition-base")]
     pub(crate) fn retain(&mut self, mut include: impl FnMut(&str) -> bool) {
         self.0.retain(|step| include(step.name()));
     }
@@ -206,16 +206,18 @@ impl CheckedMigrationPlan {
     pub(crate) async fn apply_installer_schema(
         self,
         db: &DatabaseConnection,
-        owner_schema: &'static [&'static str],
+        owner_schema: &[&'static str],
         phase: InstallerSchemaPhase,
     ) -> std::result::Result<(), DbErr> {
         let plan = Arc::new(self);
+        let owner_schema = Arc::<[&'static str]>::from(owner_schema);
         loop {
             let plan = Arc::clone(&plan);
+            let owner_schema = Arc::clone(&owner_schema);
             let applied = db
                 .transaction(move |transaction| {
                     Box::pin(async move {
-                        plan.apply_installer_batch(transaction, owner_schema, phase)
+                        plan.apply_installer_batch(transaction, &owner_schema, phase)
                             .await
                     })
                 })
@@ -285,7 +287,7 @@ impl CheckedMigrationPlan {
     }
 }
 
-#[cfg(any(feature = "composition", test))]
+#[cfg(any(feature = "composition-base", test))]
 #[async_trait::async_trait]
 impl MigratorTraitSelf for CheckedMigrationPlan {
     fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {

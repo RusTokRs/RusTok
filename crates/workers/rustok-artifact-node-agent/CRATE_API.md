@@ -38,6 +38,7 @@ The agent operates under strict architectural isolation boundaries:
 - `FencedWorkerGenerationCoordinator`: Local handoff state; binds the prepared generation and rollback predecessor and rejects reuse of admitted generations. A host must separately enforce these decisions and confirm process drain.
 - `NativeReadinessObserver` (Linux and Windows): Reads the exact supervised native child's loopback readiness under an owner-issued lease. Can send an explicit `ok` as `Healthy` on that same lease; returns the owner receipt without authorizing activation.
 - `ManagedNativeDrain` (Linux and Windows): Borrows the exact tracked serving child and its verified snapshot, then returns local evidence only after a successful process exit. Does not grant worker or traffic admission.
+- `NativeDrainReporter`: Sends verified process-exit evidence with a drain-only mTLS identity and validates the returned owner receipt. It does not issue launch or traffic permissions.
 - `NativeCandidatePreflight` (Linux and Windows): A point-in-time result for the verified diagnostic child, returned only after cleanup and a final lease renewal. It is separate from serving readiness and never changes slot, worker, or owner state.
 - `NodeWatchdog`: Active health monitor observing candidate execution windows and triggering recovery on failure.
 - `WatchdogConfig`, `WatchdogStatus`, `WatchdogRecoveryReceipt`: Configuration and outcome receipts for watchdog monitoring.

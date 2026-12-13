@@ -58,6 +58,7 @@ enum NativeAgentScope {
     #[default]
     Preparation,
     Execution,
+    Drain,
 }
 
 #[derive(Deserialize)]
@@ -83,6 +84,7 @@ fn parse_native_agent_authenticator(
             let identity = match entry.scope {
                 NativeAgentScope::Preparation => identity,
                 NativeAgentScope::Execution => identity.with_native_execution(),
+                NativeAgentScope::Drain => identity.with_native_drain(),
             };
             Ok((
                 PeerCertificateFingerprint::parse(entry.certificate_fingerprint)?,
@@ -193,8 +195,17 @@ mod tests {
                 .unwrap()
                 .authenticate(&fingerprint)
                 .unwrap(),
-            expected.with_native_execution(),
+            expected.clone().with_native_execution(),
         );
+        let drain = config(r#","scope":"drain""#);
+        assert_eq!(
+            parse_native_agent_authenticator(&drain)
+                .unwrap()
+                .authenticate(&fingerprint)
+                .unwrap(),
+            expected.with_native_drain(),
+        );
+        assert!(parse_agent_authenticator(&drain).is_err());
         assert!(parse_agent_authenticator(&execution).is_err());
         assert!(parse_native_agent_authenticator(&config(r#","scope":"unknown""#)).is_err());
     }

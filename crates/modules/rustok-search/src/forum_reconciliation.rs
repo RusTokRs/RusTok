@@ -16,7 +16,7 @@ pub use crate::forum_owner_contracts::{
     SharedForumProjectionOwnerRevisionSourcePort, resolve_forum_projection_owner_revisions,
 };
 use crate::projection_driver::SearchProjectionDriver;
-use crate::projector::SearchProjector;
+use crate::projector::{SearchNativeProjectionScopes, SearchProjector};
 
 pub const DEFAULT_FORUM_SWEEP_TENANT_LIMIT: usize = 32;
 pub const DEFAULT_FORUM_SWEEP_EVENT_LIMIT: usize = 64;
@@ -98,6 +98,11 @@ impl ForumProjectionReconciler {
     ) -> Self {
         self.blog_driver =
             blog_source.map(|source| SearchProjectionDriver::new(self.db.clone(), source));
+        self
+    }
+
+    pub fn with_native_scopes(mut self, scopes: SearchNativeProjectionScopes) -> Self {
+        self.projector = SearchProjector::with_native_scopes(self.db.clone(), scopes);
         self
     }
 

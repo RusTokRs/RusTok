@@ -37,6 +37,47 @@ fn native_lease_principal_is_node_scoped_and_stable() {
 }
 
 #[test]
+fn native_drain_scope_only_records_as_its_certificate_principal() {
+    let identity = ModuleArtifactNodeAgentIdentity::new(Uuid::new_v4(), "agent").unwrap();
+    let preparer = native_principal(identity.clone());
+    let executor = native_principal(identity.clone().with_native_execution());
+    let drainer = native_principal(identity.with_native_drain());
+    let input = RecordPredecessorDrainRequest {
+        protocol_revision: NATIVE_DISTRIBUTION_AGENT_PROTOCOL_REVISION,
+        rollout_id: Uuid::new_v4().to_string(),
+        predecessor_rollout_id: Uuid::new_v4().to_string(),
+        trace_id: "drain-test".into(),
+        correlation_id: Uuid::new_v4().to_string(),
+        idempotency_key: Uuid::new_v4().to_string(),
+        ..Default::default()
+    };
+    for principal in [&preparer, &executor] {
+        assert_eq!(
+            drain_command(input.clone(), principal).unwrap_err().code(),
+            tonic::Code::PermissionDenied,
+        );
+        assert!(deny_drain_assignment_access(principal).is_ok());
+    }
+    assert!(!drainer.can_execute);
+    assert_eq!(
+        deny_drain_assignment_access(&drainer).unwrap_err().code(),
+        tonic::Code::PermissionDenied,
+    );
+    let command = drain_command(input.clone(), &drainer).unwrap();
+    assert_eq!(command.node_id, drainer.node_id);
+    assert_eq!(command.context.actor_id, drainer.actor_id);
+    assert_ne!(command.context.actor_id, executor.actor_id);
+    assert!(command.context.tenant_id.is_none());
+
+    let mut invalid = input;
+    invalid.predecessor_rollout_id.clear();
+    assert_eq!(
+        drain_command(invalid, &drainer).unwrap_err().code(),
+        tonic::Code::InvalidArgument,
+    );
+}
+
+#[test]
 fn errors_are_redacted_and_plain_requests_cannot_enter_owner() {
     let config = StaticModuleArtifactNodeAgentAuthenticator::new([(
         PeerCertificateFingerprint::parse(format!("sha256:{}", "a".repeat(64))).unwrap(),
@@ -64,10 +105,29 @@ struct RecordingPort {
     preparation_claims: Mutex<Vec<ModuleStaticDistributionAssignmentClaimCommand>>,
     heartbeats: Mutex<Vec<ModuleStaticDistributionAssignmentHeartbeatCommand>>,
     reports: Mutex<Vec<ModuleStaticDistributionAssignmentReport>>,
+    drains: Mutex<Vec<ModuleStaticNativePredecessorDrainCommand>>,
 }
 
 #[async_trait]
 impl ModuleStaticDistributionAgentPort for RecordingPort {
+    async fn record_attested_native_predecessor_drain(
+        &self,
+        command: ModuleStaticNativePredecessorDrainCommand,
+    ) -> Result<
+        rustok_modules::ModuleStaticNativePredecessorDrainReceipt,
+        ModuleStaticDistributionRolloutError,
+    > {
+        let receipt = rustok_modules::ModuleStaticNativePredecessorDrainReceipt {
+            rollout_id: command.rollout_id,
+            predecessor_rollout_id: command.predecessor_rollout_id,
+            node_id: command.node_id.clone(),
+            idempotency_key: command.context.idempotency_key,
+            evidence_digest: format!("sha256:{}", "d".repeat(64)),
+        };
+        self.drains.lock().unwrap().push(command);
+        Ok(receipt)
+    }
+
     async fn claim_assignment(
         &self,
         command: ModuleStaticDistributionAssignmentClaimCommand,
@@ -142,9 +202,16 @@ async fn native_rpc_requires_its_own_certificate_and_binds_claim_heartbeat_and_r
     .unwrap();
     let executor = identity.clone().with_native_execution();
     let execution_principal = native_principal(executor.clone());
+    let drain_fingerprint = PeerCertificateFingerprint::parse(
+        std::str::from_utf8(&read("drainer.sha256")).unwrap().trim(),
+    )
+    .unwrap();
+    let drainer = identity.clone().with_native_drain();
+    let drain_principal = native_principal(drainer.clone());
     let auth = StaticModuleArtifactNodeAgentAuthenticator::new([
         (fingerprint, identity),
         (executor_fingerprint, executor),
+        (drain_fingerprint, drainer),
     ])
     .unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -197,6 +264,7 @@ async fn native_rpc_requires_its_own_certificate_and_binds_claim_heartbeat_and_r
     let mut unlisted = make_client(client("unlisted").connect().await.unwrap());
     let mut allowed = make_client(client("allowed").connect().await.unwrap());
     let mut executor = make_client(client("executor").connect().await.unwrap());
+    let mut drainer = make_client(client("drainer").connect().await.unwrap());
     let revision = NATIVE_DISTRIBUTION_AGENT_PROTOCOL_REVISION;
     let claim = ClaimAssignmentRequest {
         protocol_revision: revision,
@@ -356,6 +424,79 @@ async fn native_rpc_requires_its_own_certificate_and_binds_claim_heartbeat_and_r
         tonic::Code::FailedPrecondition
     );
     assert_eq!(port.reports.lock().unwrap().last(), Some(&report));
+
+    let drain_request = RecordPredecessorDrainRequest {
+        protocol_revision: revision,
+        rollout_id: Uuid::new_v4().to_string(),
+        predecessor_rollout_id: Uuid::new_v4().to_string(),
+        expected_rollout_state_revision: 7,
+        candidate_observation_revision: 2,
+        predecessor_observation_revision: 5,
+        candidate_artifact_digest: format!("sha256:{}", "a".repeat(64)),
+        predecessor_artifact_digest: format!("sha256:{}", "b".repeat(64)),
+        predecessor_pid: 42,
+        idempotency_key: Uuid::new_v4().to_string(),
+        trace_id: "transport-drain-test".into(),
+        correlation_id: Uuid::new_v4().to_string(),
+    };
+    for client in [&mut unlisted, &mut allowed, &mut executor] {
+        assert_eq!(
+            client
+                .record_predecessor_drain(drain_request.clone())
+                .await
+                .unwrap_err()
+                .code(),
+            tonic::Code::PermissionDenied,
+        );
+    }
+    assert!(port.drains.lock().unwrap().is_empty());
+    assert_eq!(
+        drainer.claim_assignment(claim).await.unwrap_err().code(),
+        tonic::Code::PermissionDenied
+    );
+    assert_eq!(
+        drainer.claim_preparation(claim).await.unwrap_err().code(),
+        tonic::Code::PermissionDenied
+    );
+    assert_eq!(
+        drainer
+            .heartbeat_assignment(HeartbeatAssignmentRequest {
+                protocol_revision: revision,
+                claim_id: claim_id.to_string()
+            })
+            .await
+            .unwrap_err()
+            .code(),
+        tonic::Code::PermissionDenied
+    );
+    assert_eq!(
+        drainer
+            .report_assignment(frame(&report))
+            .await
+            .unwrap_err()
+            .code(),
+        tonic::Code::PermissionDenied
+    );
+
+    let response = drainer
+        .record_predecessor_drain(drain_request.clone())
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(response.protocol_revision, revision);
+    let receipt: rustok_modules::ModuleStaticNativePredecessorDrainReceipt =
+        serde_json::from_slice(&response.receipt_json).unwrap();
+    assert_eq!(receipt.node_id, drain_principal.node_id);
+    assert_eq!(
+        receipt.idempotency_key.to_string(),
+        drain_request.idempotency_key
+    );
+    {
+        let calls = port.drains.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].context.actor_id, drain_principal.actor_id);
+        assert_eq!(calls[0].predecessor_pid, 42);
+    }
 
     server.abort();
     assert!(server.await.unwrap_err().is_cancelled());

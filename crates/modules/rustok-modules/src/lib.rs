@@ -491,7 +491,8 @@ pub use distribution_rollout::{
     ModuleStaticDistributionRolloutRequest, ModuleStaticDistributionRolloutStatus,
     ModuleStaticDistributionRolloutWorkIdentity, ModuleStaticDistributionTopologyResolveError,
     ModuleStaticDistributionTopologyResolver, ModuleStaticDistributionTopologySnapshot,
-    ModuleStaticDistributionTransitionKind, ObservedStaticDistributionRollout,
+    ModuleStaticDistributionTransitionKind, ModuleStaticNativePredecessorDrainCommand,
+    ModuleStaticNativePredecessorDrainReceipt, ObservedStaticDistributionRollout,
     SeaOrmModuleStaticDistributionAgentService, SeaOrmModuleStaticDistributionRolloutService,
     module_static_distribution_topology_digest,
 };

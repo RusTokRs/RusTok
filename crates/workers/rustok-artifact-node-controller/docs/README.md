@@ -31,6 +31,11 @@ controller revision: it does not reuse the former unscoped lease keys.
 Update native agents together with the controller for native protocol revision 3.
 Work now carries the recorded predecessor rollout ID. An absent predecessor
 identity is not proof that a previous process has stopped.
+The explicit native identity scope `drain` can submit clean predecessor exit
+to the owner journal. Preparation and execution certificates cannot use this
+RPC. The supervisor certificate cannot claim, renew or report assignment
+work. Node and actor are taken from its mTLS identity, not from the payload.
+Recording the receipt does not permit starting the replacement.
 The dynamic agent framing is unchanged.
 
 The shared listener uses the `RUSTOK_ARTIFACT_NODE_CONTROLLER` prefix:

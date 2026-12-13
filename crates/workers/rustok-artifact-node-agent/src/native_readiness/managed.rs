@@ -9,6 +9,9 @@ use uuid::Uuid;
 
 use super::{ListeningSocket, exact_listener};
 
+mod report;
+pub use report::{NativeDrainRecordContext, NativeDrainReporter};
+
 /// Holds the exact serving child and prevents its handle being substituted
 /// between verification, the shutdown request and exit observation.
 pub struct ManagedNativeDrain<'a> {

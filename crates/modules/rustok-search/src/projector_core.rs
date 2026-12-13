@@ -10,16 +10,21 @@ use rustok_telemetry::metrics;
 
 use crate::projector::{
     CORE_NODE_SCOPE_SQL, CORE_PRODUCT_SCOPE_SQL, LEGACY_CHANNEL_VISIBILITY_SQL,
+    SearchNativeProjectionScopes,
 };
 
 #[derive(Clone)]
 pub struct SearchProjector {
     db: DatabaseConnection,
+    scopes: SearchNativeProjectionScopes,
 }
 
 impl SearchProjector {
-    pub fn new(db: DatabaseConnection) -> Self {
-        Self { db }
+    pub fn with_native_scopes(
+        db: DatabaseConnection,
+        scopes: SearchNativeProjectionScopes,
+    ) -> Self {
+        Self { db, scopes }
     }
 
     /// Bootstraps the scopes owned by this projector even when an external source
@@ -32,11 +37,17 @@ impl SearchProjector {
             ));
         }
 
+        let selected_scope = match (self.scopes.content, self.scopes.product) {
+            (true, true) => format!("{CORE_NODE_SCOPE_SQL} OR {CORE_PRODUCT_SCOPE_SQL}"),
+            (true, false) => CORE_NODE_SCOPE_SQL.to_owned(),
+            (false, true) => CORE_PRODUCT_SCOPE_SQL.to_owned(),
+            (false, false) => return Ok(()),
+        };
         let stmt = Statement::from_sql_and_values(
             DbBackend::Postgres,
             format!(
                 "SELECT COUNT(*) AS total FROM search_documents sd
-                 WHERE sd.tenant_id = $1 AND ({CORE_NODE_SCOPE_SQL} OR {CORE_PRODUCT_SCOPE_SQL})"
+                 WHERE sd.tenant_id = $1 AND ({selected_scope})"
             ),
             vec![tenant_id.into()],
         );
@@ -51,6 +62,9 @@ impl SearchProjector {
             return Ok(());
         }
 
+        if !self.scopes.product {
+            return Ok(());
+        }
         let legacy_stmt = Statement::from_sql_and_values(
             DbBackend::Postgres,
             format!(
@@ -85,6 +99,9 @@ impl SearchProjector {
     }
 
     pub async fn rebuild_content_scope(&self, tenant_id: Uuid) -> Result<()> {
+        if !self.scopes.content {
+            return Ok(());
+        }
         self.ensure_postgres()?;
         if tenant_id.is_nil() {
             return Err(Error::Validation(
@@ -116,6 +133,9 @@ impl SearchProjector {
     }
 
     pub async fn rebuild_product_scope(&self, tenant_id: Uuid) -> Result<()> {
+        if !self.scopes.product {
+            return Ok(());
+        }
         self.ensure_postgres()?;
         if tenant_id.is_nil() {
             return Err(Error::Validation(
@@ -147,6 +167,9 @@ impl SearchProjector {
     }
 
     pub async fn upsert_node(&self, tenant_id: Uuid, node_id: Uuid) -> Result<()> {
+        if !self.scopes.content {
+            return Ok(());
+        }
         self.ensure_postgres()?;
         if tenant_id.is_nil() || node_id.is_nil() {
             return Err(Error::Validation(
@@ -178,6 +201,9 @@ impl SearchProjector {
         node_id: Uuid,
         locale: &str,
     ) -> Result<()> {
+        if !self.scopes.content {
+            return Ok(());
+        }
         self.ensure_postgres()?;
         if tenant_id.is_nil() || node_id.is_nil() {
             return Err(Error::Validation(
@@ -206,6 +232,9 @@ impl SearchProjector {
     }
 
     pub async fn delete_node(&self, tenant_id: Uuid, node_id: Uuid) -> Result<()> {
+        if !self.scopes.content {
+            return Ok(());
+        }
         if tenant_id.is_nil() || node_id.is_nil() {
             return Err(Error::Validation(
                 "Search node deletion requires valid non-nil tenant and node identifiers"
@@ -221,6 +250,9 @@ impl SearchProjector {
         node_id: Uuid,
         locale: &str,
     ) -> Result<()> {
+        if !self.scopes.content {
+            return Ok(());
+        }
         if tenant_id.is_nil() || node_id.is_nil() {
             return Err(Error::Validation(
                 "Search node locale deletion requires valid non-nil tenant and node identifiers"
@@ -232,6 +264,9 @@ impl SearchProjector {
     }
 
     pub async fn reindex_category(&self, tenant_id: Uuid, category_id: Uuid) -> Result<()> {
+        if !self.scopes.content {
+            return Ok(());
+        }
         self.ensure_postgres()?;
         if tenant_id.is_nil() || category_id.is_nil() {
             return Err(Error::Validation(
@@ -276,6 +311,9 @@ impl SearchProjector {
     }
 
     pub async fn upsert_product(&self, tenant_id: Uuid, product_id: Uuid) -> Result<()> {
+        if !self.scopes.product {
+            return Ok(());
+        }
         self.ensure_postgres()?;
         if tenant_id.is_nil() || product_id.is_nil() {
             return Err(Error::Validation(
@@ -303,6 +341,9 @@ impl SearchProjector {
     }
 
     pub async fn delete_product(&self, tenant_id: Uuid, product_id: Uuid) -> Result<()> {
+        if !self.scopes.product {
+            return Ok(());
+        }
         if tenant_id.is_nil() || product_id.is_nil() {
             return Err(Error::Validation(
                 "Search product deletion requires valid non-nil tenant and product identifiers"
@@ -788,6 +829,36 @@ mod tests {
     use sea_orm::{ConnectOptions, Database};
 
     #[tokio::test]
+    async fn inactive_native_scopes_never_touch_storage() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let tenant_id = Uuid::new_v4();
+        let entity_id = Uuid::new_v4();
+        let absent = SearchProjector::with_native_scopes(
+            db.clone(),
+            SearchNativeProjectionScopes::default(),
+        );
+        absent.rebuild_tenant(tenant_id).await.unwrap();
+        absent.upsert_node(tenant_id, entity_id).await.unwrap();
+        absent.upsert_node_locale(tenant_id, entity_id, "en").await.unwrap();
+        absent.delete_node(tenant_id, entity_id).await.unwrap();
+        absent.delete_node_locale(tenant_id, entity_id, "en").await.unwrap();
+        absent.reindex_category(tenant_id, entity_id).await.unwrap();
+        absent.upsert_product(tenant_id, entity_id).await.unwrap();
+        absent.delete_product(tenant_id, entity_id).await.unwrap();
+
+        for scopes in [
+            SearchNativeProjectionScopes { content: true, product: false },
+            SearchNativeProjectionScopes { content: false, product: true },
+        ] {
+            let selected = SearchProjector::with_native_scopes(db.clone(), scopes);
+            assert!(matches!(
+                selected.rebuild_tenant(tenant_id).await,
+                Err(Error::External(_))
+            ));
+        }
+    }
+
+    #[tokio::test]
     #[ignore = "requires an isolated RUSTOK_SEARCH_TEST_DATABASE_URL"]
     async fn postgres_core_projection_preserves_module_local_node_and_product() {
         let url = std::env::var("RUSTOK_SEARCH_TEST_DATABASE_URL").unwrap();
@@ -838,7 +909,8 @@ mod tests {
         );
         assert_eq!(before.orphaned_documents, 2);
 
-        let projector = SearchProjector::new(db.clone());
+        let projector =
+            SearchProjector::with_native_scopes(db.clone(), SearchNativeProjectionScopes::ALL);
         projector
             .delete_node_locale(tenant_id, id, "en")
             .await

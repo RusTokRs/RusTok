@@ -16,6 +16,22 @@ rustdoc-args = ["--cfg", "docsrs"]
 workspace = true
 
 [features]
+default = ["ai-schema", "blog-schema", "comments-schema", "forum-schema", "marketplace-balance-schema", "marketplace-payout-schema", "mcp-schema", "moderation-schema", "navigation-schema", "pages-schema", "product-relations-schema", "seo-schema", "workflow-schema"]
+ai-schema = ["rustok-installer-persistence/ai-schema"]
+blog-schema = ["rustok-installer-persistence/blog-schema"]
+comments-schema = ["rustok-installer-persistence/comments-schema"]
+forum-schema = ["rustok-installer-persistence/forum-schema"]
+marketplace-seller-schema = ["rustok-installer-persistence/marketplace-seller-schema"]
+marketplace-listing-schema = ["rustok-installer-persistence/marketplace-listing-schema"]
+marketplace-balance-schema = ["rustok-installer-persistence/marketplace-balance-schema"]
+marketplace-payout-schema = ["rustok-installer-persistence/marketplace-payout-schema"]
+mcp-schema = ["rustok-installer-persistence/mcp-schema"]
+moderation-schema = ["rustok-installer-persistence/moderation-schema"]
+navigation-schema = ["rustok-installer-persistence/navigation-schema"]
+pages-schema = ["rustok-installer-persistence/pages-schema"]
+product-relations-schema = ["rustok-installer-persistence/product-relations-schema"]
+seo-schema = ["rustok-installer-persistence/seo-schema"]
+workflow-schema = ["rustok-installer-persistence/workflow-schema"]
 # Explicit opt-in; the standard installer schema remains the default.
 iggy-schema = ["rustok-installer-persistence/iggy-schema", "rustok-events-module/iggy-publisher"]
 

@@ -24,7 +24,7 @@ impl MigrationTrait for Migration {
         let connection = manager.get_connection();
         let tenant_locales = load_tenant_default_locales(connection).await?;
 
-        for spec in donor_specs() {
+        for &spec in donor_specs() {
             backfill_donor(connection, spec, &tenant_locales).await?;
         }
 
@@ -35,7 +35,7 @@ impl MigrationTrait for Migration {
         let connection = manager.get_connection();
         let tenant_locales = load_tenant_default_locales(connection).await?;
 
-        for spec in donor_specs() {
+        for &spec in donor_specs() {
             restore_donor(connection, spec, &tenant_locales).await?;
         }
 
@@ -43,8 +43,8 @@ impl MigrationTrait for Migration {
     }
 }
 
-fn donor_specs() -> [DonorSpec; 4] {
-    [
+fn donor_specs() -> &'static [DonorSpec] {
+    &[
         DonorSpec {
             entity_type: "user",
             donor_table: "users",
@@ -60,6 +60,7 @@ fn donor_specs() -> [DonorSpec; 4] {
             donor_table: "orders",
             definition_table: "order_field_definitions",
         },
+        #[cfg(feature = "forum-schema")]
         DonorSpec {
             entity_type: "topic",
             donor_table: "forum_topics",
