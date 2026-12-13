@@ -58,7 +58,7 @@ Leptos admin UI package for the `rustok-forum` module.
 - `ssr` and `hydrate` use native server functions;
 - `csr` and headless/default builds use GraphQL;
 - a failed selected path is returned as an error and never triggers cross-path fallback;
-- native request DTOs contain locale or the framework-neutral merge command only, never access tokens, tenant IDs, actor IDs, permission snapshots, database handles, or event-bus handles.
+- native request DTOs contain the locale or command and the observed `expected_session_id` comparison assertion, never access tokens, tenant IDs, actor IDs, permission snapshots, database handles, or event-bus handles.
 
 Reply creation follows the same compile-profile selection. The shared
 `discussion` editor produces one canonical `RichTextDocument`; native and
@@ -104,8 +104,11 @@ committed on the server or a replacement for owner permission checks.
 ## Known Limitations / Pending Implementation
 
 Mounted account-switch, SSR/hydrate and CSR regression evidence for the admin
-generation boundary remains pending. Native cookie-authenticated reply creation
-and merge still require an explicit expected-audience admission assertion to
-fence a request whose cookie identity changes independently of the mounted UI.
+generation boundary remains pending. Native cookie-authenticated reply creation, merge candidate reads and merge writes
+now require the exact observed direct Auth session lineage before invoking Forum
+owners. The session ID is comparison metadata, not authority; actor, tenant and
+permissions remain request-derived. Missing, malformed, nil, stale or non-direct
+session assertions fail closed. Token rotation within the same lineage is allowed.
+Mounted mixed-account, same-user re-login and native request evidence remain pending.
 
 Topic editing carries the loaded exact localized relation revision as an optimistic assertion. A missing target translation asserts absence (`0`), while missing or invalid IDs on an existing localized source cannot authorize a save. The editor retains its draft on owner conflict. The topic editor shows exact saved reference metadata and stages selected removals until save, without passing target IDs through floating-point numbers or deleting historical rows. Unsaved removals block locale switching. The topic editor opens the historical title and plain text through the authenticated owner GraphQL read and validates the exact saved target identity. It drops previews on close, source/viewer changes, writes and staged removals. Reply-edit fencing/removal, new quote composition, full tag/metadata concurrency protection, live revocation of already-open previews and mounted runtime evidence remain pending.

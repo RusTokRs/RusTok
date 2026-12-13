@@ -13,6 +13,26 @@ pub(super) fn require_tenant_scope(
     }
 }
 
+/// The client supplies only comparison metadata from its observed session.
+/// Actual authorization and actor identity always come from the request.
+#[cfg(feature = "ssr")]
+pub(super) fn require_expected_session(
+    auth: &rustok_api::AuthContext,
+    expected_session_id: Option<&str>,
+) -> Result<(), ServerFnError> {
+    if auth.grant_type == "direct"
+        && auth.client_id.is_none()
+        && expected_session_id.is_some_and(|expected| {
+            rustok_auth_ui::core::canonical_session_id(expected)
+                && auth.session_id.to_string() == expected
+        })
+    {
+        Ok(())
+    } else {
+        Err(ServerFnError::new("Forum admin session mismatch"))
+    }
+}
+
 #[cfg(feature = "ssr")]
 pub(super) fn require_permission(
     auth: &rustok_api::AuthContext,
@@ -82,4 +102,39 @@ pub(super) fn forum_settings_providers(
 #[cfg(feature = "ssr")]
 pub(super) fn parse_uuid(value: &str, field: &'static str) -> Result<uuid::Uuid, ServerFnError> {
     uuid::Uuid::parse_str(value.trim()).map_err(|_| ServerFnError::new(format!("Invalid {field}")))
+}
+
+#[cfg(all(test, feature = "ssr"))]
+mod tests {
+    use super::require_expected_session;
+    use rustok_api::AuthContext;
+    use uuid::Uuid;
+
+    #[test]
+    fn native_admission_requires_exact_direct_session_lineage() {
+        let mut auth = AuthContext {
+            user_id: Uuid::from_u128(1),
+            session_id: Uuid::from_u128(2),
+            tenant_id: Uuid::from_u128(3),
+            permissions: Vec::new(),
+            client_id: None,
+            scopes: Vec::new(),
+            grant_type: "direct".into(),
+        };
+        let expected = auth.session_id.to_string();
+        assert!(require_expected_session(&auth, Some(&expected)).is_ok());
+        for invalid in [None, Some(""), Some("invalid"), Some("00000000-0000-0000-0000-000000000000")] {
+            assert!(require_expected_session(&auth, invalid).is_err());
+        }
+        // Reauthentication by the same user cannot execute an old intent.
+        auth.session_id = Uuid::from_u128(4);
+        assert!(require_expected_session(&auth, Some(&expected)).is_err());
+        auth.user_id = Uuid::from_u128(5);
+        assert!(require_expected_session(&auth, Some(&expected)).is_err());
+        auth.session_id = Uuid::from_u128(2);
+        auth.grant_type = "authorization_code".into();
+        assert!(require_expected_session(&auth, Some(&expected)).is_err());
+        auth.grant_type = "client_credentials".into();
+        assert!(require_expected_session(&auth, Some(&expected)).is_err());
+    }
 }

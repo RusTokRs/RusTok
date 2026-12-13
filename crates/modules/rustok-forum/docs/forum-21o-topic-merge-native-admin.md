@@ -14,6 +14,13 @@ the host as `rustok_core::events::TransactionalEventBus`. The transport selector
 never causes an implicit retry through the other transport. Native admission calls
 `rustok_api::is_tenant_module_enabled(..., "forum")` before invoking the owner.
 A disabled module therefore fails closed. No native DTO accepts an access token.
+Both native merge endpoints require the observed `expected_session_id`, derived
+from the mounted access token using the Auth-owned parser. Before owner access,
+compare the canonical non-nil session ID with the trusted direct Auth context;
+missing or mismatching assertions and non-direct principals fail closed. The
+request still supplies the authoritative actor, tenant and permissions. This
+internal wire change requires matching server and client builds; old requests
+without the assertion are rejected, with no GraphQL fallback.
 
 ## Maintainer boundary
 

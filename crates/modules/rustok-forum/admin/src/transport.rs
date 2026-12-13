@@ -10,6 +10,7 @@ mod topic_reply_range_graphql_adapter;
 mod topic_slug_rename_graphql_adapter;
 mod topic_split_graphql_adapter;
 
+use rustok_auth_ui::core::session_id_from_access_token;
 use rustok_ui_transport::{UiTransportPath, execute_selected_transport};
 
 use crate::model::{
@@ -307,13 +308,14 @@ pub async fn create_reply(
     topic_id: String,
     draft: ReplyDraft,
 ) -> Result<ReplyListItem, ApiError> {
+    let expected_session_id = token.as_deref().and_then(session_id_from_access_token);
     let native_topic_id = topic_id.clone();
     let native_draft = draft.clone();
     execute_selected_transport(
         "forum_reply_create_admin",
         selected_admin_transport_path(),
         move || {
-            reply_create_native_server_adapter::create_reply_native(native_topic_id, native_draft)
+            reply_create_native_server_adapter::create_reply_native(native_topic_id, native_draft, expected_session_id)
         },
         move || graphql_adapter::create_reply(token, tenant_slug, topic_id, draft),
     )
@@ -326,12 +328,13 @@ pub async fn fetch_topic_merge_candidates(
     tenant_slug: Option<String>,
     locale: String,
 ) -> Result<Vec<ForumTopicMergeCandidate>, ApiError> {
+    let expected_session_id = token.as_deref().and_then(session_id_from_access_token);
     let native_locale = locale.clone();
     execute_selected_transport(
         "forum_topic_merge_admin",
         selected_admin_transport_path(),
         move || {
-            topic_merge_native_server_adapter::fetch_topic_merge_candidates_native(native_locale)
+            topic_merge_native_server_adapter::fetch_topic_merge_candidates_native(native_locale, expected_session_id)
         },
         move || topic_merge_graphql_adapter::fetch_candidates(token, tenant_slug, locale),
     )
@@ -344,11 +347,12 @@ pub async fn merge_topic(
     tenant_slug: Option<String>,
     command: ForumTopicMergeCommand,
 ) -> Result<ForumTopicMergeReceipt, ApiError> {
+    let expected_session_id = token.as_deref().and_then(session_id_from_access_token);
     let native_command = command.clone();
     execute_selected_transport(
         "forum_topic_merge_admin",
         selected_admin_transport_path(),
-        move || topic_merge_native_server_adapter::merge_topic_native(native_command),
+        move || topic_merge_native_server_adapter::merge_topic_native(native_command, expected_session_id),
         move || topic_merge_graphql_adapter::merge_topic(token, tenant_slug, command),
     )
     .await
