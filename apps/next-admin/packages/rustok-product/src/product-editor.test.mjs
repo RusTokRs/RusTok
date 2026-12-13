@@ -323,7 +323,7 @@ test('all host editor mounts bind the route resource, and a missing Product expo
   );
   assert.match(
     missing,
-    /if \(!hasProductRecovery && !hasVariantRecovery\)\s*\{\s*return <p role='alert'>\{productReadFailed \? 'Product data could not be loaded\.' : 'Product not found\.'\}<\/p>/
+    /if \(!hasProductRecovery && !hasVariantRecovery\)\s*\{\s*return\s*(?:\(\s*)?<p role='alert'>\s*\{productReadFailed\s*\?\s*'Product data could not be loaded\.'\s*:\s*'Product not found\.'\}\s*<\/p>/
   );
   assert.match(missing, /\brecoveryOnly\b/);
   assert.match(missing, /onDeleteProduct=\{deleteProductAction\}/);
