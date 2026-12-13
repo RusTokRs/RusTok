@@ -62,11 +62,14 @@ import {
 import type { DataTableStaticColumn } from '@/widgets/data-table/data-table-static';
 
 import {
+  finalizeModuleTransition,
+  rollbackModuleTransition,
   getActiveBuild,
   getBuildHistory,
   getMarketplaceModule,
   getTransitionCheckpoint,
   getModuleDependencyPreview,
+  getModuleCompositionSnapshot,
   type ModuleDependencyPreview,
   installModule,
   listActiveModuleTransitions,
@@ -92,7 +95,7 @@ import {
 import { ModuleDetailPanel } from './module-detail-panel';
 import { ModuleCard } from './module-card';
 import { ModuleUpdateCard } from './module-update-card';
-import { TransitionControlCard } from './transition-control-card';
+import { TransitionControlCard, type TransitionAction } from './transition-control-card';
 import { RecoveryWorkspace } from './recovery-workspace';
 import { ModuleSettingsDialog } from './module-settings-dialog';
 import { ForumModuleSettingsFields } from './module-settings-fields/forum';
@@ -287,7 +290,14 @@ export function ModulesList({
     ModuleTransitionCheckpoint[]
   >([]);
   const [transitionError, setTransitionError] = useState<string | null>(null);
-  const [transitionRefresh, setTransitionRefresh] = useState(0);
+  const [transitionReading, setTransitionReading] = useState(false);
+  const [transitionActionError, setTransitionActionError] = useState<string | null>(null);
+  const transitionRequest = useRef(0);
+  const transitionReadPending = useRef(false);
+  const transitionObservation = useRef<{ scope: GqlOpts; selection: string | null; items: ModuleTransitionCheckpoint[] } | null>(null);
+  const transitionSelection = useRef<string | null>(null);
+  const transitionKeys = useRef(new Map<string, string>());
+  const lifecycleKeys = useRef(new Map<string, string>());
   const [transitionScope, setTransitionScope] = useState<GqlOpts | null>(null);
   const [retentionHolds, setRetentionHolds] = useState<RetentionHold[]>([]);
   const [retentionScope, setRetentionScope] = useState<GqlOpts | null>(null);
@@ -357,10 +367,16 @@ export function ModulesList({
   const platformCommandScope = useRef<GqlOpts | null>(null);
   useLayoutEffect(() => {
     activeScope.current = apiOpts;
+    setTransitionActionError(null);
     return () => {
       activeScope.current = null;
       platformCommandScope.current = null;
       tenantToggleScope.current = null;
+      transitionRequest.current += 1;
+      transitionReadPending.current = false;
+      transitionObservation.current = null;
+      transitionKeys.current.clear();
+      lifecycleKeys.current.clear();
       buildRefreshRequest.current += 1;
       catalogRequest.current += 1;
       orchestrationPending.current = false;
@@ -512,96 +528,76 @@ export function ModulesList({
     };
   }, [apiOpts, selectedModuleSlug]);
 
-  useEffect(() => {
-    let cancelled = false;
-    async function loadRetentionAndSettings() {
-      try {
-        const holds = await listRetentionHolds(apiOpts);
-        if (!cancelled) {
-          setRetentionHolds(holds);
-          setRetentionError(null);
-          setRetentionScope(apiOpts);
-        }
-      } catch (error) {
-        if (!cancelled) {
-          setRetentionHolds([]);
-          setRetentionError(
-            error instanceof Error
-              ? error.message
-              : 'Failed to load retention holds'
-          );
-          setRetentionScope(apiOpts);
-        }
-      }
-    }
-    void loadRetentionAndSettings();
-    return () => {
-      cancelled = true;
-    };
-  }, [apiOpts, transitionRefresh]);
+  const opIdFromUrl = searchParams.get('op_id') ?? searchParams.get('operation_id');
+  useLayoutEffect(() => {
+    transitionSelection.current = opIdFromUrl;
+    transitionObservation.current = null;
+    transitionRequest.current += 1;
+    transitionReadPending.current = false;
+    setTransitionScope(null);
+    setRetentionScope(null);
+    setTransitionReading(false);
+  }, [apiOpts, opIdFromUrl]);
 
-  const opIdFromUrl =
-    searchParams.get('op_id') ?? searchParams.get('operation_id');
-  useEffect(() => {
-    let cancelled = false;
-    let inFlight = false;
-    async function loadTransitions() {
-      if (inFlight) return;
-      inFlight = true;
-      try {
-        const activeList = await listActiveModuleTransitions(apiOpts);
-        let selected: ModuleTransitionCheckpoint | null = null;
-        let selectionError: string | null = null;
-        if (opIdFromUrl) {
-          try {
-            selected = await getTransitionCheckpoint(opIdFromUrl, apiOpts);
-            if (!selected)
-              selectionError = 'The selected transition was not found.';
-          } catch (error) {
-            selectionError =
-              error instanceof Error
-                ? error.message
-                : 'Failed to load selected transition';
+  const refreshTransitions = useCallback(async (afterCommand = false) => {
+    if (activeScope.current !== apiOpts || transitionReadPending.current ||
+        (!afterCommand && platformCommandScope.current !== null)) return;
+    const selection = transitionSelection.current;
+    const request = ++transitionRequest.current;
+    transitionReadPending.current = true;
+    setTransitionReading(true);
+    const current = () => isModuleRefreshCurrent(apiOpts, activeScope.current, request, transitionRequest.current)
+      && selection === transitionSelection.current;
+    try {
+      const [active, selected, holds] = await Promise.allSettled([
+        listActiveModuleTransitions(apiOpts),
+        selection ? getTransitionCheckpoint(selection, apiOpts) : Promise.resolve(null),
+        listRetentionHolds(apiOpts)
+      ]);
+      if (!current()) return;
+      if (active.status === 'fulfilled') {
+        let items = active.value;
+        let error: string | null = null;
+        if (selection) {
+          if (selected.status === 'fulfilled' && selected.value?.operationId === selection) {
+            const chosen = selected.value;
+            const newer = items.find(item => item.operationId === selection && item.revision >= chosen.revision);
+            items = [newer ?? chosen, ...items.filter(item => item.operationId !== selection)];
+          } else {
+            error = selected.status === 'rejected' && selected.reason instanceof Error
+              ? selected.reason.message : 'The selected transition was not found or did not match.';
           }
         }
-        if (!cancelled) {
-          setActiveTransitions(
-            selected
-              ? [
-                  selected,
-                  ...activeList.filter(
-                    (checkpoint) =>
-                      checkpoint.operationId !== selected?.operationId
-                  )
-                ]
-              : activeList
-          );
-          setTransitionError(selectionError);
-          setTransitionScope(apiOpts);
-        }
-      } catch (error) {
-        if (!cancelled) {
-          setActiveTransitions([]);
-          setTransitionError(
-            error instanceof Error
-              ? error.message
-              : 'Failed to load module transitions'
-          );
-          setTransitionScope(apiOpts);
-        }
-      } finally {
-        inFlight = false;
+        setActiveTransitions(items);
+        setTransitionError(error);
+        transitionObservation.current = error ? null : { scope: apiOpts, selection, items };
+      } else {
+        transitionObservation.current = null;
+        setActiveTransitions([]);
+        setTransitionError(active.reason instanceof Error ? active.reason.message : 'Failed to load module transitions');
+      }
+      setTransitionScope(apiOpts);
+      if (holds.status === 'fulfilled') {
+        setRetentionHolds(holds.value);
+        setRetentionError(null);
+      } else {
+        setRetentionHolds([]);
+        setRetentionError(holds.reason instanceof Error ? holds.reason.message : 'Failed to load retention holds');
+      }
+      setRetentionScope(apiOpts);
+    } finally {
+      if (current()) {
+        transitionReadPending.current = false;
+        setTransitionReading(false);
       }
     }
-    void loadTransitions();
-    const intervalId = window.setInterval(() => {
-      void loadTransitions();
-    }, 5000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(intervalId);
-    };
-  }, [opIdFromUrl, apiOpts, transitionRefresh]);
+  }, [apiOpts]);
+
+  useEffect(() => {
+    void refreshTransitions();
+    const interval = window.setInterval(() => { void refreshTransitions(); }, 5000);
+    return () => window.clearInterval(interval);
+  }, [refreshTransitions, opIdFromUrl]);
 
   const refreshMarketplaceCatalog = useCallback(
     async (nextFilters: CatalogFilters, silent = false) => {
@@ -743,6 +739,55 @@ export function ModulesList({
     };
   }, [activeBuild?.id, activeBuild?.status, apiOpts, refreshMarketplaceCatalog, publishActiveBuild, invalidateBuildObservation]);
 
+  const handleTransitionAction = async (checkpoint: ModuleTransitionCheckpoint, action: TransitionAction) => {
+    const observed = transitionObservation.current;
+    if (activeScope.current !== apiOpts || platformCommandScope.current !== null ||
+        tenantToggleScope.current !== null || orchestrationPending.current ||
+        transitionReadPending.current || !observed || observed.scope !== apiOpts ||
+        observed.selection !== transitionSelection.current) return;
+    const item = observed.items.find(value => value.operationId === checkpoint.operationId && value.revision === checkpoint.revision);
+    if (!item || !Number.isSafeInteger(item.revision) || item.revision <= 0) return;
+    const valid = action.kind === 'finalize'
+      ? item.state === 'OBSERVING' || item.state === 'POINT_OF_NO_RETURN'
+      : Boolean(action.reason.trim() && item.predecessorDigest && item.recoveryAttemptCount < 1 &&
+          (item.state === 'OBSERVING' || item.state === 'INTERVENTION_REQUIRED'));
+    if (!valid) return;
+    const signature = JSON.stringify([item.operationId, action.kind,
+      action.kind === 'finalize' ? item.revision : action.reason]);
+    const key = transitionKeys.current.get(signature) ?? crypto.randomUUID();
+    transitionKeys.current.set(signature, key);
+    platformCommandScope.current = apiOpts;
+    buildRefreshRequest.current += 1;
+    setPlatformLoading(item.moduleSlug);
+    setTransitionActionError(null);
+    try {
+      if (action.kind === 'finalize') {
+        const receipt = await finalizeModuleTransition(item.operationId, item.revision, key, apiOpts);
+        if (activeScope.current !== apiOpts) return;
+        if (receipt.operationId !== item.operationId || receipt.revision < item.revision) {
+          throw new Error('Transition receipt did not match the command');
+        }
+      } else {
+        await rollbackModuleTransition(item.operationId, action.reason, key, apiOpts);
+        if (activeScope.current !== apiOpts) return;
+      }
+      transitionKeys.current.delete(signature);
+      toast.success('Transition command confirmed');
+    } catch (error) {
+      if (activeScope.current !== apiOpts) return;
+      setTransitionActionError(`Transition outcome not confirmed: ${error instanceof Error ? error.message : 'request failed'}`);
+    } finally {
+      if (activeScope.current === apiOpts && platformCommandScope.current === apiOpts) {
+        await refreshTransitions(true);
+        if (activeScope.current === apiOpts) await refreshOrchestrationState();
+        if (activeScope.current === apiOpts && platformCommandScope.current === apiOpts) {
+          platformCommandScope.current = null;
+          setPlatformLoading(null);
+        }
+      }
+    }
+  };
+
   const handleToggle = async (slug: string, enabled: boolean) => {
     if (
       activeScope.current !== apiOpts ||
@@ -758,7 +803,9 @@ export function ModulesList({
     tenantToggleScope.current = apiOpts;
     setLoading(slug);
     try {
-      const idempotencyKey = crypto.randomUUID();
+      const signature = JSON.stringify(['toggle', slug, enabled, selected.lifecycleRevision]);
+      const idempotencyKey = lifecycleKeys.current.get(signature) ?? crypto.randomUUID();
+      lifecycleKeys.current.set(signature, idempotencyKey);
       const updated = await toggleModule(
         slug,
         enabled,
@@ -767,6 +814,7 @@ export function ModulesList({
         apiOpts
       );
       if (activeScope.current !== apiOpts) return;
+      lifecycleKeys.current.delete(signature);
       setModules((prev) =>
         prev.map((module) =>
           module.moduleSlug === slug
@@ -779,16 +827,24 @@ export function ModulesList({
         )
       );
       toast.success(updated.enabled ? t('toast.enabled') : t('toast.disabled'));
-      router.refresh();
-      // An owner toggle may also change the effective state of its connectors.
-      // Read the registry rather than deriving those decisions from the receipt.
-      const registry = await listModules(apiOpts);
-      if (activeScope.current === apiOpts) setModules(registry.modules);
     } catch (err) {
       if (activeScope.current === apiOpts) {
-        toast.error(err instanceof Error ? err.message : t('error.load'));
+        toast.error(`Toggle outcome not confirmed: ${err instanceof Error ? err.message : t('error.load')}`);
       }
     } finally {
+      if (activeScope.current === apiOpts) {
+        // Read owner state on both acknowledgement and uncertain response.
+        try {
+          const registry = await listModules(apiOpts);
+          if (activeScope.current === apiOpts) setModules(registry.modules);
+        } catch (error) {
+          if (activeScope.current === apiOpts) {
+            setModules([]);
+            toast.error(error instanceof Error ? error.message : 'Unable to reconcile module registry');
+          }
+        }
+        if (activeScope.current === apiOpts) router.refresh();
+      }
       if (tenantToggleScope.current === apiOpts) {
         tenantToggleScope.current = null;
         setLoading(null);
@@ -866,6 +922,9 @@ export function ModulesList({
     buildRefreshRequest.current += 1;
     closeCompositionPreview();
     setPlatformLoading(change.slug);
+    const signature = JSON.stringify([change.action, change.slug, change.action === 'INSTALL' ? change.version : null, plan.revision]);
+    const key = lifecycleKeys.current.get(signature) ?? crypto.randomUUID();
+    lifecycleKeys.current.set(signature, key);
     try {
       const build =
         change.action === 'INSTALL'
@@ -873,10 +932,11 @@ export function ModulesList({
               change.slug,
               change.version,
               scope,
-              plan.revision
+              plan.revision, key
             )
-          : await uninstallModule(change.slug, scope, plan.revision);
+          : await uninstallModule(change.slug, scope, plan.revision, key);
       if (activeScope.current !== scope) return;
+      lifecycleKeys.current.delete(signature);
       publishActiveBuild(build);
       setBuildHistory((prev) => upsertBuildJob(prev, build));
       toast.success(t('dependency.queued'));
@@ -906,8 +966,14 @@ export function ModulesList({
     buildRefreshRequest.current += 1;
     setPlatformLoading(slug);
     try {
-      const build = await upgradeModule(slug, version, apiOpts);
+      const snapshot = await getModuleCompositionSnapshot(apiOpts);
       if (activeScope.current !== apiOpts) return;
+      const signature = JSON.stringify(['upgrade', slug, version, snapshot.revision]);
+      const key = lifecycleKeys.current.get(signature) ?? crypto.randomUUID();
+      lifecycleKeys.current.set(signature, key);
+      const build = await upgradeModule(slug, version, apiOpts, snapshot.revision, key);
+      if (activeScope.current !== apiOpts) return;
+      lifecycleKeys.current.delete(signature);
       publishActiveBuild(build);
       setBuildHistory((prev) => upsertBuildJob(prev, build));
       toast.success(`Upgrade queued for ${slug}`);
@@ -1221,6 +1287,7 @@ export function ModulesList({
     ],
     [
       activeBuild,
+      activeBuildKnown,
       handleInspect,
       handleToggle,
       handleUninstall,
@@ -1988,6 +2055,10 @@ export function ModulesList({
             </CardHeader>
           </Card>
 
+          <Button variant='outline' disabled={Boolean(platformLoading || transitionReading)} onClick={() => void refreshTransitions()}>
+            Refresh transitions
+          </Button>
+          {transitionScope === apiOpts && transitionActionError && <p role='alert' className='text-destructive text-sm'>{transitionActionError}</p>}
           {transitionScope === apiOpts && transitionError && (
             <p role='alert' className='text-destructive text-sm'>
               {transitionError}
@@ -2008,8 +2079,8 @@ export function ModulesList({
                     ? retentionHolds
                     : undefined
                 }
-                onRefresh={() => setTransitionRefresh((value) => value + 1)}
-                apiOpts={apiOpts}
+                busy={Boolean(platformLoading || loading || transitionReading || transitionError)}
+                onAction={(value, action) => void handleTransitionAction(value, action)}
               />
             ))}
 

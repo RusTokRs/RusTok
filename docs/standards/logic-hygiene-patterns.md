@@ -5312,3 +5312,9 @@ Regression sources authored, unrun.
 - **Category:** UI lifecycle. **Failure:** per-card loading indicators did not prevent two callbacks sharing form state and owner revisions from dispatching concurrently; an old poll or an old-session receipt could publish after a command.
 - **Correction:** acquire a synchronous mounted-scope guard before dispatch, verify the same scope before publishing, and exclude overlapping owner reads from mutation admission. Reconcile after acknowledgement or ambiguous failure; missing active-build or tenant state cannot imply absence. Preserve the exact recovery retry key/revision within the current mount and never override owner denial.
 - **Evidence:** [Leptos workspace](../../apps/admin/src/features/modules/components/modules_list.rs), [Next workspace](../../apps/next-admin/src/features/modules/components/modules-list.tsx), [Next recovery](../../apps/next-admin/src/features/modules/components/recovery-workspace.tsx). Unit regression authored, not executed; mounted concurrency verification pending.
+
+### P-HOST-TRANSITION-COMMAND-OWNERSHIP — Keep operator intents above remountable cards
+
+- **Category:** UI lifecycle. **Failure:** transition cards owned in-flight mutation state and replay keys, so list refresh or tab replacement could dispose them while a command was pending; selected checkpoint and active list could disagree in revision.
+- **Correction:** admit commands from the current workspace checkpoint under the shared write guard; retain exact owner-input keys at the mounted scope, reconcile after outcomes and fence all reads by request, selection and Auth. Prefer the newer checkpoint observation. Do not dispatch a changed command as an automatic retry.
+- **Evidence:** [Leptos workspace](../../apps/admin/src/features/modules/components/modules_list.rs), [Next workspace](../../apps/next-admin/src/features/modules/components/modules-list.tsx). Regression authored; mounted verification pending.

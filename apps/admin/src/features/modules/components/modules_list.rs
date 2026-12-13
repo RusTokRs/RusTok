@@ -5,7 +5,7 @@ use super::detail::json_editor::parse_scalar_input_value;
 use super::module_card::ModuleCard;
 use super::module_detail_panel::{ModuleDetailPanel, ModuleDetailPanelInput};
 use super::module_update_card::ModuleUpdateCard;
-use super::transition_control_card::TransitionControlCard;
+use super::transition_control_card::{TransitionAction, TransitionControlCard, transition_action_available};
 use crate::app::providers::enabled_modules::use_enabled_modules_context;
 use crate::entities::module::{
     BuildJob, InstalledModule, MarketplaceModule, ModuleCompositionSnapshot, ModuleInfo,
@@ -273,6 +273,22 @@ fn retained_recovery_command(
         .entry(identity)
         .or_insert_with(|| (revision, uuid::Uuid::new_v4().to_string()))
         .clone()
+}
+
+fn merge_selected_transition(active: &mut Vec<ModuleTransitionCheckpointView>, selected: ModuleTransitionCheckpointView) {
+    let newer = active.iter().find(|item| item.operation_id == selected.operation_id && item.revision >= selected.revision).cloned();
+    active.retain(|item| item.operation_id != selected.operation_id);
+    active.insert(0, newer.unwrap_or(selected));
+}
+
+fn retained_command_key<K: Eq + std::hash::Hash>(keys: &mut HashMap<K, String>, identity: K) -> String {
+    keys.entry(identity).or_insert_with(|| uuid::Uuid::new_v4().to_string()).clone()
+}
+
+// Rollback's owner contract is operation + reason, not the UI observation revision.
+fn transition_command_identity(operation_id: String, observed_revision: i64, action: TransitionAction) -> (String, TransitionAction, Option<i64>) {
+    let revision = matches!(action, TransitionAction::Finalize).then_some(observed_revision);
+    (operation_id, action, revision)
 }
 
 fn admits_workspace_mutation(scope_current: bool, writing: bool, reconciling: bool) -> bool {
@@ -585,92 +601,133 @@ pub fn ModulesList(
     let (active_transitions, set_active_transitions) =
         signal::<Vec<ModuleTransitionCheckpointView>>(Vec::new());
     let (transition_error, set_transition_error) = signal::<Option<String>>(None);
+    let transition_command_busy = RwSignal::new(false);
+    let transition_read_pending = RwSignal::new(false);
+    let transition_action_error = RwSignal::new(None::<String>);
+    let transition_keys = RwSignal::new(HashMap::<(String, TransitionAction, Option<i64>), String>::new());
+    let selected_transition = Signal::derive(move || {
+        let values = query.get();
+        values.get("op_id").or_else(|| values.get("operation_id"))
+    });
     let (transition_request, set_transition_request) = signal(0_u64);
     let (transition_scope, set_transition_scope) =
-        signal::<Option<(Option<String>, Option<String>)>>(None);
+        signal::<Option<(Option<String>, Option<String>, Option<String>)>>(None);
     let (retention_holds, set_retention_holds) = signal::<Vec<ModuleRetentionHoldView>>(vec![]);
     let (retention_error, set_retention_error) = signal::<Option<String>>(None);
     let (retention_scope, set_retention_scope) =
-        signal::<Option<(Option<String>, Option<String>)>>(None);
+        signal::<Option<(Option<String>, Option<String>, Option<String>)>>(None);
 
     let refresh_transition_state = move || {
-        let request = transition_request.get_untracked().wrapping_add(1);
+        let token_val = token.get_untracked();
+        let tenant_val = tenant.get_untracked();
+        let op_id_opt = selected_transition.get_untracked();
+        if !refresh_scope_current(&token_val, &tenant_val)
+            || transition_command_busy.try_get_untracked() != Some(false)
+        {
+            return;
+        }
+        let Some(request) = transition_request.try_get_untracked().and_then(|value| value.checked_add(1)) else {
+            return;
+        };
         set_transition_request.set(request);
-        let token_val = token.get();
-        let tenant_val = tenant.get();
-        let scope = (token_val.clone(), tenant_val.clone());
-        let query_map = query.get();
-        let op_id_opt = query_map
-            .get("op_id")
-            .or_else(|| query_map.get("operation_id"));
+        transition_read_pending.set(true);
+        let scope = (token_val.clone(), tenant_val.clone(), op_id_opt.clone());
 
         spawn_local(async move {
+            let current = || {
+                accepts_module_refresh_response(
+                    request, transition_request.try_get_untracked(),
+                    refresh_scope_current(&token_val, &tenant_val),
+                ) && selected_transition.try_get_untracked().as_ref() == Some(&op_id_opt)
+            };
+            if !current() {
+                return;
+            }
             let mut selection_error = None;
-            let selected = if let Some(op_id) = op_id_opt {
+            let selected = if let Some(op_id) = op_id_opt.clone() {
                 match transport::fetch_transition_checkpoint(
-                    token_val.clone(),
-                    tenant_val.clone(),
-                    op_id,
-                )
-                .await
-                {
-                    Ok(Some(checkpoint)) => Some(checkpoint),
-                    Ok(None) => {
-                        selection_error =
-                            Some("The selected transition was not found.".to_string());
+                    token_val.clone(), tenant_val.clone(), op_id.clone(),
+                ).await {
+                    Ok(Some(checkpoint)) if checkpoint.operation_id == op_id => Some(checkpoint),
+                    Ok(_) => {
+                        selection_error = Some("The selected transition was not found or did not match.".to_string());
                         None
                     }
                     Err(error) => {
-                        selection_error =
-                            Some(format!("Failed to load selected transition: {error}"));
+                        selection_error = Some(format!("Failed to load selected transition: {error}"));
                         None
                     }
                 }
             } else {
                 None
             };
-            let active_result =
-                transport::fetch_active_transitions(token_val.clone(), tenant_val.clone()).await;
-            if transition_request.get_untracked() != request {
+            if !current() {
+                return;
+            }
+            let active_result = transport::fetch_active_transitions(token_val.clone(), tenant_val.clone()).await;
+            if !current() {
                 return;
             }
             match active_result {
                 Ok(mut active) => {
                     if let Some(checkpoint) = selected {
-                        active.retain(|item| item.operation_id != checkpoint.operation_id);
-                        active.insert(0, checkpoint);
+                        merge_selected_transition(&mut active, checkpoint);
                     }
-                    set_active_transitions.set(active);
-                    set_transition_error.set(selection_error);
+                    if active_transitions.get_untracked() != active {
+                        set_active_transitions.set(active);
+                    }
+                    if transition_error.get_untracked() != selection_error {
+                        set_transition_error.set(selection_error);
+                    }
                 }
                 Err(error) => {
                     set_active_transitions.set(Vec::new());
-                    set_transition_error
-                        .set(Some(format!("Failed to load module transitions: {error}")));
+                    set_transition_error.set(Some(format!("Failed to load module transitions: {error}")));
                 }
             }
-            set_transition_scope.set(Some(scope.clone()));
+            if transition_scope.get_untracked().as_ref() != Some(&scope) {
+                set_transition_scope.set(Some(scope.clone()));
+            }
 
-            let holds_result = transport::fetch_retention_holds(token_val, tenant_val).await;
-            if transition_request.get_untracked() == request {
-                match holds_result {
-                    Ok(holds) => {
+            let holds_result = transport::fetch_retention_holds(token_val.clone(), tenant_val.clone()).await;
+            if !current() {
+                return;
+            }
+            match holds_result {
+                Ok(holds) => {
+                    if retention_holds.get_untracked() != holds {
                         set_retention_holds.set(holds);
+                    }
+                    if retention_error.get_untracked().is_some() {
                         set_retention_error.set(None);
                     }
-                    Err(error) => {
-                        set_retention_holds.set(Vec::new());
-                        set_retention_error
-                            .set(Some(format!("Failed to load retention holds: {error}")));
-                    }
                 }
+                Err(error) => {
+                    set_retention_holds.set(Vec::new());
+                    set_retention_error.set(Some(format!("Failed to load retention holds: {error}")));
+                }
+            }
+            if retention_scope.get_untracked().as_ref() != Some(&scope) {
                 set_retention_scope.set(Some(scope));
             }
+            transition_read_pending.set(false);
         });
     };
 
     Effect::new(move |_| {
+        let _scope = (refresh_scope.get(), token.get(), tenant.get(), selected_transition.get(), selected_tab.get());
         refresh_transition_state();
+    });
+
+    let transition_scope_visible = Signal::derive(move || {
+        let scope = refresh_scope.get();
+        scope.is_ready() && scope.generation == initial_scope_generation
+            && transition_scope.get() == Some((token.get(), tenant.get(), selected_transition.get()))
+    });
+    let retention_scope_visible = Signal::derive(move || {
+        let scope = refresh_scope.get();
+        scope.is_ready() && scope.generation == initial_scope_generation
+            && retention_scope.get() == Some((token.get(), tenant.get(), selected_transition.get()))
     });
 
     let push_build_job = move |build: BuildJob| {
@@ -799,6 +856,7 @@ pub fn ModulesList(
             || platform_loading_slug.get().is_some()
             || settings_loading_slug.get().is_some()
             || recovery_action_operation_id.get().is_some()
+            || transition_command_busy.get()
     });
     let mutation_blocked = Signal::derive(move || {
         mutation_busy.get() || orchestration_pending.get() || recovery_refreshing.get()
@@ -936,6 +994,65 @@ pub fn ModulesList(
             });
         };
 
+    let transition_action_blocked = Signal::derive(move || {
+        mutation_blocked.get() || transition_read_pending.get() || !transition_scope_visible.get()
+            || transition_error.get().is_some()
+    });
+    let on_transition_action = Callback::new(move |(operation_id, revision, action): (String, i64, TransitionAction)| {
+        let token_value = token.get_untracked();
+        let tenant_value = tenant.get_untracked();
+        if !can_start_mutation(&token_value, &tenant_value)
+            || transition_action_blocked.try_get_untracked() != Some(false)
+        {
+            return;
+        }
+        let valid = active_transitions.with_untracked(|items| items.iter().any(|item| {
+            item.operation_id == operation_id && item.revision == revision
+                && transition_action_available(item, &action)
+        }));
+        if !valid {
+            transition_action_error.set(Some("Transition checkpoint changed. Refresh and review before retrying.".to_string()));
+            return;
+        }
+        let identity = transition_command_identity(operation_id.clone(), revision, action.clone());
+        let Some(key) = transition_keys.try_update(|keys| {
+            retained_command_key(keys, identity.clone())
+        }) else {
+            return;
+        };
+        transition_command_busy.set(true);
+        set_success_message.set(None);
+        transition_action_error.set(None);
+        tenant_reconciliation_required.set(true);
+        spawn_local(async move {
+            if !refresh_scope_current(&token_value, &tenant_value) {
+                return;
+            }
+            let result = match action {
+                TransitionAction::Finalize => transport::finalize_module_transition(
+                    token_value.clone(), tenant_value.clone(), operation_id.clone(), revision, key,
+                ).await.map(|checkpoint| checkpoint.operation_id == operation_id && checkpoint.revision >= revision),
+                TransitionAction::Rollback(reason) => transport::rollback_module_transition(
+                    token_value.clone(), tenant_value.clone(), operation_id, reason, key,
+                ).await.map(|_| true),
+            };
+            if !refresh_scope_current(&token_value, &tenant_value) {
+                return;
+            }
+            match result {
+                Ok(true) => {
+                    transition_keys.update(|keys| { keys.remove(&identity); });
+                    set_success_message.set(Some("Transition command confirmed".to_string()));
+                }
+                Ok(false) => transition_action_error.set(Some("Transition receipt did not match the command; reconciling owner state.".to_string())),
+                Err(error) => transition_action_error.set(Some(format!("Transition outcome not confirmed: {error}. Review the owner checkpoint before retrying."))),
+            }
+            refresh_orchestration_state(token_value, tenant_value, applied_catalog_filters.get_untracked(), true);
+            transition_command_busy.set(false);
+            refresh_transition_state();
+        });
+    });
+
     let recovery_request = RwSignal::new(0_u64);
     let refresh_module_recovery_plans =
         move |token_value: Option<String>, tenant_value: Option<String>| {
@@ -1020,6 +1137,12 @@ pub fn ModulesList(
                 socket.set_value(None);
                 return;
             }
+            if selected_tab.try_get_untracked() == Some(ModulesTab::Updates)
+                && transition_read_pending.try_get_untracked() == Some(false)
+                && mutation_busy.try_get_untracked() == Some(false)
+            {
+                refresh_transition_state();
+            }
             let tick = (ticks.get_value() + 1) % 6;
             ticks.set_value(tick);
             socket.update_value(|slot| {
@@ -1085,6 +1208,7 @@ pub fn ModulesList(
         }
     });
 
+    let lifecycle_command_keys = RwSignal::new(HashMap::<(String, String, i64, String), String>::new());
     let module_list_for_toggle = module_list;
     let on_toggle = Callback::new(move |(slug, enabled): (String, bool)| {
         let token_val = token.get_untracked();
@@ -1104,7 +1228,12 @@ pub fn ModulesList(
             return;
         };
         let slug_clone = slug.clone();
-        let idempotency_key = uuid::Uuid::new_v4().to_string();
+        let identity = ("toggle".to_string(), slug.clone(), expected_revision, enabled.to_string());
+        let Some(idempotency_key) = lifecycle_command_keys.try_update(|keys| {
+            retained_command_key(keys, identity.clone())
+        }) else {
+            return;
+        };
         tenant_reconciliation_required.set(true);
         set_loading_slug.set(Some(slug.clone()));
         set_form_state.set(FormState::idle());
@@ -1133,6 +1262,7 @@ pub fn ModulesList(
                     ));
                 }
                 Ok(result) => {
+                lifecycle_command_keys.update(|keys| { keys.remove(&identity); });
                     set_form_state.set(FormState::idle());
                     set_tenant_module_list.update(|modules: &mut Vec<TenantModule>| {
                         let module = TenantModule {
@@ -1399,7 +1529,12 @@ pub fn ModulesList(
             set_platform_loading_slug.set(Some(slug.clone()));
             set_form_state.set(FormState::idle());
             set_success_message.set(None);
-            let idempotency_key = uuid::Uuid::new_v4().to_string();
+            let identity = ("install".to_string(), slug.clone(), expected_revision, version.clone());
+            let Some(idempotency_key) = lifecycle_command_keys.try_update(|keys| {
+                retained_command_key(keys, identity.clone())
+            }) else {
+                return;
+            };
             spawn_local(async move {
                 if !refresh_scope_current(&token_val, &tenant_val) {
                     return;
@@ -1419,6 +1554,7 @@ pub fn ModulesList(
                 }
                 match result {
                     Ok(build) => {
+                    lifecycle_command_keys.update(|keys| { keys.remove(&identity); });
                         set_form_state.set(FormState::idle());
                         let candidate = is_candidate_build(&build);
                         if !candidate {
@@ -1461,7 +1597,12 @@ pub fn ModulesList(
         set_platform_loading_slug.set(Some(slug.clone()));
         set_form_state.set(FormState::idle());
         set_success_message.set(None);
-        let idempotency_key = uuid::Uuid::new_v4().to_string();
+        let identity = ("uninstall".to_string(), slug.clone(), expected_revision, String::new());
+        let Some(idempotency_key) = lifecycle_command_keys.try_update(|keys| {
+            retained_command_key(keys, identity.clone())
+        }) else {
+            return;
+        };
         spawn_local(async move {
             if !refresh_scope_current(&token_val, &tenant_val) {
                 return;
@@ -1480,6 +1621,7 @@ pub fn ModulesList(
             }
             match result {
                 Ok(build) => {
+                lifecycle_command_keys.update(|keys| { keys.remove(&identity); });
                     set_form_state.set(FormState::idle());
                     let candidate = is_candidate_build(&build);
                     if !candidate {
@@ -1602,7 +1744,12 @@ pub fn ModulesList(
             set_platform_loading_slug.set(None);
             return;
         };
-        let idempotency_key = uuid::Uuid::new_v4().to_string();
+        let identity = ("upgrade".to_string(), slug.clone(), expected_revision, version.clone());
+        let Some(idempotency_key) = lifecycle_command_keys.try_update(|keys| {
+            retained_command_key(keys, identity.clone())
+        }) else {
+            return;
+        };
         spawn_local(async move {
             if !refresh_scope_current(&token_val, &tenant_val) {
                 return;
@@ -1622,6 +1769,7 @@ pub fn ModulesList(
             }
             match result {
                 Ok(build) => {
+                lifecycle_command_keys.update(|keys| { keys.remove(&identity); });
                     set_form_state.set(FormState::idle());
                     set_composition_revision.set(Some(build.manifest_revision));
                     push_build_job(build);
@@ -2703,32 +2851,40 @@ pub fn ModulesList(
                     <div class="space-y-6">
                         <div class="rounded-xl border border-border bg-card p-6 shadow-sm"><div class="space-y-2"><h3 class="text-base font-semibold text-card-foreground">"Versioned updates"</h3><p class="text-sm text-muted-foreground">"Only modules with an explicit installed version and a newer registry version appear here."</p></div></div>
 
-                        {move || (transition_scope.get() == Some((token.get(), tenant.get()))).then(|| transition_error.get()).flatten().map(|message| view! {
+                        <button type="button" class="rounded-md border border-border px-3 py-2 text-sm disabled:opacity-50"
+                            disabled=move || transition_command_busy.get() || transition_read_pending.get()
+                            on:click=move |_| refresh_transition_state()>
+                            "Refresh transitions"
+                        </button>
+                        {move || transition_scope_visible.get().then(|| transition_action_error.get()).flatten().map(|message| view! {
+                            <p role="alert" class="text-destructive text-sm">{message}</p>
+                        })}
+                        {move || (transition_scope_visible.get()).then(|| transition_error.get()).flatten().map(|message| view! {
                             <div role="alert" class="text-destructive text-sm">{message}</div>
                         })}
-                        {move || (retention_scope.get() == Some((token.get(), tenant.get()))).then(|| retention_error.get()).flatten().map(|message| view! {
+                        {move || (retention_scope_visible.get()).then(|| retention_error.get()).flatten().map(|message| view! {
                             <div role="alert" class="text-destructive text-sm">{message}</div>
                         })}
                         {move || {
-                            let transitions = if transition_scope.get() == Some((token.get(), tenant.get())) {
+                            let transitions = if transition_scope_visible.get() {
                                 active_transitions.get()
                             } else {
                                 Vec::new()
                             };
                             transitions.into_iter().map(|checkpoint| {
-                                let refresh = refresh_transition_state;
                                 view! {
                                     <TransitionControlCard
                                         checkpoint=checkpoint
-                                        retention_holds=if retention_scope.get() == Some((token.get(), tenant.get())) { retention_holds.get() } else { Vec::new() }
-                                        retention_holds_available=retention_scope.get() == Some((token.get(), tenant.get())) && retention_error.get().is_none()
-                                        on_refresh=Callback::new(move |()| refresh())
+                                        retention_holds=if retention_scope_visible.get() { retention_holds.get() } else { Vec::new() }
+                                        retention_holds_available=retention_scope_visible.get() && retention_error.get().is_none()
+                                        is_busy=transition_action_blocked
+                                        on_action=on_transition_action
                                     />
                                 }
                             }).collect_view()
                         }}
 
-                        {move || if transition_scope.get() == Some((token.get(), tenant.get())) && retention_scope.get() == Some((token.get(), tenant.get())) && active_transitions.get().is_empty() && !retention_holds.get().is_empty() {
+                        {move || if transition_scope_visible.get() && retention_scope_visible.get() && active_transitions.get().is_empty() && !retention_holds.get().is_empty() {
                             Some(view! {
                                 <div class="rounded-xl border border-border bg-card p-6 shadow-sm">
                                     <h4 class="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-3">
@@ -2769,6 +2925,65 @@ pub fn ModulesList(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retained_keys_only_change_after_confirmation_or_changed_input() {
+        let mut keys = HashMap::new();
+        let signature = ("install", "forum", 7, "1.0.0");
+        let first = retained_command_key(&mut keys, signature);
+        assert_eq!(retained_command_key(&mut keys, signature), first);
+        assert_ne!(retained_command_key(&mut keys, ("install", "forum", 8, "1.0.0")), first);
+        assert_ne!(retained_command_key(&mut keys, ("upgrade", "forum", 7, "1.0.0")), first);
+        keys.remove(&signature);
+        assert_ne!(retained_command_key(&mut keys, signature), first);
+    }
+
+    #[test]
+    fn selected_transition_does_not_replace_a_newer_active_observation() {
+        use rustok_api::ModuleTransitionStateView;
+        let checkpoint = ModuleTransitionCheckpointView {
+            operation_id: "operation".into(),
+            revision: 7,
+            module_slug: "forum".into(),
+            tenant_id: None,
+            predecessor_digest: Some("old".into()),
+            candidate_digest: "new".into(),
+            state: ModuleTransitionStateView::Observing,
+            state_details: None,
+            security_epoch: 1,
+            recovery_attempt_count: 0,
+            created_at: String::new(),
+            updated_at: String::new(),
+        };
+        let mut newer = checkpoint.clone();
+        newer.revision = 8;
+        newer.state = ModuleTransitionStateView::Converged;
+        let mut active = vec![newer.clone()];
+        merge_selected_transition(&mut active, checkpoint.clone());
+        assert_eq!(active, vec![newer.clone()]);
+        let mut active = vec![checkpoint];
+        merge_selected_transition(&mut active, newer.clone());
+        assert_eq!(active, vec![newer.clone()]);
+        assert!(!transition_action_available(&newer, &TransitionAction::Finalize));
+        assert!(!transition_action_available(&newer, &TransitionAction::Rollback("reason".into())));
+    }
+
+    #[test]
+    fn transition_replay_identity_matches_the_owner_command() {
+        let op = "operation".to_string();
+        assert_ne!(
+            transition_command_identity(op.clone(), 7, TransitionAction::Finalize),
+            transition_command_identity(op.clone(), 8, TransitionAction::Finalize)
+        );
+        assert_eq!(
+            transition_command_identity(op.clone(), 7, TransitionAction::Rollback("reason".into())),
+            transition_command_identity(op.clone(), 8, TransitionAction::Rollback("reason".into()))
+        );
+        assert_ne!(
+            transition_command_identity(op.clone(), 7, TransitionAction::Rollback("reason".into())),
+            transition_command_identity(op, 7, TransitionAction::Rollback("changed".into()))
+        );
+    }
 
     #[test]
     fn recovery_replays_keep_the_original_revision_and_key_per_action() {

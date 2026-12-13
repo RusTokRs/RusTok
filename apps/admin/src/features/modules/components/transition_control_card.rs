@@ -1,15 +1,38 @@
 use leptos::prelude::*;
-use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
 use rustok_ui_leptos::{Button, ButtonVariant, Size};
 
-use crate::features::modules::transport::{finalize_module_transition, rollback_module_transition};
 use rustok_api::{
     ModuleRetentionHoldView, ModuleTransitionCheckpointView, ModuleTransitionStateView,
 };
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum TransitionAction {
+    Finalize,
+    Rollback(String),
+}
+
+pub fn transition_action_available(checkpoint: &ModuleTransitionCheckpointView, action: &TransitionAction) -> bool {
+    if checkpoint.revision <= 0 {
+        return false;
+    }
+    match action {
+        TransitionAction::Finalize => matches!(checkpoint.state,
+            ModuleTransitionStateView::Observing | ModuleTransitionStateView::PointOfNoReturn),
+        TransitionAction::Rollback(reason) => !reason.trim().is_empty() && can_rollback_transition(checkpoint),
+    }
+}
+
+fn can_rollback_transition(checkpoint: &ModuleTransitionCheckpointView) -> bool {
+    checkpoint.revision > 0
+        && matches!(checkpoint.state, ModuleTransitionStateView::Observing | ModuleTransitionStateView::InterventionRequired)
+        && checkpoint.predecessor_digest.is_some()
+        && checkpoint.recovery_attempt_count < 1
+}
+
 fn short_digest(digest: &str) -> String {
-    if digest.len() > 19 {
-        format!("{}...{}", &digest[..10], &digest[digest.len() - 6..])
+    let chars: Vec<_> = digest.chars().collect();
+    if chars.len() > 19 {
+        format!("{}...{}", chars[..10].iter().collect::<String>(), chars[chars.len() - 6..].iter().collect::<String>())
     } else {
         digest.to_string()
     }
@@ -20,31 +43,23 @@ pub fn TransitionControlCard(
     checkpoint: ModuleTransitionCheckpointView,
     #[prop(default = vec![])] retention_holds: Vec<ModuleRetentionHoldView>,
     retention_holds_available: bool,
-    #[prop(optional)] on_refresh: Option<Callback<()>>,
+    #[prop(into)] is_busy: Signal<bool>,
+    on_action: Callback<(String, i64, TransitionAction)>,
 ) -> impl IntoView {
-    let token = use_token();
-    let tenant = use_tenant();
-
-    let (is_busy, set_is_busy) = signal(false);
-    let (action_error, set_action_error) = signal(Option::<String>::None);
     let (show_holds, set_show_holds) = signal(false);
     let retention_hold_count = retention_holds.len();
     let (show_rollback_prompt, set_show_rollback_prompt) = signal(false);
     let (rollback_reason, set_rollback_reason) =
-        signal("Rollback to retained predecessor after observation".to_string());
+        signal(String::new());
 
     let op_id = checkpoint.operation_id.clone();
-    let is_observing = checkpoint.state == ModuleTransitionStateView::Observing;
     let is_past_point_of_no_return = checkpoint.state == ModuleTransitionStateView::PointOfNoReturn;
     let is_intervention_required =
         checkpoint.state == ModuleTransitionStateView::InterventionRequired;
     let is_converged = checkpoint.state == ModuleTransitionStateView::Converged;
     let recovery_limit_reached = checkpoint.recovery_attempt_count >= 1;
-    let can_rollback = (is_observing || is_intervention_required)
-        && checkpoint.predecessor_digest.is_some()
-        && !recovery_limit_reached
-        && !is_past_point_of_no_return
-        && !is_converged;
+    let can_finalize = transition_action_available(&checkpoint, &TransitionAction::Finalize);
+    let can_rollback = can_rollback_transition(&checkpoint);
 
     let state_badge_class = match checkpoint.state {
         ModuleTransitionStateView::Observing => {
@@ -77,79 +92,16 @@ pub fn TransitionControlCard(
         ModuleTransitionStateView::InterventionRequired => "Intervention Required",
     };
 
+    let expected_revision = checkpoint.revision;
     let finalize_transition_action = Callback::new({
         let op_id = op_id.clone();
-        let expected_revision = checkpoint.revision;
-        move |()| {
-            set_is_busy.set(true);
-            set_action_error.set(None);
-
-            let op_id = op_id.clone();
-            let token_val = token.get();
-            let tenant_val = tenant.get();
-            let idempotency_key = uuid::Uuid::new_v4().to_string();
-
-            leptos::task::spawn_local(async move {
-                match finalize_module_transition(
-                    token_val,
-                    tenant_val,
-                    op_id,
-                    expected_revision,
-                    idempotency_key,
-                )
-                .await
-                {
-                    Ok(_) => {
-                        set_is_busy.set(false);
-                        if let Some(cb) = on_refresh {
-                            cb.run(());
-                        }
-                    }
-                    Err(err) => {
-                        set_is_busy.set(false);
-                        set_action_error.set(Some(format!("Finalization failed: {err:?}")));
-                    }
-                }
-            });
-        }
+        move |()| on_action.run((op_id.clone(), expected_revision, TransitionAction::Finalize))
     });
-
-    let rollback_transition_action = Callback::new({
-        let op_id = op_id.clone();
-        move |()| {
-            set_is_busy.set(true);
-            set_action_error.set(None);
-
-            let op_id = op_id.clone();
-            let token_val = token.get();
-            let tenant_val = tenant.get();
-            let idempotency_key = uuid::Uuid::new_v4().to_string();
-            let reason = rollback_reason.get();
-
-            leptos::task::spawn_local(async move {
-                match rollback_module_transition(
-                    token_val,
-                    tenant_val,
-                    op_id,
-                    reason,
-                    idempotency_key,
-                )
-                .await
-                {
-                    Ok(_) => {
-                        set_is_busy.set(false);
-                        set_show_rollback_prompt.set(false);
-                        if let Some(cb) = on_refresh {
-                            cb.run(());
-                        }
-                    }
-                    Err(err) => {
-                        set_is_busy.set(false);
-                        set_action_error.set(Some(format!("Rollback failed: {err:?}")));
-                    }
-                }
-            });
-        }
+    let rollback_transition_action = Callback::new(move |()| {
+        on_action.run((
+            op_id.clone(), expected_revision,
+            TransitionAction::Rollback(rollback_reason.get_untracked().trim().to_string()),
+        ));
     });
 
     view! {
@@ -242,15 +194,6 @@ pub fn TransitionControlCard(
                 None
             }}
 
-            // Error Display
-            {move || action_error.get().map(|err| {
-                view! {
-                    <div class="mb-4 rounded-lg border border-rose-500/20 bg-rose-500/10 p-3 text-xs text-rose-500">
-                        {err}
-                    </div>
-                }
-            })}
-
             // Retention Holds Section
             {retention_holds_available.then(|| view! { <div class="border-t border-border pt-3">
                 <Button variant=ButtonVariant::Ghost size=Size::Xs
@@ -292,7 +235,7 @@ pub fn TransitionControlCard(
                 <div class="flex flex-wrap items-center justify-between gap-3">
                     <div class="flex flex-wrap items-center gap-2">
                         // Finalize Transition Button
-                        {if is_observing || is_past_point_of_no_return {
+                        {if can_finalize {
                             Some(view! {
                                 <button
                                     type="button"
@@ -300,7 +243,7 @@ pub fn TransitionControlCard(
                                     disabled=move || is_busy.get()
                                     on:click=move |_| finalize_transition_action.run(())
                                 >
-                                    {if is_busy.get() { "Finalizing..." } else { "Finalize Convergence" }}
+                                    {move || if is_busy.get() { "Busy..." } else { "Finalize Convergence" }}
                                 </button>
                             })
                         } else {
@@ -316,7 +259,7 @@ pub fn TransitionControlCard(
                                     disabled=move || is_busy.get()
                                     on:click=move |_| set_show_rollback_prompt.update(|v| *v = !*v)
                                 >
-                                    {if show_rollback_prompt.get() { "Cancel Rollback" } else { "Rollback to Predecessor" }}
+                                    {move || if show_rollback_prompt.get() { "Cancel Rollback" } else { "Rollback to Predecessor" }}
                                 </button>
                             })
                         } else {
@@ -353,6 +296,7 @@ pub fn TransitionControlCard(
                                 type="text"
                                 class="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
                                 placeholder="Reason for rollback..."
+                                disabled=move || is_busy.get()
                                 prop:value=move || rollback_reason.get()
                                 on:input=move |ev| set_rollback_reason.set(event_target_value(&ev))
                             />
@@ -363,7 +307,7 @@ pub fn TransitionControlCard(
                                     disabled=move || is_busy.get() || rollback_reason.get().trim().is_empty()
                                     on:click=move |_| rollback_transition_action.run(())
                                 >
-                                    {if is_busy.get() { "Rolling back..." } else { "Confirm & Execute Rollback" }}
+                                    {move || if is_busy.get() { "Busy..." } else { "Confirm & Execute Rollback" }}
                                 </button>
                                 <button
                                     type="button"
