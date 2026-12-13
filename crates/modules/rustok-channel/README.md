@@ -151,6 +151,11 @@ another command's result. A new or updated OAuth binding requires an
 active app in the channel's tenant. The owner checks that FK parent inside
 the write transaction, so an unavailable, inactive or foreign app is treated
 as not found. Unbinding remains available even after app deactivation.
+Target create/update requests may supply the observed target state and primary
+identity. A stale target edit or promotion returns a conflict before DML;
+non-primary edits do not require an unchanged primary. Requests without the
+precondition retain their prior behavior. Target deletion remains unchanged.
+
 Binding writes accept optional observed-state preconditions: missing for a
 create-only operation, or existing binding ID and exact state for an edit.
 The owner checks these inside the same lifecycle transaction before the

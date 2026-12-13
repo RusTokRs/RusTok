@@ -587,6 +587,41 @@ mod tests {
     use uuid::Uuid;
 
     #[test]
+    fn target_request_wire_accepts_legacy_and_observed_state() {
+        use super::{CreateChannelTargetRequest, TargetEditState, TargetWriteExpectation, UpdateChannelTargetRequest};
+        use serde_json::json;
+
+        let legacy: CreateChannelTargetRequest = serde_json::from_value(json!({
+            "target_type": "web_domain", "value": "shop.example.test", "is_primary": true
+        })).unwrap();
+        assert!(legacy.expected.is_none());
+
+        let create: CreateChannelTargetRequest = serde_json::from_value(json!({
+            "target_type": "web_domain", "value": "shop.example.test", "is_primary": true,
+            "expected": {"target": null, "primary_id": null}
+        })).unwrap();
+        assert_eq!(create.expected, Some(TargetWriteExpectation {
+            target: None, primary_id: None,
+        }));
+        let id = Uuid::from_u128(1);
+        let primary_id = Uuid::from_u128(2);
+        let edit: UpdateChannelTargetRequest = serde_json::from_value(json!({
+            "target_type": "web_domain", "value": "new.example.test", "is_primary": true,
+            "expected": {"primary_id": primary_id, "target": {
+                "id": id, "target_type": "web_domain", "value": "old.example.test",
+                "is_primary": false, "settings": {"key": "value"}
+            }}
+        })).unwrap();
+        assert_eq!(edit.expected, Some(TargetWriteExpectation {
+            target: Some(TargetEditState {
+                id, target_type: "web_domain".into(), value: "old.example.test".into(),
+                is_primary: false, settings: json!({"key": "value"}),
+            }),
+            primary_id: Some(primary_id),
+        }));
+    }
+
+    #[test]
     fn binding_request_wire_accepts_legacy_and_observed_state() {
         use super::{BindChannelModuleRequest, BindChannelOauthAppRequest, BindingExpectation, ModuleBindingState};
         use serde_json::json;

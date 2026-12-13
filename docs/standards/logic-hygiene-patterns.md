@@ -5240,3 +5240,16 @@ Regression sources authored, unrun.
 - **Correction:** reuse the canonical decoder on the final encoded query before calling the history adapter: `decode_single_value_ui_query(&query).ok()?;`. Refuse the write rather than dropping unrelated host selectors or truncating values.
 - **Detection:** `rg -n 'selection_target|reference_target|decode_single_value_ui_query' apps/storefront/src/cart_buyer_route.rs apps/storefront/src/cart_buyer_client.rs`.
 - **Evidence:** [host route composition and regressions](../../apps/storefront/src/cart_buyer_route.rs), [browser history caller](../../apps/storefront/src/cart_buyer_client.rs). Regression source authored, not executed.
+
+
+### P-CHANNEL-PRIMARY-TARGET-OBSERVATION
+
+An editor promoting a non-primary target may displace a newer primary chosen
+by another operator even when the edited row itself is unchanged. Compare the
+observed primary identity (including absence) under the same parent fence as
+the promotion, as well as the exact edited row for updates. Do not reject a
+non-promoting edit solely because an unrelated primary changed. No-op and
+conflict decisions precede any primary-clearing DML. Detect with
+`rg -n 'require_primary_target|TargetWriteExpectation' crates/modules/rustok-channel`.
+Category: concurrent writes; dimensions: target selection, stale state and invalidation.
+Regression sources authored, unrun.

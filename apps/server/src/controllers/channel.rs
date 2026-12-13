@@ -1088,6 +1088,12 @@ mod tests {
     }
 
     #[test]
+    fn maps_stale_target_edits_to_conflict() {
+        let response = map_channel_error(ChannelError::stale_target_edit()).into_response();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+    }
+
+    #[test]
     fn maps_stale_binding_edits_to_conflict() {
         let response = map_channel_error(ChannelError::stale_binding_edit()).into_response();
         assert_eq!(response.status(), StatusCode::CONFLICT);

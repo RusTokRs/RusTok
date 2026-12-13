@@ -654,6 +654,42 @@ mod tests {
     }
 
     #[test]
+    fn target_write_expectation_preserves_exact_observed_state() {
+        use crate::model::{ChannelTargetRecord, TargetEditState, TargetWriteExpectation};
+        use serde_json::json;
+        let id = uuid::Uuid::from_u128(1);
+        let primary = uuid::Uuid::from_u128(2);
+        let row = |id: uuid::Uuid, is_primary| ChannelTargetRecord {
+            id: id.to_string(),
+            channel_id: uuid::Uuid::from_u128(3).to_string(),
+            target_type: "mobile_app".into(),
+            value: "App.Example".into(),
+            is_primary,
+            settings: json!({"owner": "value"}),
+            created_at: String::new(),
+            updated_at: String::new(),
+        };
+        let targets = vec![row(id, false), row(primary, true)];
+        assert_eq!(target_write_expectation(None, &targets), Some(TargetWriteExpectation {
+            target: None, primary_id: Some(primary),
+        }));
+        assert_eq!(
+            target_write_expectation(Some(&id.to_string()), &targets),
+            Some(TargetWriteExpectation {
+                target: Some(TargetEditState {
+                    id, target_type: "mobile_app".into(), value: "App.Example".into(),
+                    is_primary: false, settings: json!({"owner": "value"}),
+                }),
+                primary_id: Some(primary),
+            })
+        );
+        assert!(target_write_expectation(Some("missing"), &targets).is_none());
+        assert_eq!(target_write_expectation(None, &[]), Some(TargetWriteExpectation {
+            target: None, primary_id: None,
+        }));
+    }
+
+    #[test]
     fn only_the_first_target_defaults_to_primary() {
         assert!(new_target_defaults_to_primary(0));
         assert!(!new_target_defaults_to_primary(1));
