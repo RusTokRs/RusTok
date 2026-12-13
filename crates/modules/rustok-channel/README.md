@@ -141,8 +141,11 @@ Target and binding mutations share the tenant lifecycle transaction with
 channel deletion. PostgreSQL takes the tenant advisory lock, then locks
 the parent and the edited target before changing the primary pointer. SQLite
 reserves the writer before the first transaction read. If channel deletion wins,
-a queued target write reports the missing channel; a duplicate web-host claim
-rolls back any primary demotion. An unchanged target patch preserves the row
+a queued target write reports the missing channel; a duplicate target claim
+rolls back any primary demotion. Web hosts are tenant-exclusive; non-web
+targets have unique (channel, type, value) identities. Trimmed non-web
+identifiers remain case-sensitive and may repeat across channels.
+Migration 000018 refuses existing duplicates instead of deleting settings. An unchanged target patch preserves the row
 and durable generation, and an already-primary target needs no demotion write.
 Explicit default selection reads its localized response in the lifecycle
 transaction before commit. A failed projection rolls back both default flags

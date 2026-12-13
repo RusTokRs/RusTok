@@ -1302,7 +1302,8 @@ impl ChannelService {
     /// Adds a target to a channel.
     ///
     /// The database enforces both exclusive claims (`uq_channel_targets_tenant_host`
-    /// for web hosts and `uq_channel_targets_channel_primary` for the primary
+    /// for web hosts, `uq_channel_targets_channel_identity` for non-web identities
+    /// and `uq_channel_targets_channel_primary` for the primary
     /// target), so a concurrent writer cannot slip a duplicate past a
     /// check-then-insert window: the insert is the claim, and a violated index is
     /// reported as the domain conflict instead of a `500`.
@@ -1366,6 +1367,7 @@ impl ChannelService {
                 return Err(classify_target_conflict(
                     &self.db,
                     tenant_id,
+                    channel_id,
                     target_type,
                     target_value.as_str(),
                     None,
@@ -1461,6 +1463,7 @@ impl ChannelService {
                 return Err(classify_target_conflict(
                     &self.db,
                     tenant_id,
+                    channel_id,
                     target_type,
                     target_value.as_str(),
                     Some(target_id),
@@ -3480,15 +3483,13 @@ fn is_policy_set_slug_conflict(error: &DbErr) -> bool {
 /// Classifies a unique violation on a target write by inspecting the state the
 /// write collided with instead of matching index names in the driver message.
 ///
-/// Two partial unique indexes can reject the same statement:
-/// `uq_channel_targets_tenant_host` (another channel of the tenant already claims
-/// the web host — a genuine duplicate) and `uq_channel_targets_channel_primary`
-/// (another target of this channel became primary concurrently — a lost race the
-/// caller may retry). PostgreSQL names the index for both, SQLite names only
-/// columns, so the collision is decided by querying the tenant-scoped state.
+/// Web hosts are exclusive within the tenant; other identities are exclusive
+/// only within the channel. The primary slot is independently unique.
+/// PostgreSQL names indexes while SQLite names columns: classify from state.
 async fn classify_target_conflict(
     db: &DatabaseConnection,
     tenant_id: Uuid,
+    channel_id: Uuid,
     target_type: ChannelTargetType,
     target_value: &str,
     updated_target_id: Option<Uuid>,
@@ -3498,15 +3499,14 @@ async fn classify_target_conflict(
         .filter(channel_target::Column::TenantId.eq(tenant_id))
         .filter(channel_target::Column::TargetType.eq(target_type.as_str()))
         .filter(channel_target::Column::Value.eq(target_value));
+    if target_type != ChannelTargetType::WebDomain {
+        claim = claim.filter(channel_target::Column::ChannelId.eq(channel_id));
+    }
     if let Some(target_id) = updated_target_id {
         claim = claim.filter(channel_target::Column::Id.ne(target_id));
     }
     match claim.one(db).await {
-        // Only `uq_channel_targets_tenant_host` enforces value uniqueness, and only
-        // for web hosts: every other target type may legitimately repeat a value on
-        // another channel of the tenant, so a collision there can only be the
-        // primary slot and must not be reported as a duplicate.
-        Ok(Some(_)) if target_type == ChannelTargetType::WebDomain => {
+        Ok(Some(_)) => {
             ChannelError::TargetAlreadyExists(
                 target_type.as_str().to_string(),
                 target_value.to_string(),
@@ -4130,6 +4130,42 @@ mod tests {
             .expect_err("duplicate host target must be rejected");
 
         assert!(matches!(error, ChannelError::TargetAlreadyExists(_, _)));
+    }
+
+    #[tokio::test]
+    async fn non_web_targets_are_unique_only_within_channel_and_type() {
+        use crate::read_resolution_invalidation_generation;
+
+        let db = setup_channel_db().await;
+        let tenant = Uuid::new_v4();
+        seed_tenant(&db, tenant, "target-identity").await;
+        let service = ChannelService::new(db.clone());
+        let first = create_channel(&service, tenant, "first").await;
+        let second = create_channel(&service, tenant, "second").await;
+        let create = |kind: &str, value: &str, is_primary| CreateChannelTargetInput {
+            target_type: kind.into(), value: value.into(), is_primary, settings: None,
+        };
+        let primary = service.add_target(first, create("mobile_app", "App.Example", true)).await.unwrap();
+        let candidate = service.add_target(first, create("mobile_app", "Other.App", false)).await.unwrap();
+        service.add_target(second, create("mobile_app", "App.Example", true)).await.unwrap();
+        service.add_target(first, create("external", "App.Example", false)).await.unwrap();
+        service.add_target(first, create("mobile_app", "app.example", false)).await.unwrap();
+        let generation = read_resolution_invalidation_generation(&db).await.unwrap();
+        assert!(matches!(
+            service.add_target(first, create(" MOBILE_APP ", " App.Example ", true)).await,
+            Err(ChannelError::TargetAlreadyExists(_, _))
+        ));
+        assert!(matches!(
+            service.update_target(first, candidate.id, UpdateChannelTargetInput {
+                target_type: "mobile_app".into(), value: "App.Example".into(),
+                is_primary: true, settings: None,
+            }).await,
+            Err(ChannelError::TargetAlreadyExists(_, _))
+        ));
+        assert_eq!(read_resolution_invalidation_generation(&db).await.unwrap(), generation);
+        let detail = service.get_channel_detail(first).await.unwrap();
+        assert_eq!(detail.targets.iter().filter(|row| row.is_primary).map(|row| row.id).collect::<Vec<_>>(), vec![primary.id]);
+        assert!(detail.targets.iter().any(|row| row.id == candidate.id && row.value == "Other.App"));
     }
 
     #[tokio::test]

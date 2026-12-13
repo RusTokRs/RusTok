@@ -5269,3 +5269,12 @@ Regression sources authored, unrun.
 - **Correction:** one mounted Auth/tenant scope owns the socket and detaches its handlers before closing; accept only matching subscribed operation frames; bound handshake/reconnect and stop retrying protocol/operation denials. Treat broadcast events as hints coalesced into the next polling tick and retain periodic owner reconciliation, including while idle. Fence recovery reads as well.
 - **Detection:** `rg -n 'BuildProgressSocket|SocketMaintenance|refresh_live_state' apps/admin/src/features/modules`.
 - **Evidence:** [browser adapter and protocol regression](../../apps/admin/src/features/modules/transport/build_progress_socket.rs), [Leptos workspace](../../apps/admin/src/features/modules/components/modules_list.rs), [Next polling](../../apps/next-admin/src/features/modules/components/modules-list.tsx). Regression source authored, not executed.
+
+
+### P-CHANNEL-TARGET-IDENTITY-SCOPE
+
+Web hosts are tenant-exclusive; opaque non-web identities are channel-local
+and case-sensitive. Enforce the appropriate uniqueness in storage, classify
+conflicts with the same scope, and refuse ambiguous existing data instead of
+merging settings. Category: persistence; dimensions: identity, concurrency,
+migration and invalidation. Regression sources authored, unrun.

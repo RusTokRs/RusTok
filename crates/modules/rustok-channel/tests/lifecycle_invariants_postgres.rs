@@ -78,6 +78,7 @@ async fn channel_lifecycle_invariants_hold_on_postgres() -> TestResult {
         verify_translation_listing_reads_one_committed_snapshot(&db).await?;
         verify_up_invariants(&db).await?;
         verify_default_activity_migration_round_trip(&db).await?;
+        verify_target_identity_migration(&db).await?;
         verify_rule_tenant_scope_migration_round_trip(&db).await
     }
     .await;
@@ -1426,6 +1427,46 @@ async fn verify_up_invariants(db: &DatabaseConnection) -> TestResult {
         "the composite FK and the channel FK must cascade target rows away with the channel"
     );
 
+    Ok(())
+}
+
+async fn verify_target_identity_migration(db: &DatabaseConnection) -> TestResult {
+    let tenant = Uuid::new_v4();
+    seed_tenant(db, tenant, "target-identity-migration").await?;
+    let service = ChannelService::new(db.clone());
+    let first = service.create_channel(CreateChannelInput {
+        tenant_id: tenant, slug: "first".into(), name: "First".into(), settings: None,
+    }).await?;
+    let second = service.create_channel(CreateChannelInput {
+        tenant_id: tenant, slug: "second".into(), name: "Second".into(), settings: None,
+    }).await?;
+    let input = || CreateChannelTargetInput {
+        target_type: "mobile_app".into(), value: "App.Example".into(),
+        is_primary: false, settings: None,
+    };
+    let original = service.add_target(first.id, input()).await?;
+    service.add_target(second.id, input()).await?;
+    assert!(matches!(service.add_target(first.id, input()).await, Err(ChannelError::TargetAlreadyExists(_, _))));
+    let duplicate_id = Uuid::new_v4();
+    let insert = || Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO channel_targets (id, channel_id, tenant_id, target_type, value, is_primary)
+         VALUES ($1, $2, $3, 'mobile_app', 'App.Example', FALSE)",
+        [duplicate_id.into(), first.id.into(), tenant.into()],
+    );
+    assert!(db.execute_raw(insert()).await.is_err());
+    let manager = SchemaManager::new(db);
+    let migration = rustok_channel::migrations::migrations().into_iter()
+        .find(|migration| migration.name() == "m20261213_000018_unique_channel_target_identity")
+        .expect("target identity migration exists");
+    migration.down(&manager).await?;
+    db.execute_raw(insert()).await?;
+    assert!(migration.up(&manager).await.is_err());
+    assert_eq!(service.get_channel_detail(first.id).await?.targets.len(), 2);
+    service.delete_target(first.id, duplicate_id).await?;
+    migration.up(&manager).await?;
+    assert!(db.execute_raw(insert()).await.is_err());
+    assert_eq!(service.get_channel_detail(first.id).await?.targets[0].id, original.id);
     Ok(())
 }
 

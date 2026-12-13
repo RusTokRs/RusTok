@@ -21,7 +21,7 @@ pub enum ChannelError {
     InvalidTargetValue(String),
     #[error("channel resolution policy definition is invalid: {0}")]
     InvalidPolicyDefinition(String),
-    #[error("target `{1}` already exists for target type `{0}` in this tenant")]
+    #[error("target `{1}` already exists for target type `{0}` in its allowed scope")]
     TargetAlreadyExists(String, String),
     #[error("channel resolution policy set `{0}` already exists for this tenant")]
     PolicySetSlugAlreadyExists(String),

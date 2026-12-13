@@ -535,6 +535,43 @@ async fn direct_writes_enforce_default_activity_and_target_tenant_scope() {
 }
 
 #[tokio::test]
+async fn target_identity_migration_rejects_duplicates_without_deleting_data() {
+    let db = setup_channel_db().await;
+    let tenant = Uuid::new_v4();
+    seed_tenant(&db, tenant, "target-identity-migration").await;
+    let first = create_channel(&db, tenant, "first").await;
+    let second = create_channel(&db, tenant, "second").await;
+    let service = ChannelService::new(db.clone());
+    let input = || CreateChannelTargetInput {
+        target_type: "mobile_app".into(), value: "App.Example".into(),
+        is_primary: false, settings: None,
+    };
+    let original = service.add_target(first.id, input()).await.unwrap();
+    service.add_target(second.id, input()).await.unwrap();
+    assert!(matches!(service.add_target(first.id, input()).await, Err(ChannelError::TargetAlreadyExists(_, _))));
+    let duplicate_id = Uuid::new_v4();
+    let insert = || Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "INSERT INTO channel_targets (id, channel_id, tenant_id, target_type, value, is_primary)
+         VALUES (?, ?, ?, 'mobile_app', 'App.Example', FALSE)",
+        [duplicate_id.into(), first.id.into(), tenant.into()],
+    );
+    assert!(db.execute_raw(insert()).await.is_err());
+    let manager = SchemaManager::new(&db);
+    let migration = rustok_channel::migrations::migrations().into_iter()
+        .find(|migration| migration.name() == "m20261213_000018_unique_channel_target_identity")
+        .expect("target identity migration exists");
+    migration.down(&manager).await.unwrap();
+    db.execute_raw(insert()).await.unwrap();
+    assert!(migration.up(&manager).await.is_err());
+    assert_eq!(service.get_channel_detail(first.id).await.unwrap().targets.len(), 2);
+    service.delete_target(first.id, duplicate_id).await.unwrap();
+    migration.up(&manager).await.unwrap();
+    assert!(db.execute_raw(insert()).await.is_err());
+    assert_eq!(service.get_channel_detail(first.id).await.unwrap().targets[0].id, original.id);
+}
+
+#[tokio::test]
 async fn rule_tenant_scope_migration_round_trip() {
     let db = setup_channel_db().await;
     let tenant = Uuid::new_v4();
