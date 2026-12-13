@@ -157,8 +157,13 @@ pub fn ProductEditorPage(
             _ => document_storage_error.set(true),
         }
     });
+    let catalog_conflict = Signal::derive(move || {
+        document_scope.get().is_some_and(|scope| {
+            crate::transport::catalog_write::blocks_product(&scope).unwrap_or(true)
+        })
+    });
     let document_locked = Signal::derive(move || {
-        document_storage_error.get() || document_scope.get().is_none_or(|scope| {
+        catalog_conflict.get() || document_storage_error.get() || document_scope.get().is_none_or(|scope| {
             document_record.get().is_none_or(|record| {
                 !record.scope.same_identity(&scope) || record.state.blocks_new_write(is_new)
             })
@@ -188,6 +193,14 @@ pub fn ProductEditorPage(
     // Product state in edit mode
     let (loaded_product, set_loaded_product) = signal(Option::<ProductDetail>::None);
     let product_write_blocked = move || {
+        if catalog_conflict.get_untracked() {
+            set_error_msg.set(Some(if is_ru {
+                "Для товара есть незавершённая операция каталога. Сначала восстановите её в списке товаров."
+            } else {
+                "This Product has an unresolved catalog operation. Recover it in the catalog first."
+            }.into()));
+            return true;
+        }
         if document_locked.get_untracked() {
             set_error_msg.set(Some(document_pending_copy.get_value()));
             return true;
@@ -1260,6 +1273,11 @@ pub fn ProductEditorPage(
                 </div>
             </Show>
 
+            <Show when=move || catalog_conflict.get()>
+                <p role="alert" class="text-sm text-destructive">
+                    {if is_ru { "В каталоге есть незавершённая операция для этого товара либо недоступно её восстановление. Вернитесь в каталог." } else { "A catalog operation for this Product is unresolved or its recovery is unavailable. Return to the catalog." }}
+                </p>
+            </Show>
             // Explicit recovery stays outside every document/Variant/Media fieldset.
             <Show when=move || document_storage_error.get()>
                 <p role="alert" class="text-sm text-destructive">{move || document_recovery_copy.get_value()}</p>

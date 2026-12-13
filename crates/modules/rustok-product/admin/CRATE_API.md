@@ -155,3 +155,16 @@ from new-write admission and remains available when Product GET fails. The
 `document_recovery` marker detects missing storage; grid status/delete recovery
 and cross-tab coordination remain outside this source cutover. No backend API,
 new migration or runtime evidence is introduced.
+
+## Mounted catalog status/delete recovery
+
+`core/catalog_write.rs` owns bounded ordered batches and one-way per-item
+settlement, independent of list selection. `transport/catalog_write.rs` uses the
+existing Product lifecycle GraphQL commands with explicit immutable per-item
+keys. The mounted grid persists each terminal response only after verifying the
+original auth scope and predecessor; unknown outcomes stop the suffix. A batch
+is a sequence of independent owner commands, not a transaction. The shared
+journal's detached reads only fence new sibling operations in the same browser
+tab. The mounted editor reciprocally checks pending catalog targets. No cross-tab
+coordination or optimistic grid status/delete revision is added. Next.js grid
+bulk parity and runtime verification remain open.

@@ -137,6 +137,49 @@ pub(crate) fn load<S: JournalState>(
     }
 }
 
+/// Read-only sibling admission across routes. A missing record is not initialized;
+/// this is not authority to replay or settle another document's journal.
+pub(crate) fn read_detached<S: JournalState>(
+    _scope: &S::Scope,
+) -> Result<Option<WriteJournal<S>>, WriteJournalError> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        storage()?
+            .get_item(&_scope.storage_key::<S>())
+            .map_err(|_| WriteJournalError::Unavailable)?
+            .map(|raw| WriteJournal::<S>::decode(&raw, _scope))
+            .transpose()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        Err(WriteJournalError::Unavailable)
+    }
+}
+
+/// A catalog filter or pagination navigation may omit the query annotation.
+/// Reattach only the exact existing predecessor, never mint replacement evidence.
+pub(crate) fn verify_or_attach<S: JournalState>(
+    _expected: &WriteJournal<S>,
+) -> Result<(), WriteJournalError> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        validate_scope_document::<S>(&_expected.scope)?;
+        if read_detached::<S>(&_expected.scope)?.as_ref() != Some(_expected) {
+            return Err(WriteJournalError::Changed);
+        }
+        match document_marker::<S>()? {
+            Some(marker) if marker != _expected.document_intent => return Err(WriteJournalError::Changed),
+            None => attach_marker(_expected)?,
+            _ => {}
+        }
+        verify(_expected)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        Err(WriteJournalError::Unavailable)
+    }
+}
+
 /// Read only: never initialize a missing predecessor or silently replace a document marker.
 pub(crate) fn read<S: JournalState>(
     _scope: &S::Scope,

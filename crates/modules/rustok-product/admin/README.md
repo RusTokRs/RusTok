@@ -141,8 +141,8 @@ retirement while stock, reservations or historical Inventory references remain. 
 only merges acknowledged variants/axes; it does not rebase dirty document controls, and it moves
 the separate SKU editor to a surviving variant only when its exact target was retired. Persisted-axis
 writes are blocked while the category is dirty. The mounted Product document and the
-specialized editor sections now use per-tab durable browser journals; standalone grid
-status/deletion helpers still retain retry identity only in memory.
+specialized editor sections and mounted grid status/deletion actions now use per-tab
+durable browser journals; the unmounted catalog reference retains memory-only helpers.
 
 `core/variant_axes.rs`, `ui/variant_axes.rs` and the selected native/GraphQL adapters now own
 existing-axis preview/full-tuple correction/CAS in source. Localized recovery controls persist
@@ -175,7 +175,7 @@ See [standalone semantics and unexecuted gates](../docs/variant-axis-reconfigura
 This continuation has no Rust compilation or mounted execution evidence and no tests were run.
 Axes, standalone SKU creation, existing-row Variant update/delete, dictionary definition
 lifecycle, Media and the mounted Product document have durable Leptos browser recovery
-in source; standalone grid status/delete and reference CRUD helpers remain memory-only.
+in source, as do mounted grid status/delete batches; reference CRUD helpers remain memory-only.
 Product create/update and remaining CRUD still use
 `transport/product_lifecycle_graphql.rs`; this is not a general native CRUD cutover. Unsubmitted
 local drafts/filters are not durable pending commands. Localization of other initial/schema
@@ -327,7 +327,36 @@ storage settlement. Recovery of an edit refreshes the document projection; a
 confirmed create retains the returned Product UUID before navigation, and the
 new route offers Open created Product or an explicit fresh intent rather than
 creating a duplicate. The journal is per-tab; no cross-tab or cross-client
-serialization, unsubmitted draft persistence or grid lifecycle recovery is claimed.
-The older process-local grid and reference helpers remain for those paths.
+serialization or unsubmitted draft persistence is claimed.
+The grid lifecycle journal below covers the mounted catalog separately; older process-local
+helpers remain for the unmounted reference composition.
 Source regressions are authored; compilation, tests and browser/receipt execution
 remain unverified.
+
+### Durable catalog lifecycle batches (source only)
+
+The mounted Leptos catalog sends single and selected-row status changes/deletion
+through a single tenant/actor-scoped `CatalogWriteRecord` using the shared bounded
+browser journal and `catalog_recovery` query marker. Up to 256 distinct canonical
+Product IDs and a separate caller UUID for each item are frozen before the first
+owner request. Each confirmed or definitively rejected item is readback-persisted
+before dispatching the next. An unknown reply (including delete returning false,
+a mismatched status or Product ID) stops the batch; explicit resume uses only the
+first pending item's original key and continues the saved suffix. Confirmed and
+rejected items are never resent. Counts and rejected IDs remain visible even when
+the catalog read fails or the original selection is gone. The existing owner
+GraphQL status/delete contract is unchanged: the batch is not atomic and no new
+optimistic revision condition is introduced for these grid commands.
+
+An exact detached journal read fences new catalog commands against unresolved
+editor document, Media, Axes and Variant writes for the selected Product, and
+new editor commands against pending catalog items in the same tab. Detached reads
+never authorize replay or initialize missing records. Explicit recovery of an
+existing attempt does not depend on the sibling admission fence. Authentication
+and exact predecessor checks run before terminal settlement; filter navigation
+may reattach only a matching persisted catalog marker. This is not cross-tab,
+cross-client, or server-side mutual exclusion. Next.js currently exposes status
+and deletion in the document editor, not equivalent grid bulk actions; feature
+parity for the grid remains open. The reference composition is not expanded.
+Rust regressions and source guards are authored; compilation, tests, browser
+replay and gatekeeper remain unexecuted.

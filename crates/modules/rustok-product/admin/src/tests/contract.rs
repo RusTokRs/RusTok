@@ -116,3 +116,27 @@ fn mounted_document_save_and_retry_share_immutable_owner_gateway() {
     assert!(send.contains("product_lifecycle_graphql::update_product("));
     assert!(!send.contains("write_journal::store("));
 }
+
+#[test]
+fn catalog_quick_and_bulk_actions_share_the_durable_serial_dispatch() {
+    let grid = include_str!("../ui/product_grid.rs");
+    let transport = include_str!("../transport/catalog_write.rs");
+    let editor = include_str!("../ui/product_editor.rs");
+    assert!(grid.contains("catalog_write::prepare(&saved, operation, ids, scope.locale)"));
+    assert!(grid.contains("start_batch.run((CatalogOperation::Delete, vec![id]))"));
+    assert!(grid.contains("start_batch.run((CatalogOperation::Delete, selection.get_untracked().to_vec()))"));
+    assert!(grid.contains("start_batch.run((operation, vec![id]))"));
+    assert!(grid.contains("start_batch.run((operation, selection.get_untracked().to_vec()))"));
+    assert!(grid.contains("on:click=retry_batch"));
+    assert!(!grid.contains("catalog_transport::delete_product("));
+    assert!(!grid.contains("catalog_transport::change_product_status("));
+    let loop_body = grid.split_once("while pending.state.is_pending()").unwrap().1;
+    let fence = loop_body.find("if !current()").unwrap();
+    let send = loop_body.find("catalog_write::send_next(").unwrap();
+    let store = loop_body.find("write_journal::store(&pending, &settled)").unwrap();
+    let advance = loop_body.find("pending = settled").unwrap();
+    assert!(fence < send && send < store && store < advance);
+    assert!(transport.contains("Ok(false) => Ok(CatalogItemOutcome::Unknown"));
+    assert!(grid.contains("catalog_write::editor_pending(&scope, id)"));
+    assert!(editor.contains("catalog_write::blocks_product(&scope)"));
+}

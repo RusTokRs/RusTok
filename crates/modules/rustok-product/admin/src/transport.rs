@@ -27,6 +27,7 @@ pub(crate) mod write_journal;
 
 pub(crate) mod media_write;
 pub(crate) mod document_write;
+pub(crate) mod catalog_write;
 
 use crate::model::{
     BindCategoryAttributeDraft, BindSchemaAttributeDraft, CatalogCategoryDraft,

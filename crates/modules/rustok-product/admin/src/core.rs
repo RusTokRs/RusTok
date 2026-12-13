@@ -1,4 +1,5 @@
 pub(crate) mod attribute_lifecycle;
+pub(crate) mod catalog_write;
 pub(crate) mod combinations;
 pub(crate) mod document_write;
 pub(crate) mod initial_catalog;

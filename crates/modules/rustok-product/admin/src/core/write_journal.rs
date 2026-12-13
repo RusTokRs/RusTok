@@ -96,6 +96,7 @@ pub(crate) enum RecoveryQueryKey {
     VariantMutation,
     Media,
     Document,
+    Catalog,
     AttributeDefinition,
 }
 
@@ -107,6 +108,7 @@ impl RecoveryQueryKey {
             Self::VariantMutation => "variant_mutation_recovery",
             Self::Media => "media_recovery",
             Self::Document => "document_recovery",
+            Self::Catalog => "catalog_recovery",
             Self::AttributeDefinition => "attribute_recovery",
         }
     }

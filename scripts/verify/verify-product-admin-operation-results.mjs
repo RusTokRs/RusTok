@@ -196,43 +196,32 @@ assert(
   `${editorPath}: every lifecycle failure path must set the editor error surface`
 );
 
-// 3. The mounted grid reports bulk and quick mutations.
-assertContains(
-  grid,
-  'The status was not changed for {failed} of {total} products: {err}',
-  `${gridPath}: bulk status failures must be reported with the affected count`
-);
-assertContains(
-  grid,
-  '{failed} of {total} products were not deleted: {err}',
-  `${gridPath}: bulk delete failures must be reported with the affected count`
-);
-assertContains(
-  grid,
-  'The product status was not changed: {err}',
-  `${gridPath}: a quick status change failure must reach the operator`
-);
-assertContains(
-  grid,
-  'The product was not deleted: {err}',
-  `${gridPath}: a quick delete failure must reach the operator`
-);
-assertCount(
-  grid,
-  'Failed to authenticate bootstrap',
-  2,
-  `${gridPath}: bulk operations must report a failed bootstrap instead of returning silently`
-);
-assertCount(
-  grid,
-  '<Show when=move || error_msg.get().is_some()>',
-  1,
-  `${gridPath}: the grid must keep exactly one error surface`
-);
-assert(
-  (grid.match(/set_error_msg\.set\(/g) ?? []).length >= 8,
-  `${gridPath}: bulk and quick failure paths must set the grid error surface`
-);
+// 3. The mounted grid journals bulk and quick mutations and reports each outcome.
+const catalogWrite = readRepo('crates/modules/rustok-product/admin/src/transport/catalog_write.rs');
+for (const marker of [
+  'catalog_write::prepare(&saved, operation, ids, scope.locale)',
+  'catalog_write::send_next(tok.clone(), ten.clone(), &pending).await',
+  'write_journal::store(&pending, &settled)',
+  'Confirmed: {confirmed}; rejected: {rejected}; pending: {pending}',
+  'on:click=retry_batch',
+  'catalog_write::editor_pending(&scope, id)'
+]) {
+  assertContains(grid, marker, `${gridPath}: catalog recovery missing ${marker}`);
+}
+for (const marker of [
+  'product_lifecycle_graphql::change_product_status(',
+  'product_lifecycle_graphql::delete_product(',
+  'let key = item.key.to_string()',
+  'Ok(false) => Ok(CatalogItemOutcome::Unknown',
+  'extensions.retryable == Some(false)'
+]) {
+  assertContains(catalogWrite, marker, `catalog owner gateway: missing ${marker}`);
+}
+assertAbsent(grid, 'catalog_transport::delete_product(', `${gridPath}: unjournaled delete`);
+assertAbsent(grid, 'catalog_transport::change_product_status(', `${gridPath}: unjournaled status`);
+assertCount(grid, '<Show when=move || error_msg.get().is_some()>', 1,
+  `${gridPath}: the grid must keep exactly one command error surface`);
+assertContains(editor, 'catalog_write::blocks_product(&scope)', `${editorPath}: pending catalog target must fence new editor writes`);
 
 // 4. The mounted surface composes every read and write through the canonical
 //    transport facade, and the typed attribute editor is mounted on the editor
