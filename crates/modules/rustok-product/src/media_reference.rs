@@ -738,18 +738,35 @@ impl CatalogService {
             legacy_images_remaining: true,
         };
         for image in images {
+            // The page is only a candidate snapshot. Avoid recreating a hold
+            // for a relation that was already removed while processing earlier
+            // candidates. A deletion racing the retain itself remains possible.
+            let still_live = product_image::Entity::find_by_id(image.id)
+                .filter(product_image::Column::ProductId.eq(image.product_id))
+                .filter(product_image::Column::MediaId.eq(image.media_id))
+                .inner_join(product::Entity)
+                .filter(product::Column::TenantId.eq(tenant_id))
+                .one(&self.db)
+                .await?
+                .is_some();
+            if !still_live {
+                tracing::warn!(image_id = %image.id, "Product Media backfill candidate no longer matches");
+                report.failed.push(image.id);
+                continue;
+            }
             match port.retain(context.clone(), image.media_id, image.id).await {
                 Ok(()) => {
                     // The FK refuses a marker if the relation was concurrently
                     // deleted. The conservative retained orphan is only diagnosed.
-                    if self
+                    match self
                         .mark_image_media_provisioned(&self.db, tenant_id, image.id)
                         .await
-                        .is_ok()
                     {
-                        report.retained += 1;
-                    } else {
-                        report.failed.push(image.id);
+                        Ok(()) => report.retained += 1,
+                        Err(error) => {
+                            tracing::warn!(%error, image_id = %image.id, "Product Media coverage write failed");
+                            report.failed.push(image.id);
+                        }
                     }
                 }
                 Err(error) => {

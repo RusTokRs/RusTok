@@ -451,6 +451,7 @@ impl CatalogService {
         let images = entities::product_image::Entity::find()
             .filter(entities::product_image::Column::ProductId.eq(product_id))
             .order_by_asc(entities::product_image::Column::Position)
+            .order_by_asc(entities::product_image::Column::Id)
             .all(&self.db)
             .await?;
         let mut image_translations =
@@ -501,6 +502,7 @@ impl CatalogService {
         let images = entities::product_image::Entity::find()
             .filter(entities::product_image::Column::ProductId.is_in(loaded_ids))
             .order_by_asc(entities::product_image::Column::Position)
+            .order_by_asc(entities::product_image::Column::Id)
             .all(&self.db)
             .await?;
         let mut image_translations =
@@ -796,6 +798,7 @@ impl CatalogService {
                     entities::product_image::Entity::find()
                         .filter(entities::product_image::Column::ProductId.eq(product_id))
                         .order_by_asc(entities::product_image::Column::Position)
+                        .order_by_asc(entities::product_image::Column::Id)
                         .all(conn)
                         .await?,
                 )

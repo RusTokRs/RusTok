@@ -78,6 +78,11 @@ retries. Network payload claims are not a replacement for `TrustedMediaAuthority
   additionally refuses live image IDs and mismatched stored tenant provenance.
 - Diagnostic orphan observations never authorize release. In-flight retain, unknown
   commit, and a racing backfill can all legitimately produce conservative orphans.
+  Backfill rechecks each candidate's exact tenant-owned relation immediately before
+  retain, reports a disappeared candidate as failed, and logs coverage-write failures.
+  This reduces stale-page retains but does not create a distributed deletion fence.
+- Product detail, SEO (single and batch), storefront card selection, and image
+  mutations use the same ascending (position, image UUID) order, including legacy ties.
 
 ## Operator HTTP contract
 
