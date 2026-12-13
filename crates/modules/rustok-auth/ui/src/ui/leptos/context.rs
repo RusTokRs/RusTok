@@ -1127,17 +1127,16 @@ impl Default for AuthContext {
     }
 }
 
-#[component]
-pub fn AuthProvider(
-    children: Children,
-    #[prop(optional)] tenant_slug: Option<String>,
-) -> impl IntoView {
+/// Install the canonical lifecycle under the current Leptos Owner.
+/// Hosts composing disjoint roots in one WASM must retain that owner
+/// until every consumer has been disposed.
+pub fn provide_auth_context(tenant_slug: Option<String>) -> AuthContext {
     if let Some(parent) = use_context::<AuthContext>()
         && parent.can_reuse_for_tenant(tenant_slug.as_deref())
     {
         // The existing owner already supplies the signals, listener and
         // refresh timer. A nested view must not start a second lifecycle.
-        return children();
+        return parent;
     }
     let auth_context = AuthContext::for_request_tenant(tenant_slug);
     provide_context(auth_context.clone());
@@ -1219,12 +1218,45 @@ pub fn AuthProvider(
         );
     }
 
+    auth_context
+}
+
+#[component]
+pub fn AuthProvider(
+    children: Children,
+    #[prop(optional)] tenant_slug: Option<String>,
+) -> impl IntoView {
+    provide_auth_context(tenant_slug);
     children()
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disjoint_consumers_reuse_the_explicit_auth_owner() {
+        let root = Owner::new();
+        let auth = root.with(|| provide_auth_context(Some("shop".into())));
+        let first = Owner::new();
+        let second = Owner::new();
+        let a = first.with(|| {
+            provide_context(auth.clone());
+            provide_auth_context(Some("shop".into()))
+        });
+        let b = second.with(|| {
+            provide_context(auth.clone());
+            provide_auth_context(Some("shop".into()))
+        });
+        auth.user_state.set(Some(user()));
+        assert_eq!(a.user().get_untracked(), Some(user()));
+        assert_eq!(b.user().get_untracked(), Some(user()));
+        first.cleanup();
+        assert_eq!(b.user().get_untracked(), Some(user()));
+        second.cleanup();
+        root.cleanup();
+        assert_eq!(auth.user().try_get_untracked(), None);
+    }
 
     #[test]
     fn compatible_nested_provider_reuses_owner_without_weakening_tenant_binding() {

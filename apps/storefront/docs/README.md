@@ -243,7 +243,17 @@ both Cart and Commerce, while a real enabled Product buyer mount still needs
 its quote controller even if Cart writes are disabled. Error and not-found
 documents have no admitted island policy. Both scripts also require their
 existing build features and a CSP nonce. This is host composition, not
-authorization; the combined-island single Auth owner remains open.
+authorization. When both asset features and both actual mounts are present,
+the host selects one combined WASM instance instead of two bootstraps.
+Build all three artifacts for a server with both asset features:
+`node apps/storefront/scripts/build-blog-comment-client.mjs`,
+`node apps/storefront/scripts/build-product-buyer-client.mjs`, and
+`node apps/storefront/scripts/build-combined-islands-client.mjs`.
+The combined artifact is required at server build time; single-feature
+deployments do not build it. The shared Leptos Owner owns the canonical
+AuthContext and outlives both independently mounted roots. Navigation retires
+both consumers before disposing the Auth owner. No JS credential bridge is used.
+Combined compilation and mounted browser verification are still pending.
 
 The public Product snapshot includes only resolved tenant slug, catalog and route state. One
 browser AuthProvider and Cart controller are mounted by the host; the Product owner receives that
@@ -281,7 +291,8 @@ Concurrent bootstrap calls share a single pending mount. Pagehide and external
 navigation retire the Blog owner, dispose its subscriptions and prevent late
 asset completion from remounting it; BFCache restore requests a fresh document.
 These are source-level changes with unrun bootstrap regressions, not mounted
-browser evidence. Blog and Cart/Product still have distinct WASM runtimes.
+browser evidence. Blog-only and buyer-only documents retain their independent
+WASM artifacts; combined documents use the shared owner described above.
 Mounted cookie restore, simultaneous Auth providers and browser write/reload
 verification are still required.
 The bounded, single-value query admission middleware runs before document Auth,

@@ -99,12 +99,9 @@ Expired access does not clear the retained lineage or imply refresh-cookie
 revocation. Source regression added; native/WASM checks and mounted expiry,
 refresh and logout verification have not been run.
 
-Blog discussion and Cart/Product SSR islands use separate feature-selected WASM
-bundles; their Rust memory is not shared. The existing origin epoch and
-document lease fence competing transitions but do not yet provide a common
-live projection across these bundles. Simultaneous startup and same-identity
-refresh must still be verified and resolved without introducing a second
-credential authority. Tenant-binding and Cart bearer-refusal source regressions
+Independent WASM instances have separate Rust memory. The origin epoch and
+document lease fence competing transitions without sharing credentials across
+those instances. Tenant-binding and Cart bearer-refusal source regressions
 are unrun.
 
 Compatible nested AuthProvider mounts inherit the existing owner and do not
@@ -114,10 +111,15 @@ already cleared scope. Deferred startup refuses a scope already changed by
 another action, and the periodic refresh skips stale or pending scopes.
 These source changes do not join distinct WASM instances.
 
-SSR host bootstrap selection now avoids starting Cart/Product solely because
-the generic shell has a Cart anchor: a Blog-only tenant does not need a second
-Auth provider. When both enabled surfaces actually mount, their independent
-WASM instances still compete under the existing fail-closed epoch contract.
+SSR host bootstrap selection avoids starting Cart/Product solely because
+the generic shell has a Cart anchor. When both enabled surfaces actually mount
+and both asset features are built, the combined Storefront WASM profile installs
+the canonical provider under one explicit Leptos Owner and injects its context
+into both roots. The host disposes both consumers before that owner; no bearer
+or user crosses a JS event or shared browser storage. Single-island documents
+retain independent bundles. This does not solve cross-tab restoration or
+arbitrary independent WASM instances. Compilation and mounted verification
+of the combined profile are unrun.
 
 Full host checks and mounted-provider verification remain open. Standalone state-machine tests do
 not prove the browser protocol. The Blog reference plan records earlier bounded package/WASM

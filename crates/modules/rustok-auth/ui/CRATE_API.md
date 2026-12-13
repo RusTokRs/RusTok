@@ -19,7 +19,8 @@ Leptos authentication context, protected route wrappers, BFF cookie management, 
 - `session_id_from_access_token(token: &str) -> Option<String>`: Unverified payload parser extracting a session identifier; it is not authentication or a CSRF secret.
 
 ### Components
-- `AuthProvider(children, tenant_slug?)`: canonical context provider. An optional resolved host tenant binds only missing public tenant metadata; foreign saved tenants refuse. A nested mount with no new binding or the same explicit binding inherits its existing owner rather than starting another lifecycle; different explicit bindings are independently refused or validated. Separate WASM instances still require coordinated host composition.
+- `provide_auth_context(tenant_slug: Option<String>) -> AuthContext`: installs or reuses the canonical lifecycle in the current Leptos Owner. Host composition of disjoint mount roots in one WASM instance must retain that owner until every consumer is disposed; inject the same returned context, not a second provider.
+- `AuthProvider(children, tenant_slug?)`: canonical context provider. An optional resolved host tenant binds only missing public tenant metadata; foreign saved tenants refuse. A nested mount with no new binding or the same explicit binding inherits its existing owner rather than starting another lifecycle; different explicit bindings are independently refused or validated. Separate WASM instances still require coordinated host composition; the combined Storefront profile uses one instance.
 - `RequireAuth`: component wrapper requiring an authenticated session before rendering children.
 - `ProtectedRoute(fallback)`: mounts private route views only in the
   `Admitted` state. The host renders all other `ProtectedRouteStatus` values

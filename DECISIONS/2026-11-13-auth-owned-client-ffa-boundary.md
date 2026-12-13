@@ -38,6 +38,12 @@ correct CSR, hydrate or SSR features.
 ## Invariants
 
 - There is one Auth client provider implementation and one shared value contract.
+- A Storefront document requiring both Blog and Cart/Product islands selects
+  one combined feature-selected WASM artifact when both asset features are built.
+  Separate roots receive the same Rust context; single-island documents keep
+  independent artifacts. The host disposes consumers before the Auth owner.
+  No token or identity is transported between WASM instances. This source
+  implementation still requires combined build and mounted evidence.
 - Cookie/session wire names and native and GraphQL/cookie paths are preserved.
 - A client scope or unverified JWT payload is never server authorization.
 - The prior HttpOnly, CSRF, and production cookie-security targets remain in force.
