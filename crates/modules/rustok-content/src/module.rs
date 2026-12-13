@@ -41,6 +41,16 @@ impl RusToKModule for ContentModule {
         HealthStatus::Healthy
     }
 
+    fn register_runtime_extensions(
+        &self,
+        extensions: &mut rustok_core::ModuleRuntimeExtensions,
+    ) -> rustok_core::Result<()> {
+        extensions.insert(rustok_core::search_projection::ContentSearchConsistencyPort(
+            std::sync::Arc::new(crate::search_consistency::SearchConsistencyReader),
+        ));
+        Ok(())
+    }
+
     fn permissions(&self) -> Vec<Permission> {
         vec![
             Permission::new(Resource::ForumTopics, Action::Create),

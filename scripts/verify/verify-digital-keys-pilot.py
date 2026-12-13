@@ -67,11 +67,13 @@ EXTRA_SCHEMA_ONLY_CRATES = {
 
 
 PILOT_EXCLUDED_CRATES = {
-    "rhai", "rustok-ai", "rustok-ai-alloy", "aws-sdk-secretsmanager", "aws-sdk-sso", "aws-sdk-ssooidc",
+    "alloy", "rustok-taxonomy", "rhai", "rustok-ai", "rustok-ai-alloy", "aws-sdk-secretsmanager", "aws-sdk-sso", "aws-sdk-ssooidc",
     "azure_security_keyvault_secrets", "google-cloud-secretmanager-v1",
     "leptos", "leptos_axum", "rustok-index-admin", "rustok-admin", "rustok-storefront",
-    "rustok-blog", "rustok-comments", "rustok-forum", "rustok-marketplace-allocation", "rustok-marketplace-balance", "rustok-marketplace-commission",
+    "rustok-cart", "rustok-commerce", "rustok-fulfillment", "rustok-inventory", "rustok-order", "rustok-payment",
+    "rustok-blog", "rustok-comments", "rustok-content", "rustok-forms", "rustok-forum", "rustok-marketplace-allocation", "rustok-marketplace-balance", "rustok-marketplace-commission",
     "rustok-marketplace-listing", "rustok-marketplace-payout", "rustok-marketplace-seller",
+    "rustok-customer", "rustok-region", "rustok-profiles", "rustok-social-graph", "rustok-pricing", "rustok-product", "rustok-product-bundles",
     "rustok-mcp", "rustok-moderation", "rustok-navigation", "rustok-pages", "rustok-product-relations", "rustok-seo", "rustok-workflow",
 }
 
@@ -96,7 +98,8 @@ def optional_graph_violations(edges, env):
     for line in edges:
         package, _, active = line.partition("|")
         crate = package.split(" ", 1)[0]
-        if crate in PILOT_EXCLUDED_CRATES:
+        if crate in PILOT_EXCLUDED_CRATES or (
+                crate in {"rustok-media", "rustok-accounting"} and crate not in selected):
             violations.add(f"{crate}: outside the two pilot server compositions")
         active = active.removesuffix(" (*)")
         active_features = set(filter(None, active.split(",")))
@@ -578,21 +581,47 @@ def pilot_environment(work, config, jwt, password):
 
 def check_scoped_schema(pg_bin, work, db, profile):
     excluded = (
-        "ai", "blog", "comments", "forum", "marketplace_allocation", "marketplace_balance", "marketplace_commission",
+        "ai", "alloy", "blog", "comments", "content", "customer", "forms", "forum", "region",
+        "cart", "commerce", "fulfillment", "inventory", "order", "payment", "marketplace_allocation", "marketplace_balance", "marketplace_commission",
         "marketplace_listing", "marketplace_payout", "marketplace_seller",
-        "mcp", "moderation", "navigation", "pages", "product_relations", "seo", "workflow",
+        "mcp", "moderation", "navigation", "pages", "pricing", "product", "product_bundles", "product_relations", "profiles", "seo", "social_graph", "taxonomy", "workflow",
     )
-    digest = sha256(",".join(excluded).encode("ascii")).hexdigest()
+    require(profile in MANIFESTS, f"unknown schema profile {profile}")
+    expectation = "NULL" if profile == "core" else "NOT NULL"
+    if profile == "core":
+        excluded += ("accounting", "media")
+    digest = sha256(",".join(sorted(excluded)).encode("ascii")).hexdigest()
     binding = f"m20250101_000000_bind_standard_scope_{digest}"
     observed = pilot_sql(pg_bin, work, db, profile, f"""
-        SELECT to_regclass('public.nodes') IS NOT NULL
-           AND to_regclass('public.node_translations') IS NOT NULL
+        SELECT to_regclass('public.media_assets') IS {expectation}
+           AND to_regclass('public.accounting_journal_transactions') IS {expectation}
+           AND to_regclass('public.carts') IS NULL
+           AND to_regclass('public.checkout_operations') IS NULL
+           AND to_regclass('public.customers') IS NULL
+           AND to_regclass('public.regions') IS NULL
+           AND to_regclass('public.region_translations') IS NULL
+           AND to_regclass('public.profiles') IS NULL
+           AND to_regclass('public.profile_translations') IS NULL
+           AND to_regclass('public.social_graph_relations') IS NULL
+           AND to_regclass('public.social_graph_index_source_completions') IS NULL
+           AND to_regclass('public.fulfillments') IS NULL
+           AND to_regclass('public.inventory_items') IS NULL
+           AND to_regclass('public.orders') IS NULL
+           AND to_regclass('public.order_field_definitions') IS NULL
+           AND to_regclass('public.payment_collections') IS NULL
+           AND to_regclass('public.nodes') IS NULL
+           AND to_regclass('public.scripts') IS NULL
+           AND to_regclass('public.script_executions') IS NULL
+           AND to_regclass('public.taxonomy_terms') IS NULL
+           AND to_regclass('public.node_translations') IS NULL
+           AND to_regtype('public.content_status_enum') IS NULL
            AND to_regclass('public.ai_provider_profiles') IS NULL
            AND to_regclass('public.ai_chat_sessions') IS NULL
            AND to_regclass('public.ai_structured_executions') IS NULL
            AND to_regclass('public.blog_posts') IS NULL
            AND to_regclass('public.blog_post_routes') IS NULL
            AND to_regclass('public.blog_comments_tcp_delegation_schedule_state') IS NULL
+           AND to_regclass('public.form_submissions') IS NULL
            AND to_regclass('public.forum_topics') IS NULL
            AND to_regclass('public.forum_replies') IS NULL
            AND to_regclass('public.topic_field_definitions') IS NULL
@@ -613,6 +642,10 @@ def check_scoped_schema(pg_bin, work, db, profile):
            AND to_regclass('public.moderation_cases') IS NULL
            AND to_regclass('public.moderation_application_operations') IS NULL
            AND to_regclass('public.workflows') IS NULL
+           AND to_regclass('public.products') IS NULL
+           AND to_regclass('public.prices') IS NULL
+           AND to_regclass('public.product_bundle_items') IS NULL
+           AND to_regclass('public.product_field_definitions') IS NULL
            AND to_regclass('public.product_relations') IS NULL
            AND to_regclass('public.menus') IS NULL
            AND to_regclass('public.menu_items') IS NULL

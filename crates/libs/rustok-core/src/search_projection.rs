@@ -175,6 +175,67 @@ pub trait SearchProjectionSource: Send + Sync {
     }
 }
 
+/// Ordered identity of one expected index entry, including non-public entries.
+/// Ordering is UUID then locale bytes, matching PostgreSQL's C collation.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct SearchConsistencyKey {
+    pub document_id: Uuid,
+    pub locale: String,
+}
+
+#[derive(Clone, Debug, sea_orm::FromQueryResult)]
+pub struct SearchConsistencyEntry {
+    pub document_id: Uuid,
+    pub locale: String,
+    pub source_module: String,
+    pub status: String,
+    pub title: String,
+    pub updated_at: DateTime<Utc>,
+}
+
+impl SearchConsistencyEntry {
+    pub fn key(&self) -> SearchConsistencyKey {
+        SearchConsistencyKey {
+            document_id: self.document_id,
+            locale: self.locale.clone(),
+        }
+    }
+}
+
+/// Operator-only evidence, distinct from discovery. Private or draft rows
+/// ordinarily indexed by the owner must participate in consistency checks.
+/// The caller controls one shared read snapshot; adapters never open a
+/// second connection or read Search-owned relations.
+#[async_trait]
+pub trait SearchConsistencyReadPort: Send + Sync {
+    /// Return at most `limit` entries, strictly ordered and after `after`.
+    /// An empty page is terminal.
+    async fn page(
+        &self,
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+        after: Option<&SearchConsistencyKey>,
+        limit: usize,
+    ) -> Result<Vec<SearchConsistencyEntry>>;
+
+    /// Distinct tenant IDs with source records. This preserves bootstrap
+    /// metrics for records that have not obtained a translated document yet.
+    async fn source_tenant_page(
+        &self,
+        _transaction: &DatabaseTransaction,
+        _after: Option<Uuid>,
+        _limit: usize,
+    ) -> Result<Vec<Uuid>> {
+        Err(Error::Internal("Search diagnostic source has no tenant inventory".into()))
+    }
+}
+
+#[derive(Clone)]
+pub struct ContentSearchConsistencyPort(pub Arc<dyn SearchConsistencyReadPort>);
+
+#[derive(Clone)]
+pub struct ProductSearchConsistencyPort(pub Arc<dyn SearchConsistencyReadPort>);
+
 /// Module-published factory. Registration needs no database handle; Search
 /// materializes the source later from the event-listener runtime database.
 pub trait SearchProjectionSourceFactory: Send + Sync {

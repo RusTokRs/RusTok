@@ -18,7 +18,7 @@ use crate::services::outbox_retention_worker::{
 };
 use rustok_api::HostAuthorityContext;
 use rustok_events_module::OutboxMetricsScrape;
-use sea_orm::{ConnectionTrait, DbBackend, Statement};
+use sea_orm::{AccessMode, ConnectionTrait, DbBackend, IsolationLevel, Statement, TransactionTrait};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -507,8 +507,41 @@ async fn render_search_metrics(ctx: &ServerRuntimeContext) -> String {
     let backend = ctx.db().get_database_backend();
     let stmt = Statement::from_string(backend, search_metrics_snapshot_query(backend).to_string());
 
-    match ctx.db().query_one_raw(stmt).await {
-        Ok(Some(row)) => {
+    let snapshot = async {
+        let tx = if backend == DbBackend::Postgres {
+            ctx.db()
+                .begin_with_config(Some(IsolationLevel::RepeatableRead), Some(AccessMode::ReadOnly))
+                .await?
+        } else {
+            ctx.db().begin().await?
+        };
+        let row = tx.query_one_raw(stmt).await?;
+        let extensions = ctx.shared_get::<Arc<rustok_core::ModuleRuntimeExtensions>>();
+        let pending = if let Some(extensions) = extensions {
+            match rustok_search::SearchDiagnosticsService::bootstrap_pending_tenants(
+                &tx, extensions.as_ref(),
+            ).await {
+                Ok(count) => Some(count),
+                Err(error) => {
+                    warn!(%error, "failed to collect Search bootstrap pending metric");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        if pending.is_some() {
+            tx.commit().await?;
+        } else {
+            // Preserve the Search-owned metrics already read, even if an owner
+            // query failed and PostgreSQL aborted the transaction.
+            tx.rollback().await?;
+        }
+        Ok::<_, sea_orm::DbErr>((row, pending))
+    }.await;
+
+    match snapshot {
+        Ok((Some(row), pending)) => {
             let mut values = [
                 row.try_get::<i64>("", "total_documents")
                     .ok()
@@ -525,9 +558,7 @@ async fn render_search_metrics(ctx: &ServerRuntimeContext) -> String {
                 row.try_get::<i64>("", "lagging_tenants")
                     .ok()
                     .map(|value| value.max(0)),
-                row.try_get::<i64>("", "bootstrap_pending_tenants")
-                    .ok()
-                    .map(|value| value.max(0)),
+                pending,
                 row.try_get::<i64>("", "max_lag_seconds")
                     .ok()
                     .map(|value| value.max(0)),
@@ -557,7 +588,7 @@ async fn render_search_metrics(ctx: &ServerRuntimeContext) -> String {
                 max_lag_seconds = format_metric_i64(values[6]),
             )
         }
-        Ok(None) => {
+        Ok((None, _)) => {
             warn!("search metrics snapshot returned no row");
             search_metrics_unavailable_payload()
         }
@@ -578,11 +609,6 @@ fn search_metrics_snapshot_query(backend: DbBackend) -> &'static str {
             // SQLite parses timestamps at millisecond precision. Integer
             // milliseconds avoid julianday floating-point errors at half seconds.
             r#"
-            WITH source_tenants AS (
-                SELECT tenant_id FROM nodes WHERE deleted_at IS NULL
-                UNION
-                SELECT tenant_id FROM products
-            )
             SELECT
                 CAST(COUNT(*) AS INTEGER) AS total_documents,
                 COUNT(CASE
@@ -607,26 +633,12 @@ fn search_metrics_snapshot_query(backend: DbBackend) -> &'static str {
                         ),
                         0
                     ) AS INTEGER
-                ) AS max_lag_seconds,
-                (
-                    SELECT CAST(COUNT(*) AS INTEGER)
-                    FROM source_tenants st
-                    WHERE NOT EXISTS (
-                        SELECT 1
-                        FROM search_documents sd
-                        WHERE sd.tenant_id = st.tenant_id
-                    )
-                ) AS bootstrap_pending_tenants
+                ) AS max_lag_seconds
             FROM search_documents
             "#
         }
         _ => {
             r#"
-            WITH source_tenants AS (
-                SELECT tenant_id FROM nodes WHERE deleted_at IS NULL
-                UNION
-                SELECT tenant_id FROM products
-            )
             SELECT
                 COUNT(*)::bigint AS total_documents,
                 0::bigint AS invalid_timestamps,
@@ -634,16 +646,7 @@ fn search_metrics_snapshot_query(backend: DbBackend) -> &'static str {
                 COUNT(*) FILTER (WHERE indexed_at < updated_at)::bigint AS stale_documents,
                 COUNT(DISTINCT tenant_id)::bigint AS tenants_with_documents,
                 COUNT(DISTINCT tenant_id) FILTER (WHERE indexed_at < updated_at)::bigint AS lagging_tenants,
-                COALESCE(MAX(GREATEST(EXTRACT(EPOCH FROM (updated_at - indexed_at)), 0)), 0)::bigint AS max_lag_seconds,
-                (
-                    SELECT COUNT(*)::bigint
-                    FROM source_tenants st
-                    WHERE NOT EXISTS (
-                        SELECT 1
-                        FROM search_documents sd
-                        WHERE sd.tenant_id = st.tenant_id
-                    )
-                ) AS bootstrap_pending_tenants
+                COALESCE(MAX(GREATEST(EXTRACT(EPOCH FROM (updated_at - indexed_at)), 0)), 0)::bigint AS max_lag_seconds
             FROM search_documents
             "#
         }
@@ -1201,13 +1204,54 @@ mod tests {
             .await
             .expect("sqlite test database");
         for statement in [
-            "CREATE TABLE nodes (tenant_id TEXT, deleted_at TEXT)",
-            "CREATE TABLE products (tenant_id TEXT)",
             "CREATE TABLE search_documents (tenant_id TEXT, is_public BOOLEAN, indexed_at TEXT, updated_at TEXT)",
         ] {
             db.execute_unprepared(statement).await.expect("test schema");
         }
-        ServerRuntimeContext::new(db, crate::common::settings::RustokSettings::default())
+        let ctx = ServerRuntimeContext::new(db, crate::common::settings::RustokSettings::default());
+        set_search_metrics_sources(&ctx, None, None);
+        ctx
+    }
+
+    struct MetricsOwner(Vec<uuid::Uuid>);
+
+    #[async_trait::async_trait]
+    impl rustok_core::search_projection::SearchConsistencyReadPort for MetricsOwner {
+        async fn page(
+            &self, _tx: &sea_orm::DatabaseTransaction, _tenant: uuid::Uuid,
+            _after: Option<&rustok_core::search_projection::SearchConsistencyKey>, _limit: usize,
+        ) -> rustok_core::Result<Vec<rustok_core::search_projection::SearchConsistencyEntry>> {
+            unreachable!("bootstrap metrics must not scan individual documents")
+        }
+
+        async fn source_tenant_page(
+            &self, _tx: &sea_orm::DatabaseTransaction, after: Option<uuid::Uuid>, limit: usize,
+        ) -> rustok_core::Result<Vec<uuid::Uuid>> {
+            Ok(self.0.iter().copied()
+                .filter(|id| after.is_none_or(|after| *id > after))
+                .take(limit)
+                .collect())
+        }
+    }
+
+    fn set_search_metrics_sources(
+        ctx: &ServerRuntimeContext,
+        content: Option<Vec<uuid::Uuid>>,
+        product: Option<Vec<uuid::Uuid>>,
+    ) {
+        use rustok_core::search_projection::{ContentSearchConsistencyPort, ProductSearchConsistencyPort};
+        let mut extensions = rustok_core::ModuleRuntimeExtensions::default();
+        extensions.insert(rustok_search::SearchNativeProjectionScopes {
+            content: content.is_some(),
+            product: product.is_some(),
+        });
+        if let Some(ids) = content {
+            extensions.insert(ContentSearchConsistencyPort(std::sync::Arc::new(MetricsOwner(ids))));
+        }
+        if let Some(ids) = product {
+            extensions.insert(ProductSearchConsistencyPort(std::sync::Arc::new(MetricsOwner(ids))));
+        }
+        ctx.shared_insert(std::sync::Arc::new(extensions));
     }
 
     #[tokio::test]
@@ -1230,16 +1274,25 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn sqlite_empty_index_with_source_reports_bootstrap_pending() {
-        use sea_orm::ConnectionTrait;
-
+    async fn sqlite_missing_selected_source_marks_only_bootstrap_count_unknown() {
         let ctx = sqlite_search_metrics_fixture().await;
-        ctx.db()
-            .execute_unprepared(
-                "INSERT INTO nodes (tenant_id, deleted_at) VALUES ('bootstrap', NULL)",
-            )
-            .await
-            .unwrap();
+        let mut extensions = rustok_core::ModuleRuntimeExtensions::default();
+        extensions.insert(rustok_search::SearchNativeProjectionScopes {
+            content: true,
+            product: false,
+        });
+        ctx.shared_insert(std::sync::Arc::new(extensions));
+        let payload = super::render_search_metrics(&ctx).await;
+        assert!(payload.contains("rustok_search_metrics_collection_status 0\n"));
+        assert!(payload.contains("rustok_search_documents_total 0\n"));
+        assert!(payload.contains("rustok_search_bootstrap_pending_tenants_total NaN\n"));
+    }
+
+    #[tokio::test]
+    async fn sqlite_empty_index_with_source_reports_bootstrap_pending() {
+        let ctx = sqlite_search_metrics_fixture().await;
+        let tenant = uuid::Uuid::from_u128(1);
+        set_search_metrics_sources(&ctx, Some(vec![tenant]), Some(vec![tenant]));
         let payload = super::render_search_metrics(&ctx).await;
         assert!(payload.contains("rustok_search_metrics_collection_status 1\n"));
         assert!(payload.contains("rustok_search_documents_total 0\n"));
@@ -1252,13 +1305,13 @@ mod tests {
         use sea_orm::ConnectionTrait;
 
         let ctx = sqlite_search_metrics_fixture().await;
-        ctx.db().execute_unprepared(
-            "INSERT INTO nodes (tenant_id, deleted_at) VALUES ('indexed', NULL), ('bootstrap', NULL)",
-        ).await.unwrap();
+        let indexed = uuid::Uuid::from_u128(1);
+        let bootstrap = uuid::Uuid::from_u128(2);
+        set_search_metrics_sources(&ctx, Some(vec![indexed, bootstrap]), None);
         ctx.db().execute_unprepared(
             "INSERT INTO search_documents (tenant_id, is_public, indexed_at, updated_at) VALUES \
-             ('indexed', 1, '2024-01-01 00:00:00', '2024-01-01 00:00:10'), \
-             ('indexed', 0, '2024-01-01 00:00:10', '2024-01-01 00:00:10')",
+             (X'00000000000000000000000000000001', 1, '2024-01-01 00:00:00', '2024-01-01 00:00:10'), \
+             (X'00000000000000000000000000000001', 0, '2024-01-01 00:00:10', '2024-01-01 00:00:10')",
         ).await.unwrap();
         let payload = super::render_search_metrics(&ctx).await;
         for expected in [

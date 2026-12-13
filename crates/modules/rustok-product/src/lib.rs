@@ -207,6 +207,8 @@ pub use variant_translation_progress_target::ProductVariantTranslationTargetProv
 #[cfg(feature = "server")]
 pub mod module;
 #[cfg(feature = "server")]
+mod search_consistency;
+#[cfg(feature = "server")]
 pub use module::{ProductModule, ProductRuntimeSelected};
 
 #[cfg(test)]

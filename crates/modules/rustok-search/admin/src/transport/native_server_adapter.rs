@@ -69,6 +69,14 @@ impl SearchAdminRuntime {
         }
     }
 
+    fn diagnostics_extensions(
+        &self,
+    ) -> Result<std::sync::Arc<rustok_core::ModuleRuntimeExtensions>, ServerFnError> {
+        self.host
+            .shared_get::<std::sync::Arc<rustok_core::ModuleRuntimeExtensions>>()
+            .ok_or_else(|| ServerFnError::new("Search diagnostic sources are unavailable"))
+    }
+
     fn transactional_event_bus(
         &self,
     ) -> Result<rustok_core::events::TransactionalEventBus, ServerFnError> {
@@ -330,9 +338,12 @@ async fn search_admin_bootstrap_native() -> Result<SearchAdminBootstrap, ServerF
             rustok_search::SearchSettingsService::load_effective(&app_ctx.db, Some(tenant.id))
                 .await
                 .map_err(ServerFnError::new)?;
-        let diagnostics = rustok_search::SearchDiagnosticsService::snapshot(&app_ctx.db, tenant.id)
-            .await
-            .map_err(map_core_error)?;
+        let extensions = app_ctx.diagnostics_extensions()?;
+        let diagnostics = rustok_search::SearchDiagnosticsService::snapshot(
+            &app_ctx.db, tenant.id, extensions.as_ref(),
+        )
+        .await
+        .map_err(map_core_error)?;
 
         Ok(SearchAdminBootstrap {
             available_search_engines: module
@@ -563,10 +574,12 @@ async fn search_admin_consistency_issues_native(
 
         ensure_settings_read_permission(&auth, tenant.id)?;
 
+        let extensions = app_ctx.diagnostics_extensions()?;
         let rows = rustok_search::SearchDiagnosticsService::consistency_issues(
             &app_ctx.db,
             tenant.id,
             normalize_limit(limit, 25, 100),
+            extensions.as_ref(),
         )
         .await
         .map_err(map_core_error)?;

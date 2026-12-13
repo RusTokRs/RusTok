@@ -50,11 +50,13 @@ fn donor_specs() -> &'static [DonorSpec] {
             donor_table: "users",
             definition_table: "user_field_definitions",
         },
+        #[cfg(feature = "catalog-schema")]
         DonorSpec {
             entity_type: "product",
             donor_table: "products",
             definition_table: "product_field_definitions",
         },
+        #[cfg(feature = "checkout-schema")]
         DonorSpec {
             entity_type: "order",
             donor_table: "orders",

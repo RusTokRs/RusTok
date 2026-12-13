@@ -105,10 +105,12 @@ async fn search_admin_consistency_issues_native(
 
         ensure_settings_read_permission(&auth, tenant.id)?;
 
+        let extensions = app_ctx.diagnostics_extensions()?;
         let rows = rustok_search::SearchDiagnosticsService::consistency_issues(
             &app_ctx.db,
             tenant.id,
             normalize_limit(limit, 25, 100),
+            extensions.as_ref(),
         )
         .await
         .map_err(map_core_error)?;

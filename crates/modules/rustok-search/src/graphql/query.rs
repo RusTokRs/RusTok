@@ -172,7 +172,8 @@ impl SearchQueryRoot {
         let tenant = ctx.data::<TenantContext>()?;
         let tenant_id = resolve_tenant_scope(tenant, tenant_id)?;
 
-        let snapshot = SearchDiagnosticsService::snapshot(db, tenant_id)
+        let extensions = ctx.data::<std::sync::Arc<rustok_core::ModuleRuntimeExtensions>>()?;
+        let snapshot = SearchDiagnosticsService::snapshot(db, tenant_id, extensions.as_ref())
             .await
             .map_err(map_search_module_error)?;
 
@@ -216,10 +217,12 @@ impl SearchQueryRoot {
         let tenant = ctx.data::<TenantContext>()?;
         let tenant_id = resolve_tenant_scope(tenant, tenant_id)?;
 
+        let extensions = ctx.data::<std::sync::Arc<rustok_core::ModuleRuntimeExtensions>>()?;
         let rows = SearchDiagnosticsService::consistency_issues(
             db,
             tenant_id,
             limit.unwrap_or(25).clamp(1, 100) as usize,
+            extensions.as_ref(),
         )
         .await
         .map_err(map_search_module_error)?;

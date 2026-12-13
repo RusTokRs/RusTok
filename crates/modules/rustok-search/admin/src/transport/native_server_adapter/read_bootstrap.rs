@@ -20,9 +20,12 @@ async fn search_admin_bootstrap_native() -> Result<SearchAdminBootstrap, ServerF
             rustok_search::SearchSettingsService::load_effective(&app_ctx.db, Some(tenant.id))
                 .await
                 .map_err(ServerFnError::new)?;
-        let diagnostics = rustok_search::SearchDiagnosticsService::snapshot(&app_ctx.db, tenant.id)
-            .await
-            .map_err(map_core_error)?;
+        let extensions = app_ctx.diagnostics_extensions()?;
+        let diagnostics = rustok_search::SearchDiagnosticsService::snapshot(
+            &app_ctx.db, tenant.id, extensions.as_ref(),
+        )
+        .await
+        .map_err(map_core_error)?;
 
         Ok(SearchAdminBootstrap {
             available_search_engines: module

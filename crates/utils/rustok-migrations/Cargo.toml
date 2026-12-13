@@ -34,54 +34,47 @@ default = ["composition"]
 iggy-schema = ["composition"]
 # Keep the full historical plan for existing server/installer callers. A
 # narrower plan is selected explicitly, never by dropping journal entries.
-composition = ["composition-base", "ai-schema", "blog-schema", "comments-schema", "forum-schema", "marketplace-balance-schema", "marketplace-payout-schema", "mcp-schema", "moderation-schema", "navigation-schema", "pages-schema", "product-relations-schema", "seo-schema", "workflow-schema"]
+composition = ["composition-base", "accounting-schema", "ai-schema", "alloy-schema", "blog-schema", "catalog-schema", "checkout-schema", "comments-schema", "content-schema", "customer-schema", "forms-schema", "forum-schema", "marketplace-balance-schema", "marketplace-payout-schema", "mcp-schema", "media-schema", "moderation-schema", "navigation-schema", "pages-schema", "product-relations-schema", "profiles-schema", "region-schema", "seo-schema", "taxonomy-schema", "workflow-schema"]
+accounting-schema = ["composition-base", "dep:rustok-accounting"]
 ai-schema = ["composition-base", "dep:rustok-ai"]
-blog-schema = ["composition-base", "dep:rustok-blog"]
+alloy-schema = ["composition-base", "dep:alloy"]
+blog-schema = ["taxonomy-schema", "dep:rustok-blog"]
+catalog-schema = ["region-schema", "taxonomy-schema", "dep:rustok-product", "dep:rustok-product-bundles", "dep:rustok-pricing"]
+checkout-schema = ["catalog-schema", "customer-schema", "dep:rustok-cart", "dep:rustok-commerce", "dep:rustok-fulfillment", "dep:rustok-inventory", "dep:rustok-order", "dep:rustok-payment"]
 comments-schema = ["composition-base", "dep:rustok-comments"]
-forum-schema = ["composition-base", "dep:rustok-forum"]
+content-schema = ["composition-base", "dep:rustok-content"]
+customer-schema = ["composition-base", "dep:rustok-customer"]
+forms-schema = ["composition-base", "dep:rustok-forms"]
+forum-schema = ["taxonomy-schema", "dep:rustok-forum"]
 marketplace-seller-schema = ["composition-base", "dep:rustok-marketplace-seller"]
-marketplace-listing-schema = ["marketplace-seller-schema", "dep:rustok-marketplace-listing"]
-marketplace-allocation-schema = ["marketplace-listing-schema", "dep:rustok-marketplace-allocation"]
+marketplace-listing-schema = ["catalog-schema", "marketplace-seller-schema", "dep:rustok-marketplace-listing"]
+marketplace-allocation-schema = ["checkout-schema", "marketplace-listing-schema", "dep:rustok-marketplace-allocation"]
 marketplace-commission-schema = ["marketplace-allocation-schema", "dep:rustok-marketplace-commission"]
-marketplace-balance-schema = ["marketplace-commission-schema", "dep:rustok-marketplace-balance"]
+marketplace-balance-schema = ["accounting-schema", "marketplace-commission-schema", "dep:rustok-marketplace-balance"]
 marketplace-payout-schema = ["composition-base", "dep:rustok-marketplace-payout"]
 mcp-schema = ["composition-base", "dep:rustok-mcp"]
-moderation-schema = ["composition-base", "dep:rustok-moderation"]
+media-schema = ["composition-base", "dep:rustok-media"]
+moderation-schema = ["checkout-schema", "dep:rustok-moderation"]
 navigation-schema = ["composition-base", "dep:rustok-navigation"]
 pages-schema = ["composition-base", "dep:rustok-pages"]
-product-relations-schema = ["composition-base", "dep:rustok-product-relations"]
-seo-schema = ["composition-base", "dep:rustok-seo"]
+product-relations-schema = ["catalog-schema", "dep:rustok-product-relations"]
+profiles-schema = ["social-graph-schema", "taxonomy-schema", "dep:rustok-profiles"]
+region-schema = ["composition-base", "dep:rustok-region"]
+seo-schema = ["content-schema", "dep:rustok-seo"]
+social-graph-schema = ["composition-base", "dep:rustok-social-graph"]
+taxonomy-schema = ["composition-base", "dep:rustok-taxonomy"]
 workflow-schema = ["composition-base", "dep:rustok-workflow"]
 composition-base = [
-    "dep:rustok-content",
     "dep:rustok-api",
     "dep:rustok-modules",
     "dep:rustok-tenant",
-    "dep:alloy",
     "dep:flex",
     "dep:rustok-auth",
     "dep:rustok-rbac",
     "dep:rustok-channel",
-    "dep:rustok-cart",
-    "dep:rustok-customer",
-    "dep:rustok-product",
-    "dep:rustok-product-bundles",
-    "dep:rustok-region",
-    "dep:rustok-pricing",
-    "dep:rustok-inventory",
-    "dep:rustok-accounting",
-    "dep:rustok-order",
-    "dep:rustok-payment",
-    "dep:rustok-fulfillment",
-    "dep:rustok-commerce",
     "dep:rustok-digital-key",
-    "dep:rustok-forms",
     "dep:rustok-index",
     "dep:rustok-search",
-    "dep:rustok-taxonomy",
-    "dep:rustok-media",
-    "dep:rustok-profiles",
-    "dep:rustok-social-graph",
     "dep:rustok-translation",
     "dep:rustok-outbox",
     "dep:rustok-iggy-connector",
