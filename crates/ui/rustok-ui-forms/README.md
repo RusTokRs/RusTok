@@ -25,6 +25,7 @@ It acts as the single canonical source of truth for:
 - `FormState`: Owns `is_submitting: bool`, `is_success: bool`, `form_error: Option<String>`, `field_errors: Vec<FieldError>`.
 - `FormSubmissionStatus`: `Idle`, `Submitting`, `Success`, `Failure(String)`.
 - Constructors: `idle()`, `submitting()`, `success()`, `with_form_error()`, `with_field_errors()`.
+- A new submission clears previous errors; `set_field_errors()` replaces the previous form-level and field validation result. Mixed errors can be accumulated explicitly.
 - Transitions: `set_submitting()`, `set_submitted_success()`, `set_submitted_failure()`, `set_field_errors()`, `set_field_error()`, `add_field_error()`, `add_field_errors()`.
 - Queries: `submission_status()`, `is_valid()`, `is_success()`, `is_field_invalid()`, `field_error()`, `field_errors_for()`, `has_errors()`, `has_form_error()`, `has_field_errors()`, `error_count()`, `field_error_count()`, `first_error()`, `all_errors()`.
 - Mutators: `clear_field_error()`, `clear_form_error()`, `clear_errors()`, `reset()`, `retain_field_errors()`.

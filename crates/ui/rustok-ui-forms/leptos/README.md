@@ -32,6 +32,7 @@ Hidden fields (including owner-provided form tokens), textarea, color and range 
 also render their initial values in the document. Password and file values must not be
 serialized into HTML. Interactive controls combine explicit disabled conditions with the
 pending form state, including controls placed directly inside the form.
+A default `ResetButton` works natively in document mode; interactive button callbacks require hydration.
 Do not use document GET for secrets or mutations. Interactive reset cannot unlock a pending submit.
 
 ## Components
@@ -130,7 +131,12 @@ pub fn PostEditor() -> impl IntoView {
 `DynamicForm` requires a caller-owned `state` signal. The submit handler must transition it
 to success or failure when its work finishes; otherwise the double-submit guard keeps the form
 disabled. The `DynamicFormPayload` contains scalar `values` and typed multiple `selections`. Multiple
-selections render as checkbox groups and are validated by the shared schema. Reset clears selections.
+selections render as checkbox groups and are validated by the shared schema. Reset restores the
+mount-time scalar values (including defaults for missing fields) and ordered selections.
+Remount the form for a new record or a new reset baseline. A default `ResetButton` dispatches
+the native reset event to `Form.on_reset`; a button-local callback is an explicit alternative.
+Interactive reset is blocked during submission, and clears form errors and dirty tracking
+before invoking the owner callback.
 File fields remain unsupported: they display a limitation message, are disabled, and block submission;
 use dedicated controls and an owner-defined typed upload/selection flow instead.
 Leptos `values` and `selections` are optional writable signals.

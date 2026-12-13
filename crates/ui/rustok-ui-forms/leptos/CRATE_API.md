@@ -34,7 +34,7 @@
 - `FormRadioGroup`: Accessible radio group control.
 - `FormFileInput`: Browser-safe file input control.
 - `SubmitButton`: Lifecycle-aware submit button with spinner and double-submit guard.
-- `ResetButton`: Reset button clearing errors and dirty states.
+- `ResetButton`: Dispatches native reset to `Form.on_reset` by default; a supplied button-local callback opts into a separate button action. Interactive reset clears errors and dirty state before the callback and cannot unlock an in-flight submission.
 
 ### Public Types & Contexts
 - `FormContext`: Reactive context managing form lifecycle signals, dirty state, and field errors.

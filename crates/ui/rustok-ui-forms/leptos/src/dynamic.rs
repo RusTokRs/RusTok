@@ -452,34 +452,18 @@ pub fn DynamicForm(
     #[prop(optional, into)]
     class: String,
 ) -> impl IntoView {
-    let default_map = {
-        let mut map = HashMap::new();
-        for f in &schema.fields {
-            if f.is_multiple_select() {
-                continue;
-            }
-            if let Some(ref def) = f.default_value {
-                map.insert(f.name.clone(), def.clone());
-            } else if matches!(f.kind, FieldKind::Checkbox | FieldKind::Switch) {
-                map.insert(f.name.clone(), "false".to_string());
-            } else {
-                map.insert(f.name.clone(), String::new());
-            }
-        }
-        map
-    };
-
-    let local_values = if let Some(sig) = values {
-        sig.update(|m| {
-            for (k, v) in &default_map {
-                m.entry(k.clone()).or_insert_with(|| v.clone());
-            }
-        });
-        sig
+    let initial = schema.initial_dynamic_payload(DynamicFormPayload {
+        values: values.map(|signal| signal.get_untracked()).unwrap_or_default(),
+        selections: selections.map(|signal| signal.get_untracked()).unwrap_or_default(),
+    });
+    let local_values = if let Some(signal) = values {
+        signal.set(initial.values.clone());
+        signal
     } else {
-        RwSignal::new(default_map.clone())
+        RwSignal::new(initial.values.clone())
     };
-    let local_selections = selections.unwrap_or_else(|| RwSignal::new(HashMap::new()));
+    let local_selections = selections
+        .unwrap_or_else(|| RwSignal::new(initial.selections.clone()));
     let form_state = state;
 
     let handle_submit = {
@@ -491,10 +475,7 @@ pub fn DynamicForm(
             };
             let errors = schema.validate_dynamic_form(&current);
             if errors.is_empty() {
-                form_state.update(|s| {
-                    s.clear_errors();
-                    s.set_submitting();
-                });
+                form_state.update(|s| s.set_submitting());
                 on_submit.run(current);
             } else {
                 form_state.update(|s| s.set_field_errors(errors));
@@ -502,10 +483,9 @@ pub fn DynamicForm(
         })
     };
 
-    let initial_for_reset = default_map.clone();
-    let on_reset_btn = Callback::new(move |()| {
-        local_values.set(initial_for_reset.clone());
-        local_selections.set(HashMap::new());
+    let handle_reset = Callback::new(move |()| {
+        local_values.set(initial.values.clone());
+        local_selections.set(initial.selections.clone());
         if let Some(cb) = on_reset {
             cb.run(());
         }
@@ -542,7 +522,7 @@ pub fn DynamicForm(
             state=form_state
             dirty_tracker=dirty_tracker
             on_submit=handle_submit
-            on_reset=on_reset_btn
+            on_reset=handle_reset
             auto_submitting=false
             class=form_class
         >
@@ -556,7 +536,7 @@ pub fn DynamicForm(
             <div class="flex items-center gap-3 pt-4">
                 <SubmitButton submitting_text=submitting_txt>{submit_txt}</SubmitButton>
                 {show_reset.then(|| view! {
-                    <ResetButton on_reset=on_reset_btn>{reset_txt}</ResetButton>
+                    <ResetButton>{reset_txt}</ResetButton>
                 })}
             </div>
         </Form>

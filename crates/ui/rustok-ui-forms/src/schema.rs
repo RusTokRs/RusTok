@@ -100,6 +100,28 @@ impl FormSchema {
         self
     }
 
+    /// Fill missing scalar values with schema defaults without overwriting caller data.
+    ///
+    /// Multiple selections remain typed and retain their supplied order. The returned
+    /// payload is the initial snapshot for a mounted dynamic form and its reset action.
+    pub fn initial_dynamic_payload(&self, mut payload: DynamicFormPayload) -> DynamicFormPayload {
+        for field in &self.fields {
+            if field.is_multiple_select() {
+                continue;
+            }
+            payload.values.entry(field.name.clone()).or_insert_with(|| {
+                field.default_value.clone().unwrap_or_else(|| {
+                    if matches!(field.kind, FieldKind::Checkbox | FieldKind::Switch) {
+                        "false".to_string()
+                    } else {
+                        String::new()
+                    }
+                })
+            });
+        }
+        payload
+    }
+
     /// Find a field descriptor by name.
     pub fn get_field(&self, name: &str) -> Option<&FieldDescriptor> {
         self.fields.iter().find(|f| f.name == name)
@@ -483,5 +505,32 @@ mod tests {
         let errors = schema.validate_json(&json);
         assert_eq!(errors.len(), 1);
         assert_eq!(errors[0].field, "email");
+    }
+}
+
+#[cfg(test)]
+mod initial_payload_tests {
+    use super::*;
+
+    #[test]
+    fn initial_payload_preserves_saved_scalars_and_ordered_selections() {
+        let schema = FormSchema::new("edit")
+            .with_field(FieldDescriptor::new("title", FieldKind::Text))
+            .with_field(FieldDescriptor::new("enabled", FieldKind::Checkbox))
+            .with_field(FieldDescriptor::new("notes", FieldKind::Textarea));
+        let initial = schema.initial_dynamic_payload(DynamicFormPayload {
+            values: HashMap::from([("title".into(), "Saved title".into())]),
+            selections: HashMap::from([("tags".into(), vec!["b".into(), "a".into()])]),
+        });
+        assert_eq!(initial.values["title"], "Saved title");
+        assert_eq!(initial.values["enabled"], "false");
+        assert_eq!(initial.values["notes"], "");
+        assert_eq!(initial.selections["tags"], vec!["b", "a"]);
+        let mut edited = initial.clone();
+        edited.values.insert("title".into(), "Changed".into());
+        edited.selections.clear();
+        assert_ne!(edited, initial);
+        assert_eq!(initial.values["title"], "Saved title");
+        assert_eq!(initial.selections["tags"], vec!["b", "a"]);
     }
 }

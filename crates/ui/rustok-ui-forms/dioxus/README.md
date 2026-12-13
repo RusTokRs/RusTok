@@ -132,7 +132,12 @@ pub fn PostEditor() -> Element {
 `DynamicForm` requires a caller-owned `state` signal. The submit handler must transition it
 to success or failure when its work finishes; otherwise the double-submit guard keeps the form
 disabled. The `DynamicFormPayload` contains scalar `values` and typed multiple `selections`. Multiple
-selections render as checkbox groups and are validated by the shared schema. Reset clears selections.
+selections render as checkbox groups and are validated by the shared schema. Reset restores the
+mount-time scalar values (including defaults for missing fields) and ordered selections.
+Remount the form for a new record or a new reset baseline. A default `ResetButton` dispatches
+the native reset event to `Form.on_reset`; a button-local callback is an explicit alternative.
+Interactive reset is blocked during submission, and clears form errors and dirty tracking
+before invoking the owner callback.
 File fields remain unsupported: they display a limitation message, are disabled, and block submission;
 use dedicated controls and an owner-defined typed upload/selection flow instead.
 Dioxus `initial_values` and `initial_selections` are copied on mount, not controlled by later parent changes.

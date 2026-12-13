@@ -125,11 +125,11 @@ impl FormState {
 
     // ── Transitions ─────────────────────────────────────────────────
 
-    /// Mark the form as currently submitting.
+    /// Begin a new submission attempt, clearing errors from the previous attempt.
     pub fn set_submitting(&mut self) {
         self.is_submitting = true;
         self.is_success = false;
-        self.form_error = None;
+        self.clear_errors();
     }
 
     /// Mark the form submission as successful and clear all errors.
@@ -147,10 +147,11 @@ impl FormState {
         self.form_error = Some(message.into());
     }
 
-    /// Replace all field errors and reset submitting state.
+    /// Replace the previous validation result with field errors and finish submission.
     pub fn set_field_errors(&mut self, errors: Vec<FieldError>) {
         self.is_submitting = false;
         self.is_success = false;
+        self.form_error = None;
         self.field_errors = errors;
     }
 
@@ -371,6 +372,25 @@ mod tests {
             state.submission_status(),
             FormSubmissionStatus::Failure("Already taken".to_string())
         );
+    }
+
+    #[test]
+    fn new_attempt_clears_previous_form_and_field_errors() {
+        let mut state = FormState::with_form_error("Old request failed")
+            .with_field_error("title", "Old validation error");
+        state.set_submitting();
+        assert_eq!(state.submission_status(), FormSubmissionStatus::Submitting);
+        assert!(!state.has_errors());
+        state.set_submitted_failure("New request failed");
+        assert_eq!(state.all_errors(), vec!["New request failed"]);
+    }
+
+    #[test]
+    fn replacement_validation_result_does_not_keep_previous_form_error() {
+        let mut state = FormState::with_form_error("Old network error");
+        state.set_field_errors(vec![FieldError::new("title", "Required")]);
+        assert_eq!(state.submission_status(), FormSubmissionStatus::Failure("Required".into()));
+        assert_eq!(state.error_count(), 1);
     }
 
     #[test]
