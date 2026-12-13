@@ -25,3 +25,4 @@ header-search-all = Tout
 header-search-scope = Périmètre de recherche
 header-search-submit = Rechercher
 header-search-placeholder = Rechercher sur le site…
+header-search-catalogUnavailable = Les suggestions de filtres du catalogue sont indisponibles. La saisie manuelle reste possible.

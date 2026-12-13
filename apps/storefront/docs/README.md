@@ -90,7 +90,7 @@ route facade and perform only HTTP composition in the host.
   fails the native read. The CSR GraphQL adapters still require the configured tenant routing hint.
   Actual WASM build, GraphQL tenant routing, auth mismatch, SSR, hydration and browser retry
   require verification, including cross-tenant SEO and redirect isolation.
-- Generated search mount uses host-owned `SearchStorefrontComposition`: the adapter checks tenant enablement of the `product` module, passes `UiRouteContext.locale` to a public-safe product metadata helper, and maps owner DTO to search props without moving product/search domain logic into the host.
+- Generated search mount uses host-owned `SearchStorefrontComposition`: the adapter checks tenant enablement of the `product` module, passes `UiRouteContext.locale` to a public-safe product metadata helper, and maps owner DTO to search props without moving product/search domain logic into the host. It awaits the SSR-capable resource before mounting Search; optional metadata failures remain visible without disabling manual filters. Search forms and suggestions use native navigation in scriptless SSR.
 - Module-owned storefront packages must build generic module links through `UiRouteContext::module_route_base()`. Owner-specific canonical route families may be emitted by the owner module package when the route contract requires a different path.
 - Module-owned storefront packages do not define their own locale negotiation policy; the effective locale comes from the host/runtime contract.
 - Module-owned Leptos storefront packages read query/state through the common helper layer `leptos-ui-routing`,

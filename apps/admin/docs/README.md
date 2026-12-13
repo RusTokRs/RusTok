@@ -154,7 +154,7 @@ call a native adapter directly.
 
 - host routing, layout, navigation shell, and global UI capabilities;
 - wiring module-owned admin pages through the generated registry;
-- cross-module composition via separate host adapters and public owner contracts; `SearchAdminComposition` connects product-owned catalog option transport with search-owned UI props, passes `UiRouteContext.locale` and considers tenant module enablement without moving domain logic into the host;
+- cross-module composition via separate host adapters and public owner contracts; `SearchAdminComposition` connects product-owned catalog option transport with search-owned UI props, passes `UiRouteContext.locale` and considers tenant module enablement without moving domain logic into the host; the composition waits for the catalog metadata resource before mounting Search and exposes optional metadata failures without disabling manual filters;
 - host-level locale propagation, auth/session UX, and permission-gated navigation;
 - integration of host-owned operator scenarios that do not belong to a specific module.
 

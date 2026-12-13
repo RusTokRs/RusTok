@@ -25,3 +25,4 @@ header-search-all = All
 header-search-scope = Search scope
 header-search-submit = Search
 header-search-placeholder = Search the site…
+header-search-catalogUnavailable = Catalog filter suggestions are unavailable. Manual filters still work.

@@ -25,3 +25,4 @@ header-search-all = Везде
 header-search-scope = Область поиска
 header-search-submit = Искать
 header-search-placeholder = Поиск по сайту…
+header-search-catalogUnavailable = Подсказки фильтров каталога недоступны. Ручной ввод фильтров работает.
