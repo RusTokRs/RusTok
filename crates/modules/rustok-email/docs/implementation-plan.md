@@ -97,6 +97,59 @@ on one SHA, so they do not count as a completed release fix.
    **Done when:** request validation, idempotency, template-error retry policy,
    and disabled-provider behavior are covered by targeted tests.
 
+## Auth durable delivery: staged cutover requirements
+
+The current best-effort Auth send path is not a durable operation. Its recovery
+admission now has a five-second budget and fails closed before the sender is
+invoked; SMTP has its separate exchange ceiling. These limits do not make an
+accepted request restart-safe.
+
+The proposed next slice must follow the accepted
+[durable side-effect recovery](../../../../DECISIONS/2026-11-12-durable-side-effect-recovery.md)
+and [owner-local operations](../../../../DECISIONS/2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md)
+decisions. No separate generic Email queue or direct Outbox/Iggy implementation
+is admitted.
+
+- Start with Auth password-reset and verification intents. Auth owns their
+  stable request identity, tenant/user identity, issuance recovery revision,
+  original expiry, locale and terminal disposition. Do not use the latest
+  account state or a fresh TTL to recreate an earlier request. At dispatch,
+  check the same active account, revision, purpose and live signing authority;
+  cancel expired, changed or already-verified subjects.
+- Commit admission with the existing host-selected transactional Events writer
+  for the named delivery consumer. Publish only an opaque intent identity and
+  nonsecret routing context. Never put a recipient, password hash, credential
+  fingerprint, signed JWT, raw challenge, recovery URL or rendered mail into
+  event payloads or delivery diagnostics. Auth must define and test a bounded
+  purpose-specific issuance operation before a worker can sign the original
+  intent under the live key gate.
+- Use the Email delivery port with a stable tenant-scoped operation key and
+  bounded deadline. The durable attempt fence must be committed before SMTP
+  contact; provider acceptance is distinct from mailbox delivery. Reuse existing
+  owner receipt primitives where their settlement semantics actually match.
+  Only a proven pre-dispatch failure or explicit temporary refusal may become
+  retryable, with current authorization, original expiry and a bounded attempt
+  policy. A lost acknowledgement or process crash after dispatch admission is
+  reconciliation-required, not an automatic replay.
+- Email-change confirmation is a separate cutover. It stores only the digest
+  of a random opaque challenge; the digest cannot reconstruct the plaintext.
+  Do not reissue or replace the challenge from a worker. Before enabling
+  durable confirmation, Auth must own an approved recoverable secret handle
+  or a reviewed equivalent credential contract, with expiry and destruction.
+  Notification to the former mailbox also needs a protected immutable recipient
+  reference because the current user email is already changed.
+- Preserve generic password-reset responses, original account recovery
+  authority, rate limits and transactional challenge consumption. Do not run
+  the old detached sender for a flow once its durable consumer is admitted.
+
+Required evidence: PostgreSQL independent connections, duplicate intake,
+restart before and after dispatch fencing, credential revision change, key
+revocation/rotation, original expiry, temporary and permanent refusal, lost
+acknowledgement, disabled transport, no credentials in event/log/receipt
+payloads, and unchanged public response semantics. This is a proposed
+implementation sequence, not a new accepted event or storage contract and not
+a claim of durable delivery.
+
 ## Provider expansion
 
 The SMTP delivery port derives a stable tenant-scoped `Message-ID` from the

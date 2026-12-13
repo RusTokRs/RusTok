@@ -24,6 +24,8 @@ use crate::common::settings::EmailProvider;
 use crate::error::{Error, Result};
 use crate::services::server_runtime_context::ServerRuntimeContext;
 
+const AUTH_EMAIL_ADMISSION_TIMEOUT: Duration = Duration::from_secs(5);
+
 static EMAIL_SEND_SUCCESS_TOTAL: AtomicU64 = AtomicU64::new(0);
 static EMAIL_SEND_FAILURE_TOTAL: AtomicU64 = AtomicU64::new(0);
 static EMAIL_SEND_SKIPPED_TOTAL: AtomicU64 = AtomicU64::new(0);
@@ -850,6 +852,13 @@ async fn recovery_email_admitted(
         && recovery_email_deadline_live(verified_at, observed_at, expires_at)
 }
 
+async fn admit_auth_email_with_budget(
+    budget: Duration,
+    admission: impl std::future::Future<Output = bool>,
+) -> bool {
+    tokio::time::timeout(budget, admission).await.unwrap_or(false)
+}
+
 fn spawn_email_task<F, Fut>(
     ctx: &ServerRuntimeContext,
     task_name: &'static str,
@@ -890,10 +899,15 @@ where
         // Include future construction in the panic boundary: FnOnce itself
         // can panic before returning the asynchronous operation.
         let result = AssertUnwindSafe(async move {
-            if let Some(credential) = credential
-                && !recovery_email_admitted(&db, credential).await
-            {
-                return None;
+            if let Some(credential) = credential {
+                // A blocked database or clock admission must not keep recovery
+                // credentials and task registrations alive indefinitely.
+                if !admit_auth_email_with_budget(
+                    AUTH_EMAIL_ADMISSION_TIMEOUT,
+                    recovery_email_admitted(&db, credential),
+                ).await {
+                    return None;
+                }
             }
             Some(future_factory().await)
         })
@@ -1161,6 +1175,16 @@ pub fn email_service_from_ctx(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn auth_email_admission_fails_closed_on_timeout_or_denial() {
+        assert!(admit_auth_email_with_budget(Duration::from_secs(1), async { true }).await);
+        assert!(!admit_auth_email_with_budget(Duration::from_secs(1), async { false }).await);
+        assert!(!admit_auth_email_with_budget(
+            Duration::from_millis(20),
+            std::future::pending::<bool>(),
+        ).await);
+    }
 
     #[test]
     fn email_verification_url_uses_configured_origin_and_tenant_slug() {

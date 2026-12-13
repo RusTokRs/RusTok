@@ -62,3 +62,8 @@ implicit TLS; plaintext fallback is never permitted. All SMTP exchanges have a
 30-second ceiling, independent of the delivery port's potentially shorter
 caller deadline. Expiry during an exchange is an unknown acceptance outcome,
 not permission to retry. Loopback regression sources are unrun.
+
+The legacy Auth recovery admission is bounded to five seconds before dispatch.
+A timeout fails closed without calling SMTP. Restart-safe Auth delivery still
+requires the consumer-owned durable intent and recovery contract described in
+[the implementation plan](docs/implementation-plan.md).
