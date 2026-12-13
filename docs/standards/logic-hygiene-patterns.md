@@ -5328,3 +5328,20 @@ Regression sources authored, unrun.
 - **Category:** UI lifecycle. **Failure:** transition cards owned in-flight mutation state and replay keys, so list refresh or tab replacement could dispose them while a command was pending; selected checkpoint and active list could disagree in revision.
 - **Correction:** admit commands from the current workspace checkpoint under the shared write guard; retain exact owner-input keys at the mounted scope, reconcile after outcomes and fence all reads by request, selection and Auth. Prefer the newer checkpoint observation. Do not dispatch a changed command as an automatic retry.
 - **Evidence:** [Leptos workspace](../../apps/admin/src/features/modules/components/modules_list.rs), [Next workspace](../../apps/next-admin/src/features/modules/components/modules-list.tsx). Regression authored; mounted verification pending.
+
+### P-HOST-SSR-INERT-CONTROLS — Native navigation must survive scriptless delivery
+
+- **Category / dimensions:** UI delivery; branch completeness and observable behavior.
+- **Failure:** the storefront header's scope picker depended on Leptos click
+  handlers, although the document host renders without whole-page hydration.
+  It also submitted to a route other than the registered module route.
+  The same delivery constraint applies to retry navigation in standalone Admin.
+- **Correct pattern:** use native GET forms, select controls and links for
+  navigation/read retry. Derive action paths from the admitted host route and
+  offer only current enabled source scopes. Keep actual owner authorization
+  server-side. Do not add a hydration bundle solely for ordinary navigation.
+- **Detection:** inspect `rg -n 'on:click|on:submit|HydrationScripts' apps/admin/src apps/storefront/src`
+  and verify each essential control on the actual scriptless SSR document.
+  Regression source: [storefront header](../../apps/storefront/src/widgets/header/mod.rs),
+  [admin dashboard](../../apps/admin/src/pages/dashboard.rs).
+  SSR rendering/browser checks are not established by source inspection alone.

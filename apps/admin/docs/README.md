@@ -140,7 +140,8 @@ server functions in `src/features/dashboard/`. Its page owns only host compositi
 The native read endpoints require `analytics:read` for statistics and `users:list`
 for recent activity, using the effective permissions of the authenticated tenant.
 They reject missing runtime context and redact database failures. The Leptos dashboard renders
-unavailable reads separately from successful zero or empty results, with independent retry controls. Recent activity
+unavailable reads separately from successful zero or empty results. Native retry links reload the
+current document even in the standalone SSR profile without hydration. Recent activity
 is ordered by creation timestamp and immutable user ID, both descending, as in GraphQL.
 
 The host-owned email settings page keeps its settings DTOs and selected read/write transport in

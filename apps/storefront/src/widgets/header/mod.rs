@@ -1,8 +1,7 @@
 mod core;
 
 use self::core::{
-    SearchScope, available_search_scopes, build_header_links, build_language_links,
-    resolve_default_scope,
+    admitted_default_scope, available_search_scopes, build_header_links, build_language_links,
 };
 use leptos::prelude::*;
 use rustok_ui_core::UiRouteContext;
@@ -15,12 +14,7 @@ fn HeaderSearchInput(locale: String) -> impl IntoView {
         .and_then(|ctx| ctx.route_segment.as_deref());
     let enabled = crate::shared::context::enabled_modules::use_enabled_modules().get_untracked();
     let scopes = available_search_scopes(&enabled);
-    let preferred = resolve_default_scope(route_segment);
-    let default_scope = if scopes.contains(&preferred) {
-        preferred
-    } else {
-        SearchScope::All
-    };
+    let default_scope = admitted_default_scope(route_segment, &scopes);
     let (_, search_action_url) = build_header_links(&locale);
     let scope_label = crate::shared::local::message(&locale, "header.search.scope");
     let search_label = crate::shared::local::message(&locale, "header.search.submit");

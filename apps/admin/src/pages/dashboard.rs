@@ -83,12 +83,10 @@ pub fn Dashboard() -> impl IntoView {
                             }.into_any()
                         }
                         Some(_) => view! {
-                            <div role="alert" class="rounded-lg border border-destructive/30 p-4">
-                                <p>{i18n.translate("app.dashboard.stats.unavailable")}</p>
-                                <button type="button" class="mt-2 underline" on:click=move |_| dashboard_stats.refetch()>
-                                    {i18n.translate("app.dashboard.retry")}
-                                </button>
-                            </div>
+                            <DashboardReadUnavailable
+                                message=i18n.translate("app.dashboard.stats.unavailable")
+                                retry=i18n.translate("app.dashboard.retry")
+                            />
                         }.into_any(),
                         None => ().into_any(),
                     };
@@ -124,12 +122,10 @@ pub fn Dashboard() -> impl IntoView {
                             let activities = match recent_activity.get() {
                                 Some(Ok(response)) => response.recent_activity,
                                 Some(Err(_)) => return view! {
-                                    <div role="alert" class="rounded-lg border border-destructive/30 p-4">
-                                        <p>{i18n.translate("app.dashboard.activity.unavailable")}</p>
-                                        <button type="button" class="mt-2 underline" on:click=move |_| recent_activity.refetch()>
-                                            {i18n.translate("app.dashboard.retry")}
-                                        </button>
-                                    </div>
+                                    <DashboardReadUnavailable
+                                        message=i18n.translate("app.dashboard.activity.unavailable")
+                                        retry=i18n.translate("app.dashboard.retry")
+                                    />
                                 }.into_any(),
                                 None => return ().into_any(),
                             };
@@ -188,6 +184,18 @@ pub fn Dashboard() -> impl IntoView {
     }
 }
 
+#[component]
+fn DashboardReadUnavailable(message: String, retry: String) -> impl IntoView {
+    // The standalone SSR shell deliberately has no hydration scripts.
+    // A native document navigation retries the read in every delivery profile.
+    view! {
+        <div role="alert" class="rounded-lg border border-destructive/30 p-4">
+            <p>{message}</p>
+            <a href="" rel="external" class="mt-2 inline-block underline">{retry}</a>
+        </div>
+    }
+}
+
 fn format_time_ago(timestamp: &str) -> String {
     use chrono::{DateTime, Utc};
 
@@ -214,5 +222,28 @@ fn format_time_ago(timestamp: &str) -> String {
         format!("{}{}", days, i18n.translate("app.time.daysAgo"))
     } else {
         dt.format("%d.%m.%Y").to_string()
+    }
+}
+
+#[cfg(all(test, feature = "ssr"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unavailable_dashboard_read_has_a_native_retry_link() {
+        let owner = Owner::new();
+        let html = owner.with(|| {
+            view! {
+                <DashboardReadUnavailable
+                    message="Statistics unavailable".to_string()
+                    retry="Try again".to_string()
+                />
+            }.to_html()
+        });
+        assert!(html.contains("role=\"alert\""));
+        assert!(html.contains("Statistics unavailable"));
+        assert!(html.contains("href=\"\""));
+        assert!(html.contains("rel=\"external\""));
+        assert!(!html.contains("<button"));
     }
 }
