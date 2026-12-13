@@ -2,6 +2,7 @@
 mod hardening;
 #[path = "../../../tests/support/postgres.rs"]
 mod postgres;
+mod read_baseline;
 mod reference_fixture;
 mod scoped_one;
 #[path = "postgres_reference_equivalence_tests/timed_transport.rs"]
@@ -31,6 +32,7 @@ type TestResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 const TENANT: Uuid = Uuid::from_u128(0x11111111111111111111111111111111);
 const LOCALE: &str = "en-US";
+const TEST_POOL_MAX_CONNECTIONS: u32 = 4;
 
 struct PostgresTestDb {
     control: DatabaseConnection,
@@ -50,7 +52,7 @@ impl PostgresTestDb {
 
         let mut db_options = ConnectOptions::new(database_url);
         db_options
-            .max_connections(4)
+            .max_connections(TEST_POOL_MAX_CONNECTIONS)
             .min_connections(1)
             .sqlx_logging(false)
             .set_schema_search_path(schema_name.clone());

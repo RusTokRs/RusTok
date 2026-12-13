@@ -736,6 +736,24 @@ cargo test --locked -p rustok-distribution --no-default-features --features mod-
 Product-owned EAV resolution supplies neutral typed term expressions; missing option identities remain
 bind-free `Never`. Current Product Index remains one 15-field schema on routing key `4`.
 
+## M9.1 materialized query-port baseline
+
+The build-mode [disposable PostgreSQL runner](../../../../scripts/ci/run-m7-direct-postgres.sh)
+records `materialized-read-baseline.json` after the named
+[ordinary and localized Index test](../src/infrastructure/postgres/postgres_reference_equivalence_tests/read_baseline.rs)
+returns successfully. It seeds 64 roots with tied timestamps, an English row per
+root and French titles on every third root. The test checks the first 12 IDs in
+tie-break order, the exact count, continuation presence and each returned title
+against the deterministic seed before accepting any observation. Ordinary
+requests read English; localized requests prefer French and fall back to English.
+
+The packet contains warm observations for 1 and 8 clients, 3 repetitions per
+path and concurrency, one warmup per client and 40 measured calls per
+repetition. Both paths use the same four-connection pool limit. The artifact
+keeps all observations and per-repetition p50/p95 in microseconds, without p99.
+These are internal Index query-port timings, not mounted Product HTTP, owner SQL,
+a full catalog-card comparison, or a deployment capacity baseline.
+
 ## Remaining fail-closed parity/evidence gates
 
 1. Re-run the bounded Index SQL evidence and verify latency/cancellation against the selected runtime profile, including owner collaborators.

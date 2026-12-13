@@ -45,6 +45,50 @@ print(matches.pop())
 PY
 }
 
+
+# The build-mode stand also retains the internal M9.1 query-port baseline.
+# Prebuilt mode only runs its three declared binaries.
+if (( $# == 1 )); then
+  materialized_log="$evidence_dir/materialized-read-baseline.log"
+  RUSTOK_INDEX_TEST_DATABASE_URL="$RUSTOK_MIGRATION_SMOKE_ADMIN_URL" \
+    cargo test --locked -j 1 -p rustok-index --no-default-features --lib \
+      postgres_m91_ordinary_and_localized_read_baseline \
+      -- --ignored --nocapture --test-threads=1 2>&1 | tee "$materialized_log"
+  python3 - "$materialized_log" "$evidence_dir/materialized-read-baseline.json" <<'PY'
+import itertools
+import json
+import pathlib
+import sys
+
+log, output = map(pathlib.Path, sys.argv[1:])
+prefix = "M91_MATERIALIZED_READ_BASELINE "
+packets = [line[len(prefix):] for line in log.read_text().splitlines() if line.startswith(prefix)]
+if len(packets) != 1:
+    sys.exit(f"expected one materialized read baseline packet, got {len(packets)}")
+packet = json.loads(packets[0])
+if (packet["profile"], packet["units"], packet["roots"], packet["page_size"],
+        packet["pool_connections_max"], packet["requested_locale"], packet["fallback_locale"],
+        packet["p99"]) != ("index_query_port_postgres_reads", "microseconds", 64, 12, 4, "fr", "en-US", None):
+    sys.exit("unexpected materialized read fixture")
+expected = set(itertools.product(("ordinary", "localized_fallback"), (1, 8), (1, 2, 3)))
+for profile in packet["profiles"]:
+    key = (profile["query"], profile["clients"], profile["repetition"])
+    if key not in expected:
+        sys.exit(f"unexpected or duplicate profile: {key}")
+    expected.remove(key)
+    samples = profile["observations"]
+    if (profile["warmups"] != profile["clients"] or profile["sample_count"] != 40
+            or len(samples) != 40 or any(type(us) is not int or us < 0 for us in samples)):
+        sys.exit(f"invalid observations: {key}")
+    ordered = sorted(samples)
+    if (profile["p50"], profile["p95"]) != (ordered[19], ordered[37]):
+        sys.exit(f"invalid percentiles: {key}")
+if expected:
+    sys.exit(f"missing profiles: {sorted(expected)}")
+output.write_text(json.dumps(packet, indent=2) + "\n")
+PY
+fi
+
 if (( $# == 4 )); then
   host=$2
   product=$3
