@@ -138,12 +138,7 @@ fn is_link(metadata: &fs::Metadata) -> bool {
     }
 }
 
-fn build_scaffold_plan(
-    root: &Path,
-    module_dir: &Path,
-    options: &ScaffoldOptions,
-    pascal_name: &str,
-) -> Result<Vec<PlannedFile>> {
+fn validate_platform_resource(root: &Path, options: &ScaffoldOptions) -> Result<()> {
     if let Some(resource) = options
         .admin_resource
         .as_ref()
@@ -157,6 +152,16 @@ fn build_scaffold_plan(
             "Unknown platform Resource variant '{resource}'"
         );
     }
+    Ok(())
+}
+
+fn build_scaffold_plan(
+    root: &Path,
+    module_dir: &Path,
+    options: &ScaffoldOptions,
+    pascal_name: &str,
+) -> Result<Vec<PlannedFile>> {
+    validate_platform_resource(root, options)?;
     transaction::require_vacant_directory(module_dir)?;
 
     let migration_prefix = options
@@ -306,6 +311,11 @@ fn scaffold_in_workspace(
         options.fba_resource.as_deref(),
         options.skip_server_wire,
     )?;
+    if !options.dry_run {
+        // Reject invalid permissions before creating the workspace lock or recovering old state.
+        // The planning path checks again while the workspace is locked.
+        validate_platform_resource(root, options)?;
+    }
     // Cargo package generation is independent of host registration.
     if options.ui != ScaffoldUi::None {
         if options.has_record_admin() {
@@ -521,6 +531,28 @@ mod tests {
             skip_validate: true,
             ..options()
         }
+    }
+
+    #[test]
+    fn unknown_permission_does_not_create_scaffold_state() {
+        let root = temp_root();
+        copy_record_admin_inputs(&root);
+        let mut request = record_admin_options(ScaffoldUi::None);
+        request.dry_run = false;
+        request.admin_resource = Some("UnknownScaffoldResource".into());
+        let before = crate::migrations::copied_source_digest(&root).unwrap();
+
+        let error = super::scaffold_in_workspace(&root, &request, Vec::new(), |_, _| {
+            panic!("invalid permission must not reach validation")
+        })
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("Unknown platform Resource variant"),
+            "{error:#}"
+        );
+        assert_eq!(crate::migrations::copied_source_digest(&root).unwrap(), before);
+        assert!(!root.join(".rustok/scaffold/lock").exists());
+        fs::remove_dir_all(root).unwrap();
     }
 
     fn plan_path_snapshot(root: &Path, plan: &[PlannedFile]) -> String {
