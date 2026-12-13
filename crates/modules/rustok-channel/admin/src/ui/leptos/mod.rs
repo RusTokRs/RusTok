@@ -56,7 +56,7 @@ where
 #[derive(Clone, Copy)]
 struct MutationGate {
     busy: RwSignal<bool>,
-    catalog: Signal<Option<crate::core::CatalogStamp>>,
+    catalog: Memo<Option<crate::core::CatalogStamp>>,
     auth_generation: Signal<Option<u64>>,
     tenant: Signal<Option<String>>,
     refresh: WriteSignal<u64>,
@@ -182,6 +182,7 @@ pub fn ChannelAdmin() -> impl IntoView {
         "Failed to load channel bootstrap",
     );
 
+    let retry_catalog_label = t(ui_locale.as_deref(), "channel.error.retryCatalog", "Reload channels");
     let (refresh_nonce, set_refresh_nonce) = signal(0_u64);
     let (feedback, set_feedback) = signal(Option::<String>::None);
     let (error, set_error) = signal(Option::<String>::None);
@@ -223,7 +224,7 @@ pub fn ChannelAdmin() -> impl IntoView {
             (loaded, Some(request.await))
         },
     );
-    let catalog_stamp = Signal::derive(move || {
+    let catalog_stamp = Memo::new(move |_| {
         let expected = (auth_generation.get(), tenant.get(), refresh_nonce.get(), selection());
         let generation = expected.0?;
         let (loaded, Some(Ok(_))) = bootstrap.get()? else {
@@ -235,6 +236,15 @@ pub fn ChannelAdmin() -> impl IntoView {
             refresh: expected.2,
             request: expected.3,
         })
+    });
+    // Retry only the failed read, not the command whose receipt may have
+    // been lost. The nonce immediately prevents another retry of that result.
+    let can_retry_catalog = Memo::new(move |_| {
+        let expected = (auth_generation.get(), tenant.get(), refresh_nonce.get(), selection());
+        expected.0.is_some()
+            && bootstrap.get().is_some_and(|(loaded, result)| {
+                loaded == expected && matches!(result, Some(Err(_)))
+            })
     });
     let mutation_gate = MutationGate {
         busy: RwSignal::new(false),
@@ -543,7 +553,19 @@ pub fn ChannelAdmin() -> impl IntoView {
                         }.into_any(),
                         Err(err) => view! {
                             <div class="rounded-2xl border border-destructive/30 bg-destructive/10 px-5 py-4 text-sm text-destructive">
-                                {format!("{}: {err}", load_bootstrap_error.clone())}
+                                <p>{format!("{}: {err}", load_bootstrap_error.clone())}</p>
+                                <Button
+                                    variant=rustok_ui_leptos::ButtonVariant::Outline
+                                    class="mt-3"
+                                    disabled=move || mutation_gate.busy.get() || !can_retry_catalog.get()
+                                    on_click=Box::new(move || {
+                                        if !mutation_gate.busy.get_untracked() && can_retry_catalog.get_untracked() {
+                                            set_refresh_nonce.update(|nonce| *nonce += 1);
+                                        }
+                                    })
+                                >
+                                    {retry_catalog_label.clone()}
+                                </Button>
                             </div>
                         }.into_any(),
                     })

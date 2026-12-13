@@ -89,9 +89,7 @@ pub(super) fn PolicyWorkbench(
                 .await;
 
                 if !mutation.can_publish() {
-
                     return;
-
                 }
 
                 match result {

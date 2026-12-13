@@ -327,9 +327,7 @@ pub(super) fn PolicySetCard(
                         .await;
 
                         if !mutation.can_publish() {
-
                             return;
-
                         }
 
                         match result {
@@ -364,9 +362,7 @@ pub(super) fn PolicySetCard(
                         .await;
 
                         if !mutation.can_publish() {
-
                             return;
-
                         }
 
                         match result {
@@ -511,9 +507,7 @@ pub(super) fn PolicySetCard(
                             spawn_local(async move {
 
                                 if !mutation.can_publish() {
-
                                     return;
-
                                 }
                                 let result = transport::activate_resolution_policy_set(
                                     token,
