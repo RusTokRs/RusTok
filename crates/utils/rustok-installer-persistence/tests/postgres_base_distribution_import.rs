@@ -26,15 +26,14 @@ use rustok_modules::{
 };
 use rustok_modules::{
     ModuleControlPlane, ModuleReconciliationEvidence, ModuleReconciliationPhase,
-    ModuleStaticDistributionAgentPort,
-    ModuleStaticDistributionAssignment, ModuleStaticDistributionAssignmentClaimCommand,
+    ModuleStaticDistributionAgentPort, ModuleStaticDistributionAssignment,
+    ModuleStaticDistributionAssignmentClaimCommand,
     ModuleStaticDistributionAssignmentHeartbeatCommand, ModuleStaticDistributionAssignmentReport,
     ModuleStaticDistributionRecoveryRequest, ModuleStaticDistributionRelease,
     ModuleStaticDistributionRolloutAuthorizer, ModuleStaticDistributionRolloutError,
     ModuleStaticDistributionRolloutReceipt, ModuleStaticDistributionRolloutStatus,
-    ModuleStaticDistributionTopologyResolveError,
-    ModuleStaticDistributionTopologyResolver, ModuleStaticDistributionTopologySnapshot,
-    module_static_distribution_topology_digest,
+    ModuleStaticDistributionTopologyResolveError, ModuleStaticDistributionTopologyResolver,
+    ModuleStaticDistributionTopologySnapshot, module_static_distribution_topology_digest,
 };
 use rustok_test_utils::db::{
     assert_postgres_table_missing, connect_postgres, create_postgres_database,
@@ -44,11 +43,38 @@ use sea_orm_migration::MigratorTrait;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+#[cfg(target_os = "linux")]
+#[path = "support/native_handoff.rs"]
+mod native_handoff;
+
 #[tokio::test]
 #[ignore = "requires isolated PostgreSQL and RUSTOK_MIGRATION_SMOKE_ADMIN_URL"]
 async fn postgres_signed_base_distribution_survives_install_schema() -> Result<(), Box<dyn Error>> {
+    verify_signed_base_distribution(
+        #[cfg(target_os = "linux")]
+        None,
+    )
+    .await
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL and native execution mTLS fixtures"]
+async fn postgres_native_health_handoff_records_healthy_without_active()
+-> Result<(), Box<dyn Error>> {
+    verify_signed_base_distribution(Some(native_handoff::Fixture::from_env()?)).await
+}
+
+async fn verify_signed_base_distribution(
+    #[cfg(target_os = "linux")] native: Option<native_handoff::Fixture>,
+) -> Result<(), Box<dyn Error>> {
     let admin_url = std::env::var("RUSTOK_MIGRATION_SMOKE_ADMIN_URL")?;
-    let (binding, public_key) = signed_base_distribution()?;
+    #[cfg(target_os = "linux")]
+    let artifact_digest = native.as_ref().map(|fixture| fixture.digest.clone());
+    #[cfg(not(target_os = "linux"))]
+    let artifact_digest = None;
+    let (binding, public_key) =
+        signed_base_distribution(artifact_digest.unwrap_or_else(|| test_digest('2')))?;
     let receipt = binding
         .bootstrap_receipt
         .as_ref()
@@ -257,6 +283,51 @@ async fn postgres_signed_base_distribution_survives_install_schema() -> Result<(
                     .await?
                     .is_none()
             );
+            #[cfg(target_os = "linux")]
+            if phase == ModuleReconciliationPhase::Healthy
+                && let Some(fixture) = native.as_ref()
+            {
+                let (claim_id, receipt) =
+                    fixture.verify(agent.clone(), submitted.rollout_id).await?;
+                let rollout = owner.get(submitted.rollout_id).await?;
+                assert_eq!(
+                    rollout.status,
+                    ModuleStaticDistributionRolloutStatus::Activating
+                );
+                assert_eq!(receipt.rollout_status, rollout.status);
+                let [assignment] = rollout.assignments.as_slice() else {
+                    return Err("expected one monolith from owner".into());
+                };
+                assert_eq!(assignment.phase, ModuleReconciliationPhase::Healthy);
+                assert_eq!(
+                    assignment.observation_revision,
+                    receipt.observation_revision
+                );
+                assert!(assignment.active_claim_id.is_none());
+                let evidence = assignment
+                    .health_evidence
+                    .as_ref()
+                    .ok_or("missing health evidence")?;
+                assert_eq!(
+                    evidence.reference,
+                    format!("native-serving-readiness:v1:{claim_id}")
+                );
+                assert!(evidence.digest.starts_with("sha256:"));
+                // A durable Healthy report is deliberately insufficient for an
+                // installer receipt. No workers or traffic were switched.
+                assert!(
+                    observe_install_distribution_deployment(
+                        &owner,
+                        &install_request,
+                        command.clone()
+                    )
+                    .await?
+                    .is_none()
+                );
+                db.close().await?;
+                return Ok(());
+            }
+
             let claim = ModuleStaticDistributionAssignmentClaimCommand {
                 node_id: FIXTURE_NODE.into(),
                 agent_id: FIXTURE_AGENT.into(),
@@ -285,15 +356,23 @@ async fn postgres_signed_base_distribution_survives_install_schema() -> Result<(
                 agent_id: FIXTURE_AGENT.into(),
             };
             assert!(matches!(
-                agent.heartbeat_assignment(ModuleStaticDistributionAssignmentHeartbeatCommand {
-                    agent_id: "different-agent".into(),
-                    ..heartbeat.clone()
-                }).await,
+                agent
+                    .heartbeat_assignment(ModuleStaticDistributionAssignmentHeartbeatCommand {
+                        agent_id: "different-agent".into(),
+                        ..heartbeat.clone()
+                    })
+                    .await,
                 Err(ModuleStaticDistributionRolloutError::ClaimConflict)
             ));
             let renewed = agent.heartbeat_assignment(heartbeat).await?;
             assert_eq!(renewed.claim_id, work.claim_id);
             assert!(renewed.lease_expires_at >= work.lease_expires_at);
+            assert!(renewed.lease_checked_at < renewed.lease_expires_at);
+            assert!(
+                renewed
+                    .remaining_window()
+                    .is_some_and(|window| { window > std::time::Duration::from_secs(290) })
+            );
             assert_eq!(work.rollout.status, status);
             assert_eq!(work.assignment.role, ModuleStaticDistributionRole::Monolith);
             let report = ModuleStaticDistributionAssignmentReport {
@@ -323,6 +402,15 @@ async fn postgres_signed_base_distribution_survives_install_schema() -> Result<(
                 idempotency_key: Uuid::new_v4(),
             };
             if phase == ModuleReconciliationPhase::Healthy {
+                let unrelated_claim = ModuleStaticDistributionAssignmentReport {
+                    claim_id: Uuid::new_v4(),
+                    idempotency_key: Uuid::new_v4(),
+                    ..report.clone()
+                };
+                assert!(matches!(
+                    agent.report_assignment(unrelated_claim).await,
+                    Err(ModuleStaticDistributionRolloutError::ClaimConflict)
+                ));
                 let premature_active = ModuleStaticDistributionAssignmentReport {
                     phase: ModuleReconciliationPhase::Active,
                     idempotency_key: Uuid::new_v4(),
@@ -368,7 +456,7 @@ async fn postgres_signed_base_distribution_survives_install_schema() -> Result<(
     }
 }
 
-const FIXTURE_NODE: &str = "fixture-monolith-node";
+const FIXTURE_NODE: &str = "b87f44ff-02ab-4dd7-b686-b4022d36c0dd";
 const FIXTURE_AGENT: &str = "fixture-monolith-agent";
 
 struct FixtureAuthority(Uuid);
@@ -457,7 +545,9 @@ impl ModuleStaticDistributionTopologyResolver for MonolithFixtureTopology {
     }
 }
 
-fn signed_base_distribution() -> Result<(InstallDistributionBinding, String), Box<dyn Error>> {
+fn signed_base_distribution(
+    artifact_digest: String,
+) -> Result<(InstallDistributionBinding, String), Box<dyn Error>> {
     let key = SigningKey::from_bytes(&[7; 32]);
     let public_key = key.verifying_key().to_bytes();
     let platform_source_digest = test_digest('1');
@@ -480,7 +570,7 @@ fn signed_base_distribution() -> Result<(InstallDistributionBinding, String), Bo
     }];
     let roles = vec![ModuleStaticDistributionRoleArtifact {
         role: ModuleStaticDistributionRole::Monolith,
-        artifact_digest: test_digest('2'),
+        artifact_digest,
     }];
     let bundle_root_digest = test_digest('b');
     let now = Utc::now();

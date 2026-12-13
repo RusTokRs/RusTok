@@ -5,7 +5,12 @@ use rustok_worker_transport::{MutualTlsClientConfig, shutdown_signal};
 
 const CONTROLLER_TLS_PREFIX: &str = "RUSTOK_ARTIFACT_NODE_AGENT_CONTROLLER";
 
-pub(super) async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+pub(super) async fn run(
+    startup_probe: bool,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    if startup_probe && !cfg!(target_os = "linux") {
+        return Err("native startup probing currently requires Linux".into());
+    }
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
     tracing_subscriber::fmt()
@@ -24,7 +29,8 @@ pub(super) async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>
         config.node_id,
         layout,
     )
-    .await?;
+    .await?
+    .with_startup_probe(startup_probe);
     let shutdown = shutdown_signal();
     tokio::pin!(shutdown);
     let mut timer = tokio::time::interval(config.poll_interval);

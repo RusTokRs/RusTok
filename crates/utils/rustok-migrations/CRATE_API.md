@@ -71,6 +71,11 @@
 - `SqliteTestMigrator`: Test-only portable schema migrator implementing `sea_orm_migration::MigratorTrait`.
   - `SqliteTestMigrator::migrations() -> Vec<Box<dyn MigrationTrait>>`
 - `sqlite_test_migration_is_compatible(name: &str) -> bool`: Predicate querying whether a migration is part of the portable SQLite test schema.
+- `verify_installed_journal_read_only(db: &DatabaseConnection) -> Result<(), DbErr>`:
+  For PostgreSQL candidate preflight. Reads the existing journal and checks
+  essential Core relations in one read-only repeatable-read transaction.
+  The bound journal must exactly match its compiled schema inventory; this
+  neither installs a journal nor verifies full schema equivalence.
 - `apply_installer_owner_schema(db: &DatabaseConnection) -> Result<(), DbErr>`: Applies only the selected pending owner migrations before base distribution import. It checks the shared journal against the full composed inventory.
 - `apply_installer_remaining_schema(db: &DatabaseConnection) -> Result<(), DbErr>`: Completes full platform schema execution after base distribution admission.
 

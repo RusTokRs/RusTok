@@ -36,6 +36,8 @@ The agent operates under strict architectural isolation boundaries:
 - `SlotSupervisor`: State machine managing transitions and traffic switching across Slot A and Slot B.
 - `HttpSsrSwitchingCoordinator`: Proxy router coordinator enforcing pre-switch safety, atomic cutover, and bounded rollback.
 - `FencedWorkerGenerationCoordinator`: Multi-generation coordinator guaranteeing mutually exclusive worker execution.
+- `NativeReadinessObserver` (Linux and Windows): Reads the exact supervised native child's loopback readiness under an owner-issued lease. Can send an explicit `ok` as `Healthy` on that same lease; returns the owner receipt without authorizing activation.
+- `NativeCandidatePreflight` (Linux and Windows): A point-in-time result for the verified diagnostic child, returned only after cleanup and a final lease renewal. It is separate from serving readiness and never changes slot, worker, or owner state.
 - `NodeWatchdog`: Active health monitor observing candidate execution windows and triggering recovery on failure.
 - `WatchdogConfig`, `WatchdogStatus`, `WatchdogRecoveryReceipt`: Configuration and outcome receipts for watchdog monitoring.
 

@@ -1,0 +1,74 @@
+name: Native deployment on Windows
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/native-deployment-windows.yml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'crates/libs/rustok-runtime/**'
+      - 'scripts/verify/verify-digital-keys-pilot.py'
+      - 'modules.browser-smoke.toml'
+      - 'modules.digital-case.toml'
+      - 'crates/libs/rustok-manifest/**'
+      - 'apps/server/Cargo.toml'
+      - 'apps/server/src/main.rs'
+      - 'apps/server/src/host.rs'
+      - 'apps/server/src/host/**'
+      - 'crates/workers/rustok-artifact-node-*/**'
+
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/native-deployment-windows.yml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'crates/libs/rustok-runtime/**'
+      - 'scripts/verify/verify-digital-keys-pilot.py'
+      - 'modules.browser-smoke.toml'
+      - 'modules.digital-case.toml'
+      - 'crates/libs/rustok-manifest/**'
+      - 'apps/server/Cargo.toml'
+      - 'apps/server/src/main.rs'
+      - 'apps/server/src/host.rs'
+      - 'apps/server/src/host/**'
+      - 'crates/workers/rustok-artifact-node-*/**'
+
+permissions:
+  contents: read
+
+jobs:
+  windows-native-tests:
+    runs-on: windows-latest
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show
+      - name: Link Core and Digital Case on native Windows
+        shell: pwsh
+        run: python scripts/verify/verify-digital-keys-pilot.py --build-only (Join-Path $env:RUNNER_TEMP 'rustok-profile-builds')
+      - name: Run the offline probe in both Windows binaries
+        shell: pwsh
+        run: |
+          $directory = Join-Path $env:RUNNER_TEMP 'rustok-profile-builds'
+          $hashes = [System.Collections.Generic.HashSet[string]]::new()
+          foreach ($preset in @('core', 'digital_case')) {
+            $nonce = [Guid]::NewGuid().ToString()
+            $result = & (Join-Path $directory "$preset.exe") native-startup-probe $nonce
+            if ($LASTEXITCODE -ne 0) { throw "$preset failed its offline probe" }
+            $identity = $result | ConvertFrom-Json
+            if ($identity.nonce -ne $nonce -or
+                $identity.composition_revision -notmatch '^rustok-distribution@.+' -or
+                $identity.composition_hash -cnotmatch '^[0-9a-f]{64}$' -or
+                -not $hashes.Add($identity.composition_hash)) {
+              throw "$preset returned invalid or duplicate composition evidence"
+            }
+          }
+      - run: cargo test --locked -p rustok-runtime --lib windows
+      - run: cargo test --locked -p rustok-artifact-node-agent --lib native_readiness

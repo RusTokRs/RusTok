@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rustok_modules::{
-    ModuleStaticDistributionAgentPort, ModuleStaticDistributionAssignmentClaimCommand,
+    ModuleReconciliationPhase, ModuleStaticDistributionAgentPort,
+    ModuleStaticDistributionAssignmentClaimCommand,
     ModuleStaticDistributionAssignmentHeartbeatCommand, ModuleStaticDistributionAssignmentReport,
     ModuleStaticDistributionRolloutError,
 };
@@ -72,6 +73,11 @@ impl<P, A> NativeDistributionAgentGrpcService<P, A> {
     {
         let principal = self.authenticate(&request)?;
         validate_protocol_revision(request.get_ref().protocol_revision)?;
+        if !preparation_only && !principal.can_execute {
+            return Err(Status::permission_denied(
+                "native preparation identity cannot claim execution work",
+            ));
+        }
         let _permit = self.admission.acquire().await?;
         let command = ModuleStaticDistributionAssignmentClaimCommand {
             node_id: principal.node_id,
@@ -100,6 +106,7 @@ impl<P, A> NativeDistributionAgentGrpcService<P, A> {
 struct NativePrincipal {
     node_id: String,
     agent_id: String,
+    can_execute: bool,
 }
 
 fn native_principal(identity: ModuleArtifactNodeAgentIdentity) -> NativePrincipal {
@@ -107,9 +114,16 @@ fn native_principal(identity: ModuleArtifactNodeAgentIdentity) -> NativePrincipa
     // to the node even when two deployment entries use the same agent label.
     // Certificate rotation keeps the lease identity for the same tuple.
     let agent_key = Uuid::new_v5(&identity.node_id, identity.agent_id.as_bytes());
+    let can_execute = identity.permits_native_execution();
+    let scope = if can_execute {
+        "native-executor"
+    } else {
+        "native-preparer"
+    };
     NativePrincipal {
         node_id: identity.node_id.to_string(),
-        agent_id: format!("native:{agent_key}"),
+        agent_id: format!("{scope}:{agent_key}"),
+        can_execute,
     }
 }
 
@@ -120,6 +134,16 @@ fn validate_report_principal(
     if report.node_id != principal.node_id || report.agent_id != principal.agent_id {
         return Err(Status::permission_denied(
             "native assignment report principal does not match the mTLS peer",
+        ));
+    }
+    if !principal.can_execute
+        && (!matches!(
+            report.phase,
+            ModuleReconciliationPhase::Prepared | ModuleReconciliationPhase::Failed
+        ) || report.health_evidence.is_some())
+    {
+        return Err(Status::permission_denied(
+            "native preparation identity cannot report execution evidence",
         ));
     }
     Ok(())

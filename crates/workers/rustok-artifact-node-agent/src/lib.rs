@@ -10,7 +10,12 @@
 mod agent;
 mod config;
 mod materializer;
+mod native_lease;
 mod native_preparer;
+#[cfg(any(target_os = "linux", windows))]
+mod native_process;
+#[cfg(any(target_os = "linux", windows))]
+mod native_readiness;
 pub mod slot_supervisor;
 pub mod watchdog;
 
@@ -21,6 +26,11 @@ pub use agent::{
 pub use config::{ArtifactNodeAgentConfig, NativeRolePreparerConfig};
 pub use materializer::StorageArtifactNodeMaterializer;
 pub use native_preparer::NativeRolePreparer;
+#[cfg(any(target_os = "linux", windows))]
+pub use native_readiness::{
+    NativeCandidatePreflight, NativeCandidateStatus, NativeReadinessObserver, NativeServingHandoff,
+    NativeServingObservation, NativeServingStatus,
+};
 pub use slot_supervisor::{
     DeploymentSlot, FencedWorkerGenerationCoordinator, HttpSsrSwitchingCoordinator,
     PostSwitchRecoveryReceipt, PreSwitchFailureReceipt, SlotState, SlotSupervisor,

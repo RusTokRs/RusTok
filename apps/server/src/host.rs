@@ -1,6 +1,9 @@
 //! Pure Axum executable host composition.
 
+mod candidate;
 mod transport;
+
+pub use candidate::run_candidate;
 
 use std::{
     path::{Path, PathBuf},
@@ -343,7 +346,7 @@ pub async fn run() -> Result<()> {
             )
             .await?;
 
-            let listener = tokio::net::TcpListener::bind((binding.as_str(), port)).await?;
+            let listener = bind_http_listener((binding.as_str(), port)).await?;
             let address = listener.local_addr()?;
             tracing::info!(%address, "RusTok Axum host listening");
             Ok::<_, Error>((listener, router))
@@ -369,6 +372,15 @@ pub async fn run() -> Result<()> {
         tracing::info!("RusTok Axum host shut down cleanly");
     }
     result
+}
+
+async fn bind_http_listener(
+    address: impl tokio::net::ToSocketAddrs,
+) -> std::io::Result<tokio::net::TcpListener> {
+    #[cfg(windows)]
+    return rustok_runtime::bind_exclusive_listener(address).await;
+    #[cfg(not(windows))]
+    tokio::net::TcpListener::bind(address).await
 }
 
 /// Keep ownership of the transport drain even if JWT supervision terminates.

@@ -8,6 +8,11 @@ Host runtime foundation helpers providing neutral composition of database handle
 - `layout`: Portable instance layout resolution, path containment, and placement bindings.
 - `module_cache`: Content-addressed module payload cache and artifact preparation.
 
+On Windows, `bind_exclusive_listener` uses Winsock's exclusive address option
+before binding. The host uses it for HTTP serving and the local candidate
+preflight. Native executable snapshots require a volume with persistent
+ACLs and pin the rehashed file against mutation until cleanup.
+
 ## Primary public types and functions
 - `pub struct RuntimeComposition`: Host-neutral DB connection, settings snapshot, and instance root container.
 - `pub struct InstanceLayout`, `pub struct InstancePlacement`: Portable filesystem layout descriptor and binding.

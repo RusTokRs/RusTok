@@ -15,13 +15,21 @@ principal. Unknown fields, an empty map, invalid node UUID, invalid agent ID,
 or duplicate certificate identities deny startup.
 
 Set `RUSTOK_ARTIFACT_NODE_CONTROLLER_NATIVE_AGENT_IDENTITIES_JSON` to a
-separate non-empty map with the same JSON shape to enable native assignments on
-this listener. Each unset map disables its service; a present malformed or
-empty map denies startup. A dynamic allowlist entry alone grants no native
-access. For native rollouts, the topology must use the configured node UUID's
-canonical string. The native lease agent key is bound to that node and its
-configured agent label, so rotating the certificate for the same principal does
-not create a second lease identity.
+separate non-empty identity map to enable native assignments. Native entries
+accept an optional `scope`: `preparation` (the default) allows only preparation
+claims and Prepared/Failed reports without health evidence; `execution`
+explicitly grants full native claims and execution reports. Keep the future
+executor's certificate out of preparer processes. A dynamic allowlist entry
+alone grants no native access. Each unset map disables its service; a
+present malformed or empty map denies startup.
+
+The configured node UUID must match the topology node ID. A native lease
+key is bound to the node, agent label, and scope. Certificate rotation within
+the same scope preserves the principal; changing scope does not transfer a
+lease. Drain or let existing native claims expire before deploying this
+controller revision: it does not reuse the former unscoped lease keys.
+Update native agents together with the controller for native protocol revision 2.
+The dynamic agent framing is unchanged.
 
 The shared listener uses the `RUSTOK_ARTIFACT_NODE_CONTROLLER` prefix:
 

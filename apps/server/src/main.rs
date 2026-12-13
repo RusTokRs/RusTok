@@ -17,6 +17,30 @@ const MAX_STACK_SIZE: usize = 64 * 1024 * 1024;
 
 fn main() -> eyre::Result<()> {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    if let [command, nonce] = args.as_slice()
+        && command == OsStr::new(rustok_runtime::NATIVE_STARTUP_PROBE_COMMAND)
+    {
+        let nonce = nonce
+            .to_str()
+            .and_then(|value| uuid::Uuid::parse_str(value).ok())
+            .filter(|id| !id.is_nil())
+            .ok_or_else(|| eyre::eyre!("Native startup probe requires a non-nil nonce"))?;
+        return native_startup_probe(nonce);
+    }
+    if let [command, port] = args.as_slice()
+        && command == OsStr::new("native-candidate")
+    {
+        let port = port
+            .to_str()
+            .and_then(|value| value.parse::<std::num::NonZeroU16>().ok())
+            .ok_or_else(|| eyre::eyre!("Native candidate requires a nonzero IPv4 loopback port"))?;
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()?;
+        runtime.block_on(rustok_server::host::run_candidate(port))?;
+        return Ok(());
+    }
     if is_validate_jwt_keyring_command(&args) {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -162,6 +186,25 @@ fn main() -> eyre::Result<()> {
         .thread_stack_size(stack_size)
         .build()?;
     runtime.block_on(run_server())
+}
+
+fn native_startup_probe(nonce: uuid::Uuid) -> eyre::Result<()> {
+    // Never call host::run here: the verifier must not open the application
+    // database, run bootstrap/DDL, start workers, or bind a serving listener.
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()?;
+    let identity = runtime.block_on(async {
+        tokio::spawn(async { rustok_distribution::composition_identity() }).await
+    })?;
+    let response = rustok_runtime::NativeStartupProbeResponse {
+        nonce,
+        composition_revision: identity.revision,
+        composition_hash: identity.hash,
+    };
+    serde_json::to_writer(std::io::stdout().lock(), &response)?;
+    Ok(())
 }
 
 async fn run_server() -> eyre::Result<()> {

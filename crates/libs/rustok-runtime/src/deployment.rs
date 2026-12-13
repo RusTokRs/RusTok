@@ -25,6 +25,12 @@ const RECEIPT_FILE: &str = "materialization.json";
 /// Shared upper bound for publishing and materializing one native role artifact.
 pub const MAX_DEPLOYMENT_ARTIFACT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
+mod startup_probe;
+pub use startup_probe::{
+    NATIVE_STARTUP_PROBE_COMMAND, NativeRoleProbeSnapshot, NativeStartupProbeResponse,
+    snapshot_native_role_for_probe,
+};
+
 /// Exact local work accepted from an owner-issued role assignment.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -60,6 +66,8 @@ pub enum RoleMaterializationError {
     DigestMismatch { expected: String, received: String },
     #[error("artifact exceeds the native deployment byte limit")]
     ArtifactTooLarge,
+    #[error("this platform has no supported private executable snapshot")]
+    ProbeSnapshotUnsupported,
     #[error("existing materialization does not match the exact assignment: {0}")]
     ExistingMaterializationMismatch(String),
     #[error(transparent)]

@@ -603,3 +603,16 @@ file or omit it on a bound database. See the
 [clock ADR](../../DECISIONS/2026-11-25-jwt-clock-discontinuity.md) for
 provisioning and recovery. No new automatic migration/sidecar creation;
 full expiry non-resurrection and runtime performance remain unverified.
+
+### Native candidate diagnostics
+
+`rustok-server native-candidate <port>` binds only `127.0.0.1` on the
+explicit nonzero port, regardless of normal HTTP binding settings. Use the
+usual host config and a PostgreSQL identity with SELECT on
+`public.seaql_migrations`, `public.tenants`, and `public.users`, and disable
+auto-migration. The sole route, `GET /health/candidate`, returns a status-only
+schema preflight (HTTP 200 or 503). It validates startup config and the
+keyring without installing schema, seeding accounts, obtaining signing
+authority, or starting application workers. It does not offer business
+routes or `/health/ready` and cannot be promoted in place. Do not route
+traffic to this listener or use it as a substitute for serving readiness.

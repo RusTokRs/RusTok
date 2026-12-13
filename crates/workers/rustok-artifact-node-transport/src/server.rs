@@ -27,6 +27,7 @@ const MAX_AGENT_ID_BYTES: usize = 128;
 pub struct ModuleArtifactNodeAgentIdentity {
     pub node_id: Uuid,
     pub agent_id: String,
+    native_execution: bool,
 }
 
 impl ModuleArtifactNodeAgentIdentity {
@@ -39,7 +40,22 @@ impl ModuleArtifactNodeAgentIdentity {
         {
             return Err("artifact node agent identity is invalid".to_string());
         }
-        Ok(Self { node_id, agent_id })
+        Ok(Self {
+            node_id,
+            agent_id,
+            native_execution: false,
+        })
+    }
+
+    /// Explicit grant on a verified native identity. The dynamic transport
+    /// does not consult this grant.
+    pub fn with_native_execution(mut self) -> Self {
+        self.native_execution = true;
+        self
+    }
+
+    pub(crate) fn permits_native_execution(&self) -> bool {
+        self.native_execution
     }
 }
 

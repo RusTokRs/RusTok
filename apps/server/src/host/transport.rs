@@ -41,6 +41,14 @@ pub(super) struct TransportPolicy {
 }
 
 impl TransportPolicy {
+    pub(super) fn candidate() -> Self {
+        Self {
+            max_connections: 8,
+            header_timeout: Duration::from_secs(2),
+            shutdown_grace: Duration::from_secs(3),
+        }
+    }
+
     pub(super) fn from_env() -> Result<Self> {
         fn setting(name: &str, default: u64, max: u64) -> Result<u64> {
             let raw = super::read_optional_env(name)?;

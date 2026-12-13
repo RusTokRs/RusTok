@@ -10,8 +10,9 @@ The same signed executable supports explicit
 `RUSTOK_ARTIFACT_NODE_AGENT_MODE=native_preparation`. It claims only
 unprepared native roles, verifies the already staged bytes under the instance
 root, and reports `prepared` or a bounded failure to the owner. It does not
-launch native processes, probe health, or switch traffic. Unset keeps dynamic
-behavior.
+launch native processes, probe health, or switch traffic. The separate
+`native_startup_probe` mode on Linux and Windows adds a bounded offline
+process check, not a readiness check. Unset keeps dynamic behavior.
 
 The agent authenticates to `rustok-artifact-node-controller` with mTLS, reads
 only the exact admitted payload digest from platform CAS, writes it atomically

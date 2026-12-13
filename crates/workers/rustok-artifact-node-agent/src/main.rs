@@ -20,10 +20,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     match std::env::var("RUSTOK_ARTIFACT_NODE_AGENT_MODE") {
         Err(std::env::VarError::NotPresent) => {}
         Ok(mode) if mode == "dynamic" => {}
-        Ok(mode) if mode == "native_preparation" => return native_main::run().await,
+        Ok(mode) if mode == "native_preparation" => return native_main::run(false).await,
+        Ok(mode) if mode == "native_startup_probe" => return native_main::run(true).await,
         _ => {
             return Err(
-                "RUSTOK_ARTIFACT_NODE_AGENT_MODE must be dynamic or native_preparation".into(),
+                "RUSTOK_ARTIFACT_NODE_AGENT_MODE must be dynamic, native_preparation or native_startup_probe".into(),
             );
         }
     }

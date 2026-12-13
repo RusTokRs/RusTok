@@ -52,6 +52,47 @@ struct AgentIdentityConfig {
     agent_id: String,
 }
 
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum NativeAgentScope {
+    #[default]
+    Preparation,
+    Execution,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NativeAgentIdentityConfig {
+    certificate_fingerprint: String,
+    node_id: Uuid,
+    agent_id: String,
+    #[serde(default)]
+    scope: NativeAgentScope,
+}
+
+fn parse_native_agent_authenticator(
+    value: &str,
+) -> Result<StaticModuleArtifactNodeAgentAuthenticator, String> {
+    let entries: Vec<NativeAgentIdentityConfig> = serde_json::from_str(value).map_err(|_| {
+        "artifact node controller native identity configuration is invalid".to_string()
+    })?;
+    let identities = entries
+        .into_iter()
+        .map(|entry| {
+            let identity = ModuleArtifactNodeAgentIdentity::new(entry.node_id, entry.agent_id)?;
+            let identity = match entry.scope {
+                NativeAgentScope::Preparation => identity,
+                NativeAgentScope::Execution => identity.with_native_execution(),
+            };
+            Ok((
+                PeerCertificateFingerprint::parse(entry.certificate_fingerprint)?,
+                identity,
+            ))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    StaticModuleArtifactNodeAgentAuthenticator::new(identities)
+}
+
 fn parse_agent_authenticator(
     value: &str,
 ) -> Result<StaticModuleArtifactNodeAgentAuthenticator, String> {
@@ -88,8 +129,16 @@ fn parse_agent_maps(
     ),
     String,
 > {
-    let dynamic = parse_optional_authenticator(AGENT_IDENTITIES_JSON_ENV, dynamic)?;
-    let native = parse_optional_authenticator(NATIVE_AGENT_IDENTITIES_JSON_ENV, native)?;
+    let dynamic = parse_optional_authenticator(
+        AGENT_IDENTITIES_JSON_ENV,
+        dynamic,
+        parse_agent_authenticator,
+    )?;
+    let native = parse_optional_authenticator(
+        NATIVE_AGENT_IDENTITIES_JSON_ENV,
+        native,
+        parse_native_agent_authenticator,
+    )?;
     if dynamic.is_none() && native.is_none() {
         return Err(format!(
             "configure at least one of {AGENT_IDENTITIES_JSON_ENV} or {NATIVE_AGENT_IDENTITIES_JSON_ENV}"
@@ -101,9 +150,10 @@ fn parse_agent_maps(
 fn parse_optional_authenticator(
     name: &str,
     value: Result<String, env::VarError>,
+    parse: fn(&str) -> Result<StaticModuleArtifactNodeAgentAuthenticator, String>,
 ) -> Result<Option<StaticModuleArtifactNodeAgentAuthenticator>, String> {
     match value {
-        Ok(value) => parse_agent_authenticator(&value)
+        Ok(value) => parse(&value)
             .map(Some)
             .map_err(|error| format!("{name}: {error}")),
         Err(env::VarError::NotPresent) => Ok(None),
@@ -113,7 +163,41 @@ fn parse_optional_authenticator(
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_agent_authenticator, parse_agent_maps};
+    use super::{
+        ModuleArtifactNodeAgentIdentity, PeerCertificateFingerprint, Uuid,
+        parse_agent_authenticator, parse_agent_maps, parse_native_agent_authenticator,
+    };
+    use rustok_artifact_node_transport::ModuleArtifactNodeAgentAuthenticator;
+
+    #[test]
+    fn native_scope_defaults_to_preparation_and_execution_is_explicit() {
+        let fp = format!("sha256:{}", "a".repeat(64));
+        let node_id = Uuid::new_v4();
+        let fingerprint = PeerCertificateFingerprint::parse(fp.clone()).unwrap();
+        let config = |scope: &str| {
+            format!(
+                r#"[{{"certificate_fingerprint":"{fp}","node_id":"{node_id}","agent_id":"node-a"{scope}}}]"#
+            )
+        };
+        let expected = ModuleArtifactNodeAgentIdentity::new(node_id, "node-a").unwrap();
+        assert_eq!(
+            parse_native_agent_authenticator(&config(""))
+                .unwrap()
+                .authenticate(&fingerprint)
+                .unwrap(),
+            expected,
+        );
+        let execution = config(r#","scope":"execution""#);
+        assert_eq!(
+            parse_native_agent_authenticator(&execution)
+                .unwrap()
+                .authenticate(&fingerprint)
+                .unwrap(),
+            expected.with_native_execution(),
+        );
+        assert!(parse_agent_authenticator(&execution).is_err());
+        assert!(parse_native_agent_authenticator(&config(r#","scope":"unknown""#)).is_err());
+    }
 
     #[test]
     fn services_have_independent_opt_in_maps_and_present_invalid_values_fail_closed() {

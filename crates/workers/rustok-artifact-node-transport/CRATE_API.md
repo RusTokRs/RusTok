@@ -25,7 +25,7 @@ It operates strictly as a transport boundary:
 ### Primary public types, traits, and constants
 
 - `ARTIFACT_NODE_AGENT_PROTOCOL_REVISION`: Constant identifying the current external framing revision (`1`).
-- `NATIVE_DISTRIBUTION_AGENT_PROTOCOL_REVISION`: Separate native agent framing revision (`1`).
+- `NATIVE_DISTRIBUTION_AGENT_PROTOCOL_REVISION`: Separate native agent framing revision (`2`).
 - `ARTIFACT_NODE_AGENT_MAX_MESSAGE_SIZE`: Maximum allowable message size for agent payloads (`1 MiB`).
 - `ARTIFACT_NODE_RECONCILIATION_MAX_MESSAGE_SIZE`: Maximum allowable message size for reconciliation payloads (`1 MiB`).
 - `GrpcArtifactNodeAgent`: Client adapter for node agents claiming assignments, renewing lease heartbeats, and submitting status reports.

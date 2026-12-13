@@ -7,7 +7,7 @@ use std::{
 };
 
 use rustok_modules::{
-    ModuleReconciliationPhase, ModuleStaticDistributionAssignmentHeartbeatReceipt,
+    ModuleReconciliationEvidence, ModuleStaticDistributionAssignmentHeartbeatReceipt,
     ModuleStaticDistributionAssignmentReportReceipt, ModuleStaticDistributionAssignmentWorkItem,
     ModuleStaticDistributionExecutorMode, ModuleStaticDistributionRole,
 };
@@ -25,7 +25,14 @@ fn native_lease_principal_is_node_scoped_and_stable() {
     let first = ModuleArtifactNodeAgentIdentity::new(Uuid::new_v4(), "agent").unwrap();
     let other = ModuleArtifactNodeAgentIdentity::new(Uuid::new_v4(), "agent").unwrap();
     let original = native_principal(first.clone());
-    assert_eq!(native_principal(first).agent_id, original.agent_id);
+    assert_eq!(native_principal(first.clone()).agent_id, original.agent_id);
+    let executor = native_principal(first.with_native_execution());
+    assert_eq!(executor.node_id, original.node_id);
+    assert_ne!(executor.agent_id, original.agent_id);
+    assert!(executor.can_execute);
+    assert!(!original.can_execute);
+    assert!(original.agent_id.starts_with("native-preparer:"));
+    assert!(executor.agent_id.starts_with("native-executor:"));
     assert_ne!(native_principal(other).agent_id, original.agent_id);
 }
 
@@ -127,7 +134,19 @@ async fn native_rpc_requires_its_own_certificate_and_binds_claim_heartbeat_and_r
         std::str::from_utf8(&read("allowed.sha256")).unwrap().trim(),
     )
     .unwrap();
-    let auth = StaticModuleArtifactNodeAgentAuthenticator::new([(fingerprint, identity)]).unwrap();
+    let executor_fingerprint = PeerCertificateFingerprint::parse(
+        std::str::from_utf8(&read("executor.sha256"))
+            .unwrap()
+            .trim(),
+    )
+    .unwrap();
+    let executor = identity.clone().with_native_execution();
+    let execution_principal = native_principal(executor.clone());
+    let auth = StaticModuleArtifactNodeAgentAuthenticator::new([
+        (fingerprint, identity),
+        (executor_fingerprint, executor),
+    ])
+    .unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let listener_config = MutualTlsListenerConfig::new(
@@ -177,6 +196,7 @@ async fn native_rpc_requires_its_own_certificate_and_binds_claim_heartbeat_and_r
     let make_client = |channel: Channel| NativeDistributionAgentServiceClient::new(channel);
     let mut unlisted = make_client(client("unlisted").connect().await.unwrap());
     let mut allowed = make_client(client("allowed").connect().await.unwrap());
+    let mut executor = make_client(client("executor").connect().await.unwrap());
     let revision = NATIVE_DISTRIBUTION_AGENT_PROTOCOL_REVISION;
     let claim = ClaimAssignmentRequest {
         protocol_revision: revision,
@@ -214,7 +234,12 @@ async fn native_rpc_requires_its_own_certificate_and_binds_claim_heartbeat_and_r
             agent_id: principal.agent_id.clone(),
         }]
     );
-    let result = allowed.claim_assignment(claim).await.unwrap().into_inner();
+    assert_eq!(
+        allowed.claim_assignment(claim).await.unwrap_err().code(),
+        tonic::Code::PermissionDenied
+    );
+    assert!(port.claims.lock().unwrap().is_empty());
+    let result = executor.claim_assignment(claim).await.unwrap().into_inner();
     assert!(matches!(
         result.result,
         Some(claim_assignment_response::Result::NoAssignment(_))
@@ -222,8 +247,8 @@ async fn native_rpc_requires_its_own_certificate_and_binds_claim_heartbeat_and_r
     assert_eq!(
         *port.claims.lock().unwrap(),
         [ModuleStaticDistributionAssignmentClaimCommand {
-            node_id: principal.node_id.clone(),
-            agent_id: principal.agent_id.clone(),
+            node_id: execution_principal.node_id.clone(),
+            agent_id: execution_principal.agent_id.clone(),
         }]
     );
 
@@ -299,7 +324,38 @@ async fn native_rpc_requires_its_own_certificate_and_binds_claim_heartbeat_and_r
             .code(),
         tonic::Code::FailedPrecondition
     );
-    assert_eq!(*port.reports.lock().unwrap(), [report]);
+    assert_eq!(*port.reports.lock().unwrap(), [report.clone()]);
+
+    for phase in [
+        ModuleReconciliationPhase::Healthy,
+        ModuleReconciliationPhase::Active,
+    ] {
+        report.phase = phase;
+        report.health_evidence = Some(ModuleReconciliationEvidence {
+            reference: "test:process".into(),
+            digest: report.candidate_artifact_digest.clone(),
+        });
+        assert_eq!(
+            allowed
+                .report_assignment(frame(&report))
+                .await
+                .unwrap_err()
+                .code(),
+            tonic::Code::PermissionDenied
+        );
+    }
+    assert_eq!(port.reports.lock().unwrap().len(), 1);
+
+    report.agent_id = execution_principal.agent_id;
+    assert_eq!(
+        executor
+            .report_assignment(frame(&report))
+            .await
+            .unwrap_err()
+            .code(),
+        tonic::Code::FailedPrecondition
+    );
+    assert_eq!(port.reports.lock().unwrap().last(), Some(&report));
 
     server.abort();
     assert!(server.await.unwrap_err().is_cancelled());

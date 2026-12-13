@@ -268,6 +268,20 @@ pub struct ModuleStaticDistributionRolloutWorkIdentity {
 pub struct ModuleStaticDistributionAssignmentHeartbeatReceipt {
     pub claim_id: Uuid,
     pub lease_expires_at: DateTime<Utc>,
+    /// Owner database clock sampled after renewal while the row is locked.
+    pub lease_checked_at: DateTime<Utc>,
+}
+
+impl ModuleStaticDistributionAssignmentHeartbeatReceipt {
+    /// Remaining lease by the owner's clock, independent of the node's wall clock.
+    pub fn remaining_window(&self) -> Option<std::time::Duration> {
+        let remaining = (self.lease_expires_at - self.lease_checked_at)
+            .to_std()
+            .ok()?;
+        (!remaining.is_zero()
+            && remaining <= std::time::Duration::from_secs(ASSIGNMENT_LEASE_SECONDS as u64))
+        .then_some(remaining)
+    }
 }
 
 #[async_trait]
@@ -929,11 +943,17 @@ where
         validate_rollout_release_identity(&transaction, &rollout).await?;
         let lease_expires_at =
             heartbeat_rollout_assignment(&transaction, rollout_id, &command).await?;
-        transaction.commit().await.map_err(store_error)?;
-        Ok(ModuleStaticDistributionAssignmentHeartbeatReceipt {
+        let lease_checked_at = rollout_lease_database_now(&transaction).await?;
+        let receipt = ModuleStaticDistributionAssignmentHeartbeatReceipt {
             claim_id: command.claim_id,
             lease_expires_at,
-        })
+            lease_checked_at,
+        };
+        if receipt.remaining_window().is_none() {
+            return Err(ModuleStaticDistributionRolloutError::ClaimConflict);
+        }
+        transaction.commit().await.map_err(store_error)?;
+        Ok(receipt)
     }
 
     pub async fn report(

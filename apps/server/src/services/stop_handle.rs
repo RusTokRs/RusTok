@@ -158,10 +158,14 @@ pub(crate) struct HttpShutdown {
 
 impl HttpShutdown {
     pub(crate) fn ensure(ctx: &ServerRuntimeContext) -> Self {
-        ctx.shared_get_or_insert_with(|| Self {
+        ctx.shared_get_or_insert_with(Self::new)
+    }
+
+    pub(crate) fn new() -> Self {
+        Self {
             stop: StopHandle::new().0,
             websockets: Default::default(),
-        })
+        }
     }
 
     pub(crate) fn is_stopping(&self) -> bool {

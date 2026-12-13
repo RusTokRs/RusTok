@@ -12849,6 +12849,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "hex",
+ "reqwest 0.13.5",
  "rustok-artifact-node-transport",
  "rustok-modules",
  "rustok-runtime",
@@ -12865,6 +12866,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -15061,6 +15063,8 @@ dependencies = [
  "ed25519-dalek",
  "hex",
  "rustok-api",
+ "rustok-artifact-node-agent",
+ "rustok-artifact-node-transport",
  "rustok-auth",
  "rustok-channel",
  "rustok-core",
@@ -15069,14 +15073,18 @@ dependencies = [
  "rustok-migrations",
  "rustok-modules",
  "rustok-rbac",
+ "rustok-runtime",
  "rustok-tenant",
  "rustok-test-utils",
+ "rustok-worker-transport",
  "sea-orm",
  "sea-orm-migration",
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "tempfile",
  "tokio",
+ "tonic",
  "url",
  "uuid",
 ]
@@ -16936,10 +16944,12 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

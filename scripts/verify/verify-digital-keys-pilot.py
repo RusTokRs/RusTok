@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""One disposable PostgreSQL acceptance run for Core and Digital Case."""
+"""Build Core and Digital Case, optionally running the disposable PostgreSQL acceptance pilot."""
 
 import argparse
 import base64
 import contextlib
-from hashlib import sha256
+from hashlib import file_digest, sha256
 import json
 import os
 from pathlib import Path
@@ -18,7 +18,7 @@ import tempfile
 import time
 import tomllib
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 from uuid import uuid4
 
@@ -53,7 +53,7 @@ def free_port():
 
 
 def run(*args, env=None, output=False, cwd=ROOT):
-    return subprocess.run(args, check=True, cwd=cwd, env=env, text=True,
+    return subprocess.run(args, check=True, cwd=cwd, env=env, encoding="utf-8",
                           stdout=subprocess.PIPE if output else None).stdout
 
 
@@ -96,6 +96,25 @@ def optional_graph_violations(features, env):
     return sorted(violations)
 
 
+def linked_server(features, env):
+    messages = run("cargo", "build", "--locked", "-p", "rustok-server", "--bin", "rustok-server",
+                   "--no-default-features", "--features", features,
+                   "--message-format=json-render-diagnostics", env=env, output=True)
+    executables = set()
+    for line in messages.splitlines():
+        event = json.loads(line)
+        target = event.get("target", {})
+        if (event.get("reason") == "compiler-artifact" and event.get("executable")
+                and target.get("name") == "rustok-server" and "bin" in target.get("kind", [])):
+            executables.add(Path(event["executable"]))
+    require(len(executables) == 1, "Cargo did not report exactly one linked rustok-server binary")
+    return executables.pop().resolve(strict=True)
+
+
+def binary_name(profile):
+    return profile + (".exe" if os.name == "nt" else "")
+
+
 def build_servers(destination):
     env = os.environ.copy()
     # Use the same target directory for all profiles; copy each linked binary.
@@ -124,17 +143,40 @@ def build_servers(destination):
         require(run("git", "rev-parse", "HEAD", output=True).strip() == revision,
                 "checkout changed while building the pilot profiles")
         print(f"[{name}] building {features}", flush=True)
-        run("cargo", "build", "--locked", "-p", "rustok-server", "--bin", "rustok-server",
-            "--no-default-features", "--features", features, env=build_env)
-        shutil.copy2(target / "debug/rustok-server", destination / name)
+        executable = linked_server(features, build_env)
+        require(executable.is_file() and executable.suffix.lower() == Path(binary_name(name)).suffix,
+                f"{name}: Cargo output does not match the native binary format")
+        saved = destination / binary_name(name)
+        shutil.copy2(executable, saved)
+        with saved.open("rb") as stream:
+            digest = file_digest(stream, "sha256").hexdigest()
+        print(f"[{name}] linked {saved.name} ({saved.stat().st_size} bytes, sha256:{digest})",
+              flush=True)
     require(run("git", "rev-parse", "HEAD", output=True).strip() == revision,
             "checkout changed while building the pilot profiles")
+
+
+def fixture_environment():
+    return {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "LD_LIBRARY_PATH") if k in os.environ}
+
+
+def start_postgres(pg_bin, work, port):
+    run(str(pg_bin / "pg_ctl"), "-D", work / "pgdata", "-l", work / "postgres.log",
+        "-o", f"-h 127.0.0.1 -p {port} -k {shlex.quote(str(work))}",
+        "-w", "start", env=fixture_environment(), output=True)
+
+
+def stop_postgres(pg_bin, work):
+    data = work / "pgdata"
+    if (data / "postmaster.pid").exists():
+        run(str(pg_bin / "pg_ctl"), "-D", data, "-m", "fast", "-w", "stop",
+            env=fixture_environment(), output=True)
 
 
 @contextlib.contextmanager
 def postgres(pg_bin, pg_share, work):
     # libpq must not inherit ambient PGHOSTADDR / PGSERVICE settings.
-    pg_env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "LD_LIBRARY_PATH") if k in os.environ}
+    pg_env = fixture_environment()
     port = free_port()
     data = work / "pgdata"
     secret = secrets.token_hex(24)
@@ -146,16 +188,13 @@ def postgres(pg_bin, pg_share, work):
         "--no-locale", "--encoding=UTF8", env=pg_env, output=True)
     pwfile.unlink()
     try:
-        run(str(pg_bin / "pg_ctl"), "-D", data, "-l", work / "postgres.log",
-            "-o", f"-h 127.0.0.1 -p {port} -k {shlex.quote(str(work))}",
-            "-w", "start", env=pg_env, output=True)
+        start_postgres(pg_bin, work, port)
         for name in MANIFESTS:
             run(str(pg_bin / "createdb"), "-h", work, "-p", str(port),
                 "-U", "pilot", "-w", name, env=pg_env)
         yield f"postgres://pilot:{secret}@127.0.0.1:{port}"
     finally:
-        if (data / "postmaster.pid").exists():
-            run(str(pg_bin / "pg_ctl"), "-D", data, "-m", "fast", "-w", "stop", env=pg_env, output=True)
+        stop_postgres(pg_bin, work)
 
 
 def http(base, path, *, payload=None, token=None, raw=None, headers=None, status=200):
@@ -175,29 +214,82 @@ def http(base, path, *, payload=None, token=None, raw=None, headers=None, status
     with reply:
         require(reply.code == status, f"{request.get_method()} {path}: HTTP {reply.code}, expected {status}")
         body = reply.read()
-        if status == 200 and reply.headers.get_content_type() == "application/json":
+        if status in (200, 503) and reply.headers.get_content_type() == "application/json":
             return json.loads(body)
         return None
 
 
+def owned_loopback_listener(process, binary, base):
+    """Fail if the exact child does not own the only listener for this endpoint."""
+    require(process.poll() is None, "the candidate process has exited")
+    proc = Path("/proc") / str(process.pid)
+    try:
+        require((proc / "exe").samefile(binary), "the child is not running the verified copy")
+        address = int.from_bytes(socket.inet_aton("127.0.0.1"), sys.byteorder)
+        port = int(base.rsplit(":", 1)[1])
+        endpoint = f"{address:08X}:{port:04X}"
+        listeners = [
+            row[9] for line in (proc / "net/tcp").read_text().splitlines()[1:]
+            if (row := line.split())[1] == endpoint and row[3] == "0A"
+        ]
+        require(len(listeners) == 1, "the test endpoint has no unique listening socket")
+        socket_link = f"socket:[{listeners[0]}]"
+        for fd in (proc / "fd").iterdir():
+            try:
+                if os.readlink(fd) == socket_link:
+                    return listeners[0]
+            except FileNotFoundError:
+                # An unrelated request FD can close during enumeration.
+                continue
+    except OSError as error:
+        raise RuntimeError("cannot verify the candidate's listening socket") from error
+    raise RuntimeError("the test endpoint is not owned by the candidate")
+
+
+def exact_readiness(base, process, binary, status=200, *, headers=None):
+    before = owned_loopback_listener(process, binary, base)
+    body = http(base, "/health/ready", status=status, headers=headers)
+    require(owned_loopback_listener(process, binary, base) == before,
+            "the candidate listener changed during the readiness request")
+    states = {"ok", "degraded"} if status == 200 else {"unhealthy"}
+    require(isinstance(body, dict) and body.get("status") in states,
+            f"readiness returned an unexpected body for HTTP {status}")
+    return body
+
+
+def candidate_preflight(base, process, binary, status=200):
+    before = owned_loopback_listener(process, binary, base)
+    value = http(base, "/health/candidate", status=status)
+    require(owned_loopback_listener(process, binary, base) == before,
+            "candidate listener changed during preflight")
+    expected = "passed" if status == 200 else "unavailable"
+    require(value == {"preflight": expected}, "invalid or expanded candidate diagnostic")
+
+
 @contextlib.contextmanager
-def host(binary, env, work, name):
+def host(binary, env, work, name, *, exact=False, candidate_status=None):
     port = free_port()
     base = f"http://127.0.0.1:{port}"
     log = work / f"{name}.log"
     with log.open("w") as stream:
-        process = subprocess.Popen([binary], cwd=work, env={**env, "RUSTOK_PORT": str(port)},
+        args = [binary] if candidate_status is None else [binary, "native-candidate", str(port)]
+        process = subprocess.Popen(args, cwd=work, env={**env, "RUSTOK_PORT": str(port)},
                                    stdout=stream, stderr=subprocess.STDOUT)
         try:
             deadline = time.monotonic() + 180
             while time.monotonic() < deadline:
                 require(process.poll() is None, f"{name}: server exited before readiness")
                 try:
-                    http(base, "/health/ready")
+                    if candidate_status is not None:
+                        candidate_preflight(base, process, binary, candidate_status)
+                    elif exact:
+                        exact_readiness(base, process, binary)
+                    else:
+                        http(base, "/health/ready")
                 except (URLError, RuntimeError, TimeoutError):
                     time.sleep(0.5)
                 else:
-                    yield base
+                    yield base, process
                     return
             raise RuntimeError(f"{name}: server readiness timed out")
         except Exception:
@@ -307,8 +399,7 @@ def exercise_keys(base, token, bridge, supplier_check=None):
     }, "journal does not match the issued key cost")
 
 
-def pilot(bins, work, db, config, jwt):
-    password = "Pilot-Aa1!" + secrets.token_hex(16)
+def pilot_environment(work, config, jwt, password):
     config.mkdir()
     source = (ROOT / "apps/server/config/browser-smoke.yaml").read_text()
     require(source.count("oauth_enabled: false") == 1, "smoke OAuth configuration changed")
@@ -327,13 +418,175 @@ def pilot(bins, work, db, config, jwt):
         source.replace("oauth_enabled: false", "oauth_enabled: true")
         .replace("      delivery_profile: outbox", events)
     )
-    env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "LD_LIBRARY_PATH") if k in os.environ}
+    env = fixture_environment()
     env.update(RUSTOK_ENV="browser-smoke", RUSTOK_CONFIG_DIR=str(config),
                RUSTOK_JWT_KEYRING_FILE=str(jwt), JWT_ISSUER="https://pilot.example.invalid",
                RUSTOK_BINDING="127.0.0.1",
                SUPERADMIN_EMAIL=EMAIL, SUPERADMIN_PASSWORD=password,
                SUPERADMIN_TENANT_SLUG=TENANT, SUPERADMIN_TENANT_NAME="Pilot",
                RUSTOK_ARTIFACT_NODE_ID=str(uuid4()), DATABASE_AUTO_MIGRATE="true")
+    return env
+
+
+def core_readiness(binary, work, db, config, jwt, pg_bin):
+    require(sys.platform == "linux", "exact process validation requires Linux /proc")
+    password = "Pilot-Aa1!" + secrets.token_hex(16)
+    env = pilot_environment(work, config, jwt, password)
+    env.update(DATABASE_URL=f"{db}/core", RUSTOK_MODULES_MANIFEST=str(ROOT / MANIFESTS["core"]))
+    host_token = secrets.token_hex(32)
+    observability_token = secrets.token_hex(32)
+    env["RUSTOK_HOST_AUTHORITY_CREDENTIALS"] = json.dumps([{
+        "actor_id": str(uuid4()), "authority": "read",
+        "token_sha256": sha256(host_token.encode()).hexdigest(),
+    }])
+    env["RUSTOK_OBSERVABILITY_BEARER_TOKEN"] = observability_token
+    operator = {"x-rustok-host-token": host_token,
+                "x-rustok-observability-token": observability_token}
+
+    def binary_digest(path):
+        with path.open("rb") as stream:
+            return file_digest(stream, "sha256").hexdigest()
+
+    digest = binary_digest(binary)
+    snapshot = work / "rustok-server"
+    shutil.copyfile(binary, snapshot)
+    snapshot.chmod(0o500)
+    require(binary_digest(snapshot) == digest, "Core changed while taking a private copy")
+
+    with host(snapshot, env, work, "core-readiness", exact=True) as (base, process):
+        public = exact_readiness(base, process, snapshot)
+        require(set(public) == {"status"}, "public readiness leaked diagnostic data")
+        details = exact_readiness(base, process, snapshot, headers=operator)
+        state = details["status"]
+        checks = details.get("checks", []) + details.get("modules", [])
+        observed = {check["name"]: check["status"] for check in checks}
+        required = {"database", "database_schema", "event_transport", "outbox_pending_lag"}
+        require(all(observed.get(name) == "ok" for name in required),
+                "Core readiness did not confirm PostgreSQL, schema, Events and Outbox")
+        degraded = sorted(name for name, status in observed.items() if status != "ok")
+        print(f"[core] non-ok readiness checks: {', '.join(degraded) or 'none'}", flush=True)
+        require(login(base, password), "Core login did not return an access token")
+        # An unrelated listener must not count, even while Core is healthy.
+        with socket.socket() as unrelated:
+            unrelated.bind(("127.0.0.1", 0))
+            unrelated.listen(1)
+            other_base = f"http://127.0.0.1:{unrelated.getsockname()[1]}"
+            try:
+                owned_loopback_listener(process, snapshot, other_base)
+            except RuntimeError as error:
+                require(str(error) == "the test endpoint is not owned by the candidate",
+                        "unrelated listener check failed for an unexpected reason")
+            else:
+                raise RuntimeError("an unrelated listener was accepted")
+        verify_candidate(snapshot, env, work, db, pg_bin, base, password)
+    require(process.poll() is not None, "the first Core process was not reaped")
+    print(f"[core] exact binary ready ({state}), login and foreign-listener rejection passed", flush=True)
+
+    # This is the already-initialized database, so restart must not require DDL.
+    env["DATABASE_AUTO_MIGRATE"] = "false"
+    with host(snapshot, env, work, "core-readiness-restart", exact=True) as (base, process):
+        state = exact_readiness(base, process, snapshot)["status"]
+        print(f"[core] exact restart ready ({state}) without auto-migration", flush=True)
+        stop_postgres(pg_bin, work)
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            exit_status = process.poll()
+            if exit_status is not None:
+                log = (work / "core-readiness-restart.log").read_text()
+                require(exit_status > 0 and "JWT generation fence unavailable or inconsistent" in log,
+                        "Core exited unexpectedly after database loss")
+                outage = "fatal JWT generation fence failure"
+                break
+            try:
+                exact_readiness(base, process, snapshot, 503)
+            except (URLError, RuntimeError, TimeoutError):
+                time.sleep(0.5)
+            else:
+                outage = "HTTP 503 from the exact process"
+                break
+        else:
+            raise RuntimeError("Core did not fail closed after database loss")
+    require(process.poll() is not None, "the restarted Core process was not reaped")
+    print(f"[core] PostgreSQL loss rejected: {outage}", flush=True)
+
+    start_postgres(pg_bin, work, urlsplit(db).port)
+    with host(snapshot, env, work, "core-readiness-recovered", exact=True) as (base, process):
+        state = exact_readiness(base, process, snapshot)["status"]
+        require(login(base, password), "recovered Core login did not return an access token")
+        print(f"[core] exact new process ready ({state}) after PostgreSQL recovery", flush=True)
+    require(process.poll() is not None, "the recovered Core process was not reaped")
+    require(binary_digest(snapshot) == digest, "the verified copy changed during the test")
+    print(f"PASS: exact Core sha256:{digest}, restart, and fail-closed recovery")
+
+
+def verify_candidate(binary, env, work, db, pg_bin, predecessor, password):
+    port = urlsplit(db).port
+
+    def sql(database, statement):
+        result = subprocess.run(
+            [pg_bin / "psql", "-X", "-w", "-h", work, "-p", str(port), "-U", "pilot",
+             "-d", database, "-At", "-v", "ON_ERROR_STOP=1"],
+            input=statement, text=True, stdout=subprocess.PIPE,
+            env=fixture_environment(), check=True,
+        )
+        return result.stdout.strip()
+
+    candidate = {**env, "DATABASE_AUTO_MIGRATE": "false", "RUSTOK_BINDING": "0.0.0.0"}
+    rejected = subprocess.run(
+        [binary, "native-candidate", str(free_port())], cwd=work,
+        env={**candidate, "DATABASE_AUTO_MIGRATE": "true"},
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=10,
+    )
+    require(rejected.returncode != 0 and "auto-migrate to be disabled" in rejected.stdout,
+            "candidate did not refuse automatic migrations")
+
+    # digital_case is unused by --core-readiness-binary. Give this negative test
+    # the database owner credentials so it could write if the candidate did DDL.
+    empty = {**candidate, "DATABASE_URL": f"{db}/digital_case"}
+    with host(binary, empty, work, "candidate-empty", candidate_status=503):
+        require(sql("digital_case", "SELECT to_regclass('public.seaql_migrations') IS NULL;") == "t",
+                "candidate created a migration journal in the blank database")
+
+    secret = secrets.token_hex(24)
+    sql("core", f"""
+        CREATE ROLE candidate_reader LOGIN PASSWORD '{secret}';
+        GRANT CONNECT ON DATABASE core TO candidate_reader;
+        GRANT USAGE ON SCHEMA public TO candidate_reader;
+        GRANT SELECT ON public.seaql_migrations, public.tenants, public.users TO candidate_reader;
+    """)
+    require(sql("core", """
+        SELECT NOT has_table_privilege('candidate_reader', 'public.seaql_migrations', 'INSERT')
+           AND NOT has_table_privilege('candidate_reader', 'public.users', 'UPDATE')
+           AND NOT has_schema_privilege('candidate_reader', 'public', 'CREATE');
+    """) == "t", "candidate role has write privileges")
+    candidate["DATABASE_URL"] = f"postgres://candidate_reader:{secret}@127.0.0.1:{port}/core"
+    with host(binary, candidate, work, "candidate-readonly", candidate_status=200) as (base, process):
+        for path in ("/health/ready", "/health/live", "/admin/", "/metrics"):
+            http(base, path, status=404)
+        for path in ("/api/auth/login", "/api/graphql", "/supplier/stock"):
+            http(base, path, payload={}, status=404)
+        candidate_preflight(base, process, binary)
+        sql("core", "REVOKE SELECT ON public.seaql_migrations FROM candidate_reader;")
+        candidate_preflight(base, process, binary, 503)
+        sql("core", "GRANT SELECT ON public.seaql_migrations TO candidate_reader;")
+        candidate_preflight(base, process, binary)
+        sql("core", "INSERT INTO public.seaql_migrations (version, applied_at) "
+                    "VALUES ('candidate-fixture-foreign-version', 1);")
+        try:
+            candidate_preflight(base, process, binary, 503)
+        finally:
+            sql("core", "DELETE FROM public.seaql_migrations "
+                        "WHERE version = 'candidate-fixture-foreign-version';")
+        candidate_preflight(base, process, binary)
+        require(login(predecessor, password), "candidate affected the predecessor's serving path")
+    require(process.returncode == 0, "candidate did not handle SIGTERM cleanly")
+    print("[core] loopback candidate passed with SELECT-only access, no serving routes or migrations",
+          flush=True)
+
+
+def pilot(bins, work, db, config, jwt):
+    password = "Pilot-Aa1!" + secrets.token_hex(16)
+    env = pilot_environment(work, config, jwt, password)
     for name, filename in MANIFESTS.items():
         profile_env = env.copy()
         manifest = ROOT / filename
@@ -356,7 +609,7 @@ def pilot(bins, work, db, config, jwt):
             })
             profile_env.update(PILOT_ENCRYPTION=secrets.token_hex(32), PILOT_FINGERPRINT=secrets.token_hex(32))
         print(f"[{name}] migration, startup, login and registry", flush=True)
-        with host(bins / name, profile_env, work, name) as base:
+        with host(bins / name, profile_env, work, name) as (base, _process):
             token = login(base, password)
             registry(base, token, expected)
             http(base, "/supplier/stock", payload={}, status=404)
@@ -380,7 +633,7 @@ def pilot(bins, work, db, config, jwt):
                 DIGISELLER_PRODUCTS=json.dumps({"pilot": {"product_id": 1, "pool": POOL}}),
             )
         print(f"[{name}] restart and registry", flush=True)
-        with host(bins / name, profile_env, work, f"{name}-restart") as base:
+        with host(bins / name, profile_env, work, f"{name}-restart") as (base, _process):
             token = login(base, password)
             registry(base, token, expected)
             if name == "core":
@@ -409,9 +662,23 @@ def main():
     parser.add_argument("--pg-bin", type=Path, default=None)
     parser.add_argument("--pg-share", type=Path, help="PostgreSQL share directory for relocated binaries")
     binaries = parser.add_mutually_exclusive_group()
+    binaries.add_argument("--build-only", type=Path,
+                          help="link both native profiles to a new directory; do not start PostgreSQL")
     binaries.add_argument("--binaries", type=Path, help="reuse previously built 'core' and 'digital_case' binaries")
     binaries.add_argument("--save-binaries", type=Path, help="save built binaries to a new directory for a repeat run")
+    binaries.add_argument("--core-readiness-binary", type=Path,
+                          help="verify an existing Core binary, isolated candidate and PostgreSQL failure")
     args = parser.parse_args()
+    if args.build_only:
+        if args.pg_bin or args.pg_share:
+            parser.error("PostgreSQL options do not apply to --build-only")
+        destination = args.build_only.resolve()
+        destination.mkdir(mode=0o700)
+        build_servers(destination)
+        print("PASS: linked both native profiles; PostgreSQL and installer were not run")
+        return
+
+    require(sys.platform == "linux", "the PostgreSQL pilot requires Linux; use --build-only for Windows")
     initdb = shutil.which("initdb")
     require(args.pg_bin or initdb, "set --pg-bin to the directory containing PostgreSQL initdb and pg_ctl")
     pg_bin = (args.pg_bin or Path(initdb).parent).resolve()
@@ -424,7 +691,13 @@ def main():
     with tempfile.TemporaryDirectory(dir=private_tmp, prefix="rustok-digital-pilot-") as directory:
         work = Path(directory)
         jwt = work / "jwt.json"
-        run("python3", ROOT / "scripts/dev/provision-jwt-keyring.py", "--output", jwt)
+        run(sys.executable, ROOT / "scripts/dev/provision-jwt-keyring.py", "--output", jwt)
+        if args.core_readiness_binary:
+            binary = args.core_readiness_binary.resolve(strict=True)
+            require(binary.is_file(), "Core binary must be a regular file")
+            with postgres(pg_bin, args.pg_share, work) as db:
+                core_readiness(binary, work, db, work / "config", jwt, pg_bin)
+            return
         bins = (args.binaries or args.save_binaries or work).resolve()
         if args.save_binaries:
             bins.mkdir(mode=0o700)

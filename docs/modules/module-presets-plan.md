@@ -40,6 +40,20 @@ The two compositions use external Next.js Admin without an embedded
 storefront. Keep the Distribution posting adapter and external Magento
 integration unchanged.
 
+To link both native binaries without starting a database or touching an
+installation, run from the checkout with Python 3.11+:
+
+```sh
+python scripts/verify/verify-digital-keys-pilot.py --build-only pilot-binaries
+```
+
+The destination must be new. Cargo features are resolved from the checked-in
+manifests and the script reports each binary's digest. The native Windows CI
+job links both `.exe` profiles with the MSVC toolchain and launches only their
+offline identity probes. A Linux-to-Windows GNU cross-compiler failure does
+not establish a native Windows outcome. The
+disposable PostgreSQL acceptance pilot is separate and runs on Linux.
+
 - **Feature selection:** verify Core and Digital Case with exact module and
   feature sets. Only Digital Case includes DigiSeller.
 - **Fresh deployment acceptance:** start each target against a separate
@@ -862,6 +876,98 @@ materialization when the owner refused the lease renewal. On disposable
 PostgreSQL, the owner replayed the same pending preparation lease and did not
 give the preparer a lease on a Prepared or Healthy role. The full assignment
 path still advanced the admitted monolith through convergence.
+
+The Linux agent can optionally launch a private, rehashed role copy and
+verify a fresh reply from the exact process without application startup.
+The freshly built Core executable passed this test; changed bytes and a
+successful exit without a challenge response were rejected. This is
+process-start evidence only. It never supplies rollout health evidence.
+
+The controller now defaults native certificates to preparation scope. Only
+an explicitly configured execution principal can take full assignments or
+report health and activation. Their lease identities are distinct, including
+when node UUID and agent label are equal. The 51 scoped tests and two
+loopback mTLS tests passed.
+
+On the local `642d492a4e` working tree, a separate Linux smoke run verified
+the previously built Core binary on a disposable PostgreSQL 16.13 instance.
+The verifier matched the listening socket before and after readiness to the
+same child running the private, rehashed executable and rejected a listener
+owned by a different process. PostgreSQL, schema, Events and Outbox lag
+checks passed; anonymous readiness hid diagnostic fields and login worked.
+The aggregate was `degraded` (HTTP 200): email was disabled and the
+Email, Events, Outbox and Search module hooks reported degraded separately
+from their host checks. Restart passed with automatic migration off.
+Stopping PostgreSQL made Core exit with the JWT generation-fence failure;
+restarting the database and a new Core process restored readiness and login.
+
+```sh
+python3 scripts/verify/verify-digital-keys-pilot.py \
+  --pg-bin /path/to/postgresql/bin \
+  --core-readiness-binary target/debug/rustok-server
+```
+
+This Core fixture does not create an owner rollout or switch traffic.
+Separately, native protocol v2 now carries the owner database's sampled
+lease clock and expiry. The agent bounds local preparation and offline
+process observation by the remaining lease on a monotonic clock. It
+renews before reporting; the owner still checks rollout and lease identity
+atomically. The 52 scoped tests, two loopback mTLS tests and exact binary
+offline probe passed. The disposable PostgreSQL owner fixture also passed:
+a Healthy report with a different claim was rejected, and the valid
+assignment still converged. The preparation agent still cannot emit
+Healthy or Active.
+
+The Linux agent library now checks the exact serving child under that lease
+boundary. It verifies the admitted artifact digest, retained child and
+loopback listener before and after HTTP readiness, and renews the lease
+again before returning the observation. The real Core binary on disposable
+PostgreSQL returned degraded without being promoted to ok. A foreign
+listener, an exited child, and mTLS lease loss after the HTTP response were
+rejected. All 53 scoped tests and four isolated integration tests passed.
+The live Core test uses an mTLS fixture owner and sends no health report.
+A separate supervisor-facing handoff reports only an explicit `ok` as
+`Healthy` using the same authenticated claim. The PostgreSQL handoff test
+exercises the production mTLS adapter and durable owner with a verified
+test HTTP child. On disposable PostgreSQL both non-ready statuses left the
+claim intact, `ok` durably recorded `Healthy` and consumed the claim, and the
+rollout remained `Activating` with no installer receipt. The original owner
+lifecycle regression and all agent/controller/transport checks also passed
+(53 scoped tests and six isolated integrations in total). Outside-supervisor
+launch and worker/traffic fencing remain separate gates before stock apply.
+
+The native server also has an explicit `native-candidate <port>` diagnostic
+mode. It binds IPv4 loopback only and exposes just `GET /health/candidate`.
+It validates the JWT document without granting a signing lease, rejects
+auto-migrate, and reads the PostgreSQL migration journal and essential Core
+relations under a bounded, read-only snapshot. It never enters application
+bootstrap, so it opens no business routes or worker claims. This is a schema
+preflight, not serving readiness: it cannot return `/health/ready`, report
+`Healthy`, or switch in place to the serving process. A later supervisor must
+still authorize and observe a separately launched serving process.
+The exact Core binary passed the disposable PostgreSQL pilot: the candidate
+worked with SELECT-only credentials while the predecessor still served login,
+refused auto-migrate, left a blank database unmodified, returned 503 for
+missing access or an extra journal entry, and served no business routes.
+
+The outside-supervisor library can launch that exact private
+copy for a Prepared monolith under its active mTLS lease, distinguish the
+diagnostic response from serving readiness, and reap the child before
+returning. The result is not a local Standby slot or a release-owner
+observation. The exact Core fixture on disposable PostgreSQL confirmed a
+successful preflight, a negative result on an empty schema, rejection of
+an occupied port and of lease revocation after the diagnostic, and release
+of the child port without an owner report. The lease in this test is
+served by the mTLS fixture owner. A separately fenced serving launch,
+worker handoff, and traffic admission are still required.
+
+Linux and Windows use the same native launch, readiness, and lease protocol.
+The OS boundary differs: Linux validates the private executable and socket
+inode via `/proc`; Windows uses a protected, pinned executable and verifies
+process image identity and TCP listener ownership through Win32. Both deny
+readiness when local process verification fails. The Windows runner has
+dedicated snapshot and listener tests; Windows installer activation is not
+enabled by this change.
 
 Use **individual module choices** for this sequence. The Blog preset already
 selects Media, which would hide the independent Media transition. Run once

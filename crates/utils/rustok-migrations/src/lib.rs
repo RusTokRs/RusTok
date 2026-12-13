@@ -317,6 +317,69 @@ mod composition {
             .map_err(|error| DbErr::Migration(error.to_string()))
     }
 
+    /// Compare the installed journal with its compiled inventory, without
+    /// invoking SeaORM's install path or taking a migration writer lock.
+    pub async fn verify_installed_journal_read_only(db: &DatabaseConnection) -> Result<(), DbErr> {
+        use sea_orm_migration::sea_orm::{AccessMode, IsolationLevel, Statement, TransactionTrait};
+
+        if db.get_database_backend() != DbBackend::Postgres {
+            return Err(DbErr::Migration(
+                "candidate journal verification requires PostgreSQL".into(),
+            ));
+        }
+        let tx = db
+            .begin_with_config(
+                Some(IsolationLevel::RepeatableRead),
+                Some(AccessMode::ReadOnly),
+            )
+            .await?;
+        let standard = InstallationSchema::Standard
+            .inventory()
+            .map_err(|error| DbErr::Migration(error.to_string()))?;
+        let iggy = if InstallationSchema::Iggy.is_compiled() {
+            Some(
+                InstallationSchema::Iggy
+                    .inventory()
+                    .map_err(|error| DbErr::Migration(error.to_string()))?,
+            )
+        } else {
+            None
+        };
+        // Bound materialization even if the journal contains unexpected entries.
+        let limit = standard.migrations().len().max(
+            iggy.as_ref()
+                .map_or(0, |inventory| inventory.migrations().len()),
+        ) + 1;
+        let versions = tx
+            .query_all_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT version FROM public.seaql_migrations LIMIT $1",
+                [i64::try_from(limit)
+                    .map_err(|_| DbErr::Migration("migration inventory exceeds query bounds".into()))?
+                    .into()],
+            ))
+            .await?
+            .into_iter()
+            .map(|row| row.try_get::<String>("", "version"))
+            .collect::<Result<Vec<_>, _>>()?;
+        let inventory = if versions.iter().any(|name| name == IGGY_SCHEMA_BINDING) {
+            iggy.as_ref()
+                .ok_or_else(|| DbErr::Migration("Iggy installation schema is not compiled".into()))?
+        } else {
+            &standard
+        };
+        super::verification::validate_journal(&versions, inventory.migrations())
+            .map_err(|error| DbErr::Migration(error.to_string()))?;
+        // A matching journal does not by itself prove even the base relations
+        // are visible to this candidate's database identity.
+        tx.execute_unprepared("SELECT 1 FROM public.tenants LIMIT 1")
+            .await?;
+        tx.execute_unprepared("SELECT 1 FROM public.users LIMIT 1")
+            .await?;
+        tx.rollback().await?;
+        Ok(())
+    }
+
     async fn installation_schema(
         db: &DatabaseConnection,
         requested: Option<InstallationSchema>,

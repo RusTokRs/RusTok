@@ -25,6 +25,11 @@ mod deployment;
 mod layout;
 mod module_cache;
 mod worker_stop;
+#[cfg(windows)]
+mod windows_listener;
+#[cfg(windows)]
+pub use windows_listener::bind_exclusive_listener;
+
 pub use worker_stop::{may_admit_next_worker_operation, wait_for_worker_retry_or_stop};
 
 #[cfg(test)]
@@ -32,7 +37,8 @@ mod contract_tests;
 
 pub use deployment::{
     MAX_DEPLOYMENT_ARTIFACT_BYTES, RoleMaterializationError, RoleMaterializationReceipt,
-    RoleMaterializationRequest,
+    RoleMaterializationRequest, NATIVE_STARTUP_PROBE_COMMAND, NativeRoleProbeSnapshot, NativeStartupProbeResponse,
+    snapshot_native_role_for_probe,
     materialize_role,
 };
 
