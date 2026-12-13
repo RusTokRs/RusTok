@@ -126,8 +126,11 @@ evidence before it can be called verified:
   with a reloadable conflict before any write or generation advance. A
   non-primary edit is not blocked by an unrelated primary change. Legacy
   requests without the optional precondition retain their existing semantics.
-  Delete commands are unchanged; state comparisons do not detect identical
-  ABA. SQLite/PostgreSQL and wire regression sources authored; execution
+  Admin removal commands likewise compare the selected row's observed
+  state under the owner fence. REST uses an explicit required-body POST
+  `/remove` action instead of optional DELETE bodies; the old DELETE
+  remains compatible. OAuth removal does not require an active Auth app.
+  State comparisons do not detect identical ABA. SQLite/PostgreSQL and wire regression sources authored; execution
   and mounted browser verification are pending.
 - **A target conflict is classified from state, not from the driver message.**
   `classify_target_conflict` decides between a real duplicate

@@ -275,11 +275,18 @@ pub(crate) fn module_binding_expectation(
     editing: Option<&str>,
     bindings: &[crate::model::ChannelModuleBindingRecord],
 ) -> Option<crate::model::BindingExpectation<crate::model::ModuleBindingState>> {
-    use crate::model::{BindingExpectation, ModuleBindingState};
+    use crate::model::BindingExpectation;
     let Some(key) = editing else {
         return Some(BindingExpectation::Missing);
     };
     let row = bindings.iter().find(|row| row.module_slug == key)?;
+    module_binding_edit_state(row)
+}
+
+pub(crate) fn module_binding_edit_state(
+    row: &crate::model::ChannelModuleBindingRecord,
+) -> Option<crate::model::BindingExpectation<crate::model::ModuleBindingState>> {
+    use crate::model::{BindingExpectation, ModuleBindingState};
     Some(BindingExpectation::Existing {
         id: uuid::Uuid::parse_str(&row.id).ok()?,
         value: ModuleBindingState {
@@ -298,6 +305,13 @@ pub(crate) fn oauth_binding_expectation(
         return Some(BindingExpectation::Missing);
     };
     let row = bindings.iter().find(|row| row.oauth_app_id == key)?;
+    oauth_binding_edit_state(row)
+}
+
+pub(crate) fn oauth_binding_edit_state(
+    row: &crate::model::ChannelOauthAppRecord,
+) -> Option<crate::model::BindingExpectation<Option<String>>> {
+    use crate::model::BindingExpectation;
     Some(BindingExpectation::Existing {
         id: uuid::Uuid::parse_str(&row.id).ok()?,
         value: row.role.clone(),
@@ -318,11 +332,21 @@ pub(crate) fn binding_form_key(
         .then(|| key.to_owned())
 }
 
+pub(crate) fn target_edit_state(row: &crate::model::ChannelTargetRecord) -> Option<crate::model::TargetEditState> {
+    Some(crate::model::TargetEditState {
+        id: uuid::Uuid::parse_str(&row.id).ok()?,
+        target_type: row.target_type.clone(),
+        value: row.value.clone(),
+        is_primary: row.is_primary,
+        settings: row.settings.clone(),
+    })
+}
+
 pub(crate) fn target_write_expectation(
     editing: Option<&str>,
     targets: &[crate::model::ChannelTargetRecord],
 ) -> Option<crate::model::TargetWriteExpectation> {
-    use crate::model::{TargetEditState, TargetWriteExpectation};
+    use crate::model::TargetWriteExpectation;
     let primary_id = match targets.iter().find(|row| row.is_primary) {
         Some(row) => Some(uuid::Uuid::parse_str(&row.id).ok()?),
         None => None,
@@ -330,13 +354,7 @@ pub(crate) fn target_write_expectation(
     let target = match editing {
         Some(id) => {
             let row = targets.iter().find(|row| row.id == id)?;
-            Some(TargetEditState {
-                id: uuid::Uuid::parse_str(&row.id).ok()?,
-                target_type: row.target_type.clone(),
-                value: row.value.clone(),
-                is_primary: row.is_primary,
-                settings: row.settings.clone(),
-            })
+            Some(target_edit_state(row)?)
         }
         None => None,
     };

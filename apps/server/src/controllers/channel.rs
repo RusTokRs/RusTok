@@ -8,7 +8,8 @@ use axum::{
 use rustok_api::{Permission, has_effective_permission};
 use rustok_channel::{
     AvailableChannelModuleItem, AvailableChannelOauthAppItem, BindChannelModuleRequest,
-    BindChannelOauthAppRequest, ChannelBootstrapRequest, ChannelBootstrapResponse, ChannelResponse,
+    BindChannelOauthAppRequest, BindingExpectation, ModuleBindingState, TargetEditState,
+    ChannelBootstrapRequest, ChannelBootstrapResponse, ChannelResponse,
     ChannelService, ChannelTargetResponse, CreateChannelRequest, CreateChannelTargetRequest,
     ReorderChannelResolutionRulesInput, ReorderResolutionRulesRequest, SetChannelActiveRequest,
     UpdateChannelRequest, UpdateChannelTargetRequest, create_channel_input,
@@ -382,10 +383,30 @@ async fn update_target(
 }
 
 async fn delete_target(
+    state: State<ServerRuntimeContext>,
+    tenant: CurrentTenant,
+    current: CurrentUser,
+    path: Path<(Uuid, Uuid)>,
+) -> Result<Response> {
+    delete_target_with_expectation(state, tenant, current, path, None).await
+}
+
+async fn delete_target_observed(
+    state: State<ServerRuntimeContext>,
+    tenant: CurrentTenant,
+    current: CurrentUser,
+    path: Path<(Uuid, Uuid)>,
+    Json(expected): Json<TargetEditState>,
+) -> Result<Response> {
+    delete_target_with_expectation(state, tenant, current, path, Some(expected)).await
+}
+
+async fn delete_target_with_expectation(
     State(ctx): State<ServerRuntimeContext>,
     CurrentTenant(tenant): CurrentTenant,
     current: CurrentUser,
     Path((channel_id, target_id)): Path<(Uuid, Uuid)>,
+    expected: Option<TargetEditState>,
 ) -> Result<Response> {
     tracing::debug!(
         tenant_id = %tenant.id,
@@ -400,7 +421,7 @@ async fn delete_target(
 
     let service = ChannelService::new(ctx.db_clone());
     let target: ChannelTargetResponse = service
-        .delete_target(channel_id, target_id)
+        .delete_target_checked(channel_id, target_id, expected)
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
@@ -474,10 +495,30 @@ async fn bind_oauth_app(
 }
 
 async fn delete_module_binding(
+    state: State<ServerRuntimeContext>,
+    tenant: CurrentTenant,
+    current: CurrentUser,
+    path: Path<(Uuid, Uuid)>,
+) -> Result<Response> {
+    delete_module_binding_with_expectation(state, tenant, current, path, None).await
+}
+
+async fn delete_module_binding_observed(
+    state: State<ServerRuntimeContext>,
+    tenant: CurrentTenant,
+    current: CurrentUser,
+    path: Path<(Uuid, Uuid)>,
+    Json(expected): Json<BindingExpectation<ModuleBindingState>>,
+) -> Result<Response> {
+    delete_module_binding_with_expectation(state, tenant, current, path, Some(expected)).await
+}
+
+async fn delete_module_binding_with_expectation(
     State(ctx): State<ServerRuntimeContext>,
     CurrentTenant(tenant): CurrentTenant,
     current: CurrentUser,
     Path((channel_id, binding_id)): Path<(Uuid, Uuid)>,
+    expected: Option<BindingExpectation<ModuleBindingState>>,
 ) -> Result<Response> {
     tracing::debug!(
         tenant_id = %tenant.id,
@@ -492,7 +533,7 @@ async fn delete_module_binding(
 
     let service = ChannelService::new(ctx.db_clone());
     let binding = service
-        .remove_module_binding(channel_id, binding_id)
+        .remove_module_binding_checked(channel_id, binding_id, expected)
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
@@ -501,10 +542,30 @@ async fn delete_module_binding(
 }
 
 async fn delete_oauth_app_binding(
+    state: State<ServerRuntimeContext>,
+    tenant: CurrentTenant,
+    current: CurrentUser,
+    path: Path<(Uuid, Uuid)>,
+) -> Result<Response> {
+    delete_oauth_app_binding_with_expectation(state, tenant, current, path, None).await
+}
+
+async fn delete_oauth_app_binding_observed(
+    state: State<ServerRuntimeContext>,
+    tenant: CurrentTenant,
+    current: CurrentUser,
+    path: Path<(Uuid, Uuid)>,
+    Json(expected): Json<BindingExpectation<Option<String>>>,
+) -> Result<Response> {
+    delete_oauth_app_binding_with_expectation(state, tenant, current, path, Some(expected)).await
+}
+
+async fn delete_oauth_app_binding_with_expectation(
     State(ctx): State<ServerRuntimeContext>,
     CurrentTenant(tenant): CurrentTenant,
     current: CurrentUser,
     Path((channel_id, binding_id)): Path<(Uuid, Uuid)>,
+    expected: Option<BindingExpectation<Option<String>>>,
 ) -> Result<Response> {
     tracing::debug!(
         tenant_id = %tenant.id,
@@ -519,7 +580,7 @@ async fn delete_oauth_app_binding(
 
     let service = ChannelService::new(ctx.db_clone());
     let binding = service
-        .revoke_oauth_app_binding(channel_id, binding_id)
+        .revoke_oauth_app_binding_checked(channel_id, binding_id, expected)
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
@@ -944,10 +1005,18 @@ pub fn router() -> crate::routes::ServerRouter {
             "/api/channels/{channel_id}/targets/{target_id}",
             patch(update_target).delete(delete_target),
         )
+        .route(
+            "/api/channels/{channel_id}/targets/{target_id}/remove",
+            post(delete_target_observed),
+        )
         .route("/api/channels/{channel_id}/modules", post(bind_module))
         .route(
             "/api/channels/{channel_id}/modules/{binding_id}",
             delete(delete_module_binding),
+        )
+        .route(
+            "/api/channels/{channel_id}/modules/{binding_id}/remove",
+            post(delete_module_binding_observed),
         )
         .route(
             "/api/channels/{channel_id}/oauth-apps",
@@ -956,6 +1025,10 @@ pub fn router() -> crate::routes::ServerRouter {
         .route(
             "/api/channels/{channel_id}/oauth-apps/{binding_id}",
             delete(delete_oauth_app_binding),
+        )
+        .route(
+            "/api/channels/{channel_id}/oauth-apps/{binding_id}/remove",
+            post(delete_oauth_app_binding_observed),
         )
         .route("/api/channels/policies", post(create_resolution_policy_set))
         .route(

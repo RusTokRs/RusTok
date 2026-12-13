@@ -157,7 +157,10 @@ as not found. Unbinding remains available even after app deactivation.
 Target create/update requests may supply the observed target state and primary
 identity. A stale target edit or promotion returns a conflict before DML;
 non-primary edits do not require an unchanged primary. Requests without the
-precondition retain their prior behavior. Target deletion remains unchanged.
+precondition retain their prior behavior. Admin target and binding removals
+also compare the observed state under the same write fence. REST uses a
+required JSON POST to the resource's `/remove` action; the legacy DELETE
+remains unconditional and is not a fallback for the admin command.
 
 Binding writes accept optional observed-state preconditions: missing for a
 create-only operation, or existing binding ID and exact state for an edit.

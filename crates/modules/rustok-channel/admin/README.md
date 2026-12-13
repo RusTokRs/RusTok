@@ -56,6 +56,9 @@ Leptos admin UI package for the `rustok-channel` module.
   missing/existing precondition; the owner compares the observed ID and state
   before mutating. An out-of-date form must reload rather than overwrite a
   newer binding. Legacy API callers retain the optional upsert contract.
+- Removal of a target, module binding or OAuth binding submits the observed
+  row state in both transports. The REST command is a required-body POST to
+  the resource's `/remove` action; no unconditional DELETE fallback is used.
 - Must keep API assumptions aligned with the `rustok-channel` module and server wiring.
 - Reads the effective UI locale from `UiRouteContext.locale`; package-local translations must stay aligned with the host locale contract.
 

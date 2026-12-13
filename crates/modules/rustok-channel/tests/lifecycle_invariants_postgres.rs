@@ -648,8 +648,21 @@ async fn verify_binding_replay_preserves_generation(db: &DatabaseConnection) -> 
         Err(ChannelError::Conflict(_))
     ));
     assert_eq!(read_resolution_invalidation_generation(db).await?, generation);
-    service.remove_module_binding(channel_id, module.id).await?;
-    service.revoke_oauth_app_binding(channel_id, oauth.id).await?;
+    assert!(matches!(
+        service.remove_module_binding_checked(channel_id, module.id, Some(module_expected())).await,
+        Err(error) if error.is_stale_binding_edit()
+    ));
+    assert!(matches!(
+        service.revoke_oauth_app_binding_checked(channel_id, oauth.id, Some(oauth_expected())).await,
+        Err(error) if error.is_stale_binding_edit()
+    ));
+    assert_eq!(read_resolution_invalidation_generation(db).await?, generation);
+    service.remove_module_binding_checked(channel_id, module.id, Some(BindingExpectation::Existing {
+        id: module.id, value: ModuleBindingState { is_enabled: false, settings: module.settings.clone() },
+    })).await?;
+    service.revoke_oauth_app_binding_checked(channel_id, oauth.id, Some(BindingExpectation::Existing {
+        id: oauth.id, value: None,
+    })).await?;
     let new_module = service.bind_module_checked(channel_id, module_input(true, Some(module.settings.clone())), Some(BindingExpectation::Missing)).await?;
     let new_oauth = service.bind_oauth_app_checked(channel_id, oauth_input(Some("reader")), Some(BindingExpectation::Missing)).await?;
     assert_ne!(new_module.id, module.id);

@@ -1184,6 +1184,12 @@ pub(super) fn ChannelCard(
                                                             move || {
                                                                 let target_removed_locale = target_removed_locale.clone();
                                                                 let query_writer = query_writer.clone();
+                                                                if busy.get_untracked() {
+                                                                    return;
+                                                                }
+                                                                let Some(expected) = crate::core::target_edit_state(&target) else {
+                                                                    return;
+                                                                };
                                                                 busy.set(true);
                                                                 set_feedback.set(None);
                                                                 set_error.set(None);
@@ -1200,6 +1206,7 @@ pub(super) fn ChannelCard(
                                                                             tenant,
                                                                             &channel_id,
                                                                             &target.id,
+                                                                            &expected,
                                                                         )
                                                                         .await;
                                                                         match result {
@@ -1383,6 +1390,12 @@ pub(super) fn ChannelCard(
                                                             move || {
                                                                 let module_removed_locale = module_removed_locale.clone();
                                                                 let query_writer = query_writer.clone();
+                                                                if busy.get_untracked() {
+                                                                    return;
+                                                                }
+                                                                let Some(expected) = crate::core::module_binding_edit_state(&binding) else {
+                                                                    return;
+                                                                };
                                                                 busy.set(true);
                                                                 set_feedback.set(None);
                                                                 set_error.set(None);
@@ -1399,6 +1412,7 @@ pub(super) fn ChannelCard(
                                                                             tenant,
                                                                             &channel_id,
                                                                             &binding.id,
+                                                                            &expected,
                                                                         )
                                                                         .await;
                                                                         match result {
@@ -1574,6 +1588,12 @@ pub(super) fn ChannelCard(
                                                             move || {
                                                                 let oauth_revoked_locale = oauth_revoked_locale.clone();
                                                                 let query_writer = query_writer.clone();
+                                                                if busy.get_untracked() {
+                                                                    return;
+                                                                }
+                                                                let Some(expected) = crate::core::oauth_binding_edit_state(&binding) else {
+                                                                    return;
+                                                                };
                                                                 busy.set(true);
                                                                 set_feedback.set(None);
                                                                 set_error.set(None);
@@ -1590,6 +1610,7 @@ pub(super) fn ChannelCard(
                                                                             tenant,
                                                                             &channel_id,
                                                                             &binding.id,
+                                                                            &expected,
                                                                         )
                                                                         .await;
                                                                         match result {

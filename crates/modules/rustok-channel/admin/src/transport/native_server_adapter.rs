@@ -21,15 +21,29 @@ fn map_target_expectation(
     expected: crate::model::TargetWriteExpectation,
 ) -> rustok_channel::TargetWriteExpectation {
     rustok_channel::TargetWriteExpectation {
-        target: expected.target.map(|row| rustok_channel::TargetEditState {
-            id: row.id,
-            target_type: row.target_type,
-            value: row.value,
-            is_primary: row.is_primary,
-            settings: row.settings,
-        }),
+        target: expected.target.map(map_target_edit_state),
         primary_id: expected.primary_id,
     }
+}
+
+#[cfg(feature = "ssr")]
+fn map_target_edit_state(row: crate::model::TargetEditState) -> rustok_channel::TargetEditState {
+    rustok_channel::TargetEditState {
+        id: row.id, target_type: row.target_type, value: row.value,
+        is_primary: row.is_primary, settings: row.settings,
+    }
+}
+
+#[cfg(feature = "ssr")]
+fn map_module_binding_expectation(expected: crate::model::BindingExpectation<crate::model::ModuleBindingState>) -> rustok_channel::BindingExpectation<rustok_channel::ModuleBindingState> {
+    map_binding_expectation(expected, |value| rustok_channel::ModuleBindingState {
+        is_enabled: value.is_enabled, settings: value.settings,
+    })
+}
+
+#[cfg(feature = "ssr")]
+fn map_oauth_binding_expectation(expected: crate::model::BindingExpectation<Option<String>>) -> rustok_channel::BindingExpectation<Option<String>> {
+    map_binding_expectation(expected, |value| value)
 }
 
 #[cfg(feature = "ssr")]
@@ -1142,12 +1156,7 @@ pub(super) async fn channel_bind_module_native(
                     is_enabled: payload.is_enabled,
                     settings: payload.settings,
                 },
-                payload.expected.map(|expected| map_binding_expectation(expected, |value| {
-                    rustok_channel::ModuleBindingState {
-                        is_enabled: value.is_enabled,
-                        settings: value.settings,
-                    }
-                })),
+                payload.expected.map(map_module_binding_expectation),
             )
             .await
             .map_err(map_owner_error)?;
@@ -1198,7 +1207,7 @@ pub(super) async fn channel_bind_oauth_app_native(
                     oauth_app_id: oauth_app_uuid,
                     role: payload.role,
                 },
-                payload.expected.map(|expected| map_binding_expectation(expected, |value| value)),
+                payload.expected.map(map_oauth_binding_expectation),
             )
             .await
             .map_err(map_owner_error)?;
@@ -1218,6 +1227,7 @@ pub(super) async fn channel_bind_oauth_app_native(
 pub(super) async fn channel_delete_target_native(
     channel_id: String,
     target_id: String,
+    expected: crate::model::TargetEditState,
 ) -> Result<ChannelTargetRecord, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
@@ -1242,7 +1252,7 @@ pub(super) async fn channel_delete_target_native(
         let target_uuid = parse_uuid(&target_id, "target_id")?;
         ensure_channel_belongs_to_tenant(&service, tenant.id, channel_uuid).await?;
         let target = service
-            .delete_target(channel_uuid, target_uuid)
+            .delete_target_checked(channel_uuid, target_uuid, Some(map_target_edit_state(expected)))
             .await
             .map_err(map_owner_error)?;
 
@@ -1250,7 +1260,7 @@ pub(super) async fn channel_delete_target_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (channel_id, target_id);
+        let _ = (channel_id, target_id, expected);
         Err(ServerFnError::new(
             "channel/delete-target requires the `ssr` feature",
         ))
@@ -1261,6 +1271,7 @@ pub(super) async fn channel_delete_target_native(
 pub(super) async fn channel_delete_module_binding_native(
     channel_id: String,
     binding_id: String,
+    expected: crate::model::BindingExpectation<crate::model::ModuleBindingState>,
 ) -> Result<ChannelModuleBindingRecord, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
@@ -1285,7 +1296,7 @@ pub(super) async fn channel_delete_module_binding_native(
         let binding_uuid = parse_uuid(&binding_id, "binding_id")?;
         ensure_channel_belongs_to_tenant(&service, tenant.id, channel_uuid).await?;
         let binding = service
-            .remove_module_binding(channel_uuid, binding_uuid)
+            .remove_module_binding_checked(channel_uuid, binding_uuid, Some(map_module_binding_expectation(expected)))
             .await
             .map_err(map_owner_error)?;
 
@@ -1293,7 +1304,7 @@ pub(super) async fn channel_delete_module_binding_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (channel_id, binding_id);
+        let _ = (channel_id, binding_id, expected);
         Err(ServerFnError::new(
             "channel/delete-module-binding requires the `ssr` feature",
         ))
@@ -1304,6 +1315,7 @@ pub(super) async fn channel_delete_module_binding_native(
 pub(super) async fn channel_delete_oauth_app_binding_native(
     channel_id: String,
     binding_id: String,
+    expected: crate::model::BindingExpectation<Option<String>>,
 ) -> Result<ChannelOauthAppRecord, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
@@ -1328,7 +1340,7 @@ pub(super) async fn channel_delete_oauth_app_binding_native(
         let binding_uuid = parse_uuid(&binding_id, "binding_id")?;
         ensure_channel_belongs_to_tenant(&service, tenant.id, channel_uuid).await?;
         let binding = service
-            .revoke_oauth_app_binding(channel_uuid, binding_uuid)
+            .revoke_oauth_app_binding_checked(channel_uuid, binding_uuid, Some(map_oauth_binding_expectation(expected)))
             .await
             .map_err(map_owner_error)?;
 
@@ -1336,7 +1348,7 @@ pub(super) async fn channel_delete_oauth_app_binding_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (channel_id, binding_id);
+        let _ = (channel_id, binding_id, expected);
         Err(ServerFnError::new(
             "channel/delete-oauth-app-binding requires the `ssr` feature",
         ))
