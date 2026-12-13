@@ -217,6 +217,10 @@ admin cards, per-tenant invalidation generation, the `oauth_apps` Auth port,
 `und` locale handling, Next.js parity, `channel_translations`, and the stale
 forum route-transport contract test.
 
+## Canonical Index identity slug correction (2026-12-13)
+
+The owner SQL previously used locale-sensitive `lower(btrim(...))`, unlike Rust's Unicode edge trim and ASCII-only lowercase. Migration 000020 shares the corrected PostgreSQL normalizer between selection and the identity trigger, and advances live-tenant generations on both up and down so Product relation witnesses require reconciliation. It preserves inactive membership, does not rewrite Channel slugs or delete Pricing/Commerce history, and does not add a cross-owner FK. Drain old identity providers and Product relation writers during the migration and restart the matching release. The PostgreSQL regression covers Unicode whitespace, case-distinct identity, deletion, rename, and migration round-trip; runtime evidence remains pending.
+
 ## Channel identity snapshots for Product (2026-11-17)
 
 The [Channel identity port](../ports/README.md) has an embedded reader and a

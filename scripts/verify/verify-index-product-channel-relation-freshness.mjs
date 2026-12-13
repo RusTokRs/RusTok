@@ -53,6 +53,17 @@ requireMarkers('crates/modules/rustok-channel/src/migrations/mod.rs', [
   'Box::new(m20260807_000012_add_channel_index_identity_generation::Migration)',
 ]);
 
+requireMarkers('crates/modules/rustok-channel/src/migrations/m20261213_000020_canonical_index_identity_slugs.rs', [
+  'rustok_channel_canonical_index_slug',
+  'COLLATE "C"',
+  'LOCK TABLE channels IN SHARE ROW EXCLUSIVE MODE',
+  'PERFORM rustok_channel_bump_index_identity_generation(live_tenant)',
+]);
+requireMarkers('crates/modules/rustok-channel/src/migrations/mod.rs', [
+  'mod m20261213_000020_canonical_index_identity_slugs;',
+  'Box::new(m20261213_000020_canonical_index_identity_slugs::Migration)',
+]);
+
 const freshnessMigrationPath =
   'crates/modules/rustok-product/src/migrations/m20260807_000011_add_product_sales_channel_relation_freshness.rs';
 const freshnessMigration = requireMarkers(freshnessMigrationPath, [

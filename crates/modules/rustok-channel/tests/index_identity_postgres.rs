@@ -59,6 +59,7 @@ async fn channel_identity_generation_and_membership_match_in_process_and_grpc() 
         let url = postgres_database_url(&admin_url, &name);
         let db = connect_postgres(&url).await?;
         install_owner_schema(&db).await?;
+        verify_canonical_slug_migration(&db).await?;
         verify(&db, &url).await
     }
     .await;
@@ -83,6 +84,76 @@ async fn install_owner_schema(db: &DatabaseConnection) -> TestResult {
         .ok_or("missing Channel identity migration")?
         .up(&SchemaManager::new(db))
         .await?;
+    Ok(())
+}
+
+async fn verify_canonical_slug_migration(db: &DatabaseConnection) -> TestResult {
+    use ChannelIndexIdentitySelector::{GenerationOnly, Slugs};
+
+    let tenant = Uuid::from_u128(3);
+    let web = Uuid::from_u128(40);
+    let upper = Uuid::from_u128(50);
+    let lower = Uuid::from_u128(60);
+    for (id, slug) in [(web, "\u{2003} WEB \u{2003}"), (upper, "Ä"), (lower, "ä")] {
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO channels (id, tenant_id, slug) VALUES ($1, $2, $3)",
+            [id.into(), tenant.into(), slug.into()],
+        ))
+        .await?;
+    }
+
+    let migration = rustok_channel::ChannelModule
+        .migrations()
+        .into_iter()
+        .find(|migration| migration.name() == "m20261213_000020_canonical_index_identity_slugs")
+        .ok_or("missing Channel canonical identity migration")?;
+    let manager = SchemaManager::new(db);
+    migration.up(&manager).await?;
+    let read = |selector| PostgresChannelIndexIdentity::read_in(db, tenant, selector);
+
+    assert_eq!(read(GenerationOnly).await?.generation, 4);
+    for (slug, id) in [("web", web), ("Ä", upper), ("ä", lower)] {
+        let snapshot = read(Slugs(vec![slug.to_owned()])).await?;
+        assert_eq!(snapshot.channel_ids, [id]);
+        assert_eq!(snapshot.generation, 4);
+    }
+
+    // ASCII casing and Unicode edge whitespace do not change canonical identity.
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE channels SET slug = 'web' WHERE id = $1",
+        [web.into()],
+    ))
+    .await?;
+    assert_eq!(read(GenerationOnly).await?.generation, 4);
+
+    // Removing a distinct non-ASCII identity must not match its case variant.
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "DELETE FROM channels WHERE id = $1",
+        [lower.into()],
+    ))
+    .await?;
+    assert!(read(Slugs(vec!["ä".to_owned()])).await?.channel_ids.is_empty());
+    assert_eq!(read(GenerationOnly).await?.generation, 5);
+
+    // The old Unicode lower() comparison missed this identity change.
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE channels SET slug = 'ä' WHERE id = $1",
+        [upper.into()],
+    ))
+    .await?;
+    assert!(read(Slugs(vec!["Ä".to_owned()])).await?.channel_ids.is_empty());
+    let renamed = read(Slugs(vec!["ä".to_owned()])).await?;
+    assert_eq!(renamed.channel_ids, [upper]);
+    assert_eq!(renamed.generation, 6);
+
+    // Changing interpretation in either direction invalidates old witnesses.
+    migration.down(&manager).await?;
+    migration.up(&manager).await?;
+    assert_eq!(read(GenerationOnly).await?.generation, 8);
     Ok(())
 }
 

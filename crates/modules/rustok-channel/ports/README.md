@@ -6,7 +6,7 @@ UUIDs matching a bounded set of canonical slugs. Matches use identity
 membership, including inactive Channels. Slug selectors must be nonempty,
 unique, edge-trimmed, ASCII-lowercased, NUL-free and at most 100 UTF-8 bytes
 each. Invalid selectors fail at the shared typed boundary before owner SQL or
-gRPC dispatch.
+gRPC dispatch. The PostgreSQL owner uses the same Unicode edge trim and ASCII-only lowercase for stored slugs and its identity-generation trigger; non-ASCII case variants remain distinct.
 
 The optional `grpc-client` and `grpc-server` features provide the
 `rustok.channel.v1.ChannelIndexIdentityService` adapter. The standalone service

@@ -135,7 +135,8 @@ fn snapshot_query(tenant_id: Uuid, selector: ChannelIndexIdentitySelector) -> St
             values.push(Value::from(slugs));
             values.push(Value::from(fetch_limit));
             "ARRAY(SELECT id FROM channels WHERE tenant_id = $1
-                AND lower(btrim(slug)) = ANY($2::text[]) ORDER BY id LIMIT $3)"
+                AND rustok_channel_canonical_index_slug(slug) COLLATE \"C\" = ANY($2::text[])
+                ORDER BY id LIMIT $3)"
         }
     };
     Statement::from_sql_and_values(
