@@ -38,6 +38,11 @@ refusals are terminal, and ambiguous transport errors remain nonretryable. Durab
 first Notifications consumer are tracked in the
 [implementation plan](docs/implementation-plan.md#provider-expansion).
 
+Auth email dispatch is supervised in the server process but is not durable
+across restart. Tenant Email admin settings still do not control the deployment
+SMTP transport; historical secret cleanup and provider readiness remain open
+in the implementation plan.
+
 ## Docs
 
 - [CRATE_API.md](CRATE_API.md)

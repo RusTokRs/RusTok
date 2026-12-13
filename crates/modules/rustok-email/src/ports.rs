@@ -170,13 +170,13 @@ fn validate_delivery_request(request: &EmailDeliveryRequest) -> Result<(), PortE
             "email delivery requires a recipient between 1 and 320 characters",
         ));
     }
-    if to.contains('\r') || to.contains('\n') {
+    if request.to.contains('\r') || request.to.contains('\n') {
         return Err(PortError::validation(
             "email.recipient_invalid",
             "email delivery recipient contains invalid control characters",
         ));
     }
-    if to.parse::<lettre::message::Mailbox>().is_err() {
+    if request.to.parse::<lettre::message::Mailbox>().is_err() {
         return Err(PortError::validation(
             "email.recipient_invalid",
             "email delivery recipient is not a valid email address",
@@ -378,6 +378,11 @@ mod tests {
         )
         .await
         .expect_err("crlf injection must be rejected");
+        assert_eq!(error.code, "email.recipient_invalid");
+
+        let mut request = delivery_request();
+        request.to = "user@example.test\r\n".into();
+        let error = validate_delivery_request(&request).unwrap_err();
         assert_eq!(error.code, "email.recipient_invalid");
 
         // Test non-object/non-null vars rejection

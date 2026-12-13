@@ -23,7 +23,7 @@ impl std::fmt::Debug for PasswordResetEmail {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("PasswordResetEmail")
-            .field("to", &self.to)
+            .field("to", &"<redacted>")
             .field("reset_url", &"<redacted>")
             .finish()
     }
@@ -127,7 +127,6 @@ impl PasswordResetEmailSender for EmailService {
         match self {
             Self::Disabled => {
                 tracing::info!(
-                    recipient = %email.to,
                     "Password reset email provider disabled; skipping outbound send"
                 );
                 Ok(())
@@ -149,7 +148,6 @@ impl TransactionalEmailSender for EmailService {
         match self {
             Self::Disabled => {
                 tracing::info!(
-                    recipient = %to,
                     template_id,
                     "Transactional email provider disabled; skipping outbound send"
                 );
@@ -246,7 +244,13 @@ impl SmtpEmailSender {
 
         let recipient = to
             .parse::<Mailbox>()
-            .map_err(|e| EmailError::InvalidAddress(format!("Invalid recipient: {e}")))?;
+            .map_err(|_| EmailError::InvalidAddress("Invalid recipient address".into()))?;
+
+        if rendered.subject.contains(['\r', '\n']) {
+            return Err(EmailError::Build(
+                "Email subject contains invalid control characters".into(),
+            ));
+        }
 
         let body = MultiPart::alternative()
             .singlepart(
@@ -323,7 +327,7 @@ impl PasswordResetEmailSender for SmtpEmailSender {
         let recipient = email
             .to
             .parse::<Mailbox>()
-            .map_err(|e| EmailError::InvalidAddress(format!("Invalid recipient: {e}")))?;
+            .map_err(|_| EmailError::InvalidAddress("Invalid recipient address".into()))?;
 
         if email.reset_url.contains('\r') || email.reset_url.contains('\n') {
             return Err(EmailError::Build(
@@ -358,12 +362,7 @@ impl PasswordResetEmailSender for SmtpEmailSender {
             .multipart(body)
             .map_err(|e| EmailError::Build(e.to_string()))?;
 
-        self.transport
-            .send(message)
-            .await
-            .map_err(|e| EmailError::Send(e.to_string()))?;
-
-        Ok(())
+        self.send_message(message).await
     }
 }
 
@@ -534,6 +533,7 @@ mod tests {
         let rendered = format!("{email:?}");
 
         assert!(!rendered.contains("super-secret-reset-token"));
+        assert!(!rendered.contains("user@example.com"));
         assert!(rendered.contains("<redacted>"));
     }
 
@@ -621,6 +621,24 @@ mod tests {
         assert!(matches!(
             SmtpEmailSender::try_new(&config, None),
             Err(EmailError::SmtpConfig(_))
+        ));
+    }
+
+    #[test]
+    fn rendered_message_rejects_multiline_subject() {
+        let config = EmailConfig {
+            enabled: true,
+            ..EmailConfig::default()
+        };
+        let sender = SmtpEmailSender::try_new(&config, None).unwrap();
+        let rendered = RenderedEmail {
+            subject: "Subject\r\nBcc: other@example.test".into(),
+            text: "Body".into(),
+            html: "<p>Body</p>".into(),
+        };
+        assert!(matches!(
+            sender.build_message("user@example.test", &rendered, None),
+            Err(EmailError::Build(_))
         ));
     }
 

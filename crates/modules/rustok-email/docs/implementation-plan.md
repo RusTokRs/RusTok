@@ -126,6 +126,20 @@ acknowledgement.
   Consider failover only when the primary outcome establishes that another
   attempt is safe or a documented provider contract prevents duplicate effects.
 
+## Scoped source hardening (2026-12-13)
+
+Current main already has supervised auth email tasks and SMTP refusal/deadline
+classification. This continuation preserves those boundaries, escapes auth HTML
+variables exactly once while keeping plaintext unchanged, rejects non-web or
+credential-bearing recovery origins and replaces stale reserved query parameters,
+redacts recovery credentials and recipient diagnostics, rejects multiline
+subjects and aligns disabled-provider recipient validation with SMTP.
+Regression sources are authored; compilation and tests are maintainer-run.
+
+Durable auth delivery across process restart, authoritative email settings,
+historical secret cleanup and live SMTP readiness are still open. The closed
+draft PR #2490 is historical evidence, not an integration target.
+
 ## Verification
 
 - `npm run verify:email:fba`

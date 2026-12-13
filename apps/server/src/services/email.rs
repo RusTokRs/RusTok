@@ -35,11 +35,22 @@ pub struct EmailDeliveryMetricsSnapshot {
     pub skipped_total: u64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct EmailVerificationEmail {
     pub to: String,
     pub verification_token: String,
     pub verification_url: String,
+}
+
+impl std::fmt::Debug for EmailVerificationEmail {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("EmailVerificationEmail")
+            .field("to", &"<redacted>")
+            .field("verification_token", &"<redacted>")
+            .field("verification_url", &"<redacted>")
+            .finish()
+    }
 }
 
 #[derive(Clone)]
@@ -124,6 +135,7 @@ fn email_verification_url_from_base(
 ) -> Result<String> {
     let mut url = url::Url::parse(base_url)
         .map_err(|error| Error::Message(format!("Invalid email verification URL: {error}")))?;
+    validate_recovery_origin(&url)?;
     let reset_path = url.path().trim_end_matches('/');
     let base_path = reset_path
         .rsplit_once('/')
@@ -144,18 +156,51 @@ pub fn password_reset_url(
     token: &str,
     tenant_slug: &str,
 ) -> Result<String> {
-    let config = rustok_email::EmailConfig {
-        reset_base_url: ctx.settings().email.reset_base_url.clone(),
-        ..Default::default()
-    };
-    let reset_url = rustok_email::EmailService::password_reset_url(&config, token);
-    add_tenant_to_password_reset_url(&reset_url, tenant_slug)
+    password_reset_url_from_base(&ctx.settings().email.reset_base_url, token, tenant_slug)
+}
+
+fn password_reset_url_from_base(base_url: &str, token: &str, tenant_slug: &str) -> Result<String> {
+    let mut url = url::Url::parse(base_url)
+        .map_err(|_| Error::Message("Invalid password reset URL".into()))?;
+    validate_recovery_origin(&url)?;
+    let query: Vec<_> = url
+        .query_pairs()
+        .into_owned()
+        .filter(|(key, _)| key != "token" && key != "tenant")
+        .collect();
+    url.set_query(None);
+    url.set_fragment(None);
+    url.query_pairs_mut()
+        .extend_pairs(query)
+        .append_pair("token", token);
+    add_tenant_to_password_reset_url(url.as_str(), tenant_slug)
+}
+
+fn validate_recovery_origin(url: &url::Url) -> Result<()> {
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err(Error::Message("Invalid email recovery URL origin".into()));
+    }
+    Ok(())
 }
 
 fn add_tenant_to_password_reset_url(reset_url: &str, tenant_slug: &str) -> Result<String> {
     let mut url = url::Url::parse(reset_url)
         .map_err(|error| Error::Message(format!("Invalid password reset URL: {error}")))?;
-    url.query_pairs_mut().append_pair("tenant", tenant_slug);
+    validate_recovery_origin(&url)?;
+    let query: Vec<_> = url
+        .query_pairs()
+        .into_owned()
+        .filter(|(key, _)| key != "tenant")
+        .collect();
+    url.set_query(None);
+    url.set_fragment(None);
+    url.query_pairs_mut()
+        .extend_pairs(query)
+        .append_pair("tenant", tenant_slug);
     Ok(url.to_string())
 }
 
@@ -264,7 +309,7 @@ pub fn render_password_reset(
     Ok(RenderedEmail {
         subject: render_tera_string(subj_t.trim(), &vars)?,
         text: render_tera_string(text_t, &vars)?,
-        html: render_tera_string(html_t, &vars)?,
+        html: render_tera_string(html_t, &serde_json::json!({ "reset_url": escape_html(reset_url) }))?,
     })
 }
 
@@ -297,7 +342,13 @@ pub fn render_email_verification(
     Ok(RenderedEmail {
         subject: render_tera_string(subj_t.trim(), &vars)?,
         text: render_tera_string(text_t, &vars)?,
-        html: render_tera_string(html_t, &vars)?,
+        html: render_tera_string(
+            html_t,
+            &serde_json::json!({
+                "verification_token": escape_html(verification_token),
+                "verification_url": escape_html(verification_url),
+            }),
+        )?,
     })
 }
 
@@ -325,7 +376,7 @@ pub fn render_email_change_confirmation(
     Ok(RenderedEmail {
         subject: render_tera_string(subject.trim(), &vars)?,
         text: render_tera_string(text, &vars)?,
-        html: render_tera_string(html, &vars)?,
+        html: render_tera_string(html, &serde_json::json!({ "token": escape_html(token) }))?,
     })
 }
 
@@ -344,10 +395,7 @@ pub fn render_email_change_notification(
 ) -> std::result::Result<RenderedEmail, EmailError> {
     use rustok_email::template::render_tera_string;
 
-    let vars = serde_json::json!({
-        "new_email": new_email,
-        "new_email_html": escape_html(new_email),
-    });
+    let vars = serde_json::json!({ "new_email": new_email });
     let (subject, text, html) = localized_auth_templates(
         locale,
         (
@@ -365,7 +413,7 @@ pub fn render_email_change_notification(
     Ok(RenderedEmail {
         subject: render_tera_string(subject.trim(), &vars)?,
         text: render_tera_string(text, &vars)?,
-        html: render_tera_string(html, &vars)?,
+        html: render_tera_string(html, &serde_json::json!({ "new_email": escape_html(new_email) }))?,
     })
 }
 
@@ -1133,6 +1181,54 @@ mod tests {
         let query: std::collections::HashMap<_, _> = parsed.query_pairs().into_owned().collect();
         assert_eq!(query.get("token").map(String::as_str), Some("reset-token"));
         assert_eq!(query.get("tenant").map(String::as_str), Some("tenant-blue"));
+    }
+
+    #[test]
+    fn recovery_links_reject_non_web_origins_and_replace_stale_credentials() {
+        for base in [
+            "javascript:alert(1)",
+            "ftp://example.test/reset",
+            "https://user:secret@example.test/reset",
+        ] {
+            assert!(email_verification_url_from_base(base, "token", "tenant").is_err());
+            assert!(password_reset_url_from_base(base, "token", "tenant").is_err());
+        }
+        let result = password_reset_url_from_base(
+            "https://example.test/reset?token=old&tenant=old&lang=ru#stale",
+            "current",
+            "new",
+        ).unwrap();
+        assert_eq!(result, "https://example.test/reset?lang=ru&token=current&tenant=new");
+    }
+
+    #[test]
+    fn auth_html_escapes_dynamic_values_once_in_both_locales() {
+        for locale in ["en", "ru"] {
+            let url = "https://example.test/reset?token=t&tenant=demo";
+            let reset = render_password_reset(locale, url).unwrap();
+            assert!(reset.html.contains("token=t&amp;tenant=demo"));
+            assert!(reset.text.contains(url));
+            let verification = render_email_verification(locale, "<tag>&", url).unwrap();
+            assert!(verification.html.contains("&lt;tag&gt;&amp;"));
+            assert!(verification.html.contains("token=t&amp;tenant=demo"));
+            assert!(!verification.html.contains("&amp;amp;"));
+            assert!(verification.text.contains("<tag>&"));
+            let confirmation = render_email_change_confirmation(locale, "<tag>&").unwrap();
+            assert!(confirmation.html.contains("&lt;tag&gt;&amp;"));
+            assert!(confirmation.text.contains("<tag>&"));
+        }
+    }
+
+    #[test]
+    fn verification_debug_omits_recipient_and_credentials() {
+        let email = EmailVerificationEmail {
+            to: "private@example.test".into(),
+            verification_token: "private-token".into(),
+            verification_url: "https://example.test/verify?token=private-token".into(),
+        };
+        let debug = format!("{email:?}");
+        assert!(!debug.contains("private@example.test"));
+        assert!(!debug.contains("private-token"));
     }
 
     #[test]
