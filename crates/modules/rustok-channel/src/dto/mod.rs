@@ -374,7 +374,11 @@ pub fn update_resolution_rule_input(
         host_suffix: normalize_optional_patch_string(input.host_suffix),
         oauth_app_id: normalize_optional_patch_string(input.oauth_app_id),
         surface: normalize_optional_patch_string(input.surface),
-        locale: normalize_optional_patch_string(input.locale),
+        // Preserve the exact catalog observation for stale-edit checks,
+        // including invalid stored locale values awaiting repair.
+        locale: input.locale.map(|edit| {
+            ChannelRuleFieldEdit::new(edit.expected, edit.value.trim().to_lowercase())
+        }),
     }
 }
 
@@ -561,13 +565,13 @@ mod tests {
     }
 
     #[test]
-    fn update_resolution_rule_input_normalizes_both_sides_of_an_edit() {
+    fn update_resolution_rule_input_normalizes_edits_but_preserves_observed_locale() {
         let request: UpdateResolutionRuleRequest = serde_json::from_value(serde_json::json!({
             "priority": {"expected": 10, "value": 40},
             "host_equals": {"expected": " OLD.EXAMPLE.TEST ", "value": " SHOP.EXAMPLE.TEST "},
             "host_suffix": {"expected": "example.test", "value": "  "},
             "surface": {"expected": "", "value": " HTTP "},
-            "locale": {"expected": "", "value": " EN_US "}
+            "locale": {"expected": " UND ", "value": " EN_US "}
         }))
         .unwrap();
         let payload = update_resolution_rule_input(request);
@@ -591,7 +595,10 @@ mod tests {
         );
         assert_eq!(payload.is_active, None);
         assert_eq!(payload.surface.unwrap().value, "http");
-        assert_eq!(payload.locale.unwrap().value, "en_us");
+        assert_eq!(
+            payload.locale,
+            Some(super::ChannelRuleFieldEdit::new(" UND ".into(), "en_us".into()))
+        );
         assert!(
             serde_json::from_value::<UpdateResolutionRuleRequest>(
                 serde_json::json!({"priority": 50})

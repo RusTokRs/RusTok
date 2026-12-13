@@ -41,6 +41,8 @@ Leptos admin UI package for the `rustok-channel` module.
   marked as language unknown. Switch the admin language to the intended locale,
   choose **Use as draft**, then save manually. Copying neither writes a
   translation nor modifies the preserved source text.
+- Policy locale edits keep the exact observed catalog value, including invalid
+  stored spellings, so the owner can distinguish stale edits from valid repairs.
 - Must keep API assumptions aligned with the `rustok-channel` module and server wiring.
 - Reads the effective UI locale from `UiRouteContext.locale`; package-local translations must stay aligned with the host locale contract.
 

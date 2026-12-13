@@ -232,7 +232,11 @@ impl PolicyRuleFormState {
             host_suffix: changed_text(&before.host_suffix, &self.host_suffix),
             oauth_app_id: changed_text(&before.oauth_app_id, &self.oauth_app_id),
             surface: changed_text(&before.surface, &self.surface),
-            locale: changed_text(&before.locale, &self.locale),
+            // Keep the observed spelling even for an invalid stored locale.
+            // Only the requested replacement is trimmed.
+            locale: (before.locale != self.locale).then(|| {
+                PolicyRuleFieldEdit::new(before.locale.clone(), self.locale.trim().to_owned())
+            }),
         };
         (patch != UpdateResolutionRulePayload::default()).then_some(patch)
     }
@@ -738,7 +742,7 @@ mod tests {
                     "shop.example.test".into(),
                     "new.example.test".into()
                 )),
-                locale: Some(PolicyRuleFieldEdit::new("ru-by".into(), String::new())),
+                locale: Some(PolicyRuleFieldEdit::new(" ru-by ".into(), String::new())),
                 ..Default::default()
             }
         );
@@ -752,6 +756,32 @@ mod tests {
             Some(PolicyRuleFieldEdit::new(true, false))
         );
         assert_eq!(active.priority, None);
+    }
+
+    #[test]
+    fn policy_rule_locale_repair_keeps_the_exact_invalid_observation() {
+        let before = PolicyRuleFormState {
+            priority: 10,
+            is_active: false,
+            action_channel_id: "channel-a".into(),
+            host_equals: String::new(),
+            host_suffix: String::new(),
+            oauth_app_id: String::new(),
+            surface: String::new(),
+            locale: " UND ".into(),
+        };
+        assert!(before.update_payload(&before).is_none());
+        let repaired = PolicyRuleFormState {
+            locale: " en ".into(),
+            ..before.clone()
+        };
+        assert_eq!(
+            repaired.update_payload(&before),
+            Some(UpdateResolutionRulePayload {
+                locale: Some(PolicyRuleFieldEdit::new(" UND ".into(), "en".into())),
+                ..Default::default()
+            })
+        );
     }
 
     #[test]

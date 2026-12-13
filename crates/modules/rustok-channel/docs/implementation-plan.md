@@ -97,6 +97,11 @@ evidence before it can be called verified:
   regression scenarios cover concurrent partial patches and reorder after a
   channel cascade; SQLite covers a stale order after the last rule is removed.
   Runtime execution remains with the maintainer.
+  Locale repair compares the exact observed catalog value: both transports
+  preserve the original spelling, while the desired replacement passes normal
+  validation. The Leptos core preserves the same observation. Regression
+  sources cover a malformed stored locale, stale repair rejection and a
+  successful atomic repair/re-enable through the shared DTO.
 - **Target writes share lifecycle admission.** PostgreSQL takes the tenant
   lifecycle lock before rechecking and locking the channel. Updates lock the
   candidate before demoting the old primary, since demotion also locks the

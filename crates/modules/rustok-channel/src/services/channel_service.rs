@@ -2122,7 +2122,14 @@ impl ChannelService {
                     .transpose()?;
             }
             if let Some(edit) = input.locale {
-                locale = apply_rule_text_edit("locale", locale.as_deref(), edit)?;
+                // Invalid stored locale predicates remain visible for repair.
+                // Compare the exact catalog observation, not normalized text.
+                require_rule_field(
+                    "locale",
+                    &locale.as_deref().unwrap_or_default(),
+                    &edit.expected.as_str(),
+                )?;
+                locale = normalize_optional_patch_text(edit.value);
             }
 
             let mut predicates = Vec::new();

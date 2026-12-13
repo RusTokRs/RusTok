@@ -262,7 +262,9 @@ representation. Storage-only `und` is not a runtime locale. Existing rules with
 previously accepted but invalid runtime locale values remain visible for
 operator repair; resolution explicitly rejects those rules in its trace and
 continues to the next rule or default. New or edited definitions must pass
-strict runtime locale validation.
+strict runtime locale validation. A locale edit preserves the exact observed
+catalog text through both admin transports, so even noncanonical invalid
+values can be repaired without weakening the stale-field check.
 
 Policy rule commands and activation reject an unsupported policy schema version.
 An active set containing rules with an unsupported schema fails resolution
