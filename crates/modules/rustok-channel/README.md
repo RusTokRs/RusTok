@@ -174,7 +174,14 @@ or deletes Auth-owned data. A pending Auth parent deletion or key update returns
 a retryable conflict without changing the default, generation or bindings. After Auth commits, retry the
 whole Channel command. The PostgreSQL contention regression is authored but
 not executed. These fences protect the named owner write paths; they do not
-certify arbitrary direct SQL or all cross-owner cascade orders.
+certify all cross-owner cascade orders. Migration 000021 additionally enforces
+same-tenant OAuth binding identity at the database boundary: PostgreSQL uses a
+storage-only derived tenant and composite foreign keys to both owners; SQLite
+uses child and parent key guards. Both retain existing delete cascades and allow
+inactive-app unbinding. Existing cross-tenant rows cause a transactional migration
+failure, not silent removal. The Auth cascade has an index on its binding lookup.
+Drain Channel and Auth writers before migration; PostgreSQL admission uses NOWAIT.
+The new PostgreSQL and SQLite regression sources are not yet executed.
 Embedded Pricing authoring uses the Channel-owned write-identity admission
 seam: PostgreSQL rechecks the observed tenant/UUID/slug and pins both parent
 identities with KEY SHARE NOWAIT until the consumer transaction settles.

@@ -651,6 +651,60 @@ async fn rule_tenant_scope_migration_round_trip() {
 }
 
 #[tokio::test]
+async fn oauth_binding_tenant_scope_is_enforced_and_migration_is_reversible() {
+    let db = setup_channel_db().await;
+    let tenant = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    seed_tenant(&db, tenant, "oauth-scope").await;
+    seed_tenant(&db, other, "oauth-scope-other").await;
+    let channel = create_channel(&db, tenant, "oauth").await;
+    let foreign_channel = create_channel(&db, other, "other").await;
+    let app = Uuid::new_v4();
+    let foreign_app = Uuid::new_v4();
+    for (id, tenant_id) in [(app, tenant), (foreign_app, other)] {
+        db.execute_raw(Statement::from_sql_and_values(db.get_database_backend(),
+            "INSERT INTO oauth_apps (id, tenant_id, name, slug) VALUES (?, ?, 'App', 'app')",
+            [id.into(), tenant_id.into()])).await.unwrap();
+    }
+    let service = ChannelService::new(db.clone());
+    let binding = service.bind_oauth_app(channel.id, rustok_channel::BindChannelOauthAppInput {
+        oauth_app_id: app, role: None,
+    }).await.unwrap();
+    let baseline = rustok_channel::read_resolution_invalidation_generation(&db).await.unwrap();
+    for (sql, values) in [
+        ("INSERT INTO channel_oauth_apps (id, channel_id, oauth_app_id) VALUES (?, ?, ?)",
+         vec![Uuid::new_v4().into(), channel.id.into(), foreign_app.into()]),
+        ("UPDATE channel_oauth_apps SET oauth_app_id = ? WHERE id = ?",
+         vec![foreign_app.into(), binding.id.into()]),
+        ("UPDATE channel_oauth_apps SET channel_id = ? WHERE id = ?",
+         vec![foreign_channel.id.into(), binding.id.into()]),
+        ("UPDATE oauth_apps SET tenant_id = ? WHERE id = ?",
+         vec![other.into(), app.into()]),
+    ] {
+        let error = expect_rejected(&db, sql, values).await;
+        assert!(error.contains("fk_channel_oauth_apps_tenant_scope"), "{error}");
+    }
+    assert_eq!(rustok_channel::read_resolution_invalidation_generation(&db).await.unwrap(), baseline);
+    let manager = SchemaManager::new(&db);
+    let migration = migrations::migrations().into_iter()
+        .find(|migration| migration.name() == "m20261213_000021_enforce_oauth_binding_tenant_scope")
+        .expect("OAuth binding scope migration exists");
+    migration.down(&manager).await.unwrap();
+    let update = |id: Uuid| Statement::from_sql_and_values(db.get_database_backend(),
+        "UPDATE channel_oauth_apps SET oauth_app_id = ? WHERE id = ?", [id.into(), binding.id.into()]);
+    db.execute_raw(update(foreign_app)).await.unwrap();
+    assert!(migration.up(&manager).await.is_err());
+    db.execute_raw(update(app)).await.unwrap();
+    migration.up(&manager).await.unwrap();
+    assert_eq!(service.get_channel_detail(channel.id).await.unwrap().oauth_apps.len(), 1);
+    service.delete_channel(tenant, channel.id).await.unwrap();
+    assert!(db.query_one_raw(Statement::from_sql_and_values(db.get_database_backend(),
+        "SELECT id FROM channel_oauth_apps WHERE id = ?", [binding.id.into()])).await.unwrap().is_none());
+    assert!(db.query_one_raw(Statement::from_sql_and_values(db.get_database_backend(),
+        "SELECT id FROM oauth_apps WHERE id = ?", [app.into()])).await.unwrap().is_some());
+}
+
+#[tokio::test]
 async fn only_one_active_policy_set_per_tenant() {
     let db = setup_channel_db().await;
     let tenant_id = Uuid::new_v4();

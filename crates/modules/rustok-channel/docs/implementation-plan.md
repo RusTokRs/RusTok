@@ -107,8 +107,12 @@ evidence before it can be called verified:
   PostgreSQL FKs and equivalent SQLite guards reject cross-tenant rule inserts,
   updates and parent moves; existing delete cascades remain intact. Both
   database regression sources cover direct writes and rollback/reapply after
-  inconsistent legacy data. Execution is pending. OAuth binding schema scope
-  remains a separate cross-owner Auth/Channel migration boundary.
+  inconsistent legacy data. Execution is pending. Migration 000021 closes the
+  OAuth binding schema scope using both existing owner tenant keys on PostgreSQL
+  and equivalent SQLite guards, with a reverse binding index for Auth cascades.
+  It refuses invalid legacy bindings and preserves both original delete cascades;
+  drain writers before deployment. PostgreSQL and SQLite regression sources cover
+  rejection, rollback and repair, and cascade preservation; execution is pending.
 - **Target writes share lifecycle admission.** PostgreSQL takes the tenant
   lifecycle lock before rechecking and locking the channel. Updates lock the
   candidate before demoting the old primary, since demotion also locks the
