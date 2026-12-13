@@ -284,3 +284,15 @@ callers still select the existing sender until the durable cutover gates pass;
 post-commit registration mail is not yet a durable effect. Regression source is
 unrun. The next change replaces the shared request/send boundary with Auth-owned
 intent admission, without changing transport DTOs or the email-change flow.
+
+The common host request and post-commit verification paths now select Auth
+intent admission when the explicit recovery listener binding is elected by
+host composition. The choice is sticky for that runtime; an unconfirmed
+commit, missing publisher or provisional binding cannot fall back to the old
+sender. Local worker profiles require the paired consumer/recovery worker;
+API-only hosts require a compatible worker deployment using the same durable
+Events authority. The ordinary production composition still does not elect
+this binding. The source regression exercises the existing Outbox writer and
+missing-writer rollback without invoking legacy SMTP. Tests are unrun; event
+digest, real PostgreSQL/SMTP/worker-profile and deployment evidence remain
+mandatory before production selection and deletion of the staged legacy path.

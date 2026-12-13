@@ -193,6 +193,7 @@ pub fn spawn_module_event_dispatcher(
         None
     };
 
+    let recovery_selected = extensions.get::<rustok_auth::recovery_email::RecoveryEmailListenerBinding>().is_some();
     // Claim ownership before enriching the runtime or registering listeners.
     // The guard releases the claim on errors, unwinds and abandoned startups.
     // A concurrent *in-progress* attempt must never be reported as success.
@@ -200,6 +201,11 @@ pub fn spawn_module_event_dispatcher(
         match claim_module_dispatcher_start(ctx)? {
             Some(reservation) => Some(reservation),
             None => {
+                if recovery_selected != ctx.shared_contains::<crate::services::email::DurableRecoveryEmailAdmission>() {
+                    return Err(Error::Message(
+                        "Auth recovery email admission cannot change for a live dispatcher".into(),
+                    ));
+                }
                 tracing::debug!("Module event dispatcher is already registered");
                 // A previous pass may have found some optional recovery
                 // dependencies unavailable. Retry their independent startup
@@ -213,15 +219,27 @@ pub fn spawn_module_event_dispatcher(
 
     // Record the elected recovery obligation before publishing the listener.
     // A missing handle or failed startup must not turn it into an optional task.
-    if event_bus.is_some()
-        && extensions.get::<rustok_auth::recovery_email::RecoveryEmailListenerBinding>().is_some()
-    {
-        ctx.require_runtime_worker::<crate::services::email::RecoveryEmailWorkerHandle>();
-        if !registry.contains("auth") {
+    if recovery_selected {
+        if event_bus.is_some() {
+            ctx.require_runtime_worker::<crate::services::email::RecoveryEmailWorkerHandle>();
+        }
+        if !registry.contains("auth") || ctx.settings().runtime.is_registry_only() {
             return Err(Error::Message(
-                "Auth recovery email binding requires the Auth module listener".into(),
+                "Auth recovery email binding requires the Auth module on a non-registry host".into(),
             ));
         }
+        use rustok_core::events::ReliabilityLevel;
+        let writer = crate::services::event_bus::transactional_event_bus_from_context(ctx);
+        if !matches!(writer.reliability_level(), Some(ReliabilityLevel::Outbox | ReliabilityLevel::Streaming)) {
+            return Err(Error::Message(
+                "Auth recovery email admission requires the host-selected durable Events writer".into(),
+            ));
+        }
+        ctx.shared_insert_if_absent(crate::services::email::DurableRecoveryEmailAdmission);
+    } else if ctx.shared_contains::<crate::services::email::DurableRecoveryEmailAdmission>() {
+        return Err(Error::Message(
+            "Required Auth recovery email binding cannot be removed from this runtime".into(),
+        ));
     }
     let extensions = enrich_runtime_extensions_after_event_start(ctx, extensions);
 
