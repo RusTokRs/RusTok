@@ -70,7 +70,7 @@ function TopicDetailContent({
 }: TopicDetailViewProps) {
   const forum = useTranslations('Forum');
   const { openReply } = useComposer();
-  const auth = useForumAuth();
+  const auth = useForumAuth(tenantSlug);
   const token = auth && (!tenantSlug || auth.tenant === tenantSlug) ? auth.token : '';
   const contentKey = `${tenantId ?? ''}:${tenantSlug ?? ''}:${locale}:${topicId}:${token}`;
   const categoryKey = `${tenantId ?? ''}:${tenantSlug ?? ''}:${locale}:${token}`;
@@ -693,7 +693,7 @@ function TopicDetailContent({
 }
 
 export function TopicDetailView(props: TopicDetailViewProps) {
-  const auth = useForumAuth();
+  const auth = useForumAuth(props.tenantSlug);
   return (
     <ComposerProvider tenantId={props.tenantId} tenantSlug={props.tenantSlug}>
       <TopicDetailContent

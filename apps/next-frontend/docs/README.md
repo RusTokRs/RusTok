@@ -157,7 +157,11 @@ for remaining runtime checks and unchanged Product buyer-flow boundaries.
 Product selection/quantity and Pricing request state are module-owned, retained across session
 changes and URL-driven. Quote/added state and Cart recovery are actor/tenant-bound. The host adapts
 the canonical `@rustok/ui-auth/browser` reader, without issuing/decoding/persisting credentials;
-a foreign selected tenant refuses rather than replacing the resolved host. Mutations also check
+a foreign selected tenant refuses rather than replacing the resolved host. A bearer without its
+tenant and a missing request tenant also refuse. The host invalidates old continuation fences
+on tenant changes and unmount, observes page restores, and supplies Forum's browser observation
+as well as Cart's. Forum may read public content without a bearer when credentials are refused;
+its draft namespace requires the explicit route tenant and matching tenant ID. Mutations also check
 fresh auth synchronously before IO. Server bearer tokens are not Client Component props.
 
 Browser GraphQL uses same-origin `/api/graphql`, credentials and the configured `next.config.mjs`

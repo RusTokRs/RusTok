@@ -36,6 +36,16 @@ resend; registration verification remains revision-bound and idempotent,
 while email-change proofs remain consumable once. Mounted lost-response,
 scope-transition and browser verification remain pending.
 
+Storefront Auth integration: Next Forum now adapts the same host browser
+observation as Cart, with no separate cookie subscription for forum drafts.
+Host admission refuses missing request tenant and orphaned or foreign bearer
+scope; stale host continuations are fenced across tenant changes and unmount.
+Public forum reads remain anonymous on refused credentials. Local draft
+identity additionally requires the route tenant ID to match the token claim.
+This is source-wired browser observation, not a new storefront sign-in or
+refresh/logout protocol; mounted parity and remaining module consumers are
+still open.
+
 The Leptos Auth profile exposes account name, the separate email-change flow
 and the host's admin language selector. Avatar and notification locale edits
 must use the Profiles owner, not the Auth name patch. A personal Auth audit

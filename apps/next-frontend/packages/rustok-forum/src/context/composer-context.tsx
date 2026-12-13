@@ -14,7 +14,6 @@ import {
   parseTopicDraft,
   parseReplyDraft,
   switchTopicDraft,
-  type DraftIdentity,
   type DraftScope,
   type TopicDraft,
 } from './draft-storage';
@@ -69,43 +68,19 @@ const ComposerContext = createContext<ComposerContextValue | null>(null);
 export function ComposerProvider({ children, tenantId, tenantSlug }: {
   children: React.ReactNode; tenantId?: string | null; tenantSlug?: string | null;
 }) {
-  const auth = useForumAuth();
-  const [identity, setIdentity] = useState<{
-    token: string; tenant: string; draft: DraftIdentity | null;
-  } | null>(null);
-
-  useEffect(() => {
-    const sync = () => {
-      const current = getClientAuth();
-      const draft = getDraftIdentity(current.token);
-      setIdentity((previous) => previous?.token === current.token &&
-        previous.tenant === current.tenant && previous.draft?.userId === draft?.userId &&
-        previous.draft?.tenantId === draft?.tenantId
-        ? previous : { token: current.token, tenant: current.tenant, draft });
-    };
-    const onVisible = () => { if (!document.hidden) sync(); };
-    sync();
-    window.addEventListener('focus', sync);
-    window.addEventListener('pageshow', sync);
-    window.addEventListener('storage', sync);
-    document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      window.removeEventListener('focus', sync);
-      window.removeEventListener('pageshow', sync);
-      window.removeEventListener('storage', sync);
-      document.removeEventListener('visibilitychange', onVisible);
-    };
-  }, []);
-
-  const tenant = tenantSlug ?? tenantId ?? auth?.tenant ?? '';
-  const signedIn = Boolean(auth?.token && (!tenantSlug || auth.tenant === tenantSlug));
-  const viewer = signedIn && identity?.token === auth?.token && identity?.tenant === auth?.tenant
-    ? identity : null;
+  const auth = useForumAuth(tenantSlug);
+  // JWT claims only select a local draft namespace; the server authorizes writes.
+  // Never obtain a draft owner from a second, independently observed cookie.
+  const identity = auth?.token ? getDraftIdentity(auth.token) : null;
+  const draftUserId = identity?.userId;
+  const draftTenantId = identity?.tenantId;
   const scope = useMemo<DraftScope | null>(
-    () => viewer?.draft ? { tenant, ...viewer.draft } : null,
-    [tenant, viewer?.draft]
+    () => tenantSlug && draftUserId && draftTenantId && tenantId?.toLowerCase() === draftTenantId
+      ? { tenant: tenantSlug, userId: draftUserId, tenantId: draftTenantId }
+      : null,
+    [tenantSlug, tenantId, draftTenantId, draftUserId]
   );
-  const sessionKey = JSON.stringify([tenant, auth?.tenant, auth?.token, viewer?.draft?.tenantId, viewer?.draft?.userId]);
+  const sessionKey = JSON.stringify([tenantSlug, tenantId, auth?.tenant, auth?.token, scope?.tenantId, scope?.userId]);
 
   return (
     <ComposerSession key={sessionKey} scope={scope} sessionToken={auth?.token ?? ''} sessionTenant={auth?.tenant ?? ''}>
