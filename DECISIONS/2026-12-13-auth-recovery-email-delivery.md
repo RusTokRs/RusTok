@@ -226,4 +226,8 @@ Operator UUID is attribution, not authentication; the deployment operator
 boundary must provide access control and preserve the referenced evidence.
 No raw SMTP response, recipient, URL or credential is stored. Retention must
 use the later reconciliation/settlement timestamp. Source implementation
-and regression authored; CLI composition and runtime verification pending.
+and regression authored; candidate deployment CLI composition is now present.
+The CLI requires exact IDs, ordinal, typed decision, confirmation, and a
+sender-quiescence attestation for nonacceptance. It cannot authenticate the
+operator or verify SMTP evidence from those IDs alone; access control and
+custody are deployment requirements. Runtime verification remains pending.

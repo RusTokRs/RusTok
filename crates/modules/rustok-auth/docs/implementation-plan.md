@@ -1159,3 +1159,9 @@ Identical repeat returns the retained receipt; stale/conflicting commands are
 refused. PostgreSQL/SQLite guards reject ordinary status reset, forged partial
 evidence and later evidence mutation. Retention must use the later of
 settlement and reconciliation timestamps. Source regressions unrun.
+
+The existing deployment Auth CLI exposes `recovery-email-reconcile` with
+strict normalized arguments, explicit confirmation and a separate sender-
+quiescence attestation for nonacceptance. Operator access control and
+restricted evidence custody remain deployment responsibilities; no public
+endpoint or resend command was introduced. CLI source regressions are unrun.
