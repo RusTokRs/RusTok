@@ -43,6 +43,8 @@
 ## Invariants & Guarantees
 - **Framework Parity**: Maintained with 1:1 structural and component parity against `rustok-forms-leptos`.
 - **WAI-ARIA Accessibility**: Automated and complete `for`/`id` linking, `aria-invalid`, `aria-describedby`, and `aria-errormessage` bindings.
+- **Dynamic Dirty Tracking**: The supplied tracker is reconciled reactively against the mount-time payload; restoring values removes dirty marks. The baseline is not automatically changed by success.
+- **Async Ownership**: Request correlation belongs to the owner; presentation state is not a request token.
 - **Double-Submit Prevention**: Submission triggers are disabled whenever the underlying `FormState` reports `is_submitting`.
 - **Boundary Isolation**: Depends purely on `rustok-ui-forms` core models and `dioxus`; never accesses backend storage or private tables directly.
 

@@ -466,6 +466,20 @@ pub fn DynamicForm(
         .unwrap_or_else(|| RwSignal::new(initial.selections.clone()));
     let form_state = state;
 
+    if let Some(tracker) = dirty_tracker {
+        let baseline = initial.clone();
+        // The payload, not individual input events, owns dynamic dirty state.
+        // Observe the tracker as well to reconcile redundant event-level marks.
+        Effect::new(move |_| {
+            let next = local_values.with(|values| {
+                local_selections.with(|selections| baseline.dirty_fields(values, selections))
+            });
+            if tracker.with(|current| current != &next) {
+                tracker.set(next);
+            }
+        });
+    }
+
     let handle_submit = {
         let schema = schema.clone();
         Callback::new(move |()| {

@@ -90,7 +90,17 @@ The Leptos adapter distinguishes interactive `Form` from native HTML `DocumentFo
 Document delivery is not a new business module or transport; it composes shared controls
 with the caller's existing HTTP contract. Native POST must enforce owner-side protections.
 
+Dynamic forms derive dirty field names from the initial and current payload via
+`DynamicFormPayload::dirty_fields`. The standalone tracker itself does not own field
+values; ordinary forms may use event marks or owner-provided comparison. An async
+completion must be correlated by the owner before changing form or domain state:
+`FormState` is presentation state, not a request identity or a backend idempotency key.
+
 ## Known Limitations / Pending Implementation
+
+Ordinary form adapters cannot infer the baseline of caller-owned values or automatically
+fence stale asynchronous results after owner-driven replacement. The owner must provide
+those semantics. Browser-level dirty and reset evidence remains pending.
 
 Dynamic forms submit `DynamicFormPayload`: `values` contains scalar strings and `selections`
 contains ordered multiple-select values. Required selections, duplicate values, unknown/disabled

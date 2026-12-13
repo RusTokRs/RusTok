@@ -362,6 +362,16 @@ pub fn DynamicForm(
     let mut local_selections = use_signal(|| initial.read().selections.clone());
     let mut actual_state = state;
 
+    use_effect(move || {
+        if let Some(mut tracker) = dirty_tracker {
+            let next = initial.read().dirty_fields(&local_values.read(), &local_selections.read());
+            let changed = *tracker.read() != next;
+            if changed {
+                tracker.set(next);
+            }
+        }
+    });
+
     let handle_submit = {
         let schema = schema.clone();
         move |_| {

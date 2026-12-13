@@ -24,7 +24,7 @@
 - `FieldConstraints`: Bounds on length, range, requiredness, and patterns.
 - `FieldOption`: Value, label, and disabled state for select/radio controls.
 - `FormSchema`: Collection of field descriptors for declarative schema-driven forms. `initial_dynamic_payload` fills missing scalar defaults while retaining caller values and ordered selections as the reset baseline; `validate_json` requires an object; `validate_dynamic_form` validates `DynamicFormPayload` scalar and multiple-selection values and rejects file fields until file transport exists.
-- `DirtyTracker`: Set-based dirty state tracker.
+- `DirtyTracker`: Set-based dirty state tracker. `DynamicFormPayload::dirty_fields` derives the tracker by comparing current scalars and ordered selections to an initial snapshot, treating absent and empty selections equally.
 - `FormStepTracker`: Multi-step form/wizard navigation tracker.
 
 ### Public Modules & Utilities

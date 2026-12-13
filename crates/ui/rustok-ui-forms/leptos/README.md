@@ -133,6 +133,17 @@ to success or failure when its work finishes; otherwise the double-submit guard 
 disabled. The `DynamicFormPayload` contains scalar `values` and typed multiple `selections`. Multiple
 selections render as checkbox groups and are validated by the shared schema. Reset restores the
 mount-time scalar values (including defaults for missing fields) and ordered selections.
+When a dirty tracker is supplied, interactive dynamic forms reconcile it against the
+mount-time payload after reactive updates, including externally controlled changes in
+Leptos. Reverting a scalar or ordered selection clears its dirty mark. Missing and empty
+selections compare equally; selection order is significant. The tracker is derived
+for this form and should not be shared with unrelated forms. A successful submission
+does not implicitly change the reset baseline; the owner remounts for a new saved baseline.
+For ordinary `Form`, input events mark fields modified; the owner remains responsible
+for comparing custom values and correlating async replies with the active request before
+applying completion state. The form guard alone does not fence responses after an
+owner-driven reset, record switch or remount.
+
 Remount the form for a new record or a new reset baseline. A default `ResetButton` dispatches
 the native reset event to `Form.on_reset`; a button-local callback is an explicit alternative.
 Interactive reset is blocked during submission, and clears form errors and dirty tracking
