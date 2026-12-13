@@ -45,6 +45,47 @@ print(matches.pop())
 PY
 }
 
+if (( $# == 1 )); then
+  # This build-mode pilot uses only Distribution and the same disposable PostgreSQL service.
+  RUSTOK_INDEX_TEST_DATABASE_URL="$RUSTOK_MIGRATION_SMOKE_ADMIN_URL" \
+    cargo test --locked -j 1 -p rustok-distribution --no-default-features --features mod-product \
+    --test product_materialized_query_freshness_postgres \
+    product_materialized_freshness_fences_delayed_mutations_before_query_semantics \
+    -- --exact --nocapture --test-threads=1 2>&1 | tee "$evidence_dir/product-write-pilot.log"
+  python3 - "$evidence_dir/product-write-pilot.log" "$scratch/product-write-pilot.json" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+marker = "M91_PRODUCT_WRITE_PILOT "
+lines = Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()
+# libtest can prefix the first line with the test name.
+packets = [line.split(marker, 1)[1] for line in lines if marker in line]
+if len(packets) != 1:
+    sys.exit("M9.1 Product pilot must emit exactly one measured packet")
+packet = json.loads(packets[0])
+if packet["profile"] != "embedded_product_vendor_edit_one_writer" or [
+    packet["committed_product_updated_rows"],
+    packet["locale_refresh_rows"],
+    packet["variant_refresh_rows"],
+    packet["locale_outbox_rows_before_relay"],
+] != [1, 3, 0, 0]:
+    sys.exit("M9.1 Product pilot did not verify the expected committed write counts")
+samples = packet["locale_samples"]
+if [(sample["locale"], sample["tombstone"]) for sample in samples] != [
+    ("de", False), ("en", False), ("fr", True)
+]:
+    sys.exit("M9.1 Product pilot did not verify the expected locale targets")
+timings = [packet["owner_command_us"]] + [
+    sample[key] for sample in samples for key in ("relay_publish_us", "index_apply_us")
+]
+if any(type(value) is not int or value < 0 for value in timings):
+    sys.exit("M9.1 Product pilot has invalid timing samples")
+Path(sys.argv[2]).write_text(json.dumps(packet, indent=2) + "\n", encoding="utf-8")
+PY
+  mv -- "$scratch/product-write-pilot.json" "$evidence_dir/product-write-pilot.json"
+fi
+
 if (( $# == 4 )); then
   host=$2
   product=$3
