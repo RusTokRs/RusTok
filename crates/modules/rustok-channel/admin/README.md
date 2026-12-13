@@ -43,6 +43,9 @@ Leptos admin UI package for the `rustok-channel` module.
   translation nor modifies the preserved source text.
 - Policy locale edits keep the exact observed catalog value, including invalid
   stored spellings, so the owner can distinguish stale edits from valid repairs.
+- The target creation form suggests Primary only for a channel's first
+  target. Additional targets default to non-primary; an operator can explicitly
+  promote one. Editing preserves the selected target's stored flag.
 - Must keep API assumptions aligned with the `rustok-channel` module and server wiring.
 - Reads the effective UI locale from `UiRouteContext.locale`; package-local translations must stay aligned with the host locale contract.
 

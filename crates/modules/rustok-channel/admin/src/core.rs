@@ -247,6 +247,12 @@ fn normalized_optional_text(value: &str) -> Option<String> {
     (!value.is_empty()).then(|| value.to_string())
 }
 
+/// Suggest a primary target only for the first attachment. Adding another
+/// surface must not implicitly replace the existing primary.
+pub(crate) fn new_target_defaults_to_primary(target_count: usize) -> bool {
+    target_count == 0
+}
+
 /// Owner command and operator copy implied by a channel's activation state.
 ///
 /// The lifecycle toggle is a state transition, not a view detail: which command to
@@ -524,6 +530,13 @@ mod tests {
         ChannelResolutionPredicateRecord, ChannelResolutionRuleDefinitionRecord,
         ChannelResolutionRuleRecord,
     };
+
+    #[test]
+    fn only_the_first_target_defaults_to_primary() {
+        assert!(new_target_defaults_to_primary(0));
+        assert!(!new_target_defaults_to_primary(1));
+        assert!(!new_target_defaults_to_primary(2));
+    }
 
     #[test]
     fn declared_child_pages_select_their_own_workspace() {

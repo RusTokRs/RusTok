@@ -231,7 +231,15 @@ pub(super) fn ChannelCard(
     );
     let target_type = RwSignal::new("web_domain".to_string());
     let target_value = RwSignal::new(String::new());
-    let target_primary = RwSignal::new(true);
+    let target_count = RwSignal::new(channel.targets.len());
+    let target_primary = RwSignal::new(crate::core::new_target_defaults_to_primary(
+        target_count.get_untracked(),
+    ));
+    let reset_target_primary = move || {
+        target_primary.set(crate::core::new_target_defaults_to_primary(
+            target_count.get_untracked(),
+        ));
+    };
     let bind_module_slug = RwSignal::new(initial_module_slug.get_untracked());
     let bind_module_enabled = RwSignal::new(true);
     let bind_oauth_app_id = RwSignal::new(initial_oauth_app_id.get_untracked());
@@ -320,7 +328,7 @@ pub(super) fn ChannelCard(
             editing_oauth_app_id.set(None);
             target_type.set("web_domain".to_string());
             target_value.set(String::new());
-            target_primary.set(true);
+            reset_target_primary();
             bind_module_slug.set(initial_module_slug.get_untracked());
             bind_module_enabled.set(true);
             bind_oauth_app_id.set(initial_oauth_app_id.get_untracked());
@@ -343,7 +351,7 @@ pub(super) fn ChannelCard(
                     editing_target_id.set(None);
                     target_type.set("web_domain".to_string());
                     target_value.set(String::new());
-                    target_primary.set(true);
+                    reset_target_primary();
                     selection_query_writer.clear_key(AdminQueryKey::TargetId.as_str());
                 }
             }
@@ -351,7 +359,7 @@ pub(super) fn ChannelCard(
                 editing_target_id.set(None);
                 target_type.set("web_domain".to_string());
                 target_value.set(String::new());
-                target_primary.set(true);
+                reset_target_primary();
             }
         }
 
@@ -629,6 +637,9 @@ pub(super) fn ChannelCard(
                 };
                 match result {
                     Ok(target) => {
+                        if editing_target_id_value.is_none() {
+                            target_count.update(|count| *count = count.saturating_add(1));
+                        }
                         let message = if editing_target_id_value.is_some() {
                             t(
                                 ui_locale.as_deref(),
@@ -663,7 +674,7 @@ pub(super) fn ChannelCard(
                         editing_target_id.set(None);
                         target_type.set("web_domain".to_string());
                         target_value.set(String::new());
-                        target_primary.set(true);
+                        reset_target_primary();
                         set_refresh_nonce.update(|value| *value += 1);
                     }
                     Err(err) => set_error.set(Some(err.to_string())),
@@ -1028,7 +1039,7 @@ pub(super) fn ChannelCard(
                                                 editing_target_id.set(None);
                                                 target_type.set("web_domain".to_string());
                                                 target_value.set(String::new());
-                                                target_primary.set(true);
+                                                reset_target_primary();
                                             }
                                         })
                                     >
@@ -1135,6 +1146,7 @@ pub(super) fn ChannelCard(
                                                                         .await;
                                                                         match result {
                                                                             Ok(deleted) => {
+                                                                                target_count.update(|count| *count = count.saturating_sub(1));
                                                                                 if editing_target_id
                                                                                     .get_untracked()
                                                                                     .as_deref()
@@ -1144,7 +1156,7 @@ pub(super) fn ChannelCard(
                                                                                     editing_target_id.set(None);
                                                                                     target_type.set("web_domain".to_string());
                                                                                     target_value.set(String::new());
-                                                                                    target_primary.set(true);
+                                                                                    reset_target_primary();
                                                                                 }
                                                                                 set_feedback.set(Some(
                                                                                     crate::i18n::format(

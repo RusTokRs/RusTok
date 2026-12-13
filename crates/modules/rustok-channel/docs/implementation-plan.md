@@ -116,6 +116,12 @@ evidence before it can be called verified:
   in immediate write mode. The PostgreSQL suite covers promotion against an
   edit and creation after parent deletion; SQLite covers rollback on a duplicate
   web-host claim. These scenarios require maintainer execution.
+- **Target creation does not implicitly replace the primary.** The admin core
+  suggests Primary only for the first attachment. Subsequent creations default
+  to non-primary, and editing retains the stored flag. The card uses confirmed
+  create/delete responses to keep its draft default current until the catalog
+  reloads. Explicit primary promotion still uses the existing owner transaction.
+  Core regression authored; browser and Rust verification are pending.
 - **A target conflict is classified from state, not from the driver message.**
   `classify_target_conflict` decides between a real duplicate
   (`uq_channel_targets_tenant_host` → `TargetAlreadyExists`) and a lost primary
