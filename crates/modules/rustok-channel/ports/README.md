@@ -3,7 +3,10 @@
 `ChannelIndexIdentityReadPort` returns a tenant's identity generation and UUIDs
 from the same Channel snapshot. Read the generation alone, all UUIDs, or the
 UUIDs matching a bounded set of canonical slugs. Matches use identity
-membership, including inactive Channels.
+membership, including inactive Channels. Slug selectors must be nonempty,
+unique, edge-trimmed, ASCII-lowercased, NUL-free and at most 100 UTF-8 bytes
+each. Invalid selectors fail at the shared typed boundary before owner SQL or
+gRPC dispatch.
 
 The optional `grpc-client` and `grpc-server` features provide the
 `rustok.channel.v1.ChannelIndexIdentityService` adapter. The standalone service

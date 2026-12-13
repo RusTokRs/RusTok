@@ -5352,6 +5352,10 @@ column width. Reuse `normalize_channel_slug` for input and returned identity;
 reject malformed requests before dispatch and malformed provider projections as
 invariant violations. Detect with `rg -n 'validate_slug_selector|normalize_channel_slug' crates/modules/rustok-channel/src/ports.rs`.
 Category: typed read boundary; dimensions: identity, bounds, branch completeness.
+The separate Channel Index identity selector also rejects decoded NUL before
+SQL or gRPC dispatch, rather than classifying an invalid PostgreSQL text value
+as storage unavailability. Its existing UTF-8 byte/count/canonical bounds
+remain unchanged. Detect with `rg -n 'index_identity_selector_invalid' crates/modules/rustok-channel/ports/src`.
 Regression sources authored, unrun.
 
 ### P-CHANNEL-CATALOG-AUTH-SCOPE
