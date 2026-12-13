@@ -54,13 +54,14 @@ pub async fn admin_security_headers(mut request: Request, next: Next) -> Respons
     }
     let headers = response.headers_mut();
     let assignment = is_layout_assignment_surface(&path);
+    let symbol_preview = path == rustok_pages_admin::NATIVE_SYMBOL_TEXT_PREVIEW_PATH;
     // A preview route derives its policy from the stylesheet the document it is answering with
     // actually carries (`style-src 'sha256-…'`), which this layer cannot know. Overwriting it with
     // the fallback would serve the document under a policy that names no style source at all, so
     // the preview would render unstyled rather than wrong-but-visible. The fallback is installed
     // only when the handler did not produce one — a response that failed before rendering, for
     // which the fallback is the honest answer.
-    if !(is_page_preview_surface(&path) || assignment)
+    if !(is_page_preview_surface(&path) || assignment || symbol_preview)
         || !headers.contains_key("content-security-policy")
     {
         headers.insert("content-security-policy", policy_header(policy.as_str()));
@@ -83,7 +84,11 @@ pub async fn admin_security_headers(mut request: Request, next: Next) -> Respons
     headers.insert(
         "referrer-policy",
         HeaderValue::from_static(
-            if is_richtext_frame_surface(&path) || is_page_preview_surface(&path) || assignment {
+            if is_richtext_frame_surface(&path)
+                || is_page_preview_surface(&path)
+                || assignment
+                || symbol_preview
+            {
                 "no-referrer"
             } else {
                 "strict-origin-when-cross-origin"
@@ -103,7 +108,7 @@ pub async fn admin_security_headers(mut request: Request, next: Next) -> Respons
             HeaderValue::from_static(richtext_cache_control(path.as_str())),
         );
     }
-    if is_page_preview_surface(&path) || assignment {
+    if is_page_preview_surface(&path) || assignment || symbol_preview {
         // The body is the caller's working copy. A proxy must not hand it to another caller, and
         // the answer differs per caller, so it is derived from the request rather than the path.
         headers.insert("cache-control", HeaderValue::from_static("no-store"));
@@ -432,7 +437,29 @@ mod tests {
         let mut policies = policies.iter();
         assert_eq!(policies.next().unwrap(), DOCUMENT_POLICY);
         assert_eq!(policies.next().unwrap(), SANDBOX_POLICY);
+        assert!(policies.next().is_none());
         assert_eq!(response.headers()[header::REFERRER_POLICY], "no-referrer");
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        assert_eq!(response.headers()["x-frame-options"], "DENY");
+    }
+
+    #[tokio::test]
+    async fn native_symbol_preview_failure_is_private_and_frame_denied() {
+        use axum::{http::header, routing::post};
+        use rustok_pages_admin::NATIVE_SYMBOL_TEXT_PREVIEW_PATH;
+
+        let app = Router::new()
+            .route(NATIVE_SYMBOL_TEXT_PREVIEW_PATH, post(|| async { StatusCode::BAD_REQUEST }))
+            .layer(middleware::from_fn(admin_security_headers));
+        let response = app
+            .oneshot(Request::post(NATIVE_SYMBOL_TEXT_PREVIEW_PATH).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(response.headers()[header::CONTENT_SECURITY_POLICY], API_CSP);
+        assert_eq!(response.headers()[header::REFERRER_POLICY], "no-referrer");
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        assert_eq!(response.headers()["x-frame-options"], "DENY");
     }
 
     #[tokio::test]

@@ -151,10 +151,20 @@ toolchain and PostgreSQL settings with its test logs. It builds the mounted
 
 The [runner](../../../../scripts/ci/run-m7-direct-postgres.sh) requires an explicit
 loopback disposable database and fails if a required case or success marker is
-missing. It also writes `bounded-first-page.json` with metadata and one loopback
-HTTP duration per caller for the unfiltered first page. The in-fixture
-[baseline probe](../../../../scripts/ci/probe-m7-direct-baseline.py) calls the
-real HTTP routes; it is not a browser run.
+missing. The standalone harness first compares the complete typed Product list
+from embedded and remote providers against the same two-row selection, before
+attaching the tag that requires the standalone Taxonomy service. The fixture
+has a global Product, a web-only Product, a retail-only Product, an unpublished
+Product and a foreign-tenant Product. The two eligible rows share both timestamps
+so their order is decided by Product ID.
+
+The in-fixture [baseline probe](../../../../scripts/ci/probe-m7-direct-baseline.py)
+asserts that the mounted native and GraphQL first page returns the exact ordered
+cards, including fallback text, a real media reference and the expected null
+price for this no-Pricing topology. It writes the checked catalog and a separate
+facet result to `bounded-first-page.json`, with one HTTP duration and response
+body size per caller. These are loopback HTTP samples, not owner SQL or gRPC
+measurements, and they do not qualify a priced catalog or an alternative plan.
 
 ### Selected Direct profile — isolated run passed
 

@@ -119,6 +119,11 @@ and drain old inventory workers before persisting versioned checkpoints.
   in the service/read-side and commerce checkout/storefront compatibility semantics through an exported
   inventory-owned policy helper; further non-admin/channel-aware parity is handled separately from the admin UI scope;
 - public-channel inventory visibility/projection helpers (`normalize_public_channel_slug`, metadata allowlist parsing, channel-visible available quantity loaders, `PublicChannelInventoryProjection` / `PublicChannelInventoryVariantProjectionInput` and `load_inventory_projection_by_variant_for_public_channel`) belong to the inventory crate and are reused by the umbrella `rustok-commerce` for storefront/checkout compatibility without duplicating backorder policy branching in the commerce DTO adapter;
+  the admission helper rejects malformed metadata/visibility containers and any
+  invalid or repeated explicit allowlist element before matching a channel.
+  Missing lists in valid settings objects and explicit empty arrays retain
+  unrestricted semantics; no stored data is rewritten. The best-effort
+  extraction helper is not an authorization or visibility decision.
 - `BootstrapService` is the inventory-owned native transaction-sharing contract for
   product variant bootstrap; it creates default locations and initial inventory rows and
   loads available quantities without transferring inventory persistence ownership to product;

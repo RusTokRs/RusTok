@@ -13,44 +13,19 @@ const FORUM_ROUTE_SEGMENT: &str = "forum";
 #[cfg(feature = "ssr")]
 #[server(prefix = "/api/fn", endpoint = "storefront/forum-reactions-enabled")]
 async fn forum_reactions_enabled_for_tenant() -> Result<bool, ServerFnError> {
-    use leptos::prelude::expect_context;
     use rustok_api::TenantContext;
-    use rustok_tenant::TenantService;
 
-    let runtime = expect_context::<rustok_api::HostRuntimeContext>();
     let tenant = leptos_axum::extract::<TenantContext>()
         .await
         .map_err(ServerFnError::new)?;
-    let service = TenantService::new(runtime.db_clone());
-    let module = service
-        .find_tenant_module(tenant.id, "forum")
-        .await
-        .map_err(ServerFnError::new)?;
-
-    Ok(module
-        .and_then(|module| {
-            module
-                .settings
-                .get("useReactions")
-                .and_then(serde_json::Value::as_bool)
-        })
-        .unwrap_or(false))
+    let runtime = use_context::<rustok_api::HostRuntimeContext>()
+        .ok_or_else(|| ServerFnError::new("Forum runtime is unavailable"))?;
+    rustok_forum_storefront::forum_reactions_enabled_for_tenant(&runtime, tenant.id).await
 }
 
 #[component]
 pub fn ForumStorefrontComposition() -> impl IntoView {
     let reactions_enabled = use_is_module_enabled("reactions");
-    let forum_reactions_enabled = LocalResource::new({
-        move || {
-            let reactions_enabled = reactions_enabled.get();
-            async move {
-                if !reactions_enabled {
-                    return Ok(false);
-                }
-                forum_reactions_enabled_for_tenant().await
-            }
-        }
-    });
     let route = use_context::<UiRouteContext>().unwrap_or_default();
     let topic_id = explicit_forum_topic_id(&route);
     let reply_id = explicit_forum_reply_id(&route, topic_id.as_ref());
@@ -64,22 +39,27 @@ pub fn ForumStorefrontComposition() -> impl IntoView {
         move || {
             (
                 reactions_enabled.get(),
-                forum_reactions_enabled.get(),
                 topic_reaction_id,
                 topic_locale.clone(),
             )
         },
-        |(reactions_enabled, forum_reactions_enabled, topic_id, locale)| async move {
-            if !reactions_enabled
-                || !forum_reactions_enabled
-                    .and_then(Result::ok)
-                    .unwrap_or(false)
-            {
+        |(reactions_enabled, topic_id, locale)| async move {
+            if !reactions_enabled {
                 return Ok(None);
             }
             let Some(topic_id) = topic_id else {
                 return Ok(None);
             };
+            // Await the owner's policy inside the SSR-capable resource.
+            // An unselected subject never performs this read.
+            match forum_reactions_enabled_for_tenant().await {
+                Ok(true) => {}
+                Ok(false) => return Ok(None),
+                Err(_) => {
+                    tracing::warn!("Forum reaction composition policy read failed");
+                    return Err(());
+                }
+            }
             fetch_storefront_topic_current_revision(topic_id.to_string(), locale)
                 .await
                 .map_err(|_| ())
@@ -90,22 +70,27 @@ pub fn ForumStorefrontComposition() -> impl IntoView {
         move || {
             (
                 reactions_enabled.get(),
-                forum_reactions_enabled.get(),
                 reply_id,
                 reply_locale.clone(),
             )
         },
-        |(reactions_enabled, forum_reactions_enabled, reply_id, locale)| async move {
-            if !reactions_enabled
-                || !forum_reactions_enabled
-                    .and_then(Result::ok)
-                    .unwrap_or(false)
-            {
+        |(reactions_enabled, reply_id, locale)| async move {
+            if !reactions_enabled {
                 return Ok(None);
             }
             let Some(reply_id) = reply_id else {
                 return Ok(None);
             };
+            // Await the owner's policy inside the SSR-capable resource.
+            // An unselected subject never performs this read.
+            match forum_reactions_enabled_for_tenant().await {
+                Ok(true) => {}
+                Ok(false) => return Ok(None),
+                Err(_) => {
+                    tracing::warn!("Forum reaction composition policy read failed");
+                    return Err(());
+                }
+            }
             fetch_storefront_reply_current_revision(reply_id.to_string(), locale)
                 .await
                 .map_err(|_| ())

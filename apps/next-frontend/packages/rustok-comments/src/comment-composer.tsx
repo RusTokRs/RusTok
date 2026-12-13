@@ -26,6 +26,7 @@ export function CommentComposer({
   const richText = useTranslations('richText');
   const [document, setDocument] = useState<RichTextDocument>(emptyRichTextDocument());
   const [pending, setPending] = useState(false);
+  const pendingRef = useRef(false);
   const submissionJournal = useRef(new CommentSubmissionJournal());
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
@@ -55,6 +56,7 @@ export function CommentComposer({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!canSubmit || pendingRef.current) return;
     if (!richTextDocumentHasText(document)) {
       setError(t('emptyError'));
       setSuccess(false);
@@ -71,17 +73,24 @@ export function CommentComposer({
       payloadFingerprint,
       () => crypto.randomUUID()
     );
+    if (submissionCommandId === null) {
+      setError(t('submitError'));
+      setSuccess(false);
+      return;
+    }
+    pendingRef.current = true;
     setPending(true);
     setError(null);
     setSuccess(false);
     try {
       await onSubmit(document, submissionCommandId);
       setDocument(emptyRichTextDocument());
-      submissionJournal.current.acknowledge();
+      submissionJournal.current.acknowledge(submissionCommandId);
       setSuccess(true);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t('submitError'));
     } finally {
+      pendingRef.current = false;
       setPending(false);
     }
   }

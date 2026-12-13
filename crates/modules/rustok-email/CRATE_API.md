@@ -25,6 +25,7 @@
 - `pub struct EmailModule`
 - `pub enum EmailService`
 - `EmailService::from_config_with_ca` constructs an SMTP service with an additional trusted PEM CA and the configured relay hostname.
+- `SmtpEmailSender::check_connection` uses the configured SMTP connection and NOOP without submitting mail. Callers must bound the probe deadline; failures expose no raw relay reply.
 - `pub trait EmailDeliveryPort`
 - `pub struct EmailDeliveryRequest`
 - `pub struct EmailDeliveryReceipt`
@@ -52,11 +53,11 @@
 ### Input DTOs/Commands
 - `EmailDeliveryRequest` (`template_id`, `locale`, `to`, `vars`)
 - `EmailConfig` (`smtp`, `from_address`, `from_name`)
-- `SmtpConfig` (`host`, `port`, `username`, `password`, `starttls`, `ssl`)
+- `SmtpConfig` (`host`, `port`, `username`, `password`); port 587 requires STARTTLS, while 465 and custom ports preserve implicit TLS. No plaintext fallback.
 
 ### Domain Invariants
 - Recipient validation: Recipient addresses must be valid RFC-compliant emails without carriage returns or line feeds to prevent CRLF injection.
-- Required deadline & idempotency: Transactional email delivery requires write policy semantics with non-empty idempotency key and explicit deadline. The SMTP adapter applies the remaining budget after message preparation. The caller owns durable admission for the key and recovery of ambiguous attempts.
+- Required deadline & idempotency: Transactional email delivery requires write policy semantics with non-empty idempotency key and explicit deadline. The SMTP adapter applies the remaining budget after message preparation and an independent 30-second exchange ceiling, also covering legacy senders. The caller owns durable admission for the key and recovery of ambiguous attempts.
 - Safe disabled fallback: When email transport is disabled (`EmailService::Disabled`), delivery port calls succeed gracefully returning `EmailProviderMode::DisabledNoop` without panicking.
 - Template resolution: Template rendering validates that both HTML/text components and requested localization exist before attempting transmission.
 - Debug rendering of delivery requests redacts the mailbox and template variables.

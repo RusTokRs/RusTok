@@ -287,13 +287,25 @@ pub fn encode_password_reset_token(
     email: &str,
     ttl_seconds: u64,
 ) -> Result<String> {
+    issue_password_reset_token(config, tenant_id, email, ttl_seconds, None)
+}
+
+/// Sign using the live purpose key and at most the original request deadline.
+/// The caller must separately admit the original account and recovery revision.
+pub fn issue_password_reset_token(
+    config: &AuthConfig,
+    tenant_id: Uuid,
+    email: &str,
+    ttl_seconds: u64,
+    deadline: Option<chrono::DateTime<Utc>>,
+) -> Result<String> {
     let email = email.trim();
     if email.is_empty() || tenant_id.is_nil() {
         return Err(AuthError::TokenEncodingFailed);
     }
     tracing::debug!(tenant_id = %tenant_id, "Encoding password reset token");
     let now = config.credential_now()?;
-    let exp = token_expiration(now, ttl_seconds)?;
+    let exp = recovery_token_expiration(now, ttl_seconds, deadline)?;
 
     let claims = PasswordResetClaims {
         sub: email.to_lowercase(),
@@ -301,8 +313,8 @@ pub fn encode_password_reset_token(
         purpose: PASSWORD_RESET_PURPOSE.to_string(),
         iss: config.issuer().to_owned(),
         aud: config.audience().to_owned(),
-        exp: exp.timestamp() as usize,
-        iat: now.timestamp() as usize,
+        exp: usize::try_from(exp.timestamp()).map_err(|_| AuthError::TokenEncodingFailed)?,
+        iat: usize::try_from(now.timestamp()).map_err(|_| AuthError::TokenEncodingFailed)?,
     };
 
     encode_live_token(config, JwtPurpose::PasswordReset, &claims, now, exp)
@@ -338,13 +350,25 @@ pub fn encode_email_verification_token(
     email: &str,
     ttl_seconds: u64,
 ) -> Result<String> {
+    issue_email_verification_token(config, tenant_id, email, ttl_seconds, None)
+}
+
+/// Sign using the live purpose key and at most the original request deadline.
+/// The caller must separately admit the original account and recovery revision.
+pub fn issue_email_verification_token(
+    config: &AuthConfig,
+    tenant_id: Uuid,
+    email: &str,
+    ttl_seconds: u64,
+    deadline: Option<chrono::DateTime<Utc>>,
+) -> Result<String> {
     let email = email.trim();
     if email.is_empty() || tenant_id.is_nil() {
         return Err(AuthError::TokenEncodingFailed);
     }
     tracing::debug!(tenant_id = %tenant_id, "Encoding email verification token");
     let now = config.credential_now()?;
-    let exp = token_expiration(now, ttl_seconds)?;
+    let exp = recovery_token_expiration(now, ttl_seconds, deadline)?;
 
     let claims = EmailVerificationClaims {
         sub: email.to_lowercase(),
@@ -352,8 +376,8 @@ pub fn encode_email_verification_token(
         purpose: EMAIL_VERIFICATION_PURPOSE.to_string(),
         iss: config.issuer().to_owned(),
         aud: config.audience().to_owned(),
-        exp: exp.timestamp() as usize,
-        iat: now.timestamp() as usize,
+        exp: usize::try_from(exp.timestamp()).map_err(|_| AuthError::TokenEncodingFailed)?,
+        iat: usize::try_from(now.timestamp()).map_err(|_| AuthError::TokenEncodingFailed)?,
     };
 
     encode_live_token(config, JwtPurpose::EmailVerification, &claims, now, exp)
@@ -448,6 +472,23 @@ fn valid_invite_role(role: &UserRole, custom_role_slug: Option<&str>) -> bool {
     custom_role_slug.is_none_or(|slug| {
         !slug.trim().is_empty() && slug.len() <= 64 && *role == UserRole::Customer
     })
+}
+
+fn recovery_token_expiration(
+    now: chrono::DateTime<Utc>,
+    ttl_seconds: u64,
+    deadline: Option<chrono::DateTime<Utc>>,
+) -> Result<chrono::DateTime<Utc>> {
+    let configured_expiry = token_expiration(now, ttl_seconds)?;
+    let bounded_expiry = deadline.map_or(configured_expiry, |cap| configured_expiry.min(cap));
+    // NumericDate is an exclusive whole-second boundary; never round up.
+    let exp = chrono::DateTime::<Utc>::from_timestamp(bounded_expiry.timestamp(), 0)
+        .ok_or(AuthError::TokenEncodingFailed)?;
+    if exp <= now {
+        return Err(AuthError::TokenEncodingFailed);
+    }
+    usize::try_from(exp.timestamp()).map_err(|_| AuthError::TokenEncodingFailed)?;
+    Ok(exp)
 }
 
 fn token_expiration(now: chrono::DateTime<Utc>, ttl_seconds: u64) -> Result<chrono::DateTime<Utc>> {
@@ -1247,6 +1288,43 @@ mod tests {
         let invite_claims = decode_invite_token(&config, &invite_token).unwrap();
         assert_eq!(invite_claims.sub, "invited@example.com");
         assert_eq!(invite_claims.role, UserRole::Admin);
+    }
+
+    #[test]
+    fn recovery_issuance_preserves_original_deadline_and_purpose() {
+        let config = test_config();
+        let tenant = Uuid::new_v4();
+        let cap = chrono::DateTime::<Utc>::from_timestamp(Utc::now().timestamp() + 60, 123_000_000)
+            .unwrap();
+        let reset = issue_password_reset_token(&config, tenant, "user@example.com", 900, Some(cap)).unwrap();
+        let verification = issue_email_verification_token(&config, tenant, "user@example.com", 86400, Some(cap)).unwrap();
+        let reset_claims = decode_password_reset_token(&config, &reset).unwrap();
+        let verification_claims = decode_email_verification_token(&config, &verification).unwrap();
+        assert_eq!(reset_claims.exp, cap.timestamp() as usize);
+        assert_eq!(verification_claims.exp, cap.timestamp() as usize);
+        assert!(decode_email_verification_token(&config, &reset).is_err());
+        assert!(decode_password_reset_token(&config, &verification).is_err());
+        for deadline in [Utc::now(), Utc::now() - Duration::seconds(1)] {
+            assert!(issue_password_reset_token(&config, tenant, "user@example.com", 900, Some(deadline)).is_err());
+            assert!(issue_email_verification_token(&config, tenant, "user@example.com", 86400, Some(deadline)).is_err());
+        }
+        let later = Utc::now() + Duration::hours(48);
+        let short = issue_password_reset_token(&config, tenant, "user@example.com", 900, Some(later)).unwrap();
+        let claims = decode_password_reset_token(&config, &short).unwrap();
+        assert_eq!(claims.exp - claims.iat, 900);
+    }
+
+    #[test]
+    fn recovery_expiration_never_rounds_up_or_refreshes_original_window() {
+        let now = chrono::DateTime::<Utc>::from_timestamp(1_800_000_000, 900_000_000).unwrap();
+        let cap = chrono::DateTime::<Utc>::from_timestamp(1_800_000_010, 999_000_000).unwrap();
+        let first = recovery_token_expiration(now, 900, Some(cap)).unwrap();
+        let replay = recovery_token_expiration(now + Duration::seconds(5), 900, Some(cap)).unwrap();
+        assert_eq!(first, replay);
+        assert_eq!(first.timestamp_subsec_nanos(), 0);
+        assert!(first <= cap);
+        assert!(recovery_token_expiration(first, 900, Some(cap)).is_err());
+        assert!(recovery_token_expiration(now, 900, Some(now + Duration::milliseconds(10))).is_err());
     }
 
     #[test]

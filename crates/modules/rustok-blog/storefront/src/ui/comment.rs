@@ -3,7 +3,7 @@ use crate::{
     transport,
 };
 use leptos::prelude::*;
-use rustok_auth_ui::ui::leptos::hooks::use_token;
+use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_token};
 use rustok_comments_storefront_support::CommentComposer;
 use rustok_reactions_storefront::ReactionBar;
 use rustok_ui_core::UiRouteContext;
@@ -16,8 +16,19 @@ pub fn BlogDiscussion(props: crate::model::BlogDiscussionProps) -> impl IntoView
     provide_context(route);
     let reaction = crate::core::discussion::reaction_subject(&props);
     let (parent, set_parent) = signal(None::<String>);
+    let auth = use_auth();
     let token = use_token();
     let locale = props.ui_locale.clone();
+    let submit_error = t(
+        locale.as_deref(),
+        "blog.comments.composer.submitError",
+        "The comment could not be confirmed. Retry the same comment.",
+    );
+    let journal_full = t(
+        locale.as_deref(),
+        "blog.comments.composer.journalFull",
+        "Too many unconfirmed comments. Retry an earlier submission before sending a new one.",
+    );
     let copy = comment_composer_copy(locale.as_deref());
     let post_id = props.post_id;
     let content_locale = props.content_locale.clone();
@@ -29,38 +40,55 @@ pub fn BlogDiscussion(props: crate::model::BlogDiscussionProps) -> impl IntoView
         let content = content.clone();
         let post_id = post_id.clone();
         let content_locale = content_locale.clone();
-        let parent_comment_id = parent.get_untracked();
-        let token = token.get_untracked();
-        let submission_identity = submission_identity;
-        let set_submission_identity = set_submission_identity;
+        let parent_comment_id = parent.try_get_untracked();
+        let token = token.try_get_untracked().flatten();
+        let auth = auth.clone();
+        let scope = auth.client_scope_untracked();
+        let actor = auth.user().try_get_untracked().flatten().map(|user| user.id);
+        let tenant = auth.session().try_get_untracked().flatten().map(|session| session.tenant);
+        let submit_error = submit_error.clone();
+        let journal_full = journal_full.clone();
         async move {
-            let mut identity = submission_identity.get_untracked();
+            let (Some(actor), Some(tenant), Some(token), Some(parent_comment_id)) =
+                (actor, tenant, token, parent_comment_id)
+            else {
+                return Err(submit_error);
+            };
+            if !scope.is_ready() || auth.client_scope_untracked() != scope {
+                return Err(submit_error);
+            }
+            let Some(mut identity) = submission_identity.try_get_untracked() else {
+                return Err(submit_error);
+            };
             let command_id = identity.command_id_for(
+                (&tenant, &actor),
                 &post_id,
                 &content_locale,
                 parent_comment_id.as_deref(),
                 &content,
-            )?;
-            *set_submission_identity.write_untracked() = identity;
+            ).map_err(|_| journal_full)?;
+            if set_submission_identity.try_set(identity).is_some() {
+                return Err(submit_error);
+            }
             let request = crate::core::discussion::prepare_comment(
                 &post_id,
                 &content_locale,
-                parent_comment_id,
-                command_id,
+                parent_comment_id.clone(),
+                command_id.clone(),
                 content,
             );
-            transport::create_comment(token, request)
-                .await
-                .map(|_| ())
-                .map_err(|error| error.to_string())
-        }
-    });
-    Effect::new(move |_| {
-        if !submit.pending().get() && matches!(submit.value().get(), Some(Ok(()))) {
-            let mut identity = submission_identity.get_untracked();
-            identity.acknowledge();
-            *set_submission_identity.write_untracked() = identity;
-            set_parent.set(None);
+            let result = transport::create_comment(Some(token), request).await;
+            if result.is_err() || auth.client_scope_untracked() != scope {
+                // Failure or a retired scope does not establish rollback.
+                return Err(submit_error);
+            }
+            if set_submission_identity.try_update(|identity| identity.acknowledge(&command_id)).is_none() {
+                return Err(submit_error);
+            }
+            if parent.try_get_untracked() == Some(parent_comment_id) {
+                drop(set_parent.try_set(None));
+            }
+            Ok(())
         }
     });
     let cancel_label = t(
@@ -73,7 +101,11 @@ pub fn BlogDiscussion(props: crate::model::BlogDiscussionProps) -> impl IntoView
         "blog.comments.replying",
         "Replying to a comment",
     );
-    let on_reply = Callback::new(move |id: String| set_parent.set(Some(id)));
+    let on_reply = Callback::new(move |id: String| {
+        if submit.pending().try_get_untracked() == Some(false) {
+            drop(set_parent.try_set(Some(id)));
+        }
+    });
     view! {
         <section class="space-y-6">
             {match reaction {
@@ -87,7 +119,11 @@ pub fn BlogDiscussion(props: crate::model::BlogDiscussionProps) -> impl IntoView
                         view! {
                         <div role="status" class="flex items-center gap-2">
                             <span>{reply_label.clone()}</span>
-                            <Button size=Size::Sm variant=ButtonVariant::Outline on_click=Box::new(move || set_parent.set(None))>{cancel_label.clone()}</Button>
+                            <Button size=Size::Sm variant=ButtonVariant::Outline disabled=Signal::derive(move || submit.pending().get()) on_click=Box::new(move || {
+                                if submit.pending().try_get_untracked() == Some(false) {
+                                    drop(set_parent.try_set(None));
+                                }
+                            })>{cancel_label.clone()}</Button>
                         </div>
                         }
                     })}

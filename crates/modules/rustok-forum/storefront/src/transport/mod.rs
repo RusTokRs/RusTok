@@ -4,6 +4,9 @@ mod graphql_adapter;
 mod native_server_adapter;
 mod native_server_adapter_pages;
 
+#[cfg(feature = "ssr")]
+pub use native_server_adapter::forum_reactions_enabled_for_tenant;
+
 use crate::model::{
     CreateStorefrontForumReplyDraft, CreateStorefrontForumTopicDraft, ForumReplyPage,
     ForumTopicPage, StorefrontForumCategoryRouteResolution, StorefrontForumCreatedReply,

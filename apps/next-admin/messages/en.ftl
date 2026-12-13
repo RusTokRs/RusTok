@@ -511,7 +511,7 @@ email-smtp-description = SMTP server configuration
 email-smtp-host = Host
 email-smtp-port = Port
 email-smtp-username = Username
-email-smtp-password = Password
+email-deploymentNotice = Active deployment configuration. Change it in deployment settings and restart the server.
 email-save = Save settings
 email-saving = Saving…
 email-savedToast = Email settings saved
@@ -1881,3 +1881,11 @@ blog-moderation-retry = Retry moderation
 blog-moderation-journalError = The moderation recovery record could not be accessed. Reload before continuing.
 blog-moderation-rejected = The moderation decision was rejected. Review the refreshed comment before trying again.
 blog-moderation-staleRevision = The comment changed after review. Review the refreshed version before making a new decision.
+
+email-provider = Provider
+
+email-stateEnabled = Enabled
+
+email-stateDisabled = Disabled
+
+email-notAvailable = Unavailable

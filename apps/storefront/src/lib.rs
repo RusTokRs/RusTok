@@ -744,6 +744,31 @@ async fn admit_registered_module_route(
 }
 
 #[cfg(feature = "ssr")]
+fn unregistered_route_response(
+    locale: &str,
+    csp_nonce: Option<&CspNonce>,
+    seo: Result<Option<ResolvedSeoPageContext>, crate::shared::api::ApiError>,
+) -> Response {
+    match seo {
+        Ok(Some(resolved)) => {
+            if let Some(redirect) = resolved.route.redirect.as_ref() {
+                return redirect_response(&redirect.target_url, Some(redirect.status_code));
+            }
+        }
+        Ok(None) => {}
+        Err(error) => {
+            tracing::warn!(%error, "failed to resolve storefront SEO alias");
+            // No mounted page exists, so an unavailable alias reader cannot prove absence.
+            return private_status_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Storefront route resolution is temporarily unavailable",
+            );
+        }
+    }
+    module_route_not_found(locale, csp_nonce)
+}
+
+#[cfg(feature = "ssr")]
 async fn render_module_page_response(
     locale: &str,
     route_segment: &str,
@@ -763,23 +788,14 @@ async fn render_module_page_response(
         StorefrontPageLookup::Missing => {
             // SEO owns explicit legacy aliases even when no local page is mounted
             // at the source URL. Never render a missing page as a successful document.
-            if !pinned_product {
-                match fetch_seo_page_context(locale, route_segment, &query_params).await {
-                    Ok(Some(resolved)) => {
-                        if let Some(redirect) = resolved.route.redirect.as_ref() {
-                            return redirect_response(
-                                redirect.target_url.as_str(),
-                                Some(redirect.status_code),
-                            );
-                        }
-                    }
-                    Ok(None) => {}
-                    Err(error) => {
-                        tracing::warn!(%error, "failed to resolve storefront SEO alias");
-                    }
-                }
+            if pinned_product {
+                return module_route_not_found(locale, csp_nonce);
             }
-            return module_route_not_found(locale, csp_nonce);
+            return unregistered_route_response(
+                locale,
+                csp_nonce,
+                fetch_seo_page_context(locale, route_segment, &query_params).await,
+            );
         }
         StorefrontPageLookup::Found(_) => {}
     }
@@ -913,6 +929,24 @@ fn resolve_storefront_locale(
     } else {
         preference.unwrap_or_else(|| DEFAULT_STOREFRONT_LOCALE.to_string())
     }
+}
+
+/// A locale path segment is a route selector, not an optional preference.
+/// Invalid selectors must not mount Home or a module under a different locale.
+#[cfg(feature = "ssr")]
+fn resolve_localized_storefront_route(
+    path_locale: &str,
+    query_params: &std::collections::HashMap<String, String>,
+    policy: Option<&rustok_api::SiteLocaleAdmission>,
+    csp_nonce: Option<&CspNonce>,
+) -> Result<String, Response> {
+    if matches!(path_locale, "modules" | "messages")
+        || normalize_storefront_locale(path_locale).is_none()
+    {
+        let locale = resolve_storefront_locale(None, query_params, policy);
+        return Err(module_route_not_found(&locale, csp_nonce));
+    }
+    Ok(resolve_storefront_locale(Some(path_locale), query_params, policy))
 }
 
 #[cfg(feature = "ssr")]
@@ -1116,12 +1150,16 @@ fn with_forum_routes(router: Router) -> Router {
                  axum::extract::Query(params): axum::extract::Query<
                     std::collections::HashMap<String, String>,
                 >| async move {
-                    let effective_locale = resolve_storefront_locale(
-                        Some(locale_path_prefix.as_str()),
+                    let nonce = nonce.as_ref().map(|Extension(value)| value);
+                    let effective_locale = match resolve_localized_storefront_route(
+                        locale_path_prefix.as_str(),
                         &params,
                         admission.as_ref().map(|Extension(policy)| policy),
-                    );
-                    let nonce = nonce.as_ref().map(|Extension(value)| value);
+                        nonce,
+                    ) {
+                        Ok(locale) => locale,
+                        Err(response) => return response,
+                    };
                     forum_category_route::render_forum_category_route_response(
                         original_uri.0.path().to_string(),
                         locale_path_prefix,
@@ -1144,12 +1182,16 @@ fn with_forum_routes(router: Router) -> Router {
                  axum::extract::Query(params): axum::extract::Query<
                     std::collections::HashMap<String, String>,
                 >| async move {
-                    let effective_locale = resolve_storefront_locale(
-                        Some(locale_path_prefix.as_str()),
+                    let nonce = nonce.as_ref().map(|Extension(value)| value);
+                    let effective_locale = match resolve_localized_storefront_route(
+                        locale_path_prefix.as_str(),
                         &params,
                         admission.as_ref().map(|Extension(policy)| policy),
-                    );
-                    let nonce = nonce.as_ref().map(|Extension(value)| value);
+                        nonce,
+                    ) {
+                        Ok(locale) => locale,
+                        Err(response) => return response,
+                    };
                     forum_topic_route::render_forum_topic_route_response(
                         original_uri.0.path().to_string(),
                         locale_path_prefix,
@@ -1205,12 +1247,16 @@ pub fn router(runtime: rustok_api::HostRuntimeContext) -> Router {
                  axum::extract::Query(params): axum::extract::Query<
                     std::collections::HashMap<String, String>,
                 >| async move {
-                    let locale = resolve_storefront_locale(
-                        Some(locale_path_prefix.as_str()),
+                    let nonce = nonce.as_ref().map(|Extension(value)| value);
+                    let locale = match resolve_localized_storefront_route(
+                        locale_path_prefix.as_str(),
                         &params,
                         admission.as_ref().map(|Extension(policy)| policy),
-                    );
-                    let nonce = nonce.as_ref().map(|Extension(value)| value);
+                        nonce,
+                    ) {
+                        Ok(locale) => locale,
+                        Err(response) => return response,
+                    };
                     render_shell_response(locale.as_str(), params, nonce).await
                 },
             ),
@@ -1259,12 +1305,16 @@ pub fn router(runtime: rustok_api::HostRuntimeContext) -> Router {
                  axum::extract::Query(params): axum::extract::Query<
                     std::collections::HashMap<String, String>,
                 >| async move {
-                    let locale = resolve_storefront_locale(
-                        Some(locale_path_prefix.as_str()),
+                    let nonce = nonce.as_ref().map(|Extension(value)| value);
+                    let locale = match resolve_localized_storefront_route(
+                        locale_path_prefix.as_str(),
                         &params,
                         admission.as_ref().map(|Extension(policy)| policy),
-                    );
-                    let nonce = nonce.as_ref().map(|Extension(value)| value);
+                        nonce,
+                    ) {
+                        Ok(locale) => locale,
+                        Err(response) => return response,
+                    };
                     let if_none_match = headers
                         .get(IF_NONE_MATCH)
                         .and_then(|value| value.to_str().ok());
@@ -1320,12 +1370,16 @@ pub fn router(runtime: rustok_api::HostRuntimeContext) -> Router {
                  axum::extract::Query(params): axum::extract::Query<
                     std::collections::HashMap<String, String>,
                 >| async move {
-                    let locale = resolve_storefront_locale(
-                        Some(locale_path_prefix.as_str()),
+                    let nonce = nonce.as_ref().map(|Extension(value)| value);
+                    let locale = match resolve_localized_storefront_route(
+                        locale_path_prefix.as_str(),
                         &params,
                         admission.as_ref().map(|Extension(policy)| policy),
-                    );
-                    let nonce = nonce.as_ref().map(|Extension(value)| value);
+                        nonce,
+                    ) {
+                        Ok(locale) => locale,
+                        Err(response) => return response,
+                    };
                     let if_none_match = headers
                         .get(IF_NONE_MATCH)
                         .and_then(|value| value.to_str().ok());
@@ -1446,6 +1500,37 @@ mod tests {
         assert!(!html.contains("rustok-enabled-modules"));
     }
 
+    #[test]
+    fn missing_route_requires_a_confirmed_alias_decision() {
+        use crate::shared::context::seo_page_context::ResolvedSeoRedirectDecision;
+        use leptos::prelude::ServerFnError;
+
+        let failure = super::unregistered_route_response(
+            "en",
+            None,
+            Err(ServerFnError::new("internal reader failure").into()),
+        );
+        assert_eq!(failure.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(failure.headers()[CACHE_CONTROL], "private, no-store");
+        assert!(!failure.headers().contains_key(LOCATION));
+
+        for result in [None, Some(ResolvedSeoPageContext::default())] {
+            let missing = super::unregistered_route_response("en", None, Ok(result));
+            assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+            assert_eq!(missing.headers()["x-robots-tag"], "noindex");
+        }
+
+        let mut resolved = ResolvedSeoPageContext::default();
+        resolved.route.redirect = Some(ResolvedSeoRedirectDecision {
+            target_url: "/en/modules/blog".into(),
+            status_code: 308,
+        });
+        let redirect = super::unregistered_route_response("en", None, Ok(Some(resolved)));
+        assert_eq!(redirect.status(), StatusCode::PERMANENT_REDIRECT);
+        assert_eq!(redirect.headers()[LOCATION], "/en/modules/blog");
+        assert_eq!(redirect.headers()[CACHE_CONTROL], "private, no-store");
+    }
+
     #[tokio::test]
     async fn native_route_reads_reject_missing_request_tenant_before_runtime_access() {
         use leptos::prelude::*;
@@ -1533,6 +1618,34 @@ mod tests {
         assert_eq!(
             resolve_storefront_locale(Some("en"), &params, Some(&bilingual)),
             "en"
+        );
+    }
+
+    #[test]
+    fn invalid_locale_path_is_a_private_noindex_404_not_a_home_fallback() {
+        let params = HashMap::from([("lang".to_string(), "ru".to_string())]);
+        for path in ["12", "***", "modules", "messages"] {
+            let response = super::resolve_localized_storefront_route(path, &params, None, None)
+                .expect_err("invalid locale path must be rejected");
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+            assert_eq!(response.headers()["x-robots-tag"], "noindex");
+            assert!(response.headers()["cache-control"].to_str().unwrap().contains("no-store"));
+        }
+    }
+
+    #[test]
+    fn valid_locale_path_preserves_tenant_locale_admission() {
+        let params = HashMap::from([("lang".to_string(), "ru".to_string())]);
+        let policy = rustok_api::SiteLocaleAdmission::new(["fr"], "fr".into());
+        assert_eq!(
+            super::resolve_localized_storefront_route("en", &params, Some(&policy), None)
+                .unwrap(),
+            "fr"
+        );
+        assert_eq!(
+            super::resolve_localized_storefront_route("zh-hant", &params, None, None)
+                .unwrap(),
+            "zh-Hant"
         );
     }
 

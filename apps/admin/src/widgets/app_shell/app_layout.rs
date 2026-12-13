@@ -10,7 +10,12 @@ use super::sidebar::Sidebar;
 #[component]
 pub fn app_layout() -> impl IntoView {
     init_modules();
-    let (sidebar_open, set_sidebar_open) = signal(true);
+    #[cfg(feature = "ssr")]
+    let initial_open = !crate::app::preferences::standalone_document()
+        || !crate::app::preferences::request_preferences().sidebar_hidden;
+    #[cfg(not(feature = "ssr"))]
+    let initial_open = true;
+    let (sidebar_open, set_sidebar_open) = signal(initial_open);
 
     view! {
         <EnabledModulesProvider>

@@ -1052,3 +1052,16 @@ the consent epoch so revoke/re-grant cannot resurrect older credentials.
   new delete API or TenantDeleted event. A future command must flush deferred
   RBAC generation before its Outbox write. Other owner-specific parent cascades
   and a repository-wide deadlock proof remain open. No readiness promotion.
+
+## Auth email delivery recovery boundary
+
+The server's built-in Auth delivery remains best-effort and is not durable
+across process restart. Recovery admission has a bounded pre-dispatch check;
+SMTP has a separate exchange ceiling. A durable cutover must preserve the
+original Auth recovery revision, purpose and expiry, recheck live signing
+admission, and keep signed tokens, opaque challenges and recipient data out of
+transport events. The opaque email-change challenge is stored as a digest;
+it must not be reconstructed or replaced by a replay worker. See the
+[Email implementation plan](../../rustok-email/docs/implementation-plan.md#auth-durable-delivery-staged-cutover-requirements)
+for the proposed staged requirements. No new event or credential storage
+contract is implemented by this note.

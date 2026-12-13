@@ -3,6 +3,6 @@ export declare class CommentSubmissionJournal {
     scope: string,
     payloadFingerprint: string,
     allocate: () => string
-  ): string;
-  acknowledge(): void;
+  ): string | null;
+  acknowledge(commandId: string): void;
 }

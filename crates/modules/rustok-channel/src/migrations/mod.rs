@@ -20,6 +20,7 @@ mod m20261213_000017_enforce_channel_rule_tenant_scope;
 mod m20261213_000018_unique_channel_target_identity;
 mod m20261213_000019_guard_resolution_generation;
 mod m20261213_000020_canonical_index_identity_slugs;
+mod m20261213_000021_enforce_oauth_binding_tenant_scope;
 
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::MigrationTrait;
@@ -46,12 +47,19 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261213_000018_unique_channel_target_identity::Migration),
         Box::new(m20261213_000019_guard_resolution_generation::Migration),
         Box::new(m20261213_000020_canonical_index_identity_slugs::Migration),
+        Box::new(m20261213_000021_enforce_oauth_binding_tenant_scope::Migration),
     ]
 }
 
 pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
-    vec![MigrationDependencyDescriptor::new(
-        "m20260325_000004_create_channel_oauth_apps",
-        vec!["m20260308_000001_create_oauth_apps"],
-    )]
+    vec![
+        MigrationDependencyDescriptor::new(
+            "m20260325_000004_create_channel_oauth_apps",
+            vec!["m20260308_000001_create_oauth_apps"],
+        ),
+        MigrationDependencyDescriptor::new(
+            "m20261213_000021_enforce_oauth_binding_tenant_scope",
+            vec!["m20260720_000002_enforce_oauth_tenant_integrity"],
+        ),
+    ]
 }

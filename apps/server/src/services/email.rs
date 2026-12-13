@@ -24,6 +24,8 @@ use crate::common::settings::EmailProvider;
 use crate::error::{Error, Result};
 use crate::services::server_runtime_context::ServerRuntimeContext;
 
+const AUTH_EMAIL_ADMISSION_TIMEOUT: Duration = Duration::from_secs(5);
+
 static EMAIL_SEND_SUCCESS_TOTAL: AtomicU64 = AtomicU64::new(0);
 static EMAIL_SEND_FAILURE_TOTAL: AtomicU64 = AtomicU64::new(0);
 static EMAIL_SEND_SKIPPED_TOTAL: AtomicU64 = AtomicU64::new(0);
@@ -35,11 +37,22 @@ pub struct EmailDeliveryMetricsSnapshot {
     pub skipped_total: u64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct EmailVerificationEmail {
     pub to: String,
     pub verification_token: String,
     pub verification_url: String,
+}
+
+impl std::fmt::Debug for EmailVerificationEmail {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("EmailVerificationEmail")
+            .field("to", &"<redacted>")
+            .field("verification_token", &"<redacted>")
+            .field("verification_url", &"<redacted>")
+            .finish()
+    }
 }
 
 #[derive(Clone)]
@@ -124,6 +137,7 @@ fn email_verification_url_from_base(
 ) -> Result<String> {
     let mut url = url::Url::parse(base_url)
         .map_err(|error| Error::Message(format!("Invalid email verification URL: {error}")))?;
+    validate_recovery_origin(&url)?;
     let reset_path = url.path().trim_end_matches('/');
     let base_path = reset_path
         .rsplit_once('/')
@@ -144,18 +158,51 @@ pub fn password_reset_url(
     token: &str,
     tenant_slug: &str,
 ) -> Result<String> {
-    let config = rustok_email::EmailConfig {
-        reset_base_url: ctx.settings().email.reset_base_url.clone(),
-        ..Default::default()
-    };
-    let reset_url = rustok_email::EmailService::password_reset_url(&config, token);
-    add_tenant_to_password_reset_url(&reset_url, tenant_slug)
+    password_reset_url_from_base(&ctx.settings().email.reset_base_url, token, tenant_slug)
+}
+
+fn password_reset_url_from_base(base_url: &str, token: &str, tenant_slug: &str) -> Result<String> {
+    let mut url = url::Url::parse(base_url)
+        .map_err(|_| Error::Message("Invalid password reset URL".into()))?;
+    validate_recovery_origin(&url)?;
+    let query: Vec<_> = url
+        .query_pairs()
+        .into_owned()
+        .filter(|(key, _)| key != "token" && key != "tenant")
+        .collect();
+    url.set_query(None);
+    url.set_fragment(None);
+    url.query_pairs_mut()
+        .extend_pairs(query)
+        .append_pair("token", token);
+    add_tenant_to_password_reset_url(url.as_str(), tenant_slug)
+}
+
+fn validate_recovery_origin(url: &url::Url) -> Result<()> {
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err(Error::Message("Invalid email recovery URL origin".into()));
+    }
+    Ok(())
 }
 
 fn add_tenant_to_password_reset_url(reset_url: &str, tenant_slug: &str) -> Result<String> {
     let mut url = url::Url::parse(reset_url)
         .map_err(|error| Error::Message(format!("Invalid password reset URL: {error}")))?;
-    url.query_pairs_mut().append_pair("tenant", tenant_slug);
+    validate_recovery_origin(&url)?;
+    let query: Vec<_> = url
+        .query_pairs()
+        .into_owned()
+        .filter(|(key, _)| key != "tenant")
+        .collect();
+    url.set_query(None);
+    url.set_fragment(None);
+    url.query_pairs_mut()
+        .extend_pairs(query)
+        .append_pair("tenant", tenant_slug);
     Ok(url.to_string())
 }
 
@@ -264,7 +311,7 @@ pub fn render_password_reset(
     Ok(RenderedEmail {
         subject: render_tera_string(subj_t.trim(), &vars)?,
         text: render_tera_string(text_t, &vars)?,
-        html: render_tera_string(html_t, &vars)?,
+        html: render_tera_string(html_t, &serde_json::json!({ "reset_url": escape_html(reset_url) }))?,
     })
 }
 
@@ -297,7 +344,13 @@ pub fn render_email_verification(
     Ok(RenderedEmail {
         subject: render_tera_string(subj_t.trim(), &vars)?,
         text: render_tera_string(text_t, &vars)?,
-        html: render_tera_string(html_t, &vars)?,
+        html: render_tera_string(
+            html_t,
+            &serde_json::json!({
+                "verification_token": escape_html(verification_token),
+                "verification_url": escape_html(verification_url),
+            }),
+        )?,
     })
 }
 
@@ -325,7 +378,7 @@ pub fn render_email_change_confirmation(
     Ok(RenderedEmail {
         subject: render_tera_string(subject.trim(), &vars)?,
         text: render_tera_string(text, &vars)?,
-        html: render_tera_string(html, &vars)?,
+        html: render_tera_string(html, &serde_json::json!({ "token": escape_html(token) }))?,
     })
 }
 
@@ -344,10 +397,7 @@ pub fn render_email_change_notification(
 ) -> std::result::Result<RenderedEmail, EmailError> {
     use rustok_email::template::render_tera_string;
 
-    let vars = serde_json::json!({
-        "new_email": new_email,
-        "new_email_html": escape_html(new_email),
-    });
+    let vars = serde_json::json!({ "new_email": new_email });
     let (subject, text, html) = localized_auth_templates(
         locale,
         (
@@ -365,7 +415,7 @@ pub fn render_email_change_notification(
     Ok(RenderedEmail {
         subject: render_tera_string(subject.trim(), &vars)?,
         text: render_tera_string(text, &vars)?,
-        html: render_tera_string(html, &vars)?,
+        html: render_tera_string(html, &serde_json::json!({ "new_email": escape_html(new_email) }))?,
     })
 }
 
@@ -802,6 +852,13 @@ async fn recovery_email_admitted(
         && recovery_email_deadline_live(verified_at, observed_at, expires_at)
 }
 
+async fn admit_auth_email_with_budget(
+    budget: Duration,
+    admission: impl std::future::Future<Output = bool>,
+) -> bool {
+    tokio::time::timeout(budget, admission).await.unwrap_or(false)
+}
+
 fn spawn_email_task<F, Fut>(
     ctx: &ServerRuntimeContext,
     task_name: &'static str,
@@ -842,10 +899,15 @@ where
         // Include future construction in the panic boundary: FnOnce itself
         // can panic before returning the asynchronous operation.
         let result = AssertUnwindSafe(async move {
-            if let Some(credential) = credential
-                && !recovery_email_admitted(&db, credential).await
-            {
-                return None;
+            if let Some(credential) = credential {
+                // A blocked database or clock admission must not keep recovery
+                // credentials and task registrations alive indefinitely.
+                if !admit_auth_email_with_budget(
+                    AUTH_EMAIL_ADMISSION_TIMEOUT,
+                    recovery_email_admitted(&db, credential),
+                ).await {
+                    return None;
+                }
             }
             Some(future_factory().await)
         })
@@ -861,12 +923,18 @@ where
                 );
             }
             Ok(Some(Ok(()))) => {
-                tracing::debug!(task = task_name, "Background email delivered successfully");
+                tracing::debug!(task = task_name, "Background email operation completed");
             }
-            Ok(Some(Err(_error))) => {
+            Ok(Some(Err(error))) => {
+                let error_code = match error {
+                    EmailError::SmtpTemporaryRefusal => "email.smtp_temporary_refusal",
+                    EmailError::SmtpPermanentRefusal => "email.smtp_permanent_refusal",
+                    EmailError::Send(_) => "email.smtp_outcome_unknown",
+                    _ => "auth_email_delivery_failed",
+                };
                 tracing::warn!(
                     task = task_name,
-                    error_code = "auth_email_delivery_failed",
+                    error_code,
                     "Background email delivery failed"
                 );
             }
@@ -1054,51 +1122,69 @@ pub fn auth_email_delivery_enabled(ctx: &ServerRuntimeContext) -> bool {
     settings.email.enabled && matches!(settings.email.provider, EmailProvider::Smtp)
 }
 
+fn smtp_sender_from_ctx(
+    ctx: &ServerRuntimeContext,
+) -> Result<Option<Arc<rustok_email::SmtpEmailSender>>> {
+    if !auth_email_delivery_enabled(ctx) {
+        return Ok(None);
+    }
+    if let Some(shared) = ctx.shared_get::<SharedSmtpEmailService>() {
+        return Ok(Some(shared.0));
+    }
+
+    let settings = &ctx.settings().email;
+    let config = rustok_email::EmailConfig {
+        enabled: settings.enabled,
+        smtp: rustok_email::SmtpConfig {
+            host: settings.smtp.host.clone(),
+            port: settings.smtp.port,
+            username: settings.smtp.username.clone(),
+            password: settings.smtp.password.clone(),
+        },
+        from: settings.from.clone(),
+        reset_base_url: settings.reset_base_url.clone(),
+    };
+    let service = EmailService::from_config(&config).map_err(email_err)?;
+    let EmailService::Smtp(sender) = service else {
+        return Ok(None);
+    };
+    let shared = ctx.shared_get_or_insert(SharedSmtpEmailService(Arc::new(*sender)));
+    Ok(Some(shared.0))
+}
+
+/// Readiness checks use the same configured sender as the actual auth path.
+/// The health controller supplies the overall timeout and circuit guard.
+pub(crate) async fn check_email_backend(ctx: &ServerRuntimeContext) -> std::result::Result<(), String> {
+    let sender = smtp_sender_from_ctx(ctx)
+        .map_err(|_| "SMTP transport configuration is invalid".to_string())?
+        .ok_or_else(|| "SMTP provider is disabled".to_string())?;
+    sender.check_connection().await
+        .map_err(|_| "SMTP connection probe failed".to_string())
+}
+
 pub fn email_service_from_ctx(
     ctx: &ServerRuntimeContext,
     locale: &str,
 ) -> Result<Box<dyn BuiltInAuthEmailSender>> {
-    let settings = ctx.settings();
-
-    match settings.email.provider {
-        EmailProvider::None => Ok(Box::new(DisabledBuiltInAuthEmailSender)),
-
-        EmailProvider::Smtp => {
-            // Return cached transport if already initialised (connection pool reuse).
-            if let Some(shared) = ctx.shared_get::<SharedSmtpEmailService>() {
-                return Ok(Box::new(TemplatedSmtpMailerAdapter::new(
-                    shared.0.clone(),
-                    locale,
-                )));
-            }
-
-            let config = rustok_email::EmailConfig {
-                enabled: settings.email.enabled,
-                smtp: rustok_email::SmtpConfig {
-                    host: settings.email.smtp.host.clone(),
-                    port: settings.email.smtp.port,
-                    username: settings.email.smtp.username.clone(),
-                    password: settings.email.smtp.password.clone(),
-                },
-                from: settings.email.from.clone(),
-                reset_base_url: settings.email.reset_base_url.clone(),
-            };
-            let service = EmailService::from_config(&config).map_err(email_err)?;
-            let EmailService::Smtp(sender) = service else {
-                return Ok(Box::new(DisabledBuiltInAuthEmailSender));
-            };
-            // Concurrent requests may create provisional transports, but all
-            // callers must end up using the same cached pool. Never overwrite
-            // a transport another request has already registered.
-            let shared = ctx.shared_get_or_insert(SharedSmtpEmailService(Arc::new(*sender)));
-            Ok(Box::new(TemplatedSmtpMailerAdapter::new(shared.0, locale)))
-        }
+    match smtp_sender_from_ctx(ctx)? {
+        Some(sender) => Ok(Box::new(TemplatedSmtpMailerAdapter::new(sender, locale))),
+        None => Ok(Box::new(DisabledBuiltInAuthEmailSender)),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn auth_email_admission_fails_closed_on_timeout_or_denial() {
+        assert!(admit_auth_email_with_budget(Duration::from_secs(1), async { true }).await);
+        assert!(!admit_auth_email_with_budget(Duration::from_secs(1), async { false }).await);
+        assert!(!admit_auth_email_with_budget(
+            Duration::from_millis(20),
+            std::future::pending::<bool>(),
+        ).await);
+    }
 
     #[test]
     fn email_verification_url_uses_configured_origin_and_tenant_slug() {
@@ -1133,6 +1219,54 @@ mod tests {
         let query: std::collections::HashMap<_, _> = parsed.query_pairs().into_owned().collect();
         assert_eq!(query.get("token").map(String::as_str), Some("reset-token"));
         assert_eq!(query.get("tenant").map(String::as_str), Some("tenant-blue"));
+    }
+
+    #[test]
+    fn recovery_links_reject_non_web_origins_and_replace_stale_credentials() {
+        for base in [
+            "javascript:alert(1)",
+            "ftp://example.test/reset",
+            "https://user:secret@example.test/reset",
+        ] {
+            assert!(email_verification_url_from_base(base, "token", "tenant").is_err());
+            assert!(password_reset_url_from_base(base, "token", "tenant").is_err());
+        }
+        let result = password_reset_url_from_base(
+            "https://example.test/reset?token=old&tenant=old&lang=ru#stale",
+            "current",
+            "new",
+        ).unwrap();
+        assert_eq!(result, "https://example.test/reset?lang=ru&token=current&tenant=new");
+    }
+
+    #[test]
+    fn auth_html_escapes_dynamic_values_once_in_both_locales() {
+        for locale in ["en", "ru"] {
+            let url = "https://example.test/reset?token=t&tenant=demo";
+            let reset = render_password_reset(locale, url).unwrap();
+            assert!(reset.html.contains("token=t&amp;tenant=demo"));
+            assert!(reset.text.contains(url));
+            let verification = render_email_verification(locale, "<tag>&", url).unwrap();
+            assert!(verification.html.contains("&lt;tag&gt;&amp;"));
+            assert!(verification.html.contains("token=t&amp;tenant=demo"));
+            assert!(!verification.html.contains("&amp;amp;"));
+            assert!(verification.text.contains("<tag>&"));
+            let confirmation = render_email_change_confirmation(locale, "<tag>&").unwrap();
+            assert!(confirmation.html.contains("&lt;tag&gt;&amp;"));
+            assert!(confirmation.text.contains("<tag>&"));
+        }
+    }
+
+    #[test]
+    fn verification_debug_omits_recipient_and_credentials() {
+        let email = EmailVerificationEmail {
+            to: "private@example.test".into(),
+            verification_token: "private-token".into(),
+            verification_url: "https://example.test/verify?token=private-token".into(),
+        };
+        let debug = format!("{email:?}");
+        assert!(!debug.contains("private@example.test"));
+        assert!(!debug.contains("private-token"));
     }
 
     #[test]

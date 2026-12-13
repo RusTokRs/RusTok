@@ -33,7 +33,7 @@
   "boundaries": [
     "browser harness uses the existing Rust playwright-rs E2E crate",
     "production Forum and Reactions source is unchanged",
-    "Forum remains free of Reactions owner or presentation dependencies",
+    "Forum storefront remains free of Reactions owner or presentation dependencies; the Forum backend uses the optional subject-provider contract",
     "selected reply replaces the topic ReactionBar instead of adding a second control",
     "the harness does not claim aggregate counts writes auth behavior or per-visible-reply network cardinality"
   ],

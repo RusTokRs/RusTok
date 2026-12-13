@@ -90,3 +90,6 @@ blog-search-pages = Страницы поиска
 blog-search-results = Страница { $page } · Найдено: { $total }
 
 blog-reactions-invalid = Реакции для этой статьи недоступны.
+
+blog-comments-composer-submitError = Не удалось подтвердить отправку комментария. Повторите отправку того же комментария.
+blog-comments-composer-journalFull = Слишком много неподтверждённых комментариев. Повторите одну из предыдущих отправок перед созданием новой.

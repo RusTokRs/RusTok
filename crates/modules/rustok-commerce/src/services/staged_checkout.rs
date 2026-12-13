@@ -437,6 +437,22 @@ fn pipeline_failure_disposition(error: &CheckoutStagePipelineError) -> FailureDi
             FailureDisposition::ReconciliationRequired
         };
     }
+    // A planned reservation can survive a prior owner commit whose response
+    // was lost. Channel refusal is not proof that Inventory has no effect.
+    // Preserve the exact identity and require reconciliation on permanent
+    // refusal; transient admission errors can retry the same operation.
+    if let CheckoutStagePipelineError::OrderStage(stage) = error {
+        if let super::CheckoutOrderStageError::Inventory(
+            super::CheckoutInventoryExecutionError::ChannelAdmission { retryable, .. },
+        ) = stage.as_ref()
+        {
+            return if *retryable {
+                FailureDisposition::Retryable
+            } else {
+                FailureDisposition::ReconciliationRequired
+            };
+        }
+    }
     match error {
         CheckoutStagePipelineError::FulfillmentStage(CheckoutFulfillmentStageError::Boundary {
             retryable: true,
@@ -784,6 +800,36 @@ mod tests {
                 ));
             }
             assert!(!pipeline_failure_message(&error).contains("private-before-replay"));
+        }
+    }
+
+    #[test]
+    fn inventory_channel_admission_preserves_planned_reservation_identity() {
+        use super::super::CheckoutInventoryExecutionError;
+        for (code, retryable) in [
+            ("commerce.checkout_channel_timeout", true),
+            ("channel.not_found", false),
+            ("commerce.checkout_channel_module_disabled", false),
+        ] {
+            let error = CheckoutStagePipelineError::OrderStage(Box::new(
+                CheckoutOrderStageError::Inventory(CheckoutInventoryExecutionError::ChannelAdmission {
+                    code: code.to_owned(),
+                    retryable,
+                }),
+            ));
+            assert_eq!(pipeline_error_code(&error), code);
+            assert!(pipeline_failure_message(&error).contains("channel admission"));
+            if retryable {
+                assert!(matches!(
+                    pipeline_failure_disposition(&error),
+                    FailureDisposition::Retryable
+                ));
+            } else {
+                assert!(matches!(
+                    pipeline_failure_disposition(&error),
+                    FailureDisposition::ReconciliationRequired
+                ));
+            }
         }
     }
 

@@ -98,9 +98,37 @@ pub fn Input(
     }
 }
 
+/// Common document form fields for one independent presentation preference.
+#[cfg(feature = "ssr")]
+#[component]
+pub(crate) fn PreferenceFields(preference: &'static str) -> impl IntoView {
+    view! {
+        <input type="hidden" name="preference" value=preference />
+        <input type="hidden" name="return_to" value=crate::app::preferences::request_return_to() />
+    }
+}
+
 #[component]
 pub fn LanguageToggle() -> impl IntoView {
     let i18n = use_admin_locale();
+
+    #[cfg(feature = "ssr")]
+    if crate::app::preferences::standalone_document() {
+        let locale = i18n.current();
+        return view! {
+            <form method="post" action=crate::app::preferences::PREFERENCES_PATH class="flex items-center gap-1">
+                <PreferenceFields preference="locale" />
+                <select name="value" aria-label=move || i18n.translate("app.nav.language")
+                    class="h-9 min-w-0 rounded-md border border-input bg-background px-2 text-sm">
+                    <option value="ru" selected=locale == Locale::Ru>{move || i18n.translate("app.nav.languageRu")}</option>
+                    <option value="en" selected=locale == Locale::En>{move || i18n.translate("app.nav.languageEn")}</option>
+                </select>
+                <button type="submit" class="h-9 rounded-md border border-input px-2 text-sm hover:bg-accent">
+                    {move || i18n.translate("app.nav.applyLanguage")}
+                </button>
+            </form>
+        }.into_any();
+    }
 
     view! {
         <select
@@ -119,12 +147,30 @@ pub fn LanguageToggle() -> impl IntoView {
             <option value="ru">{move || i18n.translate("app.nav.languageRu")}</option>
             <option value="en">{move || i18n.translate("app.nav.languageEn")}</option>
         </select>
-    }
+    }.into_any()
 }
 
 #[component]
 pub fn ThemeModeToggle() -> impl IntoView {
     let i18n = use_admin_locale();
+    #[cfg(feature = "ssr")]
+    if crate::app::preferences::standalone_document() {
+        let dark = crate::app::preferences::request_preferences().dark;
+        let (value, label) = if dark {
+            ("light", "app.theme.light")
+        } else {
+            ("dark", "app.theme.dark")
+        };
+        return view! {
+            <form method="post" action=crate::app::preferences::PREFERENCES_PATH>
+                <PreferenceFields preference="theme" />
+                <button type="submit" name="value" value=value
+                    class="h-9 rounded-md border border-input px-2 text-sm hover:bg-accent">
+                    {move || i18n.translate(label)}
+                </button>
+            </form>
+        }.into_any();
+    }
     let (theme, set_theme) = signal(initial_theme_mode());
 
     Effect::new(move |_| {
@@ -199,7 +245,7 @@ pub fn ThemeModeToggle() -> impl IntoView {
             </svg>
             <span class="sr-only">{move || i18n.translate("app.theme.toggle")}</span>
         </button>
-    }
+    }.into_any()
 }
 
 fn initial_theme_mode() -> ThemeMode {

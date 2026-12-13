@@ -70,6 +70,7 @@ async fn channel_lifecycle_invariants_hold_on_postgres() -> TestResult {
         verify_oauth_bind_rechecks_app_after_deactivation(&db).await?;
         verify_channel_delete_rejects_pending_oauth_cascade(&db).await?;
         verify_oauth_unbind_rejects_pending_auth_cascade(&db).await?;
+        verify_oauth_binding_tenant_scope(&db).await?;
         verify_consumer_identity_write_fence(&db).await?;
         verify_binding_replay_preserves_generation(&db).await?;
         verify_policy_rule_write_order(&db).await?;
@@ -146,7 +147,8 @@ async fn install_owner_schema_through(
             is_active boolean NOT NULL DEFAULT true,
             revoked_at timestamptz NULL,
             created_at timestamptz NOT NULL DEFAULT now(),
-            updated_at timestamptz NOT NULL DEFAULT now()
+            updated_at timestamptz NOT NULL DEFAULT now(),
+            UNIQUE (tenant_id, id)
         )",
     )
     .await?;
@@ -843,6 +845,57 @@ async fn verify_oauth_unbind_rejects_pending_auth_cascade(db: &DatabaseConnectio
         DbBackend::Postgres,
         "SELECT id FROM oauth_apps WHERE id = $1",
         [app_id.into()],
+    )).await?.is_some());
+    Ok(())
+}
+
+async fn verify_oauth_binding_tenant_scope(db: &DatabaseConnection) -> TestResult {
+    let tenant = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    seed_tenant(db, tenant, "oauth-scope").await?;
+    seed_tenant(db, other, "oauth-scope-other").await?;
+    let service = ChannelService::new(db.clone());
+    let channel = service.create_channel(CreateChannelInput {
+        tenant_id: tenant, slug: "oauth".into(), name: "OAuth".into(), settings: None,
+    }).await?;
+    let app = Uuid::new_v4();
+    let foreign_app = Uuid::new_v4();
+    for (id, tenant_id) in [(app, tenant), (foreign_app, other)] {
+        execute(db, "INSERT INTO oauth_apps (id, tenant_id, name, slug) VALUES ($1, $2, 'App', 'app')",
+            vec![id.into(), tenant_id.into()]).await?;
+    }
+    let binding = service.bind_oauth_app(channel.id, BindChannelOauthAppInput {
+        oauth_app_id: app, role: None,
+    }).await?;
+    let baseline = rustok_channel::read_resolution_invalidation_generation(db).await?;
+    for (sql, values) in [
+        ("INSERT INTO channel_oauth_apps (id, channel_id, oauth_app_id) VALUES ($1, $2, $3)",
+         vec![Uuid::new_v4().into(), channel.id.into(), foreign_app.into()]),
+        ("UPDATE channel_oauth_apps SET oauth_app_id = $1 WHERE id = $2",
+         vec![foreign_app.into(), binding.id.into()]),
+        ("UPDATE oauth_apps SET tenant_id = $1 WHERE id = $2",
+         vec![other.into(), app.into()]),
+    ] {
+        let error = expect_rejected(db, sql, values).await;
+        assert!(error.contains("fk_channel_oauth_apps_tenant_app"), "{error}");
+    }
+    assert_eq!(rustok_channel::read_resolution_invalidation_generation(db).await?, baseline);
+
+    let manager = SchemaManager::new(db);
+    let migration = rustok_channel::migrations::migrations().into_iter()
+        .find(|migration| migration.name() == "m20261213_000021_enforce_oauth_binding_tenant_scope")
+        .ok_or("missing OAuth binding scope migration")?;
+    migration.down(&manager).await?;
+    let update = "UPDATE channel_oauth_apps SET oauth_app_id = $1 WHERE id = $2";
+    execute(db, update, vec![foreign_app.into(), binding.id.into()]).await?;
+    assert!(migration.up(&manager).await.is_err());
+    execute(db, update, vec![app.into(), binding.id.into()]).await?;
+    migration.up(&manager).await?;
+    assert_eq!(service.get_channel_detail(channel.id).await?.oauth_apps.len(), 1);
+    execute(db, "DELETE FROM oauth_apps WHERE id = $1", vec![app.into()]).await?;
+    assert!(service.get_channel_detail(channel.id).await?.oauth_apps.is_empty());
+    assert!(db.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres, "SELECT id FROM oauth_apps WHERE id = $1", [foreign_app.into()],
     )).await?.is_some());
     Ok(())
 }

@@ -6,16 +6,15 @@ export class CommentSubmissionJournal {
     const existing = this.#entries.get(key);
     if (existing !== undefined) return existing;
 
+    if (this.#entries.size >= 32) return null;
     const commandId = allocate();
     this.#entries.set(key, commandId);
-    if (this.#entries.size > 32) {
-      const oldest = this.#entries.keys().next().value;
-      if (oldest !== undefined) this.#entries.delete(oldest);
-    }
     return commandId;
   }
 
-  acknowledge() {
-    this.#entries.clear();
+  acknowledge(commandId) {
+    for (const [key, id] of this.#entries) {
+      if (id === commandId) this.#entries.delete(key);
+    }
   }
 }

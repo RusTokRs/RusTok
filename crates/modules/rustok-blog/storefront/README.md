@@ -61,3 +61,5 @@ Leptos storefront UI package for the `rustok-blog` module.
 ## Verification boundary
 
 This continuation adds pure discussion/search policies, canonical controls and the actual SSR-to-WASM discussion mount path. The Next Blog utility tests exercise exact reaction wire values and uncertain-write reload ordering. Mounted browser accessibility, authenticated Leptos persistence/reload and cross-client end-to-end parity still require runtime evidence; source checks do not certify those outcomes.
+
+Comment retries in the Leptos discussion retain the exact actor, tenant, post, locale, parent and payload command identity until its own current-scope acknowledgement. A full 32-entry unresolved journal refuses new commands rather than evicting uncertain ones; existing retries remain available. The composer refuses overlapping submits and reply changes while pending. Retired Auth scope responses cannot clear the journal or report success. This is a mount-local fence, not durable cross-reload deduplication; mounted concurrency and response-loss tests remain pending.

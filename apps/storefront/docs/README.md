@@ -68,6 +68,7 @@ not implement a separate environment or URL normalization policy.
 - A changed enabled-module set remounts the provider's host composition so static page and
   slot selections cannot retain the previous policy. Identical sets do not invalidate the memo.
 - Generic storefront routes live under the `/modules/{route_segment}` and `/{locale}/modules/{route_segment}` families.
+- Optional Forum reaction composition awaits the Forum-owned engagement mode inside the selected subject's SSR resource. It does not read tenant settings directly or request policy/revisions for unselected subjects; failed policy reads omit only the optional reaction control.
 - The localized Forum topic route lives at `/{locale}/forum/t/{short_id}/{slug}` and delegates admission to `rustok-forum-storefront` before SSR. The host checks the canonical descriptor against the package's topic href builder (16 hexadecimal characters derived from the topic UUID), and preserves the encoded `reply` anchor on private no-store redirects without forwarding unrelated selectors.
 - The host selects the transport path by build/runtime profile: native `#[server]` for SSR/hydrate and GraphQL for headless/CSR.
 - Host routing contexts keep their native adapters separate: enabled-module resolution,
@@ -164,6 +165,8 @@ The GraphQL path remains a working and supported headless contract for module-ow
 - Storefront admits the enabled-module projection before owner route or SEO preflight.
   Disabled pages return the same localized private noindex 404 as unregistered pages.
   Unregistered source URLs may still receive an explicit SEO-owned redirect.
+  If the alias reader fails for an unregistered source, return private/no-store 503
+  instead of a false 404; only a successful read without a redirect confirms absence.
   Pages and canonical Forum routes reuse the admitted module projection for rendering;
   policy-read failures return 503 before route resolution.
   A failed SEO read on a registered page renders without SEO metadata or redirect;
@@ -182,7 +185,10 @@ The GraphQL path remains a working and supported headless contract for module-ow
 - `SeoPageContext.document.structured_data_blocks` contains typed JSON-LD blocks (`schema_kind`, `schema_type`, `source`, payload), not host-local raw schema mapping.
 - `storefront/seo-page-context` on SSR now also passes the host `RequestContext.channel_slug` to `rustok-seo`, so channel-restricted forum topics receive SEO head only in the matching public channel.
 - Rust-side head serialization is extracted to `rustok-seo-render`, so the host does not maintain its own second renderer over the same SEO contract.
-- Locale-prefixed routes are the primary route contract.
+- Locale-prefixed routes are the primary route contract. A malformed locale path
+  selector (or reserved host route segment) returns a localized private noindex
+  404 before owner route resolution. Valid locale tags still pass through the
+  tenant site-locale policy, including its existing fallback for disabled locales.
 - Host locale normalization goes through the shared `rustok_api::normalize_locale_tag`, not through package-local rules.
 - Legacy query-based locale fallback is only allowed as a backward-compatible generic module path.
 

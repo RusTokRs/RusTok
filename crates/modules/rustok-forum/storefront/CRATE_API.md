@@ -14,6 +14,7 @@
 ### Transport & Resolvers
 - `StorefrontForumBulkReadResult`, `TransportError`: Result and error representations for forum transport.
 - `fetch_storefront_forum`, `fetch_storefront_reply_current_revision`, `fetch_storefront_topic_current_revision`: Forum data query functions.
+- `forum_reactions_enabled_for_tenant` (SSR only): host composition hint from `ForumEngagementMode`, using the canonical settings reader. An unavailable policy is an error; Reactions still authorizes its own requests.
 - `fetch_storefront_quote_content`, `fetch_storefront_quote_content_owner`: Exact-locale historical quote reads through the selected Native Server or GraphQL transport; failures never switch transports.
 - `mark_all_storefront_topics_read`, `mark_storefront_category_read`, `mark_storefront_topic_read`: Read state tracking functions.
 - `resolve_storefront_category_route`, `resolve_storefront_topic_route`: Canonical route resolution functions.

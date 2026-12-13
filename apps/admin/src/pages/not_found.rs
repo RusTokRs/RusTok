@@ -4,8 +4,17 @@ use leptos_ui_routing::mounted_href;
 
 use crate::use_admin_locale;
 
+/// Mark a host-owned missing route without changing browser-only rendering.
+pub(crate) fn mark_route_not_found() {
+    #[cfg(feature = "ssr")]
+    if let Some(response) = use_context::<leptos_axum::ResponseOptions>() {
+        response.set_status(axum::http::StatusCode::NOT_FOUND);
+    }
+}
+
 #[component]
 pub fn NotFound() -> impl IntoView {
+    mark_route_not_found();
     let i18n = use_admin_locale();
 
     view! {
@@ -20,5 +29,21 @@ pub fn NotFound() -> impl IntoView {
                 </div>
             </div>
         </section>
+    }
+}
+
+#[cfg(all(test, feature = "ssr"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_route_sets_http_status_when_rendering_on_the_server() {
+        let owner = Owner::new();
+        let response = leptos_axum::ResponseOptions::default();
+        owner.with(|| {
+            provide_context(response.clone());
+            mark_route_not_found();
+        });
+        assert_eq!(response.0.read().status, Some(axum::http::StatusCode::NOT_FOUND));
     }
 }

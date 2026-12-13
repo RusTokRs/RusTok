@@ -79,6 +79,9 @@ fn AuthenticatedCommentComposer(
     let empty_error_value = empty_error.get_value();
     let on_submit = move |event: leptos::ev::SubmitEvent| {
         event.prevent_default();
+        if submit_action.pending().try_get_untracked() != Some(false) {
+            return;
+        }
         let value = document.get_untracked();
         if let Err(err) = validate_comment_submission(&value) {
             let message = match err {
