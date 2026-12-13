@@ -399,15 +399,15 @@ export type AppMessageKey =
   | 'blog-editor-creationStorage'
   | 'blog.editor.creationStorage'
   | 'blog-editor-creationUnknown'
-  | 'blog-editor-editUnknown'
-  | 'blog-editor-editStorage'
-  | 'blog-editor-editRejected'
   | 'blog.editor.creationUnknown'
-  | 'blog.editor.editUnknown'
-  | 'blog.editor.editStorage'
-  | 'blog.editor.editRejected'
   | 'blog-editor-currentCategory'
   | 'blog.editor.currentCategory'
+  | 'blog-editor-editRejected'
+  | 'blog.editor.editRejected'
+  | 'blog-editor-editStorage'
+  | 'blog.editor.editStorage'
+  | 'blog-editor-editUnknown'
+  | 'blog.editor.editUnknown'
   | 'blog-editor-fallbackNotice'
   | 'blog.editor.fallbackNotice'
   | 'blog-editor-imagePreview'
@@ -1274,6 +1274,34 @@ export type AppMessageKey =
   | 'modules.dependency.uninstall'
   | 'modules-depends_on'
   | 'modules.depends_on'
+  | 'modules-deployment-admin'
+  | 'modules.deployment.admin'
+  | 'modules-deployment-configured'
+  | 'modules.deployment.configured'
+  | 'modules-deployment-configured-profile'
+  | 'modules.deployment.configured.profile'
+  | 'modules-deployment-description'
+  | 'modules.deployment.description'
+  | 'modules-deployment-embedded'
+  | 'modules.deployment.embedded'
+  | 'modules-deployment-empty'
+  | 'modules.deployment.empty'
+  | 'modules-deployment-node'
+  | 'modules.deployment.node'
+  | 'modules-deployment-not-embedded'
+  | 'modules.deployment.not.embedded'
+  | 'modules-deployment-revision'
+  | 'modules.deployment.revision'
+  | 'modules-deployment-standalone'
+  | 'modules.deployment.standalone'
+  | 'modules-deployment-storefronts'
+  | 'modules.deployment.storefronts'
+  | 'modules-deployment-title'
+  | 'modules.deployment.title'
+  | 'modules-deployment-unavailable'
+  | 'modules.deployment.unavailable'
+  | 'modules-deployment-unknown'
+  | 'modules.deployment.unknown'
   | 'modules-disabled'
   | 'modules.disabled'
   | 'modules-enabled'
@@ -3823,15 +3851,15 @@ export interface AppMessageArgs {
   'blog-editor-creationStorage'?: Record<string, never>;
   'blog.editor.creationStorage'?: Record<string, never>;
   'blog-editor-creationUnknown'?: Record<string, never>;
-  'blog-editor-editUnknown'?: Record<string, never>;
-  'blog-editor-editStorage'?: Record<string, never>;
-  'blog-editor-editRejected'?: Record<string, never>;
   'blog.editor.creationUnknown'?: Record<string, never>;
-  'blog.editor.editUnknown'?: Record<string, never>;
-  'blog.editor.editStorage'?: Record<string, never>;
-  'blog.editor.editRejected'?: Record<string, never>;
   'blog-editor-currentCategory'?: Record<string, never>;
   'blog.editor.currentCategory'?: Record<string, never>;
+  'blog-editor-editRejected'?: Record<string, never>;
+  'blog.editor.editRejected'?: Record<string, never>;
+  'blog-editor-editStorage'?: Record<string, never>;
+  'blog.editor.editStorage'?: Record<string, never>;
+  'blog-editor-editUnknown'?: Record<string, never>;
+  'blog.editor.editUnknown'?: Record<string, never>;
   'blog-editor-fallbackNotice'?: Record<string, never>;
   'blog.editor.fallbackNotice'?: Record<string, never>;
   'blog-editor-imagePreview'?: Record<string, never>;
@@ -4698,6 +4726,34 @@ export interface AppMessageArgs {
   'modules.dependency.uninstall'?: Record<string, never>;
   'modules-depends_on'?: Record<string, never>;
   'modules.depends_on'?: Record<string, never>;
+  'modules-deployment-admin'?: Record<string, never>;
+  'modules.deployment.admin'?: Record<string, never>;
+  'modules-deployment-configured'?: Record<string, never>;
+  'modules.deployment.configured'?: Record<string, never>;
+  'modules-deployment-configured-profile'?: Record<string, never>;
+  'modules.deployment.configured.profile'?: Record<string, never>;
+  'modules-deployment-description'?: Record<string, never>;
+  'modules.deployment.description'?: Record<string, never>;
+  'modules-deployment-embedded'?: Record<string, never>;
+  'modules.deployment.embedded'?: Record<string, never>;
+  'modules-deployment-empty'?: Record<string, never>;
+  'modules.deployment.empty'?: Record<string, never>;
+  'modules-deployment-node'?: Record<string, never>;
+  'modules.deployment.node'?: Record<string, never>;
+  'modules-deployment-not-embedded'?: Record<string, never>;
+  'modules.deployment.not.embedded'?: Record<string, never>;
+  'modules-deployment-revision'?: Record<string, never>;
+  'modules.deployment.revision'?: Record<string, never>;
+  'modules-deployment-standalone'?: Record<string, never>;
+  'modules.deployment.standalone'?: Record<string, never>;
+  'modules-deployment-storefronts'?: Record<string, never>;
+  'modules.deployment.storefronts'?: Record<string, never>;
+  'modules-deployment-title'?: Record<string, never>;
+  'modules.deployment.title'?: Record<string, never>;
+  'modules-deployment-unavailable'?: Record<string, never>;
+  'modules.deployment.unavailable'?: Record<string, never>;
+  'modules-deployment-unknown'?: Record<string, never>;
+  'modules.deployment.unknown'?: Record<string, never>;
   'modules-disabled'?: Record<string, never>;
   'modules.disabled'?: Record<string, never>;
   'modules-enabled'?: Record<string, never>;
@@ -7248,15 +7304,15 @@ export interface AppMessages {
   'blog-editor-creationStorage': Record<string, never>;
   'blog.editor.creationStorage': Record<string, never>;
   'blog-editor-creationUnknown': Record<string, never>;
-  'blog-editor-editUnknown': Record<string, never>;
-  'blog-editor-editStorage': Record<string, never>;
-  'blog-editor-editRejected': Record<string, never>;
   'blog.editor.creationUnknown': Record<string, never>;
-  'blog.editor.editUnknown': Record<string, never>;
-  'blog.editor.editStorage': Record<string, never>;
-  'blog.editor.editRejected': Record<string, never>;
   'blog-editor-currentCategory': Record<string, never>;
   'blog.editor.currentCategory': Record<string, never>;
+  'blog-editor-editRejected': Record<string, never>;
+  'blog.editor.editRejected': Record<string, never>;
+  'blog-editor-editStorage': Record<string, never>;
+  'blog.editor.editStorage': Record<string, never>;
+  'blog-editor-editUnknown': Record<string, never>;
+  'blog.editor.editUnknown': Record<string, never>;
   'blog-editor-fallbackNotice': Record<string, never>;
   'blog.editor.fallbackNotice': Record<string, never>;
   'blog-editor-imagePreview': Record<string, never>;
@@ -8123,6 +8179,34 @@ export interface AppMessages {
   'modules.dependency.uninstall': Record<string, never>;
   'modules-depends_on': Record<string, never>;
   'modules.depends_on': Record<string, never>;
+  'modules-deployment-admin': Record<string, never>;
+  'modules.deployment.admin': Record<string, never>;
+  'modules-deployment-configured': Record<string, never>;
+  'modules.deployment.configured': Record<string, never>;
+  'modules-deployment-configured-profile': Record<string, never>;
+  'modules.deployment.configured.profile': Record<string, never>;
+  'modules-deployment-description': Record<string, never>;
+  'modules.deployment.description': Record<string, never>;
+  'modules-deployment-embedded': Record<string, never>;
+  'modules.deployment.embedded': Record<string, never>;
+  'modules-deployment-empty': Record<string, never>;
+  'modules.deployment.empty': Record<string, never>;
+  'modules-deployment-node': Record<string, never>;
+  'modules.deployment.node': Record<string, never>;
+  'modules-deployment-not-embedded': Record<string, never>;
+  'modules.deployment.not.embedded': Record<string, never>;
+  'modules-deployment-revision': Record<string, never>;
+  'modules.deployment.revision': Record<string, never>;
+  'modules-deployment-standalone': Record<string, never>;
+  'modules.deployment.standalone': Record<string, never>;
+  'modules-deployment-storefronts': Record<string, never>;
+  'modules.deployment.storefronts': Record<string, never>;
+  'modules-deployment-title': Record<string, never>;
+  'modules.deployment.title': Record<string, never>;
+  'modules-deployment-unavailable': Record<string, never>;
+  'modules.deployment.unavailable': Record<string, never>;
+  'modules-deployment-unknown': Record<string, never>;
+  'modules.deployment.unknown': Record<string, never>;
   'modules-disabled': Record<string, never>;
   'modules.disabled': Record<string, never>;
   'modules-enabled': Record<string, never>;

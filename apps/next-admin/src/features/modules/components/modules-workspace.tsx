@@ -102,7 +102,7 @@ function ModuleDeploymentPanel({
         ? 'deployment.unknown'
         : value
           ? 'deployment.embedded'
-          : 'deployment.not-embedded'
+          : 'deployment.not.embedded'
     );
   const surfaceLabel = (surface: ModuleDeploymentSurface) =>
     [
@@ -157,7 +157,7 @@ function ModuleDeploymentPanel({
             </div>
             <div>
               <dt className='font-medium'>
-                {t('deployment.configured-profile')}
+                {t('deployment.configured.profile')}
               </dt>
               <dd>
                 <code>{deployment.configuredProfile}</code>
