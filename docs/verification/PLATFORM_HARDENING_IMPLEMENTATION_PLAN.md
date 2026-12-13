@@ -482,8 +482,17 @@ structurally rather than through a broad text allowlist.
   from an operator-drained source alongside staged Storage. It can also stage
   verified payloads, import PostgreSQL into a new database on an isolated
   instance, and rebuild a new Local Storage root under the original keys.
-  Managed writer fencing, Storage export, versioned/S3 import, compatibility,
-  target topology reconciliation and full restore drills remain open.
+  Remaining work, in order:
+  1. Finish coordinated PostgreSQL + Local Storage capture: writer fencing and
+     export of permanent local objects into the same archive.
+  2. Complete and verify isolated Local Storage restores: check release/module
+     compatibility and migrations, retain target deployment settings (including
+     Monolith-to-Headless restores), and verify database references to restored objects.
+  3. Document PostgreSQL point-in-time recovery and the local backup/restore
+     procedure, and run scheduled end-to-end drills on isolated targets.
+  4. Add S3-compatible backup and restore, including provider-versioned objects,
+     only after the local workflow is verified. S3 is the final item and does not
+     block delivery of Local Storage support.
 - `HARD-305` Add secret rotation, key rotation and emergency credential revocation runbooks.
 - `HARD-306` Add chaos and dependency degradation tests for PostgreSQL, Redis, search, event transport and storage.
 - `HARD-307` Add per-tenant quotas, rate limits, storage budgets and noisy-neighbor protection.
