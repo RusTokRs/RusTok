@@ -356,3 +356,5 @@ product-media-recoveryUnavailable = Восстановление медиаоп�
 product-media-invalidRequest = Некорректный запрос: проверьте UUID, позицию и ALT (до 255 символов, без NUL).
 product-media-pending = Исход медиаоперации неизвестен. Повторите сохранённый запрос перед следующим изменением изображений.
 product-media-retry = Повторить сохранённую медиаоперацию
+
+product-media-projectionUnavailable = Изображения товара недоступны. Сохранённые медиаоперации можно повторить.

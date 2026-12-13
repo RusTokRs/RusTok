@@ -110,6 +110,8 @@ for (const marker of [
   'MediaWriteOutcome::Unknown(message)',
   'set_error.set(Some(message))',
   'on_media_mutated.run(pending.scope.product_id)',
+  'write_journal::store(&pending, &settled)',
+  'auth_scope.try_get_untracked() != Some(stamp)',
   'submit_media.run(None)'
 ]) {
   assertContains(mediaPanel, marker, `${mediaPanelPath}: Media writes must surface outcomes and keep explicit retry (${marker})`);
@@ -118,7 +120,6 @@ for (const marker of [
   'write_journal::store(&ready, &pending)?',
   'write_journal::verify(pending)?',
   'let key = pending.intent.to_string()',
-  'write_journal::store(pending, &settled)?',
   'Ok(false) =>',
   'extensions.outcome.as_deref() == Some("rejected")',
   'extensions.retryable == Some(false)'

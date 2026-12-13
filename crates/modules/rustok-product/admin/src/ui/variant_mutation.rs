@@ -15,7 +15,7 @@ use crate::model::{ProductVariant, VariantUpdateDraft};
 use crate::transport::write_journal;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
+use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
 use rustok_ui_leptos::{Alert, AlertVariant, Button};
 
 #[derive(Clone)]
@@ -57,6 +57,7 @@ pub(super) fn ProductVariantMutationSection(
     parent_busy: Signal<bool>,
     set_parent_busy: WriteSignal<bool>,
     blocked: Signal<bool>,
+    before_begin: Callback<(), bool>,
     on_lock_change: Callback<bool>,
     on_update_saved: Callback<ProductVariant>,
     on_delete_saved: Callback<String>,
@@ -66,6 +67,8 @@ pub(super) fn ProductVariantMutationSection(
     let text = move |key: &'static str| crate::i18n::t(locale.get_value().as_deref(), key, key);
     let token = use_token();
     let tenant = use_tenant();
+    let auth = use_auth();
+    let auth_scope = Signal::derive(move || auth.client_scope());
     let busy = RwSignal::new(false);
     let reload = RwSignal::new(0_u64);
     let error = RwSignal::new(None::<String>);
@@ -151,6 +154,7 @@ pub(super) fn ProductVariantMutationSection(
         if busy.get_untracked() || parent_busy.get_untracked() {
             return;
         }
+        let stamp = auth_scope.get_untracked();
         let tok = token.get_untracked();
         let ten = tenant.get_untracked();
         let expected_for_response = expected.clone();
@@ -196,6 +200,7 @@ pub(super) fn ProductVariantMutationSection(
 
             if busy.try_get_untracked().is_none()
                 || record.try_get_untracked().flatten().as_ref() != Some(&expected_for_response)
+                || auth_scope.try_get_untracked() != Some(stamp)
                 || token.try_get_untracked() != Some(tok.clone())
                 || tenant.try_get_untracked() != Some(ten.clone())
             {
@@ -296,6 +301,7 @@ pub(super) fn ProductVariantMutationSection(
             || blocked.get_untracked()
             || storage_error.get_untracked()
             || !authenticated.get_untracked()
+            || !before_begin.run(())
         {
             return;
         }
@@ -335,6 +341,7 @@ pub(super) fn ProductVariantMutationSection(
             || blocked.get_untracked()
             || storage_error.get_untracked()
             || !authenticated.get_untracked()
+            || !before_begin.run(())
         {
             return;
         }

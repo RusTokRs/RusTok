@@ -5,6 +5,7 @@
  */
 
 //! Durable Media transport: publish the immutable caller request before owner IO.
+//! After IO the mounted controller must fence the response before persisting a decision.
 use super::{product_lifecycle_graphql, write_journal};
 use crate::core::media_write::{MediaRequest, MediaWriteRecord};
 use crate::core::write_journal::{JournalState, WriteJournalError, valid_uuid};
@@ -76,11 +77,9 @@ pub(crate) async fn send(
     match result {
         Ok(true) => {
             let settled = pending.settle_media(true)?;
-            write_journal::store(pending, &settled)?;
             Ok(MediaWriteOutcome::Confirmed(settled))
         }
         Ok(false) => {
-            write_journal::verify(pending)?;
             Ok(MediaWriteOutcome::Unknown("Image operation was not confirmed.".into()))
         }
         Err(error) => {
@@ -90,10 +89,8 @@ pub(crate) async fn send(
             });
             if rejected {
                 let settled = pending.settle_media(false)?;
-                write_journal::store(pending, &settled)?;
                 Ok(MediaWriteOutcome::Rejected(settled, error.error.to_string()))
             } else {
-                write_journal::verify(pending)?;
                 Ok(MediaWriteOutcome::Unknown(error.error.to_string()))
             }
         }

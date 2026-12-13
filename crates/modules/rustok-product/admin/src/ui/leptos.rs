@@ -2,7 +2,7 @@ use leptos::ev::SubmitEvent;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_ui_routing::{RouteQueryWriter, use_route_query_value, use_route_query_writer};
-use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
+use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
 use rustok_grid::{ColumnFilters, GridPagination, RowSelection};
 use rustok_grid_leptos::prelude::*;
 use rustok_seo_panel::SeoEntityPanel;
@@ -1217,17 +1217,23 @@ fn ProductCatalogReference() -> impl IntoView {
                     </section>
 
                     <Show when=move || selected.get().is_some()>
-                        <ProductMediaPanel
-                            locale=ui_locale.clone()
-                            product=selected.get()
-                            token=token
-                            tenant=tenant
-                            bootstrap=panel_bootstrap
-                            busy=busy
-                            set_busy=set_busy
-                            set_error=set_error
-                            before_begin=Callback::new(move |_| true)
-                            on_media_mutated=on_media_mutated
+                        <For
+                            each=move || selected.get().map(|product| product.id).into_iter().collect::<Vec<_>>()
+                            key=|id| id.clone()
+                            children={
+                                let locale = ui_locale.clone().or_else(|| Some(rustok_api::PLATFORM_FALLBACK_LOCALE.to_owned()));
+                                move |product_id| view! {
+                                    <ProductMediaPanel
+                                        locale=locale.clone()
+                                        product_id=product_id
+                                        product=Signal::derive(move || selected.get())
+                                        token=token tenant=tenant bootstrap=panel_bootstrap
+                                        busy=busy set_busy=set_busy set_error=set_error
+                                        before_begin=Callback::new(move |_| true)
+                                        on_media_mutated=on_media_mutated
+                                    />
+                                }
+                            }
                         />
                         {
                             let product_id = selected.get().map(|p| p.id).unwrap_or_default();
@@ -2132,7 +2138,8 @@ pub(super) fn ProductVariantsPanel(
 #[component]
 pub(super) fn ProductMediaPanel(
     locale: Option<String>,
-    product: Option<ProductDetail>,
+    product_id: String,
+    product: Signal<Option<ProductDetail>>,
     token: Signal<Option<String>>,
     tenant: Signal<Option<String>>,
     bootstrap: Signal<Option<ProductAdminBootstrap>>,
@@ -2141,6 +2148,9 @@ pub(super) fn ProductMediaPanel(
     set_error: WriteSignal<Option<String>>,
     before_begin: Callback<(), bool>,
     on_media_mutated: Callback<String>,
+    #[prop(optional)] record: Option<RwSignal<Option<crate::core::media_write::MediaWriteRecord>>>,
+    #[prop(optional)] recovery_error: Option<RwSignal<bool>>,
+    #[prop(optional)] blocked: Option<Signal<bool>>,
 ) -> impl IntoView {
     let copy = build_product_media_panel_copy(locale.as_deref());
     let (show_add, set_show_add) = signal(false);
@@ -2152,23 +2162,22 @@ pub(super) fn ProductMediaPanel(
     let (editing_image_id, set_editing_image_id) = signal(Option::<String>::None);
     let (edit_alt_text, set_edit_alt_text) = signal(String::new());
 
-    let Some(product) = product else {
-        return view! { <div /> }.into_any();
-    };
-
-    let product_id = product.id.clone();
-    let image_models = build_product_image_view_models(&product);
-    let current_image_ids: Vec<String> = product.images.iter().map(|img| img.id.clone()).collect();
-
     use crate::core::media_write::{MediaRequest, MediaWritePhase, MediaWriteRecord};
     use crate::core::write_journal::ProductWriteScope;
     use crate::transport::{media_write, write_journal};
 
-    let journal = RwSignal::new(None::<MediaWriteRecord>);
-    let storage_error = RwSignal::new(false);
-    let scope_product = product_id.clone();
+    let journal = record.unwrap_or_else(|| RwSignal::new(None::<MediaWriteRecord>));
+    let storage_error = recovery_error.unwrap_or_else(|| RwSignal::new(false));
+    let blocked = blocked.unwrap_or_else(|| Signal::derive(|| false));
+    let auth = use_auth();
+    let auth_scope = Signal::derive(move || auth.client_scope());
+    let target = StoredValue::new(product_id.clone());
+    let scope_product = product_id;
     let scope_locale = locale.clone();
     let media_scope = Signal::derive(move || {
+        if !auth_scope.get().is_ready() || token.get().is_none() {
+            return None;
+        }
         let bootstrap = bootstrap.get()?;
         Some(ProductWriteScope {
             tenant_id: bootstrap.current_tenant.id,
@@ -2179,7 +2188,7 @@ pub(super) fn ProductMediaPanel(
     });
     Effect::new(move |_| {
         let Some(scope) = media_scope.get() else {
-            journal.set(None);
+            // Keep the predecessor: a missing scope cannot admit a new intent.
             // A selected Media UUID is an unsubmitted draft, not an owner receipt.
             // Never carry it across an unavailable or changed authenticated scope.
             set_show_add.set(false);
@@ -2201,6 +2210,8 @@ pub(super) fn ProductMediaPanel(
 
     let new_media_blocked = move || {
         storage_error.get()
+            || blocked.get()
+            || product.get().is_none_or(|product| product.id != target.get_value())
             || media_scope.get().is_none_or(|scope| {
                 journal.get().is_none_or(|saved| {
                     !saved.scope.same_identity(&scope) || saved.state.is_pending()
@@ -2216,16 +2227,20 @@ pub(super) fn ProductMediaPanel(
     ));
 
     let submit_media = Callback::new(move |request: Option<MediaRequest>| {
-        if busy.get_untracked() || storage_error.get_untracked() || !before_begin.run(()) {
+        if busy.get_untracked() || storage_error.get_untracked() {
             return;
         }
+        let stamp = auth_scope.get_untracked();
+        if !stamp.is_ready() { return; }
         let Some(scope) = media_scope.get_untracked() else { return; };
         let Some(saved) = journal.get_untracked() else { return; };
         if !saved.scope.same_identity(&scope) { return; }
 
         let pending = match request {
             Some(request) => {
-                if saved.state.is_pending() { return; }
+                if saved.state.is_pending() || picker_disabled.get_untracked() || !before_begin.run(()) {
+                    return;
+                }
                 if !request.valid() {
                     set_error.set(Some(invalid_copy.get_value()));
                     return;
@@ -2239,6 +2254,7 @@ pub(super) fn ProductMediaPanel(
                     }
                 }
             }
+            // Retry is independent of the projection and other journals' readiness.
             None if saved.state.is_pending() => saved,
             None => return,
         };
@@ -2253,6 +2269,7 @@ pub(super) fn ProductMediaPanel(
                 return;
             }
             if journal.get_untracked().as_ref() != Some(&pending)
+                || auth_scope.try_get_untracked() != Some(stamp)
                 || token.try_get_untracked() != Some(tok)
                 || tenant.try_get_untracked() != Some(ten)
                 || media_scope.get_untracked().is_none_or(|scope| !pending.scope.same_identity(&scope))
@@ -2262,6 +2279,12 @@ pub(super) fn ProductMediaPanel(
             }
             match outcome {
                 Ok(media_write::MediaWriteOutcome::Confirmed(settled)) => {
+                    if write_journal::store(&pending, &settled).is_err() {
+                        storage_error.set(true);
+                        set_error.set(Some(recovery_copy.get_value()));
+                        set_busy.set(false);
+                        return;
+                    }
                     journal.set(Some(settled));
                     set_media_id.set(String::new());
                     set_alt_text.set(String::new());
@@ -2271,12 +2294,23 @@ pub(super) fn ProductMediaPanel(
                     on_media_mutated.run(pending.scope.product_id);
                 }
                 Ok(media_write::MediaWriteOutcome::Rejected(settled, message)) => {
+                    if write_journal::store(&pending, &settled).is_err() {
+                        storage_error.set(true);
+                        set_error.set(Some(recovery_copy.get_value()));
+                        set_busy.set(false);
+                        return;
+                    }
                     journal.set(Some(settled));
                     set_error.set(Some(message));
                     set_busy.set(false);
                 }
                 Ok(media_write::MediaWriteOutcome::Unknown(message)) => {
-                    set_error.set(Some(message));
+                    if write_journal::verify(&pending).is_err() {
+                        storage_error.set(true);
+                        set_error.set(Some(recovery_copy.get_value()));
+                    } else {
+                        set_error.set(Some(message));
+                    }
                     set_busy.set(false);
                 }
                 Err(_) => {
@@ -2316,6 +2350,10 @@ pub(super) fn ProductMediaPanel(
         }));
     };
 
+    let gallery_locale = StoredValue::new(locale.clone());
+    let empty_copy = StoredValue::new(copy.empty.clone());
+    let unavailable_copy = StoredValue::new(crate::i18n::t(locale.as_deref(),
+        "product-media-projectionUnavailable", "Product images are unavailable. Saved Media operations can still be retried."));
     let pending_copy = StoredValue::new(crate::i18n::t(locale.as_deref(), "product-media-pending", "An image operation is unresolved. Retry the saved request before making another image change."));
     let retry_copy = StoredValue::new(crate::i18n::t(locale.as_deref(), "product-media-retry", "Retry saved image operation"));
 
@@ -2336,7 +2374,7 @@ pub(super) fn ProductMediaPanel(
                 </button>
             </div>
 
-            <Show when=move || storage_error.get()>
+            <Show when=move || storage_error.get() || media_scope.get().is_none()>
                 <p role="alert" class="mt-3 text-sm text-rose-600">{move || recovery_copy.get_value()}</p>
             </Show>
             <Show when=move || journal.get().is_some_and(|saved| saved.state.is_pending())>
@@ -2345,6 +2383,7 @@ pub(super) fn ProductMediaPanel(
                     <button type="button"
                         class="rounded-lg border border-border px-3 py-2 text-sm disabled:opacity-50"
                         disabled=move || busy.get() || storage_error.get()
+                            || media_scope.get().is_none_or(|scope| journal.get().is_none_or(|saved| !saved.scope.same_identity(&scope)))
                         on:click=move |_| submit_media.run(None)
                     >{move || retry_copy.get_value()}</button>
                 </div>
@@ -2414,9 +2453,16 @@ pub(super) fn ProductMediaPanel(
             </Show>
 
             <div class="mt-4">
-                {if image_models.is_empty() {
+                {move || {
+                    let Some(product) = product.get().filter(|product| product.id == target.get_value()) else {
+                        return view! { <p role="status" class="text-sm text-muted-foreground">{unavailable_copy.get_value()}</p> }.into_any();
+                    };
+                    let image_models = build_product_image_view_models(&product);
+                    let current_image_ids: Vec<String> = image_models.iter().map(|image| image.id.clone()).collect();
+                    let locale = gallery_locale.get_value();
+                    if image_models.is_empty() {
                     view! {
-                        <p class="text-sm text-muted-foreground py-4 text-center">{copy.empty}</p>
+                        <p class="text-sm text-muted-foreground py-4 text-center">{empty_copy.get_value()}</p>
                     }.into_any()
                 } else {
                     view! {
@@ -2433,6 +2479,7 @@ pub(super) fn ProductMediaPanel(
                                     let id = image_id.clone();
                                     let alt = exact_product_image_alt_text(&product, &id, locale.as_deref());
                                     move |_| {
+                                        if picker_disabled.get_untracked() { return; }
                                         set_edit_alt_text.set(alt.clone());
                                         set_editing_image_id.set(Some(id.clone()));
                                     }
@@ -2483,6 +2530,7 @@ pub(super) fn ProductMediaPanel(
                                                     <div class="flex items-center gap-1 mt-1">
                                                         <input
                                                             class="rounded border border-border bg-background px-2 py-0.5 text-xs outline-none focus:border-primary w-full"
+                                                            disabled=picker_disabled
                                                             prop:value=move || edit_alt_text.get()
                                                             on:input=move |ev| set_edit_alt_text.set(event_target_value(&ev))
                                                         />
@@ -2546,6 +2594,7 @@ pub(super) fn ProductMediaPanel(
                             }).collect_view()}
                         </div>
                     }.into_any()
+                    }
                 }}
             </div>
         </section>

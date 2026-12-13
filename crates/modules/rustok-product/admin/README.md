@@ -268,9 +268,15 @@ request pending; the explicit retry uses the original locale, body and key.
 Only a confirmed response or durable non-retryable owner refusal advances the
 journal. Missing or changed storage with an existing URL recovery marker fails
 closed. Gallery refresh remains separate from document and SKU draft hydration.
-Recovery currently requires the Product projection and authenticated bootstrap to
-be available; it does not certify cross-tab or cross-client recovery.
-Cross-operation Product editor recovery admission remains open.
+Recovery requires an authenticated bootstrap, not a successful Product GET.
+The route-owned Media panel is mounted before the document fieldset; pending
+retries bypass new-write admission but share the parent busy fence with Axes,
+Variant creation and mutation. New document/variant/media writes fail closed
+while Media recovery is unresolved or storage evidence is unavailable. The
+response is fenced by its original auth generation and pending record before
+browser settlement; the owner transport no longer changes browser storage after
+IO. Confirmed recovery without a Product projection requests a new Product GET.
+This is per-tab recovery, not cross-tab or cross-client serialization.
 Rust regressions are authored; compilation, browser and owner receipt replay
 checks have not been executed.
 
@@ -289,3 +295,15 @@ remain owner-reported errors; manual UUID entry remains available when Product
 admission permits it. The Product owner still validates and retains the reference.
 Source regression coverage is authored; Cargo, SSR/hydration, Media permission and
 browser interaction checks have not been executed.
+
+### Media recovery projection independence (source only)
+
+The stable Media panel renders the gallery from a reactive Product projection and
+remains mounted on the route ID even when the initial Product read fails. The
+bootstrap is published before Product GET; older full reads cannot overwrite a
+newer gallery refresh. A stale authentication generation cannot settle the
+journal. Existing Axes and standalone SKU sends participate in the shared busy
+fence without blocking explicit pending recovery. Product GET failures and
+readback failures still require operator retry or reload. Cross-tab, grid-level
+bulk mutations and other independent module surfaces are not serialized by the
+editor-local fence. Compilation and runtime checks remain unexecuted.

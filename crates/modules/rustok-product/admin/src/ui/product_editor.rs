@@ -2,7 +2,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_router::hooks::use_navigate;
 use leptos_ui_routing::mounted_href;
-use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
+use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
 use rustok_ui_core::UiRouteContext;
 
 use super::leptos::{ProductAttributeValuesSection, ProductMediaPanel, ProductVariantsPanel};
@@ -39,6 +39,8 @@ pub fn ProductEditorPage(
     let base_route = route_context.admin_module_route_base("product");
     let token = use_token();
     let tenant = use_tenant();
+    let auth = use_auth();
+    let auth_scope = Signal::derive(move || auth.client_scope());
 
     let (refresh_nonce, set_refresh_nonce) = signal(0_u64);
     let (is_busy, set_is_busy) = signal(false);
@@ -115,14 +117,31 @@ pub fn ProductEditorPage(
     let (meta_title, set_meta_title) = signal(String::new());
     let (meta_description, set_meta_description) = signal(String::new());
 
-    // Bind Media operations to the scope of the loaded Product.
-    let media_bootstrap = RwSignal::new(None::<(Option<String>, Option<String>, ProductAdminBootstrap)>);
+    // Recovery scope is authenticated independently of Product GET.
+    let media_bootstrap = RwSignal::new(None::<(u64, Option<String>, Option<String>, ProductAdminBootstrap)>);
+    let media_record = RwSignal::new(None::<crate::core::media_write::MediaWriteRecord>);
+    let media_storage_error = RwSignal::new(false);
     let media_refresh_required = RwSignal::new(false);
+    let projection_generation = RwSignal::new(0_u64);
     let panel_bootstrap = Signal::derive(move || {
-        media_bootstrap.get().and_then(|(tok, ten, bootstrap)| {
-            (tok == token.get() && ten == tenant.get()).then_some(bootstrap)
+        let stamp = auth_scope.get();
+        media_bootstrap.get().and_then(|(generation, tok, ten, bootstrap)| {
+            (stamp.is_ready() && generation == stamp.generation
+                && tok == token.get() && ten == tenant.get()).then_some(bootstrap)
         })
     });
+    let media_locked = Signal::derive(move || {
+        !is_new && (media_storage_error.get() || panel_bootstrap.get().is_none_or(|bootstrap| {
+            media_record.get().is_none_or(|record| {
+                record.state.is_pending()
+                    || record.scope.tenant_id != bootstrap.current_tenant.id
+                    || record.scope.actor_id != bootstrap.me.id
+            })
+        }))
+    });
+    let media_lock_copy = StoredValue::new(crate::i18n::t(
+        locale.as_deref(), "product-media-pending", "An image operation is unresolved. Retry the saved request before making another image change.",
+    ));
 
     // Product state in edit mode
     let (loaded_product, set_loaded_product) = signal(Option::<ProductDetail>::None);
@@ -160,6 +179,15 @@ pub fn ProductEditorPage(
             && variant_mutation
                 .as_ref()
                 .is_none_or(|record| crate::transport::write_journal::verify(record).is_err());
+        let media_unavailable = !is_new && media_record.get_untracked().as_ref()
+            .is_none_or(|record| crate::transport::write_journal::verify(record).is_err());
+        if media_locked.get_untracked() || media_unavailable {
+            if media_unavailable && media_record.get_untracked().is_some() {
+                media_storage_error.set(true);
+            }
+            set_error_msg.set(Some(media_lock_copy.get_value()));
+            return true;
+        }
         if axes_locked.get_untracked()
             || variant_locked.get_untracked()
             || variant_mutation_locked.get_untracked()
@@ -286,29 +314,45 @@ pub fn ProductEditorPage(
     let target_id = product_id.clone();
     let eff_locale = locale.clone();
     Effect::new(move |_| {
-        let _ = refresh_nonce.get();
+        let nonce = refresh_nonce.get();
+        let stamp = auth_scope.get();
+        let tok = token.get();
+        let ten = tenant.get();
         let Some(pid) = target_id.clone() else {
             return;
         };
-        let tok = token.get_untracked();
-        let ten = tenant.get_untracked();
         let loc = eff_locale.clone();
+        let previous = media_bootstrap.get_untracked();
+        if previous.as_ref().is_some_and(|(generation, old_tok, old_ten, _)| {
+            *generation != stamp.generation || old_tok != &tok || old_ten != &ten
+        }) || !stamp.is_ready() {
+            media_bootstrap.set(None);
+            set_loaded_product.set(None);
+        }
+        projection_generation.update(|generation| *generation = generation.saturating_add(1));
+        let generation = projection_generation.get_untracked();
+        if !stamp.is_ready() || tok.is_none() { return; }
 
         spawn_local(async move {
-            let Ok(bootstrap) = catalog_transport::fetch_bootstrap(tok.clone(), ten.clone()).await
-            else {
+            let current = || projection_generation.try_get_untracked() == Some(generation)
+                && refresh_nonce.try_get_untracked() == Some(nonce)
+                && auth_scope.try_get_untracked() == Some(stamp)
+                && token.try_get_untracked() == Some(tok.clone())
+                && tenant.try_get_untracked() == Some(ten.clone());
+            let bootstrap = catalog_transport::fetch_bootstrap(tok.clone(), ten.clone()).await;
+            if !current() { return; }
+            let Ok(bootstrap) = bootstrap else {
+                set_error_msg.set(Some("Failed to authenticate bootstrap".into()));
                 return;
             };
-            if let Ok(Some(detail)) =
-                catalog_transport::fetch_product(tok.clone(), ten.clone(), bootstrap.current_tenant.id.clone(), pid, loc.clone())
-                    .await
-            {
-                if token.try_get_untracked() != Some(tok.clone())
-                    || tenant.try_get_untracked() != Some(ten.clone())
-                {
-                    return;
-                }
-                media_bootstrap.set(Some((tok, ten, bootstrap)));
+            // A failed/absent Product GET must not prevent journal recovery.
+            media_bootstrap.set(Some((stamp.generation, tok.clone(), ten.clone(), bootstrap.clone())));
+            let result = catalog_transport::fetch_product(
+                tok.clone(), ten.clone(), bootstrap.current_tenant.id, pid.clone(), loc.clone(),
+            ).await;
+            if !current() { return; }
+            if let Ok(Some(detail)) = result {
+                if detail.id != pid { return; }
                 media_refresh_required.set(false);
                 // Populate signals from the selected Product language.
                 if let Some(tr) = translation_for_locale(&detail.translations, loc.as_deref())
@@ -355,6 +399,8 @@ pub fn ProductEditorPage(
                 }
 
                 set_loaded_product.set(Some(detail));
+            } else {
+                set_error_msg.set(Some("Product could not be loaded. Saved Media operations can still be retried.".into()));
             }
         });
     });
@@ -391,7 +437,16 @@ pub fn ProductEditorPage(
         let loc = locale.clone();
         Callback::new(move |pid: String| {
             media_refresh_required.set(true);
+            // Invalidate any older full-document GET before refreshing the image projection.
+            projection_generation.update(|generation| *generation = generation.saturating_add(1));
+            let generation = projection_generation.get_untracked();
+            if loaded_product.get_untracked().is_none() {
+                set_refresh_nonce.update(|nonce| *nonce = nonce.saturating_add(1));
+                set_is_busy.set(false);
+                return;
+            }
             set_is_busy.set(true);
+            let stamp = auth_scope.get_untracked();
             let tok = token.get_untracked();
             let ten = tenant.get_untracked();
             let loc = loc.clone();
@@ -407,7 +462,9 @@ pub fn ProductEditorPage(
                 if loaded_product.try_get_untracked().is_none() {
                     return;
                 }
-                if token.try_get_untracked() != Some(tok)
+                if projection_generation.try_get_untracked() != Some(generation)
+                    || auth_scope.try_get_untracked() != Some(stamp)
+                    || token.try_get_untracked() != Some(tok)
                     || tenant.try_get_untracked() != Some(ten)
                 {
                     set_is_busy.set(false);
@@ -469,6 +526,8 @@ pub fn ProductEditorPage(
     let variant_reload_locale = locale.clone();
     let select_variant_editor_target_for_refresh = select_variant_editor_target;
     let refresh_variant_projection = Callback::new(move |product_id: String| {
+        let stamp = auth_scope.get_untracked();
+        let generation = projection_generation.get_untracked();
         let tok = token.get_untracked();
         let ten = tenant.get_untracked();
         let loc = variant_reload_locale.clone();
@@ -488,6 +547,8 @@ pub fn ProductEditorPage(
             }
             .await;
             if loaded_product.try_get_untracked().is_none()
+                || auth_scope.try_get_untracked() != Some(stamp)
+                || projection_generation.try_get_untracked() != Some(generation)
                 || token.try_get_untracked() != Some(tok)
                 || tenant.try_get_untracked() != Some(ten)
             {
@@ -762,6 +823,7 @@ pub fn ProductEditorPage(
         set_error_msg.set(None);
         set_success_msg.set(None);
 
+        let stamp = auth_scope.get_untracked();
         let tok = token.get_untracked();
         let ten = tenant.get_untracked();
         let loc = save_locale.clone();
@@ -842,8 +904,15 @@ pub fn ProductEditorPage(
         }
 
         spawn_local(async move {
-            let Ok(bootstrap) = catalog_transport::fetch_bootstrap(tok.clone(), ten.clone()).await
-            else {
+            let current = || auth_scope.try_get_untracked() == Some(stamp)
+                && token.try_get_untracked() == Some(tok.clone())
+                && tenant.try_get_untracked() == Some(ten.clone());
+            let bootstrap = catalog_transport::fetch_bootstrap(tok.clone(), ten.clone()).await;
+            if !current() {
+                if is_busy.try_get_untracked().is_some() { set_is_busy.set(false); }
+                return;
+            }
+            let Ok(bootstrap) = bootstrap else {
                 set_is_busy.set(false);
                 set_error_msg.set(Some("Failed to authenticate bootstrap".to_string()));
                 return;
@@ -860,6 +929,10 @@ pub fn ProductEditorPage(
                 )
                 .await;
 
+                if !current() {
+                    if is_busy.try_get_untracked().is_some() { set_is_busy.set(false); }
+                    return;
+                }
                 set_is_busy.set(false);
                 match res {
                     Ok(saved) => {
@@ -881,14 +954,18 @@ pub fn ProductEditorPage(
                 }
             } else {
                 let res = catalog_transport::create_product(
-                    tok,
-                    ten,
+                    tok.clone(),
+                    ten.clone(),
                     bootstrap.current_tenant.id,
                     bootstrap.me.id,
                     draft,
                 )
                 .await;
 
+                if !current() {
+                    if is_busy.try_get_untracked().is_some() { set_is_busy.set(false); }
+                    return;
+                }
                 set_is_busy.set(false);
                 match res {
                     Ok(created) => {
@@ -1017,7 +1094,7 @@ pub fn ProductEditorPage(
                     <button
                         type="button"
                         class="h-9 px-3.5 rounded-xl border border-border bg-background text-xs font-medium text-foreground hover:bg-accent transition disabled:opacity-50"
-                        disabled=move || is_busy.get() || axes_locked.get() || variant_locked.get() || (is_editing && loaded_product.get().is_none())
+                        disabled=move || is_busy.get() || media_locked.get() || axes_locked.get() || variant_locked.get() || (is_editing && loaded_product.get().is_none())
                         on:click=move |_| save_product_cb_draft(Some("DRAFT"))
                     >
                         {if is_ru { "Сохранить документ как черновик" } else { "Save document as Draft" }}
@@ -1025,7 +1102,7 @@ pub fn ProductEditorPage(
                     <button
                         type="button"
                         class="h-9 px-4 rounded-xl bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 transition shadow-sm disabled:opacity-50"
-                        disabled=move || is_busy.get() || axes_locked.get() || variant_locked.get() || (is_editing && loaded_product.get().is_none())
+                        disabled=move || is_busy.get() || media_locked.get() || axes_locked.get() || variant_locked.get() || (is_editing && loaded_product.get().is_none())
                         on:click=move |_| save_product_cb_active(if is_editing { None } else { Some("ACTIVE") })
                     >
                         {if is_editing {
@@ -1110,8 +1187,9 @@ pub fn ProductEditorPage(
                         let refresh_product_id = pid.clone();
                         view! {
                             <ProductVariantAxesSection product_id=pid locale=locale.clone() record=axes_record storage_error=axes_storage_error
-                                blocked=Signal::derive(move || variant_locked.get() || variant_mutation_locked.get() || loaded_product.get().and_then(|product| product.primary_category_id).unwrap_or_default() != primary_category_id.get())
+                                blocked=Signal::derive(move || media_locked.get() || variant_locked.get() || variant_mutation_locked.get() || loaded_product.get().and_then(|product| product.primary_category_id).unwrap_or_default() != primary_category_id.get())
                                 parent_busy=Signal::derive(move || is_busy.get())
+                                set_parent_busy=set_is_busy
                                 before_begin=Callback::new(move |_| !product_write_blocked())
                                 on_lock_change=Callback::new(move |locked| set_axes_locked.set(locked))
                                 on_saved=Callback::new(move |_| refresh_variant_projection.run(refresh_product_id.clone()))
@@ -1122,8 +1200,9 @@ pub fn ProductEditorPage(
             {current_edit_id.clone().filter(|_| is_editing).map(|pid| view! {
                 <ProductVariantCreateSection product_id=pid locale=locale.clone()
                     product=Signal::derive(move || loaded_product.get()) record=variant_record storage_error=variant_storage_error
-                    blocked=Signal::derive(move || axes_locked.get() || variant_mutation_locked.get() || loaded_product.get().and_then(|product| product.primary_category_id).unwrap_or_default() != primary_category_id.get())
+                    blocked=Signal::derive(move || media_locked.get() || axes_locked.get() || variant_mutation_locked.get() || loaded_product.get().and_then(|product| product.primary_category_id).unwrap_or_default() != primary_category_id.get())
                     parent_busy=Signal::derive(move || is_busy.get())
+                    set_parent_busy=set_is_busy
                     before_begin=Callback::new(move |_| !product_write_blocked())
                     on_lock_change=Callback::new(move |locked| set_variant_locked.set(locked))
                     on_saved=refresh_variant_projection
@@ -1140,15 +1219,45 @@ pub fn ProductEditorPage(
                     storage_error=variant_mutation_storage_error
                     parent_busy=Signal::derive(move || is_busy.get())
                     set_parent_busy=set_is_busy
-                    blocked=Signal::derive(move || axes_locked.get() || variant_locked.get() || loaded_product.get().and_then(|product| product.primary_category_id).unwrap_or_default() != primary_category_id.get())
+                    blocked=Signal::derive(move || media_locked.get() || axes_locked.get() || variant_locked.get() || loaded_product.get().and_then(|product| product.primary_category_id).unwrap_or_default() != primary_category_id.get())
+                    before_begin=Callback::new(move |_| !product_write_blocked())
                     on_lock_change=Callback::new(move |locked| set_variant_mutation_locked.set(locked))
                     on_update_saved=on_variant_update_saved
                     on_delete_saved=on_variant_delete_saved
                 />
             })}
 
+            // The stable Media recovery controller is keyed by the route target,
+            // never by Product GET or a changing gallery projection.
+            {current_edit_id.clone().filter(|_| is_editing).map(|pid| {
+                let refresh_id = pid.clone();
+                view! {
+                    <Show when=move || media_refresh_required.get()>
+                        <button type="button"
+                            disabled=move || is_busy.get() || panel_bootstrap.get().is_none()
+                            on:click=move |_| {
+                                if !is_busy.get_untracked() {
+                                    on_media_mutated.run(refresh_id.clone());
+                                }
+                            }
+                        >{if is_ru { "Обновить галерею" } else { "Refresh gallery" }}</button>
+                    </Show>
+                    <ProductMediaPanel
+                        locale=locale.clone()
+                        product_id=pid
+                        product=Signal::derive(move || loaded_product.get())
+                        token=token tenant=tenant bootstrap=panel_bootstrap
+                        busy=is_busy set_busy=set_is_busy set_error=set_error_msg
+                        record=media_record recovery_error=media_storage_error
+                        blocked=Signal::derive(move || media_refresh_required.get() || axes_locked.get() || variant_locked.get() || variant_mutation_locked.get())
+                        before_begin=Callback::new(move |_| !media_refresh_required.get_untracked() && !product_write_blocked())
+                        on_media_mutated=on_media_mutated
+                    />
+                }
+            })}
+
             // Recovery is deliberately outside the locked document fieldset.
-            <fieldset class="contents" disabled=move || is_busy.get() || axes_locked.get() || variant_locked.get() || variant_mutation_locked.get() || (is_editing && loaded_product.get().is_none())>
+            <fieldset class="contents" disabled=move || is_busy.get() || media_locked.get() || axes_locked.get() || variant_locked.get() || variant_mutation_locked.get() || (is_editing && loaded_product.get().is_none())>
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
                 // Left Column (2 cols)
                 <div class="lg:col-span-2 flex flex-col gap-6">
@@ -1298,7 +1407,7 @@ pub fn ProductEditorPage(
                                 update_request=variant_update_request
                                 delete_request=variant_delete_request
                                 can_delete_variants=true
-                                blocked=Signal::derive(move || axes_locked.get() || variant_locked.get() || variant_mutation_locked.get() || loaded_product.get().and_then(|product| product.primary_category_id).unwrap_or_default() != primary_category_id.get())
+                                blocked=Signal::derive(move || media_locked.get() || axes_locked.get() || variant_locked.get() || variant_mutation_locked.get() || loaded_product.get().and_then(|product| product.primary_category_id).unwrap_or_default() != primary_category_id.get())
                             />
                         }} }
                     })}
@@ -1317,13 +1426,13 @@ pub fn ProductEditorPage(
                                 </p>
                                 <button type="button"
                                     class="h-9 px-3 rounded-xl border border-border text-foreground disabled:opacity-50"
-                                    disabled=move || is_busy.get() || axes_locked.get() || variant_locked.get() || variant_mutation_locked.get() || variant_target_id.get().is_none()
+                                    disabled=move || is_busy.get() || media_locked.get() || axes_locked.get() || variant_locked.get() || variant_mutation_locked.get() || variant_target_id.get().is_none()
                                     on:click=save_variant>
                                     {if is_ru { "Сохранить только этот вариант" } else { "Save only this variant" }}
                                 </button>
                                 <button type="button"
                                     class="h-9 px-3 rounded-xl border border-border text-foreground disabled:opacity-50"
-                                    disabled=move || is_busy.get() || axes_locked.get() || variant_locked.get() || variant_mutation_locked.get() || variant_target_id.get().is_none()
+                                    disabled=move || is_busy.get() || media_locked.get() || axes_locked.get() || variant_locked.get() || variant_mutation_locked.get() || variant_target_id.get().is_none()
                                     on:click=move |_| {
                                         set_amount.set(String::new());
                                         set_compare_at_amount.set(String::new());
@@ -1475,44 +1584,13 @@ pub fn ProductEditorPage(
                         </div>
                     </div>
 
-                    // One shared Media panel for both Leptos compositions.
-                    {if is_editing {
-                        let media_locale = locale.clone();
-                        view! {
-                            <Show when=move || media_refresh_required.get()>
-                                <button type="button"
-                                    disabled=move || is_busy.get() || panel_bootstrap.get().is_none()
-                                    on:click=move |_| {
-                                        if !is_busy.get_untracked() {
-                                            if let Some(product) = loaded_product.get_untracked() {
-                                                on_media_mutated.run(product.id);
-                                            }
-                                        }
-                                    }
-                                >
-                                    {if is_ru { "Обновить галерею" } else { "Refresh gallery" }}
-                                </button>
-                            </Show>
-                            <fieldset class="contents" disabled=move || media_refresh_required.get() || panel_bootstrap.get().is_none()>
-                                {move || view! {
-                                    <ProductMediaPanel
-                                        locale=media_locale.clone()
-                                        product=loaded_product.get()
-                                        token=token tenant=tenant bootstrap=panel_bootstrap
-                                        busy=is_busy set_busy=set_is_busy set_error=set_error_msg
-                                        before_begin=Callback::new(move |_| !media_refresh_required.get_untracked() && !product_write_blocked())
-                                        on_media_mutated=on_media_mutated
-                                    />
-                                }}
-                            </fieldset>
-                        }.into_any()
-                    } else {
+                    {if !is_editing {
                         view! {
                             <p class="text-xs text-muted-foreground italic py-2">
                                 {if is_ru { "Изображения можно будет добавить сразу после сохранения товара" } else { "Images can be added immediately after saving the product" }}
                             </p>
                         }.into_any()
-                    }}
+                    } else { ().into_any() }}
 
                     // Product Relations & Merchandising Panel
                     {

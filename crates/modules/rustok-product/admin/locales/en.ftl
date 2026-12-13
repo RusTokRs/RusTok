@@ -356,3 +356,5 @@ product-media-recoveryUnavailable = Media recovery is unavailable. Reload the pa
 product-media-invalidRequest = Invalid image request: check the UUID, position, and alt text (up to 255 characters, no NUL).
 product-media-pending = An image operation is unresolved. Retry the saved request before making another image change.
 product-media-retry = Retry saved image operation
+
+product-media-projectionUnavailable = Product images are unavailable. Saved Media operations can still be retried.

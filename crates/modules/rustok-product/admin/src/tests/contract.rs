@@ -57,3 +57,39 @@ fn media_picker_prefills_the_existing_journaled_attach_form() {
     assert!(media_panel.contains("!saved.scope.same_identity(&scope) || saved.state.is_pending()"));
     assert!(media_panel.contains("prop:value=move || media_id.get()"));
 }
+
+#[test]
+fn media_recovery_is_mounted_before_the_document_lock_and_fences_settlement() {
+    let editor = include_str!("../ui/product_editor.rs");
+    let panel = include_str!("../ui/leptos.rs");
+    let transport = include_str!("../transport/media_write.rs");
+    let mount = editor.find("<ProductMediaPanel").unwrap();
+    let lock = editor.find("// Recovery is deliberately outside the locked document fieldset.").unwrap();
+    assert!(mount < lock);
+    assert!(editor.contains("media_bootstrap.set(Some((stamp.generation, tok.clone(), ten.clone(), bootstrap.clone())))"));
+    assert!(editor.contains("media_locked.get_untracked() || media_unavailable"));
+    let (_, panel) = panel.split_once("pub(super) fn ProductMediaPanel(").unwrap();
+    let (panel, _) = panel.split_once("/// Mounted editor section").unwrap();
+    assert!(panel.contains("product: Signal<Option<ProductDetail>>"));
+    assert!(panel.contains("None if saved.state.is_pending() => saved"));
+    let fence = panel.find("auth_scope.try_get_untracked() != Some(stamp)").unwrap();
+    let settlement = panel.find("write_journal::store(&pending, &settled)").unwrap();
+    assert!(fence < settlement);
+    let (_, send) = transport.split_once("pub(crate) async fn send(").unwrap();
+    assert!(!send.contains("write_journal::store("));
+}
+
+#[test]
+fn product_write_siblings_share_busy_fence_and_verify_media_before_new_variant_requests() {
+    let axes = include_str!("../ui/variant_axes.rs");
+    let (preview, apply) = axes.split_once("let apply = move |_|").unwrap();
+    assert!(!preview.contains("set_busy.set(true)"));
+    assert!(apply.contains("set_busy.set(true)"));
+    let create = include_str!("../ui/variant_create.rs");
+    assert!(create.contains("set_busy.set(true)"));
+    let mutation = include_str!("../ui/variant_mutation.rs");
+    assert_eq!(mutation.matches("|| !before_begin.run(())").count(), 2);
+    for source in [axes, create, mutation] {
+        assert!(source.contains("auth_scope.try_get_untracked() != Some(stamp)"));
+    }
+}
