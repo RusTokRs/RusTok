@@ -959,6 +959,39 @@ mod tests {
         .with_deadline(Duration::from_millis(1))
     }
     #[test]
+    fn release_recovery_keys_are_durable_scoped_and_legacy_compatible() {
+        let caller = context();
+        let job = product_media_release::Model {
+            image_id: Uuid::new_v4(),
+            tenant_id: Uuid::parse_str(&caller.tenant_id).unwrap(),
+            media_id: Uuid::new_v4(),
+            context: serde_json::to_value(&caller).unwrap(),
+            attempts: 0,
+            next_attempt_at: Utc::now(),
+            last_error_code: None,
+        };
+        let mut stored: ProductMediaReleaseContext =
+            serde_json::from_value(job.context.clone()).unwrap();
+        assert_eq!(stored.release_generation, 0);
+        assert_eq!(stored.delivery_context(&job).idempotency_key, caller.idempotency_key);
+
+        stored.release_generation = 1;
+        let key = stored.delivery_context(&job).idempotency_key;
+        assert_ne!(key, caller.idempotency_key);
+        let persisted = serde_json::to_value(&stored).unwrap();
+        assert_eq!(serde_json::from_value::<PortContext>(persisted.clone()).unwrap(), caller);
+        let mut recovered: ProductMediaReleaseContext =
+            serde_json::from_value(persisted).unwrap();
+        let mut retry = job.clone();
+        retry.attempts = 9;
+        assert_eq!(recovered.delivery_context(&retry).idempotency_key, key);
+        retry.image_id = Uuid::new_v4();
+        assert_ne!(recovered.delivery_context(&retry).idempotency_key, key);
+        recovered.release_generation = 2;
+        assert_ne!(recovered.delivery_context(&job).idempotency_key, key);
+    }
+
+    #[test]
     fn maintenance_uses_effective_permissions_and_rejects_anonymous_or_nil_scope() {
         let base = context();
         assert!(maintenance(&base, true).is_err());
