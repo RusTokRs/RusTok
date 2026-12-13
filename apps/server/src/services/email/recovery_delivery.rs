@@ -5,7 +5,7 @@ use rustok_api::{PortActor, PortContext, PortError};
 use rustok_auth::recovery_email::{
     RecoveryEmailAttempt, RecoveryEmailDelivery, RecoveryEmailOutcome, RecoveryEmailPurpose,
 };
-use rustok_email::{EmailDeliveryPort, EmailDeliveryReceipt, EmailDeliveryRequest, EmailProviderMode, EmailTemplateProvider};
+use rustok_email::{EmailDeliveryReceipt, EmailDeliveryRequest, EmailProviderMode, EmailTemplateProvider};
 
 /// Reuse the existing localized Auth templates and escaping, never render a
 /// second version of the password reset or verification email.
@@ -102,21 +102,6 @@ impl ServerRecoveryEmailDelivery {
             }
         };
 
-        // Honor the existing Events relay's dispatch fence when present, and
-        // the exact Auth attempt fence. No lock or transaction spans SMTP.
-        if rustok_core::events::check_event_dispatch(&attempt.intent_id().to_string()).await.is_err() {
-            return ProvenTemporaryRefusal;
-        }
-        match attempt.is_current(db).await {
-            Ok(true) => {}
-            Ok(false) => return CancelledBeforeDispatch,
-            Err(_) => return ProvenTemporaryRefusal,
-        }
-        if !recovery_email_admitted(db, credential).await {
-            // This existing gate deliberately masks lookup/clock/JWT errors.
-            // Since SMTP has not been invoked, bounded retry is safe.
-            return ProvenTemporaryRefusal;
-        }
         let Ok(now) = rustok_auth::application_clock::local_now() else {
             return ProvenTemporaryRefusal;
         };
@@ -134,11 +119,32 @@ impl ServerRecoveryEmailDelivery {
             attempt.tenant_id().to_string(), PortActor::service("auth.recovery_email"),
             attempt.locale().as_str(), identity.clone(),
         ).with_idempotency_key(identity).with_deadline(budget);
-        classify(service.send_transactional_email(context, EmailDeliveryRequest {
+        classify(service.send_transactional_email_with_admission(context, EmailDeliveryRequest {
             template_id: template_id.into(),
             locale: attempt.locale().as_str().into(),
             to: user.email,
             vars,
+        }, || async {
+            // This callback runs after rendering and inside the port's
+            // original monotonic budget, before SMTP is first polled.
+            if rustok_core::events::check_event_dispatch(&attempt.intent_id().to_string()).await.is_err() {
+                return Err(pre_dispatch_refusal());
+            }
+            match attempt.is_current(db).await {
+                Ok(true) => {}
+                Ok(false) => return Err(PortError::conflict(
+                    "auth.recovery_attempt_cancelled", "recovery attempt is not current")),
+                Err(_) => return Err(pre_dispatch_refusal()),
+            }
+            if !recovery_email_admitted(db, credential).await {
+                // The existing gate masks account/clock/JWT denial.
+                // No SMTP effect occurred, so only bounded retry is safe.
+                return Err(pre_dispatch_refusal());
+            }
+            if rustok_auth::application_clock::local_now().map_or(true, |now| now >= deadline) {
+                return Err(pre_dispatch_refusal());
+            }
+            Ok(())
         }).await)
     }
 }
@@ -150,6 +156,10 @@ impl RecoveryEmailDelivery for ServerRecoveryEmailDelivery {
     }
 }
 
+fn pre_dispatch_refusal() -> PortError {
+    PortError::unavailable("auth.recovery_pre_dispatch_refusal", "recovery delivery not admitted")
+}
+
 fn classify(result: std::result::Result<EmailDeliveryReceipt, PortError>) -> RecoveryEmailOutcome {
     use RecoveryEmailOutcome::*;
     match result {
@@ -157,7 +167,9 @@ fn classify(result: std::result::Result<EmailDeliveryReceipt, PortError>) -> Rec
         Ok(receipt) if receipt.provider_mode == EmailProviderMode::DisabledNoop => CancelledBeforeDispatch,
         Ok(_) => Unknown,
         Err(error) => match error.code.as_str() {
-            "email.smtp_temporary_refusal" | "email.deadline_before_send" => ProvenTemporaryRefusal,
+            "email.smtp_temporary_refusal" | "email.deadline_before_send"
+                | "auth.recovery_pre_dispatch_refusal" => ProvenTemporaryRefusal,
+            "auth.recovery_attempt_cancelled" => CancelledBeforeDispatch,
             "email.smtp_permanent_refusal" => ProvenPermanentRefusal,
             // Never infer no effect from a generic retryable flag or timeout.
             _ => Unknown,
@@ -176,6 +188,7 @@ mod tests {
         assert_eq!(classify(Ok(EmailDeliveryReceipt { accepted: true, provider_mode: EmailProviderMode::DisabledNoop })), CancelledBeforeDispatch);
         assert_eq!(classify(Err(PortError::unavailable("email.smtp_temporary_refusal", "refused"))), ProvenTemporaryRefusal);
         assert_eq!(classify(Err(PortError::conflict("email.smtp_permanent_refusal", "refused"))), ProvenPermanentRefusal);
+        assert_eq!(classify(Err(pre_dispatch_refusal())), ProvenTemporaryRefusal);
         assert_eq!(classify(Err(PortError::timeout("email.unknown", "unknown"))), Unknown);
         assert_eq!(classify(Err(PortError::conflict("email.smtp_outcome_unknown", "unknown"))), Unknown);
     }

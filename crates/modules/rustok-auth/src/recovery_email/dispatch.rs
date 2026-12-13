@@ -81,7 +81,10 @@ impl RecoveryEmailAttempt {
     pub async fn is_current(&self, db: &DatabaseConnection) -> Result<bool, Failure> {
         check_scope(db, self.tenant_id(), self.intent_id())?;
         let now = application_clock::admit_now(db).await.map_err(|_| Failure::Unavailable)?;
-        if now >= self.expires_at() {
+        let started = self.intent.attempt_started_at.ok_or(Failure::Unavailable)?;
+        if now >= self.expires_at() || now.timestamp() < started
+            || now.timestamp().saturating_sub(started) >= ABANDONED_AFTER_SECS
+        {
             return Ok(false);
         }
         let row = db.query_one_raw(statement(db.get_database_backend(),
@@ -101,7 +104,8 @@ impl RecoveryEmailAttempt {
             ],
         )).await.map_err(|_| Failure::Unavailable)?;
         let live = application_clock::local_now().map_err(|_| Failure::Unavailable)?;
-        Ok(row.is_some() && live >= now && live < self.expires_at())
+        Ok(row.is_some() && live >= now && live < self.expires_at()
+            && live.timestamp().saturating_sub(started) < ABANDONED_AFTER_SECS)
     }
 }
 

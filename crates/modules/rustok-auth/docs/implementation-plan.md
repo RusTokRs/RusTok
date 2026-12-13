@@ -1118,3 +1118,8 @@ be admitted for both profiles before registration, with no new queue or
 republishing. Retention, hard delete, reconciliation, canonical digest and
 runtime evidence also remain open. No claim of atomic SMTP or provider
 exactly-once delivery. Source tests authored and unrun.
+
+Last-mile admission is now invoked inside the shared Email port path after
+message preparation and before SMTP polling, within the original monotonic
+budget. The attempt age and exclusive expiry are rechecked; no remote atomicity
+is claimed. Callback deadline/refusal and SMTP uncertainty remain distinct.

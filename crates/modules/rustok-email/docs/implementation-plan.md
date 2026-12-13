@@ -249,3 +249,9 @@ Disabled noop is cancellation, not SMTP acceptance. Only explicit SMTP
 refusals (or the port's proven before-send timeout) authorize retry; generic
 errors remain uncertain. Host listener binding is not installed pending
 Events retry scheduling, Auth retention/reconciliation and runtime checks.
+
+The candidate consumer's final Auth/Events admission runs after template
+preparation via the existing Email service's shared port implementation.
+Callback timeout is a proven before-send refusal; SMTP timeout is unknown.
+The same monotonic budget bounds both. The callback does not hold a domain
+transaction across SMTP and is not a remote provider fence.
