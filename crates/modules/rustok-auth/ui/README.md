@@ -90,15 +90,22 @@ recheck epoch before dispatch. Refresh must preserve tenant, subject and session
 lineage. Failed logout retains provider signals only for explicit retry, not
 verified memory. The document lease still poisons an abandoned transition.
 No token, identity or proof enters localStorage. The existing epoch key carries
-an opaque random continuity nonce and pending/ready/blocked phase. Only a verified
-same-lineage completion preserves continuity. A peer retains its old pair privately
+an opaque random continuity nonce and pending/ready/blocked phase, plus
+logout-pending/logout-blocked/signed-out for explicit lineage-bound logout.
+Only a verified same-lineage refresh completion permits refresh reconciliation. A peer retains its old pair privately
 while unverified, then under the Web Lock rechecks tenant, subject, canonical session
 lineage and exact epoch. A still-usable bearer is revalidated by the owner without
 another cookie rotation; expired access uses expected-lineage refresh. A current-user
 read cannot lift an existing email-verification restriction. Duplicate notifications
 are coalesced per epoch; transient read failures may retry on focus/pageshow.
-Unbound simultaneous cold restoration, confirmed foreign logout presentation,
-late noncooperating cookie delivery and mounted multi-tab verification remain open.
+Confirmed peer logout now offers sign-in only for the previously observed chain
+and tenant, without adopting its epoch or establishing a verified guest scope.
+Pending/failed logout does not establish sign-in evidence. A later account change
+or tenant mismatch retires that hint; a same-target logout retry preserves the
+presentation chain. The finish notification is dispatched in-document only after
+local publication; failed publication fences the finished stamp when still current.
+Unbound simultaneous cold restoration, late noncooperating cookie delivery and
+mounted multi-tab verification remain open.
 Backend authentication and authorization remain authoritative.
 
 Access-token request admission now uses the same safety window as restoration

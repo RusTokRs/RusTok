@@ -97,13 +97,19 @@ Auth providers subscribe to the existing custom event, storage, focus and pagesh
 notifications and compare the actual storage epoch, not the event's stale payload.
 Foreign transitions clear usable provider projections without automatically adopting
 another identity. The existing epoch encodes a random continuity nonce and a
-pending/ready/blocked phase; no identity or credential is persisted. Only verified
-lineage-bound completion preserves continuity. A previously verified peer can
+pending/ready/blocked phase, with distinct logout-pending/logout-blocked/signed-out
+phases; no identity or credential is persisted. Only verified lineage-bound
+refresh completion authorizes reconciliation of the previous projection. A previously verified peer can
 reconcile its own retained identity under the origin lock after a ready notification:
 revalidate the still-usable bearer with the owner or use the expected-lineage
 refresh path when expired, then recheck tenant, subject, session lineage and exact
 epoch before publication. Pending or blocked epochs never authorize recovery.
-Account changes and logout break continuity. Reconciliation does not replay stale
+Account changes and logout break refresh continuity. Explicit logout retains the
+previous chain solely to correlate a presentation hint, including same-target retry.
+A confirmed logout hint may offer sign-in for the matching tenant/chain, but never
+establishes a verified guest scope or adopts a foreign epoch. In-document completion
+notifications follow local publication; failed publication fences the epoch if
+still current. Cross-document reconciliation remains origin-lock protected. Reconciliation does not replay stale
 UI intents or publish another cookie transition for a usable bearer. Shared browser storage publishes an atomic verified user/session
 pair tagged by the exact completed epoch; readers reject mismatched or unavailable
 epochs even before a notification arrives. The authenticated native client
@@ -119,8 +125,9 @@ logout/refresh uncertainty remains retryable and is not silently confirmed.
 The direct-cookie endpoint's absence/rejection ambiguity remains explicit.
 Direct browser Fetch refuses redirects; hydrate server-function redirect behavior,
 late noncooperating cookie delivery, server-side expected-lineage admission is source-wired; mounted multi-root/tab and native request verification remain open. Same-identity peer refresh reconciliation is source-wired for previously verified
-providers. Simultaneous cold restoration without an observed identity, confirmed
-foreign logout presentation and mounted browser convergence remain unverified/open.
+providers. Confirmed foreign logout presentation is source-wired without guest
+admission. Simultaneous cold restoration without an observed identity and mounted
+browser convergence remain unverified/open.
 
 ## Migration and cutover
 
