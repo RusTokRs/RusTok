@@ -211,6 +211,18 @@ pub fn spawn_module_event_dispatcher(
         None
     };
 
+    // Record the elected recovery obligation before publishing the listener.
+    // A missing handle or failed startup must not turn it into an optional task.
+    if event_bus.is_some()
+        && extensions.get::<rustok_auth::recovery_email::RecoveryEmailListenerBinding>().is_some()
+    {
+        ctx.require_runtime_worker::<crate::services::email::RecoveryEmailWorkerHandle>();
+        if !registry.contains("auth") {
+            return Err(Error::Message(
+                "Auth recovery email binding requires the Auth module listener".into(),
+            ));
+        }
+    }
     let extensions = enrich_runtime_extensions_after_event_start(ctx, extensions);
 
     let Some(bus) = event_bus else {
@@ -398,12 +410,23 @@ fn spawn_auth_recovery_email_worker_if_bound(ctx: &ServerRuntimeContext) -> Resu
     use crate::services::email::{RecoveryEmailWorkerHandle, spawn_recovery_email_worker};
     use rustok_auth::recovery_email::RecoveryEmailListenerBinding;
     struct RecoveryEmailWorkerReservation;
-    let Some(extensions) = ctx.shared_get::<Arc<ModuleRuntimeExtensions>>() else {
+    let binding = ctx.shared_get::<Arc<ModuleRuntimeExtensions>>()
+        .and_then(|extensions| extensions.get::<RecoveryEmailListenerBinding>().cloned());
+    let Some(binding) = binding else {
+        if ctx.runtime_worker_required::<RecoveryEmailWorkerHandle>() {
+            return Err(Error::Message(
+                "Required Auth recovery email binding is unavailable".into(),
+            ));
+        }
         return Ok(());
     };
-    let Some(binding) = extensions.get::<RecoveryEmailListenerBinding>().cloned() else {
-        return Ok(());
-    };
+    // Listener registration is immutable for this dispatcher generation.
+    // A late extension alone cannot authorize a recovery-only installation.
+    if !ctx.runtime_worker_required::<RecoveryEmailWorkerHandle>() {
+        return Err(Error::Message(
+            "Auth recovery email binding was not elected with the module dispatcher".into(),
+        ));
+    }
     start_recovery_worker(
         ctx,
         "Auth recovery email owner recovery",

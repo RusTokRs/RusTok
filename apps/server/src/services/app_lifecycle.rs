@@ -801,9 +801,9 @@ pub(crate) fn additional_runtime_worker_snapshots(
         },
         RuntimeWorkerSnapshot {
             name: "auth_recovery_email_recovery",
-            required: local && ctx.shared_get::<std::sync::Arc<rustok_core::ModuleRuntimeExtensions>>()
-                .is_some_and(|extensions| extensions
-                    .get::<rustok_auth::recovery_email::RecoveryEmailListenerBinding>().is_some()),
+            required: local && ctx.runtime_worker_required::<
+                crate::services::email::RecoveryEmailWorkerHandle,
+            >(),
             finished: ctx.shared_map::<crate::services::email::RecoveryEmailWorkerHandle, _>(
                 crate::services::email::RecoveryEmailWorkerHandle::is_finished,
             ),
@@ -3323,6 +3323,23 @@ mod tests {
         assert!(snapshot().required);
     }
 
+    #[test]
+    fn elected_auth_recovery_email_worker_remains_required_without_binding_or_handle() {
+        use crate::services::email::RecoveryEmailWorkerHandle;
+        use crate::common::settings::RuntimeHostMode;
+        let mut settings = RustokSettings::default();
+        settings.runtime.host_mode = RuntimeHostMode::Full;
+        let ctx = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
+        let snapshot = || super::additional_runtime_worker_snapshots(&ctx)
+            .into_iter()
+            .find(|worker| worker.name == "auth_recovery_email_recovery")
+            .unwrap();
+        assert!(!snapshot().required);
+        ctx.require_runtime_worker::<RecoveryEmailWorkerHandle>();
+        assert!(snapshot().required);
+        assert_eq!(snapshot().finished, None);
+    }
+
     #[tokio::test]
     async fn additional_workers_respect_host_modes_and_auth_retention_config() {
         use super::additional_runtime_worker_snapshots;
@@ -3355,6 +3372,7 @@ mod tests {
                         | "comments_schedule_audit_handoff"
                         | "paid_order_create_label"
                         | "marketplace_financial_recovery"
+                        | "auth_recovery_email_recovery"
                         | "event_forwarder"
                 );
                 let required = match worker.name {
