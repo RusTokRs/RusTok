@@ -49,7 +49,7 @@ coexist in a single-tenant installation without any additional tenant setup.
 - Own the domain resolution pipeline (`RequestFacts -> ResolutionDecision`) that host middleware applies.
 - Own the durable database generation used to recover channel-resolution caches across serving replicas.
 - Own a positive monotonic `channels.index_revision` storage column and retained `channel_index_tombstones`. Every Channel update advances the live revision exactly once; hard deletion retains an exact source version strictly above the final live row. These values remain storage-internal and are not exposed through Channel DTOs or the SeaORM write model.
-- Own tenant-scoped `channel_index_identity_generations` for cross-owner Index relation freshness. This generation advances transactionally only when Channel identity resolution can change: insert, delete, id movement, tenant movement, or canonical slug change. `is_active`, targets, OAuth bindings, and resolution-policy changes do not advance this identity watermark.
+- Own tenant-scoped `channel_index_identity_generations` for cross-owner Index relation freshness. This generation advances transactionally only when Channel identity resolution can change: insert, delete, id movement, tenant movement, or canonical slug change. `is_active`, targets, OAuth bindings, and resolution-policy changes do not advance this identity watermark. Restricted Index identity lookup and the generation trigger use the same Rust-compatible Unicode edge trim and ASCII-only lowercase, with byte-exact SQL comparison. Migration 000020 advances existing live-tenant generations to invalidate witnesses computed by the former SQL predicate. Drain old embedded/standalone identity providers and Product relation writers before applying the migration; restart with the matching release so old providers cannot issue witnesses under the new generation.
 - Publish the neutral `ChannelRuntimeSelected` marker and the owner-defined
   `index_projection` PostgreSQL read contracts for replay, live revision
   admission, and tenant-scoped identity resolution. Channel has no Rust
@@ -80,7 +80,7 @@ Current v0 wiring also includes:
 - the first typed domain resolution seam for the final architecture: `RequestFacts`, `ResolutionDecision`, `ResolutionTraceStep`, and a `ChannelResolver` that keeps precedence inside `rustok-channel`,
 - persisted tenant-scoped typed resolution policies via `channel_resolution_policy_sets` and `channel_resolution_policy_rules`, with versioned JSON definitions, action-channel foreign keys, and deterministic rule order by `priority`,
 - database-enforced active default channels on PostgreSQL and SQLite, and tenant-scoped target references on both backends (composite FK on PostgreSQL, equivalent insert/update guards on SQLite); the additive migration refuses existing inconsistent rows rather than silently changing routing,
-- a trigger-backed `channel_resolution_invalidation_state` generation that advances in the same database transaction as mutations to channel, target, binding, OAuth-app binding, policy-set, and policy-rule tables; the server uses local/Redis publication as a fast path and periodically reconciles the persisted generation to recover missed delivery,
+- a trigger-backed `channel_resolution_invalidation_state` generation that advances in the same database transaction as mutations to channel, target, binding, OAuth-app binding, policy-set, and policy-rule tables; the server uses local/Redis publication as a fast path and periodically reconciles the persisted generation to recover missed delivery. Migration `000019` makes every covered mutation fail if its generation row is missing, negative or exhausted (also non-integer on SQLite), rather than committing an unversioned routing change. It retains the existing baseline and never silently repairs or resets it,
 - the first live typed predicate set for policies: `HostEquals`, `HostSuffix`, `OAuthAppEquals`, `SurfaceIs`, and `LocaleEquals`,
 - `web_domain` targets now use shared canonical normalization/validation (`scheme/path/port` trimming, lowercase, strict host validation), and host lookup reuses the same semantics as storage,
 - a thin REST bootstrap/write surface in `apps/server`, now including policy-set/rule authoring, extended rule update patches (priority/is_active/action/predicates), rule reorder endpoints, and runtime trace diagnostics in channel bootstrap,
@@ -118,7 +118,12 @@ unless the read explicitly includes them. Channel storage rejects NUL characters
 in slugs, names, target values, binding roles and JSON settings (including nested
 keys and strings) before DML, preserving PostgreSQL/SQLite parity. HTTP channel
 selectors containing a decoded NUL are rejected as malformed; owner slug
-lookups do not pass invalid selectors to SQL.
+lookups do not pass invalid selectors to SQL. The Channel read port uses the
+owner's slug normalizer for supplied slug selectors and validates returned
+selected identities against the same storage bounds (including NUL and the
+100-character limit). Invalid inputs fail before provider dispatch; malformed
+provider identities fail as invariant violations, never as a global scope.
+Regression sources are present; execution remains pending.
 
 Uncached request resolution, individual channel and policy reads, paginated
 catalog reads and the owner admin catalog all read one committed snapshot.
@@ -138,8 +143,11 @@ exact input because the resolution trace reports it. When a non-host route
 has no primary target, ties in target creation time are resolved by ID.
 
 Target and binding mutations share the tenant lifecycle transaction with
-channel deletion. PostgreSQL takes the tenant advisory lock, then locks
-the parent and the edited target before changing the primary pointer. SQLite
+channel deletion. PostgreSQL first pins the tenant tuple with KEY SHARE
+against parent deletion, then takes the tenant lifecycle advisory lock and
+locks the Channel parent and edited target before changing the primary pointer.
+Ordinary Channel/policy name writes and Translation apply use the same outer
+tenant admission before their resource, generation and journal locks. SQLite
 reserves the writer before the first transaction read. If channel deletion wins,
 a queued target write reports the missing channel; a duplicate target claim
 rolls back any primary demotion. Web hosts are tenant-exclusive; non-web
@@ -152,12 +160,33 @@ transaction before commit. A failed projection rolls back both default flags
 and their invalidation and event effects; no post-commit read can substitute
 another command's result. A new or updated OAuth binding requires an
 active app in the channel's tenant. The owner checks that FK parent inside
-the write transaction, so an unavailable, inactive or foreign app is treated
-as not found. Unbinding remains available even after app deactivation.
+the write transaction. An absent, inactive or foreign app is treated as not
+found. PostgreSQL acquires the Auth app's shared row lock with NOWAIT: a busy
+Auth parent returns a retryable Channel write conflict rather than waiting
+while holding Channel lifecycle/resource locks. The same admission applies to
+OAuth predicates in policy creation and re-enablement. Retry the entire
+command, not the failed SQL statement. Unbinding remains available even after
+app deactivation. Hard Channel deletion pins existing bound OAuth parents in
+UUID order using PostgreSQL KEY SHARE NOWAIT before its first cascading write.
+Individual OAuth unbinding uses the same admission on only its selected app,
+before locking the binding row. Neither operation requires active OAuth apps
+or deletes Auth-owned data. A pending Auth parent deletion or key update returns
+a retryable conflict without changing the default, generation or bindings. After Auth commits, retry the
+whole Channel command. The PostgreSQL contention regression is authored but
+not executed. These fences protect the named owner write paths; they do not
+certify arbitrary direct SQL or all cross-owner cascade orders.
+Embedded Pricing authoring uses the Channel-owned write-identity admission
+seam: PostgreSQL rechecks the observed tenant/UUID/slug and pins both parent
+identities with KEY SHARE NOWAIT until the consumer transaction settles.
+The read-only identity resolver remains nonlocking. This is not a permanent
+reference-retention policy; later Channel deletion is still permitted.
 Target create/update requests may supply the observed target state and primary
 identity. A stale target edit or promotion returns a conflict before DML;
 non-primary edits do not require an unchanged primary. Requests without the
-precondition retain their prior behavior. Target deletion remains unchanged.
+precondition retain their prior behavior. Admin target and binding removals
+also compare the observed state under the same write fence. REST uses a
+required JSON POST to the resource's `/remove` action; the legacy DELETE
+remains unconditional and is not a fallback for the admin command.
 
 Binding writes accept optional observed-state preconditions: missing for a
 create-only operation, or existing binding ID and exact state for an edit.

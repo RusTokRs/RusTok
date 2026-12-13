@@ -51,6 +51,62 @@ where
     Resource::new(source, fetcher)
 }
 
+// One mounted workspace admits one command at a time. Child cards can be
+// disposed while a request is pending, but the root owns the admission flag.
+#[derive(Clone, Copy)]
+struct MutationGate {
+    busy: RwSignal<bool>,
+    catalog: Memo<Option<crate::core::CatalogStamp>>,
+    auth_generation: Signal<Option<u64>>,
+    tenant: Signal<Option<String>>,
+    refresh: WriteSignal<u64>,
+}
+
+impl MutationGate {
+    fn blocked(self) -> bool {
+        self.busy.get() || self.catalog.get().is_none()
+    }
+
+    fn begin(self, local_busy: RwSignal<bool>) -> Option<MutationGuard> {
+        let stamp = self.catalog.try_get_untracked()??;
+        if self.busy.try_get_untracked()? || local_busy.try_get_untracked()? {
+            return None;
+        }
+        self.busy.set(true);
+        local_busy.set(true);
+        Some(MutationGuard { gate: self, stamp, local_busy })
+    }
+}
+
+struct MutationGuard {
+    gate: MutationGate,
+    stamp: crate::core::CatalogStamp,
+    local_busy: RwSignal<bool>,
+}
+
+impl MutationGuard {
+    fn can_publish(&self) -> bool {
+        self.local_busy.try_get_untracked() == Some(true)
+            && self.gate.catalog.try_get_untracked().flatten().as_ref() == Some(&self.stamp)
+    }
+}
+
+impl Drop for MutationGuard {
+    fn drop(&mut self) {
+        // An ambiguous transport failure is not proof that the write rolled
+        // back. Reconcile through the owner before admitting another command.
+        if let (Some(generation), Some(tenant)) = (
+            self.gate.auth_generation.try_get_untracked(),
+            self.gate.tenant.try_get_untracked(),
+        ) && self.stamp.same_scope(generation, tenant.as_deref()) {
+            let _ = self.gate.refresh.try_update(|nonce| *nonce += 1);
+        }
+        // A disposed card/root has no remaining presentation state to release.
+        let _ = self.local_busy.try_update(|busy| *busy = false);
+        let _ = self.gate.busy.try_update(|busy| *busy = false);
+    }
+}
+
 #[component]
 pub fn ChannelAdmin() -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
@@ -65,6 +121,12 @@ pub fn ChannelAdmin() -> impl IntoView {
     let query_writer = use_route_query_writer();
     let token = rustok_auth_ui::ui::leptos::hooks::use_token();
     let tenant = rustok_auth_ui::ui::leptos::hooks::use_tenant();
+    let auth = rustok_auth_ui::ui::leptos::hooks::use_auth();
+    // Only a credential-free stamp may be returned in the SSR resource.
+    let auth_generation = Signal::derive(move || {
+        let scope = auth.client_scope();
+        scope.is_ready().then_some(scope.generation)
+    });
     let badge_label = t(ui_locale.as_deref(), "channel.badge", "Experimental Core");
     let title_label = t(ui_locale.as_deref(), "channel.title", "Channel Management");
     let subtitle_label = t(
@@ -120,9 +182,16 @@ pub fn ChannelAdmin() -> impl IntoView {
         "Failed to load channel bootstrap",
     );
 
+    let retry_catalog_label = t(ui_locale.as_deref(), "channel.error.retryCatalog", "Reload channels");
     let (refresh_nonce, set_refresh_nonce) = signal(0_u64);
     let (feedback, set_feedback) = signal(Option::<String>::None);
     let (error, set_error) = signal(Option::<String>::None);
+    Effect::new(move |_| {
+        // Feedback belongs to the observed authenticated tenant.
+        let _scope = (auth_generation.get(), tenant.get());
+        set_feedback.set(None);
+        set_error.set(None);
+    });
     let create_slug = RwSignal::new(String::new());
     let create_name = RwSignal::new(String::new());
     let create_busy = RwSignal::new(false);
@@ -141,25 +210,60 @@ pub fn ChannelAdmin() -> impl IntoView {
         )
     };
     let bootstrap = loaded_resource(
-        move || (token.get(), tenant.get(), refresh_nonce.get(), selection()),
-        move |(token_value, tenant_value, refresh, input)| async move {
-            let request = transport::fetch_bootstrap(token_value, tenant_value.clone(), input);
+        move || (token.get(), auth_generation.get(), tenant.get(), refresh_nonce.get(), selection()),
+        move |(token_value, generation, tenant_value, refresh, input)| async move {
+            let loaded = (generation, tenant_value.clone(), refresh, input);
+            if generation.is_none() {
+                return (loaded, None);
+            }
+            let request = transport::fetch_bootstrap(token_value, tenant_value, input);
             // Leptos polls browser resources on the JS thread. Keep fetch state
             // on that thread without changing the server's Resource semantics.
             #[cfg(target_arch = "wasm32")]
             let request = send_wrapper::SendWrapper::new(request);
-            ((tenant_value, refresh, input), request.await)
+            (loaded, Some(request.await))
         },
     );
+    let catalog_stamp = Memo::new(move |_| {
+        let expected = (auth_generation.get(), tenant.get(), refresh_nonce.get(), selection());
+        let generation = expected.0?;
+        let (loaded, Some(Ok(_))) = bootstrap.get()? else {
+            return None;
+        };
+        (loaded == expected).then_some(crate::core::CatalogStamp {
+            generation,
+            tenant: expected.1,
+            refresh: expected.2,
+            request: expected.3,
+        })
+    });
+    // Retry only the failed read, not the command whose receipt may have
+    // been lost. The nonce immediately prevents another retry of that result.
+    let can_retry_catalog = Memo::new(move |_| {
+        let expected = (auth_generation.get(), tenant.get(), refresh_nonce.get(), selection());
+        expected.0.is_some()
+            && bootstrap.get().is_some_and(|(loaded, result)| {
+                loaded == expected && matches!(result, Some(Err(_)))
+            })
+    });
+    let mutation_gate = MutationGate {
+        busy: RwSignal::new(false),
+        catalog: catalog_stamp,
+        auth_generation,
+        tenant,
+        refresh: set_refresh_nonce,
+    };
     // Bind the non-empty draft to the catalog language and tenant observed when
     // typing began. A later resource refresh must not relabel an existing draft.
     let create_scope = Memo::new(move |_| {
-        let expected = (tenant.get(), refresh_nonce.get(), selection());
+        let expected = (auth_generation.get(), tenant.get(), refresh_nonce.get(), selection());
+        let generation = expected.0?;
         let (loaded, data) = bootstrap.get()?;
-        let data = data.ok()?;
+        let data = data?.ok()?;
         (loaded == expected && !data.exact_names.locale.is_empty()).then_some(
             crate::core::CreateNameScope {
-                tenant: loaded.0,
+                auth_generation: generation,
+                tenant: loaded.1,
                 locale: data.exact_names.locale,
             },
         )
@@ -181,15 +285,15 @@ pub fn ChannelAdmin() -> impl IntoView {
     let create_channel_query_writer = query_writer.clone();
 
     Effect::new(move |_| {
-        let expected = (tenant.get(), refresh_nonce.get(), selection());
+        let expected = (auth_generation.get(), tenant.get(), refresh_nonce.get(), selection());
         let selected_channel_id = selected_channel_query.get();
         let selected_policy_set_id = selected_policy_set_query.get();
         let selected_policy_rule_id = selected_policy_rule_query.get();
-        let Some((loaded, Ok(data))) = bootstrap.get() else {
+        let Some((loaded, Some(Ok(data)))) = bootstrap.get() else {
             return;
         };
         // A previous page is not evidence that a newly selected id is gone.
-        if loaded != expected {
+        if loaded != expected || expected.0.is_none() {
             return;
         }
         let mut updates = Vec::new();
@@ -234,7 +338,9 @@ pub fn ChannelAdmin() -> impl IntoView {
         };
         let expected_name_locale = scope.locale.clone();
         let draft_tenant = scope.tenant.clone();
-        create_busy.set(true);
+        let Some(mutation) = mutation_gate.begin(create_busy) else {
+            return;
+        };
         set_feedback.set(None);
         set_error.set(None);
         let ui_locale = ui_locale.clone();
@@ -246,6 +352,9 @@ pub fn ChannelAdmin() -> impl IntoView {
             let slug = create_slug.get_untracked();
             let name = create_name.get_untracked();
             async move {
+                if !mutation.can_publish() {
+                    return;
+                }
                 let result = transport::create_channel(
                     token_value,
                     tenant_value,
@@ -259,6 +368,9 @@ pub fn ChannelAdmin() -> impl IntoView {
                 )
                 .await;
 
+                if !mutation.can_publish() {
+                    return;
+                }
                 match result {
                     Ok(channel) => {
                         set_feedback.set(Some(crate::i18n::format(
@@ -272,12 +384,10 @@ pub fn ChannelAdmin() -> impl IntoView {
                         draft_scope.set(crate::core::CreateNameDraft::Empty);
                         create_channel_query_writer
                             .replace_value(AdminQueryKey::ChannelId.as_str(), channel.id.clone());
-                        set_refresh_nonce.update(|value| *value += 1);
                     }
                     Err(err) => set_error.set(Some(err.to_string())),
                 }
 
-                create_busy.set(false);
             }
         });
     };
@@ -328,6 +438,7 @@ pub fn ChannelAdmin() -> impl IntoView {
                                 aria_label=slug_label.clone()
                                 value=create_slug.read_only()
                                 set_value=create_slug.write_only()
+                                disabled=move || create_busy.get()
                             />
                             <Input
                                 placeholder=name_placeholder.clone()
@@ -341,7 +452,7 @@ pub fn ChannelAdmin() -> impl IntoView {
                             <Button
                                 r#type="submit"
                                 loading=move || create_busy.get()
-                                disabled=move || create_busy.get() || create_scope.get().is_none()
+                                disabled=move || mutation_gate.blocked() || create_scope.get().is_none()
                             >
                                 {move || if create_busy.get() { creating_label.clone() } else { create_label.clone() }}
                             </Button>
@@ -351,25 +462,34 @@ pub fn ChannelAdmin() -> impl IntoView {
                                 format!("{name_language_label}: {}", scope.locale)
                             })}
                         </p>
-                        <Show when=move || feedback.get().is_some()>
-                            <Alert variant=AlertVariant::Success class="mt-4">
-                                {move || feedback.get().unwrap_or_default()}
-                            </Alert>
-                        </Show>
-                        <Show when=move || error.get().is_some()>
-                            <Alert variant=AlertVariant::Destructive class="mt-4">
-                                {move || error.get().unwrap_or_default()}
-                            </Alert>
-                        </Show>
                     </section>
                 }.into_any()
             } else {
                 ().into_any()
             }}
 
+            <Show when=move || feedback.get().is_some()>
+                <Alert variant=AlertVariant::Success>
+                    {move || feedback.get().unwrap_or_default()}
+                </Alert>
+            </Show>
+            <Show when=move || error.get().is_some()>
+                <Alert variant=AlertVariant::Destructive>
+                    {move || error.get().unwrap_or_default()}
+                </Alert>
+            </Show>
+
             <Suspense fallback=move || view! { <div class="h-48 animate-pulse rounded-2xl bg-muted"></div> }>
                 {move || {
-                    bootstrap.get().map(|(_, result)| match result {
+                    let generation = auth_generation.get();
+                    let current_tenant = tenant.get();
+                    bootstrap.get().and_then(|(loaded, result)| {
+                        // Keep the previous page during same-scope pagination,
+                        // never across an auth transition or tenant change.
+                        crate::core::catalog_scope_matches(
+                            loaded.0, loaded.1.as_deref(), generation, current_tenant.as_deref(),
+                        ).then_some(result).flatten()
+                    }).map(|result| match result {
                         Ok(bootstrap) => view! {
                             <div class="space-y-6">
                                 <RuntimeContext current_channel=bootstrap.current_channel />
@@ -387,7 +507,7 @@ pub fn ChannelAdmin() -> impl IntoView {
                                             tenant=tenant.get()
                                             set_feedback=set_feedback
                                             set_error=set_error
-                                            set_refresh_nonce=set_refresh_nonce
+                                            mutation_gate=mutation_gate
                                         />
                                         <CatalogPagination page=bootstrap.policy_page set_page=policy_page.write_only() policy=true />
                                     }.into_any()
@@ -421,7 +541,7 @@ pub fn ChannelAdmin() -> impl IntoView {
                                                         tenant=tenant.get()
                                                         set_feedback=set_feedback
                                                         set_error=set_error
-                                                        set_refresh_nonce=set_refresh_nonce
+                                                        mutation_gate=mutation_gate
                                                     />
                                                 }
                                             }).collect_view()}
@@ -433,7 +553,19 @@ pub fn ChannelAdmin() -> impl IntoView {
                         }.into_any(),
                         Err(err) => view! {
                             <div class="rounded-2xl border border-destructive/30 bg-destructive/10 px-5 py-4 text-sm text-destructive">
-                                {format!("{}: {err}", load_bootstrap_error.clone())}
+                                <p>{format!("{}: {err}", load_bootstrap_error.clone())}</p>
+                                <Button
+                                    variant=rustok_ui_leptos::ButtonVariant::Outline
+                                    class="mt-3"
+                                    disabled=move || mutation_gate.busy.get() || !can_retry_catalog.get()
+                                    on_click=Box::new(move || {
+                                        if !mutation_gate.busy.get_untracked() && can_retry_catalog.get_untracked() {
+                                            set_refresh_nonce.update(|nonce| *nonce += 1);
+                                        }
+                                    })
+                                >
+                                    {retry_catalog_label.clone()}
+                                </Button>
                             </div>
                         }.into_any(),
                     })

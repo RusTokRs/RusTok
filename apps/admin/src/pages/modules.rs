@@ -8,6 +8,7 @@ use crate::entities::module::{
     TenantModule,
 };
 use crate::features::modules::components::ModulesList;
+use crate::features::modules::transport::validated_tenant_modules;
 use crate::features::modules::transport;
 use crate::shared::api::ApiError;
 use crate::shared::ui::PageHeader;
@@ -23,21 +24,8 @@ struct ModulesPageData {
     installed_modules: Vec<InstalledModule>,
     tenant_modules: Vec<TenantModule>,
     active_build: Option<BuildJob>,
+    active_build_known: bool,
     build_history: Vec<BuildJob>,
-}
-
-fn validated_tenant_modules(
-    result: Result<Vec<TenantModule>, ApiError>,
-) -> Result<Vec<TenantModule>, ApiError> {
-    let modules = result?;
-    // Both native and GraphQL projections currently cap at 100, without a
-    // cursor or completeness marker. Exactly 100 is therefore ambiguous.
-    if modules.len() >= 100 {
-        return Err(ApiError::Graphql(
-            "Tenant module settings may be incomplete; refresh after the owner provides a complete projection".to_string(),
-        ));
-    }
-    Ok(modules)
 }
 
 fn is_current_modules_result(ready: bool, current_generation: u64, result_generation: u64) -> bool {
@@ -71,8 +59,7 @@ pub fn Modules() -> impl IntoView {
                     return Err(ApiError::Unauthorized);
                 }
                 let modules = transport::fetch_modules(token_value.clone(), tenant_value.clone())
-                    .await
-                    .unwrap_or_default();
+                    .await?;
                 let marketplace_modules = transport::fetch_marketplace_modules(
                     token_value.clone(),
                     tenant_value.clone(),
@@ -116,10 +103,10 @@ pub fn Modules() -> impl IntoView {
                     transport::fetch_tenant_modules(token_value.clone(), tenant_value.clone())
                         .await,
                 )?;
-                let active_build =
-                    transport::fetch_active_build(token_value.clone(), tenant_value.clone())
-                        .await
-                        .unwrap_or_default();
+                let active_build_result =
+                    transport::fetch_active_build(token_value.clone(), tenant_value.clone()).await;
+                let active_build_known = active_build_result.is_ok();
+                let active_build = active_build_result.ok().flatten();
                 let build_history =
                     transport::fetch_build_history(token_value, tenant_value, 10, 0)
                         .await
@@ -134,6 +121,7 @@ pub fn Modules() -> impl IntoView {
                     installed_modules,
                     tenant_modules,
                     active_build,
+                    active_build_known,
                     build_history,
                 })
             }
@@ -191,6 +179,7 @@ pub fn Modules() -> impl IntoView {
                                         installed_modules=data.installed_modules
                                         tenant_modules=data.tenant_modules
                                         active_build=data.active_build
+                                        active_build_known=data.active_build_known
                                         build_history=data.build_history
                                     />
                                 }.into_any()

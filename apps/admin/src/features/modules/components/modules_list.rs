@@ -5,7 +5,7 @@ use super::detail::json_editor::parse_scalar_input_value;
 use super::module_card::ModuleCard;
 use super::module_detail_panel::{ModuleDetailPanel, ModuleDetailPanelInput};
 use super::module_update_card::ModuleUpdateCard;
-use super::transition_control_card::TransitionControlCard;
+use super::transition_control_card::{TransitionAction, TransitionControlCard, transition_action_available};
 use crate::app::providers::enabled_modules::use_enabled_modules_context;
 use crate::entities::module::{
     BuildJob, InstalledModule, MarketplaceModule, ModuleCompositionSnapshot, ModuleInfo,
@@ -256,6 +256,45 @@ fn should_reset_settings_draft(
     !dirty || !matches!((previous, next), (Some(old), Some(new)) if old.0 == new.0)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum RecoveryCommandKind {
+    Retry,
+    Compensate,
+}
+
+type RecoveryCommands = HashMap<(String, RecoveryCommandKind), (i64, String)>;
+
+fn retained_recovery_command(
+    commands: &mut RecoveryCommands,
+    identity: (String, RecoveryCommandKind),
+    revision: i64,
+) -> (i64, String) {
+    commands
+        .entry(identity)
+        .or_insert_with(|| (revision, uuid::Uuid::new_v4().to_string()))
+        .clone()
+}
+
+fn merge_selected_transition(active: &mut Vec<ModuleTransitionCheckpointView>, selected: ModuleTransitionCheckpointView) {
+    let newer = active.iter().find(|item| item.operation_id == selected.operation_id && item.revision >= selected.revision).cloned();
+    active.retain(|item| item.operation_id != selected.operation_id);
+    active.insert(0, newer.unwrap_or(selected));
+}
+
+fn retained_command_key<K: Eq + std::hash::Hash>(keys: &mut HashMap<K, String>, identity: K) -> String {
+    keys.entry(identity).or_insert_with(|| uuid::Uuid::new_v4().to_string()).clone()
+}
+
+// Rollback's owner contract is operation + reason, not the UI observation revision.
+fn transition_command_identity(operation_id: String, observed_revision: i64, action: TransitionAction) -> (String, TransitionAction, Option<i64>) {
+    let revision = matches!(action, TransitionAction::Finalize).then_some(observed_revision);
+    (operation_id, action, revision)
+}
+
+fn admits_workspace_mutation(scope_current: bool, writing: bool, reconciling: bool) -> bool {
+    scope_current && !writing && !reconciling
+}
+
 fn accepts_module_refresh_response(
     requested_sequence: u64,
     current_sequence: Option<u64>,
@@ -462,6 +501,7 @@ pub fn ModulesList(
     installed_modules: Vec<InstalledModule>,
     tenant_modules: Vec<TenantModule>,
     active_build: Option<BuildJob>,
+    active_build_known: bool,
     build_history: Vec<BuildJob>,
 ) -> impl IntoView {
     let i18n = use_admin_locale();
@@ -473,6 +513,9 @@ pub fn ModulesList(
     let (installed_module_list, set_installed_module_list) = signal(installed_modules);
     let (tenant_module_list, set_tenant_module_list) = signal(tenant_modules);
     let (active_build_state, set_active_build_state) = signal(active_build);
+    let active_build_confirmed = RwSignal::new(active_build_known);
+    let registry_confirmed = RwSignal::new(true);
+    let tenant_reconciliation_required = RwSignal::new(false);
     let (build_history_state, set_build_history_state) = signal(build_history);
     let (selected_module_slug, set_selected_module_slug) = signal::<Option<String>>(None);
     let (selected_module_detail, set_selected_module_detail) =
@@ -558,92 +601,133 @@ pub fn ModulesList(
     let (active_transitions, set_active_transitions) =
         signal::<Vec<ModuleTransitionCheckpointView>>(Vec::new());
     let (transition_error, set_transition_error) = signal::<Option<String>>(None);
+    let transition_command_busy = RwSignal::new(false);
+    let transition_read_pending = RwSignal::new(false);
+    let transition_action_error = RwSignal::new(None::<String>);
+    let transition_keys = RwSignal::new(HashMap::<(String, TransitionAction, Option<i64>), String>::new());
+    let selected_transition = Signal::derive(move || {
+        let values = query.get();
+        values.get("op_id").or_else(|| values.get("operation_id"))
+    });
     let (transition_request, set_transition_request) = signal(0_u64);
     let (transition_scope, set_transition_scope) =
-        signal::<Option<(Option<String>, Option<String>)>>(None);
+        signal::<Option<(Option<String>, Option<String>, Option<String>)>>(None);
     let (retention_holds, set_retention_holds) = signal::<Vec<ModuleRetentionHoldView>>(vec![]);
     let (retention_error, set_retention_error) = signal::<Option<String>>(None);
     let (retention_scope, set_retention_scope) =
-        signal::<Option<(Option<String>, Option<String>)>>(None);
+        signal::<Option<(Option<String>, Option<String>, Option<String>)>>(None);
 
     let refresh_transition_state = move || {
-        let request = transition_request.get_untracked().wrapping_add(1);
+        let token_val = token.get_untracked();
+        let tenant_val = tenant.get_untracked();
+        let op_id_opt = selected_transition.get_untracked();
+        if !refresh_scope_current(&token_val, &tenant_val)
+            || transition_command_busy.try_get_untracked() != Some(false)
+        {
+            return;
+        }
+        let Some(request) = transition_request.try_get_untracked().and_then(|value| value.checked_add(1)) else {
+            return;
+        };
         set_transition_request.set(request);
-        let token_val = token.get();
-        let tenant_val = tenant.get();
-        let scope = (token_val.clone(), tenant_val.clone());
-        let query_map = query.get();
-        let op_id_opt = query_map
-            .get("op_id")
-            .or_else(|| query_map.get("operation_id"));
+        transition_read_pending.set(true);
+        let scope = (token_val.clone(), tenant_val.clone(), op_id_opt.clone());
 
         spawn_local(async move {
+            let current = || {
+                accepts_module_refresh_response(
+                    request, transition_request.try_get_untracked(),
+                    refresh_scope_current(&token_val, &tenant_val),
+                ) && selected_transition.try_get_untracked().as_ref() == Some(&op_id_opt)
+            };
+            if !current() {
+                return;
+            }
             let mut selection_error = None;
-            let selected = if let Some(op_id) = op_id_opt {
+            let selected = if let Some(op_id) = op_id_opt.clone() {
                 match transport::fetch_transition_checkpoint(
-                    token_val.clone(),
-                    tenant_val.clone(),
-                    op_id,
-                )
-                .await
-                {
-                    Ok(Some(checkpoint)) => Some(checkpoint),
-                    Ok(None) => {
-                        selection_error =
-                            Some("The selected transition was not found.".to_string());
+                    token_val.clone(), tenant_val.clone(), op_id.clone(),
+                ).await {
+                    Ok(Some(checkpoint)) if checkpoint.operation_id == op_id => Some(checkpoint),
+                    Ok(_) => {
+                        selection_error = Some("The selected transition was not found or did not match.".to_string());
                         None
                     }
                     Err(error) => {
-                        selection_error =
-                            Some(format!("Failed to load selected transition: {error}"));
+                        selection_error = Some(format!("Failed to load selected transition: {error}"));
                         None
                     }
                 }
             } else {
                 None
             };
-            let active_result =
-                transport::fetch_active_transitions(token_val.clone(), tenant_val.clone()).await;
-            if transition_request.get_untracked() != request {
+            if !current() {
+                return;
+            }
+            let active_result = transport::fetch_active_transitions(token_val.clone(), tenant_val.clone()).await;
+            if !current() {
                 return;
             }
             match active_result {
                 Ok(mut active) => {
                     if let Some(checkpoint) = selected {
-                        active.retain(|item| item.operation_id != checkpoint.operation_id);
-                        active.insert(0, checkpoint);
+                        merge_selected_transition(&mut active, checkpoint);
                     }
-                    set_active_transitions.set(active);
-                    set_transition_error.set(selection_error);
+                    if active_transitions.get_untracked() != active {
+                        set_active_transitions.set(active);
+                    }
+                    if transition_error.get_untracked() != selection_error {
+                        set_transition_error.set(selection_error);
+                    }
                 }
                 Err(error) => {
                     set_active_transitions.set(Vec::new());
-                    set_transition_error
-                        .set(Some(format!("Failed to load module transitions: {error}")));
+                    set_transition_error.set(Some(format!("Failed to load module transitions: {error}")));
                 }
             }
-            set_transition_scope.set(Some(scope.clone()));
+            if transition_scope.get_untracked().as_ref() != Some(&scope) {
+                set_transition_scope.set(Some(scope.clone()));
+            }
 
-            let holds_result = transport::fetch_retention_holds(token_val, tenant_val).await;
-            if transition_request.get_untracked() == request {
-                match holds_result {
-                    Ok(holds) => {
+            let holds_result = transport::fetch_retention_holds(token_val.clone(), tenant_val.clone()).await;
+            if !current() {
+                return;
+            }
+            match holds_result {
+                Ok(holds) => {
+                    if retention_holds.get_untracked() != holds {
                         set_retention_holds.set(holds);
+                    }
+                    if retention_error.get_untracked().is_some() {
                         set_retention_error.set(None);
                     }
-                    Err(error) => {
-                        set_retention_holds.set(Vec::new());
-                        set_retention_error
-                            .set(Some(format!("Failed to load retention holds: {error}")));
-                    }
                 }
+                Err(error) => {
+                    set_retention_holds.set(Vec::new());
+                    set_retention_error.set(Some(format!("Failed to load retention holds: {error}")));
+                }
+            }
+            if retention_scope.get_untracked().as_ref() != Some(&scope) {
                 set_retention_scope.set(Some(scope));
             }
+            transition_read_pending.set(false);
         });
     };
 
     Effect::new(move |_| {
+        let _scope = (refresh_scope.get(), token.get(), tenant.get(), selected_transition.get(), selected_tab.get());
         refresh_transition_state();
+    });
+
+    let transition_scope_visible = Signal::derive(move || {
+        let scope = refresh_scope.get();
+        scope.is_ready() && scope.generation == initial_scope_generation
+            && transition_scope.get() == Some((token.get(), tenant.get(), selected_transition.get()))
+    });
+    let retention_scope_visible = Signal::derive(move || {
+        let scope = refresh_scope.get();
+        scope.is_ready() && scope.generation == initial_scope_generation
+            && retention_scope.get() == Some((token.get(), tenant.get(), selected_transition.get()))
     });
 
     let push_build_job = move |build: BuildJob| {
@@ -765,7 +849,33 @@ pub fn ModulesList(
     };
     let (orchestration_request, set_orchestration_request) = signal(0_u64);
     let orchestration_pending = RwSignal::new(false);
+    // These callbacks share both the workspace projection and the form feedback.
+    // Serialize their admission synchronously, not via the rendered disabled state.
+    let mutation_busy = Signal::derive(move || {
+        loading_slug.get().is_some()
+            || platform_loading_slug.get().is_some()
+            || settings_loading_slug.get().is_some()
+            || recovery_action_operation_id.get().is_some()
+            || transition_command_busy.get()
+    });
+    let mutation_blocked = Signal::derive(move || {
+        mutation_busy.get() || orchestration_pending.get() || recovery_refreshing.get()
+            || !registry_confirmed.get() || tenant_reconciliation_required.get()
+    });
+    let can_start_mutation = move |token_value: &Option<String>, tenant_value: &Option<String>| {
+        admits_workspace_mutation(
+            refresh_scope_current(token_value, tenant_value),
+            mutation_busy.try_get_untracked() != Some(false),
+            orchestration_pending.try_get_untracked() != Some(false)
+                || recovery_refreshing.try_get_untracked() != Some(false)
+                || registry_confirmed.try_get_untracked() != Some(true)
+                || tenant_reconciliation_required.try_get_untracked() != Some(false),
+        )
+    };
     // The catalog has one publisher, shared by polling and explicit filter changes.
+    let platform_mutation_blocked = Signal::derive(move || {
+        mutation_blocked.get() || !active_build_confirmed.get() || active_build_state.get().is_some()
+    });
     let refresh_orchestration_state =
         move |token_value: Option<String>,
               tenant_value: Option<String>,
@@ -806,8 +916,34 @@ pub fn ModulesList(
                 if !response_is_current() {
                     return;
                 }
-                if let Ok(modules) = modules {
-                    set_module_list.set(modules);
+                match modules {
+                    Ok(modules) => {
+                        set_module_list.set(modules);
+                        registry_confirmed.set(true);
+                    }
+                    Err(error) => {
+                        registry_confirmed.set(false);
+                        set_form_state.set(FormState::with_form_error(format!(
+                            "Unable to confirm module registry: {error}. Writes are blocked until reconciliation succeeds."
+                        )));
+                    }
+                }
+                if tenant_reconciliation_required.get_untracked() {
+                    let tenant_modules = transport::fetch_tenant_modules(
+                        token_value.clone(), tenant_value.clone(),
+                    ).await;
+                    if !response_is_current() {
+                        return;
+                    }
+                    match transport::validated_tenant_modules(tenant_modules) {
+                        Ok(modules) => {
+                            set_tenant_module_list.set(modules);
+                            tenant_reconciliation_required.set(false);
+                        }
+                        Err(error) => set_form_state.set(FormState::with_form_error(format!(
+                            "Unable to reconcile tenant module settings: {error}. Writes remain blocked."
+                        ))),
+                    }
                 }
                 let installed_result =
                     transport::fetch_installed_modules(token_value.clone(), tenant_value.clone())
@@ -838,8 +974,12 @@ pub fn ModulesList(
                 if !response_is_current() {
                     return;
                 }
-                if let Ok(build) = build {
-                    set_active_build_state.set(build);
+                match build {
+                    Ok(build) => {
+                        set_active_build_state.set(build);
+                        active_build_confirmed.set(true);
+                    }
+                    Err(_) => active_build_confirmed.set(false),
                 }
                 let history =
                     transport::fetch_build_history(token_value.clone(), tenant_value.clone(), 10, 0)
@@ -853,6 +993,65 @@ pub fn ModulesList(
                 orchestration_pending.set(false);
             });
         };
+
+    let transition_action_blocked = Signal::derive(move || {
+        mutation_blocked.get() || transition_read_pending.get() || !transition_scope_visible.get()
+            || transition_error.get().is_some()
+    });
+    let on_transition_action = Callback::new(move |(operation_id, revision, action): (String, i64, TransitionAction)| {
+        let token_value = token.get_untracked();
+        let tenant_value = tenant.get_untracked();
+        if !can_start_mutation(&token_value, &tenant_value)
+            || transition_action_blocked.try_get_untracked() != Some(false)
+        {
+            return;
+        }
+        let valid = active_transitions.with_untracked(|items| items.iter().any(|item| {
+            item.operation_id == operation_id && item.revision == revision
+                && transition_action_available(item, &action)
+        }));
+        if !valid {
+            transition_action_error.set(Some("Transition checkpoint changed. Refresh and review before retrying.".to_string()));
+            return;
+        }
+        let identity = transition_command_identity(operation_id.clone(), revision, action.clone());
+        let Some(key) = transition_keys.try_update(|keys| {
+            retained_command_key(keys, identity.clone())
+        }) else {
+            return;
+        };
+        transition_command_busy.set(true);
+        set_success_message.set(None);
+        transition_action_error.set(None);
+        tenant_reconciliation_required.set(true);
+        spawn_local(async move {
+            if !refresh_scope_current(&token_value, &tenant_value) {
+                return;
+            }
+            let result = match action {
+                TransitionAction::Finalize => transport::finalize_module_transition(
+                    token_value.clone(), tenant_value.clone(), operation_id.clone(), revision, key,
+                ).await.map(|checkpoint| checkpoint.operation_id == operation_id && checkpoint.revision >= revision),
+                TransitionAction::Rollback(reason) => transport::rollback_module_transition(
+                    token_value.clone(), tenant_value.clone(), operation_id, reason, key,
+                ).await.map(|_| true),
+            };
+            if !refresh_scope_current(&token_value, &tenant_value) {
+                return;
+            }
+            match result {
+                Ok(true) => {
+                    transition_keys.update(|keys| { keys.remove(&identity); });
+                    set_success_message.set(Some("Transition command confirmed".to_string()));
+                }
+                Ok(false) => transition_action_error.set(Some("Transition receipt did not match the command; reconciling owner state.".to_string())),
+                Err(error) => transition_action_error.set(Some(format!("Transition outcome not confirmed: {error}. Review the owner checkpoint before retrying."))),
+            }
+            refresh_orchestration_state(token_value, tenant_value, applied_catalog_filters.get_untracked(), true);
+            transition_command_busy.set(false);
+            refresh_transition_state();
+        });
+    });
 
     let recovery_request = RwSignal::new(0_u64);
     let refresh_module_recovery_plans =
@@ -938,6 +1137,12 @@ pub fn ModulesList(
                 socket.set_value(None);
                 return;
             }
+            if selected_tab.try_get_untracked() == Some(ModulesTab::Updates)
+                && transition_read_pending.try_get_untracked() == Some(false)
+                && mutation_busy.try_get_untracked() == Some(false)
+            {
+                refresh_transition_state();
+            }
             let tick = (ticks.get_value() + 1) % 6;
             ticks.set_value(tick);
             socket.update_value(|slot| {
@@ -971,7 +1176,8 @@ pub fn ModulesList(
                 active,
                 hint_pending.get_value(),
                 tick == 0,
-                orchestration_pending.try_get_untracked() != Some(false),
+                orchestration_pending.try_get_untracked() != Some(false)
+                    || mutation_busy.try_get_untracked() != Some(false),
             ) {
                 hint_pending.set_value(false);
                 refresh_orchestration_state(
@@ -1002,8 +1208,14 @@ pub fn ModulesList(
         }
     });
 
+    let lifecycle_command_keys = RwSignal::new(HashMap::<(String, String, i64, String), String>::new());
     let module_list_for_toggle = module_list;
     let on_toggle = Callback::new(move |(slug, enabled): (String, bool)| {
+        let token_val = token.get_untracked();
+        let tenant_val = tenant.get_untracked();
+        if !can_start_mutation(&token_val, &tenant_val) {
+            return;
+        }
         let Some(expected_revision) = module_list_for_toggle
             .get_untracked()
             .into_iter()
@@ -1016,15 +1228,22 @@ pub fn ModulesList(
             return;
         };
         let slug_clone = slug.clone();
-        let idempotency_key = uuid::Uuid::new_v4().to_string();
+        let identity = ("toggle".to_string(), slug.clone(), expected_revision, enabled.to_string());
+        let Some(idempotency_key) = lifecycle_command_keys.try_update(|keys| {
+            retained_command_key(keys, identity.clone())
+        }) else {
+            return;
+        };
+        tenant_reconciliation_required.set(true);
         set_loading_slug.set(Some(slug.clone()));
         set_form_state.set(FormState::idle());
         set_success_message.set(None);
-        let token_val = token.get();
-        let tenant_val = tenant.get();
         spawn_local(async move {
+            if !refresh_scope_current(&token_val, &tenant_val) {
+                return;
+            }
             set_form_state.set(FormState::submitting());
-            match transport::toggle_module(
+            let result = transport::toggle_module(
                 slug_clone.clone(),
                 enabled,
                 expected_revision,
@@ -1032,9 +1251,19 @@ pub fn ModulesList(
                 token_val.clone(),
                 tenant_val.clone(),
             )
-            .await
-            {
+            .await;
+            if !refresh_scope_current(&token_val, &tenant_val) {
+                return;
+            }
+            match result {
+                Ok(result) if result.module_slug != slug_clone => {
+                    set_form_state.set(FormState::with_form_error(
+                        "Toggle response did not match the requested module; reconciling owner state.".to_string(),
+                    ));
+                }
                 Ok(result) => {
+                lifecycle_command_keys.update(|keys| { keys.remove(&identity); });
+                    set_form_state.set(FormState::idle());
                     set_tenant_module_list.update(|modules: &mut Vec<TenantModule>| {
                         let module = TenantModule {
                             module_slug: result.module_slug.clone(),
@@ -1046,18 +1275,14 @@ pub fn ModulesList(
                             .iter_mut()
                             .find(|existing| existing.module_slug == module.module_slug)
                         {
-                            *existing = module;
+                            if module.revision > existing.revision {
+                                *existing = module;
+                            }
                         } else {
                             modules.push(module);
                             modules.sort_by(|left, right| left.module_slug.cmp(&right.module_slug));
                         }
                     });
-                    refresh_orchestration_state(
-                        token_val,
-                        tenant_val,
-                        applied_catalog_filters.get(),
-                        true,
-                    );
                     let status = if result.enabled {
                         i18n.translate("modules.toast.enabled")
                     } else {
@@ -1065,21 +1290,41 @@ pub fn ModulesList(
                     };
                     set_success_message.set(Some(status.to_string()));
                 }
-                Err(err) => set_form_state.set(FormState::with_form_error(format!("{}", err))),
+                Err(err) => {
+                    set_form_state.set(FormState::with_form_error(format!(
+                        "Operation outcome not confirmed: {err}. Review the refreshed owner state before submitting another command."
+                    )));
+                }
             }
+            refresh_orchestration_state(
+                token_val.clone(),
+                tenant_val.clone(),
+                applied_catalog_filters.get_untracked(),
+                true,
+            );
+            refresh_module_recovery_plans(token_val, tenant_val);
             set_loading_slug.set(None);
         });
     });
 
     let on_refresh_recovery_plans = Callback::new(move |_| {
-        let token_value = token.get();
+        if mutation_blocked.try_get_untracked() != Some(false) {
+            return;
+        }
+        let token_value = token.get_untracked();
         let tenant_value = tenant.get();
         refresh_module_recovery_plans(token_value, tenant_value);
     });
 
+    let recovery_commands = RwSignal::new(RecoveryCommands::new());
     let module_list_for_retry = module_list;
     let failed_recovery_plans_for_retry = failed_recovery_plans;
     let on_retry_recovery = Callback::new(move |operation_id: String| {
+        let token_val = token.get_untracked();
+        let tenant_val = tenant.get_untracked();
+        if !can_start_mutation(&token_val, &tenant_val) {
+            return;
+        }
         let Some(module_slug) = failed_recovery_plans_for_retry
             .get_untracked()
             .into_iter()
@@ -1103,24 +1348,38 @@ pub fn ModulesList(
             ));
             return;
         };
-        let token_val = token.get();
-        let tenant_val = tenant.get();
         let operation_id_for_call = operation_id.clone();
-        let idempotency_key = uuid::Uuid::new_v4().to_string();
+        let command_id = (operation_id.clone(), RecoveryCommandKind::Retry);
+        let Some((expected_revision, idempotency_key)) = recovery_commands.try_update(|commands| {
+            retained_recovery_command(commands, command_id.clone(), expected_revision)
+        }) else {
+            return;
+        };
         set_form_state.set(FormState::idle());
         set_success_message.set(None);
+        tenant_reconciliation_required.set(true);
         set_recovery_action_operation_id.set(Some(operation_id.clone()));
         spawn_local(async move {
-            match transport::retry_failed_module_operation_post_hook(
+            if !refresh_scope_current(&token_val, &tenant_val) {
+                return;
+            }
+            let result = transport::retry_failed_module_operation_post_hook(
                 operation_id_for_call.clone(),
                 idempotency_key,
                 expected_revision,
                 token_val.clone(),
                 tenant_val.clone(),
             )
-            .await
-            {
+            .await;
+            if !refresh_scope_current(&token_val, &tenant_val) {
+                return;
+            }
+            match result {
                 Ok(plan) => {
+                    set_form_state.set(FormState::idle());
+                    recovery_commands.update(|commands| {
+                        commands.remove(&command_id);
+                    });
                     set_failed_recovery_plans.update(|plans| {
                         plans.retain(|existing| existing.operation_id != plan.operation_id);
                         if plan.retryable {
@@ -1131,10 +1390,20 @@ pub fn ModulesList(
                         "Recovery retry processed for {}",
                         plan.module_slug
                     )));
-                    refresh_module_recovery_plans(token_val, tenant_val);
                 }
-                Err(err) => set_form_state.set(FormState::with_form_error(format!("{}", err))),
+                Err(err) => {
+                    set_form_state.set(FormState::with_form_error(format!(
+                        "Operation outcome not confirmed: {err}. Review the refreshed owner state before submitting another command."
+                    )));
+                }
             }
+            refresh_orchestration_state(
+                token_val.clone(),
+                tenant_val.clone(),
+                applied_catalog_filters.get_untracked(),
+                true,
+            );
+            refresh_module_recovery_plans(token_val, tenant_val);
             set_recovery_action_operation_id.set(None);
         });
     });
@@ -1142,6 +1411,11 @@ pub fn ModulesList(
     let module_list_for_compensation = module_list;
     let failed_recovery_plans_for_compensation = failed_recovery_plans;
     let on_compensate_recovery = Callback::new(move |operation_id: String| {
+        let token_val = token.get_untracked();
+        let tenant_val = tenant.get_untracked();
+        if !can_start_mutation(&token_val, &tenant_val) {
+            return;
+        }
         let Some(module_slug) = failed_recovery_plans_for_compensation
             .get_untracked()
             .into_iter()
@@ -1169,77 +1443,119 @@ pub fn ModulesList(
             ));
             return;
         };
-        let token_val = token.get();
-        let tenant_val = tenant.get();
         let operation_id_for_call = operation_id.clone();
-        let idempotency_key = uuid::Uuid::new_v4().to_string();
+        let command_id = (operation_id.clone(), RecoveryCommandKind::Compensate);
+        let Some((expected_revision, idempotency_key)) = recovery_commands.try_update(|commands| {
+            retained_recovery_command(commands, command_id.clone(), expected_revision)
+        }) else {
+            return;
+        };
         set_form_state.set(FormState::idle());
         set_success_message.set(None);
+        tenant_reconciliation_required.set(true);
         set_recovery_action_operation_id.set(Some(operation_id.clone()));
         spawn_local(async move {
-            match transport::compensate_failed_module_operation(
+            if !refresh_scope_current(&token_val, &tenant_val) {
+                return;
+            }
+            let result = transport::compensate_failed_module_operation(
                 operation_id_for_call.clone(),
                 idempotency_key,
                 expected_revision,
                 token_val.clone(),
                 tenant_val.clone(),
             )
-            .await
-            {
+            .await;
+            if !refresh_scope_current(&token_val, &tenant_val) {
+                return;
+            }
+            match result {
+                Ok(module) if module.module_slug != module_slug => {
+                    set_form_state.set(FormState::with_form_error(
+                        "Compensation response did not match the requested module.".to_string(),
+                    ));
+                }
                 Ok(module) => {
+                    set_form_state.set(FormState::idle());
+                    recovery_commands.update(|commands| {
+                        commands.remove(&command_id);
+                    });
                     set_tenant_module_list.update(|modules: &mut Vec<TenantModule>| {
                         if let Some(existing) = modules
                             .iter_mut()
                             .find(|existing| existing.module_slug == module.module_slug)
                         {
-                            *existing = module.clone();
+                            if module.revision > existing.revision {
+                                *existing = module.clone();
+                            }
                         } else {
                             modules.push(module.clone());
                             modules.sort_by(|left, right| left.module_slug.cmp(&right.module_slug));
                         }
                     });
-                    refresh_orchestration_state(
-                        token_val.clone(),
-                        tenant_val.clone(),
-                        applied_catalog_filters.get(),
-                        true,
-                    );
                     set_success_message.set(Some(format!(
                         "Compensation applied for {}",
                         module.module_slug
                     )));
-                    refresh_module_recovery_plans(token_val, tenant_val);
                 }
-                Err(err) => set_form_state.set(FormState::with_form_error(format!("{}", err))),
+                Err(err) => {
+                    set_form_state.set(FormState::with_form_error(format!(
+                        "Operation outcome not confirmed: {err}. Review the refreshed owner state before submitting another command."
+                    )));
+                }
             }
+            refresh_orchestration_state(
+                token_val.clone(),
+                tenant_val.clone(),
+                applied_catalog_filters.get_untracked(),
+                true,
+            );
+            refresh_module_recovery_plans(token_val, tenant_val);
             set_recovery_action_operation_id.set(None);
         });
     });
 
     let commit_install = Callback::new(
         move |(slug, version, expected_revision): (String, String, i64)| {
+            let token_val = token.get_untracked();
+            let tenant_val = tenant.get_untracked();
+            if !can_start_mutation(&token_val, &tenant_val) {
+                return;
+            }
+            if expected_revision <= 0 || platform_mutation_blocked.try_get_untracked() != Some(false) {
+                return;
+            }
             let slug_clone = slug.clone();
             set_platform_loading_slug.set(Some(slug.clone()));
             set_form_state.set(FormState::idle());
             set_success_message.set(None);
-            let idempotency_key = uuid::Uuid::new_v4().to_string();
-            let token_val = token.get();
-            let tenant_val = tenant.get();
-            let refresh_token = token_val.clone();
-            let refresh_tenant = tenant_val.clone();
+            let identity = ("install".to_string(), slug.clone(), expected_revision, version.clone());
+            let Some(idempotency_key) = lifecycle_command_keys.try_update(|keys| {
+                retained_command_key(keys, identity.clone())
+            }) else {
+                return;
+            };
             spawn_local(async move {
+                if !refresh_scope_current(&token_val, &tenant_val) {
+                    return;
+                }
                 set_form_state.set(FormState::submitting());
-                match transport::install_module(
+                let result = transport::install_module(
                     slug_clone.clone(),
                     version,
                     expected_revision,
                     idempotency_key,
-                    token_val,
-                    tenant_val,
+                    token_val.clone(),
+                    tenant_val.clone(),
                 )
-                .await
-                {
+                .await;
+                if !refresh_scope_current(&token_val, &tenant_val) {
+                    return;
+                }
+                match result {
                     Ok(build) => {
+                    lifecycle_command_keys.update(|keys| { keys.remove(&identity); });
+                        set_form_state.set(FormState::idle());
                         let candidate = is_candidate_build(&build);
                         if !candidate {
                             set_composition_revision.set(Some(build.manifest_revision));
@@ -1251,41 +1567,62 @@ pub fn ModulesList(
                     } else {
                         format!("Install queued for {slug_clone}")
                     }));
-                        refresh_orchestration_state(
-                            refresh_token,
-                            refresh_tenant,
-                            applied_catalog_filters.get(),
-                            true,
-                        );
                     }
-                    Err(err) => set_form_state.set(FormState::with_form_error(format!("{}", err))),
+                    Err(err) => {
+                        set_form_state.set(FormState::with_form_error(format!(
+                            "Operation outcome not confirmed: {err}. Review the refreshed owner state before submitting another command."
+                        )));
+                    }
                 }
+                refresh_orchestration_state(
+                    token_val.clone(),
+                    tenant_val.clone(),
+                    applied_catalog_filters.get_untracked(),
+                    true,
+                );
                 set_platform_loading_slug.set(None);
             });
         },
     );
     let commit_uninstall = Callback::new(move |(slug, expected_revision): (String, i64)| {
+        let token_val = token.get_untracked();
+        let tenant_val = tenant.get_untracked();
+        if !can_start_mutation(&token_val, &tenant_val) {
+            return;
+        }
+        if expected_revision <= 0 || platform_mutation_blocked.try_get_untracked() != Some(false) {
+            return;
+        }
         let slug_clone = slug.clone();
         set_platform_loading_slug.set(Some(slug.clone()));
         set_form_state.set(FormState::idle());
         set_success_message.set(None);
-        let idempotency_key = uuid::Uuid::new_v4().to_string();
-        let token_val = token.get();
-        let tenant_val = tenant.get();
-        let refresh_token = token_val.clone();
-        let refresh_tenant = tenant_val.clone();
+        let identity = ("uninstall".to_string(), slug.clone(), expected_revision, String::new());
+        let Some(idempotency_key) = lifecycle_command_keys.try_update(|keys| {
+            retained_command_key(keys, identity.clone())
+        }) else {
+            return;
+        };
         spawn_local(async move {
+            if !refresh_scope_current(&token_val, &tenant_val) {
+                return;
+            }
             set_form_state.set(FormState::submitting());
-            match transport::uninstall_module(
+            let result = transport::uninstall_module(
                 slug_clone.clone(),
                 expected_revision,
                 idempotency_key,
-                token_val,
-                tenant_val,
+                token_val.clone(),
+                tenant_val.clone(),
             )
-            .await
-            {
+            .await;
+            if !refresh_scope_current(&token_val, &tenant_val) {
+                return;
+            }
+            match result {
                 Ok(build) => {
+                lifecycle_command_keys.update(|keys| { keys.remove(&identity); });
+                    set_form_state.set(FormState::idle());
                     let candidate = is_candidate_build(&build);
                     if !candidate {
                         set_composition_revision.set(Some(build.manifest_revision));
@@ -1296,15 +1633,19 @@ pub fn ModulesList(
                     } else {
                         format!("Uninstall queued for {slug_clone}")
                     }));
-                    refresh_orchestration_state(
-                        refresh_token,
-                        refresh_tenant,
-                        applied_catalog_filters.get(),
-                        true,
-                    );
                 }
-                Err(err) => set_form_state.set(FormState::with_form_error(format!("{}", err))),
+                Err(err) => {
+                    set_form_state.set(FormState::with_form_error(format!(
+                        "Operation outcome not confirmed: {err}. Review the refreshed owner state before submitting another command."
+                    )));
+                }
             }
+            refresh_orchestration_state(
+                token_val.clone(),
+                tenant_val.clone(),
+                applied_catalog_filters.get_untracked(),
+                true,
+            );
             set_platform_loading_slug.set(None);
         });
     });
@@ -1313,7 +1654,7 @@ pub fn ModulesList(
     let preview_auth_scope = RwSignal::new(None);
     // Discard the preview when the operator's auth scope changes.
     Effect::new(move |_| {
-        let _scope = (token.get(), tenant.get());
+        let _scope = (refresh_scope.get(), token.get(), tenant.get());
         pending_composition_change.set(None);
     });
     let request_dependency_preview = Callback::new(move |change: CompositionChange| {
@@ -1323,6 +1664,11 @@ pub fn ModulesList(
         let version = change.version();
         let auth = token.get_untracked();
         let tenant_slug = tenant.get_untracked();
+        if !can_start_mutation(&auth, &tenant_slug)
+            || platform_mutation_blocked.try_get_untracked() != Some(false)
+        {
+            return;
+        }
         preview_auth_scope.set(Some((auth.clone(), tenant_slug.clone())));
         pending_composition_change.set(Some(PendingCompositionChange {
             id,
@@ -1339,7 +1685,7 @@ pub fn ModulesList(
             )
             .await
             .map_err(|error| error.to_string());
-            if token.get_untracked() == auth && tenant.get_untracked() == tenant_slug {
+            if refresh_scope_current(&auth, &tenant_slug) {
                 pending_composition_change.update(|current| {
                     if let Some(current) = current.as_mut().filter(|current| current.id == id) {
                         current.result = Some(result);
@@ -1356,16 +1702,16 @@ pub fn ModulesList(
     });
     let confirm_dependency_preview = Callback::new(move |()| {
         let scope = (token.get_untracked(), tenant.get_untracked());
-        if !preview_auth_scope.with_untracked(|current| current.as_ref() == Some(&scope))
-            || active_build_state.get_untracked().is_some()
-            || platform_loading_slug.get_untracked().is_some()
+        if !can_start_mutation(&scope.0, &scope.1)
+            || !preview_auth_scope.with_untracked(|current| current.as_ref() == Some(&scope))
+            || platform_mutation_blocked.try_get_untracked() != Some(false)
         {
             return;
         }
         let Some(preview) = pending_composition_change.get_untracked() else {
             return;
         };
-        let Some(revision) = preview.revision_to_confirm() else {
+        let Some(revision) = preview.revision_to_confirm().filter(|revision| *revision > 0) else {
             return;
         };
         pending_composition_change.set(None);
@@ -1378,11 +1724,19 @@ pub fn ModulesList(
     });
 
     let on_upgrade = Callback::new(move |(slug, version): (String, String)| {
+        let token_val = token.get_untracked();
+        let tenant_val = tenant.get_untracked();
+        if !can_start_mutation(&token_val, &tenant_val) {
+            return;
+        }
+        if platform_mutation_blocked.try_get_untracked() != Some(false) {
+            return;
+        }
         let slug_clone = slug.clone();
         set_platform_loading_slug.set(Some(slug.clone()));
         set_form_state.set(FormState::idle());
         set_success_message.set(None);
-        let Some(expected_revision) = composition_revision.get_untracked() else {
+        let Some(expected_revision) = composition_revision.get_untracked().filter(|revision| *revision > 0) else {
             set_form_state.set(FormState::with_form_error(
                 "The platform composition revision is unavailable. Refresh and try again."
                     .to_string(),
@@ -1390,36 +1744,49 @@ pub fn ModulesList(
             set_platform_loading_slug.set(None);
             return;
         };
-        let idempotency_key = uuid::Uuid::new_v4().to_string();
-        let token_val = token.get();
-        let tenant_val = tenant.get();
-        let refresh_token = token_val.clone();
-        let refresh_tenant = tenant_val.clone();
+        let identity = ("upgrade".to_string(), slug.clone(), expected_revision, version.clone());
+        let Some(idempotency_key) = lifecycle_command_keys.try_update(|keys| {
+            retained_command_key(keys, identity.clone())
+        }) else {
+            return;
+        };
         spawn_local(async move {
+            if !refresh_scope_current(&token_val, &tenant_val) {
+                return;
+            }
             set_form_state.set(FormState::submitting());
-            match transport::upgrade_module(
+            let result = transport::upgrade_module(
                 slug_clone.clone(),
                 version,
                 expected_revision,
                 idempotency_key,
-                token_val,
-                tenant_val,
+                token_val.clone(),
+                tenant_val.clone(),
             )
-            .await
-            {
+            .await;
+            if !refresh_scope_current(&token_val, &tenant_val) {
+                return;
+            }
+            match result {
                 Ok(build) => {
+                lifecycle_command_keys.update(|keys| { keys.remove(&identity); });
+                    set_form_state.set(FormState::idle());
                     set_composition_revision.set(Some(build.manifest_revision));
                     push_build_job(build);
                     set_success_message.set(Some(format!("Upgrade queued for {}", slug_clone)));
-                    refresh_orchestration_state(
-                        refresh_token,
-                        refresh_tenant,
-                        applied_catalog_filters.get(),
-                        true,
-                    );
                 }
-                Err(err) => set_form_state.set(FormState::with_form_error(format!("{}", err))),
+                Err(err) => {
+                    set_form_state.set(FormState::with_form_error(format!(
+                        "Operation outcome not confirmed: {err}. Review the refreshed owner state before submitting another command."
+                    )));
+                }
             }
+            refresh_orchestration_state(
+                token_val.clone(),
+                tenant_val.clone(),
+                applied_catalog_filters.get_untracked(),
+                true,
+            );
             set_platform_loading_slug.set(None);
         });
     });
@@ -1483,6 +1850,7 @@ pub fn ModulesList(
         let scope = auth_for_edit.client_scope();
         if !scope.is_ready()
             || scope.generation != initial_scope_generation
+            || mutation_blocked.get()
             || settings_snapshot_invalid.get()
             || !settings_draft_current.get()
             || module_detail_loading.get()
@@ -1584,6 +1952,11 @@ pub fn ModulesList(
         set_settings_draft_scope.set(Some((slug, tenant_module, schema)));
     });
     let on_save_settings = Callback::new(move |_| {
+        let token_val = token.get_untracked();
+        let tenant_val = tenant.get_untracked();
+        if !can_start_mutation(&token_val, &tenant_val) {
+            return;
+        }
         let Some(slug) = selected_module_slug.get() else {
             return;
         };
@@ -1628,8 +2001,6 @@ pub fn ModulesList(
 
         set_form_state.set(FormState::idle());
         set_success_message.set(None);
-        let token_val = token.get();
-        let tenant_val = tenant.get();
         let settings_payload = if schema_supports_generated_form(&schema) {
             let initial_draft = match build_settings_form_draft(&schema, tenant_module.as_ref()) {
                 Ok(draft) => draft,
@@ -1659,23 +2030,30 @@ pub fn ModulesList(
             fields: module_settings_form_draft.get_untracked(),
         };
         let auth_for_response = auth_for_save.clone();
+        tenant_reconciliation_required.set(true);
         set_settings_loading_slug.set(Some(slug.clone()));
         spawn_local(async move {
+            if !refresh_scope_current(&token_val, &tenant_val) {
+                return;
+            }
             set_form_state.set(FormState::submitting());
             let result = transport::update_module_settings(
                 slug.clone(),
                 settings_payload,
                 expected_revision,
                 uuid::Uuid::new_v4().to_string(),
-                token_val,
-                tenant_val,
+                token_val.clone(),
+                tenant_val.clone(),
             )
             .await;
             let response_scope = auth_for_response.client_scope_untracked();
             let Some(selected_slug) = selected_module_slug.try_get_untracked() else {
                 return;
             };
-            if !response_scope.is_ready() || response_scope.generation != initial_scope_generation {
+            if !response_scope.is_ready()
+                || response_scope.generation != initial_scope_generation
+                || !refresh_scope_current(&token_val, &tenant_val)
+            {
                 return;
             }
             let still_selected = selected_slug.as_deref() == Some(slug.as_str());
@@ -1768,10 +2146,15 @@ pub fn ModulesList(
                     set_form_state.set(FormState::idle());
                 }
                 Err(err) if still_selected => {
-                    set_form_state.set(FormState::with_form_error(format!("{}", err)))
+                    set_form_state.set(FormState::with_form_error(format!(
+                        "Settings outcome not confirmed: {err}. Review the refreshed owner snapshot before submitting again."
+                    )))
                 }
                 Err(_) => set_form_state.set(FormState::idle()),
             }
+            refresh_orchestration_state(
+                token_val, tenant_val, applied_catalog_filters.get_untracked(), true,
+            );
             set_settings_loading_slug.set(None);
         });
     });
@@ -1956,9 +2339,12 @@ pub fn ModulesList(
 
     view! {
         <div class="space-y-8">
+            <Show when=move || !active_build_confirmed.get()>
+                <p role="status" class="text-sm text-muted-foreground">"Active build state is unconfirmed. Platform composition commands are disabled until the owner responds."</p>
+            </Show>
             <CompositionDependencyDialog
                 pending=pending_composition_change
-                busy=Signal::derive(move || active_build_state.get().is_some() || platform_loading_slug.get().is_some())
+                busy=platform_mutation_blocked
                 on_confirm=confirm_dependency_preview
             />
             <div class="rounded-xl border border-border bg-card p-6 shadow-sm">
@@ -1997,7 +2383,7 @@ pub fn ModulesList(
                     <button
                         type="button"
                         class="inline-flex items-center justify-center rounded-md border border-border bg-background px-3 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-50"
-                        disabled=move || recovery_refreshing.get()
+                        disabled=move || mutation_blocked.get()
                         on:click=move |_| on_refresh_recovery_plans.run(())
                     >
                         {move || if recovery_refreshing.get() { "Refreshing..." } else { "Refresh recovery" }}
@@ -2014,7 +2400,6 @@ pub fn ModulesList(
                             let operation_id = StoredValue::new(plan.operation_id.clone());
                             let operation_id_for_retry = operation_id;
                             let operation_id_for_compensate = operation_id;
-                            let operation_id_for_loading = operation_id;
                             let module_slug = plan.module_slug.clone();
                             let requested_state = if plan.requested_enabled { "enable" } else { "disable" };
                             let summary = recovery_plan_summary(&plan);
@@ -2045,7 +2430,7 @@ pub fn ModulesList(
                                             <button
                                                 type="button"
                                                 class="inline-flex items-center justify-center rounded-md border border-border bg-background px-3 py-2 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-50"
-                                                disabled=move || recovery_action_operation_id.get().as_deref() == Some(operation_id_for_loading.get_value().as_str()) || !retryable
+                                                disabled=move || mutation_blocked.get() || !retryable
                                                 on:click=move |_| on_retry_recovery.run(operation_id_for_retry.get_value())
                                             >
                                                 "Retry"
@@ -2053,7 +2438,7 @@ pub fn ModulesList(
                                             <button
                                                 type="button"
                                                 class="inline-flex items-center justify-center rounded-md bg-primary px-3 py-2 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-50"
-                                                disabled=move || recovery_action_operation_id.get().as_deref() == Some(operation_id.get_value().as_str()) || !compensatable
+                                                disabled=move || mutation_blocked.get() || !compensatable
                                                 on:click=move |_| on_compensate_recovery.run(operation_id_for_compensate.get_value())
                                             >
                                                 "Compensate"
@@ -2390,7 +2775,7 @@ pub fn ModulesList(
                                     let platform_version = Signal::derive(move || installed_module_list.get().iter().find(|item| item.slug == slug_for_version).and_then(|item| item.version.clone()));
                                     let recommended_version = Signal::derive(move || Some(recommended.clone()));
                                     let catalog_module = catalog_for_slug(&slug_for_catalog);
-                                    view! { <ModuleCard module=module system_module=true catalog_module=catalog_module tenant_loading=tenant_loading platform_loading=platform_loading platform_installed=Signal::derive(|| true) platform_busy=Signal::derive(move || active_build_state.get().is_some()) platform_version=platform_version recommended_version=recommended_version on_inspect=Some(on_inspect) /> }
+                                    view! { <ModuleCard module=module system_module=true catalog_module=catalog_module tenant_loading=tenant_loading workspace_busy=mutation_blocked platform_loading=platform_loading platform_installed=Signal::derive(|| true) platform_busy=platform_mutation_blocked platform_version=platform_version recommended_version=recommended_version on_inspect=Some(on_inspect) /> }
                                 }).collect_view()}
                             </div>
                         </div>
@@ -2411,7 +2796,7 @@ pub fn ModulesList(
                                         let platform_version = Signal::derive(move || installed_module_list.get().iter().find(|item| item.slug == slug_for_version).and_then(|item| item.version.clone()));
                                         let recommended_version = Signal::derive(move || Some(recommended.clone()));
                                         let catalog_module = catalog_for_slug(&slug_for_catalog);
-                                        view! { <ModuleCard module=module catalog_module=catalog_module tenant_loading=tenant_loading platform_loading=platform_loading platform_installed=platform_installed platform_busy=Signal::derive(move || active_build_state.get().is_some()) platform_version=platform_version recommended_version=recommended_version on_toggle=Some(on_toggle) on_inspect=Some(on_inspect) on_uninstall=Some(on_uninstall) /> }
+                                        view! { <ModuleCard module=module catalog_module=catalog_module tenant_loading=tenant_loading workspace_busy=mutation_blocked platform_loading=platform_loading platform_installed=platform_installed platform_busy=platform_mutation_blocked platform_version=platform_version recommended_version=recommended_version on_toggle=Some(on_toggle) on_inspect=Some(on_inspect) on_uninstall=Some(on_uninstall) /> }
                                     }).collect_view()}
                                 </div>
                             </Show>
@@ -2456,7 +2841,7 @@ pub fn ModulesList(
                                     let tenant_loading = Signal::derive(move || loading_slug.get().as_deref() == Some(&slug_for_loading));
                                     let platform_loading = Signal::derive(move || platform_loading_slug.get().as_deref() == Some(&slug));
                                     let recommended_version = Signal::derive(move || Some(recommended.clone()));
-                                    view! { <ModuleCard module=module_info catalog_module=Some(module.clone()) tenant_loading=tenant_loading platform_loading=platform_loading platform_installed=Signal::derive(|| false) platform_busy=Signal::derive(move || active_build_state.get().is_some()) platform_version=Signal::derive(|| None) recommended_version=recommended_version on_install=Some(on_install) on_inspect=Some(on_inspect) /> }
+                                    view! { <ModuleCard module=module_info catalog_module=Some(module.clone()) tenant_loading=tenant_loading workspace_busy=mutation_blocked platform_loading=platform_loading platform_installed=Signal::derive(|| false) platform_busy=platform_mutation_blocked platform_version=Signal::derive(|| None) recommended_version=recommended_version on_install=Some(on_install) on_inspect=Some(on_inspect) /> }
                                 }).collect_view()}
                             </div>
                         </Show>
@@ -2466,32 +2851,40 @@ pub fn ModulesList(
                     <div class="space-y-6">
                         <div class="rounded-xl border border-border bg-card p-6 shadow-sm"><div class="space-y-2"><h3 class="text-base font-semibold text-card-foreground">"Versioned updates"</h3><p class="text-sm text-muted-foreground">"Only modules with an explicit installed version and a newer registry version appear here."</p></div></div>
 
-                        {move || (transition_scope.get() == Some((token.get(), tenant.get()))).then(|| transition_error.get()).flatten().map(|message| view! {
+                        <button type="button" class="rounded-md border border-border px-3 py-2 text-sm disabled:opacity-50"
+                            disabled=move || transition_command_busy.get() || transition_read_pending.get()
+                            on:click=move |_| refresh_transition_state()>
+                            "Refresh transitions"
+                        </button>
+                        {move || transition_scope_visible.get().then(|| transition_action_error.get()).flatten().map(|message| view! {
+                            <p role="alert" class="text-destructive text-sm">{message}</p>
+                        })}
+                        {move || (transition_scope_visible.get()).then(|| transition_error.get()).flatten().map(|message| view! {
                             <div role="alert" class="text-destructive text-sm">{message}</div>
                         })}
-                        {move || (retention_scope.get() == Some((token.get(), tenant.get()))).then(|| retention_error.get()).flatten().map(|message| view! {
+                        {move || (retention_scope_visible.get()).then(|| retention_error.get()).flatten().map(|message| view! {
                             <div role="alert" class="text-destructive text-sm">{message}</div>
                         })}
                         {move || {
-                            let transitions = if transition_scope.get() == Some((token.get(), tenant.get())) {
+                            let transitions = if transition_scope_visible.get() {
                                 active_transitions.get()
                             } else {
                                 Vec::new()
                             };
                             transitions.into_iter().map(|checkpoint| {
-                                let refresh = refresh_transition_state;
                                 view! {
                                     <TransitionControlCard
                                         checkpoint=checkpoint
-                                        retention_holds=if retention_scope.get() == Some((token.get(), tenant.get())) { retention_holds.get() } else { Vec::new() }
-                                        retention_holds_available=retention_scope.get() == Some((token.get(), tenant.get())) && retention_error.get().is_none()
-                                        on_refresh=Callback::new(move |()| refresh())
+                                        retention_holds=if retention_scope_visible.get() { retention_holds.get() } else { Vec::new() }
+                                        retention_holds_available=retention_scope_visible.get() && retention_error.get().is_none()
+                                        is_busy=transition_action_blocked
+                                        on_action=on_transition_action
                                     />
                                 }
                             }).collect_view()
                         }}
 
-                        {move || if transition_scope.get() == Some((token.get(), tenant.get())) && retention_scope.get() == Some((token.get(), tenant.get())) && active_transitions.get().is_empty() && !retention_holds.get().is_empty() {
+                        {move || if transition_scope_visible.get() && retention_scope_visible.get() && active_transitions.get().is_empty() && !retention_holds.get().is_empty() {
                             Some(view! {
                                 <div class="rounded-xl border border-border bg-card p-6 shadow-sm">
                                     <h4 class="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-3">
@@ -2518,7 +2911,7 @@ pub fn ModulesList(
                                 {move || update_candidates().into_iter().map(|(module, installed_module)| {
                                     let slug = module.slug.clone();
                                     let platform_loading = Signal::derive(move || platform_loading_slug.get().as_deref() == Some(&slug));
-                                    view! { <ModuleUpdateCard module=module installed_module=installed_module platform_loading=platform_loading platform_busy=Signal::derive(move || active_build_state.get().is_some()) on_inspect=on_inspect on_upgrade=on_upgrade /> }
+                                    view! { <ModuleUpdateCard module=module installed_module=installed_module platform_loading=platform_loading platform_busy=platform_mutation_blocked on_inspect=on_inspect on_upgrade=on_upgrade /> }
                                 }).collect_view()}
                             </div>
                         </Show>
@@ -2532,6 +2925,89 @@ pub fn ModulesList(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retained_keys_only_change_after_confirmation_or_changed_input() {
+        let mut keys = HashMap::new();
+        let signature = ("install", "forum", 7, "1.0.0");
+        let first = retained_command_key(&mut keys, signature);
+        assert_eq!(retained_command_key(&mut keys, signature), first);
+        assert_ne!(retained_command_key(&mut keys, ("install", "forum", 8, "1.0.0")), first);
+        assert_ne!(retained_command_key(&mut keys, ("upgrade", "forum", 7, "1.0.0")), first);
+        keys.remove(&signature);
+        assert_ne!(retained_command_key(&mut keys, signature), first);
+    }
+
+    #[test]
+    fn selected_transition_does_not_replace_a_newer_active_observation() {
+        use rustok_api::ModuleTransitionStateView;
+        let checkpoint = ModuleTransitionCheckpointView {
+            operation_id: "operation".into(),
+            revision: 7,
+            module_slug: "forum".into(),
+            tenant_id: None,
+            predecessor_digest: Some("old".into()),
+            candidate_digest: "new".into(),
+            state: ModuleTransitionStateView::Observing,
+            state_details: None,
+            security_epoch: 1,
+            recovery_attempt_count: 0,
+            created_at: String::new(),
+            updated_at: String::new(),
+        };
+        let mut newer = checkpoint.clone();
+        newer.revision = 8;
+        newer.state = ModuleTransitionStateView::Converged;
+        let mut active = vec![newer.clone()];
+        merge_selected_transition(&mut active, checkpoint.clone());
+        assert_eq!(active, vec![newer.clone()]);
+        let mut active = vec![checkpoint];
+        merge_selected_transition(&mut active, newer.clone());
+        assert_eq!(active, vec![newer.clone()]);
+        assert!(!transition_action_available(&newer, &TransitionAction::Finalize));
+        assert!(!transition_action_available(&newer, &TransitionAction::Rollback("reason".into())));
+    }
+
+    #[test]
+    fn transition_replay_identity_matches_the_owner_command() {
+        let op = "operation".to_string();
+        assert_ne!(
+            transition_command_identity(op.clone(), 7, TransitionAction::Finalize),
+            transition_command_identity(op.clone(), 8, TransitionAction::Finalize)
+        );
+        assert_eq!(
+            transition_command_identity(op.clone(), 7, TransitionAction::Rollback("reason".into())),
+            transition_command_identity(op.clone(), 8, TransitionAction::Rollback("reason".into()))
+        );
+        assert_ne!(
+            transition_command_identity(op.clone(), 7, TransitionAction::Rollback("reason".into())),
+            transition_command_identity(op, 7, TransitionAction::Rollback("changed".into()))
+        );
+    }
+
+    #[test]
+    fn recovery_replays_keep_the_original_revision_and_key_per_action() {
+        let mut commands = RecoveryCommands::new();
+        let retry = ("operation".to_string(), RecoveryCommandKind::Retry);
+        let compensate = ("operation".to_string(), RecoveryCommandKind::Compensate);
+        let first = retained_recovery_command(&mut commands, retry.clone(), 7);
+        assert_eq!(retained_recovery_command(&mut commands, retry.clone(), 9), first);
+        let other = retained_recovery_command(&mut commands, compensate, 9);
+        assert_eq!(other.0, 9);
+        assert_ne!(other.1, first.1);
+        commands.remove(&retry);
+        let fresh = retained_recovery_command(&mut commands, retry, 10);
+        assert_eq!(fresh.0, 10);
+        assert_ne!(fresh.1, first.1);
+    }
+
+    #[test]
+    fn workspace_mutations_require_a_current_idle_scope() {
+        assert!(admits_workspace_mutation(true, false, false));
+        assert!(!admits_workspace_mutation(false, false, false));
+        assert!(!admits_workspace_mutation(true, true, false));
+        assert!(!admits_workspace_mutation(true, false, true));
+    }
 
     #[test]
     fn refresh_publication_requires_current_request_and_ready_auth_scope() {

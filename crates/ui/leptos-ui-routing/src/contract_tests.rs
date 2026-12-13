@@ -140,3 +140,23 @@ fn test_route_query_writer_dispatch_contract() {
         assert_eq!(records[5].0, vec![("page".to_string(), None)]);
     }
 }
+
+#[test]
+fn query_href_preserves_mount_and_fragment_when_replacing_or_clearing_query() {
+    let path = "/admin/modules/product";
+    let query = BTreeMap::from([
+        ("filter".to_string(), "a#b&c".to_string()),
+        ("page".to_string(), "2".to_string()),
+    ]);
+    assert_eq!(
+        route_query_href(path, &query, "#details%20section"),
+        "/admin/modules/product?filter=a%23b%26c&page=2#details%20section"
+    );
+    assert_eq!(route_query_href(path, &BTreeMap::new(), "#details"), "/admin/modules/product#details");
+    assert_eq!(route_query_href(path, &BTreeMap::new(), "details"), "/admin/modules/product#details");
+    assert_eq!(route_query_href(path, &BTreeMap::new(), ""), path);
+    assert_eq!(
+        route_query_href(path, &BTreeMap::from([("quantity".into(), "".into())]), "#details"),
+        "/admin/modules/product?quantity=#details"
+    );
+}

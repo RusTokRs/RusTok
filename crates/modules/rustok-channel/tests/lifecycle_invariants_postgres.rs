@@ -66,7 +66,11 @@ async fn channel_lifecycle_invariants_hold_on_postgres() -> TestResult {
         verify_primary_target_write_order(&db).await?;
         verify_child_write_after_parent_delete(&db, false).await?;
         verify_child_write_after_parent_delete(&db, true).await?;
+        verify_tenant_parent_precedes_channel_locks(&db).await?;
         verify_oauth_bind_rechecks_app_after_deactivation(&db).await?;
+        verify_channel_delete_rejects_pending_oauth_cascade(&db).await?;
+        verify_oauth_unbind_rejects_pending_auth_cascade(&db).await?;
+        verify_consumer_identity_write_fence(&db).await?;
         verify_binding_replay_preserves_generation(&db).await?;
         verify_policy_rule_write_order(&db).await?;
         verify_policy_activation_locks_before_generation(&db, false).await?;
@@ -440,7 +444,28 @@ async fn verify_primary_target_write_order(db: &DatabaseConnection) -> TestResul
         })).await,
         Err(error) if error.is_stale_target_edit()
     ));
+    assert!(matches!(
+        service.delete_target_checked(channel_id, previous.id, Some(TargetEditState {
+            id: previous.id,
+            target_type: previous.target_type.clone(),
+            value: previous.value.clone(),
+            is_primary: previous.is_primary,
+            settings: previous.settings.clone(),
+        })).await,
+        Err(error) if error.is_stale_target_edit()
+    ));
     assert_eq!(read_resolution_invalidation_generation(db).await?, generation);
+    service.delete_target_checked(channel_id, old.id, Some(TargetEditState {
+        id: old.id,
+        target_type: old.target_type.clone(),
+        value: old.value.clone(),
+        is_primary: old.is_primary,
+        settings: old.settings.clone(),
+    })).await?;
+    let detail = service.get_channel_detail(channel_id).await?;
+    assert_eq!(detail.targets.len(), 1);
+    assert_eq!(detail.targets[0].id, candidate.id);
+    assert!(detail.targets[0].is_primary);
     Ok(())
 }
 
@@ -508,6 +533,69 @@ async fn verify_child_write_after_parent_delete(
     Ok(())
 }
 
+async fn verify_tenant_parent_precedes_channel_locks(db: &DatabaseConnection) -> TestResult {
+    let tenant = Uuid::new_v4();
+    seed_tenant(db, tenant, "tenant-parent-channel-admission").await?;
+    let service = ChannelService::new(db.clone());
+    service.ensure_initial_default_channel(tenant).await?;
+    let channel_id = service
+        .get_default_channel(tenant)
+        .await?
+        .ok_or("missing default")?
+        .channel
+        .id;
+
+    // Hold the outer tenant row as a parent deletion would. Both the ordinary
+    // update and a lifecycle command must wait before owning any lower lock.
+    for lifecycle in [false, true] {
+        let gate = db.begin().await?;
+        let gate_pid: i32 = gate
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT pg_backend_pid() AS pid FROM tenants WHERE id = $1 FOR UPDATE",
+                [tenant.into()],
+            ))
+            .await?
+            .ok_or("missing tenant row")?
+            .try_get("", "pid")?;
+        let writer = service.clone();
+        let pending = tokio::spawn(async move {
+            if lifecycle {
+                writer.set_channel_active(tenant, channel_id, false).await
+            } else {
+                writer.update_channel(
+                    tenant,
+                    channel_id,
+                    UpdateChannelInput {
+                        name: Some("Renamed".into()),
+                        settings: None,
+                    },
+                ).await
+            }
+        });
+        wait_for_blocked_backend(db, gate_pid, None).await?;
+        gate.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT id FROM channels WHERE id = $1 FOR UPDATE NOWAIT",
+            [channel_id.into()],
+        ))
+        .await?
+        .ok_or("missing channel row")?;
+        let advisory: bool = gate.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT pg_try_advisory_xact_lock(hashtextextended('rustok:channel:lifecycle:' || $1::uuid::text, 0)) AS acquired",
+            [tenant.into()],
+        ))
+        .await?
+        .ok_or("missing advisory result")?
+        .try_get("", "acquired")?;
+        assert!(advisory, "waiting writer must not own the lifecycle lock");
+        gate.commit().await?;
+        pending.await??;
+    }
+    Ok(())
+}
+
 async fn verify_oauth_bind_rechecks_app_after_deactivation(db: &DatabaseConnection) -> TestResult {
     let tenant = Uuid::new_v4();
     seed_tenant(db, tenant, "oauth-after-deactivation").await?;
@@ -528,26 +616,38 @@ async fn verify_oauth_bind_rechecks_app_after_deactivation(db: &DatabaseConnecti
     .await?;
 
     let gate = db.begin().await?;
-    let gate_pid: i32 = gate.query_one_raw(Statement::from_sql_and_values(
+    gate.execute_raw(Statement::from_sql_and_values(
         DbBackend::Postgres,
-        "UPDATE oauth_apps SET is_active = FALSE WHERE id = $1 RETURNING pg_backend_pid() AS pid",
+        "UPDATE oauth_apps SET is_active = FALSE WHERE id = $1",
         [app_id.into()],
-    )).await?.ok_or("missing OAuth app")?.try_get("", "pid")?;
-    let binder = service.clone();
-    let bind = tokio::spawn(async move {
-        binder
-            .bind_oauth_app(
-                channel_id,
-                BindChannelOauthAppInput {
-                    oauth_app_id: app_id,
-                    role: None,
-                },
-            )
-            .await
-    });
-    wait_for_blocked_backend(db, gate_pid, None).await?;
+    ))
+    .await?;
+    let baseline = rustok_channel::read_resolution_invalidation_generation(db).await?;
+    let input = || BindChannelOauthAppInput {
+        oauth_app_id: app_id,
+        role: None,
+    };
+    let refused = tokio::time::timeout(
+        Duration::from_secs(3),
+        service.bind_oauth_app(channel_id, input()),
+    )
+    .await?;
+    assert!(matches!(refused, Err(ChannelError::Conflict(_))));
+    assert_eq!(rustok_channel::read_resolution_invalidation_generation(db).await?, baseline);
+
+    // The losing Channel transaction must release its parent and lifecycle locks.
+    gate.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT id FROM channels WHERE id = $1 FOR UPDATE NOWAIT",
+        [channel_id.into()],
+    ))
+    .await?
+    .ok_or("missing channel row")?;
     gate.commit().await?;
-    assert!(matches!(bind.await?, Err(ChannelError::NotFound(id)) if id == app_id));
+    assert!(matches!(
+        service.bind_oauth_app(channel_id, input()).await,
+        Err(ChannelError::NotFound(id)) if id == app_id
+    ));
     assert!(
         service
             .get_channel_detail(channel_id)
@@ -555,6 +655,260 @@ async fn verify_oauth_bind_rechecks_app_after_deactivation(db: &DatabaseConnecti
             .oauth_apps
             .is_empty()
     );
+    Ok(())
+}
+
+async fn verify_channel_delete_rejects_pending_oauth_cascade(
+    db: &DatabaseConnection,
+) -> TestResult {
+    let tenant = Uuid::new_v4();
+    seed_tenant(db, tenant, "channel-delete-oauth-cascade").await?;
+    let service = ChannelService::new(db.clone());
+    service.ensure_initial_default_channel(tenant).await?;
+    let channel_id = service
+        .get_default_channel(tenant)
+        .await?
+        .ok_or("missing default")?
+        .channel
+        .id;
+    let successor_id = service
+        .create_channel(CreateChannelInput {
+            tenant_id: tenant,
+            slug: "successor".into(),
+            name: "Successor".into(),
+            settings: None,
+        })
+        .await?
+        .id;
+    let app_id = Uuid::new_v4();
+    execute(
+        db,
+        "INSERT INTO oauth_apps (id, tenant_id, name, slug) VALUES ($1, $2, 'App', 'app')",
+        vec![app_id.into(), tenant.into()],
+    )
+    .await?;
+    service
+        .bind_oauth_app(
+            channel_id,
+            BindChannelOauthAppInput {
+                oauth_app_id: app_id,
+                role: None,
+            },
+        )
+        .await?;
+
+    let baseline = rustok_channel::read_resolution_invalidation_generation(db).await?;
+    let gate = db.begin().await?;
+    // Auth owns the parent and the cascaded binding until commit. The Channel
+    // command must not wait on either while holding its own parent row.
+    gate.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "DELETE FROM oauth_apps WHERE id = $1",
+        [app_id.into()],
+    ))
+    .await?;
+    let refused = tokio::time::timeout(
+        Duration::from_secs(3),
+        service.delete_channel(tenant, channel_id),
+    )
+    .await?;
+    assert!(matches!(refused, Err(ChannelError::Conflict(_))));
+    assert_eq!(
+        rustok_channel::read_resolution_invalidation_generation(db).await?,
+        baseline
+    );
+    assert_eq!(
+        service
+            .get_default_channel(tenant)
+            .await?
+            .ok_or("missing default after conflict")?
+            .channel
+            .id,
+        channel_id
+    );
+    assert_eq!(service.get_channel_detail(channel_id).await?.oauth_apps.len(), 1);
+    // A rejected command must release its locks before the Auth writer commits.
+    gate.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT id FROM channels WHERE id = $1 FOR UPDATE NOWAIT",
+        [channel_id.into()],
+    ))
+    .await?
+    .ok_or("missing channel after conflict")?;
+    gate.commit().await?;
+
+    assert!(service.get_channel_detail(channel_id).await?.oauth_apps.is_empty());
+    service.delete_channel(tenant, channel_id).await?;
+    assert!(matches!(
+        service.get_channel_for_tenant(tenant, channel_id).await,
+        Err(ChannelError::NotFound(id)) if id == channel_id
+    ));
+    assert_eq!(
+        service
+            .get_default_channel(tenant)
+            .await?
+            .ok_or("missing promoted default")?
+            .channel
+            .id,
+        successor_id
+    );
+    Ok(())
+}
+
+async fn verify_oauth_unbind_rejects_pending_auth_cascade(db: &DatabaseConnection) -> TestResult {
+    let tenant = Uuid::new_v4();
+    seed_tenant(db, tenant, "oauth-unbind-cascade").await?;
+    let service = ChannelService::new(db.clone());
+    let channel_id = service
+        .create_channel(CreateChannelInput {
+            tenant_id: tenant,
+            slug: "unbind".into(),
+            name: "Unbind".into(),
+            settings: None,
+        })
+        .await?
+        .id;
+    let app_id = Uuid::new_v4();
+    let other_app_id = Uuid::new_v4();
+    for (id, slug) in [(app_id, "app"), (other_app_id, "other-app")] {
+        execute(
+            db,
+            "INSERT INTO oauth_apps (id, tenant_id, name, slug) VALUES ($1, $2, 'App', $3)",
+            vec![id.into(), tenant.into(), slug.into()],
+        )
+        .await?;
+    }
+    let binding = service
+        .bind_oauth_app(
+            channel_id,
+            BindChannelOauthAppInput {
+                oauth_app_id: app_id,
+                role: None,
+            },
+        )
+        .await?;
+    let other_binding = service
+        .bind_oauth_app(
+            channel_id,
+            BindChannelOauthAppInput {
+                oauth_app_id: other_app_id,
+                role: None,
+            },
+        )
+        .await?;
+
+    // Auth can own the app before its cascade reaches the binding. The owner
+    // must reject before touching the binding or the global generation row.
+    let gate = db.begin().await?;
+    gate.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT id FROM oauth_apps WHERE id = $1 FOR UPDATE",
+        [app_id.into()],
+    ))
+    .await?
+    .ok_or("missing app")?;
+    let baseline = rustok_channel::read_resolution_invalidation_generation(db).await?;
+    let refused = tokio::time::timeout(
+        Duration::from_secs(3),
+        service.revoke_oauth_app_binding(channel_id, binding.id),
+    )
+    .await?;
+    assert!(matches!(refused, Err(ChannelError::Conflict(_))));
+    assert_eq!(rustok_channel::read_resolution_invalidation_generation(db).await?, baseline);
+    assert_eq!(service.get_channel_detail(channel_id).await?.oauth_apps.len(), 2);
+    // An unrelated binding on the same channel must not be blocked by this app.
+    let removed = tokio::time::timeout(
+        Duration::from_secs(3),
+        service.revoke_oauth_app_binding(channel_id, other_binding.id),
+    )
+    .await??;
+    assert_eq!(removed.id, other_binding.id);
+
+    gate.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE oauth_apps SET is_active = FALSE WHERE id = $1",
+        [app_id.into()],
+    ))
+    .await?;
+    gate.commit().await?;
+    // Revocation does not require an active app; only new binding writes do.
+    let removed = service.revoke_oauth_app_binding(channel_id, binding.id).await?;
+    assert_eq!(removed.id, binding.id);
+    assert!(service.get_channel_detail(channel_id).await?.oauth_apps.is_empty());
+    assert!(matches!(
+        service.revoke_oauth_app_binding(channel_id, binding.id).await,
+        Err(ChannelError::NotFound(id)) if id == binding.id
+    ));
+    assert!(db.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT id FROM oauth_apps WHERE id = $1",
+        [app_id.into()],
+    )).await?.is_some());
+    Ok(())
+}
+
+async fn verify_consumer_identity_write_fence(db: &DatabaseConnection) -> TestResult {
+    let tenant = Uuid::new_v4();
+    seed_tenant(db, tenant, "consumer-identity-fence").await?;
+    let service = ChannelService::new(db.clone());
+    let channel_id = service
+        .create_channel(CreateChannelInput {
+            tenant_id: tenant,
+            slug: "consumer".into(),
+            name: "Consumer".into(),
+            settings: None,
+        })
+        .await?
+        .id;
+
+    let consumer = db.begin().await?;
+    let identity = ChannelService::resolve_channel_identity_for_write_in_tx(
+        &consumer, tenant, None, Some("consumer"),
+    )
+    .await?
+    .ok_or("missing admitted identity")?;
+    assert_eq!(identity.id, channel_id);
+    assert_eq!(identity.slug, "consumer");
+
+    // The consumer retains the referenced key through its own commit.
+    let competing = db.begin().await?;
+    let lock = competing.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT id FROM channels WHERE id = $1 FOR UPDATE NOWAIT",
+        [channel_id.into()],
+    )).await;
+    assert!(lock.is_err());
+    competing.rollback().await?;
+    consumer.commit().await?;
+
+    let deleting = db.begin().await?;
+    deleting.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "DELETE FROM channels WHERE id = $1",
+        [channel_id.into()],
+    )).await?;
+    let consumer = db.begin().await?;
+    assert!(ChannelService::resolve_channel_identity_for_write_in_tx(
+        &consumer, tenant, None, None,
+    ).await?.is_none());
+    let refused = tokio::time::timeout(
+        Duration::from_secs(3),
+        ChannelService::resolve_channel_identity_for_write_in_tx(
+            &consumer, tenant, Some(channel_id), Some("consumer"),
+        ),
+    ).await?;
+    assert!(matches!(refused, Err(ChannelError::Conflict(_))));
+    consumer.rollback().await?;
+    deleting.commit().await?;
+
+    let retry = db.begin().await?;
+    assert!(matches!(
+        ChannelService::resolve_channel_identity_for_write_in_tx(
+            &retry, tenant, Some(channel_id), None,
+        ).await,
+        Err(ChannelError::Validation(_))
+    ));
+    retry.rollback().await?;
     Ok(())
 }
 
@@ -648,8 +1002,21 @@ async fn verify_binding_replay_preserves_generation(db: &DatabaseConnection) -> 
         Err(ChannelError::Conflict(_))
     ));
     assert_eq!(read_resolution_invalidation_generation(db).await?, generation);
-    service.remove_module_binding(channel_id, module.id).await?;
-    service.revoke_oauth_app_binding(channel_id, oauth.id).await?;
+    assert!(matches!(
+        service.remove_module_binding_checked(channel_id, module.id, Some(module_expected())).await,
+        Err(error) if error.is_stale_binding_edit()
+    ));
+    assert!(matches!(
+        service.revoke_oauth_app_binding_checked(channel_id, oauth.id, Some(oauth_expected())).await,
+        Err(error) if error.is_stale_binding_edit()
+    ));
+    assert_eq!(read_resolution_invalidation_generation(db).await?, generation);
+    service.remove_module_binding_checked(channel_id, module.id, Some(BindingExpectation::Existing {
+        id: module.id, value: ModuleBindingState { is_enabled: false, settings: module.settings.clone() },
+    })).await?;
+    service.revoke_oauth_app_binding_checked(channel_id, oauth.id, Some(BindingExpectation::Existing {
+        id: oauth.id, value: None,
+    })).await?;
     let new_module = service.bind_module_checked(channel_id, module_input(true, Some(module.settings.clone())), Some(BindingExpectation::Missing)).await?;
     let new_oauth = service.bind_oauth_app_checked(channel_id, oauth_input(Some("reader")), Some(BindingExpectation::Missing)).await?;
     assert_ne!(new_module.id, module.id);

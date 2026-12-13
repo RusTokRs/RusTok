@@ -58,7 +58,7 @@ fn channel_id_only_initial_price_is_canonicalized_for_storefront_selection() {
         None,
         10,
     );
-    let selected = select_storefront_list_price_candidates(vec![&model], Some("web"));
+    let selected = select_storefront_list_price_candidates(vec![&model], Some((channel_id, "web")));
     assert_eq!(selected.len(), 1);
     assert_eq!(selected[0].id, model.id);
 }
@@ -166,7 +166,10 @@ fn matching_channel_price_precedes_neutral_and_other_channel_prices() {
     let neutral = candidate(3, None, None, None, None, None, 10);
 
     let selected =
-        select_storefront_list_price_candidates(vec![&matching, &other, &neutral], Some("web"));
+        select_storefront_list_price_candidates(
+            vec![&matching, &other, &neutral],
+            Some((Uuid::from_u128(2), "web")),
+        );
 
     assert_eq!(selected.len(), 1);
     assert_eq!(selected[0].id, matching.id);
@@ -191,7 +194,7 @@ fn channel_precedence_is_independent_for_each_sku() {
     let selected = select_storefront_list_price(
         vec![&scoped, &shadowed, &other_sku],
         Some("USD"),
-        Some("web"),
+        Some((Uuid::from_u128(2), "web")),
     )
     .expect("other SKU has an eligible base price");
     assert_eq!(selected.id, other_sku.id);
@@ -212,9 +215,9 @@ fn channel_precedence_does_not_hide_another_currency() {
         currency_code: "EUR".to_owned(),
         ..candidate(2, None, None, None, None, None, 8)
     };
-    assert!(select_storefront_list_price(vec![&scoped, &eur], None, Some("web")).is_none());
+    assert!(select_storefront_list_price(vec![&scoped, &eur], None, Some((Uuid::from_u128(2), "web"))).is_none());
     assert_eq!(
-        select_storefront_list_price(vec![&scoped, &eur], Some("EUR"), Some("web"))
+        select_storefront_list_price(vec![&scoped, &eur], Some("EUR"), Some((Uuid::from_u128(2), "web")))
             .expect("EUR base price")
             .id,
         eur.id,
@@ -253,7 +256,7 @@ fn missing_channel_price_does_not_fall_back_to_another_channel() {
 
     let selected = select_storefront_list_price_candidates(
         vec![&other_channel, &channel_id_only],
-        Some("web"),
+        Some((Uuid::from_u128(2), "web")),
     );
 
     assert!(selected.is_empty());
@@ -273,7 +276,10 @@ fn missing_channel_price_uses_only_a_channel_neutral_fallback() {
     let neutral = candidate(2, None, None, None, None, None, 10);
 
     let selected =
-        select_storefront_list_price_candidates(vec![&other_channel, &neutral], Some("web"));
+        select_storefront_list_price_candidates(
+            vec![&other_channel, &neutral],
+            Some((Uuid::from_u128(2), "web")),
+        );
 
     assert_eq!(selected.len(), 1);
     assert_eq!(selected[0].id, neutral.id);
@@ -364,4 +370,23 @@ fn price_event_successor_uses_the_persisted_exact_amount() {
         ..saved
     };
     assert!(price_event_successor(&mismatched, &authored).is_err());
+}
+
+#[test]
+fn reused_slug_does_not_admit_another_channels_price() {
+    let retired = candidate(1, Some(Uuid::from_u128(3)), Some("web"), None, None, None, 1);
+    let contradictory = candidate(2, Some(Uuid::from_u128(2)), Some("mobile"), None, None, None, 2);
+    let neutral = candidate(3, None, None, None, None, None, 10);
+    let id_only = candidate(4, Some(Uuid::from_u128(2)), None, None, None, None, 12);
+    let scope = Some((Uuid::from_u128(2), "web"));
+    let selected = select_storefront_list_price_candidates(
+        vec![&retired, &contradictory, &neutral],
+        scope,
+    );
+    assert_eq!(selected.iter().map(|row| row.id).collect::<Vec<_>>(), vec![neutral.id]);
+    let selected = select_storefront_list_price_candidates(
+        vec![&retired, &neutral, &id_only],
+        scope,
+    );
+    assert_eq!(selected.iter().map(|row| row.id).collect::<Vec<_>>(), vec![id_only.id]);
 }

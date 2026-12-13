@@ -33,7 +33,7 @@ requireMarkers('crates/modules/rustok-channel/src/index_projection.rs', [
 ]);
 requireMarkers('crates/modules/rustok-channel/src/index_identity.rs', [
   'SELECT id FROM channels WHERE tenant_id = $1 ORDER BY id LIMIT $2',
-  'lower(btrim(slug)) = ANY($2::text[])',
+  'rustok_channel_canonical_index_slug(slug) COLLATE \\"C\\" = ANY($2::text[])',
   'channel_ids',
   'has_unversioned_identity',
 ]);

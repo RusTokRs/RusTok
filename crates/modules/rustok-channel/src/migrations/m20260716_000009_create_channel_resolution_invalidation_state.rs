@@ -2,7 +2,7 @@ use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::{ConnectionTrait, DatabaseBackend};
 
 const CHANNEL_RESOLUTION_SCOPE: &str = "resolution";
-const CHANNEL_RESOLUTION_TABLES: &[&str] = &[
+pub(super) const CHANNEL_RESOLUTION_TABLES: &[&str] = &[
     "channels",
     "channel_targets",
     "channel_module_bindings",
@@ -86,7 +86,7 @@ impl MigrationTrait for Migration {
     }
 }
 
-async fn install_postgres_triggers(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+pub(super) async fn install_postgres_triggers(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     let connection = manager.get_connection();
     connection
         .execute_unprepared(
@@ -138,7 +138,7 @@ async fn remove_postgres_triggers(manager: &SchemaManager<'_>) -> Result<(), DbE
     Ok(())
 }
 
-async fn install_sqlite_triggers(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+pub(super) async fn install_sqlite_triggers(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     let connection = manager.get_connection();
     for table in CHANNEL_RESOLUTION_TABLES {
         for (event_name, event_sql) in [
@@ -186,7 +186,7 @@ fn postgres_trigger_name(table: &str) -> String {
     format!("{table}_resolution_invalidation_generation")
 }
 
-fn sqlite_trigger_name(table: &str, event: &str) -> String {
+pub(super) fn sqlite_trigger_name(table: &str, event: &str) -> String {
     format!("{table}_resolution_invalidation_generation_{event}")
 }
 

@@ -12,7 +12,7 @@
 fn main() {
     use leptos::prelude::*;
     use rustok_auth_ui::ui::leptos::AuthProvider;
-    use rustok_storefront::app::{StorefrontModulePage, StorefrontShell};
+    use rustok_storefront::app::{StorefrontModulePage, StorefrontRouteNotFound, StorefrontShell};
     use rustok_storefront::shared::api::configured_tenant_slug;
     use rustok_storefront::shared::context::enabled_modules::{
         ModulePolicyReadError, invalidate_pending_projection,
@@ -21,7 +21,7 @@ fn main() {
     console_error_panic_hook::set_once();
     invalidate_pending_projection();
 
-    let (locale, route_segment, query_params) = browser_route_context();
+    let (locale, route, query_params) = browser_route_context();
     let query_params = match query_params {
         Ok(params) => params,
         Err(_) => {
@@ -33,6 +33,13 @@ fn main() {
                     <p class="mt-3 text-muted-foreground">{description.clone()}</p>
                 </main>
             });
+            return;
+        }
+    };
+    let route_segment = match route {
+        Ok(route_segment) => route_segment,
+        Err(()) => {
+            mount_to_body(move || view! { <StorefrontRouteNotFound locale=locale.clone() /> });
             return;
         }
     };
@@ -77,7 +84,7 @@ fn main() {
 #[cfg(feature = "csr")]
 fn browser_route_context() -> (
     String,
-    Option<String>,
+    Result<Option<String>, ()>,
     Result<std::collections::HashMap<String, String>, &'static str>,
 ) {
     // INVARIANT: web_sys::window() is guaranteed in CSR browser runtime
@@ -87,28 +94,46 @@ fn browser_route_context() -> (
     let pathname = location.pathname().unwrap_or_else(|_| "/".to_string());
     let search = location.search().unwrap_or_default();
     let query_params = parse_query_params(search.as_str());
-    let segments = pathname
-        .trim_matches('/')
-        .split('/')
-        .filter(|segment| !segment.is_empty())
-        .collect::<Vec<_>>();
-    let locale = segments
-        .first()
-        .filter(|segment| looks_like_locale(segment))
-        .copied()
-        .unwrap_or("en")
-        .to_string();
-    let route_offset = usize::from(
-        segments
-            .first()
-            .is_some_and(|segment| looks_like_locale(segment)),
+    let (locale, route) = parse_browser_route(
+        &pathname,
+        query_params.as_ref().ok().and_then(|params| params.get("lang")).map(String::as_str),
     );
-    let route_segment = match segments.as_slice().get(route_offset..route_offset + 2) {
-        Some(["modules", segment]) => Some((*segment).to_string()),
-        _ => None,
-    };
 
-    (locale, route_segment, query_params)
+    (locale, route, query_params)
+}
+
+// Only exact host routes may select a module. Unsupported owner-specific
+// canonical routes need their own admission path, not a generic home fallback.
+#[cfg(feature = "csr")]
+fn parse_browser_route(
+    pathname: &str,
+    query_locale: Option<&str>,
+) -> (String, Result<Option<String>, ()>) {
+    let path = pathname.strip_prefix('/').unwrap_or(pathname);
+    let segments: Vec<_> = if path.is_empty() {
+        Vec::new()
+    } else {
+        path.split('/').collect()
+    };
+    let path_locale = segments.first().and_then(|segment| {
+        if matches!(*segment, "modules" | "messages") {
+            None
+        } else {
+            rustok_api::normalize_locale_tag(segment)
+        }
+    });
+    let locale = path_locale
+        .clone()
+        .or_else(|| query_locale.and_then(rustok_api::normalize_locale_tag))
+        .unwrap_or_else(|| "en".to_string());
+    let remaining = &segments[usize::from(path_locale.is_some())..];
+    let route = match remaining {
+        [] => Ok(None),
+        ["modules", segment] if !segment.is_empty() => Ok(Some((*segment).to_string())),
+        ["messages"] => Ok(Some("messages".to_string())),
+        _ => Err(()),
+    };
+    (locale, route)
 }
 
 #[cfg(feature = "csr")]
@@ -117,15 +142,6 @@ fn parse_query_params(
 ) -> Result<std::collections::HashMap<String, String>, &'static str> {
     rustok_ui_core::decode_single_value_ui_query(search.strip_prefix('?').unwrap_or(search))
         .map(|values| values.into_iter().collect())
-}
-
-#[cfg(feature = "csr")]
-fn looks_like_locale(segment: &str) -> bool {
-    let len = segment.len();
-    (len == 2 || len == 5)
-        && segment
-            .chars()
-            .all(|ch| ch.is_ascii_alphabetic() || ch == '-')
 }
 
 // A module-list meta tag is not bound to a tenant. Standalone CSR must read
@@ -166,7 +182,26 @@ fn resolve_csr_debug_modules(
 
 #[cfg(all(test, feature = "csr"))]
 mod csr_query_parity_tests {
-    use super::{parse_query_params, resolve_csr_debug_modules};
+    use super::{parse_browser_route, parse_query_params, resolve_csr_debug_modules};
+
+    #[test]
+    fn csr_routes_match_only_supported_host_shapes() {
+        assert_eq!(parse_browser_route("/", None), ("en".into(), Ok(None)));
+        assert_eq!(parse_browser_route("/ru", Some("en")), ("ru".into(), Ok(None)));
+        assert_eq!(
+            parse_browser_route("/modules/products", Some("fr_CA")),
+            ("fr-CA".into(), Ok(Some("products".into())))
+        );
+        assert_eq!(
+            parse_browser_route("/zh-Hant/modules/blog", Some("ru")),
+            ("zh-Hant".into(), Ok(Some("blog".into())))
+        );
+        assert_eq!(parse_browser_route("/messages", None).1, Ok(Some("messages".into())));
+        assert_eq!(parse_browser_route("/ru/messages", None).1, Ok(Some("messages".into())));
+        for path in ["/ru/unknown", "/modules", "/modules/blog/extra", "/ru/modules//blog", "/ru/forum/t/123/title", "/messages/extra"] {
+            assert!(parse_browser_route(path, None).1.is_err(), "{path}");
+        }
+    }
 
     #[test]
     fn standalone_csr_requires_a_policy_read_unless_explicit_debug_is_enabled() {

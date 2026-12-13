@@ -34,7 +34,7 @@ Leptos storefront UI package for the `rustok-blog` module.
 ## Entry Points
 
 - `BlogView` — root storefront view rendered from the host storefront slot registry.
-- `BlogDiscussion` / `BlogDiscussionProps` — isolated interactive discussion and its serialized SSR snapshot (`comment-island`). The snapshot carries the exact post revision and both content/UI locale identities; malformed island payloads return a stable startup error before replacing the server markup.
+- `BlogDiscussion` / `BlogDiscussionProps` — isolated interactive discussion and its serialized SSR snapshot (`comment-island`). The snapshot carries the exact post revision and both content/UI locale identities; malformed island payloads return a stable startup error before replacing the server markup. The Storefront host binds the public request tenant to AuthProvider, which restores the HttpOnly session; the island does not read a persisted access token. Anonymous visitors can mount the discussion while the Comments composer requires authentication. Mounted session restore and mutation verification remain pending.
   SSR-only builds compile the public thread and native write endpoint, but not
   the browser composer and its submission adapter.
 

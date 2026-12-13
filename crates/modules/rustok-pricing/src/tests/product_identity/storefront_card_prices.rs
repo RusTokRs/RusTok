@@ -57,6 +57,9 @@ async fn selected_skus_supply_exact_card_prices_without_product_storage() {
     price(&db, variant_id).await;
     for (code, amount, reference, channel) in [
         ("USD", 1300, Some(2300), Some(channel_id)),
+        // A retired identity with the reused slug must never shadow current prices.
+        ("USD", 100, None, Some(Uuid::from_u128(112))),
+        ("GBP", 100, None, Some(Uuid::from_u128(112))),
         ("EUR", 750, None, None),
     ] {
         crate::entities::price::ActiveModel {

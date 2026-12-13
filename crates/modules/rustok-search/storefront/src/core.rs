@@ -345,6 +345,29 @@ mod tests {
     }
 
     #[test]
+    fn native_search_navigation_preserves_unedited_scope_without_duplicate_fields() {
+        let route = rustok_ui_core::UiRouteContext {
+            locale: Some("fr-CA".into()),
+            query: std::collections::BTreeMap::from([
+                ("q".into(), "old".into()),
+                ("preset".into(), "featured".into()),
+                ("category_ids".into(), "one".into()),
+                ("sort_desc".into(), "true".into()),
+                ("source_modules".into(), "blog".into()),
+                ("custom".into(), "".into()),
+            ]),
+            ..Default::default()
+        };
+        assert_eq!(
+            retained_search_form_pairs(&route.query),
+            [("custom".to_string(), "".to_string()), ("source_modules".to_string(), "blog".to_string())]
+        );
+        let href = search_suggestion_href(&route, SearchSuggestionNavigation::SearchQuery("a & b".into())).unwrap();
+        assert_eq!(href, "/fr-CA/modules/search?category_ids=one&custom=&q=a+%26+b&sort_desc=true&source_modules=blog");
+        assert!(search_suggestion_href(&route, SearchSuggestionNavigation::SearchQuery("x".repeat(16 * 1024))).is_none());
+    }
+
+    #[test]
     fn storefront_search_route_intent_normalizes_query_params() {
         assert_eq!(
             build_storefront_search_route_intent("  boots  ", Some(" featured ")),
@@ -682,6 +705,43 @@ pub fn build_storefront_search_route_intent(
     StorefrontSearchRouteIntent {
         query: normalized_search_query(query),
         preset_key: preset_key.and_then(optional_text),
+    }
+}
+
+/// GET forms replace the query string. Preserve selectors that are not
+/// represented by editable form fields, including the header's source scope.
+pub fn retained_search_form_pairs(
+    query: &std::collections::BTreeMap<String, String>,
+) -> Vec<(String, String)> {
+    const FORM_FIELDS: &[&str] = &[
+        "q", "preset", "channel_id", "category_ids", "attribute_code",
+        "attribute_values", "attribute_min", "attribute_max", "sort_attribute_code", "sort_desc",
+    ];
+    query.iter()
+        .filter(|(key, _)| !FORM_FIELDS.contains(&key.as_str()))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect()
+}
+
+pub fn search_suggestion_href(
+    route: &rustok_ui_core::UiRouteContext,
+    navigation: SearchSuggestionNavigation,
+) -> Option<String> {
+    match navigation {
+        SearchSuggestionNavigation::Href(href) => Some(href),
+        SearchSuggestionNavigation::SearchQuery(query) => {
+            let mut pairs = route.query.clone();
+            pairs.remove("preset");
+            match normalized_search_query(&query) {
+                Some(query) => { pairs.insert("q".to_string(), query); }
+                None => { pairs.remove("q"); }
+            }
+            let borrowed = pairs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect::<Vec<_>>();
+            let encoded = rustok_ui_core::encode_ui_query_pairs(&borrowed);
+            rustok_ui_core::decode_single_value_ui_query(&encoded).ok()?;
+            let base = route.module_route_base("search");
+            Some(if encoded.is_empty() { base } else { format!("{base}?{encoded}") })
+        }
     }
 }
 

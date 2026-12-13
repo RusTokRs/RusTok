@@ -19,16 +19,6 @@ fn selected_transport_path() -> UiTransportPath {
 
 const MODULE_NAVIGATION_PAGE_LIMIT: usize = 100;
 
-fn valid_module_slug(slug: &str) -> bool {
-    !slug.is_empty()
-        && slug.len() <= 48
-        && !slug.starts_with('_')
-        && !slug.ends_with('_')
-        && slug
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
-}
-
 #[derive(Default)]
 struct ModuleNavigationRead {
     scope: Option<(String, usize)>,
@@ -66,14 +56,20 @@ impl ModuleNavigationRead {
                 "Invalid module navigation snapshot".to_owned(),
             ));
         }
-        for slug in enabled_slugs {
-            if !valid_module_slug(&slug) || !self.seen.insert(slug.clone()) {
+        // Validate the entire batch before advancing the accumulated snapshot.
+        let mut batch = std::collections::HashSet::new();
+        for slug in &enabled_slugs {
+            if !rustok_api::is_valid_module_slug(slug)
+                || self.seen.contains(slug)
+                || !batch.insert(slug.clone())
+            {
                 return Err(ApiError::Graphql(
                     "Invalid module navigation slug".to_owned(),
                 ));
             }
-            self.slugs.push(slug);
         }
+        self.seen.extend(batch);
+        self.slugs.extend(enabled_slugs);
         self.scope.get_or_insert((snapshot, total));
         Ok(next)
     }
@@ -198,6 +194,20 @@ pub async fn fetch_module_dependency_preview(
     )
     .await?;
     Ok(response.module_dependency_preview)
+}
+
+pub fn validated_tenant_modules(
+    result: Result<Vec<TenantModule>, ApiError>,
+) -> Result<Vec<TenantModule>, ApiError> {
+    let modules = result?;
+    // Both native and GraphQL projections currently cap at 100, without a
+    // cursor or completeness marker. Exactly 100 is therefore ambiguous.
+    if modules.len() >= 100 {
+        return Err(ApiError::Graphql(
+            "Tenant module settings may be incomplete; refresh after the owner provides a complete projection".to_string(),
+        ));
+    }
+    Ok(modules)
 }
 
 pub async fn fetch_tenant_modules(
@@ -1011,9 +1021,17 @@ mod navigation_tests {
         let mut read = ModuleNavigationRead::default();
         assert!(read.append(page(0, 121, 'a')).unwrap());
         let mut duplicate = page(100, 121, 'a');
-        duplicate.enabled_slugs[0] = "test_000".to_owned();
+        duplicate.enabled_slugs[20] = "test_000".to_owned();
         assert!(read.append(duplicate).is_err());
+        assert_eq!(read.slugs.len(), 100);
+        assert_eq!(read.seen.len(), 100);
         assert!(read.append(page(100, 122, 'a')).is_err());
+        let mut invalid = page(100, 121, 'a');
+        invalid.enabled_slugs[20] = "_invalid".to_owned();
+        assert!(read.append(invalid).is_err());
+        assert_eq!(read.slugs.len(), 100);
+        assert_eq!(read.seen.len(), 100);
+        assert!(!read.append(page(100, 121, 'a')).unwrap());
         assert!(
             !ModuleNavigationRead::default()
                 .append(page(0, 0, 'a'))

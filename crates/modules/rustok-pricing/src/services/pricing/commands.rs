@@ -218,8 +218,13 @@ impl PricingService {
         }
         let txn = self.db.begin().await?;
         let price_list = resolve_active_price_list_tx(&txn, tenant_id, price_list_id).await?;
-        let channel_slug = normalize_channel_slug(channel_slug.as_deref());
-        validate_channel_scope_in_tx(&txn, tenant_id, channel_id, channel_slug.as_deref()).await?;
+        let (channel_id, channel_slug) =
+            match resolve_channel_scope_in_tx(&txn, tenant_id, channel_id, channel_slug.as_deref())
+                .await?
+            {
+                Some((id, slug)) => (Some(id), Some(slug)),
+                None => (None, None),
+            };
 
         let mut active_price_list: entities::price_list::ActiveModel = price_list.clone().into();
         active_price_list.channel_id = Set(channel_id);
@@ -680,11 +685,22 @@ impl PricingService {
         };
 
         let resolved_channel =
-            resolve_channel_identity(txn, tenant_id, channel_id, channel_slug.as_deref()).await?;
+            resolve_channel_identity_for_write(txn, tenant_id, channel_id, channel_slug.as_deref())
+                .await?;
         let scope = if price_list_id.is_none() {
             super::queries::base_price_channel_filter(resolved_channel.as_ref())
         } else {
             super::queries::exact_price_channel_filter(channel_id, channel_slug.clone())
+        };
+        // New base rows retain both authoritative aliases. Overrides must
+        // continue to mirror the exact scope of their parent price list.
+        let (channel_id, channel_slug) = if price_list_id.is_none() {
+            match resolved_channel {
+                Some(channel) => (Some(channel.id), Some(channel.slug)),
+                None => (None, None),
+            }
+        } else {
+            (channel_id, channel_slug)
         };
         validate_price_tier_quantities(min_quantity, max_quantity)?;
 
@@ -857,7 +873,7 @@ impl PricingService {
             let normalized_currency = normalize_resolution_currency(&price_input.currency_code)?;
             let normalized_channel_slug =
                 normalize_channel_slug(price_input.channel_slug.as_deref());
-            let resolved_channel = resolve_channel_identity(
+            let resolved_channel = resolve_channel_identity_for_write(
                 &txn,
                 tenant_id,
                 price_input.channel_id,
@@ -895,13 +911,13 @@ impl PricingService {
             prepared.push((
                 price_input,
                 normalized_currency,
-                normalized_channel_slug,
+                resolved_channel,
                 scope,
             ));
         }
 
         let mut last_catalog_price_event = None;
-        for (price_input, normalized_currency, normalized_channel_slug, scope) in prepared {
+        for (price_input, normalized_currency, resolved_channel, scope) in prepared {
             let existing_rows = entities::price::Entity::find()
                 .filter(entities::price::Column::VariantId.eq(variant_id))
                 .filter(entities::price::Column::CurrencyCode.eq(&normalized_currency))
@@ -936,8 +952,8 @@ impl PricingService {
                         id: Set(generate_id()),
                         variant_id: Set(variant_id),
                         price_list_id: Set(None),
-                        channel_id: Set(price_input.channel_id),
-                        channel_slug: Set(normalized_channel_slug.clone()),
+                        channel_id: Set(resolved_channel.as_ref().map(|channel| channel.id)),
+                        channel_slug: Set(resolved_channel.map(|channel| channel.slug)),
                         currency_code: Set(normalized_currency.clone()),
                         region_id: Set(None),
                         amount: Set(price_input.amount),

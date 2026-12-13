@@ -35,7 +35,14 @@
 ### Transport
 - `ApiError`: Typed error representation for REST and server function failures.
 - Native server functions for bootstrap, channel CRUD, target CRUD, module bindings, OAuth bindings, and policy management.
-- REST transport adapters as dual-transport fallback.
+- REST and native transports are selected once; a rejected mutation is not
+  replayed through another transport.
+- Target, module-binding and OAuth-binding removal require an observed
+  snapshot in the admin transport. REST sends it as required JSON to the
+  respective resource's POST `/remove` action; existing unconditional DELETE
+  endpoints are retained for legacy clients, never used as a fallback.
+  Both profiles compare state under the owner transaction and return a
+  reloadable conflict on mismatch. An inactive OAuth app may still be unbound.
 
 ### UI Components
 - `ChannelAdmin`: Root Leptos administration component for channel management.

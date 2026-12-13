@@ -8144,7 +8144,6 @@ dependencies = [
  "leptos",
  "leptos_router",
  "rustok-ui-core",
- "serde_urlencoded",
 ]
 
 [[package]]

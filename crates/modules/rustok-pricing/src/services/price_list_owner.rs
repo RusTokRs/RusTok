@@ -88,16 +88,26 @@ impl PriceListOwnerService {
         let list_type = normalize_short_token("list_type", &input.list_type)?;
         let status = normalize_short_token("status", &input.status)?;
         validate_window(input.starts_at.as_ref(), input.ends_at.as_ref())?;
-        let channel_slug = normalize_channel_slug(input.channel_slug.as_deref());
-
         let txn = self.db.begin().await?;
+        let (channel_id, channel_slug) =
+            match super::pricing::scope::resolve_channel_scope_in_tx(
+                &txn,
+                tenant_id,
+                input.channel_id,
+                input.channel_slug.as_deref(),
+            )
+            .await?
+            {
+                Some((id, slug)) => (Some(id), Some(slug)),
+                None => (None, None),
+            };
         let now = Utc::now();
         let model = price_list::ActiveModel {
             id: Set(generate_id()),
             tenant_id: Set(tenant_id),
             r#type: Set(list_type),
             status: Set(status),
-            channel_id: Set(input.channel_id),
+            channel_id: Set(channel_id),
             channel_slug: Set(channel_slug),
             rule_kind: Set(None),
             adjustment_percent: Set(None),
@@ -274,13 +284,6 @@ fn normalize_short_token(field: &str, value: &str) -> CommerceResult<String> {
         )));
     }
     Ok(value)
-}
-
-fn normalize_channel_slug(value: Option<&str>) -> Option<String> {
-    value
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(|value| value.to_ascii_lowercase())
 }
 
 fn normalize_translations(

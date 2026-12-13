@@ -11,7 +11,9 @@ use tracing::instrument;
 use uuid::Uuid;
 
 use rustok_api::{RuntimeLocale, TenantLocale, locale::resolve_by_locale_with_fallback};
-use rustok_core::{events::TransactionalEventBus, generate_id};
+use rustok_core::{
+    events::TransactionalEventBus, generate_id, resilience::retry::PostgresTransactionConflict,
+};
 use rustok_events::SalesChannelIndexRefreshEvent;
 
 use crate::dto::{
@@ -283,22 +285,39 @@ impl ChannelService {
         })
     }
 
-    pub(crate) async fn begin_write_tx(&self) -> ChannelResult<DatabaseTransaction> {
+    pub(crate) async fn begin_write_tx(
+        &self,
+        tenant_id: Uuid,
+    ) -> ChannelResult<DatabaseTransaction> {
         // Reserve the SQLite writer before the first transaction read, rather
         // than upgrading a potentially stale deferred snapshot.
-        Ok(self
+        let txn = self
             .db
             .begin_with_options(TransactionOptions {
                 sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
                 ..Default::default()
             })
-            .await?)
+            .await?;
+        if txn.get_database_backend() == DbBackend::Postgres {
+            // A tenant DELETE owns the outer parent before cascading into
+            // Channel. Admit the existing tenant before taking any lifecycle,
+            // resource, generation or journal lock. KEY SHARE prevents deletion
+            // and identity movement without blocking ordinary tenant settings.
+            txn.query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT id FROM tenants WHERE id = $1 FOR KEY SHARE",
+                [tenant_id.into()],
+            ))
+            .await?
+            .ok_or(ChannelError::NotFound(tenant_id))?;
+        }
+        Ok(txn)
     }
 
     /// Order default election, channel deletion, target writes, and policy
     /// mutations for a tenant before taking any row locks.
     async fn begin_lifecycle_tx(&self, tenant_id: Uuid) -> ChannelResult<DatabaseTransaction> {
-        let txn = self.begin_write_tx().await?;
+        let txn = self.begin_write_tx(tenant_id).await?;
         if txn.get_database_backend() == DbBackend::Postgres {
             txn.execute_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
@@ -492,7 +511,7 @@ impl ChannelService {
             ));
         }
 
-        let txn = self.begin_write_tx().await?;
+        let txn = self.begin_write_tx(tenant_id).await?;
         let channel = Self::load_channel_for_write(&txn, tenant_id, channel_id).await?;
         let name_change = if let Some(name) = name {
             let locale = self.write_locale(&txn, tenant_id).await?;
@@ -602,6 +621,7 @@ impl ChannelService {
         let txn = self.begin_lifecycle_tx(tenant_id).await?;
         let channel = Self::load_channel_for_write(&txn, tenant_id, channel_id).await?;
         let id = channel.id;
+        Self::pin_oauth_cascade_parents(&txn, id, None).await?;
         let successor = if channel.is_default {
             Self::lock_oldest_active_successor(&txn, tenant_id, id).await?
         } else {
@@ -1418,13 +1438,7 @@ impl ChannelService {
         let (txn, tenant_id) = self.begin_channel_child_write(channel_id).await?;
         let existing_target = Self::load_target_for_write(&txn, channel_id, target_id).await?;
         if let Some(expected) = expected {
-            let current = TargetEditState {
-                id: existing_target.id,
-                target_type: existing_target.target_type.clone(),
-                value: existing_target.value.clone(),
-                is_primary: existing_target.is_primary,
-                settings: existing_target.settings.clone(),
-            };
+            let current = target_edit_state(&existing_target);
             if expected.target.as_ref() != Some(&current) {
                 return Err(ChannelError::stale_target_edit());
             }
@@ -1481,11 +1495,20 @@ impl ChannelService {
         Ok(to_channel_target_response(updated))
     }
 
-    #[instrument(skip(self), fields(channel_id = %channel_id, target_id = %target_id))]
     pub async fn delete_target(
         &self,
         channel_id: Uuid,
         target_id: Uuid,
+    ) -> ChannelResult<ChannelTargetResponse> {
+        self.delete_target_checked(channel_id, target_id, None).await
+    }
+
+    #[instrument(skip(self, expected), fields(channel_id = %channel_id, target_id = %target_id))]
+    pub async fn delete_target_checked(
+        &self,
+        channel_id: Uuid,
+        target_id: Uuid,
+        expected: Option<TargetEditState>,
     ) -> ChannelResult<ChannelTargetResponse> {
         if channel_id.is_nil() {
             return Err(ChannelError::NotFound(channel_id));
@@ -1496,6 +1519,11 @@ impl ChannelService {
         let (txn, _) = self.begin_channel_child_write(channel_id).await?;
         let target = Self::load_target_for_write(&txn, channel_id, target_id).await?;
 
+        if let Some(expected) = expected {
+            if expected != target_edit_state(&target) {
+                return Err(ChannelError::stale_target_edit());
+            }
+        }
         let response = to_channel_target_response(target);
         let deleted = channel_target::Entity::delete_many()
             .filter(channel_target::Column::Id.eq(target_id))
@@ -1665,11 +1693,20 @@ impl ChannelService {
         Ok(to_channel_module_binding_response(model))
     }
 
-    #[instrument(skip(self), fields(channel_id = %channel_id, binding_id = %binding_id))]
     pub async fn remove_module_binding(
         &self,
         channel_id: Uuid,
         binding_id: Uuid,
+    ) -> ChannelResult<ChannelModuleBindingResponse> {
+        self.remove_module_binding_checked(channel_id, binding_id, None).await
+    }
+
+    #[instrument(skip(self, expected), fields(channel_id = %channel_id, binding_id = %binding_id))]
+    pub async fn remove_module_binding_checked(
+        &self,
+        channel_id: Uuid,
+        binding_id: Uuid,
+        expected: Option<BindingExpectation<ModuleBindingState>>,
     ) -> ChannelResult<ChannelModuleBindingResponse> {
         if channel_id.is_nil() {
             return Err(ChannelError::NotFound(channel_id));
@@ -1684,6 +1721,12 @@ impl ChannelService {
             .one(&txn)
             .await?
             .ok_or(ChannelError::NotFound(binding_id))?;
+        if let Some(expected) = expected {
+            require_binding_expectation(expected, Some((binding.id, ModuleBindingState {
+                is_enabled: binding.is_enabled,
+                settings: binding.settings.clone(),
+            })))?;
+        }
         let response = to_channel_module_binding_response(binding);
         let deleted = channel_module_binding::Entity::delete_many()
             .filter(channel_module_binding::Column::Id.eq(binding_id))
@@ -1789,6 +1832,44 @@ impl ChannelService {
         Ok(to_channel_oauth_app_response(model))
     }
 
+    /// Auth can cascade into the same binding rows as Channel deletion or unbinding.
+    /// Pin the relevant FK parents before locking child rows or changing the
+    /// resolution generation, without waiting on a competing Auth deletion.
+    async fn pin_oauth_cascade_parents(
+        txn: &DatabaseTransaction,
+        channel_id: Uuid,
+        binding_id: Option<Uuid>,
+    ) -> ChannelResult<()> {
+        let backend = txn.get_database_backend();
+        if backend != DbBackend::Postgres {
+            // SQLite owner writes already reserve the single writer.
+            return Ok(());
+        }
+        txn.query_all_raw(Statement::from_sql_and_values(
+            backend,
+            "SELECT app.id FROM oauth_apps app
+             JOIN channel_oauth_apps binding ON binding.oauth_app_id = app.id
+             WHERE binding.channel_id = $1
+               AND ($2::uuid IS NULL OR binding.id = $2)
+             ORDER BY app.id FOR KEY SHARE OF app NOWAIT",
+            [channel_id.into(), binding_id.into()],
+        ))
+        .await
+        .map_err(|error| {
+            if PostgresTransactionConflict::classify(backend, &error)
+                == Some(PostgresTransactionConflict::LockUnavailable)
+            {
+                ChannelError::Conflict(
+                    "An OAuth application is being removed or its identity changed. Retry the Channel operation."
+                        .into(),
+                )
+            } else {
+                ChannelError::Database(error)
+            }
+        })?;
+        Ok(())
+    }
+
     async fn lock_active_oauth_app(
         txn: &DatabaseTransaction,
         tenant_id: Uuid,
@@ -1797,11 +1878,13 @@ impl ChannelService {
         // Pin the existing Auth identity and its active/unrevoked tenant admission.
         // Auth still owns application lifecycle. A key-share lock would allow
         // an admission-changing update to commit before the Channel write.
+        // Channel already owns lower-ranked resource/lifecycle locks, so never
+        // wait for an Auth writer that may need those rows or their cascades.
         let backend = txn.get_database_backend();
         let query =
             "SELECT id FROM oauth_apps WHERE id = $1 AND tenant_id = $2 AND is_active = TRUE AND revoked_at IS NULL";
         let sql = if backend == DbBackend::Postgres {
-            format!("{query} FOR SHARE")
+            format!("{query} FOR SHARE NOWAIT")
         } else {
             // INVARIANT: SQLite transaction uses BEGIN IMMEDIATE.
             query.to_string()
@@ -1811,16 +1894,36 @@ impl ChannelService {
             sql,
             [oauth_app_id.into(), tenant_id.into()],
         ))
-        .await?
+        .await
+        .map_err(|error| {
+            if PostgresTransactionConflict::classify(backend, &error)
+                == Some(PostgresTransactionConflict::LockUnavailable)
+            {
+                ChannelError::Conflict(
+                    "OAuth application is being modified. Retry the Channel operation.".into(),
+                )
+            } else {
+                ChannelError::Database(error)
+            }
+        })?
         .ok_or(ChannelError::NotFound(oauth_app_id))?;
         Ok(())
     }
 
-    #[instrument(skip(self), fields(channel_id = %channel_id, binding_id = %binding_id))]
     pub async fn revoke_oauth_app_binding(
         &self,
         channel_id: Uuid,
         binding_id: Uuid,
+    ) -> ChannelResult<ChannelOauthAppResponse> {
+        self.revoke_oauth_app_binding_checked(channel_id, binding_id, None).await
+    }
+
+    #[instrument(skip(self, expected), fields(channel_id = %channel_id, binding_id = %binding_id))]
+    pub async fn revoke_oauth_app_binding_checked(
+        &self,
+        channel_id: Uuid,
+        binding_id: Uuid,
+        expected: Option<BindingExpectation<Option<String>>>,
     ) -> ChannelResult<ChannelOauthAppResponse> {
         if channel_id.is_nil() {
             return Err(ChannelError::NotFound(channel_id));
@@ -1829,12 +1932,18 @@ impl ChannelService {
             return Err(ChannelError::NotFound(binding_id));
         }
         let (txn, _) = self.begin_channel_child_write(channel_id).await?;
+        // Unlike a new binding, removal is valid for inactive/revoked apps.
+        // Pin only the selected parent, before the cascaded child row.
+        Self::pin_oauth_cascade_parents(&txn, channel_id, Some(binding_id)).await?;
         let query = channel_oauth_app::Entity::find_by_id(binding_id)
             .filter(channel_oauth_app::Column::ChannelId.eq(channel_id));
         let binding = Self::lock_channel_child_selection(&txn, query)
             .one(&txn)
             .await?
             .ok_or(ChannelError::NotFound(binding_id))?;
+        if let Some(expected) = expected {
+            require_binding_expectation(expected, Some((binding.id, binding.role.clone())))?;
+        }
         let response = to_channel_oauth_app_response(binding);
         let deleted = channel_oauth_app::Entity::delete_many()
             .filter(channel_oauth_app::Column::Id.eq(binding_id))
@@ -1946,7 +2055,7 @@ impl ChannelService {
         edit: Option<&ChannelNameEdit>,
     ) -> ChannelResult<ChannelResolutionPolicySetResponse> {
         let name = normalize_policy_set_name(name)?;
-        let txn = self.begin_write_tx().await?;
+        let txn = self.begin_write_tx(tenant_id).await?;
         let model = Self::load_policy_for_write(&txn, tenant_id, policy_set_id).await?;
         let locale = self.write_locale(&txn, tenant_id).await?;
         let exact = current_name_for_edit(
@@ -2910,6 +3019,54 @@ impl ChannelService {
             .ok_or(ChannelError::NotFound(channel_id))
     }
 
+    /// Admits a Channel identity for a co-located consumer write transaction.
+    /// PostgreSQL pins both FK-parent identities until commit without waiting
+    /// for a competing destructive writer under the consumer's own row locks.
+    /// This guarantees admission through commit, not perpetual existence.
+    pub async fn resolve_channel_identity_for_write_in_tx(
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        channel_id: Option<Uuid>,
+        channel_slug: Option<&str>,
+    ) -> ChannelResult<Option<ChannelIdentity>> {
+        let identity =
+            Self::resolve_channel_identity_in_conn(txn, tenant_id, channel_id, channel_slug)
+                .await?;
+        let Some(identity) = identity else {
+            return Ok(None);
+        };
+        let backend = txn.get_database_backend();
+        if backend == DbBackend::Postgres {
+            // Recheck the entire observed identity under lock: the original
+            // nonlocking read may have raced with deletion or key movement.
+            txn.query_one_raw(Statement::from_sql_and_values(
+                backend,
+                "SELECT c.id FROM channels c JOIN tenants t ON t.id = c.tenant_id
+                 WHERE c.tenant_id = $1 AND c.id = $2 AND c.slug = $3
+                 FOR KEY SHARE OF t, c NOWAIT",
+                [tenant_id.into(), identity.id.into(), identity.slug.clone().into()],
+            ))
+            .await
+            .map_err(|error| {
+                if PostgresTransactionConflict::classify(backend, &error).is_some() {
+                    ChannelError::Conflict(
+                        "Channel identity is being modified. Retry the entire write.".into(),
+                    )
+                } else {
+                    ChannelError::Database(error)
+                }
+            })?
+            .ok_or_else(|| {
+                ChannelError::Conflict(
+                    "Channel identity changed before write admission. Reload and retry.".into(),
+                )
+            })?;
+        }
+        // SQLite cannot commit an upgrade of a read snapshot invalidated by a
+        // competing writer; existing consumer transactions retain that contract.
+        Ok(Some(identity))
+    }
+
     /// Resolves a tenant-scoped channel identity (`id`, `slug`) on any database connection
     /// or transaction without exposing `channel` entities to external modules.
     pub async fn resolve_channel_identity_in_conn<C: ConnectionTrait>(
@@ -3350,7 +3507,7 @@ fn normalize_module_slug(raw: &str) -> ChannelResult<String> {
     Ok(slug)
 }
 
-fn normalize_channel_slug(raw: &str) -> ChannelResult<String> {
+pub(crate) fn normalize_channel_slug(raw: &str) -> ChannelResult<String> {
     let slug = raw.trim().to_ascii_lowercase();
     if slug.is_empty() {
         return Err(ChannelError::Validation(
@@ -3566,6 +3723,16 @@ fn validate_rule_permutation(expected: &[Uuid], desired: &[Uuid]) -> ChannelResu
         ));
     }
     Ok(())
+}
+
+fn target_edit_state(row: &channel_target::Model) -> TargetEditState {
+    TargetEditState {
+        id: row.id,
+        target_type: row.target_type.clone(),
+        value: row.value.clone(),
+        is_primary: row.is_primary,
+        settings: row.settings.clone(),
+    }
 }
 
 fn require_binding_expectation<T: PartialEq>(
@@ -4223,8 +4390,22 @@ mod tests {
             Err(error) if error.is_stale_target_edit()
         ));
         assert_eq!(read_resolution_invalidation_generation(&db).await.unwrap(), generation);
+        let stale = TargetEditState {
+            id: second.id, target_type: second.target_type.clone(), value: second.value.clone(),
+            is_primary: second.is_primary, settings: second.settings.clone(),
+        };
+        assert!(matches!(
+            service.delete_target_checked(channel_id, second.id, Some(stale)).await,
+            Err(error) if error.is_stale_target_edit()
+        ));
+        assert_eq!(read_resolution_invalidation_generation(&db).await.unwrap(), generation);
+        service.delete_target_checked(channel_id, changed.id, Some(TargetEditState {
+            id: changed.id, target_type: changed.target_type, value: changed.value,
+            is_primary: changed.is_primary, settings: changed.settings,
+        })).await.unwrap();
         let detail = service.get_channel_detail(channel_id).await.unwrap();
         assert_eq!(detail.targets.iter().filter(|row| row.is_primary).map(|row| row.id).collect::<Vec<_>>(), vec![third.id]);
+        assert!(!detail.targets.iter().any(|row| row.id == second.id));
     }
 
     #[tokio::test]
@@ -4486,8 +4667,22 @@ mod tests {
             Err(ChannelError::Conflict(_))
         ));
         assert_eq!(read_resolution_invalidation_generation(&db).await.unwrap(), generation);
-        service.remove_module_binding(channel_id, module.id).await.unwrap();
-        service.revoke_oauth_app_binding(channel_id, oauth.id).await.unwrap();
+        assert!(matches!(
+            service.remove_module_binding_checked(channel_id, module.id, Some(module_expected())).await,
+            Err(error) if error.is_stale_binding_edit()
+        ));
+        assert!(matches!(
+            service.revoke_oauth_app_binding_checked(channel_id, oauth.id, Some(oauth_expected())).await,
+            Err(error) if error.is_stale_binding_edit()
+        ));
+        assert_eq!(read_resolution_invalidation_generation(&db).await.unwrap(), generation);
+        service.remove_module_binding_checked(channel_id, module.id, Some(BindingExpectation::Existing {
+            id: module.id,
+            value: ModuleBindingState { is_enabled: false, settings: module.settings.clone() },
+        })).await.unwrap();
+        service.revoke_oauth_app_binding_checked(channel_id, oauth.id, Some(BindingExpectation::Existing {
+            id: oauth.id, value: None,
+        })).await.unwrap();
         let new_module = service.bind_module_checked(channel_id, module_input(true, Some(module.settings.clone())), Some(BindingExpectation::Missing)).await.unwrap();
         let new_oauth = service.bind_oauth_app_checked(channel_id, oauth_input(Some("reader")), Some(BindingExpectation::Missing)).await.unwrap();
         assert_ne!(new_module.id, module.id);
@@ -5789,7 +5984,14 @@ mod tests {
             Err(ChannelError::NotFound(id)) if id == active
         ));
         let removed = service
-            .revoke_oauth_app_binding(channel_id, binding.id)
+            .revoke_oauth_app_binding_checked(
+                channel_id,
+                binding.id,
+                Some(crate::BindingExpectation::Existing {
+                    id: binding.id,
+                    value: Some(role.clone()),
+                }),
+            )
             .await
             .unwrap();
         assert_eq!(removed.role.as_deref(), Some(role.as_str()));

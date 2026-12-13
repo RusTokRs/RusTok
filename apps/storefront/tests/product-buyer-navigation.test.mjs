@@ -76,3 +76,39 @@ test("an unavailable history hook does not install a permissive guard", () => {
   assert.equal(win.__rustokStorefrontNavigation, undefined);
   assert.equal(win.history.replaceState, originalReplace);
 });
+
+function pageTransition(type, persisted) {
+  const event = new Event(type);
+  Object.defineProperty(event, "persisted", { value: persisted });
+  return event;
+}
+
+test("pagehide retires the mount and a BFCache restoration reloads exactly once", () => {
+  const win = browser();
+  let reloads = 0;
+  let invalidations = 0;
+  win.location.reload = () => reloads++;
+  win.addEventListener("rustok:storefront:navigation", () => invalidations++);
+  const guard = installStorefrontNavigationGuard(win);
+  win.dispatchEvent(pageTransition("pageshow", false));
+  assert.equal(guard.current(), true);
+  assert.equal(reloads, 0);
+  win.dispatchEvent(pageTransition("pagehide", true));
+  assert.equal(guard.current(), false);
+  assert.equal(guard.replace("/en/product?cart_id=old#details"), false);
+  win.dispatchEvent(pageTransition("pageshow", true));
+  assert.equal(reloads, 1);
+  assert.equal(invalidations, 1);
+});
+
+test("a persisted pageshow also retires a mount when pagehide was missed", () => {
+  const win = browser();
+  const guard = installStorefrontNavigationGuard(win);
+  let reloads = 0;
+  win.location.reload = () => {
+    assert.equal(guard.current(), false);
+    reloads++;
+  };
+  win.dispatchEvent(pageTransition("pageshow", true));
+  assert.equal(reloads, 1);
+});

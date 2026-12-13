@@ -29,6 +29,7 @@
 - `use_route_locale() -> Signal<Option<String>>`: Retrieves the current route's reactive locale signal.
 - `use_route_query_value(key: &'static str) -> Signal<Option<String>>`: Retrieves a reactive query parameter value supporting both SSR and client-side hydration.
 - `use_route_query_writer() -> RouteQueryWriter`: Hook providing write access to current URL query parameters.
+- `route_query_href(pathname, query, hash) -> String`: Builds a query-only URL from an admitted query map, preserving the pathname/mount and fragment, including when the last selector is removed.
 
 ## Invariants & Guarantees
 - **Generic Routing Plumbing**: No module-specific or domain-specific query keys are defined; parameter policies are injected by host applications.
@@ -40,5 +41,4 @@
   - `rustok-ui-core`: Framework-agnostic route context and query intent primitives (`UiRouteContext`, `UiRouteQueryIntent`, `UiRouteQueryUpdate`, `UiRouteQueryWrite`).
   - `leptos`: Reactive primitives, component hooks, signal derivation, and hydration.
   - `leptos_router`: Client-side routing, navigation hooks, and location abstractions.
-  - `serde_urlencoded`: URL query parameter serialization.
 - **No Downstream Domain Dependencies**: Prohibited from importing domain modules (`rustok-commerce`, `rustok-content`, etc.) or host-specific state.

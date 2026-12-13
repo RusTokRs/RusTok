@@ -40,6 +40,8 @@ Channel process exposes this read over gRPC. The standalone Product worker
 selects that provider and submits the observation to the same Product writer.
 Remote Index replay must check the witness against current Channel authority.
 
+The Channel owner normalizes stored slugs using Unicode edge trim and ASCII-only lowercase, matching the Product selector rather than PostgreSQL locale-sensitive `lower()`. Channel migration 000020 advances existing live-tenant generations on up and down; previously accepted witnesses must be reconciled. Deploy the matching Channel readers and Product relation writers after draining older instances (see the Channel owner README).
+
 ## Resolver admission
 
 For one exact Product the distribution resolver:

@@ -49,13 +49,14 @@ impl ChannelIndexIdentitySelector {
                 slug.is_empty()
                     || slug.len() > MAX_CHANNEL_INDEX_SLUG_BYTES
                     || slug.trim() != slug
+                    || slug.contains('\0')
                     || slug.bytes().any(|byte| byte.is_ascii_uppercase())
                     || !seen.insert(slug)
             })
         {
             return Err(PortError::validation(
                 "channel.index_identity_selector_invalid",
-                "Channel identity slugs must be unique, lowercase and within the selector bounds",
+                "Channel identity slugs must be unique, ASCII-lowercased, NUL-free and within the selector bounds",
             ));
         }
         Ok(())
@@ -173,6 +174,35 @@ mod tests {
                 PortErrorKind::Forbidden
             );
         }
+    }
+
+    #[test]
+    fn identity_selector_rejects_malformed_slugs_before_owner_io() {
+        for slugs in [
+            vec![],
+            vec![String::new()],
+            vec![" web".to_owned()],
+            vec!["WEB".to_owned()],
+            vec!["web\0".to_owned()],
+            vec!["web".to_owned(), "web".to_owned()],
+            vec!["x".repeat(MAX_CHANNEL_INDEX_SLUG_BYTES + 1)],
+            vec!["я".repeat(MAX_CHANNEL_INDEX_SLUG_BYTES / 2 + 1)],
+        ] {
+            let error = ChannelIndexIdentitySelector::Slugs(slugs)
+                .validate()
+                .unwrap_err();
+            assert_eq!(error.kind, PortErrorKind::Validation);
+            assert_eq!(error.code, "channel.index_identity_selector_invalid");
+        }
+        for slugs in [
+            vec!["web".to_owned(), "mobile".to_owned()],
+            vec!["x".repeat(MAX_CHANNEL_INDEX_SLUG_BYTES)],
+            vec!["канал".to_owned()],
+        ] {
+            assert!(ChannelIndexIdentitySelector::Slugs(slugs).validate().is_ok());
+        }
+        assert!(ChannelIndexIdentitySelector::All.validate().is_ok());
+        assert!(ChannelIndexIdentitySelector::GenerationOnly.validate().is_ok());
     }
 
     #[test]

@@ -6,10 +6,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rustok_cart::{CartLineFulfillmentRequirement, CartLineItemResponse, CartResponse};
-use rustok_product::{ProductFulfillmentRequirement, ProductStatus, dto::ProductResponse};
+use rustok_product::{
+    ProductFulfillmentRequirement, ProductStatus, dto::ProductResponse,
+    services::catalog::helpers::is_metadata_visible_for_public_channel,
+};
 use uuid::Uuid;
 
-use crate::storefront_channel::is_metadata_visible_for_public_channel;
 use crate::storefront_shipping::effective_shipping_profile_slug;
 
 use super::{CheckoutError, CheckoutResult};

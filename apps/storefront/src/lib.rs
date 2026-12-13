@@ -56,23 +56,49 @@ pub fn start_blog_comment_client() -> Result<(), wasm_bindgen::JsValue> {
     let Some(document) = web_sys::window().and_then(|window| window.document()) else {
         return Ok(());
     };
-    let Some(root) = document.query_selector("[data-blog-comment-island='true']")? else {
+    let roots = document.query_selector_all("[data-blog-comment-island='true']")?;
+    if roots.length() == 0 {
         return Ok(());
-    };
+    }
+    if roots.length() != 1 {
+        return Err(wasm_bindgen::JsValue::from_str("Blog discussion mount is ambiguous"));
+    }
+    let root = roots
+        .item(0)
+        .and_then(|node| node.dyn_into::<web_sys::HtmlElement>().ok())
+        .ok_or_else(|| wasm_bindgen::JsValue::from_str("Blog discussion mount point is invalid"))?;
+    if root.has_attribute("data-blog-comment-client-mounted") {
+        return Ok(());
+    }
+    let hosts = document.query_selector_all("[data-rustok-storefront-tenant]")?;
+    if hosts.length() != 1 {
+        return Err(wasm_bindgen::JsValue::from_str("Blog discussion tenant is ambiguous or missing"));
+    }
+    let host = hosts
+        .item(0)
+        .and_then(|node| node.dyn_into::<web_sys::Element>().ok())
+        .filter(|host| host.contains(Some(root.unchecked_ref::<web_sys::Node>())))
+        .ok_or_else(|| wasm_bindgen::JsValue::from_str("Blog discussion host is invalid"))?;
+    let tenant = host
+        .get_attribute("data-rustok-storefront-tenant")
+        .filter(|tenant| {
+            !tenant.is_empty()
+                && tenant.trim() == tenant
+                && tenant.len() <= 255
+                && !tenant.chars().any(char::is_control)
+        })
+        .ok_or_else(|| wasm_bindgen::JsValue::from_str("Blog discussion tenant is invalid"))?;
     let serialized = root
         .get_attribute("data-discussion")
         .ok_or_else(|| wasm_bindgen::JsValue::from_str("Blog discussion payload is missing"))?;
     let props = serde_json::from_str::<rustok_blog_storefront::BlogDiscussionProps>(&serialized)
         .map_err(|_| wasm_bindgen::JsValue::from_str("Blog discussion payload is invalid"))?;
-    let root = root
-        .dyn_into::<web_sys::HtmlElement>()
-        .map_err(|_| wasm_bindgen::JsValue::from_str("Blog discussion mount point is invalid"))?;
-
     console_error_panic_hook::set_once();
+    root.set_attribute("data-blog-comment-client-mounted", "true")?;
     root.set_inner_html("");
     mount_to(root, move || {
         view! {
-            <rustok_auth_ui::ui::leptos::AuthProvider>
+            <rustok_auth_ui::ui::leptos::AuthProvider tenant_slug=tenant>
                 <rustok_blog_storefront::BlogDiscussion props />
             </rustok_auth_ui::ui::leptos::AuthProvider>
         }
@@ -206,7 +232,7 @@ fn render_document(
   {buyer_bootstrap}
 </body>
 </html>"#,
-        locale = locale,
+        locale = rustok_core::html_escape(locale),
         title = rustok_core::html_escape(title),
         extra_head = extra_head,
         app_html = app_html,
@@ -890,19 +916,33 @@ fn resolve_storefront_locale(
 }
 
 #[cfg(feature = "ssr")]
+fn storefront_query_rejection(query: &str) -> Option<Response> {
+    rustok_ui_core::decode_single_value_ui_query(query)
+        .err()
+        .map(|_| {
+            private_status_response(
+                StatusCode::BAD_REQUEST,
+                "Query selectors must be unique and bounded",
+            )
+        })
+}
+
+/// Reject malformed selectors before any document authentication or refresh
+/// exchange. Public resource routes share the same existing query contract.
+#[cfg(feature = "ssr")]
+async fn admit_storefront_query(request: Request, next: Next) -> Response {
+    if let Some(response) = storefront_query_rejection(request.uri().query().unwrap_or_default()) {
+        return response;
+    }
+    next.run(request).await
+}
+
+#[cfg(feature = "ssr")]
 async fn provide_leptos_request_context(
     State(runtime): State<rustok_api::HostRuntimeContext>,
     request: Request,
     next: Next,
 ) -> Response {
-    if rustok_ui_core::decode_single_value_ui_query(request.uri().query().unwrap_or_default())
-        .is_err()
-    {
-        return private_status_response(
-            StatusCode::BAD_REQUEST,
-            "Query selectors must be unique and bounded",
-        );
-    }
     let (request, parts) = leptos_axum::generate_request_and_parts(request);
     let tenant = parts
         .extensions
@@ -1303,7 +1343,9 @@ pub fn router(runtime: rustok_api::HostRuntimeContext) -> Router {
         )
         .layer(from_fn_with_state(runtime, provide_leptos_request_context))
         .layer(from_fn(verify_storefront_snapshot));
-    let router = documents.merge(public_resources);
+    let router = documents
+        .merge(public_resources)
+        .route_layer(from_fn(admit_storefront_query));
     #[cfg(feature = "product-buyer-assets")]
     let router = router.merge(product_buyer_assets::router());
     router
@@ -1336,6 +1378,35 @@ mod tests {
     use rustok_pages_storefront::{StorefrontPageRouteDecision, StorefrontPageRouteDisposition};
     use rustok_web::CspNonce;
     use std::collections::HashMap;
+
+    #[test]
+    fn invalid_query_admission_is_private_and_never_produces_cookie_updates() {
+        for query in [
+            "quantity=1&quantity=2".to_string(),
+            "quantity=1&%71uantity=2".to_string(),
+            format!("q={}", "x".repeat(16 * 1024)),
+        ] {
+            let response = super::storefront_query_rejection(&query).unwrap();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+            assert_eq!(response.headers()[CACHE_CONTROL], "private, no-store");
+            assert!(!response.headers().contains_key(axum::http::header::SET_COOKIE));
+        }
+        assert!(super::storefront_query_rejection("").is_none());
+        assert!(super::storefront_query_rejection("quantity=1&lang=ru").is_none());
+    }
+
+    #[test]
+    fn document_escapes_locale_attribute_at_the_html_boundary() {
+        let html = super::render_document(
+            "en\" onload=\"injected",
+            "Title",
+            "",
+            String::new(),
+            None,
+        );
+        assert!(html.contains("lang=\"en&quot; onload=&quot;injected\""));
+        assert!(!html.contains("onload=\"injected\""));
+    }
 
     #[test]
     fn module_route_admission_distinguishes_missing_disabled_and_enabled_pages() {

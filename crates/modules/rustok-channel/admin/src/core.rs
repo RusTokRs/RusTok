@@ -12,8 +12,37 @@ use crate::model::{
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CreateNameScope {
+    pub(crate) auth_generation: u64,
     pub(crate) tenant: Option<String>,
     pub(crate) locale: String,
+}
+
+/// A retained catalog belongs to the ready Auth generation and tenant that loaded it.
+pub(crate) fn catalog_scope_matches(
+    loaded_generation: Option<u64>,
+    loaded_tenant: Option<&str>,
+    current_generation: Option<u64>,
+    current_tenant: Option<&str>,
+) -> bool {
+    current_generation.is_some()
+        && loaded_generation == current_generation
+        && loaded_tenant == current_tenant
+}
+
+/// Identity of a catalog observation used to admit a single operator command.
+/// A refresh or different selection invalidates the observation even within one tenant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CatalogStamp {
+    pub(crate) generation: u64,
+    pub(crate) tenant: Option<String>,
+    pub(crate) refresh: u64,
+    pub(crate) request: ChannelAdminBootstrapRequest,
+}
+
+impl CatalogStamp {
+    pub(crate) fn same_scope(&self, generation: Option<u64>, tenant: Option<&str>) -> bool {
+        catalog_scope_matches(Some(self.generation), self.tenant.as_deref(), generation, tenant)
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -275,11 +304,18 @@ pub(crate) fn module_binding_expectation(
     editing: Option<&str>,
     bindings: &[crate::model::ChannelModuleBindingRecord],
 ) -> Option<crate::model::BindingExpectation<crate::model::ModuleBindingState>> {
-    use crate::model::{BindingExpectation, ModuleBindingState};
+    use crate::model::BindingExpectation;
     let Some(key) = editing else {
         return Some(BindingExpectation::Missing);
     };
     let row = bindings.iter().find(|row| row.module_slug == key)?;
+    module_binding_edit_state(row)
+}
+
+pub(crate) fn module_binding_edit_state(
+    row: &crate::model::ChannelModuleBindingRecord,
+) -> Option<crate::model::BindingExpectation<crate::model::ModuleBindingState>> {
+    use crate::model::{BindingExpectation, ModuleBindingState};
     Some(BindingExpectation::Existing {
         id: uuid::Uuid::parse_str(&row.id).ok()?,
         value: ModuleBindingState {
@@ -298,6 +334,13 @@ pub(crate) fn oauth_binding_expectation(
         return Some(BindingExpectation::Missing);
     };
     let row = bindings.iter().find(|row| row.oauth_app_id == key)?;
+    oauth_binding_edit_state(row)
+}
+
+pub(crate) fn oauth_binding_edit_state(
+    row: &crate::model::ChannelOauthAppRecord,
+) -> Option<crate::model::BindingExpectation<Option<String>>> {
+    use crate::model::BindingExpectation;
     Some(BindingExpectation::Existing {
         id: uuid::Uuid::parse_str(&row.id).ok()?,
         value: row.role.clone(),
@@ -318,11 +361,21 @@ pub(crate) fn binding_form_key(
         .then(|| key.to_owned())
 }
 
+pub(crate) fn target_edit_state(row: &crate::model::ChannelTargetRecord) -> Option<crate::model::TargetEditState> {
+    Some(crate::model::TargetEditState {
+        id: uuid::Uuid::parse_str(&row.id).ok()?,
+        target_type: row.target_type.clone(),
+        value: row.value.clone(),
+        is_primary: row.is_primary,
+        settings: row.settings.clone(),
+    })
+}
+
 pub(crate) fn target_write_expectation(
     editing: Option<&str>,
     targets: &[crate::model::ChannelTargetRecord],
 ) -> Option<crate::model::TargetWriteExpectation> {
-    use crate::model::{TargetEditState, TargetWriteExpectation};
+    use crate::model::TargetWriteExpectation;
     let primary_id = match targets.iter().find(|row| row.is_primary) {
         Some(row) => Some(uuid::Uuid::parse_str(&row.id).ok()?),
         None => None,
@@ -330,13 +383,7 @@ pub(crate) fn target_write_expectation(
     let target = match editing {
         Some(id) => {
             let row = targets.iter().find(|row| row.id == id)?;
-            Some(TargetEditState {
-                id: uuid::Uuid::parse_str(&row.id).ok()?,
-                target_type: row.target_type.clone(),
-                value: row.value.clone(),
-                is_primary: row.is_primary,
-                settings: row.settings.clone(),
-            })
+            Some(target_edit_state(row)?)
         }
         None => None,
     };
@@ -1036,12 +1083,63 @@ mod tests {
     }
 
     #[test]
+    fn command_observation_changes_on_refresh_or_selection() {
+        let stamp = CatalogStamp {
+            generation: 1,
+            tenant: Some("site".into()),
+            refresh: 0,
+            request: admin_bootstrap_request(1, 1, None, None),
+        };
+        let refreshed = CatalogStamp { refresh: 1, ..stamp.clone() };
+        let other_page = CatalogStamp {
+            request: admin_bootstrap_request(2, 1, None, None),
+            ..stamp.clone()
+        };
+        assert_ne!(stamp, refreshed);
+        assert_ne!(stamp, other_page);
+        assert!(stamp.same_scope(Some(1), Some("site")));
+        assert!(!stamp.same_scope(Some(2), Some("site")));
+        assert!(!stamp.same_scope(Some(1), Some("other")));
+        assert!(!stamp.same_scope(None, Some("site")));
+    }
+
+    #[test]
+    fn retained_catalog_never_crosses_auth_generation_or_tenant() {
+        assert!(catalog_scope_matches(Some(1), Some("one"), Some(1), Some("one")));
+        assert!(!catalog_scope_matches(Some(1), Some("one"), Some(2), Some("one")));
+        assert!(!catalog_scope_matches(Some(1), Some("one"), Some(1), Some("two")));
+        assert!(!catalog_scope_matches(Some(1), Some("one"), None, Some("one")));
+        assert!(!catalog_scope_matches(None, None, None, None));
+        assert!(catalog_scope_matches(Some(1), None, Some(1), None));
+    }
+
+    #[test]
+    fn name_draft_does_not_follow_an_auth_transition_in_the_same_tenant() {
+        let original = CreateNameScope {
+            auth_generation: 1,
+            tenant: Some("site".into()),
+            locale: "en".into(),
+        };
+        let changed = CreateNameScope { auth_generation: 2, ..original.clone() };
+        let mut draft = CreateNameDraft::default();
+        draft.observe("Name", Some(original.clone()));
+        draft.observe("Edited", Some(changed.clone()));
+        assert_eq!(draft.bound(), Some(&original));
+        assert_ne!(draft.bound(), Some(&changed));
+        draft.observe("", Some(changed.clone()));
+        draft.observe("New name", Some(changed.clone()));
+        assert_eq!(draft.bound(), Some(&changed));
+    }
+
+    #[test]
     fn new_name_draft_does_not_change_language_or_tenant_until_cleared() {
         let french = CreateNameScope {
+            auth_generation: 1,
             tenant: Some("first".into()),
             locale: "fr".into(),
         };
         let english = CreateNameScope {
+            auth_generation: 2,
             tenant: Some("second".into()),
             locale: "en".into(),
         };

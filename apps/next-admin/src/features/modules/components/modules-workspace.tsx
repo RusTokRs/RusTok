@@ -48,7 +48,7 @@ async function loadModules(opts: GqlOpts) {
     marketplaceModules,
     marketplaceRegistryFreshness,
     installedModules,
-    activeBuild,
+    activeBuildObservation,
     buildHistory,
     deployment
   ] = await Promise.all([
@@ -73,7 +73,11 @@ async function loadModules(opts: GqlOpts) {
       []
     ),
     safeLoad('installed modules', () => listInstalledModules(opts), []),
-    safeLoad('active build', () => getActiveBuild(opts), null),
+    safeLoad(
+      'active build',
+      async () => ({ build: await getActiveBuild(opts), known: true }),
+      { build: null, known: false }
+    ),
     safeLoad('build history', () => getBuildHistory(10, 0, opts), []),
     getModuleDeployment(opts).catch(() => null)
   ]);
@@ -83,7 +87,8 @@ async function loadModules(opts: GqlOpts) {
     marketplaceModules,
     marketplaceRegistryFreshness,
     installedModules,
-    activeBuild,
+    activeBuild: activeBuildObservation.build,
+    activeBuildKnown: activeBuildObservation.known,
     buildHistory,
     deployment,
     loadErrors

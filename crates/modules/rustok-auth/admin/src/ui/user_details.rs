@@ -2,6 +2,8 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_router::hooks::{use_navigate, use_params};
 use leptos_router::params::Params;
+use leptos_router::components::A;
+use rustok_api::{Permission, has_effective_permission};
 use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
 use rustok_ui_core::{AdminQueryKey, UiRouteContext, encode_ui_query_pairs};
 use rustok_ui_forms::FormState;
@@ -11,7 +13,7 @@ use crate::core::{
     UserEditFormValues, graphql_user_view, prepare_update_user_input, selected_user_role,
 };
 use crate::i18n::{auth_transport_error_message, t};
-use crate::model::{UserAdminScope, UserRoleChoice, matches_user_identity};
+use crate::model::{UserAdminScope, UserDetailsSnapshot, UserRoleChoice, matches_user_identity};
 use crate::transport::{
     delete_user_details, fetch_user, fetch_user_role_choices, update_user_details,
     user_creation_scope,
@@ -73,6 +75,7 @@ struct UserDetailsIntent {
     tenant: Option<String>,
     token: Option<String>,
     scope: UserAdminScope,
+    generation: u64,
 }
 
 #[derive(Clone)]
@@ -87,6 +90,33 @@ enum RoleChoicesState {
     Loading,
     Unavailable,
     Ready(Vec<UserRoleChoice>),
+}
+
+type UserDetailsRead = (u64, String, Result<UserDetailsSnapshot, String>);
+
+// Resource may retain its old value during refetch. Admission applies to
+// every consumer (display, edit, delete and history), not just the write.
+fn current_user_details_result(
+    read: Option<UserDetailsRead>,
+    ready: bool,
+    generation: u64,
+    requested_id: &str,
+    scope: Option<&UserAdminScope>,
+) -> Option<Result<UserDetailsSnapshot, String>> {
+    let (read_generation, read_id, result) = read?;
+    if !ready || read_generation != generation || read_id != requested_id {
+        return None;
+    }
+    Some(result.and_then(|snapshot| {
+        if scope.is_none()
+            || snapshot.scope.as_ref() != scope
+            || snapshot.user.as_ref().is_some_and(|user| !matches_user_identity(requested_id, &user.id))
+        {
+            Err("User details scope or identity changed".to_string())
+        } else {
+            Ok(snapshot)
+        }
+    }))
 }
 
 #[derive(Params, PartialEq)]
@@ -106,6 +136,19 @@ pub fn UserDetails(
     let token = use_token();
     let tenant = use_tenant();
     let auth = use_auth();
+    let permission_auth = auth.clone();
+    let can_read = Signal::derive(move || {
+        permission_auth.client_scope().is_ready()
+            && permission_auth.user().with(|user| {
+                user.as_ref().is_some_and(|user| {
+                    !user.email_verification_required
+                        && has_effective_permission(
+                            &user.permissions.iter().filter_map(|key| key.parse::<Permission>().ok()).collect::<Vec<_>>(),
+                            &Permission::USERS_READ,
+                        )
+                })
+            })
+    });
     let client_scope = Signal::derive(move || auth.client_scope());
     let navigate = use_navigate();
     let params = use_params::<UserParams>();
@@ -120,9 +163,12 @@ pub fn UserDetails(
         })
     };
     let intent_is_current = move |intent: &UserDetailsIntent| {
-        matches_user_identity(&current_user_id(), &intent.id)
+        client_scope.try_get_untracked().is_some_and(|scope| scope.is_ready() && scope.generation == intent.generation)
+            && can_read.try_get_untracked() == Some(true)
             && token.try_get_untracked().as_ref() == Some(&intent.token)
             && tenant.try_get_untracked().as_ref() == Some(&intent.tenant)
+            && matches_user_identity(&current_user_id(), &intent.id)
+            && user_creation_scope(intent.token.as_deref(), intent.tenant.clone()).as_ref() == Some(&intent.scope)
     };
     let user_resource = loaded_resource(
         move || {
@@ -131,15 +177,29 @@ pub fn UserDetails(
                 token.get(),
                 tenant.get(),
                 client_scope.get().generation,
+                can_read.get(),
             )
         },
-        move |(user_id, token_value, tenant_value, generation)| async move {
-            (
-                generation,
-                fetch_user(user_id, token_value, tenant_value).await,
-            )
+        move |(user_id, token_value, tenant_value, generation, admitted)| async move {
+            let result = if admitted && user_creation_scope(token_value.as_deref(), tenant_value.clone()).is_some() {
+                fetch_user(user_id.clone(), token_value, tenant_value).await
+            } else {
+                Err("User details read not admitted".to_string())
+            };
+            (generation, user_id, result)
         },
     );
+    let current_result = Signal::derive(move || {
+        let scope = client_scope.get();
+        let expected = user_creation_scope(token.get().as_deref(), tenant.get());
+        current_user_details_result(
+            user_resource.get(),
+            scope.is_ready() && can_read.get(),
+            scope.generation,
+            &current_user_id(),
+            expected.as_ref(),
+        )
+    });
 
     let role_history_href = Signal::derive(move || {
         let current = client_scope.get();
@@ -147,9 +207,8 @@ pub fn UserDetails(
             return None;
         }
         let base = role_history_route?.get()?;
-        let (generation, snapshot) = user_resource.get()?;
-        let snapshot = snapshot.ok()?;
-        if generation != current.generation || !snapshot.role_history_allowed {
+        let snapshot = current_result.get()?.ok()?;
+        if !snapshot.role_history_allowed {
             return None;
         }
         let scope = user_creation_scope(token.get().as_deref(), tenant.get())?;
@@ -177,11 +236,6 @@ pub fn UserDetails(
     let (delete_intent, set_delete_intent) = signal(None::<UserDetailsIntent>);
     let (delete_form_state, set_delete_form_state) = signal(FormState::idle());
 
-    let navigate_back = navigate.clone();
-    let go_back = Callback::new(move |_| {
-        navigate_back("/users", Default::default());
-    });
-
     let close_edit = move || {
         set_is_editing.set(false);
         set_edit_baseline.set(None);
@@ -190,15 +244,13 @@ pub fn UserDetails(
     let cancel_edit = Callback::new(move |_| close_edit());
 
     let observed_user = move || {
-        let (generation, result) = user_resource.get_untracked()?;
-        if generation != client_scope.get_untracked().generation {
-            return None;
-        }
-        let snapshot = result.ok()?;
+        let generation = client_scope.try_get_untracked()?.generation;
+        let snapshot = current_result.try_get_untracked()??.ok()?;
         let user = snapshot.user?;
         let intent = UserDetailsIntent {
             id: user.id.clone(),
             scope: snapshot.scope?,
+            generation,
             token: token.get_untracked(),
             tenant: tenant.get_untracked(),
         };
@@ -209,6 +261,8 @@ pub fn UserDetails(
         current_user_id();
         token.track();
         tenant.track();
+        client_scope.track();
+        can_read.track();
         if edit_baseline.with_untracked(|value| {
             value
                 .as_ref()
@@ -410,12 +464,9 @@ pub fn UserDetails(
                 subtitle=t_local("users.detail.subtitle", "User details from GraphQL.")
                 eyebrow=t_local("app.nav.users", "Users")
                 actions=view! {
-                    <Button
-                        on_click=go_back
-                        class="border border-input bg-transparent text-foreground hover:bg-accent hover:text-accent-foreground"
-                    >
+                    <A href="/users" attr:class="inline-flex h-9 items-center rounded-md border border-input px-3 text-sm hover:bg-accent">
                         {t_local("users.detail.back", "Back to users")}
-                    </Button>
+                    </A>
                     <Suspense fallback=|| ()>
                     {move || (!is_editing.get() && delete_intent.with(Option::is_none))
                         .then(|| role_history_href.get()).flatten().map(|href| view! {
@@ -424,7 +475,7 @@ pub fn UserDetails(
                             </a>
                         })}
                     <Show when=move || !is_editing.get()
-                        && user_resource.with(|response| response.as_ref().is_some_and(|(_, result)|
+                        && current_result.with(|response| response.as_ref().is_some_and(|result|
                             result.as_ref().is_ok_and(|snapshot| snapshot.user.is_some() && snapshot.scope.is_some())
                         ))>
                         <Button
@@ -537,7 +588,12 @@ pub fn UserDetails(
                         </p>
                     }
                 >
-                    {move || match user_resource.get().map(|(_, result)| result) {
+                    {move || match current_result.get() {
+                        None if !can_read.get() => view! {
+                            <p role="alert" class="text-sm text-destructive">
+                                {t_local("users.detail.accessDenied", "You do not have permission to read this user.")}
+                            </p>
+                        }.into_any(),
                         None => view! {
                             <p class="text-sm text-muted-foreground">
                                 {t_local("users.detail.pending", "Waiting for response...")}
@@ -719,5 +775,39 @@ pub fn UserDetails(
                 </Suspense>
             </div>
         </section>
+    }
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use super::*;
+
+    #[test]
+    fn previous_read_is_not_published_after_scope_or_route_change() {
+        let read = || Some((7, "original".to_string(), Err("owner error".to_string())));
+        assert!(current_user_details_result(read(), true, 7, "original", None).is_some());
+        assert!(current_user_details_result(read(), false, 7, "original", None).is_none());
+        assert!(current_user_details_result(read(), true, 8, "original", None).is_none());
+        assert!(current_user_details_result(read(), true, 7, "another", None).is_none());
+    }
+
+    #[test]
+    fn successful_snapshot_requires_matching_tenant_session_scope() {
+        let scope = UserAdminScope::Graphql {
+            tenant_slug: Some("a".to_string()),
+            session_id: uuid::Uuid::from_u128(1),
+        };
+        let other = UserAdminScope::Graphql {
+            tenant_slug: Some("b".to_string()),
+            session_id: uuid::Uuid::from_u128(1),
+        };
+        let read = || Some((7, "original".to_string(), Ok(UserDetailsSnapshot {
+            user: None,
+            scope: Some(scope.clone()),
+            role_history_allowed: false,
+        })));
+        assert!(current_user_details_result(read(), true, 7, "original", Some(&scope)).unwrap().is_ok());
+        assert!(current_user_details_result(read(), true, 7, "original", Some(&other)).unwrap().is_err());
+        assert!(current_user_details_result(read(), true, 7, "original", None).unwrap().is_err());
     }
 }

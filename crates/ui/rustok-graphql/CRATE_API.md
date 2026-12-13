@@ -21,7 +21,7 @@
 ### Client Functions & Endpoint Resolvers
 - `default_client() -> Result<&'static ClientWithMiddleware, GraphqlHttpError>`: Returns the shared singleton HTTP client with connection pooling.
 - `graphql_endpoint_from_base(base: &str) -> String`: Resolves and normalizes the GraphQL endpoint given a base URL.
-- `default_graphql_url() -> String` (aliased as `graphql_url()`): Resolves default target URL from environment or browser origin.
+- `default_graphql_url() -> String` (aliased as `graphql_url()`): Resolves the explicit GraphQL URL, then the API base, then the browser origin or native localhost default. Build-time settings take precedence over native runtime settings for the same key.
 - `persisted_query_extension(sha256_hash: &str) -> serde_json::Value`: Generates standard GraphQL persisted query extension payloads.
 
 ### Data Types

@@ -6,7 +6,8 @@ use leptos_router::components::A;
 use leptos_router::hooks::{use_location, use_navigate};
 use leptos_ui_routing::{mounted_href, unmounted_path};
 use leptos_use::use_debounce_fn;
-use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
+use rustok_auth_ui::model::ClientAuthScope;
+use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
 use rustok_ui_transport::UiTransportPath;
 use serde::{Deserialize, Serialize};
 
@@ -184,18 +185,54 @@ fn HeaderGlobalSearch() -> impl IntoView {
     let i18n = use_admin_locale();
     let token = use_token();
     let tenant = use_tenant();
+    let auth = use_auth();
+    let transport_path = use_context::<UiTransportPath>().unwrap_or_else(selected_transport_path);
     let navigate = use_navigate();
 
     let (query, set_query) = signal(String::new());
     let (debounced_query, set_debounced_query) = signal(String::new());
-    let (results, set_results) = signal(Vec::<AdminGlobalSearchItem>::new());
     let (is_open, set_is_open) = signal(false);
-    let (is_loading, set_is_loading) = signal(false);
-    let (error, set_error) = signal(Option::<String>::None);
     let request_seq = RwSignal::new(0_u64);
+    let completed = RwSignal::new(None::<(u64, ClientAuthScope, String, Result<Vec<AdminGlobalSearchItem>, ()>)>);
+
+    // Display and keyboard navigation consume only a result for the current
+    // input and verified auth scope, even before an Effect has rerun.
+    let read_auth = auth.clone();
+    let current_read = Signal::derive(move || {
+        let scope = read_auth.client_scope();
+        let current_query = query.get();
+        completed.get().and_then(|(seq, submitted_scope, submitted_query, result)| {
+            search_response_is_current(
+                Some(request_seq.get()), seq, is_open.get(), scope, submitted_scope,
+                &current_query, &submitted_query,
+            ).then_some((seq, submitted_scope, submitted_query, result))
+        })
+    });
+    let results = Signal::derive(move || {
+        current_read.get().and_then(|(_, _, _, result)| result.ok()).unwrap_or_default()
+    });
+    let error = Signal::derive(move || {
+        current_read.get().and_then(|(_, _, _, result)| result.err()).map(|()| i18n.translate("errors.unknown"))
+    });
+    let loading_auth = auth.clone();
+    let is_loading = Signal::derive(move || {
+        is_open.get() && query.get().trim().len() >= 2
+            && loading_auth.client_scope().is_ready() && current_read.get().is_none()
+    });
+
+    // Invalidate synchronously on close/edit: an already queued response must
+    // not become valid again if the same text is re-entered or reopened.
+    let close_search = move || {
+        request_seq.update(|seq| *seq = seq.wrapping_add(1));
+        set_is_open.set(false);
+    };
 
     let debounce_search = use_debounce_fn(
-        move || set_debounced_query.set(query.get_untracked()),
+        move || {
+            if let Some(value) = query.try_get_untracked() {
+                drop(set_debounced_query.try_set(value));
+            }
+        },
         180.0,
     );
 
@@ -204,26 +241,30 @@ fn HeaderGlobalSearch() -> impl IntoView {
         debounce_search();
     });
 
+    let effect_auth = auth.clone();
     Effect::new(move |_| {
+        let raw_query = query.get();
         let search_value = debounced_query.get();
         let is_panel_open = is_open.get();
+        let scope = effect_auth.client_scope();
         let token_value = token.get();
         let tenant_value = tenant.get();
 
-        if !is_panel_open || search_value.trim().len() < 2 {
-            set_results.set(Vec::new());
-            set_error.set(None);
-            set_is_loading.set(false);
+        // Advance even on early return, not only when a new request starts.
+        let current_request = request_seq.get_untracked().wrapping_add(1);
+        request_seq.set(current_request);
+        completed.set(None);
+        if !is_panel_open || raw_query != search_value || search_value.trim().len() < 2
+            || !scope.is_ready()
+            || token_value.as_deref().is_none_or(str::is_empty)
+            || tenant_value.as_deref().is_none_or(str::is_empty)
+        {
             return;
         }
 
-        let current_request = request_seq.get_untracked() + 1;
-        request_seq.set(current_request);
-        set_is_loading.set(true);
-        set_error.set(None);
-
+        let response_auth = effect_auth.clone();
         spawn_local(async move {
-            let response = match selected_transport_path() {
+            let response = match transport_path {
                 UiTransportPath::NativeServer => {
                     super::native_server_adapter::admin_global_search_native(
                         search_value.clone(),
@@ -231,7 +272,7 @@ fn HeaderGlobalSearch() -> impl IntoView {
                         0,
                     )
                     .await
-                    .map_err(|error| error.to_string())
+                    .map_err(|_| ())
                 }
                 UiTransportPath::Graphql => {
                     request::<AdminGlobalSearchVariables, AdminGlobalSearchResponse>(
@@ -248,54 +289,82 @@ fn HeaderGlobalSearch() -> impl IntoView {
                     )
                     .await
                     .map(|payload| payload.admin_global_search)
-                    .map_err(|error| error.to_string())
+                    .map_err(|_| ())
                 }
             };
 
-            if request_seq.get_untracked() != current_request {
+            let Some(current_query) = query.try_get_untracked() else {
+                return;
+            };
+            if !search_response_is_current(
+                request_seq.try_get_untracked(), current_request,
+                is_open.try_get_untracked() == Some(true),
+                response_auth.client_scope_untracked(), scope,
+                &current_query, &search_value,
+            ) {
                 return;
             }
 
-            match response {
-                Ok(payload) => {
-                    set_results.set(payload.items);
-                    set_error.set(None);
-                }
-                Err(err) => {
-                    set_results.set(Vec::new());
-                    set_error.set(Some(format!("Global admin search failed: {err}")));
-                }
+            if response.is_err() {
+                tracing::warn!("admin global search read failed");
             }
-
-            set_is_loading.set(false);
+            drop(completed.try_set(Some((
+                current_request, scope, search_value, response.map(|payload| payload.items),
+            ))));
         });
     });
 
     let navigate_open = navigate.clone();
+    let full_search_auth = auth.clone();
     let open_full_search = Callback::new(move |_| {
-        let href = build_search_fallback_href(query.get_untracked().as_str(), None);
-        set_is_open.set(false);
+        let Some(current_query) = query.try_get_untracked() else {
+            return;
+        };
+        if is_open.try_get_untracked() != Some(true)
+            || !full_search_auth.client_scope_untracked().is_ready()
+            || current_query.trim().len() < 2
+        {
+            return;
+        }
+        let href = build_search_fallback_href(&current_query, None);
+        close_search();
         navigate_open(&href, NavigateOptions::default());
     });
-    let navigate_results = navigate.clone();
-    let navigate_to_result = Callback::new(move |href: String| {
-        set_is_open.set(false);
-        navigate_results(&href, NavigateOptions::default());
-    });
-    let navigate_keydown = navigate.clone();
+    let selection_auth = auth.clone();
+    let navigate_to_result = Callback::new(
+        move |(href, seq, scope, submitted_query): (String, u64, ClientAuthScope, String)| {
+            let Some(current_query) = query.try_get_untracked() else {
+                return;
+            };
+            if !search_response_is_current(
+                request_seq.try_get_untracked(),
+                seq,
+                is_open.try_get_untracked() == Some(true),
+                selection_auth.client_scope_untracked(),
+                scope,
+                &current_query,
+                &submitted_query,
+            ) {
+                return;
+            }
+            close_search();
+            navigate(&href, NavigateOptions::default());
+        },
+    );
 
     let on_keydown = move |ev: KeyboardEvent| match ev.key().as_str() {
         "Enter" => {
             ev.prevent_default();
-            if let Some(first) = results.get_untracked().first().cloned() {
-                let href = resolve_admin_href(&first, query.get_untracked().as_str());
-                set_is_open.set(false);
-                navigate_keydown(&href, NavigateOptions::default());
-            } else if query.get_untracked().trim().len() >= 2 {
-                open_full_search.run(());
+            if let Some((seq, scope, submitted_query, Ok(items))) = current_read.get_untracked() {
+                if let Some(first) = items.first() {
+                    let href = resolve_admin_href(first, &submitted_query);
+                    navigate_to_result.run((href, seq, scope, submitted_query));
+                    return;
+                }
             }
+            open_full_search.run(());
         }
-        "Escape" => set_is_open.set(false),
+        "Escape" => close_search(),
         _ => {}
     };
 
@@ -307,8 +376,9 @@ fn HeaderGlobalSearch() -> impl IntoView {
                 placeholder=move || i18n.translate("app.search.placeholder").to_string()
                 class="h-9 w-72 rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring xl:w-96"
                 on:focus=move |_| set_is_open.set(true)
-                on:blur=move |_| set_is_open.set(false)
+                on:blur=move |_| close_search()
                 on:input=move |ev| {
+                    request_seq.update(|seq| *seq = seq.wrapping_add(1));
                     set_query.set(event_target_value(&ev));
                     set_is_open.set(true);
                 }
@@ -319,10 +389,7 @@ fn HeaderGlobalSearch() -> impl IntoView {
                 when=move || {
                     is_open.get()
                         && query.get().trim().len() >= 2
-                        && (is_loading.get()
-                            || error.get().is_some()
-                            || !results.get().is_empty()
-                            || query.get().trim().len() >= 2)
+                        && auth.client_scope().is_ready()
                 }
             >
                 <div class="absolute right-0 top-11 z-50 w-[30rem] overflow-hidden rounded-xl border border-border bg-card shadow-xl">
@@ -330,9 +397,11 @@ fn HeaderGlobalSearch() -> impl IntoView {
                         type="button"
                         class="flex w-full items-center justify-between border-b border-border px-4 py-3 text-left text-sm hover:bg-accent hover:text-accent-foreground"
                         on:mousedown=move |ev: MouseEvent| {
-                            ev.prevent_default();
-                            open_full_search.run(());
+                            if ev.button() == 0 {
+                                ev.prevent_default();
+                            }
                         }
+                        on:click=move |_| open_full_search.run(())
                     >
                         <span class="font-medium text-card-foreground">{i18n.translate("app.search.openFull")}</span>
                         <span class="text-xs text-muted-foreground">{move || query.get()}</span>
@@ -371,24 +440,20 @@ fn HeaderGlobalSearch() -> impl IntoView {
                         </Show>
 
                         {move || {
-                            results
-                                .get()
-                                .into_iter()
-                                .map(move |item| {
-                                    let href = resolve_admin_href(&item, query.get_untracked().as_str());
-                                    let on_select = Callback::new({
-                                        let href = href.clone();
-                                        move |_| navigate_to_result.run(href.clone())
-                                    });
-                                    view! {
-                                        <HeaderGlobalSearchResultRow
-                                            item=item
-                                            href=href
-                                            on_select=on_select
-                                        />
-                                    }
-                                })
-                                .collect_view()
+                            // Bind each action to its admitted response, not the
+                            // scope or query that happens to exist when it is clicked.
+                            current_read.get().into_iter().flat_map(
+                                |(seq, scope, submitted_query, result)| {
+                                    result.unwrap_or_default().into_iter().map(move |item| {
+                                        let href = resolve_admin_href(&item, &submitted_query);
+                                        let submitted_query = submitted_query.clone();
+                                        let on_select = Callback::new(move |_| {
+                                            navigate_to_result.run((href.clone(), seq, scope, submitted_query.clone()));
+                                        });
+                                        view! { <HeaderGlobalSearchResultRow item=item on_select=on_select /> }
+                                    })
+                                },
+                            ).collect_view()
                         }}
                     </div>
                 </div>
@@ -400,29 +465,30 @@ fn HeaderGlobalSearch() -> impl IntoView {
 #[component]
 fn HeaderGlobalSearchResultRow(
     item: AdminGlobalSearchItem,
-    href: String,
     on_select: Callback<()>,
 ) -> impl IntoView {
     let subtitle = admin_result_subtitle(&item);
 
     view! {
-        <a
-            href=mounted_href(&href)
+        <button
+            type="button"
             class="flex w-full flex-col gap-1 border-t border-border px-4 py-3 text-left hover:bg-accent hover:text-accent-foreground"
             on:mousedown=move |ev: MouseEvent| {
-                ev.prevent_default();
-                on_select.run(());
+                if ev.button() == 0 {
+                    ev.prevent_default();
+                }
             }
+            on:click=move |_| on_select.run(())
         >
-            <div class="flex items-center justify-between gap-3">
+            <span class="flex items-center justify-between gap-3">
                 <span class="text-sm font-medium text-card-foreground">{item.title.clone()}</span>
                 <span class="text-[11px] uppercase tracking-[0.16em] text-muted-foreground">
                     {format!("{} • {}", item.source_module, item.entity_type)}
                 </span>
-            </div>
-            <p class="text-xs text-muted-foreground">{subtitle}</p>
-            <div class="text-[11px] text-muted-foreground">{format!("score {:.3}", item.score)}</div>
-        </a>
+            </span>
+            <span class="text-xs text-muted-foreground">{subtitle}</span>
+            <span class="text-[11px] text-muted-foreground">{format!("score {:.3}", item.score)}</span>
+        </button>
     }
 }
 
@@ -518,6 +584,43 @@ fn admin_result_subtitle(item: &AdminGlobalSearchItem) -> String {
             }
             segments.join(" • ")
         })
+}
+
+fn search_response_is_current(
+    current_seq: Option<u64>,
+    submitted_seq: u64,
+    panel_open: bool,
+    current_scope: ClientAuthScope,
+    submitted_scope: ClientAuthScope,
+    current_query: &str,
+    submitted_query: &str,
+) -> bool {
+    panel_open
+        && current_seq == Some(submitted_seq)
+        && current_scope.is_ready()
+        && current_scope == submitted_scope
+        && current_query == submitted_query
+}
+
+#[cfg(test)]
+mod search_lifecycle_tests {
+    use super::*;
+
+    #[test]
+    fn search_completion_requires_live_request_panel_scope_and_input() {
+        let ready = ClientAuthScope::new(true);
+        assert!(search_response_is_current(Some(2), 2, true, ready, ready, "book", "book"));
+        assert!(!search_response_is_current(None, 2, true, ready, ready, "book", "book"));
+        // A retained row from a closed/reopened panel cannot navigate even
+        // when the new query and authenticated scope are identical.
+        assert!(!search_response_is_current(Some(3), 2, true, ready, ready, "book", "book"));
+        assert!(!search_response_is_current(Some(2), 2, false, ready, ready, "book", "book"));
+        assert!(!search_response_is_current(Some(2), 2, true, ready, ready, "books", "book"));
+        assert!(!search_response_is_current(Some(2), 2, true, ClientAuthScope::new(false), ready, "book", "book"));
+        let mut other = ready;
+        other.generation += 1;
+        assert!(!search_response_is_current(Some(2), 2, true, other, ready, "book", "book"));
+    }
 }
 
 fn set_document_title(_title: &str) {

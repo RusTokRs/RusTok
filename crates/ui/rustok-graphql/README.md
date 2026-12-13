@@ -16,6 +16,13 @@ query from a mutation. Browser and native targets use the same no-hidden-retry
 contract. Native requests use the shared client timeout; browser request timing
 is owned by the browser fetch runtime and higher-level cancellation policy.
 
+The hosts and module adapters resolve GraphQL endpoints through `rustok-graphql`.
+An explicit `RUSTOK_GRAPHQL_URL` takes precedence over `RUSTOK_API_URL`;
+for each variable, build-time configuration takes precedence over native
+runtime configuration. Without either, browsers use their current origin
+and native clients use `http://localhost:5150`. API bases are normalized by
+`graphql_endpoint_from_base`.
+
 ## Browser execution
 
 Browser execution keeps the whole fetch/response lifecycle in an origin-thread

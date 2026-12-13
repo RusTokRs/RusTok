@@ -126,8 +126,11 @@ evidence before it can be called verified:
   with a reloadable conflict before any write or generation advance. A
   non-primary edit is not blocked by an unrelated primary change. Legacy
   requests without the optional precondition retain their existing semantics.
-  Delete commands are unchanged; state comparisons do not detect identical
-  ABA. SQLite/PostgreSQL and wire regression sources authored; execution
+  Admin removal commands likewise compare the selected row's observed
+  state under the owner fence. REST uses an explicit required-body POST
+  `/remove` action instead of optional DELETE bodies; the old DELETE
+  remains compatible. OAuth removal does not require an active Auth app.
+  State comparisons do not detect identical ABA. SQLite/PostgreSQL and wire regression sources authored; execution
   and mounted browser verification are pending.
 - **A target conflict is classified from state, not from the driver message.**
   `classify_target_conflict` decides between a real duplicate
@@ -151,6 +154,12 @@ evidence before it can be called verified:
   check, not an OAuth app or token lifecycle; the transaction-aware Auth port
   remains follow-up work. PostgreSQL scenarios cover bind after a cascade and
   deactivation racing a bind; the SQLite owner test covers scope and role bounds.
+  Individual OAuth unbinding now pins its selected Auth parent with KEY SHARE
+  NOWAIT before locking the binding row, reusing Channel deletion's cascade
+  admission. It returns a retryable conflict without touching the generation
+  when Auth owns the parent, does not block on unrelated apps, and still
+  removes inactive-app bindings without deleting Auth data. The PostgreSQL
+  regression is authored, not executed.
   Exact module and OAuth binding replays now return the locked existing row
   without executing an UPSERT or advancing the durable resolution generation.
   Omitted module settings preserve the existing document; explicit equal
@@ -213,6 +222,10 @@ Residual work is tracked in the audit report
 admin cards, per-tenant invalidation generation, the `oauth_apps` Auth port,
 `und` locale handling, Next.js parity, `channel_translations`, and the stale
 forum route-transport contract test.
+
+## Canonical Index identity slug correction (2026-12-13)
+
+The owner SQL previously used locale-sensitive `lower(btrim(...))`, unlike Rust's Unicode edge trim and ASCII-only lowercase. Migration 000020 shares the corrected PostgreSQL normalizer between selection and the identity trigger, and advances live-tenant generations on both up and down so Product relation witnesses require reconciliation. It preserves inactive membership, does not rewrite Channel slugs or delete Pricing/Commerce history, and does not add a cross-owner FK. Drain old identity providers and Product relation writers during the migration and restart the matching release. The PostgreSQL regression covers Unicode whitespace, case-distinct identity, deletion, rename, and migration round-trip; runtime evidence remains pending.
 
 ## Channel identity snapshots for Product (2026-11-17)
 

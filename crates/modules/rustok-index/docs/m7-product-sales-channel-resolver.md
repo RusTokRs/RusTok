@@ -25,7 +25,7 @@ Visibility policy remains:
 
 - missing visibility or an empty allowlist is unrestricted;
 - unrestricted means every current tenant Channel identity;
-- restricted visibility resolves canonical `lower(btrim(slug))` membership;
+- restricted visibility resolves canonical Channel membership using Unicode edge trim, ASCII-only lowercase and byte-exact comparison; migration 000020 invalidates old witnesses before the corrected providers resume;
 - malformed/non-canonical/duplicate visibility fails closed;
 - `channels.is_active` is not relation identity state.
 

@@ -5,7 +5,6 @@ use rustok_auth_ui::ui::leptos::context::AuthContext;
 use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
 
 use crate::features::modules::transport;
-use crate::shared::ui::Button;
 use crate::use_admin_locale;
 
 /// The module-availability decision, derived from the request that resolved it.
@@ -116,7 +115,12 @@ pub fn EnabledModulesProvider(children: ChildrenFn) -> impl IntoView {
             } else {
                 transport::fetch_module_navigation_slugs(token_value, tenant_value, path)
                     .await
-                    .map_err(|error| error.to_string())
+                    .map_err(|_| {
+                        // Resources can serialize their result into the SSR document.
+                        // Do not include raw transport payloads in that public projection.
+                        tracing::warn!("admin module availability read failed");
+                        "module availability read failed".to_string()
+                    })
             };
             // Never serialize the bearer token or tenant input into the resource result.
             (scope_generation, refresh, result)
@@ -196,15 +200,14 @@ pub fn use_is_module_enabled(slug: &'static str) -> Signal<bool> {
 /// presenting the failure as an owner-issued disabled decision.
 #[component]
 pub fn ModulePolicyReadError() -> impl IntoView {
-    let retry_context = use_enabled_modules_context();
     let i18n = use_admin_locale();
     view! {
         <div class="rounded-xl border border-destructive/30 bg-destructive/10 p-6 text-sm text-destructive" role="alert">
             <p>{move || i18n.translate("modules.policy.error.description")}</p>
             <div class="mt-4">
-                <Button on_click=move |_| retry_context.refresh()>
+                <a href="" rel="external" class="text-primary underline">
                     {move || i18n.translate("modules.policy.error.retry")}
-                </Button>
+                </a>
             </div>
         </div>
     }
@@ -213,6 +216,7 @@ pub fn ModulePolicyReadError() -> impl IntoView {
 #[component]
 pub fn ModuleGuard(slug: &'static str, children: ChildrenFn) -> impl IntoView {
     let enabled_modules = use_enabled_modules_resource();
+    let i18n = use_admin_locale();
 
     view! {
         // The guard asserts a decision, so it says which decision. "Unavailable" while the request
@@ -237,9 +241,9 @@ pub fn ModuleGuard(slug: &'static str, children: ChildrenFn) -> impl IntoView {
                 Some(modules) if modules.contains(slug) => children().into_any(),
                 Some(_) => view! {
                     <div class="rounded-xl border border-border bg-card p-6 text-card-foreground shadow-sm">
-                        <h3 class="text-lg font-semibold">"Module unavailable"</h3>
+                        <h3 class="text-lg font-semibold">{move || i18n.translate("modules.moduleDisabledTitle")}</h3>
                         <p class="mt-2 text-sm text-muted-foreground">
-                            "This module is disabled for the current tenant."
+                            {move || i18n.translate("modules.moduleDisabled")}
                         </p>
                     </div>
                 }

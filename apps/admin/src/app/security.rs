@@ -162,10 +162,9 @@ fn is_api_surface(path: &str) -> bool {
 /// A Page Builder preview is read in a frame of this host, under the page's policy rather than the
 /// console's, so it is the other surface that is not always `DENY`.
 fn is_page_preview_surface(path: &str) -> bool {
-    let Some(rest) = path.strip_prefix("/api/admin/pages/") else {
-        return false;
-    };
-    rest.ends_with("/preview")
+    path.strip_prefix("/api/admin/pages/")
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(page_id, action)| !page_id.is_empty() && action == "preview")
 }
 
 fn is_layout_assignment_surface(path: &str) -> bool {
@@ -319,6 +318,10 @@ mod tests {
         // through, so it names no script and no style rather than inheriting the console's.
         assert!(!policy.contains("script-src"), "{policy}");
         assert!(!policy.contains("style-src"), "{policy}");
+        assert_eq!(
+            select_csp(rustok_pages_admin::LAYOUT_DRAFT_PREVIEW_PATH, None, false),
+            PAGE_PREVIEW_CSP
+        );
     }
 
     #[test]
@@ -328,6 +331,8 @@ mod tests {
             "/api/admin/pages/page-1",
             "/api/admin/pages/page-1/builder/intents",
             "/api/admin/pages/page-1/preview/extra",
+            "/api/admin/pages/page-1/builder/preview",
+            "/api/admin/pages//preview",
         ] {
             assert_eq!(select_csp(path, None, false), API_CSP, "{path}");
         }

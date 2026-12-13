@@ -438,19 +438,21 @@ pub async fn delete_target(
     tenant_slug: Option<String>,
     channel_id: &str,
     target_id: &str,
+    expected: &crate::model::TargetEditState,
 ) -> Result<ChannelTargetRecord, ApiError> {
     let rest_token = token.clone();
     let rest_tenant = tenant_slug.clone();
-    let path = format!("/api/channels/{channel_id}/targets/{target_id}");
+    let path = format!("/api/channels/{channel_id}/targets/{target_id}/remove");
     dispatch(
         "channel.admin.delete_target",
         || {
             native_server_adapter::channel_delete_target_native(
                 channel_id.to_string(),
                 target_id.to_string(),
+                expected.clone(),
             )
         },
-        || rest_adapter::delete_json(&path, rest_token, rest_tenant),
+        || rest_adapter::post_json(&path, expected, rest_token, rest_tenant),
     )
     .await
 }
@@ -482,19 +484,21 @@ pub async fn delete_module_binding(
     tenant_slug: Option<String>,
     channel_id: &str,
     binding_id: &str,
+    expected: &crate::model::BindingExpectation<crate::model::ModuleBindingState>,
 ) -> Result<ChannelModuleBindingRecord, ApiError> {
     let rest_token = token.clone();
     let rest_tenant = tenant_slug.clone();
-    let path = format!("/api/channels/{channel_id}/modules/{binding_id}");
+    let path = format!("/api/channels/{channel_id}/modules/{binding_id}/remove");
     dispatch(
         "channel.admin.delete_module_binding",
         || {
             native_server_adapter::channel_delete_module_binding_native(
                 channel_id.to_string(),
                 binding_id.to_string(),
+                expected.clone(),
             )
         },
-        || rest_adapter::delete_json(&path, rest_token, rest_tenant),
+        || rest_adapter::post_json(&path, expected, rest_token, rest_tenant),
     )
     .await
 }
@@ -526,19 +530,21 @@ pub async fn delete_oauth_app_binding(
     tenant_slug: Option<String>,
     channel_id: &str,
     binding_id: &str,
+    expected: &crate::model::BindingExpectation<Option<String>>,
 ) -> Result<ChannelOauthAppRecord, ApiError> {
     let rest_token = token.clone();
     let rest_tenant = tenant_slug.clone();
-    let path = format!("/api/channels/{channel_id}/oauth-apps/{binding_id}");
+    let path = format!("/api/channels/{channel_id}/oauth-apps/{binding_id}/remove");
     dispatch(
         "channel.admin.delete_oauth_app_binding",
         || {
             native_server_adapter::channel_delete_oauth_app_binding_native(
                 channel_id.to_string(),
                 binding_id.to_string(),
+                expected.clone(),
             )
         },
-        || rest_adapter::delete_json(&path, rest_token, rest_tenant),
+        || rest_adapter::post_json(&path, expected, rest_token, rest_tenant),
     )
     .await
 }

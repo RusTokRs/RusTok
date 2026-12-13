@@ -77,7 +77,8 @@ Module availability distinguishes an unresolved or failed policy read from a
 successful empty decision; a read failure is not reported as a disabled module.
 The module guard and module-owned admin route offer a localized retry of the
 owner policy read without exposing the raw transport error as an availability
-decision. Leptos `Resource` retains its previous value while a new fetch is
+decision. The serialized resource also contains only a fixed failure message,
+never a raw transport payload. Leptos `Resource` retains its previous value while a new fetch is
 pending, so availability accepts only results stamped with the current ready
 client-auth scope generation and refresh generation. The resource result does
 not serialize credentials. Rust, hydration, and scope-switch runtime tests are
@@ -135,11 +136,18 @@ The host-owned cache health operator page keeps its read model in
 `src/features/cache/transport/`. The page renders the transport result and does not own a raw
 GraphQL request or server-function call.
 
+Dashboard reads and header search respect the host-selected transport (GraphQL for standalone SSR, native for the embedded server). Dashboard resource payloads are scoped to the current verified Auth generation and redact upstream failure text. Header search invalidates on every edit/close and accepts results only for the current request, raw query and verified scope; retired owners and late replies cannot publish stale suggestions. Each rendered result action carries the response generation, Auth scope and original query and checks them again before navigation. Result rows are buttons rather than independent links so a retired action cannot bypass the check through default link navigation. Module navigation validates a complete page with the canonical slug grammar before adding it to the accumulated snapshot. Mounted browser verification remains pending.
+
+Query-only navigation and Admin route sanitization use the shared Leptos URL builder,
+preserving the existing mount path and fragment when selectors are replaced or removed.
+
 The host-owned dashboard keeps its read DTOs, GraphQL selected path, SQL snapshots and native
 server functions in `src/features/dashboard/`. Its page owns only host composition and rendering.
 The native read endpoints require `analytics:read` for statistics and `users:list`
 for recent activity, using the effective permissions of the authenticated tenant.
-They reject missing runtime context and redact database failures. Recent activity
+They reject missing runtime context and redact database failures. The Leptos dashboard renders
+unavailable reads separately from successful zero or empty results. Native retry links reload the
+current document even in the standalone SSR profile without hydration. Recent activity
 is ordered by creation timestamp and immutable user ID, both descending, as in GraphQL.
 
 The host-owned email settings page keeps its settings DTOs and selected read/write transport in
@@ -152,7 +160,7 @@ call a native adapter directly.
 
 - host routing, layout, navigation shell, and global UI capabilities;
 - wiring module-owned admin pages through the generated registry;
-- cross-module composition via separate host adapters and public owner contracts; `SearchAdminComposition` connects product-owned catalog option transport with search-owned UI props, passes `UiRouteContext.locale` and considers tenant module enablement without moving domain logic into the host;
+- cross-module composition via separate host adapters and public owner contracts; `SearchAdminComposition` connects product-owned catalog option transport with search-owned UI props, passes `UiRouteContext.locale` and considers tenant module enablement without moving domain logic into the host; the composition waits for the catalog metadata resource before mounting Search and exposes optional metadata failures without disabling manual filters;
 - host-level locale propagation, auth/session UX, and permission-gated navigation;
 - integration of host-owned operator scenarios that do not belong to a specific module.
 
@@ -163,6 +171,10 @@ call a native adapter directly.
 - replacing the GraphQL transport just because a Leptos `#[server]` path exists.
 
 ## Runtime contract
+
+GraphQL endpoint selection is shared with module UI adapters via
+[`rustok-graphql`](../../../crates/ui/rustok-graphql/README.md); the host does
+not implement a separate environment or URL normalization policy.
 
 - `apps/admin` supports three distinct runtime profiles that must not be mixed:
   `csr` for standalone Trunk/WASM, `hydrate` for the client half of SSR, and `ssr` for the server-side
@@ -211,12 +223,10 @@ call a native adapter directly.
 - Host-owned `/modules` governance UI does not hold local policy heuristics: `registryLifecycle` remains a summary/read-model, but actor-agnostic `governanceActions` there are now limited to release-management hints (`owner-transfer`, `yank`), and the authoritative request-level contract for interactive governance is read by a separate bearer-auth fetch to `GET /v2/catalog/publish/{request_id}`; `reason` / `reason_code` and request-level availability are taken only from this status.
 - `/modules` reads the typed registry audit payload only: `stage_key`, nested `owner_transition`, structured principal objects, and the current lifecycle/event read-side fields.
 - For `apps/admin` this is considered the final repo-side contract: no new client-owned lifecycle is needed here going forward, only targeted verification mapping and periodic reconciliation of `/modules` UX with the server-driven policy surface.
+- The mounted Leptos module workspace serializes toggle, settings, recovery and composition callbacks before dispatch and keeps writes blocked through owner reconciliation. Every mutation checks the original ready Auth generation and credentials before dispatch and publication. Failed registry/tenant reconciliation blocks further writes; a failed active-build read cannot admit platform commands. An unconfirmed response is not proof of rollback: reread owner state, never silently resend with a new key. Recovery retries within the same mount reuse their exact operation/action, revision and UUID; same-input toggle/install/uninstall/upgrade retries also retain their UUID until a confirmed receipt; owner-denied plans remain disabled. No persistent replay journal or automatic retry is introduced.
 - Toggle/install/uninstall/upgrade module composition must not have a local SSR SQL lifecycle duplicate: the host uses canonical server GraphQL/control-plane entrypoints. Install, uninstall, and upgrade first read the owner-issued composition revision, forward that positive revision with a fresh UUID idempotency key, and never supply tenant or actor identity. The owner atomically commits composition CAS, build enqueue, and the durable receipt; an exact retry returns the original build. The host neither computes the composition digest nor parses the distinct build execution identity.
 - For module toggle, `apps/admin` maintains a GraphQL-only entrypoint contract (without a native fallback toggle path): each submission carries a fresh UUID idempotency key, while the authenticated server derives tenant, actor, and permission. Error taxonomy, dependency/core checks, correlation, and journal semantics (`module_operations`) are defined by the server lifecycle service, not by local Leptos logic. The Leptos SSR adapter and UI must propagate `BAD_USER_INPUT`/`IDEMPOTENCY_CONFLICT`/`MODULE_HOOK_FAILED`/`INTERNAL_ERROR`, `correlation_id`, `requested_by`, `status`, `retryable_issue`, and related recovery fields without client-side remap.
-- Transition finalization forwards the owner-issued checkpoint revision with a
-  fresh UUID idempotency key. The transition card does not expose a status-only
-  recovery action; dynamic rollback starts from the selected active
-  installation so the owner can verify and activate its retained predecessor.
+- Transition commands are owned by the mounted module workspace, not individual cards. Finalization forwards the owner checkpoint revision; rollback forwards the operation and explicit nonempty reason. The workspace excludes concurrent writes, rejects stale checkpoint callbacks and fences reads and receipts by current Auth scope and selection. After success or uncertain failure it rereads transitions, holds and module state. Same-input manual retries retain the original UUID within the mount; a changed finalize revision or rollback reason is a different command. No automatic replay, persisted client journal or status-only recovery is introduced. Rollback still delegates predecessor validation to the owner.
 - Module-control-plane GraphQL reads fail closed on transport or owner errors.
   The admin host does not synthesize registry, installation, tenant intent, or
   marketplace facts from its generated navigation registry. Native marketplace
@@ -370,6 +380,9 @@ The standalone security middleware also makes nonce-bearing HTML private/no-stor
 regardless of credential or speculative-navigation state, removing validators.
 Static CSS/JS/WASM assets retain their own cache policy. Preview responses
 preserve existing Vary dimensions when adding Cookie and Authorization.
+Only the mounted `/api/admin/pages/{page_id}/preview` route shape (including
+layout draft preview) receives the preview framing policy; arbitrary nested
+paths under the API prefix retain the restrictive API policy.
 The standalone Admin response boundary uses the same `rustok-web` cookie protection
 as the composed server. Production or declared `RUSTOK_HTTPS` requires `Secure`
 on every outgoing cookie, including rotation and deletion, even without Origin or
@@ -394,3 +407,5 @@ invalid or duplicate route segments and duplicate component IDs. Invalid admin s
 Runtime registry registration rejects duplicate ownership rather than selecting the
 first registered route. Installed build selection and tenant availability remain
 separate; this does not convert hardwired packages to removable Cargo features.
+
+Direct authenticated Auth routes (`/users`, `/users/:id`, `/apps`, `/profile`, `/security`) use the same tenant module availability decision. A failed decision offers native document reload in scriptless SSR; owner permissions remain independently authoritative.

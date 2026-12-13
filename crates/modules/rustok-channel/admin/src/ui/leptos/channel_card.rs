@@ -15,7 +15,7 @@ pub(super) fn ChannelCard(
     tenant: Option<String>,
     set_feedback: WriteSignal<Option<String>>,
     set_error: WriteSignal<Option<String>>,
-    set_refresh_nonce: WriteSignal<u64>,
+    mutation_gate: MutationGate,
     /// Which workspace the module root is rendering. A focused workspace
     /// (`/targets`, `/apps`) shows only the card sections it owns; the landing
     /// workspace shows all of them.
@@ -432,20 +432,28 @@ pub(super) fn ChannelCard(
 
     let make_default_locale = ui_locale.clone();
     let make_default = move || {
-        busy.set(true);
+        if busy.get_untracked() {
+            return;
+        }
+        let Some(mutation) = mutation_gate.begin(busy) else {
+            return;
+        };
         set_feedback.set(None);
         set_error.set(None);
-        select_channel_query_writer.replace_value(
-            AdminQueryKey::ChannelId.as_str(),
-            channel_id_for_default.clone(),
-        );
         spawn_local({
+            let select_channel_query_writer = select_channel_query_writer.clone();
             let token = token_for_default.clone();
             let tenant = tenant_for_default.clone();
             let channel_id = channel_id_for_default.clone();
             let ui_locale = make_default_locale.clone();
             async move {
+                if !mutation.can_publish() {
+                    return;
+                }
                 let result = transport::make_default_channel(token, tenant, &channel_id).await;
+                if !mutation.can_publish() {
+                    return;
+                }
                 match result {
                     Ok(channel) => {
                         set_feedback.set(Some(crate::i18n::format(
@@ -454,11 +462,13 @@ pub(super) fn ChannelCard(
                             Some(&rustok_ui_i18n::fluent_args!("slug" => channel.slug.to_string())),
                             "Channel `{slug}` is now the tenant default channel.",
                         )));
-                        set_refresh_nonce.update(|value| *value += 1);
+                        select_channel_query_writer.replace_value(
+                            AdminQueryKey::ChannelId.as_str(),
+                            channel_id.clone(),
+                        );
                     }
                     Err(err) => set_error.set(Some(err.to_string())),
                 }
-                busy.set(false);
             }
         });
     };
@@ -482,18 +492,30 @@ pub(super) fn ChannelCard(
     let lifecycle_locale_toggle = ui_locale.clone();
     let lifecycle_locale_toggle_error = ui_locale.clone();
     let toggle_active = move || {
+        if busy.get_untracked() {
+            return;
+        }
         let token = lifecycle_token_toggle.clone();
         let tenant = lifecycle_tenant_toggle.clone();
         let channel_id = lifecycle_channel_toggle.clone();
         let channel_slug = lifecycle_slug_toggle.clone();
         let ui_locale = lifecycle_locale_toggle.clone();
         let ui_locale_error = lifecycle_locale_toggle_error.clone();
-        busy.set(true);
+        let Some(mutation) = mutation_gate.begin(busy) else {
+            return;
+        };
         set_feedback.set(None);
         set_error.set(None);
         spawn_local(async move {
+            if !mutation.can_publish() {
+                return;
+            }
             let next_is_active = lifecycle_toggle.next_is_active;
-            match transport::set_channel_active(token, tenant, &channel_id, next_is_active).await {
+            let result = transport::set_channel_active(token, tenant, &channel_id, next_is_active).await;
+            if !mutation.can_publish() {
+                return;
+            }
+            match result {
                 Ok(_) => {
                     set_feedback.set(Some(crate::i18n::format(
                         ui_locale.as_deref(),
@@ -501,7 +523,6 @@ pub(super) fn ChannelCard(
                         Some(&rustok_ui_i18n::fluent_args!("slug" => channel_slug.clone())),
                         lifecycle_toggle.feedback_fallback,
                     )));
-                    set_refresh_nonce.update(|value| *value += 1);
                 }
                 Err(err) => set_error.set(Some(format!(
                     "{}: {err}",
@@ -512,7 +533,6 @@ pub(super) fn ChannelCard(
                     )
                 ))),
             }
-            busy.set(false);
         });
     };
 
@@ -542,6 +562,9 @@ pub(super) fn ChannelCard(
     });
     let submit_rename = Callback::new(move |ev: SubmitEvent| {
         ev.prevent_default();
+        if busy.get_untracked() {
+            return;
+        }
         let token = lifecycle_token_rename.clone();
         let tenant = lifecycle_tenant_rename.clone();
         let channel_id = lifecycle_channel_rename.clone();
@@ -555,11 +578,20 @@ pub(super) fn ChannelCard(
                     return;
                 }
             };
-        busy.set(true);
+        let Some(mutation) = mutation_gate.begin(busy) else {
+            return;
+        };
         set_feedback.set(None);
         set_error.set(None);
         spawn_local(async move {
-            match transport::update_channel(token, tenant, &channel_id, &command.payload).await {
+            if !mutation.can_publish() {
+                return;
+            }
+            let result = transport::update_channel(token, tenant, &channel_id, &command.payload).await;
+            if !mutation.can_publish() {
+                return;
+            }
+            match result {
                 Ok(_) => {
                     set_feedback.set(Some(crate::i18n::format(
                         ui_locale.as_deref(),
@@ -568,11 +600,9 @@ pub(super) fn ChannelCard(
                         command.feedback_fallback,
                     )));
                     renaming.set(false);
-                    set_refresh_nonce.update(|value| *value += 1);
                 }
                 Err(err) => set_error.set(Some(err.to_string())),
             }
-            busy.set(false);
         });
     });
 
@@ -584,6 +614,9 @@ pub(super) fn ChannelCard(
     let lifecycle_locale_delete = ui_locale.clone();
     let confirming_delete = RwSignal::new(false);
     let delete_channel_action = Callback::new(move |_: ()| {
+        if busy.get_untracked() {
+            return;
+        }
         let lifecycle_clear_query = lifecycle_clear_query.clone();
         let token = lifecycle_token_delete.clone();
         let tenant = lifecycle_tenant_delete.clone();
@@ -591,11 +624,20 @@ pub(super) fn ChannelCard(
         let channel_slug = lifecycle_slug_delete.clone();
         let ui_locale = lifecycle_locale_delete.clone();
         let query_writer = lifecycle_clear_query.clone();
-        busy.set(true);
+        let Some(mutation) = mutation_gate.begin(busy) else {
+            return;
+        };
         set_feedback.set(None);
         set_error.set(None);
         spawn_local(async move {
-            match transport::delete_channel(token, tenant, &channel_id).await {
+            if !mutation.can_publish() {
+                return;
+            }
+            let result = transport::delete_channel(token, tenant, &channel_id).await;
+            if !mutation.can_publish() {
+                return;
+            }
+            match result {
                 Ok(_) => {
                     set_feedback.set(Some(crate::i18n::format(
                         ui_locale.as_deref(),
@@ -611,11 +653,9 @@ pub(super) fn ChannelCard(
                     {
                         query_writer.clear_key(AdminQueryKey::ChannelId.as_str());
                     }
-                    set_refresh_nonce.update(|value| *value += 1);
                 }
                 Err(err) => set_error.set(Some(err.to_string())),
             }
-            busy.set(false);
         });
     });
 
@@ -639,7 +679,9 @@ pub(super) fn ChannelCard(
             settings: None,
             expected: Some(expected),
         };
-        busy.set(true);
+        let Some(mutation) = mutation_gate.begin(busy) else {
+            return;
+        };
         set_feedback.set(None);
         set_error.set(None);
         let create_target_query_writer = create_target_query_writer.clone();
@@ -650,6 +692,9 @@ pub(super) fn ChannelCard(
             let channel_slug = channel_slug_for_target.clone();
             let ui_locale = create_target_locale.clone();
             async move {
+                if !mutation.can_publish() {
+                    return;
+                }
                 let result = match editing_target_id_value.as_deref() {
                     Some(target_id) => {
                         transport::update_target(token, tenant, &channel_id, target_id, &payload)
@@ -657,6 +702,9 @@ pub(super) fn ChannelCard(
                     }
                     None => transport::create_target(token, tenant, &channel_id, &payload).await,
                 };
+                if !mutation.can_publish() {
+                    return;
+                }
                 match result {
                     Ok(target) => {
                         if editing_target_id_value.is_none() {
@@ -697,11 +745,9 @@ pub(super) fn ChannelCard(
                         target_type.set("web_domain".to_string());
                         target_value.set(String::new());
                         reset_target_primary();
-                        set_refresh_nonce.update(|value| *value += 1);
                     }
                     Err(err) => set_error.set(Some(err.to_string())),
                 }
-                busy.set(false);
             }
         });
     };
@@ -725,7 +771,9 @@ pub(super) fn ChannelCard(
         ) else {
             return;
         };
-        busy.set(true);
+        let Some(mutation) = mutation_gate.begin(busy) else {
+            return;
+        };
         set_feedback.set(None);
         set_error.set(None);
         let bind_module_query_writer = bind_module_query_writer.clone();
@@ -742,6 +790,9 @@ pub(super) fn ChannelCard(
                 expected: Some(expected),
             };
             async move {
+                if !mutation.can_publish() {
+                    return;
+                }
                 let result = transport::bind_module(
                     token,
                     tenant,
@@ -749,6 +800,9 @@ pub(super) fn ChannelCard(
                     &payload,
                 )
                 .await;
+                if !mutation.can_publish() {
+                    return;
+                }
                 match result {
                     Ok(_) => {
                         if editing.is_none() {
@@ -782,11 +836,9 @@ pub(super) fn ChannelCard(
                             true,
                         );
                         editing_module_slug.set(None);
-                        set_refresh_nonce.update(|value| *value += 1);
                     }
                     Err(err) => set_error.set(Some(err.to_string())),
                 }
-                busy.set(false);
             }
         });
     };
@@ -810,7 +862,9 @@ pub(super) fn ChannelCard(
         ) else {
             return;
         };
-        busy.set(true);
+        let Some(mutation) = mutation_gate.begin(busy) else {
+            return;
+        };
         set_feedback.set(None);
         set_error.set(None);
         let bind_oauth_query_writer = bind_oauth_query_writer.clone();
@@ -826,6 +880,9 @@ pub(super) fn ChannelCard(
                 expected: Some(expected),
             };
             async move {
+                if !mutation.can_publish() {
+                    return;
+                }
                 let result = transport::bind_oauth_app(
                     token,
                     tenant,
@@ -833,6 +890,9 @@ pub(super) fn ChannelCard(
                     &payload,
                 )
                 .await;
+                if !mutation.can_publish() {
+                    return;
+                }
                 match result {
                     Ok(_) => {
                         if editing.is_none() {
@@ -867,11 +927,9 @@ pub(super) fn ChannelCard(
                         );
                         editing_oauth_app_id.set(None);
                         bind_oauth_role.set(String::new());
-                        set_refresh_nonce.update(|value| *value += 1);
                     }
                     Err(err) => set_error.set(Some(err.to_string())),
                 }
-                busy.set(false);
             }
         });
     };
@@ -951,7 +1009,7 @@ pub(super) fn ChannelCard(
                 <div class="space-y-3">
                     <Button
                         variant=ButtonVariant::Outline
-                        disabled=move || busy.get()
+                        disabled=move || mutation_gate.blocked()
                         on_click=Box::new(move || {
                             let channel_id = select_channel_button_id.clone();
                             let query_writer = select_channel_button_writer.clone();
@@ -979,7 +1037,7 @@ pub(super) fn ChannelCard(
                         view! {
                             <Button
                                 variant=ButtonVariant::Outline
-                                disabled=move || busy.get()
+                                disabled=move || mutation_gate.blocked()
                                 on_click=Box::new(make_default)
                             >
                                 {make_default_button_label}
@@ -989,7 +1047,7 @@ pub(super) fn ChannelCard(
                     <div class="flex flex-wrap items-center gap-2">
                         <Button
                             variant=ButtonVariant::Outline
-                            disabled=move || busy.get()
+                            disabled=move || mutation_gate.blocked()
                             on_click=Box::new(toggle_active)
                         >
                             {move || lifecycle_toggle_label.clone()}
@@ -997,7 +1055,7 @@ pub(super) fn ChannelCard(
                         <Show when=move || !renaming.get()>
                             <Button
                                 variant=ButtonVariant::Outline
-                                disabled=move || busy.get()
+                                disabled=move || mutation_gate.blocked()
                                 on_click=Box::new(move || renaming.set(true))
                             >
                                 {move || lifecycle_rename_label.get_value()}
@@ -1023,7 +1081,7 @@ pub(super) fn ChannelCard(
                                         aria_label=rename_field_label.clone()
                                     />
                                 </div>
-                                <Button r#type="submit" disabled=move || busy.get()>
+                                <Button r#type="submit" disabled=move || mutation_gate.blocked()>
                                     {move || lifecycle_save_label.get_value()}
                                 </Button>
                                 <Button
@@ -1039,7 +1097,7 @@ pub(super) fn ChannelCard(
                             <Button
                                 variant=ButtonVariant::Outline
                                 class="text-destructive"
-                                disabled=move || busy.get()
+                                disabled=move || mutation_gate.blocked()
                                 on_click=Box::new(move || confirming_delete.set(true))
                             >
                                 {move || lifecycle_delete_label.get_value()}
@@ -1052,7 +1110,7 @@ pub(super) fn ChannelCard(
                                 </span>
                                 <Button
                                     variant=ButtonVariant::Destructive
-                                    disabled=move || busy.get()
+                                    disabled=move || mutation_gate.blocked()
                                     on_click=Box::new(move || delete_channel_action.run(()))
                                 >
                                     {move || lifecycle_delete_confirm_label.get_value()}
@@ -1144,7 +1202,7 @@ pub(super) fn ChannelCard(
                                                     <Button
                                                         variant=ButtonVariant::Outline
                                                         size=Size::Xs
-                                                        disabled=move || busy.get()
+                                                        disabled=move || mutation_gate.blocked()
                                                         on_click=Box::new({
                                                             let target = target.clone();
                                                             let channel_id = target_edit_channel_id.clone();
@@ -1172,7 +1230,7 @@ pub(super) fn ChannelCard(
                                                         variant=ButtonVariant::Outline
                                                         size=Size::Xs
                                                         class="text-destructive"
-                                                        disabled=move || busy.get()
+                                                        disabled=move || mutation_gate.blocked()
                                                         on_click=Box::new({
                                                             let target = target.clone();
                                                             let token = token_for_target_delete.clone();
@@ -1184,7 +1242,15 @@ pub(super) fn ChannelCard(
                                                             move || {
                                                                 let target_removed_locale = target_removed_locale.clone();
                                                                 let query_writer = query_writer.clone();
-                                                                busy.set(true);
+                                                                if busy.get_untracked() {
+                                                                    return;
+                                                                }
+                                                                let Some(expected) = crate::core::target_edit_state(&target) else {
+                                                                    return;
+                                                                };
+                                                                let Some(mutation) = mutation_gate.begin(busy) else {
+                                                                    return;
+                                                                };
                                                                 set_feedback.set(None);
                                                                 set_error.set(None);
                                                                 spawn_local({
@@ -1195,13 +1261,20 @@ pub(super) fn ChannelCard(
                                                                     let channel_slug = channel_slug.clone();
                                                                     let target_removed_locale = target_removed_locale.clone();
                                                                     async move {
+                                                                        if !mutation.can_publish() {
+                                                                            return;
+                                                                        }
                                                                         let result = transport::delete_target(
                                                                             token,
                                                                             tenant,
                                                                             &channel_id,
                                                                             &target.id,
+                                                                            &expected,
                                                                         )
                                                                         .await;
+                                                                        if !mutation.can_publish() {
+                                                                            return;
+                                                                        }
                                                                         match result {
                                                                             Ok(deleted) => {
                                                                                 target_count.update(|count| *count = count.saturating_sub(1));
@@ -1224,11 +1297,9 @@ pub(super) fn ChannelCard(
                                                                                         "Target `{target}` removed from channel `{channel}`.",
                                                                                     ),
                                                                                 ));
-                                                                                set_refresh_nonce.update(|value| *value += 1);
                                                                             }
                                                                             Err(err) => set_error.set(Some(err.to_string())),
                                                                         }
-                                                                        busy.set(false);
                                                                     }
                                                                 });
                                                             }
@@ -1274,7 +1345,7 @@ pub(super) fn ChannelCard(
                                     />
                                     {targets_primary_label.clone()}
                                 </label>
-                                <Button r#type="submit" class="w-full" disabled=move || busy.get()>
+                                <Button r#type="submit" class="w-full" disabled=move || mutation_gate.blocked()>
                                     {move || if editing_target_id.get().is_some() {
                                         targets_save_label.clone()
                                     } else {
@@ -1343,7 +1414,7 @@ pub(super) fn ChannelCard(
                                                     <Button
                                                         variant=ButtonVariant::Outline
                                                         size=Size::Xs
-                                                        disabled=move || busy.get()
+                                                        disabled=move || mutation_gate.blocked()
                                                         on_click=Box::new({
                                                             let binding = binding.clone();
                                                             let channel_id = module_edit_channel_id.clone();
@@ -1371,7 +1442,7 @@ pub(super) fn ChannelCard(
                                                         variant=ButtonVariant::Outline
                                                         size=Size::Xs
                                                         class="text-destructive"
-                                                        disabled=move || busy.get()
+                                                        disabled=move || mutation_gate.blocked()
                                                         on_click=Box::new({
                                                             let binding = binding.clone();
                                                             let token = token_for_module_delete.clone();
@@ -1383,7 +1454,15 @@ pub(super) fn ChannelCard(
                                                             move || {
                                                                 let module_removed_locale = module_removed_locale.clone();
                                                                 let query_writer = query_writer.clone();
-                                                                busy.set(true);
+                                                                if busy.get_untracked() {
+                                                                    return;
+                                                                }
+                                                                let Some(expected) = crate::core::module_binding_edit_state(&binding) else {
+                                                                    return;
+                                                                };
+                                                                let Some(mutation) = mutation_gate.begin(busy) else {
+                                                                    return;
+                                                                };
                                                                 set_feedback.set(None);
                                                                 set_error.set(None);
                                                                 spawn_local({
@@ -1394,13 +1473,20 @@ pub(super) fn ChannelCard(
                                                                     let channel_slug = channel_slug.clone();
                                                                     let module_removed_locale = module_removed_locale.clone();
                                                                     async move {
+                                                                        if !mutation.can_publish() {
+                                                                            return;
+                                                                        }
                                                                         let result = transport::delete_module_binding(
                                                                             token,
                                                                             tenant,
                                                                             &channel_id,
                                                                             &binding.id,
+                                                                            &expected,
                                                                         )
                                                                         .await;
+                                                                        if !mutation.can_publish() {
+                                                                            return;
+                                                                        }
                                                                         match result {
                                                                             Ok(deleted) => {
                                                                                 bound_module_keys.update(|keys| keys.retain(|key| key != &deleted.module_slug));
@@ -1422,11 +1508,9 @@ pub(super) fn ChannelCard(
                                                                                         "Module binding `{module}` removed from channel `{channel}`.",
                                                                                     ),
                                                                                 ));
-                                                                                set_refresh_nonce.update(|value| *value += 1);
                                                                             }
                                                                             Err(err) => set_error.set(Some(err.to_string())),
                                                                         }
-                                                                        busy.set(false);
                                                                     }
                                                                 });
                                                             }
@@ -1445,7 +1529,7 @@ pub(super) fn ChannelCard(
                                     <Select
                                         value=bind_module_slug.read_only()
                                         set_value=bind_module_slug.write_only()
-                                        disabled=Signal::derive(move || busy.get() || editing_module_slug.get().is_some())
+                                        disabled=Signal::derive(move || mutation_gate.blocked() || editing_module_slug.get().is_some())
                                         options=Signal::derive(move || {
                                             module_options.get().into_iter()
                                                 .map(|(key, label)| SelectOption::new(key, label))
@@ -1468,7 +1552,7 @@ pub(super) fn ChannelCard(
                                 <Button
                                     r#type="submit"
                                     class="w-full"
-                                    disabled=move || busy.get() || crate::core::binding_form_key(
+                                    disabled=move || mutation_gate.blocked() || crate::core::binding_form_key(
                                         &module_options.get(), editing_module_slug.get().as_deref(), &bind_module_slug.get(),
                                     ).is_none()
                                 >
@@ -1534,7 +1618,7 @@ pub(super) fn ChannelCard(
                                                     <Button
                                                         variant=ButtonVariant::Outline
                                                         size=Size::Xs
-                                                        disabled=move || busy.get()
+                                                        disabled=move || mutation_gate.blocked()
                                                         on_click=Box::new({
                                                             let binding = binding.clone();
                                                             let channel_id = oauth_edit_channel_id.clone();
@@ -1562,7 +1646,7 @@ pub(super) fn ChannelCard(
                                                         variant=ButtonVariant::Outline
                                                         size=Size::Xs
                                                         class="text-destructive"
-                                                        disabled=move || busy.get()
+                                                        disabled=move || mutation_gate.blocked()
                                                         on_click=Box::new({
                                                             let binding = binding.clone();
                                                             let token = token_for_app_delete.clone();
@@ -1574,7 +1658,15 @@ pub(super) fn ChannelCard(
                                                             move || {
                                                                 let oauth_revoked_locale = oauth_revoked_locale.clone();
                                                                 let query_writer = query_writer.clone();
-                                                                busy.set(true);
+                                                                if busy.get_untracked() {
+                                                                    return;
+                                                                }
+                                                                let Some(expected) = crate::core::oauth_binding_edit_state(&binding) else {
+                                                                    return;
+                                                                };
+                                                                let Some(mutation) = mutation_gate.begin(busy) else {
+                                                                    return;
+                                                                };
                                                                 set_feedback.set(None);
                                                                 set_error.set(None);
                                                                 spawn_local({
@@ -1585,13 +1677,20 @@ pub(super) fn ChannelCard(
                                                                     let channel_slug = channel_slug.clone();
                                                                     let oauth_revoked_locale = oauth_revoked_locale.clone();
                                                                     async move {
+                                                                        if !mutation.can_publish() {
+                                                                            return;
+                                                                        }
                                                                         let result = transport::delete_oauth_app_binding(
                                                                             token,
                                                                             tenant,
                                                                             &channel_id,
                                                                             &binding.id,
+                                                                            &expected,
                                                                         )
                                                                         .await;
+                                                                        if !mutation.can_publish() {
+                                                                            return;
+                                                                        }
                                                                         match result {
                                                                             Ok(deleted) => {
                                                                                 bound_oauth_keys.update(|keys| keys.retain(|key| key != &deleted.oauth_app_id));
@@ -1613,11 +1712,9 @@ pub(super) fn ChannelCard(
                                                                                         "OAuth app binding `{app}` revoked for channel `{channel}`.",
                                                                                     ),
                                                                                 ));
-                                                                                set_refresh_nonce.update(|value| *value += 1);
                                                                             }
                                                                             Err(err) => set_error.set(Some(err.to_string())),
                                                                         }
-                                                                        busy.set(false);
                                                                     }
                                                                 });
                                                             }
@@ -1636,7 +1733,7 @@ pub(super) fn ChannelCard(
                                     <Select
                                         value=bind_oauth_app_id.read_only()
                                         set_value=bind_oauth_app_id.write_only()
-                                        disabled=Signal::derive(move || busy.get() || editing_oauth_app_id.get().is_some())
+                                        disabled=Signal::derive(move || mutation_gate.blocked() || editing_oauth_app_id.get().is_some())
                                         options=Signal::derive(move || {
                                             oauth_app_options.get().into_iter()
                                                 .map(|(key, label)| SelectOption::new(key, label))
@@ -1658,7 +1755,7 @@ pub(super) fn ChannelCard(
                                 <Button
                                     r#type="submit"
                                     class="w-full"
-                                    disabled=move || busy.get() || crate::core::binding_form_key(
+                                    disabled=move || mutation_gate.blocked() || crate::core::binding_form_key(
                                         &oauth_app_options.get(), editing_oauth_app_id.get().as_deref(), &bind_oauth_app_id.get(),
                                     ).is_none()
                                 >

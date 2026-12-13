@@ -26,6 +26,9 @@ FFA classification: `apps/storefront` is an `FFA-compatible composition host`, n
 The first host-level FFA slice has already been applied to the storefront header: route/link policy lives in
 `src/widgets/header/core.rs` without Leptos dependencies, while `header/mod.rs` remains the Leptos
 render adapter. This split is enforced by the fast verifier `npm run verify:frontend:host-ffa-contract`.
+Header search uses the registered localized `/modules/search` route and a native GET form, including
+without a full-page WASM runtime. Only tenant-enabled source scopes are offered; the default falls
+back to all sources when its module is unavailable. Search still enforces its own audience policy.
 
 Host-shell copy is resolved from Fluent catalogs by `rustok-ui-i18n` using the
 effective locale already supplied by the runtime. The storefront host has no framework-owned i18n
@@ -46,6 +49,10 @@ route facade and perform only HTTP composition in the host.
 
 ## Runtime contract
 
+GraphQL endpoint selection is shared with module UI adapters via
+[`rustok-graphql`](../../../crates/ui/rustok-graphql/README.md); the host does
+not implement a separate environment or URL normalization policy.
+
 - GraphQL transport is not removed and remains a mandatory external contract.
 - Native Leptos `#[server]` functions are used as the preferred internal data-layer path in the SSR/hydrate runtime in parallel with GraphQL.
 - CSR/WASM for Leptos storefront packages is a compatibility/debug profile. If a package must run standalone, it must have a GraphQL/REST fallback and not require `/api/fn/*`.
@@ -54,6 +61,10 @@ route facade and perform only HTTP composition in the host.
   as live data. Catalog links are available only when the registered Product page is enabled.
 - Standalone CSR admits query selectors through the same bounded single-value decoder as SSR.
   Invalid or duplicate selectors render a localized error before Auth or module initialization.
+  CSR matches only home, generic module, and Messages document route shapes, with or without
+  a locale prefix. The normalized path locale takes precedence over the `lang` query preference.
+  Unsupported routes (including owner-specific canonical SSR routes) render the localized
+  not-found view instead of silently mounting Home or a different module; CSR cannot set HTTP 404.
 - A changed enabled-module set remounts the provider's host composition so static page and
   slot selections cannot retain the previous policy. Identical sets do not invalidate the memo.
 - Generic storefront routes live under the `/modules/{route_segment}` and `/{locale}/modules/{route_segment}` families.
@@ -87,7 +98,7 @@ route facade and perform only HTTP composition in the host.
   fails the native read. The CSR GraphQL adapters still require the configured tenant routing hint.
   Actual WASM build, GraphQL tenant routing, auth mismatch, SSR, hydration and browser retry
   require verification, including cross-tenant SEO and redirect isolation.
-- Generated search mount uses host-owned `SearchStorefrontComposition`: the adapter checks tenant enablement of the `product` module, passes `UiRouteContext.locale` to a public-safe product metadata helper, and maps owner DTO to search props without moving product/search domain logic into the host.
+- Generated search mount uses host-owned `SearchStorefrontComposition`: the adapter checks tenant enablement of the `product` module, passes `UiRouteContext.locale` to a public-safe product metadata helper, and maps owner DTO to search props without moving product/search domain logic into the host. It awaits the SSR-capable resource before mounting Search; optional metadata failures remain visible without disabling manual filters. Search forms and suggestions use native navigation in scriptless SSR.
 - Module-owned storefront packages must build generic module links through `UiRouteContext::module_route_base()`. Owner-specific canonical route families may be emitted by the owner module package when the route contract requires a different path.
 - Module-owned storefront packages do not define their own locale negotiation policy; the effective locale comes from the host/runtime contract.
 - Module-owned Leptos storefront packages read query/state through the common helper layer `leptos-ui-routing`,
@@ -218,7 +229,9 @@ browser AuthProvider and Cart controller are mounted by the host; the Product ow
 controller rather than creating a separate Cart session. The provider binds a missing canonical
 public tenant before refresh and refuses foreign stored scope. No bearer or guest capability is
 serialized. The host projects enabled modules and synchronously fences same-document history
-changes; client policy is not server authorization. Build the client with
+changes; client policy is not server authorization. Pagehide permanently retires the
+mounted buyer context; a persisted pageshow (BFCache restoration) invalidates the
+context and reloads the document before another client operation can start. Build the client with
 `node apps/storefront/scripts/build-product-buyer-client.mjs` and explicitly enable
 `product-buyer-assets`; generated target assets are not tracked. Without a client, SSR controls
 remain disabled with an explicit notice. The navigation guard and late-landing handshake have
@@ -235,6 +248,19 @@ the owner response's direct JWT tenant/subject projection. It does not turn
 a cookie into a tenant selector or manufacture a native server principal.
 Both shell and module render Owners mount `AuthProvider` with the request
 snapshot; public asset/feed routes do not consume refresh credentials.
+The Blog discussion island mounts from its unique SSR marker, not from the
+retired LocalStorage access-token entry. The shell supplies its public request
+tenant through a unique host attribute; the WASM entry validates containment
+and binds that tenant to AuthProvider before session restoration. A foreign
+stored tenant is refused by Auth UI. Guest visitors can mount the discussion,
+but the Comments composer remains authenticated-only and the backend checks
+every mutation. Replaced mount points or a changed URL during async asset
+loading are rejected; missing or invalid payloads leave the SSR list intact.
+Mounted cookie restore, simultaneous Auth providers and browser write/reload
+verification are still required.
+The bounded, single-value query admission middleware runs before document Auth,
+so rejected selectors return private HTTP 400 without exchanging a refresh cookie.
+The document renderer escapes the locale attribute at the HTML boundary.
 Credential-bearing or non-navigation documents are private/no-store, cannot
 revalidate via conditional headers, and vary by Cookie/Authorization.
 A successful exchange relays its rotated sensitive cookie unless an explicit

@@ -21,10 +21,29 @@ pub struct AccessSigningStatus {
     pub signer: Option<AccessSigner>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct AccessSigningSelection {
     pub generation: String,
     pub kid: String,
+}
+
+impl AccessSigningStatus {
+    /// Only an exact, unambiguous verification-only key from the observed
+    /// generation may become a preflight or activation intent.
+    pub fn selection_for(&self, kid: &str) -> Option<AccessSigningSelection> {
+        let signer = self.signer.as_ref()?;
+        if signer.kid == kid
+            || signer.verification_only.iter().filter(|key| key.kid == kid).count() != 1
+        {
+            return None;
+        }
+        let selection = AccessSigningSelection {
+            generation: self.generation.clone(),
+            kid: kid.to_owned(),
+        };
+        selection.command_arguments()?;
+        Some(selection)
+    }
 }
 
 impl AccessSigningSelection {
@@ -63,13 +82,7 @@ impl AccessSigningReview {
     pub fn reviewed_arguments(&self, selection: &AccessSigningSelection) -> Option<String> {
         let observation = self.access_jwt_signing_status.as_ref()?;
         if !self.isolated_access_jwt_promotion_ready
-            || observation.generation != selection.generation
-            || !observation
-                .signer
-                .as_ref()?
-                .verification_only
-                .iter()
-                .any(|key| key.kid == selection.kid)
+            || observation.selection_for(&selection.kid).as_ref() != Some(selection)
         {
             return None;
         }
@@ -230,6 +243,34 @@ async fn activate_access_signing_native(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn candidate_must_be_unique_and_not_the_active_signer() {
+        let mut status = AccessSigningStatus {
+            generation: "8".into(),
+            signer: Some(AccessSigner {
+                kid: "active".into(),
+                algorithm: "RS256".into(),
+                verification_only: vec![SigningKey {
+                    kid: "next".into(),
+                    algorithm: "RS256".into(),
+                }],
+            }),
+        };
+        assert!(status.selection_for("next").is_some());
+        assert!(status.selection_for("missing").is_none());
+        let signer = status.signer.as_mut().unwrap();
+        signer.verification_only.push(SigningKey {
+            kid: "active".into(),
+            algorithm: "RS256".into(),
+        });
+        signer.verification_only.push(SigningKey {
+            kid: "next".into(),
+            algorithm: "RS256".into(),
+        });
+        assert!(status.selection_for("active").is_none());
+        assert!(status.selection_for("next").is_none());
+    }
 
     #[test]
     fn operator_arguments_require_exact_approved_generation_and_safe_key_id() {

@@ -14,7 +14,7 @@ pub(super) fn PolicyWorkbench(
     tenant: Option<String>,
     set_feedback: WriteSignal<Option<String>>,
     set_error: WriteSignal<Option<String>>,
-    set_refresh_nonce: WriteSignal<u64>,
+    mutation_gate: MutationGate,
 ) -> impl IntoView {
     let ui_locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
     let create_slug = RwSignal::new(String::new());
@@ -62,25 +62,35 @@ pub(super) fn PolicyWorkbench(
         if !create_can_write || create_busy.get_untracked() {
             return;
         }
-        create_busy.set(true);
+        let Some(mutation) = mutation_gate.begin(create_busy) else {
+            return;
+        };
         set_feedback.set(None);
         set_error.set(None);
         let (token, tenant, ui_locale, expected_name_locale) = create_policy_ctx.get_value();
         let policy_query_writer = policy_query_writer.clone();
+        let payload = CreateResolutionPolicySetPayload {
+            slug: create_slug.get_untracked(),
+            name: create_name.get_untracked(),
+            is_active: create_is_active.get_untracked(),
+            expected_name_locale: Some(expected_name_locale),
+        };
 
         spawn_local({
             async move {
+                if !mutation.can_publish() {
+                    return;
+                }
                 let result = transport::create_resolution_policy_set(
                     token,
                     tenant,
-                    &CreateResolutionPolicySetPayload {
-                        slug: create_slug.get_untracked(),
-                        name: create_name.get_untracked(),
-                        is_active: create_is_active.get_untracked(),
-                        expected_name_locale: Some(expected_name_locale),
-                    },
+                    &payload,
                 )
                 .await;
+
+                if !mutation.can_publish() {
+                    return;
+                }
 
                 match result {
                     Ok(policy_set) => {
@@ -105,12 +115,9 @@ pub(super) fn PolicyWorkbench(
                             ],
                             true,
                         );
-                        set_refresh_nonce.update(|value| *value += 1);
                     }
                     Err(err) => set_error.set(Some(err.to_string())),
                 }
-
-                create_busy.set(false);
             }
         });
     };
@@ -147,7 +154,7 @@ pub(super) fn PolicyWorkbench(
                                         tenant=tenant.clone()
                                         set_feedback=set_feedback
                                         set_error=set_error
-                                        set_refresh_nonce=set_refresh_nonce
+                                        mutation_gate=mutation_gate
                                     />
                                 }
                             }).collect_view()}
@@ -162,6 +169,7 @@ pub(super) fn PolicyWorkbench(
                     placeholder=t(ui_locale.as_deref(), "channel.policies.slugPlaceholder", "policy slug")
                     value=create_slug.read_only()
                     set_value=create_slug.write_only()
+                    disabled=move || mutation_gate.blocked()
                 />
                 <Input
                     aria_label=t(ui_locale.as_deref(), "channel.policies.namePlaceholder", "policy set name")
@@ -178,7 +186,7 @@ pub(super) fn PolicyWorkbench(
                     />
                     {t(ui_locale.as_deref(), "channel.policies.active", "Activate now")}
                 </label>
-                <Button r#type="submit" disabled=move || !create_can_write || create_busy.get()>
+                <Button r#type="submit" disabled=move || !create_can_write || mutation_gate.blocked()>
                     {move || if create_busy.get() {
                         t(ui_locale.as_deref(), "channel.policies.creating", "Creating...")
                     } else {

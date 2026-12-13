@@ -796,6 +796,15 @@ without evidence of a failure is recorded separately below.
 
 - **Detection:** Run `rg -n 'normalize_channel_visibility|channel_visibility_valid' crates/modules/rustok-product/src`
   and compare the active trigger and public query predicate against the Product decoder.
+- **Consumer parity:** Commerce direct and staged checkout must use Product's
+  published strict visibility helper for Product projections. Inventory's
+  compatibility parser can discard malformed elements or treat a malformed
+  container as absent; applying it to Product would admit a row rejected by
+  the catalog and Index. Reuse the Product predicate without adding a query,
+  dependency or duplicate parser. Keep Inventory and shipping policy separate.
+  Detect with `rg -n 'is_metadata_visible_for_public_channel' crates/modules/rustok-commerce/src/services/checkout_catalog.rs`.
+  Source regression covers malformed and mixed lists, duplicate identities,
+  bounds, and legitimate unrestricted/restricted cases; execution pending.
 
 ### P-MIGRATION-OMITTED-LOCAL-SOURCE — migration source coverage
 
@@ -1877,6 +1886,34 @@ flowchart TD
   * Using raw string formatting with `execute_unprepared` for advisory locks instead of parameterized SeaORM `Statement`.
 
 ---
+
+### P-LOCK-ORDER for overlapping foreign-key cascades
+
+A Channel hard delete and an Auth application delete can cascade into the
+same OAuth binding while competing for the global resolution-generation row.
+A child cascade is a write path even when the owner service contains no
+explicit child DELETE. Before Channel issues its parent DELETE, pin the
+existing bound Auth parent identities in UUID order with PostgreSQL
+`FOR KEY SHARE NOWAIT`; reject lock contention as a retryable whole-command
+conflict. No active-app requirement applies to removal. SQLite already
+reserves the writer. Do not change foreign owners' business data merely to
+avoid the cascade. Detect with `rg -n 'pin_oauth_cascade_parents_for_delete|delete_channel' crates/modules/rustok-channel/src/services/channel_service.rs`.
+The PostgreSQL regression holds an uncommitted Auth cascade, requires prompt
+conflict with unchanged committed default/generation/binding, then commits
+Auth and retries Channel deletion. Source regression authored, unrun.
+
+### P-LOCK-ORDER for consumer identity admission
+
+A consumer that stores a foreign owner identity must not treat a nonlocking
+lookup as a write-time guarantee. Pricing's co-located Channel reference
+admission rechecks the exact tenant/UUID/slug under PostgreSQL KEY SHARE
+NOWAIT on both tenant and Channel parents before persisting any scoped
+price. This prevents a concurrent destructive writer from invalidating the
+admission before commit while avoiding waits under Pricing's own locks.
+Ordinary reads stay nonlocking; later deletion remains an independent owner
+decision, not a new cascade. SQLite retains snapshot/write serialization.
+Detect with `rg -n 'resolve_channel_identity_for_write' crates/modules/rustok-{channel,pricing}/src`.
+PostgreSQL source contention regression authored, unrun.
 
 ### P-LOCK-ORDER in delivery profile changes
 
@@ -5294,3 +5331,99 @@ and case-sensitive. Enforce the appropriate uniqueness in storage, classify
 conflicts with the same scope, and refuse ambiguous existing data instead of
 merging settings. Category: persistence; dimensions: identity, concurrency,
 migration and invalidation. Regression sources authored, unrun.
+
+
+### P-CHANNEL-STALE-REMOVAL
+
+A delete by row ID alone can remove a row changed since an operator opened the
+catalog. Pass its observed state to the same owner fence used for edits and
+compare before deleting. The guarded REST command requires JSON, so losing a
+request body cannot silently downgrade it to legacy unconditional DELETE.
+Keep unavailable Auth applications removable from Channel without revoking
+credentials. Detect with `rg -n 'delete_target_checked|remove_module_binding_checked|revoke_oauth_app_binding_checked' crates/modules/rustok-channel apps/server/src/controllers/channel.rs`.
+Category: concurrent writes; dimensions: identity, stale state, transport compatibility and invalidation.
+Regression sources authored, unrun.
+
+### P-CHANNEL-SELECTOR-PROJECTION-BOUNDS
+
+The selected Channel read validated only blank/NUL input and accepted a
+provider-returned nonempty slug even if it contained NUL or exceeded the owner
+column width. Reuse `normalize_channel_slug` for input and returned identity;
+reject malformed requests before dispatch and malformed provider projections as
+invariant violations. Detect with `rg -n 'validate_slug_selector|normalize_channel_slug' crates/modules/rustok-channel/src/ports.rs`.
+Category: typed read boundary; dimensions: identity, bounds, branch completeness.
+The separate Channel Index identity selector also rejects decoded NUL before
+SQL or gRPC dispatch, rather than classifying an invalid PostgreSQL text value
+as storage unavailability. Its existing UTF-8 byte/count/canonical bounds
+remain unchanged. Detect with `rg -n 'index_identity_selector_invalid' crates/modules/rustok-channel/ports/src`.
+Regression sources authored, unrun.
+
+### P-CHANNEL-CATALOG-AUTH-SCOPE
+
+The Channel admin resource was tagged by tenant/page but not Auth generation;
+the rendering branch did not check even the tenant before binding its rows to
+current transport credentials. Capture the credential-free ready Auth generation
+and tenant alongside the result, refuse stale or unready catalogs and bind
+channel-name drafts and create receipts to the same scope. Never serialize the
+access token in the SSR resource. Local mutation callbacks must check busy at
+entry rather than rely on a disabled control, and shared action feedback must
+be mounted in every workspace. Detect with
+`rg -n 'catalog_scope_matches|auth_generation|busy.get_untracked' crates/modules/rustok-channel/admin/src`.
+Category: client scope; dimensions: identity, concurrency and transport feedback.
+Source regressions authored, unrun; cross-card coordination remains open.
+
+### P-CHANNEL-GENERATION-WRITE-FENCE
+
+A trigger that updates a singleton generation row can succeed with zero
+affected rows when the authority is absent. This commits a routing mutation
+without any durable invalidation and may reuse a stale replica baseline after
+repair. Require a valid, incrementable generation and exactly one affected
+row in the existing PostgreSQL/SQLite triggers; abort the mutation otherwise.
+Never reconstruct the authority as a write side effect. Upgrade installed
+schemas with a separate reversible migration; verify the old generation is
+retained and that a failed trigger rolls back the changed row.
+Detect with `rg -n 'Channel resolution generation unavailable|guard_resolution_generation' crates/modules/rustok-channel`.
+Category: durable authority; dimensions: transactional integrity and cache freshness.
+Source regressions authored, unrun.
+
+### P-CHANNEL-WORKSPACE-COMMAND-ADMISSION
+
+Per-card busy flags allowed overlapping writes and releasing them before a
+fresh bootstrap made obsolete observations actionable after a write or
+ambiguous failure. Share one root-mounted admission gate across every card
+and create form. Bind each command to its ready catalog stamp (Auth
+generation, tenant, refresh and request); check before dispatch and receipt
+publication, reconcile on completion before releasing the gate, and do not
+publish into a disposed card. Detect with
+`rg -n 'MutationGate|MutationGuard|catalog_stamp' crates/modules/rustok-channel/admin/src`.
+Category: client lifecycle; dimensions: concurrency, identity and outcome integrity.
+Source regressions authored, unrun.
+
+### P-HOST-MUTATION-ADMISSION — Serialize workspace command admission and reconciliation
+
+- **Category:** UI lifecycle. **Failure:** per-card loading indicators did not prevent two callbacks sharing form state and owner revisions from dispatching concurrently; an old poll or an old-session receipt could publish after a command.
+- **Correction:** acquire a synchronous mounted-scope guard before dispatch, verify the same scope before publishing, and exclude overlapping owner reads from mutation admission. Reconcile after acknowledgement or ambiguous failure; missing active-build or tenant state cannot imply absence. Preserve the exact recovery retry key/revision within the current mount and never override owner denial.
+- **Evidence:** [Leptos workspace](../../apps/admin/src/features/modules/components/modules_list.rs), [Next workspace](../../apps/next-admin/src/features/modules/components/modules-list.tsx), [Next recovery](../../apps/next-admin/src/features/modules/components/recovery-workspace.tsx). Unit regression authored, not executed; mounted concurrency verification pending.
+
+### P-HOST-TRANSITION-COMMAND-OWNERSHIP — Keep operator intents above remountable cards
+
+- **Category:** UI lifecycle. **Failure:** transition cards owned in-flight mutation state and replay keys, so list refresh or tab replacement could dispose them while a command was pending; selected checkpoint and active list could disagree in revision.
+- **Correction:** admit commands from the current workspace checkpoint under the shared write guard; retain exact owner-input keys at the mounted scope, reconcile after outcomes and fence all reads by request, selection and Auth. Prefer the newer checkpoint observation. Do not dispatch a changed command as an automatic retry.
+- **Evidence:** [Leptos workspace](../../apps/admin/src/features/modules/components/modules_list.rs), [Next workspace](../../apps/next-admin/src/features/modules/components/modules-list.tsx). Regression authored; mounted verification pending.
+
+### P-HOST-SSR-INERT-CONTROLS — Native navigation must survive scriptless delivery
+
+- **Category / dimensions:** UI delivery; branch completeness and observable behavior.
+- **Failure:** the storefront header's scope picker depended on Leptos click
+  handlers, although the document host renders without whole-page hydration.
+  It also submitted to a route other than the registered module route.
+  The same delivery constraint applies to retry navigation in standalone Admin.
+- **Correct pattern:** use native GET forms, select controls and links for
+  navigation/read retry. Derive action paths from the admitted host route and
+  offer only current enabled source scopes. Keep actual owner authorization
+  server-side. Do not add a hydration bundle solely for ordinary navigation.
+- **Detection:** inspect `rg -n 'on:click|on:submit|HydrationScripts' apps/admin/src apps/storefront/src`
+  and verify each essential control on the actual scriptless SSR document.
+  Regression source: [storefront header](../../apps/storefront/src/widgets/header/mod.rs),
+  [admin dashboard](../../apps/admin/src/pages/dashboard.rs).
+  SSR rendering/browser checks are not established by source inspection alone.

@@ -28,6 +28,7 @@ channel-create-title = Create Channel
 channel-empty-channels = No channels configured yet.
 channel-error-lifecycle = Channel update failed
 channel-error-loadBootstrap = Failed to load channel bootstrap
+channel-error-retryCatalog = Reload channels
 channel-error-nameRequired = Channel name must not be empty
 channel-feedback-activated = Channel `{ $slug }` is active again.
 channel-feedback-created = Channel `{ $slug }` created.

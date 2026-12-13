@@ -55,26 +55,37 @@ pub fn graphql_endpoint_from_base(base: &str) -> String {
     )
 }
 
-pub fn default_graphql_url() -> String {
-    if let Some(url) = option_env!("RUSTOK_GRAPHQL_URL") {
-        return url.to_string();
+fn resolve_graphql_url(
+    explicit_url: Option<&str>,
+    api_base: Option<&str>,
+    fallback_base: &str,
+) -> String {
+    match explicit_url {
+        Some(url) => url.to_string(),
+        None => graphql_endpoint_from_base(api_base.unwrap_or(fallback_base)),
     }
+}
+
+pub fn default_graphql_url() -> String {
+    let build_url = option_env!("RUSTOK_GRAPHQL_URL");
+    let build_base = option_env!("RUSTOK_API_URL");
 
     #[cfg(target_arch = "wasm32")]
     {
         let origin = web_sys::window()
             .and_then(|window| window.location().origin().ok())
             .unwrap_or_else(|| "http://localhost:5150".to_string());
-        graphql_endpoint_from_base(&origin)
+        resolve_graphql_url(build_url, build_base, &origin)
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        if let Ok(url) = std::env::var("RUSTOK_GRAPHQL_URL") {
-            return url;
-        }
-        let base =
-            std::env::var("RUSTOK_API_URL").unwrap_or_else(|_| "http://localhost:5150".to_string());
-        graphql_endpoint_from_base(&base)
+        let runtime_url = std::env::var("RUSTOK_GRAPHQL_URL").ok();
+        let runtime_base = std::env::var("RUSTOK_API_URL").ok();
+        resolve_graphql_url(
+            build_url.or(runtime_url.as_deref()),
+            build_base.or(runtime_base.as_deref()),
+            "http://localhost:5150",
+        )
     }
 }
 
@@ -524,6 +535,34 @@ mod tests {
         let client1 = super::default_client().expect("default client should build");
         let client2 = super::default_client().expect("default client should remain available");
         assert!(std::ptr::eq(client1, client2));
+    }
+
+    #[test]
+    fn explicit_graphql_endpoint_takes_priority_over_api_base() {
+        assert_eq!(
+            super::resolve_graphql_url(
+                Some("https://api.example.com/custom/graphql"),
+                Some("https://other.example.com/"),
+                "https://store.example.com",
+            ),
+            "https://api.example.com/custom/graphql"
+        );
+    }
+
+    #[test]
+    fn configured_api_base_takes_priority_over_origin() {
+        assert_eq!(
+            super::resolve_graphql_url(
+                None,
+                Some("https://api.example.com/"),
+                "https://store.example.com",
+            ),
+            "https://api.example.com/api/graphql"
+        );
+        assert_eq!(
+            super::resolve_graphql_url(None, None, "https://store.example.com"),
+            "https://store.example.com/api/graphql"
+        );
     }
 
     #[test]

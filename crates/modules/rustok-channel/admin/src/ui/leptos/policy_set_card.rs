@@ -14,7 +14,7 @@ pub(super) fn PolicySetCard(
     tenant: Option<String>,
     set_feedback: WriteSignal<Option<String>>,
     set_error: WriteSignal<Option<String>>,
-    set_refresh_nonce: WriteSignal<u64>,
+    mutation_gate: MutationGate,
 ) -> impl IntoView {
     let ui_locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
     let selected_policy_set_query = use_route_query_value(AdminQueryKey::PolicySetId.as_str());
@@ -75,11 +75,20 @@ pub(super) fn PolicySetCard(
         }
         let (token, tenant, id, slug, locale) = activate_ctx.get_value();
         let writer = delete_query_writer.get_value();
-        busy.set(true);
+        let Some(mutation) = mutation_gate.begin(busy) else {
+            return;
+        };
         set_feedback.set(None);
         set_error.set(None);
         spawn_local(async move {
-            match transport::delete_resolution_policy_set(token, tenant, &id).await {
+            if !mutation.can_publish() {
+                return;
+            }
+            let result = transport::delete_resolution_policy_set(token, tenant, &id).await;
+            if !mutation.can_publish() {
+                return;
+            }
+            match result {
                 Ok(_) => {
                     confirming_delete.set(false);
                     set_feedback.set(Some(crate::i18n::format(
@@ -96,11 +105,9 @@ pub(super) fn PolicySetCard(
                             (AdminQueryKey::PolicyRuleId.as_str().to_string(), None),
                         ], true);
                     }
-                    set_refresh_nonce.update(|value| *value += 1);
                 }
                 Err(error) => set_error.set(Some(error.to_string())),
             }
-            busy.set(false);
         });
     });
     let submit_rule_ctx = StoredValue::new((
@@ -293,7 +300,9 @@ pub(super) fn PolicySetCard(
             }
             None => None,
         };
-        busy.set(true);
+        let Some(mutation) = mutation_gate.begin(busy) else {
+            return;
+        };
         set_feedback.set(None);
         set_error.set(None);
 
@@ -303,6 +312,9 @@ pub(super) fn PolicySetCard(
             let query_writer = submit_query_writer.clone();
             let create_form_state = submit_create_form_state.clone();
             async move {
+                if !mutation.can_publish() {
+                    return;
+                }
                 match update {
                     Some((rule_id, payload)) => {
                         let result = transport::update_resolution_rule(
@@ -313,6 +325,10 @@ pub(super) fn PolicySetCard(
                             &payload,
                         )
                         .await;
+
+                        if !mutation.can_publish() {
+                            return;
+                        }
 
                         match result {
                             Ok(rule) => {
@@ -331,7 +347,6 @@ pub(super) fn PolicySetCard(
                                     rule_edit.set(None);
                                     form_signals.apply(&create_form_state);
                                 }
-                                set_refresh_nonce.update(|value| *value += 1);
                             }
                             Err(err) => set_error.set(Some(err.to_string())),
                         }
@@ -345,6 +360,10 @@ pub(super) fn PolicySetCard(
                             &payload,
                         )
                         .await;
+
+                        if !mutation.can_publish() {
+                            return;
+                        }
 
                         match result {
                             Ok(rule) => {
@@ -365,14 +384,11 @@ pub(super) fn PolicySetCard(
                                     AdminQueryKey::PolicySetId.as_str(),
                                     policy_set_id.clone(),
                                 );
-                                set_refresh_nonce.update(|value| *value += 1);
                             }
                             Err(err) => set_error.set(Some(err.to_string())),
                         }
                     }
                 }
-
-                busy.set(false);
             }
         });
     };
@@ -418,6 +434,9 @@ pub(super) fn PolicySetCard(
     });
     let on_rename = move |ev: SubmitEvent| {
         ev.prevent_default();
+        if busy.get_untracked() {
+            return;
+        }
         let (token, tenant, id, required, saved) = rename_ctx.get_value();
         let Some(payload) = crate::core::policy_set_rename_payload(
             &rename_name.get_untracked(),
@@ -428,16 +447,23 @@ pub(super) fn PolicySetCard(
         };
         set_error.set(None);
         set_feedback.set(None);
-        busy.set(true);
+        let Some(mutation) = mutation_gate.begin(busy) else {
+            return;
+        };
         spawn_local(async move {
-            match transport::rename_resolution_policy_set(token, tenant, &id, &payload).await {
+            if !mutation.can_publish() {
+                return;
+            }
+            let result = transport::rename_resolution_policy_set(token, tenant, &id, &payload).await;
+            if !mutation.can_publish() {
+                return;
+            }
+            match result {
                 Ok(_) => {
                     set_feedback.set(Some(saved));
-                    set_refresh_nonce.update(|nonce| *nonce += 1);
                 }
                 Err(error) => set_error.set(Some(error.to_string())),
             }
-            busy.set(false);
         });
     };
     view! {
@@ -465,21 +491,33 @@ pub(super) fn PolicySetCard(
                     <div class="flex flex-wrap items-center gap-2">
                     <Button
                         variant=ButtonVariant::Outline
-                        disabled=move || busy.get()
+                        disabled=move || mutation_gate.blocked()
                         on_click=Box::new(move || {
-                            busy.set(true);
+                            if busy.get_untracked() {
+                                return;
+                            }
+                            let Some(mutation) = mutation_gate.begin(busy) else {
+                                return;
+                            };
                             set_feedback.set(None);
                             set_error.set(None);
                             let (token, tenant, policy_set_id, policy_set_slug, ui_locale) =
                                 activate_ctx.get_value();
 
                             spawn_local(async move {
+
+                                if !mutation.can_publish() {
+                                    return;
+                                }
                                 let result = transport::activate_resolution_policy_set(
                                     token,
                                     tenant,
                                     policy_set_id.as_str(),
                                 )
                                 .await;
+                                if !mutation.can_publish() {
+                                    return;
+                                }
                                 match result {
                                     Ok(_) => {
                                         set_feedback.set(Some(
@@ -490,11 +528,9 @@ pub(super) fn PolicySetCard(
                                                 "Policy set `{slug}` is now active.",
                                             ),
                                         ));
-                                        set_refresh_nonce.update(|value| *value += 1);
                                     }
                                     Err(err) => set_error.set(Some(err.to_string())),
                                 }
-                                busy.set(false);
                             });
                         })
                     >
@@ -502,7 +538,7 @@ pub(super) fn PolicySetCard(
                     </Button>
                     <Show when=move || !confirming_delete.get()>
                         <Button variant=ButtonVariant::Outline class="text-destructive"
-                            disabled=move || busy.get()
+                            disabled=move || mutation_gate.blocked()
                             on_click=Box::new(move || confirming_delete.set(true))>
                             {delete_label.get_value()}
                         </Button>
@@ -510,11 +546,11 @@ pub(super) fn PolicySetCard(
                     <Show when=move || confirming_delete.get()>
                         <div class="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/40 p-2">
                             <span class="text-xs text-destructive">{delete_hint.get_value()}</span>
-                            <Button variant=ButtonVariant::Destructive disabled=move || busy.get()
+                            <Button variant=ButtonVariant::Destructive disabled=move || mutation_gate.blocked()
                                 on_click=Box::new(move || delete_set.run(()))>
                                 {confirm_delete_label.get_value()}
                             </Button>
-                            <Button variant=ButtonVariant::Outline disabled=move || busy.get()
+                            <Button variant=ButtonVariant::Outline disabled=move || mutation_gate.blocked()
                                 on_click=Box::new(move || confirming_delete.set(false))>
                                 {delete_cancel_label.get_value()}
                             </Button>
@@ -534,7 +570,7 @@ pub(super) fn PolicySetCard(
                     value=rename_name.read_only()
                     set_value=rename_name.write_only()
                 />
-                <Button r#type="submit" disabled=move || busy.get()>{rename_label}</Button>
+                <Button r#type="submit" disabled=move || mutation_gate.blocked()>{rename_label}</Button>
             </form>
 
             {if policy_rules.is_empty() {
@@ -601,7 +637,7 @@ pub(super) fn PolicySetCard(
                                             <Button
                                                 variant=ButtonVariant::Outline
                                                 size=Size::Xs
-                                                disabled=move || busy.get()
+                                                disabled=move || mutation_gate.blocked()
                                                 on_click=Box::new({
                                                     let policy_set_id = policy_set.policy_set.id.clone();
                                                     let rule_id = rule.id.clone();
@@ -628,9 +664,14 @@ pub(super) fn PolicySetCard(
                                             <Button
                                                 variant=ButtonVariant::Outline
                                                 size=Size::Xs
-                                                disabled=move || busy.get() || !can_move_up
+                                                disabled=move || mutation_gate.blocked() || !can_move_up
                                                 on_click=Box::new(move || {
-                                                    busy.set(true);
+                                                    if busy.get_untracked() {
+                                                        return;
+                                                    }
+                                                    let Some(mutation) = mutation_gate.begin(busy) else {
+                                                        return;
+                                                    };
                                                     set_feedback.set(None);
                                                     set_error.set(None);
                                                     spawn_local({
@@ -640,8 +681,10 @@ pub(super) fn PolicySetCard(
                                                         let policy_set_slug = policy_set_slug_for_up.clone();
                                                         let ui_locale = ui_locale_for_up.clone();
                                                         async move {
+                                                            if !mutation.can_publish() {
+                                                                return;
+                                                            }
                                                             let Some(payload) = rule_order.with_value(|ids| policy_rule_reorder_payload(ids, index, true)) else {
-                                                                busy.set(false);
                                                                 return;
                                                             };
                                                             let result = transport::reorder_resolution_rules(
@@ -651,6 +694,9 @@ pub(super) fn PolicySetCard(
                                                                 &payload,
                                                             )
                                                             .await;
+                                                            if !mutation.can_publish() {
+                                                                return;
+                                                            }
                                                             match result {
                                                                 Ok(_) => {
                                                                     set_feedback.set(Some(
@@ -661,11 +707,9 @@ pub(super) fn PolicySetCard(
                                                                             "Rule order updated for policy set `{slug}`.",
                                                                         ),
                                                                     ));
-                                                                    set_refresh_nonce.update(|value| *value += 1);
                                                                 }
                                                                 Err(err) => set_error.set(Some(err.to_string())),
                                                             }
-                                                            busy.set(false);
                                                         }
                                                     });
                                                 })
@@ -675,9 +719,14 @@ pub(super) fn PolicySetCard(
                                             <Button
                                                 variant=ButtonVariant::Outline
                                                 size=Size::Xs
-                                                disabled=move || busy.get() || !can_move_down
+                                                disabled=move || mutation_gate.blocked() || !can_move_down
                                                 on_click=Box::new(move || {
-                                                    busy.set(true);
+                                                    if busy.get_untracked() {
+                                                        return;
+                                                    }
+                                                    let Some(mutation) = mutation_gate.begin(busy) else {
+                                                        return;
+                                                    };
                                                     set_feedback.set(None);
                                                     set_error.set(None);
                                                     spawn_local({
@@ -687,8 +736,10 @@ pub(super) fn PolicySetCard(
                                                         let policy_set_slug = policy_set_slug_for_down.clone();
                                                         let ui_locale = ui_locale_for_down.clone();
                                                         async move {
+                                                            if !mutation.can_publish() {
+                                                                return;
+                                                            }
                                                             let Some(payload) = rule_order.with_value(|ids| policy_rule_reorder_payload(ids, index, false)) else {
-                                                                busy.set(false);
                                                                 return;
                                                             };
                                                             let result = transport::reorder_resolution_rules(
@@ -698,6 +749,9 @@ pub(super) fn PolicySetCard(
                                                                 &payload,
                                                             )
                                                             .await;
+                                                            if !mutation.can_publish() {
+                                                                return;
+                                                            }
                                                             match result {
                                                                 Ok(_) => {
                                                                     set_feedback.set(Some(
@@ -708,11 +762,9 @@ pub(super) fn PolicySetCard(
                                                                             "Rule order updated for policy set `{slug}`.",
                                                                         ),
                                                                     ));
-                                                                    set_refresh_nonce.update(|value| *value += 1);
                                                                 }
                                                                 Err(err) => set_error.set(Some(err.to_string())),
                                                             }
-                                                            busy.set(false);
                                                         }
                                                     });
                                                 })
@@ -722,9 +774,14 @@ pub(super) fn PolicySetCard(
                                             <Button
                                                 variant=ButtonVariant::Outline
                                                 size=Size::Xs
-                                                disabled=move || busy.get()
+                                                disabled=move || mutation_gate.blocked()
                                                 on_click=Box::new(move || {
-                                                    busy.set(true);
+                                                    if busy.get_untracked() {
+                                                        return;
+                                                    }
+                                                    let Some(mutation) = mutation_gate.begin(busy) else {
+                                                        return;
+                                                    };
                                                     set_feedback.set(None);
                                                     set_error.set(None);
                                                     spawn_local({
@@ -735,6 +792,9 @@ pub(super) fn PolicySetCard(
                                                         let rule_id_for_feedback = rule_id_for_feedback.clone();
                                                         let ui_locale = ui_locale_for_toggle.clone();
                                                         async move {
+                                                            if !mutation.can_publish() {
+                                                                return;
+                                                            }
                                                             let next_is_active = !rule_is_active;
                                                             let payload = policy_rule_active_update_payload(next_is_active);
                                                             let result = transport::update_resolution_rule(
@@ -745,6 +805,9 @@ pub(super) fn PolicySetCard(
                                                                 &payload,
                                                             )
                                                             .await;
+                                                            if !mutation.can_publish() {
+                                                                return;
+                                                            }
                                                             match result {
                                                                 Ok(_) => {
                                                                     let message = if next_is_active {
@@ -766,11 +829,9 @@ pub(super) fn PolicySetCard(
                                                                             short_id(rule_id_for_feedback.as_str()).as_str(),
                                                                         ),
                                                                     ));
-                                                                    set_refresh_nonce.update(|value| *value += 1);
                                                                 }
                                                                 Err(err) => set_error.set(Some(err.to_string())),
                                                             }
-                                                            busy.set(false);
                                                         }
                                                     });
                                                 })
@@ -785,9 +846,14 @@ pub(super) fn PolicySetCard(
                                                 variant=ButtonVariant::Outline
                                                 size=Size::Xs
                                                 class="text-destructive"
-                                                disabled=move || busy.get()
+                                                disabled=move || mutation_gate.blocked()
                                                 on_click=Box::new(move || {
-                                                    busy.set(true);
+                                                    if busy.get_untracked() {
+                                                        return;
+                                                    }
+                                                    let Some(mutation) = mutation_gate.begin(busy) else {
+                                                        return;
+                                                    };
                                                     set_feedback.set(None);
                                                     set_error.set(None);
                                                     spawn_local({
@@ -798,6 +864,9 @@ pub(super) fn PolicySetCard(
                                                         let ui_locale = ui_locale_for_delete.clone();
                                                         let query_writer = query_writer_for_delete.clone();
                                                         async move {
+                                                            if !mutation.can_publish() {
+                                                                return;
+                                                            }
                                                             let result = transport::delete_resolution_rule(
                                                                 token,
                                                                 tenant,
@@ -805,6 +874,9 @@ pub(super) fn PolicySetCard(
                                                                 rule_id.as_str(),
                                                             )
                                                             .await;
+                                                            if !mutation.can_publish() {
+                                                                return;
+                                                            }
                                                             match result {
                                                                 Ok(_) => {
                                                                     if editing_rule_id
@@ -822,11 +894,9 @@ pub(super) fn PolicySetCard(
                                                                             "Rule `{rule}` removed.",
                                                                         ),
                                                                     ));
-                                                                    set_refresh_nonce.update(|value| *value += 1);
                                                                 }
                                                                 Err(err) => set_error.set(Some(err.to_string())),
                                                             }
-                                                            busy.set(false);
                                                         }
                                                     });
                                                 })
@@ -923,7 +993,7 @@ pub(super) fn PolicySetCard(
                 <Button
                     r#type="submit"
                     class="lg:col-span-2"
-                    disabled=move || busy.get() || !has_channels || !can_submit_rule.get()
+                    disabled=move || mutation_gate.blocked() || !has_channels || !can_submit_rule.get()
                 >
                     {move || if editing_rule_id.get().is_some() {
                         save_rule_label.clone()
