@@ -113,6 +113,7 @@ mod composition {
     mod m20261203_000002_create_outbox_iggy_cutovers;
     mod m20261203_000003_add_outbox_consumer_routes;
     mod m20261203_000004_create_outbox_consumer_completions;
+    mod m20261213_000900_scrub_legacy_email_settings;
 
     #[cfg(test)]
     mod contract_tests;
@@ -1022,6 +1023,7 @@ mod composition {
         all.push(Box::new(
             m20261203_000004_create_outbox_consumer_completions::Migration,
         ));
+        all.push(Box::new(m20261213_000900_scrub_legacy_email_settings::Migration));
         all.extend(rustok_iggy::migrations::journal_migrations());
         if schema == InstallationSchema::Iggy {
             all.retain(|step| !IGGY_EXCLUDED_OUTBOX_STEPS.contains(&step.name()));

@@ -40,8 +40,10 @@ first Notifications consumer are tracked in the
 
 Auth email dispatch is supervised in the server process but is not durable
 across restart. Both Email admin clients expose a read-only, non-secret deployment projection;
-tenant writes are rejected. Historical secret cleanup and provider readiness remain open
-in the implementation plan.
+tenant writes are rejected. The platform settings migration
+`m20261213_000900_scrub_legacy_email_settings` scrubs obsolete tenant
+email JSON; operators must apply it and rotate historically exposed credentials.
+Provider readiness and durable auth delivery remain open in the implementation plan.
 
 ## Docs
 

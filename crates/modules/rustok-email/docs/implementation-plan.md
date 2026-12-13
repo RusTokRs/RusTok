@@ -64,15 +64,16 @@ on one SHA, so they do not count as a completed release fix.
    and GraphQL Email write adapters are removed, and deployment edits require
    restart. Mounted runtime and compilation evidence remain maintainer-run.
 
-4. **Scrub historical email secrets with an owned migration.** Existing
-   `platform_settings.email` rows may contain SMTP passwords or other secret
-   fields. Draft PR #2490 prevents further reads/writes of these fields, but it
-   does not remove data already at rest. `EmailModule` is not currently present
-   in the global migration-source registry, so migration ownership must be made
-   explicit before cleanup.
-   **Depends on:** platform migration aggregation and secret-rotation procedure.
-   **Done when:** historical rows are scrubbed, affected credentials are rotated,
-   migration replay is tested, and no API or native surface returns the secret.
+4. **Scrub historical email secrets with an owned migration.** Source implemented
+   by the platform settings schema owner in `m20261213_000900_scrub_legacy_email_settings`.
+   It clears complete obsolete email JSON (including unknown nested secrets)
+   without deleting row identity, revision or audit metadata; non-email rows
+   are untouched. No separate Email migration source is needed for this table.
+   The PostgreSQL backfill register and SQLite predecessor-schema replay test
+   cover the cutover. The down step does not recover removed payloads.
+   **Remaining:** stop legacy writers, apply the migration, rotate affected
+   provider credentials, protect pre-cutover backups/WAL, and collect migration
+   replay evidence. No old binary may be restarted with the obsolete write path.
 
 5. **Merge and verify the staged security/port hardening.** Draft PR #2490
    applies deadlines, bounded request identity, HTML escaping, PII-safe logs and
@@ -139,8 +140,9 @@ unsupported fields; historical password fields are never restored on save. The
 Next admin no longer presents a password field or converts corrupt responses or
 unsuccessful writes into successful snapshots. Both admin clients now show the active deployment projection and expose no save action.
 
-Durable auth delivery across process restart, historical secret cleanup and live
-SMTP readiness are still open; the deployment projection cutover is source-only. The closed
+Durable auth delivery across process restart and live SMTP readiness are still
+open. The deployment projection and historical secret cleanup are source-only;
+operator migration execution, rotation and verification remain pending. The closed
 draft PR #2490 is historical evidence, not an integration target.
 
 ## Verification

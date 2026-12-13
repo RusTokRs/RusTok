@@ -70,6 +70,22 @@ reader rather than backfilled. Stop older binaries before cutover; do not
 downgrade with outstanding recovery links. See the
 [Auth ADR](../../../DECISIONS/2026-11-26-auth-recovery-revision.md).
 
+## Legacy Email settings scrub
+
+`m20261213_000900_scrub_legacy_email_settings` is owned by the platform
+settings schema. It clears only obsolete `platform_settings.email` documents
+on PostgreSQL and SQLite, retaining row identity, revision and audit metadata.
+It does not inspect, log or copy old payloads. The data cleanup is replay-safe;
+the down step does not restore secret values. The backfill register and a
+portable predecessor-schema test cover scoped cleanup.
+
+For an existing installation, stop old server binaries before the cutover,
+rotate any historically stored SMTP credentials at the provider, and deploy
+the new credentials through deployment configuration. Protect existing backups,
+replicas and archived WAL under the retention policy; SQL cleanup is not
+physical erasure. Never downgrade to the old tenant SMTP write path. Migration
+execution and credential rotation require operator evidence.
+
 ## SQLite unit-test schema
 
 `identity::migrations()` is available without default features and returns the
