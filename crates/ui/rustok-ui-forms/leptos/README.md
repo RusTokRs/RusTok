@@ -56,7 +56,7 @@ Do not use document GET for secrets or mutations. Interactive reset cannot unloc
 - `<FormOtpInput value=... [length=6] [on_complete=...]>`: Split-cell 2FA / OTP verification code input.
 - `<FormHiddenInput value=... name=...>`: Hidden input for IDs, tokens, or fixed metadata.
 - `<FormTextarea value=... [on_input=...] [rows=3] [cols=...]>`: Multi-line text input.
-- `<FormSelect value=... options=... [placeholder=...] [multiple=false]>`: Dropdown select with SSR `selected` attribute support.
+- `<FormSelect value=... options=... [placeholder=...]>`: Dropdown select with SSR `selected` attribute support.
 - `<FormCheckbox checked=... [on_change=...] [label=...] [description=...]>`: Boolean checkbox with invalid state indicator.
 - `<FormSwitch checked=... [on_change=...] [label=...] [description=...]>`: iOS-style animated toggle switch with ARIA switch semantics.
 - `<FormRadioGroup value=... options=... [horizontal=false]>`: Accessible radio option group (`role="radiogroup"`).
@@ -156,3 +156,32 @@ Leptos `values` and `selections` are optional writable signals.
 
 Standalone `FormFileInput` forwards its native change event via `on_change`; file handling and
 upload belong to the owning media/transport flow. This does not yet enable file fields in `DynamicForm`.
+
+## Native control semantics
+
+Checkboxes and switches use native checkbox inputs. The optional `value` prop supplies
+the checked submission value (HTML defaults to `on`); unchecked controls are omitted
+from native form data. Dynamic multi-select options use their actual option values.
+Switches support native required validation, and radio groups support native keyboard
+navigation and required validation. Supply a field-specific ID for repeated forms and
+an accessible group label (via `FormLabel` or `aria_label`); radio option IDs use the
+field ID and indexed suffixes. A password visibility button is keyboard reachable and
+disabled during submission, but changing visibility requires an interactive renderer.
+Browser-level keyboard and accessibility verification remains necessary.
+
+## Responsive forms
+
+Text inputs use mobile-first text sizing and a 44px minimum height on the default
+spacing scale; desktop density is preserved with responsive classes. Form actions
+stack on narrow screens and wrap at larger widths. Long messages can wrap without
+forcing the form wider than its container. Split OTP cells wrap, expose digit labels
+and use shared positional editing; full-code paste/autofill is not implemented.
+
+When rendering multiple dynamic forms with the same schema, pass a distinct stable
+`id_prefix` to each instance. This scopes visible and hidden control IDs, labels,
+errors and multi-select option IDs without changing the payload field names. Ordinary
+forms continue to use explicit `FormField.id` values for repeated field names.
+Prefixes must be valid DOM ID fragments and unique within the page. Browser verification
+in narrow dialogs, at high zoom and with touch input remains required.
+
+`FormInput.omit_initial_value` suppresses the initial HTML value attribute for sensitive non-password fields, without disabling reactive DOM value updates. It is not a transport, cache or authorization boundary. Password and file values remain unconditionally excluded.

@@ -268,3 +268,40 @@ its own runtime cannot create a reference cycle. Exact Email port validation
 and rendering failures are terminal proven nonacceptance rather than ambiguous
 SMTP outcomes; unknown provider failures remain quarantined. Regression source
 is authored and unrun. This hardening does not select production admission.
+
+The candidate dispatcher now records Auth recovery worker election before
+listener publication. Readiness retains the obligation when extensions or
+the handle disappear; late recovery-only binding and binding without the Auth
+module are rejected. Host-profile and sticky-readiness regression source is
+unrun. This does not activate the production writer or consumer.
+
+Password reset and public verification resend now share the host request lookup,
+corroborated original clock and generic preparation-error boundary. Resend no
+longer signs in the REST controller; registration and administrative verification
+reuse the same bounded preparation helper with an awaited post-commit clock
+observation. Inactive tenants also pass through the lookup timing mask. These
+callers still select the existing sender until the durable cutover gates pass;
+post-commit registration mail is not yet a durable effect. Regression source is
+unrun. The next change replaces the shared request/send boundary with Auth-owned
+intent admission, without changing transport DTOs or the email-change flow.
+
+The common host request and post-commit verification paths now select Auth
+intent admission when the explicit recovery listener binding is elected by
+host composition. The choice is sticky for that runtime; an unconfirmed
+commit, missing publisher or provisional binding cannot fall back to the old
+sender. Local worker profiles require the paired consumer/recovery worker;
+API-only hosts require a compatible worker deployment using the same durable
+Events authority. The ordinary production composition still does not elect
+this binding. The source regression exercises the existing Outbox writer and
+missing-writer rollback without invoking legacy SMTP. Tests are unrun; event
+digest, real PostgreSQL/SMTP/worker-profile and deployment evidence remain
+mandatory before production selection and deletion of the staged legacy path.
+
+Candidate host selection now rejects non-PostgreSQL storage, disabled Auth
+retention and transport reliability labels without owner-transaction write
+capability. Raw Iggy broker delivery is not a transactional publisher; the
+selected journal adapter or Outbox must support owner writes. Source tests
+cover the broker-only false positive and SQLite selection refusal. This is
+local preflight, not cross-host deployment attestation or write-once runtime
+evidence. The default production composition remains unchanged pending the ADR
+gates; no new configuration flag or implicit activation is introduced.

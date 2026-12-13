@@ -135,6 +135,12 @@ function UserDetailSession({ userId, scope }: { userId: string; scope: Dashboard
         tenantSlug,
         opts
       );
+      if (
+        data.updateUser?.id !== user.id ||
+        data.updateUser.status.toUpperCase() !== 'INACTIVE'
+      ) {
+        throw new Error(t('toast.detail.deactivate.error'));
+      }
       setUser(data.updateUser);
       toast.success(t('toast.detail.deactivate.success'));
     } catch (err) {

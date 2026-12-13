@@ -966,6 +966,7 @@ pub async fn update_user_details(
     input: crate::model::UpdateUserInput,
 ) -> Result<crate::model::GraphqlUser, ApiError> {
     let expected_role = input.role_target.clone();
+    let expected_status = input.status.clone();
     let response = match selected_transport_path() {
         UiTransportPath::NativeServer => {
             native_server_adapter::update_user_native(scope, id.clone(), input)
@@ -977,9 +978,15 @@ pub async fn update_user_details(
             update_user_graphql(token, tenant, id.clone(), input).await?
         }
     };
-    crate::model::confirm_user_update(&id, expected_role.as_ref(), response).ok_or_else(|| {
+    crate::model::confirm_user_update(
+        &id,
+        expected_role.as_ref(),
+        expected_status.as_deref(),
+        response,
+    )
+    .ok_or_else(|| {
         ApiError::Graphql(
-            "User update was not confirmed for the requested user and role".to_string(),
+            "User update was not confirmed for the requested user, role and status".to_string(),
         )
     })
 }

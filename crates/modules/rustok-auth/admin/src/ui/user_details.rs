@@ -1,4 +1,5 @@
 use leptos::prelude::*;
+use rustok_forms_leptos::{FormInput};
 use leptos::task::spawn_local;
 use leptos_router::hooks::{use_navigate, use_params};
 use leptos_router::params::Params;
@@ -18,7 +19,7 @@ use crate::transport::{
     delete_user_details, fetch_user, fetch_user_role_choices, update_user_details,
     user_creation_scope,
 };
-use crate::ui::components::{Button, Input, PageHeader};
+use crate::ui::components::{Button, PageHeader};
 
 /// Builds a resource the response resolves.
 ///
@@ -623,9 +624,9 @@ pub fn UserDetails(
                                             <p class="mt-1 text-sm text-foreground">{email}</p>
                                         </div>
                                         <div>
-                                            <span class="text-xs text-muted-foreground">
+                                            <label for="edit-user-name" class="text-xs text-muted-foreground">
                                                 {t_local("users.detail.name", "Name")}
-                                            </span>
+                                            </label>
                                             <Show
                                                 when=move || is_editing.get()
                                                 fallback={
@@ -634,11 +635,11 @@ pub fn UserDetails(
                                                 }
                                             >
                                                 <div class="mt-1">
-                                                    <Input
-                                                        value=edit_name.0
-                                                        set_value=edit_name.1
-                                                        placeholder="Full name"
-                                                        label=move || String::new()
+                                                    <FormInput
+                                                        id="edit-user-name" name="name" value=edit_name.0
+                                                        on_input=move |value: String| edit_name.1.set(value)
+                                                        placeholder="Full name" autocomplete="off" omit_initial_value=true
+                                                        disabled=Signal::derive(move || form_state.get().is_submitting)
                                                     />
                                                 </div>
                                             </Show>

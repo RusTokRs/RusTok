@@ -15,6 +15,12 @@ extensions through `HostRuntimeContext`, while GraphQL and REST use the same
 typed runtime contracts. The package consumes the host effective locale and
 does not create a package-local locale fallback.
 
+User administration receipt hardening is source-wired: Leptos creation
+requires reconciliation on uncertain outcomes, both Leptos update adapters
+check requested status, and Next Admin deactivation checks the returned
+identity and status. Typed definitive-rejection parity for Leptos creation,
+mounted failure-injection evidence and scoped compilation remain pending.
+
 The Leptos Auth profile exposes account name, the separate email-change flow
 and the host's admin language selector. Avatar and notification locale edits
 must use the Profiles owner, not the Auth name patch. A personal Auth audit

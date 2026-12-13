@@ -1,6 +1,8 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use rustok_auth_ui::model::ClientAuthScope;
 use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
+use rustok_forms_leptos::{FormContext, FormField, FormInput, FormLabel};
 use rustok_ui_core::UiRouteContext;
 use rustok_ui_forms::FormState;
 
@@ -8,7 +10,7 @@ use crate::core::{ChangePasswordInputError, prepare_change_password_request};
 use crate::i18n::{auth_transport_error_message, session_instant_utc, t};
 use crate::model::{AuthSessionItem, SessionRevocation};
 use crate::transport::change_password;
-use crate::ui::components::{Button, Input, PageHeader};
+use crate::ui::components::{Button, PageHeader};
 
 /// Keep security operations bound to the displayed authentication scope.
 struct SecurityActionFence {
@@ -73,6 +75,22 @@ fn begin_security_action(busy: WriteSignal<bool>) -> bool {
 
 #[component]
 pub fn Security() -> impl IntoView {
+    let auth = use_auth();
+    let scope = Signal::derive(move || auth.client_scope());
+    view! {
+        <For
+            each=move || {
+                let active = scope.get();
+                active.is_ready().then_some(active).into_iter()
+            }
+            key=|active| active.generation
+            children=move |active| view! { <ScopedSecurity active /> }
+        />
+    }
+}
+
+#[component]
+fn ScopedSecurity(active: ClientAuthScope) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let locale_stored = StoredValue::new(route_context.locale);
     let t_local = move |key: &str, fallback: &str| {
@@ -94,7 +112,16 @@ pub fn Security() -> impl IntoView {
 
     let (refresh_trigger, set_refresh_trigger) = signal(0usize);
     let (page_after, set_page_after) = signal(None::<(u64, String)>);
-    let security_busy = Signal::derive(move || session_action_busy.get() || auth_loading.get());
+    let security_busy = Signal::derive({
+        let auth = auth.clone();
+        move || {
+            session_action_busy.get()
+                || auth_loading.get()
+                || auth.client_scope() != active
+                || !auth.is_authenticated()
+        }
+    });
+    provide_context(FormContext::new(Signal::derive(move || form_state.get())));
     let password_auth = auth.clone();
     let on_change_password = Callback::new(move |_| {
         if security_busy.try_get_untracked() != Some(false) {
@@ -188,6 +215,10 @@ pub fn Security() -> impl IntoView {
                     });
                     set_form_state.set(FormState::with_form_error(message));
                     set_success_message.set(None);
+                    // A failed response does not prove the password write did not commit.
+                    // Re-read the sessions without replaying the credential mutation.
+                    set_page_after.set(None);
+                    set_refresh_trigger.update(|generation| *generation += 1);
                 }
             }
             let _ = set_session_action_busy.try_update(|busy| *busy = false);
@@ -355,20 +386,18 @@ pub fn Security() -> impl IntoView {
                         {t_local("security.passwordSubtitle", "Use a strong password unique to this admin account.")}
                     </p>
                     <fieldset disabled=move || security_busy.get() class="grid gap-4">
-                        <Input
-                            value=current_password
-                            set_value=set_current_password
-                            placeholder="••••••••"
-                            type_="password"
-                            label=t_local("security.currentPasswordLabel", "Current password")
-                        />
-                        <Input
-                            value=new_password
-                            set_value=set_new_password
-                            placeholder="••••••••"
-                            type_="password"
-                            label=t_local("security.newPasswordLabel", "New password")
-                        />
+                        <FormField name="current_password" id="security-current-password">
+                            <FormLabel>{t_local("security.currentPasswordLabel", "Current password")}</FormLabel>
+                            <FormInput value=current_password on_input=move |value: String| set_current_password.set(value)
+                                placeholder="••••••••" input_type="password" autocomplete="current-password"
+                                disabled=security_busy />
+                        </FormField>
+                        <FormField name="new_password" id="security-new-password">
+                            <FormLabel>{t_local("security.newPasswordLabel", "New password")}</FormLabel>
+                            <FormInput value=new_password on_input=move |value: String| set_new_password.set(value)
+                                placeholder="••••••••" input_type="password" autocomplete="new-password"
+                                disabled=security_busy />
+                        </FormField>
                         <p class="text-sm text-muted-foreground">
                             {t_local("security.passwordHint", "Use 12+ characters with mixed case and symbols.")}
                         </p>
@@ -377,12 +406,12 @@ pub fn Security() -> impl IntoView {
                         </Button>
                     </fieldset>
                     <Show when=move || form_state.get().form_error.is_some()>
-                        <div class="rounded-md bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
+                        <div role="alert" class="rounded-md bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
                             {move || form_state.get().form_error.unwrap_or_default()}
                         </div>
                     </Show>
                     <Show when=move || success_message.get().is_some()>
-                        <div class="rounded-md bg-emerald-100 border border-emerald-200 px-4 py-2 text-sm text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400">
+                        <div role="status" class="rounded-md bg-emerald-100 border border-emerald-200 px-4 py-2 text-sm text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400">
                             {move || success_message.get().unwrap_or_default()}
                         </div>
                     </Show>

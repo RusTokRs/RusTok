@@ -4,12 +4,12 @@ use leptos_router::hooks::use_navigate;
 use rustok_auth_ui::ui::leptos::hooks::use_auth;
 use rustok_ui_core::UiRouteContext;
 use rustok_ui_forms::FormState;
+use rustok_forms_leptos::{Form, FormError, FormField, FormInput, FormLabel, SubmitButton};
 
 use crate::core::{
     AuthFormInputError, CredentialFormFailure, credential_form_failure, prepare_register_request,
 };
 use crate::i18n::t;
-use crate::ui::components::{Button, Input};
 
 #[component]
 pub fn Register<F, IV>(language_toggle: F) -> impl IntoView
@@ -30,7 +30,8 @@ where
     let (email, set_email) = signal(String::new());
     let (name, set_name) = signal(String::new());
     let (password, set_password) = signal(String::new());
-    let (form_state, set_form_state) = signal(FormState::idle());
+    let form_state = RwSignal::new(FormState::idle());
+    let set_form_state = form_state;
 
     let error_required_msg = StoredValue::new(t_local(
         "register.errorRequired",
@@ -112,11 +113,11 @@ where
 
     view! {
         <section class="grid min-h-screen grid-cols-1 lg:grid-cols-[1.2fr_1fr]">
-            <aside class="flex flex-col justify-center gap-6 bg-primary p-12 text-primary-foreground lg:p-16">
+            <aside class="flex flex-col justify-center gap-6 bg-primary p-6 text-primary-foreground sm:p-12 lg:p-16">
                 <span class="inline-flex w-fit items-center rounded-full bg-primary-foreground/10 px-3 py-1 text-xs font-semibold text-primary-foreground/80">
                     {t_local("register.badge", "Admin Onboarding")}
                 </span>
-                <h1 class="text-4xl font-semibold">{t_local("register.heroTitle", "Launch your admin workspace")}</h1>
+                <h1 class="text-3xl font-semibold sm:text-4xl">{t_local("register.heroTitle", "Launch your admin workspace")}</h1>
                 <p class="text-lg text-primary-foreground/80">{t_local("register.heroSubtitle", "Create a secure admin account, accept invitations, and verify email access in one streamlined flow.")}</p>
                 <div class="grid gap-2">
                     <p class="text-sm font-semibold">
@@ -127,8 +128,8 @@ where
                     </p>
                 </div>
             </aside>
-            <div class="flex flex-col justify-center gap-7 bg-background p-12 lg:p-20">
-                <div class="flex flex-col gap-5 rounded-xl border border-border bg-card p-8 shadow-md">
+            <div class="flex flex-col justify-center gap-7 min-w-0 bg-background p-4 sm:p-12 lg:p-20">
+                <div class="flex flex-col min-w-0 gap-5 rounded-xl border border-border bg-card p-4 shadow-md sm:p-8">
                     <div>
                         <h2 class="text-2xl font-semibold text-card-foreground">
                             {t_local("register.title", "Create admin account")}
@@ -141,45 +142,30 @@ where
                         <span>{t_local("register.languageLabel", "Language")}</span>
                         {language_toggle()}
                     </div>
-                    <Show when=move || form_state.get().form_error.is_some()>
-                        <div role="alert" class="rounded-md bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
-                            {move || form_state.get().form_error.unwrap_or_default()}
-                        </div>
-                    </Show>
-                    <fieldset disabled=move || form_state.get().is_submitting class="grid gap-4">
-                        <Input
-                            value=tenant
-                            set_value=set_tenant
-                            placeholder="demo"
-                            label=t_local("register.tenantLabel", "Tenant Slug")
-                        />
-                        <Input
-                            value=email
-                            set_value=set_email
-                            placeholder="admin@rustok.io"
-                            label=t_local("register.emailLabel", "Work email")
-                        />
-                        <Input
-                            value=name
-                            set_value=set_name
-                            placeholder="Alex Morgan"
-                            label=t_local("register.nameLabel", "Full name")
-                        />
-                        <Input
-                            value=password
-                            set_value=set_password
-                            placeholder="••••••••"
-                            type_="password"
-                            label=t_local("register.passwordLabel", "Password")
-                        />
-                        <p class="text-sm text-muted-foreground">
+                    <Form state=form_state auto_submitting=false method="post" on_submit=on_submit class="grid gap-4">
+                        <FormError />
+                        <FormField name="tenant" id="register-tenant">
+                            <FormLabel>{t_local("register.tenantLabel", "Tenant Slug")}</FormLabel>
+                            <FormInput value=tenant on_input=move |value: String| set_tenant.set(value) required=true placeholder="demo" autocomplete="organization" />
+                        </FormField>
+                        <FormField name="email" id="register-email">
+                            <FormLabel>{t_local("register.emailLabel", "Work email")}</FormLabel>
+                            <FormInput value=email on_input=move |value: String| set_email.set(value) required=true input_type="email" placeholder="admin@rustok.io" autocomplete="email" omit_initial_value=true />
+                        </FormField>
+                        <FormField name="name" id="register-name">
+                            <FormLabel>{t_local("register.nameLabel", "Full name")}</FormLabel>
+                            <FormInput value=name on_input=move |value: String| set_name.set(value) placeholder="Alex Morgan" autocomplete="name" />
+                        </FormField>
+                        <FormField name="password" id="register-password">
+                            <FormLabel>{t_local("register.passwordLabel", "Password")}</FormLabel>
+                            <FormInput value=password on_input=move |value: String| set_password.set(value) required=true input_type="password" placeholder="••••••••" autocomplete="new-password" aria_describedby="register-password-hint" />
+                        </FormField>
+                        <p id="register-password-hint" class="text-sm text-muted-foreground [overflow-wrap:anywhere]">
                             {t_local("register.passwordHint", "Use 10+ characters with upper/lowercase, numbers, and symbols.")}
                         </p>
-                        <Button on_click=on_submit disabled=Signal::derive(move || form_state.get().is_submitting) class="w-full">
-                            {t_local("register.submit", "Create account")}
-                        </Button>
-                    </fieldset>
-                    <div class="flex justify-between gap-3 text-sm">
+                        <SubmitButton full_width=true>{t_local("register.submit", "Create account")}</SubmitButton>
+                    </Form>
+                    <div class="flex flex-wrap justify-between gap-3 text-sm">
                         <a class="text-primary hover:underline underline-offset-4" href="./login">
                             {t_local("register.loginLink", "Back to sign in")}
                         </a>

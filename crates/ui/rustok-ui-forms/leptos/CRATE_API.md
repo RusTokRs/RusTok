@@ -29,9 +29,9 @@
 - `FormHiddenInput`: Hidden input control.
 - `FormTextarea`: Multi-line text input control.
 - `FormSelect`: Accessible dropdown select control.
-- `FormCheckbox`: Accessible checkbox control.
-- `FormSwitch`: Accessible toggle switch control.
-- `FormRadioGroup`: Accessible radio group control.
+- `FormCheckbox`: Native checkbox with optional submitted value; unchecked controls are omitted from native form data.
+- `FormSwitch`: Native checkbox with switch semantics, optional submitted value and required validation.
+- `FormRadioGroup`: Native radio group with field-scoped option IDs, accessible group name and required validation.
 - `FormFileInput`: Browser-safe file input control.
 - `SubmitButton`: Lifecycle-aware submit button with spinner and double-submit guard.
 - `ResetButton`: Dispatches native reset to `Form.on_reset` by default; a supplied button-local callback opts into a separate button action. Interactive reset clears errors and dirty state before the callback and cannot unlock an in-flight submission.
@@ -57,3 +57,12 @@
   - `rustok-ui-forms`: Framework-agnostic form state, validation, field contracts, and dirty tracking core.
   - `leptos`: Leptos 0.8 reactive framework primitives, view macro, signals, and SSR/hydration support.
 - **Zero Host Coupling**: Can be used in any Leptos 0.8 SSR, CSR, or hybrid application.
+
+### Responsive and identity contract
+
+`DynamicForm.id_prefix` optionally scopes generated DOM IDs without changing the
+schema keys or submission payload. Provide a unique stable prefix for repeated forms.
+Controls and actions use responsive sizes and wrapping; split OTP uses the shared
+positional edit helper, not full-code paste or autofill.
+
+`FormInput.omit_initial_value` suppresses the initial HTML value attribute for sensitive non-password fields, without disabling reactive DOM value updates. It is not a transport, cache or authorization boundary. Password and file values remain unconditionally excluded.

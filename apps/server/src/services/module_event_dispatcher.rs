@@ -193,6 +193,7 @@ pub fn spawn_module_event_dispatcher(
         None
     };
 
+    let recovery_selected = extensions.get::<rustok_auth::recovery_email::RecoveryEmailListenerBinding>().is_some();
     // Claim ownership before enriching the runtime or registering listeners.
     // The guard releases the claim on errors, unwinds and abandoned startups.
     // A concurrent *in-progress* attempt must never be reported as success.
@@ -200,6 +201,11 @@ pub fn spawn_module_event_dispatcher(
         match claim_module_dispatcher_start(ctx)? {
             Some(reservation) => Some(reservation),
             None => {
+                if recovery_selected != ctx.shared_contains::<crate::services::email::DurableRecoveryEmailAdmission>() {
+                    return Err(Error::Message(
+                        "Auth recovery email admission cannot change for a live dispatcher".into(),
+                    ));
+                }
                 tracing::debug!("Module event dispatcher is already registered");
                 // A previous pass may have found some optional recovery
                 // dependencies unavailable. Retry their independent startup
@@ -211,6 +217,24 @@ pub fn spawn_module_event_dispatcher(
         None
     };
 
+    // Record the elected recovery obligation before publishing the listener.
+    // A missing handle or failed startup must not turn it into an optional task.
+    if recovery_selected {
+        if event_bus.is_some() {
+            ctx.require_runtime_worker::<crate::services::email::RecoveryEmailWorkerHandle>();
+        }
+        if !registry.contains("auth") || ctx.settings().runtime.is_registry_only() {
+            return Err(Error::Message(
+                "Auth recovery email binding requires the Auth module on a non-registry host".into(),
+            ));
+        }
+        validate_recovery_email_admission_prerequisites(ctx)?;
+        ctx.shared_insert_if_absent(crate::services::email::DurableRecoveryEmailAdmission);
+    } else if ctx.shared_contains::<crate::services::email::DurableRecoveryEmailAdmission>() {
+        return Err(Error::Message(
+            "Required Auth recovery email binding cannot be removed from this runtime".into(),
+        ));
+    }
     let extensions = enrich_runtime_extensions_after_event_start(ctx, extensions);
 
     let Some(bus) = event_bus else {
@@ -245,6 +269,29 @@ pub fn spawn_module_event_dispatcher(
     // Required dispatcher startup has succeeded. Optional recovery workers may
     // now begin their own loops; a failed dispatcher start leaves none behind.
     start_optional_module_recovery_workers(ctx)
+}
+
+/// Verify local prerequisites before a candidate binding is admitted. Split
+/// API/Worker deployments still require operator evidence that all hosts use
+/// the same writer, binding and retention policy.
+fn validate_recovery_email_admission_prerequisites(ctx: &ServerRuntimeContext) -> Result<()> {
+    use sea_orm::{ConnectionTrait, DbBackend};
+    if ctx.db().get_database_backend() != DbBackend::Postgres {
+        return Err(Error::Message(
+            "Auth recovery email runtime selection requires PostgreSQL".into(),
+        ));
+    }
+    if !ctx.settings().runtime.background_workers.auth_retention_enabled {
+        return Err(Error::Message(
+            "Auth recovery email admission requires Auth retention to be enabled".into(),
+        ));
+    }
+    if !crate::services::event_bus::durable_transactional_writer_available(ctx) {
+        return Err(Error::Message(
+            "Auth recovery email admission requires a durable owner-transaction Events writer".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Optional recovery dependencies can become available after the dispatcher
@@ -398,12 +445,23 @@ fn spawn_auth_recovery_email_worker_if_bound(ctx: &ServerRuntimeContext) -> Resu
     use crate::services::email::{RecoveryEmailWorkerHandle, spawn_recovery_email_worker};
     use rustok_auth::recovery_email::RecoveryEmailListenerBinding;
     struct RecoveryEmailWorkerReservation;
-    let Some(extensions) = ctx.shared_get::<Arc<ModuleRuntimeExtensions>>() else {
+    let binding = ctx.shared_get::<Arc<ModuleRuntimeExtensions>>()
+        .and_then(|extensions| extensions.get::<RecoveryEmailListenerBinding>().cloned());
+    let Some(binding) = binding else {
+        if ctx.runtime_worker_required::<RecoveryEmailWorkerHandle>() {
+            return Err(Error::Message(
+                "Required Auth recovery email binding is unavailable".into(),
+            ));
+        }
         return Ok(());
     };
-    let Some(binding) = extensions.get::<RecoveryEmailListenerBinding>().cloned() else {
-        return Ok(());
-    };
+    // Listener registration is immutable for this dispatcher generation.
+    // A late extension alone cannot authorize a recovery-only installation.
+    if !ctx.runtime_worker_required::<RecoveryEmailWorkerHandle>() {
+        return Err(Error::Message(
+            "Auth recovery email binding was not elected with the module dispatcher".into(),
+        ));
+    }
     start_recovery_worker(
         ctx,
         "Auth recovery email owner recovery",
@@ -1104,6 +1162,15 @@ mod tests {
     use rustok_core::{EventBus, ModuleRegistry};
     use rustok_index::IndexModule;
     use rustok_search::SearchModule;
+
+    #[tokio::test]
+    async fn recovery_email_runtime_selection_refuses_sqlite_even_with_outbox() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let ctx = crate::services::event_bus::outbox_test_context(db, RustokSettings::default());
+        let error = super::validate_recovery_email_admission_prerequisites(&ctx)
+            .expect_err("source fixtures must not admit a production runtime");
+        assert!(error.to_string().contains("requires PostgreSQL"));
+    }
 
     #[tokio::test]
     async fn build_module_event_dispatcher_collects_registry_owned_handlers() {

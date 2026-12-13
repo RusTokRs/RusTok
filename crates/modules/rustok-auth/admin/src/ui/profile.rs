@@ -4,6 +4,7 @@ use rustok_auth_ui::model::ClientAuthScope;
 use rustok_auth_ui::ui::leptos::storage::matches_request_tenant;
 use rustok_auth_ui::ui::leptos::{AuthContext, use_auth};
 use rustok_ui_core::UiRouteContext;
+use rustok_forms_leptos::{FormField, FormInput, FormLabel};
 use rustok_ui_forms::FormState;
 use rustok_ui_leptos::{Input as DesignInput, Label};
 
@@ -12,7 +13,7 @@ use crate::core::{
 };
 use crate::i18n::{auth_transport_error_message, t};
 use crate::transport::{confirm_email_change, request_email_change, update_profile};
-use crate::ui::components::{Button, Input, PageHeader};
+use crate::ui::components::{Button, PageHeader};
 
 #[component]
 pub fn Profile<F, IV>(language_toggle: F) -> impl IntoView
@@ -182,12 +183,12 @@ where
                         }
                     />
                     <Show when=move || form_state.get().form_error.is_some()>
-                        <div class="rounded-xl bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
+                        <div role="alert" class="rounded-xl bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
                             {move || form_state.get().form_error.unwrap_or_default()}
                         </div>
                     </Show>
                     <Show when=move || form_state.get().is_success>
-                        <div class="rounded-xl bg-emerald-100 border border-emerald-200 px-4 py-2 text-sm text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400">
+                        <div role="status" class="rounded-xl bg-emerald-100 border border-emerald-200 px-4 py-2 text-sm text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400">
                             {t_local("profile.saved", "Name saved.")}
                         </div>
                     </Show>
@@ -361,29 +362,27 @@ fn EmailChangeForm(
                 {t_local("profile.emailChangeHint", "Confirm ownership of the new mailbox. Your current address remains active until confirmation.")}
             </p>
             <fieldset disabled=move || disabled.get() class="grid gap-3">
-                <Input
-                    value=new_email
-                    set_value=set_new_email
-                    placeholder="name@example.com"
-                    type_="email"
-                    label=t_local("profile.newEmailLabel", "New email address")
-                />
-                <Input
-                    value=password
-                    set_value=set_password
-                    placeholder="********"
-                    type_="password"
-                    label=t_local("profile.currentPasswordLabel", "Current password")
-                />
+                <FormField name="new_email" id="account-new-email">
+                    <FormLabel>{t_local("profile.newEmailLabel", "New email address")}</FormLabel>
+                    <FormInput value=new_email on_input=move |value: String| set_new_email.set(value)
+                        placeholder="name@example.com" input_type="email" autocomplete="email"
+                        omit_initial_value=true disabled=disabled />
+                </FormField>
+                <FormField name="current_password" id="account-email-current-password">
+                    <FormLabel>{t_local("profile.currentPasswordLabel", "Current password")}</FormLabel>
+                    <FormInput value=password on_input=move |value: String| set_password.set(value)
+                        placeholder="********" input_type="password" autocomplete="current-password"
+                        disabled=disabled />
+                </FormField>
                 <Button on_click=on_request disabled=disabled>
                     {t_local("profile.sendEmailChangeToken", "Send confirmation token")}
                 </Button>
-                <Input
-                    value=confirmation
-                    set_value=set_confirmation
-                    placeholder="64-character token"
-                    label=t_local("profile.emailChangeTokenLabel", "Confirmation token")
-                />
+                <FormField name="confirmation" id="account-email-confirmation">
+                    <FormLabel>{t_local("profile.emailChangeTokenLabel", "Confirmation token")}</FormLabel>
+                    <FormInput value=confirmation on_input=move |value: String| set_confirmation.set(value)
+                        placeholder="64-character token" autocomplete="one-time-code"
+                        omit_initial_value=true disabled=disabled />
+                </FormField>
                 <Button on_click=on_confirm disabled=disabled>
                     {t_local("profile.confirmEmailChange", "Confirm new email")}
                 </Button>

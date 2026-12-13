@@ -1664,7 +1664,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                 .await
                 .map_err(super::internal_admin_error)?;
             if runtime.settings().features.email_verification {
-                spawn_email_verification(&runtime, &self.auth_config, &user, locale);
+                spawn_email_verification(&runtime, &self.auth_config, &user, locale).await;
             }
             return Ok(ServerAuthAdminMutationProvider::user_record(
                 user,
@@ -2288,7 +2288,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                 email_changed,
                 status_changed,
             ) {
-                spawn_email_verification(&runtime, &self.auth_config, &user, locale);
+                spawn_email_verification(&runtime, &self.auth_config, &user, locale).await;
             }
             if email_changed && previous_email_was_verified {
                 match email_service_from_ctx(&runtime, locale) {

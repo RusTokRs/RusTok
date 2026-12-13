@@ -51,6 +51,17 @@ PEM, deployment paths or host credentials.
 - Mounted by the Leptos admin host under the auth module route segment.
 - Calls server auth, user, and OAuth app endpoints through module-owned transport adapters while keeping host routing outside the package.
 - Native user and OAuth server functions use `HostRuntimeContext` for DB access and the host-provided `ModuleRuntimeExtensions` handle for owner mutation runtimes; the package has no host-framework dependency.
+- The user directory remounts per verified Auth generation and admits list
+  responses only for the current non-secret request key. Search remains mounted
+  while results reload. User creation, details, invitations and OAuth app
+  dialogs use shared field controls; the former local Input is removed.
+  OAuth form fields are frozen during writes and after unconfirmed outcomes.
+  Account creation freezes the submitted form on an unconfirmed response;
+  closing it refreshes the directory when authorized. Native and GraphQL
+  user-update receipts must also match an explicitly requested status.
+  The Leptos creation adapter currently loses typed rejection evidence, so
+  all dispatched errors require reconciliation rather than in-dialog replay.
+  Mounted browser and Rust compilation evidence remain pending.
 - User creation and user details reject malformed role-choice responses on both
   transports. An authoritative empty list is not a failed read; an unavailable
   list never supplies a role target. Saving unrelated fields and creating a user
@@ -69,7 +80,14 @@ PEM, deployment paths or host credentials.
   changes require a positive owner receipt before showing success. Auth keeps
   the proving session, revokes the others, and the page refreshes its session
   list on confirmation. Password and session-revocation actions share a local
-  in-flight gate and discard late results from an obsolete auth scope. Native
+  in-flight gate and discard late results from an obsolete auth scope. The
+  security workspace is mounted per ready Auth generation, so password drafts,
+  session selection, and feedback cannot survive a scope transition. An error
+  response from password change also triggers a read-only session refresh,
+  without replaying the write. Email and password inputs use shared form
+  controls with associated labels, credential-specific autocomplete, and no
+  initial HTML serialization of password or confirmation-token values.
+  These changes still require mounted SSR/hydrate and CSR verification. Native
   profile and password requests use the tenant-slug header, require HTTP 200,
   and do not follow backend redirects.
 - Email-change request and confirmation share a single pending operation and
@@ -218,3 +236,16 @@ OAuth connections render the owner list through an SSR resource. Each mounted wo
 Closing any OAuth mutation dialog invalidates the previous list and waits for reconciliation before another command can be opened. The server-rendered list is read-only in the scriptless profile; mutations still require the existing hydrated/CSR runtime.
 
 The host access-signing panel resolves authorized signer metadata in an SSR resource without serializing bearer credentials. Without a confirmed host observation the panel remains hidden; tenant authentication does not discover host authority. A preflight belongs to a unique local attempt, observed generation, selected key and current Auth workspace. Activation consumes that exact review, and all outcomes retire every candidate until a native document reload obtains fresh owner status. Scriptless SSR displays the authorized observation and reload link, but leaves key checks and activation disabled. The server independently verifies host read/manage authority and same-origin mutation admission; the tenant client scope is only an intent/publication fence.
+
+## Public authentication form binding
+
+Login uses shared form fields and the shared submit button while retaining its existing
+native POST action and submit interception. Registration, reset, verification/resend,
+and invitation acceptance use `rustok-forms-leptos::Form` with `auto_submitting=false`:
+the existing owner callback validates and sets the pending state itself. Verification
+keeps one workspace value and two independent submit forms sharing one pending gate.
+Interactive forms use POST markup and require hydration; no new native mutation route
+is introduced. Passwords and recovery tokens are not emitted as initial HTML values;
+non-password tokens use `omit_initial_value`. Existing confirmation receipts, terminal
+link cleanup, session fences, request preparation and transport behavior are unchanged.
+Profile, Security and user/OAuth administration remain separate integration work.

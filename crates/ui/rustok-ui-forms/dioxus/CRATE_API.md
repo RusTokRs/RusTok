@@ -27,9 +27,9 @@
 - `FormHiddenInput`: Hidden input control.
 - `FormTextarea`: Multi-line text input control.
 - `FormSelect`: Accessible dropdown select control.
-- `FormCheckbox`: Accessible checkbox control.
-- `FormSwitch`: Accessible toggle switch control.
-- `FormRadioGroup`: Accessible radio group control.
+- `FormCheckbox`: Native checkbox with optional submitted value; unchecked controls are omitted from native form data.
+- `FormSwitch`: Native checkbox with switch semantics, optional submitted value and required validation.
+- `FormRadioGroup`: Native radio group with field-scoped option IDs, accessible group name and required validation.
 - `FormFileInput`: Browser-safe file input control; `on_change` receives the native `FormEvent` and its `files()` handles.
 - `SubmitButton`: Lifecycle-aware submit button with spinner and double-submit guard.
 - `ResetButton`: Dispatches native reset to `Form.on_reset` by default; a supplied button-local callback opts into a separate button action. Interactive reset clears errors and dirty state before the callback and cannot unlock an in-flight submission.
@@ -54,3 +54,10 @@
   - `dioxus`: Dioxus 0.7 reactive framework primitives, RSX macro, and component hooks.
   - `serde`: Serialization traits for component props and options.
 - **Zero Host Coupling**: Can be used in any Dioxus 0.7 web, desktop, or mobile application.
+
+### Responsive and identity contract
+
+`DynamicForm.id_prefix` optionally scopes generated DOM IDs without changing the
+schema keys or submission payload. Provide a unique stable prefix for repeated forms.
+Controls and actions use responsive sizes and wrapping; split OTP uses the shared
+positional edit helper, not full-code paste or autofill.

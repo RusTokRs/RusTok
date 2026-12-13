@@ -156,3 +156,30 @@ Dioxus `initial_values` and `initial_selections` are copied on mount, not contro
 Standalone `FormFileInput` forwards its native `FormEvent` via `on_change`; callers can use
 `event.files()` and must route uploads through the owning media/transport flow. This does not yet
 enable file fields in `DynamicForm`.
+
+## Native control semantics
+
+Checkboxes and switches use native checkbox inputs. The optional `value` prop supplies
+the checked submission value (HTML defaults to `on`); unchecked controls are omitted
+from native form data. Dynamic multi-select options use their actual option values.
+Switches support native required validation, and radio groups support native keyboard
+navigation and required validation. Supply a field-specific ID for repeated forms and
+an accessible group label (via `FormLabel` or `aria_label`); radio option IDs use the
+field ID and indexed suffixes. A password visibility button is keyboard reachable and
+disabled during submission, but changing visibility requires an interactive renderer.
+Browser-level keyboard and accessibility verification remains necessary.
+
+## Responsive forms
+
+Text inputs use mobile-first text sizing and a 44px minimum height on the default
+spacing scale; desktop density is preserved with responsive classes. Form actions
+stack on narrow screens and wrap at larger widths. Long messages can wrap without
+forcing the form wider than its container. Split OTP cells wrap, expose digit labels
+and use shared positional editing; full-code paste/autofill is not implemented.
+
+When rendering multiple dynamic forms with the same schema, pass a distinct stable
+`id_prefix` to each instance. This scopes visible and hidden control IDs, labels,
+errors and multi-select option IDs without changing the payload field names. Ordinary
+forms continue to use explicit `FormField.id` values for repeated field names.
+Prefixes must be valid DOM ID fragments and unique within the page. Browser verification
+in narrow dialogs, at high zoom and with touch input remains required.

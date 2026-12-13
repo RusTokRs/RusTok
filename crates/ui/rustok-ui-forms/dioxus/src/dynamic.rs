@@ -24,6 +24,7 @@ use crate::inputs::{
 #[component]
 fn DynamicMultiOption(
     name: String,
+    field_id: String,
     index: usize,
     option: FieldOption,
     mut selections: Signal<HashMap<String, Vec<String>>>,
@@ -33,13 +34,14 @@ fn DynamicMultiOption(
         .read()
         .get(&name)
         .is_some_and(|values| values.contains(&option.value));
-    let id = format!("{}-option-{}", name, index);
+    let id = format!("{}-option-{}", field_id, index);
     let change_name = name.clone();
     let change_value = option.value.clone();
     rsx! {
         FormCheckbox {
             id: Some(id),
             name: Some(name),
+            value: Some(option.value),
             label: Some(option.label),
             checked: checked,
             disabled: disabled || option.disabled,
@@ -60,10 +62,13 @@ fn DynamicMultiOption(
 #[component]
 fn DynamicFieldItem(
     field: FieldDescriptor,
+    field_id: String,
     mut values: Signal<HashMap<String, String>>,
     selections: Signal<HashMap<String, Vec<String>>>,
 ) -> Element {
+    let mut field = field;
     let name = field.name.clone();
+    if field.label.is_none() { field.label = Some(name.clone()); }
     let cur_val = values.read().get(&name).cloned().unwrap_or_default();
     let cur_bool = cur_val == "true" || cur_val == "1";
     let required = field.constraints.required;
@@ -141,6 +146,7 @@ fn DynamicFieldItem(
                         DynamicMultiOption {
                             key: "{index}",
                             name: name.clone(),
+                            field_id: field_id.clone(),
                             index: index,
                             option: option.clone(),
                             selections: selections,
@@ -191,6 +197,7 @@ fn DynamicFieldItem(
                     label: field.label.clone(),
                     description: field.description.clone(),
                     disabled: disabled,
+                    required: required,
                 }
             }
         }
@@ -204,6 +211,8 @@ fn DynamicFieldItem(
                         values.write().insert(name_change.clone(), v);
                     },
                     disabled: disabled,
+                    required: required,
+                    aria_label: field.label.clone().or_else(|| Some(name.clone())),
                 }
             }
         }
@@ -240,6 +249,7 @@ fn DynamicFieldItem(
                 FormHiddenInput {
                     value: cur_val,
                     name: name.clone(),
+                    id: Some(field_id.clone()),
                 }
             }
         }
@@ -278,6 +288,7 @@ fn DynamicFieldItem(
         return rsx! {
             FormField {
                 name: "{name}",
+                id: Some(field_id.clone()),
                 {control}
                 FormMessage {}
             }
@@ -287,6 +298,7 @@ fn DynamicFieldItem(
     rsx! {
         FormField {
             name: "{name}",
+            id: Some(field_id),
             if !field.is_multiple_select() {
                 if let Some(ref label) = field.label {
                     FormLabel { required: required, "{label}" }
@@ -347,6 +359,9 @@ pub fn DynamicForm(
     /// Optional callback fired on form reset.
     #[props(default)]
     on_reset: Option<EventHandler<()>>,
+    /// Optional stable DOM ID prefix, unique to this mounted form instance.
+    #[props(default)]
+    id_prefix: Option<String>,
     /// Additional CSS classes on the form element.
     #[props(default)]
     class: Option<String>,
@@ -398,7 +413,7 @@ pub fn DynamicForm(
         }
     };
 
-    let form_class = format!("space-y-6 {}", class.unwrap_or_default());
+    let form_class = format!("min-w-0 space-y-6 {}", class.unwrap_or_default());
 
     rsx! {
         Form {
@@ -412,9 +427,9 @@ pub fn DynamicForm(
             if let Some(ref title) = schema.title {
                 div {
                     class: "space-y-1 mb-6",
-                    h3 { class: "text-lg font-semibold text-foreground tracking-tight", "{title}" }
+                    h3 { class: "text-lg font-semibold text-foreground tracking-tight [overflow-wrap:anywhere]", "{title}" }
                     if let Some(ref desc) = schema.description {
-                        p { class: "text-sm text-muted-foreground", "{desc}" }
+                        p { class: "text-sm text-muted-foreground [overflow-wrap:anywhere]", "{desc}" }
                     }
                 }
             }
@@ -422,11 +437,12 @@ pub fn DynamicForm(
             FormError {}
 
             div {
-                class: "space-y-4",
+                class: "min-w-0 space-y-4",
                 for field in schema.fields.iter() {
                     DynamicFieldItem {
                         key: "{field.name}",
                         field: field.clone(),
+                        field_id: id_prefix.as_ref().map(|prefix| format!("{prefix}-{}", field.name)).unwrap_or_else(|| field.name.clone()),
                         values: local_values,
                         selections: local_selections,
                     }
@@ -434,7 +450,7 @@ pub fn DynamicForm(
             }
 
             div {
-                class: "flex items-center gap-3 pt-4",
+                class: "flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-3 pt-4",
                 SubmitButton {
                     submitting_text: submitting_label,
                     "{submit_label}"
