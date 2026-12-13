@@ -10,8 +10,9 @@ use crate::transport::{
     CreateOAuthAppResult, create_oauth_app, list_oauth_apps, revoke_oauth_app,
     rotate_oauth_app_secret, update_oauth_app, user_creation_scope,
 };
-use crate::ui::components::{Button, Input};
+use crate::ui::components::{Button};
 use leptos::prelude::*;
+use rustok_forms_leptos::{FormField, FormInput, FormLabel, FormTextarea};
 use leptos::task::spawn_local;
 use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
 use rustok_grid::{ColumnFilters, GridPagination, RowSelection};
@@ -366,23 +367,32 @@ pub fn CreateAppForm(
     view! {
         <div class="space-y-4">
             <h3 class="text-lg font-medium">"Create New Connected App"</h3>
+            <fieldset disabled=move || submitting.get() || unconfirmed.get() class="space-y-4">
 
-            <Input value=name set_value=set_name placeholder="My Integration" label="App Name" />
-            <Input value=slug set_value=set_slug placeholder="com.example.app" label="Slug / Bundle ID" />
-            <Input value=icon_url set_value=set_icon_url placeholder="https://example.com/icon.png" label="Icon URL" />
+            <FormField name="name" id="oauth-create-name">
+
+                <FormLabel>{"App Name"}</FormLabel>
+
+                <FormInput value=name on_input=move |value: String| set_name.set(value) placeholder="My Integration" />
+
+            </FormField>
+            <FormField name="slug" id="oauth-create-slug">
+                <FormLabel>{"Slug / Bundle ID"}</FormLabel>
+                <FormInput value=slug on_input=move |value: String| set_slug.set(value) placeholder="com.example.app" />
+            </FormField>
+            <FormField name="icon_url" id="oauth-create-icon-url">
+                <FormLabel>{"Icon URL"}</FormLabel>
+                <FormInput value=icon_url on_input=move |value: String| set_icon_url.set(value) placeholder="https://example.com/icon.png" input_type="url" />
+            </FormField>
+
+            <FormField name="description" id="oauth-create-description">
+                <FormLabel>"Description"</FormLabel>
+                <FormTextarea value=description on_input=move |value: String| set_description.set(value) rows=3 />
+            </FormField>
 
             <div class="flex flex-col gap-2">
-                <label class="text-sm font-medium">"Description"</label>
-                <textarea
-                    class="min-h-24 rounded-md border border-input bg-background px-3 py-2 text-sm"
-                    prop:value=description
-                    on:input=move |ev| set_description.set(event_target_value(&ev))
-                />
-            </div>
-
-            <div class="flex flex-col gap-2">
-                <label class="text-sm font-medium">"App Type"</label>
-                <select
+                <label for="oauth-create-app-type" class="text-sm font-medium">"App Type"</label>
+                <select id="oauth-create-app-type"
                     class="h-10 rounded-md border border-input bg-background px-3 py-2 text-sm"
                     prop:value=app_type
                     on:change=move |ev| {
@@ -400,33 +410,20 @@ pub fn CreateAppForm(
                 </select>
             </div>
 
-            <div class="flex flex-col gap-2">
-                <label class="text-sm font-medium">"Redirect URIs"</label>
-                <textarea
-                    class="min-h-24 rounded-md border border-input bg-background px-3 py-2 text-sm font-mono"
-                    prop:value=redirect_uris
-                    placeholder="One URI per line; use HTTPS for web apps"
-                    on:input=move |ev| set_redirect_uris.set(event_target_value(&ev))
-                />
-            </div>
+            <FormField name="redirect_uris" id="oauth-create-redirect-uris">
+                <FormLabel>"Redirect URIs"</FormLabel>
+                <FormTextarea value=redirect_uris on_input=move |value: String| set_redirect_uris.set(value) rows=3 placeholder="One URI per line; use HTTPS for web apps" class="font-mono" />
+            </FormField>
 
-            <div class="flex flex-col gap-2">
-                <label class="text-sm font-medium">"Scopes"</label>
-                <textarea
-                    class="min-h-24 rounded-md border border-input bg-background px-3 py-2 text-sm font-mono"
-                    prop:value=scopes
-                    on:input=move |ev| set_scopes.set(event_target_value(&ev))
-                />
-            </div>
+            <FormField name="scopes" id="oauth-create-scopes">
+                <FormLabel>"Scopes"</FormLabel>
+                <FormTextarea value=scopes on_input=move |value: String| set_scopes.set(value) rows=3 class="font-mono" />
+            </FormField>
 
-            <div class="flex flex-col gap-2">
-                <label class="text-sm font-medium">"Grant Types"</label>
-                <textarea
-                    class="min-h-20 rounded-md border border-input bg-background px-3 py-2 text-sm font-mono"
-                    prop:value=grant_types
-                    on:input=move |ev| set_grant_types.set(event_target_value(&ev))
-                />
-            </div>
+            <FormField name="grant_types" id="oauth-create-grant-types">
+                <FormLabel>"Grant Types"</FormLabel>
+                <FormTextarea value=grant_types on_input=move |value: String| set_grant_types.set(value) rows=3 class="font-mono" />
+            </FormField>
 
 
             <div class="flex flex-col gap-2">
@@ -443,8 +440,9 @@ pub fn CreateAppForm(
                 <p class="text-sm text-muted-foreground">"Required for client_credentials. Scopes are configured separately."</p>
             </div>
 
+            </fieldset>
             <Show when=move || error.get().is_some()>
-                <div class="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+                <div role="alert" class="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
                     {move || error.get().unwrap_or_default()}
                 </div>
             </Show>
@@ -553,46 +551,39 @@ pub fn EditAppForm(
     view! {
         <div class="space-y-4">
             <h3 class="text-lg font-medium">"Edit App Connection"</h3>
+            <fieldset disabled=move || submitting.get() || unconfirmed.get() class="space-y-4">
 
-            <Input value=name set_value=set_name placeholder="My Integration" label="App Name" />
-            <Input value=icon_url set_value=set_icon_url placeholder="https://example.com/icon.png" label="Icon URL" />
+            <FormField name="name" id="oauth-edit-name">
 
-            <div class="flex flex-col gap-2">
-                <label class="text-sm font-medium">"Description"</label>
-                <textarea
-                    class="min-h-24 rounded-md border border-input bg-background px-3 py-2 text-sm"
-                    prop:value=description
-                    on:input=move |ev| set_description.set(event_target_value(&ev))
-                />
-            </div>
+                <FormLabel>{"App Name"}</FormLabel>
 
-            <div class="flex flex-col gap-2">
-                <label class="text-sm font-medium">"Redirect URIs"</label>
-                <textarea
-                    class="min-h-24 rounded-md border border-input bg-background px-3 py-2 text-sm font-mono"
-                    prop:value=redirect_uris
-                    placeholder="One URI per line; use HTTPS for web apps"
-                    on:input=move |ev| set_redirect_uris.set(event_target_value(&ev))
-                />
-            </div>
+                <FormInput value=name on_input=move |value: String| set_name.set(value) placeholder="My Integration" />
 
-            <div class="flex flex-col gap-2">
-                <label class="text-sm font-medium">"Scopes"</label>
-                <textarea
-                    class="min-h-24 rounded-md border border-input bg-background px-3 py-2 text-sm font-mono"
-                    prop:value=scopes
-                    on:input=move |ev| set_scopes.set(event_target_value(&ev))
-                />
-            </div>
+            </FormField>
+            <FormField name="icon_url" id="oauth-edit-icon-url">
+                <FormLabel>{"Icon URL"}</FormLabel>
+                <FormInput value=icon_url on_input=move |value: String| set_icon_url.set(value) placeholder="https://example.com/icon.png" input_type="url" />
+            </FormField>
 
-            <div class="flex flex-col gap-2">
-                <label class="text-sm font-medium">"Grant Types"</label>
-                <textarea
-                    class="min-h-20 rounded-md border border-input bg-background px-3 py-2 text-sm font-mono"
-                    prop:value=grant_types
-                    on:input=move |ev| set_grant_types.set(event_target_value(&ev))
-                />
-            </div>
+            <FormField name="description" id="oauth-edit-description">
+                <FormLabel>"Description"</FormLabel>
+                <FormTextarea value=description on_input=move |value: String| set_description.set(value) rows=3 />
+            </FormField>
+
+            <FormField name="redirect_uris" id="oauth-edit-redirect-uris">
+                <FormLabel>"Redirect URIs"</FormLabel>
+                <FormTextarea value=redirect_uris on_input=move |value: String| set_redirect_uris.set(value) rows=3 placeholder="One URI per line; use HTTPS for web apps" class="font-mono" />
+            </FormField>
+
+            <FormField name="scopes" id="oauth-edit-scopes">
+                <FormLabel>"Scopes"</FormLabel>
+                <FormTextarea value=scopes on_input=move |value: String| set_scopes.set(value) rows=3 class="font-mono" />
+            </FormField>
+
+            <FormField name="grant_types" id="oauth-edit-grant-types">
+                <FormLabel>"Grant Types"</FormLabel>
+                <FormTextarea value=grant_types on_input=move |value: String| set_grant_types.set(value) rows=3 class="font-mono" />
+            </FormField>
 
 
             <div class="flex flex-col gap-2">
@@ -609,8 +600,9 @@ pub fn EditAppForm(
                 <p class="text-sm text-muted-foreground">"Required for client_credentials. Scopes are configured separately."</p>
             </div>
 
+            </fieldset>
             <Show when=move || error.get().is_some()>
-                <div class="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+                <div role="alert" class="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
                     {move || error.get().unwrap_or_default()}
                 </div>
             </Show>

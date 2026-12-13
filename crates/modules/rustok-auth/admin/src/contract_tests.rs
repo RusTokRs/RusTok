@@ -130,3 +130,18 @@ fn creation_receipt_requires_a_real_user_and_the_expected_defaults_or_selection(
         confirm_user_creation("member@example.test", Some(&selected), None, Some(custom)).is_some()
     );
 }
+
+#[test]
+fn auth_admin_operator_fields_use_shared_controls() {
+    for source in [
+        include_str!("ui/users.rs"),
+        include_str!("ui/user_details.rs"),
+        include_str!("ui/invites.rs"),
+        include_str!("ui/oauth_apps.rs"),
+    ] {
+        assert!(source.contains("<FormInput"));
+        assert!(!source.contains("<Input "));
+        assert!(!source.contains("<Input\n"));
+    }
+    assert!(!include_str!("ui/components.rs").contains("pub fn Input("));
+}

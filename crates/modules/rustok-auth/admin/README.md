@@ -51,6 +51,12 @@ PEM, deployment paths or host credentials.
 - Mounted by the Leptos admin host under the auth module route segment.
 - Calls server auth, user, and OAuth app endpoints through module-owned transport adapters while keeping host routing outside the package.
 - Native user and OAuth server functions use `HostRuntimeContext` for DB access and the host-provided `ModuleRuntimeExtensions` handle for owner mutation runtimes; the package has no host-framework dependency.
+- The user directory remounts per verified Auth generation and admits list
+  responses only for the current non-secret request key. Search remains mounted
+  while results reload. User creation, details, invitations and OAuth app
+  dialogs use shared field controls; the former local Input is removed.
+  OAuth form fields are frozen during writes and after unconfirmed outcomes.
+  Mounted browser and Rust compilation evidence remain pending.
 - User creation and user details reject malformed role-choice responses on both
   transports. An authoritative empty list is not a failed read; an unavailable
   list never supplies a role target. Saving unrelated fields and creating a user

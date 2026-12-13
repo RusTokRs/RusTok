@@ -1,4 +1,5 @@
 use leptos::prelude::*;
+use rustok_forms_leptos::{FormField, FormInput, FormLabel};
 use leptos::task::spawn_local;
 use leptos_router::components::A;
 use leptos_router::hooks::{use_navigate, use_query_map};
@@ -17,7 +18,7 @@ use crate::core::{
 use crate::i18n::{auth_transport_error_message, t};
 use crate::model::{UserAdminScope, UserRoleChoice};
 use crate::transport::{create_user, fetch_user_role_choices, fetch_users, user_creation_scope};
-use crate::ui::components::{Button, Input, PageHeader};
+use crate::ui::components::{Button, PageHeader};
 
 /// Builds a resource the response resolves.
 ///
@@ -88,6 +89,8 @@ pub fn Users() -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let locale = StoredValue::new(route_context.locale);
     let access = use_user_directory_access();
+    let auth = use_auth();
+    let scope = Signal::derive(move || auth.client_scope());
     view! {
         <Show
             when=move || access.get().can_open()
@@ -98,7 +101,14 @@ pub fn Users() -> impl IntoView {
                 </p>
             }
         >
-            <UsersDirectory access=access />
+            <For
+                each=move || {
+                    let active = scope.get();
+                    active.is_ready().then_some(active).into_iter()
+                }
+                key=|active| active.generation
+                children=move |_| view! { <UsersDirectory access=access /> }
+            />
         </Show>
     }
 }
@@ -178,50 +188,42 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
         navigate_effect(&format!("/users{}", search_string), Default::default());
     });
 
+    // Only display a response belonging to the current non-secret request key.
+    let list_key = Signal::derive(move || {
+        let (page, size) = page_window.get();
+        (
+            client_scope.get().generation,
+            access.get().can_list,
+            refresh_counter.get(),
+            page as i64,
+            size as i64,
+            debounced_search.get(),
+            role_filter.get(),
+            status_filter.get(),
+        )
+    });
     let users_resource = loaded_resource(
-        move || {
-            let (page, size) = page_window.get();
-            (
-                access.get().can_list,
-                refresh_counter.get(),
-                page as i64,
-                size as i64,
-                debounced_search.get(),
-                role_filter.get(),
-                status_filter.get(),
-                token.get(),
-                tenant.get(),
-            )
-        },
-        move |(
-            can_list,
-            _,
-            page_val,
-            limit_val,
-            search_val,
-            role_val,
-            status_val,
-            token_value,
-            tenant_value,
-        )| {
-            async move {
-                if !can_list {
-                    return Ok(None);
-                }
+        move || (list_key.get(), token.get(), tenant.get()),
+        move |(key, token_value, tenant_value)| async move {
+            let result = if key.1 {
                 fetch_users(
-                    page_val,
-                    limit_val,
-                    search_val,
-                    role_val,
-                    status_val,
-                    token_value,
-                    tenant_value,
+                    key.3, key.4, key.5.clone(), key.6.clone(), key.7.clone(),
+                    token_value, tenant_value,
                 )
                 .await
                 .map(Some)
-            }
+            } else {
+                Ok(None)
+            };
+            (key, result)
         },
     );
+    let current_users = Signal::derive(move || {
+        let expected = list_key.get();
+        users_resource.get()
+            .filter(|(key, _)| *key == expected)
+            .map(|(_, result)| result)
+    });
 
     let refresh = Callback::new(move |_| set_refresh_counter.update(|value| *value += 1));
 
@@ -357,6 +359,11 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
     };
     let clear_draft = move || {
         set_new_password.set(String::new());
+        set_new_email.set(String::new());
+        set_new_name.set(String::new());
+        set_new_role.set(String::new());
+        set_new_status.set(String::new());
+        set_create_error.set(None);
         set_create_intent.set(None);
         set_is_creating.set(false);
         set_loading_choices.set(false);
@@ -577,10 +584,16 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
                 <h4 class="mb-4 text-lg font-semibold text-card-foreground">
                     {t_local("users.graphql.title", "GraphQL: users")}
                 </h4>
+                <div class="mb-4 w-full md:w-72">
+                    <FormField name="search" id="users-directory-search">
+                        <FormLabel>{t_local("users.filters.search", "Search")}</FormLabel>
+                        <FormInput value=search_query on_input=move |value: String| set_search_query.set(value) placeholder=t_local("users.filters.searchPlaceholder", "Email or name") input_type="search" omit_initial_value=true autocomplete="off" />
+                    </FormField>
+                </div>
                 <Suspense
                     fallback=move || view! { <div>{users_table_skeleton()}</div> }
                 >
-                    {move || match users_resource.get() {
+                    {move || match current_users.get() {
                         None => view! { <div>{users_table_skeleton()}</div> }.into_any(),
                         Some(Ok(None)) => ().into_any(),
                         Some(Ok(Some(response))) => {
@@ -619,14 +632,7 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
                                         </div>
                                     </Show>
                                     <div class="flex flex-col md:flex-row gap-3 items-center justify-between">
-                                        <div class="w-full md:w-72">
-                                            <Input
-                                                value=search_query
-                                                set_value=set_search_query
-                                                placeholder=t_local("users.filters.searchPlaceholder", "Email or name")
-                                                label=t_local("users.filters.search", "Search")
-                                            />
-                                        </div>
+
                                         <div class="text-xs text-muted-foreground">
                                             {t_local("users.graphql.total", "Total users:")} " " {total_count}
                                         </div>
@@ -636,7 +642,7 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
                                         data=Signal::derive(move || user_items.clone())
                                         key_fn=|item: &GraphqlUserViewModel| item.id.clone()
                                         cell_renderer=cell_renderer
-                                        is_loading=Signal::derive(move || users_resource.get().is_none())
+                                        is_loading=Signal::derive(move || current_users.get().is_none())
                                         empty_message=t_local("users.empty", "No users found").to_string()
                                         selection=selection
                                         pagination=pagination
@@ -679,25 +685,18 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
                         </Show>
 
                         <fieldset disabled=is_creating class="space-y-4">
-                            <Input
-                                value=new_email
-                                set_value=set_new_email
-                                placeholder="admin@rustok.io"
-                                label=t_local("users.create.emailLabel", "Email")
-                            />
-                            <Input
-                                value=new_name
-                                set_value=set_new_name
-                                placeholder="John Doe"
-                                label=t_local("users.create.nameLabel", "Full name")
-                            />
-                            <Input
-                                value=new_password
-                                set_value=set_new_password
-                                placeholder="••••••••"
-                                type_="password"
-                                label=t_local("users.create.passwordLabel", "Password")
-                            />
+                            <FormField name="email" id="create-user-email">
+                                <FormLabel>{t_local("users.create.emailLabel", "Email")}</FormLabel>
+                                <FormInput value=new_email on_input=move |value: String| set_new_email.set(value) placeholder="admin@rustok.io" input_type="email" autocomplete="off" omit_initial_value=true />
+                            </FormField>
+                            <FormField name="name" id="create-user-name">
+                                <FormLabel>{t_local("users.create.nameLabel", "Full name")}</FormLabel>
+                                <FormInput value=new_name on_input=move |value: String| set_new_name.set(value) placeholder="John Doe" autocomplete="off" omit_initial_value=true />
+                            </FormField>
+                            <FormField name="password" id="create-user-password">
+                                <FormLabel>{t_local("users.create.passwordLabel", "Password")}</FormLabel>
+                                <FormInput value=new_password on_input=move |value: String| set_new_password.set(value) placeholder="••••••••" input_type="password" autocomplete="new-password" />
+                            </FormField>
                             <Show
                                 when=move || access.get().can_manage
                                 fallback=move || view! {
@@ -732,12 +731,10 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
                                 </Show>
                             </div>
                             <Show when=move || role_choices.with(Option::is_some)>
-                                <Input
-                                    value=new_status
-                                    set_value=set_new_status
-                                    placeholder="ACTIVE, INACTIVE"
-                                    label=t_local("users.create.statusLabel", "Status (optional)")
-                                />
+                                <FormField name="status" id="create-user-status">
+                                    <FormLabel>{t_local("users.create.statusLabel", "Status (optional)")}</FormLabel>
+                                    <FormInput value=new_status on_input=move |value: String| set_new_status.set(value) placeholder="ACTIVE, INACTIVE" />
+                                </FormField>
                             </Show>
                             </Show>
                         </fieldset>
