@@ -231,3 +231,21 @@ The CLI requires exact IDs, ordinal, typed decision, confirmation, and a
 sender-quiescence attestation for nonacceptance. It cannot authenticate the
 operator or verify SMTP evidence from those IDs alone; access control and
 custody are deployment requirements. Runtime verification remains pending.
+
+### Retention and physical deletion refinement (2026-12-13)
+
+Use the existing Auth artifact retention worker, not a new cleanup scheduler.
+Expired undispatched intents are cancelled, never directly deleted. Terminal
+intent rows remain for at least 30 days after the latest of original expiry,
+settlement and reconciliation, using conservative corroborated clock cutoff.
+An additional database-time guard refuses premature terminal deletion.
+Admitted/uncertain attempts survive retention; reconciliation remains required.
+Existing administrative user deletion is deactivation, not physical deletion.
+A physical user or tenant DELETE refuses all retained recovery intents; it
+must not implicitly cancel them in a transaction that subsequently rolls back.
+Deactivate first, allow owner cancellation/recovery and retention, then retry
+physical deletion. PostgreSQL parent fences require complete visibility and
+NOWAIT locks; SQLite retains explicit parent fences and composite RESTRICT.
+No new tables or indexes. Late replay after retention never recreates intent
+or sends mail; missing owner state remains a fail-closed delivery refusal
+(potential operator-visible transport DLQ). Runtime verification pending.

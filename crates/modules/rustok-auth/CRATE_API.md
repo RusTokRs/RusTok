@@ -192,3 +192,16 @@ receipt; different evidence or stale scope is refused. The original quarantine
 time and attempt are retained, and database guards make the evidence immutable.
 The caller is a trusted deployment operator adapter; UUIDs are attribution,
 not authentication. No raw provider transcript, recipient or token is accepted.
+
+### Recovery email retention and physical deletion
+
+The existing full Auth retention sweep cancels expired undispatched intents
+and removes only terminal intent rows strictly more than 30 days beyond the
+latest of original expiry, settlement and reconciliation. Session-only cleanup
+remains unchanged. Unresolved/admitted attempts are never deleted by retention.
+User and tenant hard-delete admission refuses retained intents, with PostgreSQL
+NOWAIT parent probes and SQLite guards in addition to the existing FK RESTRICT.
+The administrative user deletion API is deactivation; physical removal is
+staged after owner retention, not an evidence-erasing cascade. The database
+also refuses premature terminal deletion using a conservative database-time
+lower bound; the owner sweep independently verifies time.

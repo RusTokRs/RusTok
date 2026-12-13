@@ -42,6 +42,7 @@ mod m20261204_000001_enforce_public_mobile_oauth_clients;
 mod m20261213_000001_create_auth_recovery_email_intents;
 mod m20261213_000002_guard_auth_recovery_email_attempts;
 mod m20261213_000003_reconcile_auth_recovery_email_attempts;
+mod m20261213_000004_fence_recovery_email_retention;
 
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::MigrationTrait;
@@ -132,6 +133,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
     migrations.push(Box::new(m20261213_000001_create_auth_recovery_email_intents::Migration));
     migrations.push(Box::new(m20261213_000002_guard_auth_recovery_email_attempts::Migration));
     migrations.push(Box::new(m20261213_000003_reconcile_auth_recovery_email_attempts::Migration));
+    migrations.push(Box::new(m20261213_000004_fence_recovery_email_retention::Migration));
     migrations
 }
 
@@ -146,6 +148,10 @@ pub(crate) fn jwt_fence_migrations() -> Vec<Box<dyn MigrationTrait>> {
 
 pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
     vec![
+        MigrationDependencyDescriptor::new(
+            "m20261213_000004_fence_recovery_email_retention",
+            vec!["m20261213_000003_reconcile_auth_recovery_email_attempts"],
+        ),
         MigrationDependencyDescriptor::new(
             "m20261213_000003_reconcile_auth_recovery_email_attempts",
             vec!["m20261213_000002_guard_auth_recovery_email_attempts"],

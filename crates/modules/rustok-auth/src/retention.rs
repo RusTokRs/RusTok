@@ -35,6 +35,8 @@ pub struct AuthRetentionPurge {
     pub invite_consumptions: u64,
     pub invites: u64,
     pub email_change_requests: u64,
+    pub recovery_email_intents: u64,
+    pub recovery_email_cancelled: u64,
     pub oauth_tokens: u64,
     pub oauth_authorization_codes: u64,
 }
@@ -377,6 +379,59 @@ async fn delete_postgres_oauth_artifacts(
     Ok(())
 }
 
+// Recovery evidence is retained at least 30 days after all relevant
+// deadlines/outcomes. In particular, a recent operator decision is never
+// pruned by the older quarantine timestamp. Keep expiry cancellation in
+// the same owner sweep even if the delivery worker is unavailable.
+async fn retain_recovery_email_intents(
+    tx: &DatabaseTransaction,
+    now: DateTime<Utc>,
+    common_cutoff: DateTime<Utc>,
+    report: &mut AuthRetentionPurge,
+) -> Result<(), DbErr> {
+    let backend = tx.get_database_backend();
+    let now = now.timestamp();
+    let cutoff = common_cutoff.timestamp();
+    let (cancel, delete) = match backend {
+        DbBackend::Postgres => {
+            tx.execute_unprepared("LOCK TABLE auth_recovery_email_intents IN ROW EXCLUSIVE MODE NOWAIT").await?;
+            (
+                "WITH candidates AS MATERIALIZED (
+                    SELECT id FROM auth_recovery_email_intents
+                    WHERE status IN ('pending', 'retryable_refusal') AND expires_at <= $1
+                        AND (settled_at IS NULL OR settled_at <= $1)
+                    ORDER BY id FOR UPDATE NOWAIT
+                 ) UPDATE auth_recovery_email_intents i SET status = 'cancelled',
+                    settled_at = $1, next_attempt_at = NULL
+                 FROM candidates c WHERE i.id = c.id",
+                "WITH candidates AS MATERIALIZED (
+                    SELECT id FROM auth_recovery_email_intents
+                    WHERE status IN ('accepted', 'cancelled', 'terminal_refusal')
+                        AND expires_at < $1 AND settled_at < $1
+                        AND (reconciled_at IS NULL OR reconciled_at < $1)
+                    ORDER BY id FOR UPDATE NOWAIT
+                 ) DELETE FROM auth_recovery_email_intents i USING candidates c WHERE i.id = c.id",
+            )
+        }
+        DbBackend::Sqlite => (
+            "UPDATE auth_recovery_email_intents SET status = 'cancelled', settled_at = ?1, next_attempt_at = NULL
+             WHERE status IN ('pending', 'retryable_refusal') AND expires_at <= ?1
+                AND (settled_at IS NULL OR settled_at <= ?1)",
+            "DELETE FROM auth_recovery_email_intents
+             WHERE status IN ('accepted', 'cancelled', 'terminal_refusal')
+                AND expires_at < ?1 AND settled_at < ?1 AND (reconciled_at IS NULL OR reconciled_at < ?1)",
+        ),
+        _ => return Err(DbErr::Custom("Unsupported Auth recovery email retention database".into())),
+    };
+    report.recovery_email_cancelled = tx.execute_raw(Statement::from_sql_and_values(
+        backend, cancel, [now.into()],
+    )).await?.rows_affected();
+    report.recovery_email_intents = tx.execute_raw(Statement::from_sql_and_values(
+        backend, delete, [cutoff.into()],
+    )).await?.rows_affected();
+    Ok(())
+}
+
 async fn delete_artifacts(
     tx: &DatabaseTransaction,
     now: DateTime<Utc>,
@@ -410,6 +465,7 @@ async fn delete_artifacts(
     report.invite_consumptions = delete_expired_invite_receipts(tx, common_cutoff).await?;
     report.email_change_requests =
         delete_before(tx, "auth_email_change_requests", now, true).await?;
+    retain_recovery_email_intents(tx, now, common_cutoff, &mut report).await?;
 
     if backend == DbBackend::Postgres {
         delete_postgres_oauth_artifacts(tx, apps, oauth_cutoff, code_cutoff, &mut report).await?;
@@ -820,6 +876,7 @@ mod tests {
              CREATE TABLE auth_invites (id INTEGER PRIMARY KEY, token_hash TEXT UNIQUE, expires_at TEXT NOT NULL);
              CREATE TABLE auth_invite_consumptions (id INTEGER PRIMARY KEY, token_hash TEXT UNIQUE, expires_at TEXT NOT NULL);
              CREATE TABLE auth_email_change_requests (id INTEGER PRIMARY KEY, expires_at TEXT NOT NULL);
+             CREATE TABLE auth_recovery_email_intents (id INTEGER PRIMARY KEY, status TEXT, expires_at BIGINT, settled_at BIGINT, reconciled_at BIGINT, next_attempt_at BIGINT);
              CREATE TABLE oauth_authorization_codes (id INTEGER PRIMARY KEY, expires_at TEXT NOT NULL);
              CREATE TABLE oauth_tokens (id INTEGER PRIMARY KEY, family_id INTEGER NOT NULL,
                 authorization_code_id INTEGER, expires_at TEXT NOT NULL);
@@ -943,6 +1000,7 @@ mod tests {
                  token_hash TEXT PRIMARY KEY, session_id UUID NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
                  rotated_at TIMESTAMPTZ);
              CREATE TABLE oauth_apps (id UUID PRIMARY KEY);
+             CREATE TABLE auth_recovery_email_intents (id UUID PRIMARY KEY, status TEXT, expires_at BIGINT, settled_at BIGINT, reconciled_at BIGINT, next_attempt_at BIGINT);
              CREATE TABLE oauth_authorization_codes (id UUID PRIMARY KEY, app_id UUID NOT NULL REFERENCES oauth_apps(id), expires_at TIMESTAMPTZ NOT NULL);
              CREATE TABLE oauth_tokens (id UUID PRIMARY KEY, app_id UUID NOT NULL REFERENCES oauth_apps(id),
                  family_id UUID NOT NULL REFERENCES oauth_tokens(id) DEFERRABLE INITIALLY DEFERRED,

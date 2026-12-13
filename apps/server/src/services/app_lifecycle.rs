@@ -2619,6 +2619,8 @@ fn auth_retention_removed_artifacts(
         || purge.invite_consumptions > 0
         || purge.invites > 0
         || purge.email_change_requests > 0
+        || purge.recovery_email_intents > 0
+        || purge.recovery_email_cancelled > 0
         || purge.oauth_tokens > 0
         || purge.oauth_authorization_codes > 0
 }
@@ -2654,6 +2656,8 @@ async fn auth_retention_loop(
                     invite_consumptions = purge.invite_consumptions,
                     invites = purge.invites,
                     email_change_requests = purge.email_change_requests,
+                    recovery_email_intents = purge.recovery_email_intents,
+                    recovery_email_cancelled = purge.recovery_email_cancelled,
                     oauth_tokens = purge.oauth_tokens,
                     oauth_authorization_codes = purge.oauth_authorization_codes,
                     "Purged expired auth artifacts past retention"

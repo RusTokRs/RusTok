@@ -1165,3 +1165,18 @@ strict normalized arguments, explicit confirmation and a separate sender-
 quiescence attestation for nonacceptance. Operator access control and
 restricted evidence custody remain deployment responsibilities; no public
 endpoint or resend command was introduced. CLI source regressions are unrun.
+
+## Recovery email retention / hard-delete (source only)
+
+The full Auth retention transaction now cancels expired pending/retryable
+intent rows and deletes terminal rows only when expiry, settlement and any
+reconciliation timestamp all precede the conservative 30-day cutoff.
+Admitted and unresolved rows remain protected; the owner recovery pass
+quarantines abandoned attempts. The PostgreSQL/SQLite additive parent fences
+refuse physical user/tenant deletion while any intent remains. PostgreSQL
+uses complete visibility and NOWAIT row/relation probes. The existing soft
+user deletion remains deactivation; wait for owner retention before physical
+removal. No automatic cascade or manual evidence-erasing override. A second
+DB-time deletion fence rejects early direct deletion even for terminal rows.
+Retention report exposes cancellation and removal counts. Full sweep tests
+with minimal schema fixtures include the new table; runtime tests unrun.

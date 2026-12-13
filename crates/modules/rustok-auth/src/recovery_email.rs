@@ -286,6 +286,7 @@ mod tests {
             "m20261213_000001_create_auth_recovery_email_intents",
             "m20261213_000002_guard_auth_recovery_email_attempts",
             "m20261213_000003_reconcile_auth_recovery_email_attempts",
+            "m20261213_000004_fence_recovery_email_retention",
         ] {
             let migration = crate::migrations::migrations().into_iter()
                 .find(|migration| migration.name() == name).unwrap();
