@@ -5214,3 +5214,16 @@ never use Channel to select a tenant or authenticate a user. Detect with
 `rg -n 'build_request_facts|HttpUserAdmission' apps/server/src/middleware/channel.rs`.
 Category: request authority; dimensions: tenant isolation and transport facts.
 Regression sources authored, unrun.
+
+
+### P-CHANNEL-BINDING-OBSERVED-STATE
+
+A create/edit form that calls an upsert can overwrite a concurrently created
+or changed binding even when its local selection is correct. Carry an explicit
+missing or existing-ID/state expectation to the owner transaction. Compare
+under the existing parent and child locks before deciding no-op or DML; on
+mismatch return a reloadable conflict with no generation advance. Legacy
+unconditional upsert remains explicit compatibility behavior. Detect with
+`rg -n 'bind_(module|oauth_app)_checked|BindingExpectation' crates/modules/rustok-channel apps/server/src/controllers/channel.rs`.
+Category: concurrent writes; dimensions: identity, stale state and invalidation.
+Regression sources authored, unrun.

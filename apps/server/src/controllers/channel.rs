@@ -863,6 +863,11 @@ fn map_channel_error(error: rustok_channel::ChannelError) -> Error {
             "channel_name_edit_stale",
             error.to_string(),
         )),
+        ref error if error.is_stale_binding_edit() => http_error(rustok_web::HttpError::new(
+            StatusCode::CONFLICT,
+            "channel_binding_edit_stale",
+            error.to_string(),
+        )),
         ref error if error.is_stale_rule_field() => http_error(rustok_web::HttpError::new(
             StatusCode::CONFLICT,
             "channel_policy_rule_field_stale",
@@ -1072,6 +1077,12 @@ mod tests {
             "default".to_string(),
         ))
         .into_response();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+    }
+
+    #[test]
+    fn maps_stale_binding_edits_to_conflict() {
+        let response = map_channel_error(ChannelError::stale_binding_edit()).into_response();
         assert_eq!(response.status(), StatusCode::CONFLICT);
     }
 

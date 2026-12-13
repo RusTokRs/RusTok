@@ -1502,7 +1502,6 @@ impl ChannelService {
         }
     }
 
-    #[instrument(skip(self, input), fields(channel_id = %channel_id, module_slug = %input.module_slug))]
     pub async fn bind_module(
         &self,
         channel_id: Uuid,
@@ -1511,6 +1510,7 @@ impl ChannelService {
         self.bind_module_checked(channel_id, input, None).await
     }
 
+    #[instrument(skip(self, input, expected), fields(channel_id = %channel_id, module_slug = %input.module_slug))]
     pub async fn bind_module_checked(
         &self,
         channel_id: Uuid,
@@ -1540,10 +1540,16 @@ impl ChannelService {
             .one(&txn)
             .await?;
         if let Some(expected) = expected {
-            require_binding_expectation(expected, existing.as_ref().map(|row| (row.id, ModuleBindingState {
-                is_enabled: row.is_enabled,
-                settings: row.settings.clone(),
-            })))?;
+            require_binding_expectation(
+                expected,
+                existing.as_ref().map(|row| (
+                    row.id,
+                    ModuleBindingState {
+                        is_enabled: row.is_enabled,
+                        settings: row.settings.clone(),
+                    },
+                )),
+            )?;
         }
         if let Some(existing) = existing {
             if existing.is_enabled == input.is_enabled
@@ -1626,7 +1632,6 @@ impl ChannelService {
         Ok(response)
     }
 
-    #[instrument(skip(self, input), fields(channel_id = %channel_id, oauth_app_id = %input.oauth_app_id))]
     pub async fn bind_oauth_app(
         &self,
         channel_id: Uuid,
@@ -1635,6 +1640,7 @@ impl ChannelService {
         self.bind_oauth_app_checked(channel_id, input, None).await
     }
 
+    #[instrument(skip(self, input, expected), fields(channel_id = %channel_id, oauth_app_id = %input.oauth_app_id))]
     pub async fn bind_oauth_app_checked(
         &self,
         channel_id: Uuid,
@@ -3514,9 +3520,7 @@ fn require_binding_expectation<T: PartialEq>(
     if matches {
         Ok(())
     } else {
-        Err(ChannelError::Conflict(
-            "The binding changed. Reload the channel before saving.".into(),
-        ))
+        Err(ChannelError::stale_binding_edit())
     }
 }
 

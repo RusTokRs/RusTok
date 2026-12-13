@@ -553,6 +553,39 @@ mod tests {
     use uuid::Uuid;
 
     #[test]
+    fn binding_request_wire_accepts_legacy_and_observed_state() {
+        use super::{BindChannelModuleRequest, BindChannelOauthAppRequest, BindingExpectation, ModuleBindingState};
+        use serde_json::json;
+
+        let legacy: BindChannelModuleRequest = serde_json::from_value(json!({
+            "module_slug": "pages", "is_enabled": true
+        })).unwrap();
+        assert!(legacy.expected.is_none());
+        assert!(legacy.input.settings.is_none());
+        let id = Uuid::from_u128(1);
+        let edit: BindChannelModuleRequest = serde_json::from_value(json!({
+            "module_slug": "pages", "is_enabled": false,
+            "expected": {"kind": "existing", "id": id, "value": {
+                "is_enabled": true, "settings": {"key": "value"}
+            }}
+        })).unwrap();
+        assert_eq!(edit.expected, Some(BindingExpectation::Existing {
+            id, value: ModuleBindingState {
+                is_enabled: true, settings: json!({"key": "value"}),
+            },
+        }));
+        let create: BindChannelOauthAppRequest = serde_json::from_value(json!({
+            "oauth_app_id": id, "role": null, "expected": {"kind": "missing"}
+        })).unwrap();
+        assert_eq!(create.expected, Some(BindingExpectation::Missing));
+        let edit: BindChannelOauthAppRequest = serde_json::from_value(json!({
+            "oauth_app_id": id, "role": "reader",
+            "expected": {"kind": "existing", "id": id, "value": null}
+        })).unwrap();
+        assert_eq!(edit.expected, Some(BindingExpectation::Existing { id, value: None }));
+    }
+
+    #[test]
     fn create_resolution_rule_input_returns_normalized_predicates() {
         let channel_id = Uuid::new_v4();
         let payload = create_resolution_rule_input(CreateResolutionRuleRequest {

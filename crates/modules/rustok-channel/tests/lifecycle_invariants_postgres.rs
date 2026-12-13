@@ -596,9 +596,17 @@ async fn verify_binding_replay_preserves_generation(db: &DatabaseConnection) -> 
         Err(ChannelError::Conflict(_))
     ));
     assert_eq!(read_resolution_invalidation_generation(db).await?, generation);
-    service.bind_module_checked(channel_id, module_input(false, None), Some(module_expected())).await?;
-    service.bind_oauth_app_checked(channel_id, oauth_input(None), Some(oauth_expected())).await?;
+    let changed = service.bind_module_checked(channel_id, module_input(false, None), Some(module_expected())).await?;
+    assert_eq!(changed.id, module.id);
+    assert!(!changed.is_enabled);
+    assert_eq!(changed.settings, module.settings);
+    let next_generation = read_resolution_invalidation_generation(db).await?;
+    assert!(next_generation > generation);
+    let changed = service.bind_oauth_app_checked(channel_id, oauth_input(None), Some(oauth_expected())).await?;
+    assert_eq!(changed.id, oauth.id);
+    assert!(changed.role.is_none());
     let generation = read_resolution_invalidation_generation(db).await?;
+    assert!(generation > next_generation);
     assert!(matches!(
         service.bind_module_checked(channel_id, module_input(true, None), Some(module_expected())).await,
         Err(ChannelError::Conflict(_))
