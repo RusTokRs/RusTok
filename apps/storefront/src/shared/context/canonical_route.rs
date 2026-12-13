@@ -58,33 +58,29 @@ pub async fn fetch_canonical_route(
     route_segment: &str,
     query_params: &HashMap<String, String>,
 ) -> Result<Option<ResolvedCanonicalRoute>, ApiError> {
-    let Some(tenant_slug) = configured_tenant_slug() else {
-        return Ok(None);
-    };
-
     let route = build_module_route(route_segment, query_params);
     match selected_transport_path() {
         UiTransportPath::NativeServer => {
-            fetch_canonical_route_server(tenant_slug, locale.to_string(), route).await
+            fetch_canonical_route_server(locale.to_string(), route).await
         }
         UiTransportPath::Graphql => {
+            let tenant_slug = configured_tenant_slug().ok_or_else(|| {
+                ApiError::from(leptos::prelude::ServerFnError::new(
+                    "storefront route scope is missing",
+                ))
+            })?;
             fetch_canonical_route_graphql(tenant_slug, locale.to_string(), route).await
         }
     }
 }
 
 pub async fn fetch_canonical_route_server(
-    tenant_slug: String,
     locale: String,
     route: String,
 ) -> Result<Option<ResolvedCanonicalRoute>, ApiError> {
-    super::canonical_route_native_server_adapter::resolve_canonical_route(
-        tenant_slug,
-        locale,
-        route,
-    )
-    .await
-    .map_err(ApiError::from)
+    super::canonical_route_native_server_adapter::resolve_canonical_route(locale, route)
+        .await
+        .map_err(ApiError::from)
 }
 
 pub async fn fetch_canonical_route_graphql(

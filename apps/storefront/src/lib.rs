@@ -1303,6 +1303,34 @@ mod tests {
     use rustok_web::CspNonce;
     use std::collections::HashMap;
 
+    #[tokio::test]
+    async fn native_route_reads_reject_missing_request_tenant_before_runtime_access() {
+        use leptos::prelude::*;
+        use crate::shared::context::{
+            canonical_route::fetch_canonical_route_server,
+            seo_page_context::fetch_seo_page_context_server,
+        };
+
+        let owner = Owner::new();
+        let future = owner.with(|| {
+            let (parts, _) = axum::http::Request::new(()).into_parts();
+            provide_context(parts);
+            leptos::reactive::computed::ScopedFuture::new(async {
+                assert!(
+                    fetch_canonical_route_server("en".into(), "/modules/blog".into())
+                        .await
+                        .is_err()
+                );
+                assert!(
+                    fetch_seo_page_context_server("en".into(), "/modules/blog".into())
+                        .await
+                        .is_err()
+                );
+            })
+        });
+        future.await;
+    }
+
     fn route_decision(disposition: StorefrontPageRouteDisposition) -> StorefrontPageRouteDecision {
         StorefrontPageRouteDecision {
             disposition,
