@@ -55,6 +55,7 @@ Local documentation for `apps/next-admin`.
 - global admin search uses `rustok-search` as a host-level capability;
 - shared SEO operator/headless contract must also go through the backend surface:
   registry-backed target descriptors are read from GraphQL `seoTargets`, not from host-local slug mapping;
+- Platform composition commands use a synchronous in-flight scope guard across install/uninstall/upgrade and toggle; pre-command polling results cannot overwrite the build receipt. Recovery also uses a synchronous dispatch guard, retaining its existing exact same-command retry contract. Unconfirmed composition responses trigger owner reconciliation, not automatic replay; a failed active-build read does not establish absence.
 - The module workspace polls owner build state every five seconds while active and every thirty seconds while idle, including builds started by another operator. Leptos uses the same reconciliation cadence, with optional WebSocket hints.
 - The module workspace uses one catalog publisher for filters, reconciliation and polling. Only the latest request in the same mounted API scope can publish; periodic polling does not overlap an active orchestration refresh or catalog read, and explicit reconciliation supersedes older reads.
 - the host module operator page reads `marketplaceRegistryFreshness` through

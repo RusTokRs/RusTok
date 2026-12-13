@@ -5306,3 +5306,9 @@ Keep unavailable Auth applications removable from Channel without revoking
 credentials. Detect with `rg -n 'delete_target_checked|remove_module_binding_checked|revoke_oauth_app_binding_checked' crates/modules/rustok-channel apps/server/src/controllers/channel.rs`.
 Category: concurrent writes; dimensions: identity, stale state, transport compatibility and invalidation.
 Regression sources authored, unrun.
+
+### P-HOST-MUTATION-ADMISSION — Serialize workspace command admission and reconciliation
+
+- **Category:** UI lifecycle. **Failure:** per-card loading indicators did not prevent two callbacks sharing form state and owner revisions from dispatching concurrently; an old poll or an old-session receipt could publish after a command.
+- **Correction:** acquire a synchronous mounted-scope guard before dispatch, verify the same scope before publishing, and exclude overlapping owner reads from mutation admission. Reconcile after acknowledgement or ambiguous failure; missing active-build or tenant state cannot imply absence. Preserve the exact recovery retry key/revision within the current mount and never override owner denial.
+- **Evidence:** [Leptos workspace](../../apps/admin/src/features/modules/components/modules_list.rs), [Next workspace](../../apps/next-admin/src/features/modules/components/modules-list.tsx), [Next recovery](../../apps/next-admin/src/features/modules/components/recovery-workspace.tsx). Unit regression authored, not executed; mounted concurrency verification pending.

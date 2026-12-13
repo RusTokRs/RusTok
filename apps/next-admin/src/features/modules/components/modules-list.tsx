@@ -106,6 +106,7 @@ interface ModulesListProps {
   marketplaceRegistryFreshness: MarketplaceRegistryFreshness[];
   installedModules: InstalledModule[];
   activeBuild: BuildJob | null;
+  activeBuildKnown: boolean;
   buildHistory: BuildJob[];
   loadErrors?: string[];
 }
@@ -249,6 +250,7 @@ export function ModulesList({
   marketplaceRegistryFreshness: initialMarketplaceRegistryFreshness,
   installedModules: initialInstalledModules,
   activeBuild: initialActiveBuild,
+  activeBuildKnown: initialActiveBuildKnown,
   buildHistory: initialBuildHistory,
   loadErrors = []
 }: ModulesListProps) {
@@ -263,6 +265,17 @@ export function ModulesList({
     initialInstalledModules
   );
   const [activeBuild, setActiveBuild] = useState(initialActiveBuild);
+  const [activeBuildKnown, setActiveBuildKnown] = useState(initialActiveBuildKnown);
+  const buildObservation = useRef({ known: initialActiveBuildKnown, active: initialActiveBuild !== null });
+  const publishActiveBuild = useCallback((build: BuildJob | null) => {
+    buildObservation.current = { known: true, active: build !== null };
+    setActiveBuild(build);
+    setActiveBuildKnown(true);
+  }, []);
+  const invalidateBuildObservation = useCallback(() => {
+    buildObservation.current.known = false;
+    setActiveBuildKnown(false);
+  }, []);
   const [buildHistory, setBuildHistory] = useState(initialBuildHistory);
   const [selectedModuleSlug, setSelectedModuleSlug] = useState<string | null>(
     null
@@ -341,10 +354,13 @@ export function ModulesList({
   const compositionPreviewRequest = useRef(0);
   const activeScope = useRef<GqlOpts | null>(null);
   const tenantToggleScope = useRef<GqlOpts | null>(null);
+  const platformCommandScope = useRef<GqlOpts | null>(null);
   useLayoutEffect(() => {
     activeScope.current = apiOpts;
     return () => {
       activeScope.current = null;
+      platformCommandScope.current = null;
+      tenantToggleScope.current = null;
       buildRefreshRequest.current += 1;
       catalogRequest.current += 1;
       orchestrationPending.current = false;
@@ -667,11 +683,12 @@ export function ModulesList({
       if (!isCurrent()) return;
       setInstalledModules(nextInstalledModules);
       if (buildRequest === buildRefreshRequest.current) {
-        setActiveBuild(nextActiveBuild);
+        publishActiveBuild(nextActiveBuild);
         setBuildHistory(nextBuildHistory);
       }
     } catch (error) {
       if (isCurrent()) {
+        if (buildRequest === buildRefreshRequest.current) invalidateBuildObservation();
         toast.error(
           error instanceof Error ? error.message : 'Failed to refresh module state'
         );
@@ -687,7 +704,7 @@ export function ModulesList({
     let cancelled = false;
     let pending = false;
     const refreshLiveState = async () => {
-      if (cancelled || pending || orchestrationPending.current || activeScope.current !== apiOpts) {
+      if (cancelled || pending || orchestrationPending.current || platformCommandScope.current !== null || activeScope.current !== apiOpts) {
         return;
       }
       pending = true;
@@ -704,10 +721,12 @@ export function ModulesList({
           cancelled ||
           !isModuleRefreshCurrent(apiOpts, activeScope.current, request, buildRefreshRequest.current)
         ) return;
-        setActiveBuild(nextActiveBuild);
+        publishActiveBuild(nextActiveBuild);
         setBuildHistory(nextBuildHistory);
       } catch {
-        // Keep the current snapshot until the next polling cycle succeeds.
+        if (!cancelled && isModuleRefreshCurrent(apiOpts, activeScope.current, request, buildRefreshRequest.current)) {
+          invalidateBuildObservation();
+        }
       } finally {
         pending = false;
       }
@@ -722,12 +741,12 @@ export function ModulesList({
       cancelled = true;
       window.clearInterval(intervalId);
     };
-  }, [activeBuild?.id, activeBuild?.status, apiOpts, refreshMarketplaceCatalog]);
+  }, [activeBuild?.id, activeBuild?.status, apiOpts, refreshMarketplaceCatalog, publishActiveBuild, invalidateBuildObservation]);
 
   const handleToggle = async (slug: string, enabled: boolean) => {
     if (
       activeScope.current !== apiOpts ||
-      tenantToggleScope.current === apiOpts
+      tenantToggleScope.current === apiOpts || platformCommandScope.current === apiOpts
     ) {
       return;
     }
@@ -835,13 +854,16 @@ export function ModulesList({
       !preview?.plan ||
       preview.request !== compositionPreviewRequest.current ||
       activeScope.current !== preview.scope ||
-      platformLoading ||
-      activeBuild ||
+      platformCommandScope.current !== null ||
+      tenantToggleScope.current !== null ||
+      !buildObservation.current.known || buildObservation.current.active ||
       hasDependencyBlockers(preview.plan)
     ) {
       return;
     }
     const { change, plan, scope } = preview;
+    platformCommandScope.current = scope;
+    buildRefreshRequest.current += 1;
     closeCompositionPreview();
     setPlatformLoading(change.slug);
     try {
@@ -855,27 +877,38 @@ export function ModulesList({
             )
           : await uninstallModule(change.slug, scope, plan.revision);
       if (activeScope.current !== scope) return;
-      setActiveBuild(build);
+      publishActiveBuild(build);
       setBuildHistory((prev) => upsertBuildJob(prev, build));
       toast.success(t('dependency.queued'));
       await refreshOrchestrationState();
       if (activeScope.current === scope) router.refresh();
     } catch (err) {
       if (activeScope.current === scope) {
-        toast.error(err instanceof Error ? err.message : t('error.load'));
+        toast.error(`Operation outcome not confirmed: ${err instanceof Error ? err.message : t('error.load')}`);
+        await refreshOrchestrationState();
       }
     } finally {
-      setPlatformLoading(null);
+      if (platformCommandScope.current === scope) {
+        platformCommandScope.current = null;
+        if (activeScope.current === scope) setPlatformLoading(null);
+      }
     }
   };
 
   const handleUpgrade = async (slug: string, version: string) => {
-    if (activeScope.current !== apiOpts) return;
+    if (
+      activeScope.current !== apiOpts ||
+      platformCommandScope.current !== null ||
+      tenantToggleScope.current !== null ||
+      !buildObservation.current.known || buildObservation.current.active
+    ) return;
+    platformCommandScope.current = apiOpts;
+    buildRefreshRequest.current += 1;
     setPlatformLoading(slug);
     try {
       const build = await upgradeModule(slug, version, apiOpts);
       if (activeScope.current !== apiOpts) return;
-      setActiveBuild(build);
+      publishActiveBuild(build);
       setBuildHistory((prev) => upsertBuildJob(prev, build));
       toast.success(`Upgrade queued for ${slug}`);
       await refreshOrchestrationState();
@@ -883,11 +916,15 @@ export function ModulesList({
     } catch (err) {
       if (activeScope.current === apiOpts) {
         toast.error(
-          err instanceof Error ? err.message : 'Failed to queue upgrade'
+          `Operation outcome not confirmed: ${err instanceof Error ? err.message : 'Failed to queue upgrade'}`
         );
+        await refreshOrchestrationState();
       }
     } finally {
-      if (activeScope.current === apiOpts) setPlatformLoading(null);
+      if (platformCommandScope.current === apiOpts) {
+        platformCommandScope.current = null;
+        if (activeScope.current === apiOpts) setPlatformLoading(null);
+      }
     }
   };
 
@@ -1167,7 +1204,7 @@ export function ModulesList({
                   size='sm'
                   className='text-destructive hover:text-destructive h-8 px-2 text-xs'
                   disabled={
-                    Boolean(activeBuild) ||
+                    !activeBuildKnown || Boolean(activeBuild) ||
                     platformLoading === module.moduleSlug
                   }
                   onClick={() => handleUninstall(module.moduleSlug)}
@@ -1599,7 +1636,7 @@ export function ModulesList({
               disabled={
                 !visibleCompositionPreview?.plan ||
                 hasDependencyBlockers(visibleCompositionPreview.plan) ||
-                Boolean(platformLoading || activeBuild)
+                Boolean(!activeBuildKnown || platformLoading || activeBuild)
               }
               onClick={() => void confirmCompositionPreview()}
             >
@@ -1785,7 +1822,7 @@ export function ModulesList({
                       loading={loading === module.moduleSlug}
                       platformLoading={platformLoading === module.moduleSlug}
                       platformInstalled
-                      platformBusy={Boolean(activeBuild)}
+                      platformBusy={Boolean(!activeBuildKnown || platformLoading || activeBuild)}
                       platformVersion={
                         installedMap.get(module.moduleSlug)?.version
                       }
@@ -1820,7 +1857,7 @@ export function ModulesList({
                         loading={Boolean(loading)}
                         platformLoading={platformLoading === module.moduleSlug}
                         platformInstalled
-                        platformBusy={Boolean(activeBuild)}
+                        platformBusy={Boolean(!activeBuildKnown || platformLoading || activeBuild)}
                         platformVersion={
                           installedMap.get(module.moduleSlug)?.version
                         }
@@ -1918,7 +1955,7 @@ export function ModulesList({
                   loading={loading === module.slug}
                   platformLoading={platformLoading === module.slug}
                   platformInstalled={false}
-                  platformBusy={Boolean(activeBuild)}
+                  platformBusy={Boolean(!activeBuildKnown || platformLoading || activeBuild)}
                   recommendedVersion={module.latestVersion}
                   onInspect={handleInspect}
                   onInstall={handleInstall}
@@ -2010,7 +2047,7 @@ export function ModulesList({
                   module={module}
                   installedModule={installedModule}
                   loading={platformLoading === module.slug}
-                  platformBusy={Boolean(activeBuild)}
+                  platformBusy={Boolean(!activeBuildKnown || platformLoading || activeBuild)}
                   onInspect={handleInspect}
                   onUpgrade={handleUpgrade}
                 />

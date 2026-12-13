@@ -40,6 +40,7 @@ pub fn ModuleCard(
     #[prop(into)] platform_loading: Signal<bool>,
     #[prop(into)] platform_installed: Signal<bool>,
     #[prop(default = Signal::derive(|| false))] platform_busy: Signal<bool>,
+    #[prop(default = Signal::derive(|| false))] workspace_busy: Signal<bool>,
     #[prop(default = Signal::derive(|| None))] platform_version: Signal<Option<String>>,
     #[prop(default = Signal::derive(|| None))] recommended_version: Signal<Option<String>>,
     #[prop(default = None)] on_toggle: Option<Callback<(String, bool)>>,
@@ -331,7 +332,7 @@ pub fn ModuleCard(
                                             format!("{} bg-input", base)
                                         }
                                     }
-                                    disabled=move || tenant_loading.get() || platform_loading.get() || !platform_installed.get()
+                                    disabled=move || workspace_busy.get() || tenant_loading.get() || platform_loading.get() || !platform_installed.get()
                                     on:click=move |_| {
                                         if let Some(cb) = on_toggle {
                                             cb.run((slug_for_toggle.clone(), !tenant_enabled.get()));
