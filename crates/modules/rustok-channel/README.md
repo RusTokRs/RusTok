@@ -32,7 +32,11 @@ The two modules have separate runtime contracts and storage; the Channel's
 tenant foreign keys and read-only default-locale fallback are dependencies on
 the existing tenant namespace, not ownership of Tenant state. The host rejects
 Channel headers configured as Tenant header selectors and clears pre-existing
-Channel context before resolving a request.
+Channel context before resolving a request. The host also rejects Auth
+admission or Auth context from a different tenant before deriving OAuth routing
+facts. Channel does not resolve credentials, issue tokens, manage tenant
+membership, or own the tenant lifecycle. Multiple sales/delivery channels can
+coexist in a single-tenant installation without any additional tenant setup.
 
 ## Responsibilities
 

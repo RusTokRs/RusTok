@@ -138,6 +138,14 @@ evidence before it can be called verified:
   Actual binding changes retain transactional invalidation. SQLite and
   PostgreSQL regression sources cover the replay behavior; execution remains
   with the maintainer.
+- **Channel request facts cannot cross the admitted tenant boundary.** The
+  host rejects a foreign Auth context or a mismatched authenticated HTTP
+  admission before deriving the OAuth routing identity. The existing scoped
+  client-ID lookup remains a host concern. Tests cover the authenticated and
+  context-only paths; the obsolete OAuth fixture that bypassed the identity
+  lookup was removed in favor of the real transport regression. The inactive
+  channel fixture now uses the owner lifecycle command rather than violating
+  the default-active database constraint. No Tenant or Auth owner changes.
 - **A foreign identifier answers `404` everywhere.** The controller's OAuth-app
   guard now matches the channel and policy-set guards: a `400` for "belongs to
   another tenant" told the caller that the app exists elsewhere.
