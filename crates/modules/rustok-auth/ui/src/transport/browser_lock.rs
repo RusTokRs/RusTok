@@ -33,6 +33,27 @@ pub(crate) async fn with_cookie_lock<T: 'static>(
     // Capture before queuing; a new begin/end epoch means an older intent
     // cannot run against the cookie installed by the winning transition.
     let expected_epoch = super::browser_epoch::read()?;
+    with_lock_admission(move || super::browser_epoch::matches(&expected_epoch), operation).await
+}
+
+// Only an unbound document startup may wait through a cooperating
+// restoration. Every other caller retains exact-epoch admission above.
+pub(crate) async fn with_cold_cookie_lock<T: 'static>(
+    initial_epoch: super::browser_epoch::Epoch,
+    operation: impl Future<Output = Result<T, AuthError>> + 'static,
+) -> Result<T, AuthError> {
+    with_lock_admission(
+        move || super::browser_epoch::read().is_ok_and(|observed| {
+            super::browser_epoch::cold_admission(&initial_epoch, &observed, false)
+        }),
+        operation,
+    ).await
+}
+
+async fn with_lock_admission<T: 'static>(
+    admit: impl FnOnce() -> bool + 'static,
+    operation: impl Future<Output = Result<T, AuthError>> + 'static,
+) -> Result<T, AuthError> {
     let window = web_sys::window().ok_or(AuthError::Network)?;
     let navigator = js_sys::Reflect::get(window.as_ref(), &JsValue::from_str("navigator"))
         .map_err(|_| AuthError::Network)?;
@@ -66,7 +87,7 @@ pub(crate) async fn with_cookie_lock<T: 'static>(
         future_to_promise(async move {
             let outcome = if lock.is_null()
                 || lock.is_undefined()
-                || !super::browser_epoch::matches(&expected_epoch)
+                || !admit()
             {
                 Err(AuthError::Http(409))
             } else {

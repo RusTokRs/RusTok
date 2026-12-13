@@ -501,8 +501,18 @@ presentation; a same-target retry may settle that chain. Peers offer sign-in onl
 for matching tenant/chain and exact confirmed epoch, without verified guest access.
 In-document completion events follow local publication; a failed local publication
 fences its finished epoch if still current. Logout phase/admission source regressions
-are authored, unrun. Unbound simultaneous cold restoration, late noncooperating
-cookie delivery and mounted two-tab CSR/hydrate verification remain open.
+are authored, unrun. Concurrent cold restoration now has mount-only lock
+admission from a pinned tenant and original epoch. Same-cohort cold/refresh
+completion can advance the startup fence; identity changes, logout uncertainty
+and failed/malformed epochs cannot. Terminal starts seed a new cohort from the
+terminal stamp rather than the retired identity chain. A random discovery witness
+changes on unbound exchange; previously verified peers with a different witness
+must prove the exact expected session ID even with usable access. Normal browser
+refresh cannot discover an ambient identity. Canonical lineage and tenant are
+checked on the restored receipt. Cold admission regressions are authored, unrun.
+Direct 401 remains distinct from verified native absence; late noncooperating
+cookie delivery, SSR navigation and mounted multi-tab CSR/hydrate verification
+remain open.
 Expected-lineage admission is source-wired for raw/cookie REST refresh/logout
 and GraphQL HTTP refresh. The strict optional non-nil canonical UUID header is
 checked before rotation/recovery/reuse revocation. Expected logout proves the

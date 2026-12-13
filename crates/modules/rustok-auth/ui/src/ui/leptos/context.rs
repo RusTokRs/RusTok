@@ -215,6 +215,10 @@ pub struct AuthContext {
     // verified guest or grant access to the browser's ambient cookie.
     #[cfg(target_arch = "wasm32")]
     foreign_logout: RwSignal<Option<(String, browser_epoch::Epoch)>>,
+    // Immutable mount-time public tenant, never borrowed from a peer after
+    // waiting for its cookie operation.
+    #[cfg(target_arch = "wasm32")]
+    startup_tenant: Option<String>,
     request_tenant: Option<String>,
     source: String,
 }
@@ -240,6 +244,14 @@ impl AuthContext {
             // A refused host binding cannot be recovered by a later credential action.
             scope.abandon();
         }
+        #[cfg(target_arch = "wasm32")]
+        let startup_tenant = if binding.is_ok() && session.is_none() && user.is_none()
+            && browser_epoch::matches(&observed_epoch)
+        {
+            storage::get_tenant()
+        } else {
+            None
+        };
         let user = RwSignal::new(user);
         let session = RwSignal::new(session);
         let is_loading = RwSignal::new(cfg!(target_arch = "wasm32") && binding.is_ok());
@@ -262,6 +274,8 @@ impl AuthContext {
             foreign_refresh: RwSignal::new(None),
             #[cfg(target_arch = "wasm32")]
             foreign_logout: RwSignal::new(None),
+            #[cfg(target_arch = "wasm32")]
+            startup_tenant,
             request_tenant,
             source: provider_id(),
         }
@@ -343,7 +357,56 @@ impl AuthContext {
     }
 
     #[cfg(target_arch = "wasm32")]
+    fn cold_start_is_current(&self) -> bool {
+        self.scope.try_get_untracked().is_some_and(|scope| {
+            scope.generation == 0 && !scope.is_ready() && !scope.is_pending()
+        }) && self.is_loading.try_get_untracked() == Some(true)
+            && self.session.try_get_untracked() == Some(None)
+            && self.user.try_get_untracked() == Some(None)
+            && self.request_tenant_is_current()
+            && self.startup_tenant.as_deref().is_some_and(storage::matches_request_tenant)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    async fn restore_cold_start(&self) -> Result<(), AuthError> {
+        if !self.cold_start_is_current() {
+            return Err(AuthError::Http(409));
+        }
+        let initial_epoch = self.projection_epoch.try_get_untracked().ok_or(AuthError::Network)?;
+        let auth = self.clone();
+        transport::browser_lock::with_cold_cookie_lock(initial_epoch.clone(), async move {
+            let current = browser_epoch::read()?;
+            if !auth.cold_start_is_current()
+                || !browser_epoch::cold_admission(&initial_epoch, &current, false)
+                || auth.projection_epoch.try_get_untracked().as_ref() != Some(&initial_epoch)
+            {
+                return Err(AuthError::Http(409));
+            }
+            // Rebase only the unverified mount. This is not adoption of
+            // another tab's identity, and never authorizes a queued command.
+            auth.projection_epoch.try_update(|slot| *slot = current)
+                .ok_or(AuthError::Network)?;
+            if !auth.cold_start_is_current() || !auth.epoch_is_current() {
+                return Err(AuthError::Http(409));
+            }
+            let tenant = auth.startup_tenant.clone().ok_or(AuthError::Http(409))?;
+            auth.refresh_session_for_tenant_locked(Some(tenant)).await
+        }).await
+    }
+
+    #[cfg(target_arch = "wasm32")]
     fn observe_foreign_epoch(&self, observed: Result<browser_epoch::Epoch, AuthError>) {
+        if self.cold_start_is_current()
+            && observed.as_ref().is_ok_and(|current| {
+                self.projection_epoch.try_get_untracked().is_some_and(|initial| {
+                    browser_epoch::cold_admission(&initial, current, true)
+                })
+            })
+        {
+            // The mount's one queued restore owns loading and admission.
+            // Do not adopt the notification or launch a second restore.
+            return;
+        }
         let eligible = |epoch: &browser_epoch::Epoch| {
             self.projection_epoch.try_get_untracked().is_some_and(|previous| {
                 browser_epoch::same_refresh_chain(&previous, epoch)
@@ -528,7 +591,10 @@ impl AuthContext {
             // For a still usable access token, observe the server without
             // rotating again. Otherwise two tabs would refresh each other
             // indefinitely. The epoch is a fence, never authentication.
-            let observation = if session.is_expired(now_unix_secs()) {
+            let needs_lineage_proof = auth.projection_epoch.try_get_untracked().is_none_or(|old| {
+                browser_epoch::discovery_changed(&old, &epoch)
+            });
+            let observation = if needs_lineage_proof || session.is_expired(now_unix_secs()) {
                 None
             } else {
                 Some(transport::fetch_current_user(session.token.clone(), session.tenant.clone()).await)
@@ -540,8 +606,10 @@ impl AuthContext {
             {
                 return Err(AuthError::Http(409));
             }
-            if session.is_expired(now_unix_secs()) {
-                // A sleeping tab (or one crossing expiry during observation)
+            if needs_lineage_proof || session.is_expired(now_unix_secs()) {
+                // A cold discovery did not know the previous session ID.
+                // Only a refresh with our exact expected lineage can prove
+                // that the cookie still belongs to us. A sleeping tab also
                 // needs an actual rotation. Install only an
                 // unverified, exact-lineage input to the normal locked path.
                 // No ambient-cookie recovery without the expected session ID.
@@ -810,20 +878,25 @@ impl AuthContext {
     }
 
     fn begin_scope_transition(&self, identity_change: bool) -> Result<ScopeTransition, AuthError> {
-        self.begin_transition(identity_change, false)
+        self.begin_transition(identity_change, false, false)
     }
 
-    fn begin_transition(&self, identity_change: bool, logout: bool) -> Result<ScopeTransition, AuthError> {
+    fn begin_transition(
+        &self,
+        identity_change: bool,
+        logout: bool,
+        cold: bool,
+    ) -> Result<ScopeTransition, AuthError> {
         if !self.request_tenant_is_current() {
             return Err(AuthError::Unauthorized);
         }
         let previously_current = self.epoch_is_current();
         let preserve = if previously_current
-            && self.session.try_get_untracked().flatten().is_some_and(|session| {
+            && (cold || (self.session.try_get_untracked().flatten().is_some_and(|session| {
                 crate::core::session_id_from_access_token(&session.token)
                     .is_some_and(|id| crate::core::canonical_session_id(&id))
             })
-            && self.user.try_get_untracked().is_some_and(|user| user.is_some())
+            && self.user.try_get_untracked().is_some_and(|user| user.is_some())))
         {
             self.projection_epoch.try_get_untracked()
         } else {
@@ -857,7 +930,7 @@ impl AuthContext {
                 return Err(error);
             }
         };
-        let stamp = match browser_epoch::begin(&self.source, identity_change, preserve.as_ref(), logout) {
+        let stamp = match browser_epoch::begin(&self.source, identity_change, preserve.as_ref(), logout, cold) {
             Ok(stamp) => stamp,
             Err(error) => {
                 // No request has started. A listener may have disposed the owner.
@@ -1053,7 +1126,7 @@ impl AuthContext {
         F: FnOnce(LogoutTarget) -> Fut,
         Fut: std::future::Future<Output = Result<(), AuthError>>,
     {
-        let transition = self.begin_transition(true, true)?;
+        let transition = self.begin_transition(true, true, false)?;
         let finished_generation = transition.started_scope.generation.checked_add(1);
         if !transition.is_current() {
             return Err(AuthError::Network);
@@ -1193,24 +1266,55 @@ impl AuthContext {
     }
 
     async fn refresh_session_locked(&self) -> Result<(), AuthError> {
+        self.refresh_session_for_tenant_locked(None).await
+    }
+
+    async fn refresh_session_for_tenant_locked(
+        &self,
+        startup_tenant: Option<String>,
+    ) -> Result<(), AuthError> {
         if self.logout_is_unconfirmed() {
             return Err(AuthError::Http(409));
         }
         let expected = self.expected_session_id()?;
-        let transition = self.begin_scope_transition(false)?;
-        if !transition.is_current() {
-            return Err(AuthError::Network);
+        #[cfg(target_arch = "wasm32")]
+        if expected.is_none() && startup_tenant.is_none() {
+            // A guest or invalidated provider must not turn an ordinary
+            // refresh action into discovery of whichever cookie is present.
+            return Err(AuthError::Http(409));
         }
-        let previous_session = self.session.try_get_untracked().flatten();
+        let previous_session = self.session.try_get_untracked().ok_or(AuthError::Network)?;
+        let previous_user = self.user.try_get_untracked().ok_or(AuthError::Network)?;
+        if previous_session.is_some() != previous_user.is_some() {
+            return Err(AuthError::Http(409));
+        }
         let tenant = previous_session
             .as_ref()
             .map(|session| session.tenant.clone())
             .or_else(storage::get_tenant);
+        if startup_tenant.as_ref().is_some_and(|pinned| {
+            expected.is_some() || tenant.as_ref() != Some(pinned) || !storage::matches_request_tenant(pinned)
+        }) {
+            return Err(AuthError::Http(409));
+        }
+        if let Some(tenant) = tenant.as_deref() {
+            self.check_credential_tenant(tenant)?;
+            if !storage::matches_request_tenant(tenant) {
+                return Err(AuthError::Http(409));
+            }
+        }
+        let mut transition = self.begin_transition(false, false, expected.is_none())?;
         let Some(tenant) = tenant else {
             // With no workspace to send, silent restoration cannot proceed.
             return Err(self.settle_failed_refresh(transition, AuthError::Unauthorized));
         };
-        let result = transport::refresh_session_unlocked(tenant, expected).await;
+        // Even an admin provider without a fixed host tenant must fence
+        // this particular refresh to the tenant captured before dispatch.
+        transition.request_tenant = Some(tenant.clone());
+        if !transition.is_current() {
+            return Err(AuthError::Http(409));
+        }
+        let result = transport::refresh_session_unlocked(tenant.clone(), expected).await;
         if !transition.is_current() {
             return Err(AuthError::Network);
         }
@@ -1228,8 +1332,7 @@ impl AuthContext {
             }
             Err(error) => return Err(self.settle_failed_refresh(transition, error)),
         };
-        let previous_user = self.user.try_get_untracked().flatten();
-        if !refresh_matches_identity(
+        if new_session.tenant != tenant || !refresh_matches_identity(
             previous_session.as_ref(),
             previous_user.as_ref(),
             &new_session,
@@ -1251,9 +1354,9 @@ impl AuthContext {
         }
     }
 
-    /// Restore session state after a page load: revalidate the
-    /// in-memory/SSR-provided session when still usable, otherwise
-    /// attempt cookie refresh before sending a current-user request.
+    /// Revalidate an already observed session when still usable, otherwise
+    /// renew its exact lineage. Browser discovery without an observed session
+    /// is owned exclusively by the mounted provider's cold-start path.
     pub async fn restore_session(&self) -> Result<(), AuthError> {
         let Some(session) = self.session.try_get_untracked() else {
             return Err(AuthError::Network);
@@ -1435,7 +1538,9 @@ fn refresh_matches_identity(
     next_user: &AuthUser,
 ) -> bool {
     match (previous_session, previous_user) {
-        (None, None) => true,
+        (None, None) => !next_user.id.trim().is_empty()
+            && crate::core::session_id_from_access_token(&next_session.token)
+                .is_some_and(|id| crate::core::canonical_session_id(&id)),
         (Some(session), Some(user)) => {
             session.tenant == next_session.tenant
                 && user.id == next_user.id
@@ -1503,11 +1608,31 @@ pub fn provide_auth_context(tenant_slug: Option<String>) -> AuthContext {
                     {
                         return;
                     }
-                    if !auth.epoch_is_current() {
+                    let empty = auth.session.try_get_untracked() == Some(None)
+                        && auth.user.try_get_untracked() == Some(None);
+                    let result = if empty {
+                        if auth.startup_tenant.is_some() {
+                            auth.restore_cold_start().await
+                        } else if auth.epoch_is_current() && storage::get_tenant().is_none() {
+                            // No tenant was available at mount. Offer explicit
+                            // sign-in without starting ambient-cookie discovery.
+                            let _ = auth.reauthentication_generation.try_update(|slot| {
+                                *slot = Some(initial_scope.generation);
+                            });
+                            Err(AuthError::Unauthorized)
+                        } else {
+                            Err(AuthError::Http(409))
+                        }
+                    } else if auth.epoch_is_current() {
+                        auth.restore_session().await
+                    } else {
                         auth.invalidate_foreign_projection();
                         return;
-                    }
-                    if let Err(err) = auth.restore_session().await {
+                    };
+                    if let Err(err) = result {
+                        if auth.scope.try_get_untracked() == Some(initial_scope) {
+                            let _ = auth.error_state.try_update(|slot| *slot = Some(err.to_string()));
+                        }
                         tracing::debug!(
                             ?err,
                             "initial session restore failed or session not present"
@@ -2041,7 +2166,11 @@ mod tests {
             &next,
             &next_user
         ));
-        assert!(refresh_matches_identity(None, None, &next, &next_user));
+        assert!(!refresh_matches_identity(None, None, &next, &next_user));
+        let discovered = logout_session();
+        assert!(refresh_matches_identity(None, None, &discovered, &next_user));
+        next_user.id.clear();
+        assert!(!refresh_matches_identity(None, None, &discovered, &next_user));
     }
 
     #[test]

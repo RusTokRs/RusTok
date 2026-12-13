@@ -1795,8 +1795,10 @@ suppress native credential fallback. Successful same-lineage peer refresh can
 reconcile the retained verified identity under the existing lock. This is a client consistency fence, not backend
 authorization or an expected-lineage server precondition. See [Auth UI](../ui/README.md)
 and the [implementation plan](./implementation-plan.md). Mounted browser
-verification, noncooperating response ordering and unbound simultaneous cold
-restoration remain open. A matching confirmed peer logout offers sign-in without
+verification and noncooperating response ordering remain open. Concurrent cold
+startup is source-wired under the existing lock with mount-pinned tenant/epoch;
+a changed discovery witness forces previously verified peers to prove expected
+lineage. A matching confirmed peer logout offers sign-in without
 verified guest admission; completion notifications follow local publication.
 
 ### Expected session lineage (source only)
