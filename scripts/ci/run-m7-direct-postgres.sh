@@ -85,6 +85,7 @@ export RUSTOK_PRODUCT_TEST_STOREFRONT_PROBE="$root/scripts/ci/probe-m7-direct-ba
 export M7_DIRECT_BASELINE_OUTPUT="$scratch/bounded-first-page.json"
 "$product" postgres_imports_versioned_flex_schemas_across_databases \
   --ignored --exact --nocapture --test-threads=1 2>&1 | tee "$evidence_dir/separate-owners.log"
+require_line 'PRODUCT_STOREFRONT_DIRECT_TYPED_REFERENCE_OK' "$evidence_dir/separate-owners.log"
 require_line 'PRODUCT_STOREFRONT_LIST_SQL_CANCELLATION_OK' "$evidence_dir/separate-owners.log"
 require_line 'PRODUCT_STOREFRONT_FACET_SQL_CANCELLATION_OK' "$evidence_dir/separate-owners.log"
 require_line 'PRODUCT_STOREFRONT_FACET_TAXONOMY_OUTAGE_OK' "$evidence_dir/separate-owners.log"
