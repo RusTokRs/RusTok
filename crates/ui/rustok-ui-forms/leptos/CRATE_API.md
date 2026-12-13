@@ -12,7 +12,8 @@
 
 ## Public Surface
 ### Primary Components
-- `Form`: Top-level form component providing reactive `FormContext`, double-submit guard, and dirty tracker coordination.
+- `Form`: Interactive top-level form component providing reactive `FormContext`, double-submit guard, and dirty tracker coordination. Callback delivery requires an interactive runtime; a reset cannot release a pending submit.
+- `DocumentForm` / `DocumentFormMethod`: Native HTML GET/POST form, explicit mounted action, optional read-only `FormState`, no submit/reset interception and native constraint validation. The owner endpoint is responsible for CSRF, authorization, duplicate-write prevention, validation and response recovery. No automatic transport or mutation is introduced.
 - `FormField`: Scoped field container injecting `FieldContext` for children.
 - `FormLabel`: Accessible label linked to input controls with required asterisk indicator.
 - `FormMessage`: Error message linked to `aria-describedby` / `aria-errormessage`.

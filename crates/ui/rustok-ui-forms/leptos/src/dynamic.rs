@@ -542,6 +542,7 @@ pub fn DynamicForm(
             state=form_state
             dirty_tracker=dirty_tracker
             on_submit=handle_submit
+            on_reset=on_reset_btn
             auto_submitting=false
             class=form_class
         >

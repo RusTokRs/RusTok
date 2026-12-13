@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use leptos::ev::{MouseEvent, SubmitEvent};
 use leptos::prelude::*;
+use rustok_forms_leptos::{DocumentForm, DocumentFormMethod, FormField, FormInput, FormLabel, SubmitButton};
 use leptos::task::spawn_local;
 use leptos::web_sys;
 use leptos_router::components::A;
@@ -1153,7 +1154,7 @@ fn document_playground(
     let ranking = input.ranking_profile.to_string();
     let sort_desc = input.sort_desc;
     let valid = core::preview_route_valid(&route);
-    let field_views = [
+    let fields = [
         (AdminQueryKey::ChannelId, "search.playground.channelId", "Channel ID", None),
         (AdminQueryKey::EntityTypes, "search.playground.entityTypes", "Entity types (CSV)", None),
         (AdminQueryKey::SourceModules, "search.playground.sourceModules", "Source modules (CSV)", None),
@@ -1166,14 +1167,8 @@ fn document_playground(
         (AdminQueryKey::SortAttributeCode, "search.playground.sortAttribute", "Sort attribute code", Some("search-admin-attribute-options")),
     ].into_iter().map(|(key, label, fallback, list)| {
         let value = route.get(key.as_str()).cloned().unwrap_or_default();
-        view! {
-            <label class="block space-y-2">
-                <span class="text-sm font-medium">{t(locale, label, fallback)}</span>
-                <input type="text" name=key.as_str() value=value list=list
-                    class="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm" />
-            </label>
-        }
-    }).collect_view();
+        (key.as_str(), t(locale, label, fallback), value, list.map(str::to_owned))
+    }).collect::<Vec<_>>();
     let presets_token = token.clone();
     let presets_tenant = tenant.clone();
     let presets = Resource::new_blocking(
@@ -1198,20 +1193,18 @@ fn document_playground(
     );
     view! {
         <section class="grid gap-6 xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
-            <form method="get" action=action class="space-y-4 rounded-2xl border border-border bg-card p-6">
+            <DocumentForm method=DocumentFormMethod::Get action=action class="space-y-4 rounded-2xl border border-border bg-card p-6">
                 <h2 class="text-lg font-semibold">{title}</h2>
                 <p class="text-sm text-muted-foreground">{hint}</p>
                 <input type="hidden" name=AdminQueryKey::RunPreview.as_str() value="1" />
-                <label class="block space-y-2">
-                    <span class="text-sm font-medium">{query_label}</span>
-                    <input type="search" name=AdminQueryKey::Query.as_str() value=query
-                        class="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm" />
-                </label>
-                <label class="block space-y-2">
-                    <span class="text-sm font-medium">{preset_label}</span>
-                    <input type="text" name=AdminQueryKey::PresetKey.as_str() value=preset list="search-admin-preset-options"
-                        class="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm" />
-                </label>
+                <FormField name=AdminQueryKey::Query.as_str()>
+                    <FormLabel>{query_label}</FormLabel>
+                    <FormInput input_type="search" value=Signal::derive(move || query.clone()) />
+                </FormField>
+                <FormField name=AdminQueryKey::PresetKey.as_str()>
+                    <FormLabel>{preset_label}</FormLabel>
+                    <FormInput value=Signal::derive(move || preset.clone()) list=Some("search-admin-preset-options".to_string()) />
+                </FormField>
                 <Suspense fallback=|| ()>
                     {move || presets.get().map(|result| match result {
                         Ok(options) => view! {
@@ -1222,24 +1215,28 @@ fn document_playground(
                         Err(()) => view! { <p role="status" class="text-xs text-muted-foreground">{presets_error.clone()}</p> }.into_any(),
                     })}
                 </Suspense>
-                <label class="block space-y-2">
-                    <span class="text-sm font-medium">{ranking_label}</span>
-                    <input type="text" name=AdminQueryKey::RankingProfile.as_str() value=ranking list="search-admin-ranking-options"
-                        class="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm" />
-                </label>
+                <FormField name=AdminQueryKey::RankingProfile.as_str()>
+                    <FormLabel>{ranking_label}</FormLabel>
+                    <FormInput value=Signal::derive(move || ranking.clone()) list=Some("search-admin-ranking-options".to_string()) />
+                </FormField>
                 <datalist id="search-admin-ranking-options">
                     {["balanced", "exact", "fresh", "catalog", "content"].into_iter()
                         .map(|value| view! { <option value=value></option> }).collect_view()}
                 </datalist>
-                {field_views}
+                {fields.into_iter().map(|(name, label, value, list)| view! {
+                    <FormField name=name>
+                        <FormLabel>{label}</FormLabel>
+                        <FormInput value=Signal::derive(move || value.clone()) list=list />
+                    </FormField>
+                }).collect_view()}
                 <CatalogFilterOptions id="search-admin-category-options" options=category_options />
                 <CatalogFilterOptions id="search-admin-attribute-options" options=attribute_options />
                 <label class="flex items-center gap-2 text-sm font-medium">
                     <input type="checkbox" name=AdminQueryKey::SortDesc.as_str() value="true" checked=sort_desc />
                     <span>{sort_label}</span>
                 </label>
-                <button type="submit" class="w-full rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground">{submit}</button>
-            </form>
+                <SubmitButton full_width=true>{submit}</SubmitButton>
+            </DocumentForm>
             <div class="min-w-0">
                 <Suspense fallback=|| view! { <div aria-busy="true" class="h-20 animate-pulse rounded-lg bg-muted"></div> }>
                     {move || result.get().map(|result| match result {

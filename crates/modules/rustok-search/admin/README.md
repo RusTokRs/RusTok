@@ -33,7 +33,8 @@ Leptos admin UI package for the `rustok-search` module.
 
 ## Playground delivery
 
-Standalone scriptless SSR renders a native GET form at the mounted playground
+Standalone scriptless SSR uses the shared `rustok-forms-leptos::DocumentForm`
+and field controls to render a native GET form at the mounted playground
 route and executes the same preview request builder through GraphQL. Both modes
 consume the typed Search route keys: `q`, `channel_id`, `entity_types`,
 `source_modules`, `statuses`, `category_ids`, `attribute_code`, `attribute_values`,
