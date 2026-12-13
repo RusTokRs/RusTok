@@ -652,6 +652,52 @@ fn build_event_bus(ctx: &ServerRuntimeContext, settings: Option<&RustokSettings>
     )
 }
 
+/// Test-only composition for domain acceptance suites. The deployment's Events
+/// runtime owns writer admission, delivery workers and transport shutdown.
+#[cfg(test)]
+pub(crate) async fn with_events_acceptance_runtime<F, Fut>(
+    ctx: &ServerRuntimeContext,
+    test: F,
+) -> std::result::Result<(), Box<dyn std::error::Error + Send + Sync>>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = std::result::Result<(), Box<dyn std::error::Error + Send + Sync>>>,
+{
+    use crate::services::app_lifecycle::{
+        admit_iggy_journal_for_bootstrap, shutdown_runtime_workers,
+    };
+    use crate::services::event_transport_factory::{
+        IggyConnectorInstalled, build_event_runtime,
+    };
+
+    // This fixture explicitly includes the connector in its serving manifest.
+    // The normal Events startup still validates the selected profile and route.
+    ctx.shared_insert(IggyConnectorInstalled(true));
+    crate::services::cache_runtime::ensure_cache_service(ctx);
+    let run = async {
+        let runtime = build_event_runtime(ctx).await?;
+        if runtime.delivery_profile != ctx.settings().events.delivery_profile {
+            return Err("prepared database selected a different Events profile".into());
+        }
+        admit_iggy_journal_for_bootstrap(ctx, &runtime, &StopHandle::ensure(ctx)).await?;
+        test().await
+    };
+    let result = AssertUnwindSafe(run).catch_unwind().await;
+    let cleanup = shutdown_runtime_workers(ctx).await;
+    match result {
+        Ok(result) => {
+            cleanup?;
+            result
+        }
+        Err(panic) => {
+            if let Err(error) = cleanup {
+                tracing::error!(%error, "Events acceptance fixture shutdown failed");
+            }
+            std::panic::resume_unwind(panic)
+        }
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn outbox_test_context(
     db: sea_orm::DatabaseConnection,

@@ -84,6 +84,11 @@ pub struct ModuleEventDispatcherHandle {
 
 impl ModuleEventDispatcherHandle {
     #[cfg(test)]
+    pub(crate) fn for_acceptance(running: rustok_core::RunningDispatcher) -> Self {
+        Self { running }
+    }
+
+    #[cfg(test)]
     pub(crate) fn for_test() -> Self {
         Self {
             running: EventDispatcher::new(EventBus::new()).start(),

@@ -346,50 +346,67 @@ The switch is not enabled in checked-in deployment examples. Source tests for
 defaults, override and host selection are authored but unrun. No runtime,
 PostgreSQL, SMTP or fleet verification is claimed.
 
-### Executable PostgreSQL acceptance candidates
+### Shared Events runtime acceptance candidates (source only)
 
-Two explicitly ignored server test harnesses create disposable PostgreSQL
- databases with the full migration set and independent pools.
-`recovery_postgres_acceptance_atomic_restart_and_duplicate` exercises
-publication refusal rollback, real Outbox envelope/intent correlation,
-concurrent duplicate wakeups, uncertain-effect quarantine and aged pending
-recovery with the real disabled-provider adapter.
-`recovery_postgres_acceptance_real_smtp` submits both purposes through the
-existing TLS SMTP sender, reconstructs the consumer after producer teardown,
-and checks acceptance and stable attempt counts after duplicate wakeups.
-Neither silently skips missing fixture configuration.
+The recovery suite is backend-neutral. All initial wakeups use the injected
+transactional Events writer and the host-selected Events runtime, including
+its acknowledged dispatcher and ordinary delivery-worker lifecycle. Email
+and Auth never query transport rows, choose broker cursors, or implement
+transport-specific fixtures. The Events owner remains responsible for
+backend acknowledgement, journal and cursor acceptance evidence. A future
+backend must satisfy the same Events contract and run these same scenarios,
+not acquire another Auth/Email consumer or test suite.
 
-Generate the canonical Events digest first, then use a disposable PostgreSQL
-admin URL (`RUSTOK_MIGRATION_SMOKE_ADMIN_URL`) and run:
+Generate the canonical Events digest first. For default Events configuration,
+set the disposable PostgreSQL admin URL (`RUSTOK_MIGRATION_SMOKE_ADMIN_URL`);
+each invocation creates, migrates and drops a fresh database.
+
+To run the **same commands** with another admitted Events profile, prepare a
+fresh dedicated PostgreSQL database named `rustok_recovery_email*` with the
+canonical migrations and that profile's normal Events infrastructure and
+startup prerequisites. Set `RUSTOK_EVENTS_ACCEPTANCE_DATABASE_URL` to that
+database and `RUSTOK_EVENTS_ACCEPTANCE_SETTINGS_PATH` to a dedicated JSON
+file containing the existing `rustok.events` settings object (not the full
+server config). The fixture selects the Worker runtime, includes the
+connector capability, refuses a mismatched admitted profile or a nonempty
+recovery-intent table, and uses the standard Events startup/shutdown. It does
+not initialize, migrate, or delete an explicitly supplied database or create
+a broker-specific fixture. Provision a fresh database and isolated Events
+route for every invocation. Do not point these variables at shared or
+production infrastructure. See the [Events contract](../../../../docs/architecture/event-flow-contract.md)
+and [operator guide](../../../../apps/server/docs/event-transport.md) for profile
+setup and prerequisites.
 
 ```sh
 cargo test --locked -p rustok-server --lib recovery_postgres_acceptance_atomic_restart_and_duplicate -- --ignored --test-threads=1
 cargo test --locked -p rustok-server --lib recovery_postgres_acceptance_real_smtp -- --ignored --test-threads=1
 ```
 
-The second command additionally requires dedicated sink-only TLS SMTP
+The first test checks publication refusal rollback, independent PostgreSQL
+claim races and actual committed Events wakeup identity. The second submits
+both purposes through the existing TLS SMTP sender and verifies stable
+attempt counts after duplicate wakeups. The tests observe the acknowledged
+handler completion; they do not independently attest the transport's
+persistent acknowledgement or cursor state.
+
+SMTP tests require dedicated sink-only TLS SMTP
 `RUSTOK_RECOVERY_TEST_SMTP_HOST`, `RUSTOK_RECOVERY_TEST_SMTP_PORT`,
 `RUSTOK_RECOVERY_TEST_SMTP_FROM`, `RUSTOK_RECOVERY_TEST_SMTP_RECIPIENT` and,
 when required, `RUSTOK_RECOVERY_TEST_SMTP_USERNAME` and
 `RUSTOK_RECOVERY_TEST_SMTP_PASSWORD`. Use only controlled test relay
 credentials and a dedicated mailbox. Verify exactly one accepted message per
-intent in the sink without retaining tokens as evidence. The harness observes
-SMTP acceptance, not inbox delivery. It calls the owner listener directly
-using committed Outbox envelopes; it is not a full relay, separate-process
-restart, Iggy, real refusal/lost-ACK or fleet-profile test. Those gates remain
-open. Source authored; not executed.
+intent in the sink without retaining tokens as evidence. SMTP acceptance is
+not inbox delivery.
 
+### Fault injection through the same Events runtime
 
-### Transport fault-injection candidates (source only)
-
-Use the isolated PostgreSQL and controlled TLS SMTP variables above.
 Configure the relay response after complete DATA; the fault variable only
 selects the expected outcome, not relay configuration.
 
 ```sh
-RUSTOK_RECOVERY_TEST_SMTP_FAULT=temporary_refusal cargo test --locked -p rustok-server --lib recovery_postgres_acceptance_smtp_faults_through_outbox -- --ignored --test-threads=1
-RUSTOK_RECOVERY_TEST_SMTP_FAULT=permanent_refusal cargo test --locked -p rustok-server --lib recovery_postgres_acceptance_smtp_faults_through_outbox -- --ignored --test-threads=1
-RUSTOK_RECOVERY_TEST_SMTP_FAULT=lost_ack cargo test --locked -p rustok-server --lib recovery_postgres_acceptance_smtp_faults_through_outbox -- --ignored --test-threads=1
+RUSTOK_RECOVERY_TEST_SMTP_FAULT=temporary_refusal cargo test --locked -p rustok-server --lib recovery_postgres_acceptance_smtp_faults_through_events -- --ignored --test-threads=1
+RUSTOK_RECOVERY_TEST_SMTP_FAULT=permanent_refusal cargo test --locked -p rustok-server --lib recovery_postgres_acceptance_smtp_faults_through_events -- --ignored --test-threads=1
+RUSTOK_RECOVERY_TEST_SMTP_FAULT=lost_ack cargo test --locked -p rustok-server --lib recovery_postgres_acceptance_smtp_faults_through_events -- --ignored --test-threads=1
 ```
 
 Temporary: return 451 on both submissions; expect owner retry after the real
@@ -403,16 +420,17 @@ For normal final 250 run:
 cargo test --locked -p rustok-server --lib recovery_postgres_acceptance_process_loss_after_smtp -- --ignored --test-threads=1
 ```
 
-The subprocess exits immediately after the real SMTP adapter confirms
-acceptance and before owner settlement. The parent observes the committed
-admitted fence, waits for the abandoned-attempt horizon, quarantines and
-acknowledges the pending event through the SQL relay and acknowledged
-dispatcher. Child-only environment variables are set by the parent; do not
-set them manually. Child output is suppressed. Inspect only opaque Message-ID
-metadata and submission counts: two for temporary refusal, one per other
-case. Never use production SMTP or production PostgreSQL.
+The producer commits an intent before starting the delivery workers. A separate
+process opens the same selected Events runtime and exits immediately after the
+real SMTP adapter confirms acceptance and before owner settlement. The parent
+observes the committed admitted fence, waits for the abandoned-attempt horizon,
+quarantines and observes the original event through the reopened Events
+runtime. Child-only environment variables are set by the parent; do not set
+them manually. Child output is suppressed. Inspect only opaque Message-ID
+metadata and submission counts: two for temporary refusal, one per other case.
 
-Local Outbox composition is exercised in source, not full host startup or
-Iggy. External relay setup and sink counts, Iggy journal/broker, split/full
-fleet rehearsal, canonical digest generation, compilation and execution
-remain cutover gates. Production selection remains off by default.
+These are source-authored acceptance candidates, not executed evidence.
+External relay and Events infrastructure setup, actual sink counts, Events-owned
+transport acknowledgement evidence, full host and split fleet rehearsal,
+canonical digest generation, compilation and execution remain cutover gates.
+The production switch remains off by default.

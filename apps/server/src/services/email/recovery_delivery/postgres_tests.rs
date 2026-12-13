@@ -2,7 +2,10 @@
 use super::*;
 use crate::common::settings::RustokSettings;
 use crate::models::tenants;
-use crate::services::event_bus::outbox_test_context;
+use crate::services::app_lifecycle::start_events_acceptance_delivery;
+use crate::services::event_bus::with_events_acceptance_runtime;
+use std::collections::HashSet;
+use std::sync::Mutex;
 use futures_util::FutureExt;
 use rustok_api::locale::RuntimeLocale;
 use rustok_auth::recovery_email::{
@@ -16,7 +19,7 @@ use rustok_test_utils::{
     assert_postgres_url, connect_postgres, create_postgres_database,
     drop_postgres_database_if_exists, postgres_database_url, unique_postgres_database_name,
 };
-use sea_orm::{ActiveModelTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, Statement};
+use sea_orm::{ActiveModelTrait, ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 use sea_orm_migration::MigratorTrait;
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
@@ -29,6 +32,35 @@ where
     F: FnOnce(DatabaseConnection, DatabaseConnection, String) -> Fut,
     Fut: Future<Output = TestResult<()>>,
 {
+    // A selected Events profile can require externally prepared durable
+    // infrastructure. The same tests accept a fresh, explicitly dedicated
+    // database for that fixture; never migrate or drop it here.
+    if let Some(url) = std::env::var_os("RUSTOK_EVENTS_ACCEPTANCE_DATABASE_URL") {
+        let url = url.into_string().map_err(|_| "invalid Events acceptance database URL")?;
+        assert_postgres_url(&url);
+        let writer = connect_postgres(&url).await?;
+        let row = writer.query_one_raw(Statement::from_string(
+            DbBackend::Postgres, "SELECT current_database() AS name",
+        )).await?.ok_or("missing database identity")?;
+        let name: String = row.try_get("", "name")?;
+        if !name.starts_with("rustok_recovery_email") {
+            return Err("Events acceptance database must be dedicated and named rustok_recovery_email*".into());
+        }
+        let count = writer.query_one_raw(Statement::from_string(
+            DbBackend::Postgres, "SELECT COUNT(*) AS total FROM auth_recovery_email_intents",
+        )).await?.ok_or("missing recovery intent count")?;
+        if count.try_get::<i64>("", "total")? != 0 {
+            return Err("prepare a fresh Events acceptance database for each invocation".into());
+        }
+        let reader = connect_postgres(&url).await?;
+        let result = AssertUnwindSafe(test(writer.clone(), reader.clone(), url)).catch_unwind().await;
+        writer.close().await?;
+        reader.close().await?;
+        return match result {
+            Ok(result) => result,
+            Err(panic) => std::panic::resume_unwind(panic),
+        };
+    }
     let admin_url = std::env::var("RUSTOK_MIGRATION_SMOKE_ADMIN_URL")
         .map_err(|_| "set RUSTOK_MIGRATION_SMOKE_ADMIN_URL to an isolated PostgreSQL server")?;
     assert_postgres_url(&admin_url);
@@ -92,15 +124,79 @@ async fn admit(
         .await?.ok_or("eligible intent was not admitted")?)
 }
 
-async fn envelope(db: &DatabaseConnection, id: Uuid) -> TestResult<ContractEventEnvelope> {
-    let row = rustok_outbox::SysEvents::find_by_id(id).one(db).await?
-        .ok_or("committed intent has no matching Events row")?;
-    let envelope: ContractEventEnvelope = serde_json::from_value(row.payload)?;
-    assert_eq!(envelope.id(), id);
-    assert!(matches!(envelope.payload()?, ContractEventPayload::AuthRecoveryEmail(
-        AuthRecoveryEmailEvent { intent_id }
-    ) if intent_id == id));
-    Ok(envelope)
+// Duplicate wakeup stimulus only. Initial delivery is always observed from
+// the selected Events runtime, never reconstructed from a transport table.
+fn duplicate_envelope(tenant: Uuid, id: Uuid) -> TestResult<ContractEventEnvelope> {
+    Ok(ContractEventEnvelope::new_with_envelope_id(
+        id, tenant, None, AuthRecoveryEmailEvent { intent_id: id },
+    )?)
+}
+
+fn events_settings(mut settings: RustokSettings) -> TestResult<RustokSettings> {
+    if let Some(path) = std::env::var_os("RUSTOK_EVENTS_ACCEPTANCE_SETTINGS_PATH") {
+        settings.events = serde_json::from_str(&std::fs::read_to_string(path)?)?;
+    }
+    settings.runtime.host_mode = crate::common::settings::RuntimeHostMode::Worker;
+    Ok(settings)
+}
+
+type Observed = Arc<Mutex<HashSet<(Uuid, Uuid)>>>;
+
+struct ObservedRecovery {
+    inner: RecoveryEmailListener,
+    observed: Observed,
+}
+
+#[async_trait]
+impl EventHandler for ObservedRecovery {
+    fn name(&self) -> &'static str { self.inner.name() }
+    fn handles(&self, event: &rustok_events::DomainEvent) -> bool {
+        self.inner.handles(event)
+    }
+    async fn handle(&self, event: &rustok_events::EventEnvelope) -> rustok_core::events::HandlerResult {
+        self.inner.handle(event).await
+    }
+    fn handles_contract(&self, payload: &ContractEventPayload) -> bool {
+        self.inner.handles_contract(payload)
+    }
+    async fn handle_contract(&self, event: &ContractEventEnvelope) -> rustok_core::events::HandlerResult {
+        let ContractEventPayload::AuthRecoveryEmail(payload) = event.payload()
+            .map_err(|_| rustok_core::Error::External("invalid recovery envelope".into()))?
+        else {
+            return Err(rustok_core::Error::External("unexpected recovery event family".into()));
+        };
+        if event.id() != payload.intent_id {
+            return Err(rustok_core::Error::External("recovery event identity mismatch".into()));
+        }
+        self.inner.handle_contract(event).await?;
+        self.observed.lock().expect("acceptance observation lock")
+            .insert((event.tenant_id(), event.id()));
+        Ok(())
+    }
+}
+
+async fn start_delivery(
+    ctx: &ServerRuntimeContext,
+    binding: RecoveryEmailListenerBinding,
+) -> TestResult<Observed> {
+    let observed = Observed::default();
+    start_events_acceptance_delivery(ctx, ObservedRecovery {
+        inner: RecoveryEmailListener::new(ctx.db_clone(), binding),
+        observed: observed.clone(),
+    }).await?;
+    Ok(observed)
+}
+
+async fn await_delivery(observed: &Observed, tenant: Uuid, id: Uuid) -> TestResult<()> {
+    tokio::time::timeout(Duration::from_secs(180), async {
+        loop {
+            if observed.lock().expect("acceptance observation lock").contains(&(tenant, id)) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }).await.map_err(|_| "selected Events runtime did not complete the recovery wakeup")?;
+    Ok(())
 }
 
 async fn state(db: &DatabaseConnection, id: Uuid) -> TestResult<(String, i32)> {
@@ -124,79 +220,76 @@ impl RecoveryEmailDelivery for UnknownDelivery {
 }
 
 #[tokio::test]
-#[ignore = "requires explicit isolated PostgreSQL admin URL"]
+#[ignore = "requires isolated PostgreSQL and selected Events fixture"]
 async fn recovery_postgres_acceptance_atomic_restart_and_duplicate() -> TestResult<()> {
     with_database(|writer, reader, _url| async move {
         let user = subject(&writer, "recovery@example.test").await?;
-        let producer = outbox_test_context(writer.clone(), RustokSettings::default());
-        let denied = request(&writer, &user, RecoveryEmailPurpose::PasswordReset).await?;
-        assert!(admit_recovery_email_intent(&writer, &TransactionalEventBus::read_only(), denied)
-            .await.is_err());
-        let row = reader.query_one_raw(Statement::from_string(
-            DbBackend::Postgres, "SELECT COUNT(*) AS total FROM auth_recovery_email_intents",
-        )).await?.ok_or("missing count")?;
-        assert_eq!(row.try_get::<i64>("", "total")?, 0);
+        let ctx = ServerRuntimeContext::new(writer.clone(), events_settings(RustokSettings::default())?);
+        with_events_acceptance_runtime(&ctx, || async {
+            let denied = request(&writer, &user, RecoveryEmailPurpose::PasswordReset).await?;
+            assert!(admit_recovery_email_intent(&writer, &TransactionalEventBus::read_only(), denied)
+                .await.is_err());
+            let row = reader.query_one_raw(Statement::from_string(
+                DbBackend::Postgres, "SELECT COUNT(*) AS total FROM auth_recovery_email_intents",
+            )).await?.ok_or("missing count")?;
+            assert_eq!(row.try_get::<i64>("", "total")?, 0);
 
-        let pending = admit(&producer, &user, RecoveryEmailPurpose::EmailVerification).await?;
-        let uncertain = admit(&producer, &user, RecoveryEmailPurpose::PasswordReset).await?;
-        let pending_event = envelope(&reader, pending).await?;
-        let unknown_event = envelope(&reader, uncertain).await?;
-        assert_eq!(pending_event.tenant_id(), user.tenant_id);
-        assert_eq!(state(&reader, pending).await?, ("pending".into(), 0));
-        drop(producer);
+            let pending = admit(&ctx, &user, RecoveryEmailPurpose::EmailVerification).await?;
+            let uncertain = admit(&ctx, &user, RecoveryEmailPurpose::PasswordReset).await?;
+            assert_eq!(state(&reader, pending).await?, ("pending".into(), 0));
+            assert_eq!(state(&reader, uncertain).await?, ("pending".into(), 0));
 
-        let delivery = Arc::new(UnknownDelivery::default());
-        let first = RecoveryEmailListener::new(writer.clone(), RecoveryEmailListenerBinding(delivery.clone()));
-        let second = RecoveryEmailListener::new(reader.clone(), RecoveryEmailListenerBinding(delivery.clone()));
-        let (a, b) = tokio::join!(first.handle_contract(&unknown_event), second.handle_contract(&unknown_event));
-        a?;
-        b?;
-        assert_eq!(delivery.0.load(Ordering::SeqCst), 1);
-        assert_eq!(state(&reader, uncertain).await?, ("reconciliation_required".into(), 1));
-        drop(first);
-        drop(second);
+            // Duplicate owner observations race on independent DB pools.
+            let event = duplicate_envelope(user.tenant_id, uncertain)?;
+            let delivery = Arc::new(UnknownDelivery::default());
+            let first = RecoveryEmailListener::new(writer.clone(), RecoveryEmailListenerBinding(delivery.clone()));
+            let second = RecoveryEmailListener::new(reader.clone(), RecoveryEmailListenerBinding(delivery.clone()));
+            let (a, b) = tokio::join!(first.handle_contract(&event), second.handle_contract(&event));
+            a?;
+            b?;
+            assert_eq!(delivery.0.load(Ordering::SeqCst), 1);
+            assert_eq!(state(&reader, uncertain).await?, ("reconciliation_required".into(), 1));
 
-        let consumer = ServerRuntimeContext::new(reader.clone(), RustokSettings::default());
-        let config = crate::auth::test_auth_config("postgres-recovery-acceptance-test".to_string());
-        let listener = RecoveryEmailListener::new(reader.clone(), recovery_email_listener_binding(&consumer, config));
-        let mut cursor = RecoveryEmailRecoveryCursor::default();
-        assert!(listener.recover_one(&mut cursor).await?);
-        assert_eq!(state(&reader, pending).await?, ("cancelled".into(), 1));
-        listener.handle_contract(&pending_event).await?;
-        listener.handle_contract(&unknown_event).await?;
-        assert!(!listener.recover_one(&mut cursor).await?);
-        assert_eq!(state(&reader, uncertain).await?, ("reconciliation_required".into(), 1));
-        assert_eq!(state(&reader, pending).await?, ("cancelled".into(), 1));
-        Ok(())
+            // The original committed events still travel through Events.
+            let config = crate::auth::test_auth_config("postgres-recovery-acceptance-test".into());
+            let binding = recovery_email_listener_binding(&ctx, config);
+            let observed = start_delivery(&ctx, binding.clone()).await?;
+            await_delivery(&observed, user.tenant_id, pending).await?;
+            await_delivery(&observed, user.tenant_id, uncertain).await?;
+            assert_eq!(state(&reader, pending).await?, ("cancelled".into(), 1));
+            assert_eq!(state(&reader, uncertain).await?, ("reconciliation_required".into(), 1));
+            let listener = RecoveryEmailListener::new(reader.clone(), binding);
+            let mut cursor = RecoveryEmailRecoveryCursor::default();
+            assert!(!listener.recover_one(&mut cursor).await?);
+            Ok(())
+        }).await
     }).await
 }
 
 #[tokio::test]
-#[ignore = "requires isolated PostgreSQL and explicitly configured controlled TLS SMTP sink"]
+#[ignore = "requires isolated PostgreSQL, selected Events fixture and controlled TLS SMTP sink"]
 async fn recovery_postgres_acceptance_real_smtp() -> TestResult<()> {
     let (settings, recipient) = controlled_smtp_settings()?;
     with_database(|writer, reader, _url| async move {
         let user = subject(&writer, &recipient).await?;
-        let producer = outbox_test_context(writer, RustokSettings::default());
-        let reset = admit(&producer, &user, RecoveryEmailPurpose::PasswordReset).await?;
-        let verify = admit(&producer, &user, RecoveryEmailPurpose::EmailVerification).await?;
-        let reset_event = envelope(&reader, reset).await?;
-        let verify_event = envelope(&reader, verify).await?;
-        drop(producer);
-
-        let consumer = ServerRuntimeContext::new(reader.clone(), settings);
-        let config = crate::auth::test_auth_config("smtp-recovery-acceptance-test".to_string());
-        let listener = RecoveryEmailListener::new(reader.clone(), recovery_email_listener_binding(&consumer, config));
-        let mut cursor = RecoveryEmailRecoveryCursor::default();
-        assert!(listener.recover_one(&mut cursor).await?);
-        assert!(listener.recover_one(&mut cursor).await?);
-        for (id, event) in [(reset, reset_event), (verify, verify_event)] {
-            assert_eq!(state(&reader, id).await?, ("accepted".into(), 1));
-            listener.handle_contract(&event).await?;
-            assert_eq!(state(&reader, id).await?, ("accepted".into(), 1));
-        }
-        assert!(!listener.recover_one(&mut cursor).await?);
-        Ok(())
+        let ctx = ServerRuntimeContext::new(writer, events_settings(settings)?);
+        with_events_acceptance_runtime(&ctx, || async {
+            let reset = admit(&ctx, &user, RecoveryEmailPurpose::PasswordReset).await?;
+            let verify = admit(&ctx, &user, RecoveryEmailPurpose::EmailVerification).await?;
+            let config = crate::auth::test_auth_config("smtp-recovery-acceptance-test".into());
+            let binding = recovery_email_listener_binding(&ctx, config);
+            let observed = start_delivery(&ctx, binding.clone()).await?;
+            let listener = RecoveryEmailListener::new(reader.clone(), binding);
+            for id in [reset, verify] {
+                await_delivery(&observed, user.tenant_id, id).await?;
+                assert_eq!(state(&reader, id).await?, ("accepted".into(), 1));
+                listener.handle_contract(&duplicate_envelope(user.tenant_id, id)?).await?;
+                assert_eq!(state(&reader, id).await?, ("accepted".into(), 1));
+            }
+            let mut cursor = RecoveryEmailRecoveryCursor::default();
+            assert!(!listener.recover_one(&mut cursor).await?);
+            Ok(())
+        }).await
     }).await
 }
 
@@ -212,38 +305,6 @@ fn controlled_smtp_settings() -> TestResult<(RustokSettings, String)> {
     settings.email.from = std::env::var("RUSTOK_RECOVERY_TEST_SMTP_FROM")?;
     settings.email.reset_base_url = "https://recovery.example.test/reset-password".into();
     Ok((settings, recipient))
-}
-
-async fn relay_once(db: &DatabaseConnection, binding: RecoveryEmailListenerBinding) -> TestResult<()> {
-    use rustok_core::events::{EventBus, EventDispatcher, EventTransport};
-    use rustok_events_module::LocalEventDeliveryTransport;
-    use rustok_outbox::{OutboxRelay, RelayConfig};
-
-    let bus = EventBus::new();
-    let mut dispatcher = EventDispatcher::new(bus.clone());
-    dispatcher.register(RecoveryEmailListener::new(db.clone(), binding));
-    let running = dispatcher.start_with_contract_delivery()?;
-    let target: Arc<dyn EventTransport> = Arc::new(LocalEventDeliveryTransport::new(bus));
-    let relay = OutboxRelay::new(db.clone(), target)
-        .with_delivery_route("server-local")
-        .with_config(RelayConfig {
-            publish_timeout: Duration::from_secs(45),
-            ..RelayConfig::default()
-        });
-    let result = relay.process_pending_once(Some(1)).await;
-    running.request_stop();
-    running.join().await?;
-    assert_eq!(result?, 1, "expected one committed Outbox delivery");
-    Ok(())
-}
-
-async fn assert_outbox_ack(db: &DatabaseConnection, id: Uuid) -> TestResult<()> {
-    let row = rustok_outbox::SysEvents::find_by_id(id).one(db).await?
-        .ok_or("missing Outbox receipt")?;
-    assert_eq!(row.status, rustok_outbox::entity::SysEventStatus::Dispatched);
-    assert_eq!(row.retry_count, 0);
-    assert!(row.dispatched_at.is_some());
-    Ok(())
 }
 
 async fn recover_until(
@@ -266,8 +327,8 @@ async fn recover_until(
 }
 
 #[tokio::test]
-#[ignore = "requires isolated PostgreSQL and a controlled TLS SMTP relay with explicit fault mode"]
-async fn recovery_postgres_acceptance_smtp_faults_through_outbox() -> TestResult<()> {
+#[ignore = "requires isolated PostgreSQL, selected Events fixture and controlled TLS SMTP fault mode"]
+async fn recovery_postgres_acceptance_smtp_faults_through_events() -> TestResult<()> {
     let mode = std::env::var("RUSTOK_RECOVERY_TEST_SMTP_FAULT")?;
     let expected = match mode.as_str() {
         "temporary_refusal" => "retryable_refusal",
@@ -278,35 +339,32 @@ async fn recovery_postgres_acceptance_smtp_faults_through_outbox() -> TestResult
     let (settings, recipient) = controlled_smtp_settings()?;
     with_database(|writer, reader, _url| async move {
         let user = subject(&writer, &recipient).await?;
-        let producer = outbox_test_context(writer, RustokSettings::default());
-        let id = admit(&producer, &user, RecoveryEmailPurpose::PasswordReset).await?;
-        let event = envelope(&reader, id).await?;
-        drop(producer);
-        let consumer = ServerRuntimeContext::new(reader.clone(), settings);
-        let binding = recovery_email_listener_binding(
-            &consumer, crate::auth::test_auth_config("smtp-fault-acceptance-test".into()),
-        );
-        relay_once(&reader, binding.clone()).await?;
-        assert_outbox_ack(&reader, id).await?;
-        assert_eq!(state(&reader, id).await?, (expected.into(), 1));
-        let listener = RecoveryEmailListener::new(reader.clone(), binding);
-        listener.handle_contract(&event).await?;
-        assert_eq!(state(&reader, id).await?, (expected.into(), 1));
-        if mode == "temporary_refusal" {
-            let row = reader.query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT next_attempt_at - settled_at AS delay FROM auth_recovery_email_intents WHERE id = $1",
-                [id.into()],
-            )).await?.ok_or("missing retry schedule")?;
-            assert_eq!(row.try_get::<i64>("", "delay")?, 30);
-            // Use the actual clock and the same 451 relay, not rewritten timestamps.
-            recover_until(&listener, &reader, id, (expected, 2), Duration::from_secs(55)).await?;
-        } else {
-            let mut cursor = RecoveryEmailRecoveryCursor::default();
-            assert!(!listener.recover_one(&mut cursor).await?);
-        }
-        assert_outbox_ack(&reader, id).await?;
-        Ok(())
+        let ctx = ServerRuntimeContext::new(writer, events_settings(settings)?);
+        with_events_acceptance_runtime(&ctx, || async {
+            let id = admit(&ctx, &user, RecoveryEmailPurpose::PasswordReset).await?;
+            let binding = recovery_email_listener_binding(
+                &ctx, crate::auth::test_auth_config("smtp-fault-acceptance-test".into()),
+            );
+            let observed = start_delivery(&ctx, binding.clone()).await?;
+            await_delivery(&observed, user.tenant_id, id).await?;
+            assert_eq!(state(&reader, id).await?, (expected.into(), 1));
+            let listener = RecoveryEmailListener::new(reader.clone(), binding);
+            listener.handle_contract(&duplicate_envelope(user.tenant_id, id)?).await?;
+            assert_eq!(state(&reader, id).await?, (expected.into(), 1));
+            if mode == "temporary_refusal" {
+                let row = reader.query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT next_attempt_at - settled_at AS delay FROM auth_recovery_email_intents WHERE id = $1",
+                    [id.into()],
+                )).await?.ok_or("missing retry schedule")?;
+                assert_eq!(row.try_get::<i64>("", "delay")?, 30);
+                recover_until(&listener, &reader, id, (expected, 2), Duration::from_secs(55)).await?;
+            } else {
+                let mut cursor = RecoveryEmailRecoveryCursor::default();
+                assert!(!listener.recover_one(&mut cursor).await?);
+            }
+            Ok(())
+        }).await
     }).await
 }
 
@@ -326,31 +384,39 @@ impl RecoveryEmailDelivery for ExitAfterSmtpAcceptance {
 }
 
 #[tokio::test]
-#[ignore = "requires isolated PostgreSQL and controlled accepting TLS SMTP; spawns a subprocess"]
+#[ignore = "requires isolated PostgreSQL, selected Events fixture and accepting TLS SMTP; spawns a subprocess"]
 async fn recovery_postgres_acceptance_process_loss_after_smtp() -> TestResult<()> {
     let (settings, recipient) = controlled_smtp_settings()?;
+    let settings = events_settings(settings)?;
     if let Some(url) = std::env::var_os("RUSTOK_RECOVERY_TEST_CHILD_DATABASE_URL") {
         let url = url.into_string().map_err(|_| "invalid child database URL")?;
         let id: Uuid = std::env::var("RUSTOK_RECOVERY_TEST_CHILD_INTENT")?.parse()?;
+        let tenant: Uuid = std::env::var("RUSTOK_RECOVERY_TEST_CHILD_TENANT")?.parse()?;
         assert_postgres_url(&url);
         let db = connect_postgres(&url).await?;
-        let event = envelope(&db, id).await?;
-        let ctx = ServerRuntimeContext::new(db.clone(), settings);
-        let binding = recovery_email_listener_binding(
-            &ctx, crate::auth::test_auth_config("smtp-process-loss-acceptance-test".into()),
-        );
-        let listener = RecoveryEmailListener::new(db, RecoveryEmailListenerBinding(
-            Arc::new(ExitAfterSmtpAcceptance(binding)),
-        ));
-        listener.handle_contract(&event).await?;
-        return Err("child returned without reaching the SMTP acceptance boundary".into());
+        assert_eq!(state(&db, id).await?, ("pending".into(), 0));
+        let ctx = ServerRuntimeContext::new(db, settings);
+        return with_events_acceptance_runtime(&ctx, || async {
+            let binding = recovery_email_listener_binding(
+                &ctx, crate::auth::test_auth_config("smtp-process-loss-acceptance-test".into()),
+            );
+            let observed = start_delivery(&ctx, RecoveryEmailListenerBinding(
+                Arc::new(ExitAfterSmtpAcceptance(binding)),
+            )).await?;
+            await_delivery(&observed, tenant, id).await?;
+            Err("child returned without reaching the SMTP acceptance boundary".into())
+        }).await;
     }
 
     with_database(|writer, reader, url| async move {
         let user = subject(&writer, &recipient).await?;
-        let producer = outbox_test_context(writer, RustokSettings::default());
-        let id = admit(&producer, &user, RecoveryEmailPurpose::PasswordReset).await?;
-        let event = envelope(&reader, id).await?;
+        let producer = ServerRuntimeContext::new(writer, settings.clone());
+        let admitted = std::cell::Cell::new(None);
+        with_events_acceptance_runtime(&producer, || async {
+            admitted.set(Some(admit(&producer, &user, RecoveryEmailPurpose::PasswordReset).await?));
+            Ok(())
+        }).await?;
+        let id = admitted.get().ok_or("missing admitted intent")?;
         drop(producer);
 
         let module = module_path!().split_once("::").ok_or("invalid test module path")?.1;
@@ -359,12 +425,13 @@ async fn recovery_postgres_acceptance_process_loss_after_smtp() -> TestResult<()
             .args(["--ignored", "--exact", &name, "--test-threads=1"])
             .env("RUSTOK_RECOVERY_TEST_CHILD_DATABASE_URL", &url)
             .env("RUSTOK_RECOVERY_TEST_CHILD_INTENT", id.to_string())
+            .env("RUSTOK_RECOVERY_TEST_CHILD_TENANT", user.tenant_id.to_string())
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .kill_on_drop(true)
             .spawn()?;
-        let exit = match tokio::time::timeout(Duration::from_secs(45), child.wait()).await {
+        let exit = match tokio::time::timeout(Duration::from_secs(180), child.wait()).await {
             Ok(exit) => exit?,
             Err(_) => {
                 child.kill().await?;
@@ -375,17 +442,19 @@ async fn recovery_postgres_acceptance_process_loss_after_smtp() -> TestResult<()
         assert_eq!(state(&reader, id).await?, ("admitted".into(), 1));
 
         let ctx = ServerRuntimeContext::new(reader.clone(), settings);
-        let binding = recovery_email_listener_binding(
-            &ctx, crate::auth::test_auth_config("smtp-process-loss-acceptance-test".into()),
-        );
-        let listener = RecoveryEmailListener::new(reader.clone(), binding.clone());
-        listener.handle_contract(&event).await?;
-        recover_until(&listener, &reader, id, ("reconciliation_required", 1),
-            Duration::from_secs(85)).await?;
-        // The original pending transport wakeup cannot turn quarantine into a resend.
-        relay_once(&reader, binding).await?;
-        assert_outbox_ack(&reader, id).await?;
-        assert_eq!(state(&reader, id).await?, ("reconciliation_required".into(), 1));
-        Ok(())
+        with_events_acceptance_runtime(&ctx, || async {
+            let binding = recovery_email_listener_binding(
+                &ctx, crate::auth::test_auth_config("smtp-process-loss-acceptance-test".into()),
+            );
+            let listener = RecoveryEmailListener::new(reader.clone(), binding.clone());
+            listener.handle_contract(&duplicate_envelope(user.tenant_id, id)?).await?;
+            recover_until(&listener, &reader, id, ("reconciliation_required", 1),
+                Duration::from_secs(85)).await?;
+            // Reopen the selected Events route. A replay cannot resend.
+            let observed = start_delivery(&ctx, binding).await?;
+            await_delivery(&observed, user.tenant_id, id).await?;
+            assert_eq!(state(&reader, id).await?, ("reconciliation_required".into(), 1));
+            Ok(())
+        }).await
     }).await
 }
