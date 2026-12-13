@@ -400,3 +400,7 @@ users-invites-rolesLoading = Проверяем, какие роли можно 
 users-invites-rolesUnavailable = Список ролей недоступен. Можно запросить обычное приглашение для Customer.
 users-invites-roleUnavailable = Эта роль недоступна. Выберите другую роль или откройте форму заново.
 users-detail-accessDenied = У вас нет разрешения на просмотр этого пользователя.
+oauthApps-loading = Загрузка подключений…
+oauthApps-loadError = Не удалось загрузить приложения. Проверьте права доступа и обновите страницу.
+oauthApps-reload = Обновить
+oauthApps-operationUnconfirmed = Операция не подтверждена. Закройте диалог и обновите список приложений перед новой попыткой.

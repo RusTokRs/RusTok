@@ -1002,10 +1002,10 @@ fn parse_app_type(value: &str) -> AppType {
 }
 
 #[server(prefix = "/api/fn", endpoint = "admin/list-oauth-apps")]
-pub async fn list_oauth_apps_native(limit: i64) -> Result<Vec<OAuthApp>, ServerFnError> {
+pub async fn list_oauth_apps_native(scope: UserAdminScope, limit: i64) -> Result<Vec<OAuthApp>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (context, runtime) = oauth_mutation_context().await?;
+        let (context, runtime) = oauth_mutation_context(&scope).await?;
         let limit = u64::try_from(limit.clamp(1, 100))
             .map_err(|_| server_error("OAuth app limit is out of range"))?;
         let records = runtime
@@ -1020,7 +1020,7 @@ pub async fn list_oauth_apps_native(limit: i64) -> Result<Vec<OAuthApp>, ServerF
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = limit;
+        let _ = (scope, limit);
         Err(ServerFnError::new(
             "admin/list-oauth-apps requires the `ssr` feature",
         ))
@@ -1062,7 +1062,7 @@ fn oauth_app_from_mutation_record(record: rustok_auth::OAuthAppMutationRecord) -
 }
 
 #[cfg(feature = "ssr")]
-async fn oauth_mutation_context() -> Result<
+async fn oauth_mutation_context(expected_scope: &UserAdminScope) -> Result<
     (
         rustok_auth::AuthAdminMutationContext,
         rustok_auth::OAuthAdminRuntime,
@@ -1072,7 +1072,10 @@ async fn oauth_mutation_context() -> Result<
     use leptos::prelude::expect_context;
     use rustok_api::RequestContext;
 
-    let (auth, _) = extract_auth_admin_tenant().await?;
+    let (auth, tenant) = extract_auth_admin_tenant().await?;
+    if !expected_scope.matches_native(tenant.id, auth.session_id) {
+        return Err(server_error(USER_ADMIN_SCOPE_CHANGED));
+    }
     let request_context = leptos_axum::extract::<RequestContext>()
         .await
         .map_err(|error| server_error(error.to_string()))?;
@@ -1095,11 +1098,11 @@ async fn oauth_mutation_context() -> Result<
 
 #[server(prefix = "/api/fn", endpoint = "admin/create-oauth-app")]
 pub async fn create_oauth_app_native(
-    input: CreateOAuthAppInput,
+    scope: UserAdminScope, input: CreateOAuthAppInput,
 ) -> Result<super::CreateOAuthAppResult, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (context, runtime) = oauth_mutation_context().await?;
+        let (context, runtime) = oauth_mutation_context(&scope).await?;
         let result = runtime
             .port()
             .create_oauth_app(
@@ -1132,7 +1135,7 @@ pub async fn create_oauth_app_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = input;
+        let _ = (scope, input);
         Err(ServerFnError::new(
             "admin/create-oauth-app requires the `ssr` feature",
         ))
@@ -1141,7 +1144,7 @@ pub async fn create_oauth_app_native(
 
 #[server(prefix = "/api/fn", endpoint = "admin/update-oauth-app")]
 pub async fn update_oauth_app_native(
-    id: uuid::Uuid,
+    scope: UserAdminScope, id: uuid::Uuid,
     input: UpdateOAuthAppInput,
 ) -> Result<OAuthApp, ServerFnError> {
     #[cfg(feature = "ssr")]
@@ -1149,7 +1152,7 @@ pub async fn update_oauth_app_native(
         if id.is_nil() {
             return Err(server_error("oauth app id must not be nil"));
         }
-        let (context, runtime) = oauth_mutation_context().await?;
+        let (context, runtime) = oauth_mutation_context(&scope).await?;
         let result = runtime
             .port()
             .update_oauth_app(
@@ -1171,7 +1174,7 @@ pub async fn update_oauth_app_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (id, input);
+        let _ = (scope, id, input);
         Err(ServerFnError::new(
             "admin/update-oauth-app requires the `ssr` feature",
         ))
@@ -1180,14 +1183,14 @@ pub async fn update_oauth_app_native(
 
 #[server(prefix = "/api/fn", endpoint = "admin/rotate-oauth-app-secret")]
 pub async fn rotate_oauth_app_secret_native(
-    id: uuid::Uuid,
+    scope: UserAdminScope, id: uuid::Uuid,
 ) -> Result<super::RotateOAuthAppSecretResult, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
         if id.is_nil() {
             return Err(server_error("oauth app id must not be nil"));
         }
-        let (context, runtime) = oauth_mutation_context().await?;
+        let (context, runtime) = oauth_mutation_context(&scope).await?;
         let result = runtime
             .port()
             .rotate_oauth_app_secret(&context, id)
@@ -1200,7 +1203,7 @@ pub async fn rotate_oauth_app_secret_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = id;
+        let _ = (scope, id);
         Err(ServerFnError::new(
             "admin/rotate-oauth-app-secret requires the `ssr` feature",
         ))
@@ -1208,13 +1211,13 @@ pub async fn rotate_oauth_app_secret_native(
 }
 
 #[server(prefix = "/api/fn", endpoint = "admin/revoke-oauth-app")]
-pub async fn revoke_oauth_app_native(id: uuid::Uuid) -> Result<uuid::Uuid, ServerFnError> {
+pub async fn revoke_oauth_app_native(scope: UserAdminScope, id: uuid::Uuid) -> Result<uuid::Uuid, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
         if id.is_nil() {
             return Err(server_error("oauth app id must not be nil"));
         }
-        let (context, runtime) = oauth_mutation_context().await?;
+        let (context, runtime) = oauth_mutation_context(&scope).await?;
         runtime
             .port()
             .revoke_oauth_app(&context, id)
@@ -1224,7 +1227,7 @@ pub async fn revoke_oauth_app_native(id: uuid::Uuid) -> Result<uuid::Uuid, Serve
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = id;
+        let _ = (scope, id);
         Err(ServerFnError::new(
             "admin/revoke-oauth-app requires the `ssr` feature",
         ))
