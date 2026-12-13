@@ -735,18 +735,18 @@ impl MediaService {
 
     /// Validate, store, and record a new media upload.
     pub async fn upload(&self, input: UploadInput) -> Result<MediaItem> {
-        self.persist_upload(input, None, None)
+        self.persist_upload(input, None, None, None)
             .await
             .map(|(item, _)| item)
     }
 
-    /// Embedded owner ingress for bytes with initial localized metadata.
-    /// The asset, blob and translation journal commit together.
-    pub async fn upload_localized(
+    /// Store an embedded localized import and settle the admitted receipt.
+    pub(crate) async fn upload_localized_with_receipt(
         &self,
         input: UploadInput,
         translation: UpsertTranslationInput,
-    ) -> Result<(MediaItem, MediaTranslationItem)> {
+        lease: rustok_outbox_storage::idempotency::Lease,
+    ) -> Result<crate::LocalizedMediaReceipt> {
         let locale = translation
             .clone()
             .normalize()
@@ -754,13 +754,18 @@ impl MediaService {
             .locale
             .into_inner();
         let (item, localized) = self
-            .persist_upload(input, None, Some((translation, locale.clone())))
+            .persist_upload(
+                input,
+                None,
+                Some((translation, locale.clone())),
+                Some(lease),
+            )
             .await?;
         let localized = localized.ok_or(MediaError::TranslationSourceNotFound {
             media_id: item.id,
             locale,
         })?;
-        Ok((item, localized))
+        Ok(crate::LocalizedMediaReceipt { asset: item, translation: localized })
     }
 
     // Persist the exact immutable identity before any object-store write.
@@ -856,6 +861,7 @@ impl MediaService {
         input: UploadInput,
         upload_claim: Option<(&crate::entities::upload_session::Model, Uuid)>,
         translation: Option<(UpsertTranslationInput, String)>,
+        receipt: Option<rustok_outbox_storage::idempotency::Lease>,
     ) -> Result<(MediaItem, Option<MediaTranslationItem>)> {
         if input.tenant_id.is_nil() {
             return Err(MediaError::NilTenantId);
@@ -903,6 +909,9 @@ impl MediaService {
         let locale = translation.as_ref().map(|(_, locale)| locale.clone());
         let persistence = async {
             let transaction = self.db.begin().await?;
+            if let Some(lease) = receipt {
+                rustok_outbox_storage::idempotency::lock_current(&transaction, lease).await?;
+            }
             if let Some((session, attempt_id)) = upload_claim {
                 let session_id = session.id;
                 let now = Utc::now().fixed_offset();
@@ -994,6 +1003,18 @@ impl MediaService {
                 None => None,
             };
             let item = self.get_on(&transaction, input.tenant_id, asset_id).await?;
+            if let Some(lease) = receipt {
+                let receipt = crate::LocalizedMediaReceipt {
+                    asset: item.clone(),
+                    translation: localized.clone().ok_or_else(|| {
+                        MediaError::OwnerOperation(rustok_api::PortError::invariant_violation(
+                            "media.import_translation_missing",
+                            "Localized import produced no translation",
+                        ))
+                    })?,
+                };
+                rustok_outbox_storage::idempotency::complete(&transaction, lease, &receipt).await?;
+            }
             transaction.commit().await?;
             Ok::<_, MediaError>((item, localized))
         }
@@ -1374,6 +1395,7 @@ impl MediaService {
                     owner_module: session.owner_module.clone(),
                 },
                 Some((&session, attempt_id)),
+                None,
                 None,
             )
             .await

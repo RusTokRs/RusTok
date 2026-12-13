@@ -14,12 +14,9 @@ RusToK.
   analytics, diagnostics, and rebuild behavior.
 - Execute PostgreSQL FTS with `tsvector`, `websearch_to_tsquery`, `ts_rank_cd`,
   highlights, typo-tolerant fallback, filters, sorting, and facets.
-- Interpret the bounded `category_ids` query field across owner projections:
-  normalized product-category relations remain authoritative for products, while
-  public Forum category/topic/reply documents use their exact projected category
-  identity. Owner subtree expansion remains outside the Search engine.
-- Consume product-owned high-load projections from `rustok-index` without
-  exposing index runtime types to Search consumers.
+- Interpret bounded `category_ids` using owner-published facts. Forum documents
+  use exact projected category identity. The Product query still references
+  retired tables. See the [catalog migration and clean-database checks](docs/implementation-plan.md#catalog-search-without-retired-index-tables).
 - Consume Blog lifecycle and scoped rebuild events into Search-owned documents.
 - Accept an optional exact Blog `tag` filter in the canonical SearchQuery and
   GraphQL SearchPreviewInput. Blog supplies normalized canonical/localized tag

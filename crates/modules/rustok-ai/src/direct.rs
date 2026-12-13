@@ -414,8 +414,9 @@ impl DirectTaskHandler for MediaImageAssetHandler {
 
         let sink = runtime
             .generated_image_sink()
-            .ok_or_else(|| AiError::Runtime("AI Media connector is unavailable".to_string()))?;
+            .ok_or_else(|| AiError::Runtime("AI image storage requires an available Media writer".to_string()))?;
         let actor = GeneratedImageActor {
+            run_id: request.run_id,
             tenant_id: operator.tenant_id,
             user_id: operator.user_id,
             permissions: &operator.permissions,
@@ -737,7 +738,7 @@ impl DirectTaskHandler for BlogDraftHandler {
             serde_json::from_value(request.task_input_json.clone()).map_err(AiError::Json)?;
         let started = std::time::Instant::now();
         let port = runtime.blog_draft_port().ok_or_else(|| {
-            AiError::Validation("Blog draft requires the installed AI Blog connector".into())
+            AiError::Validation("Blog draft requires an available Blog writer".into())
         })?;
         if !blog_draft_must_remain_unpublished() {
             return Err(AiError::InvalidConfig(
@@ -1690,7 +1691,7 @@ mod tests {
 
     struct ProductAttributesEngine;
 
-    struct OrderAnalyticsEngine;
+    struct OrderAnalyticsEngine(Option<Uuid>);
 
     struct OrderOpsAssistantEngine;
 
@@ -2036,8 +2037,28 @@ mod tests {
 
         async fn complete_structured(
             &self,
-            _request: ProviderStructuredRequest,
+            request: ProviderStructuredRequest,
         ) -> crate::AiResult<crate::ProviderStructuredResponse> {
+            let prompt: serde_json::Value = serde_json::from_str(
+                request
+                    .request
+                    .messages
+                    .last()
+                    .unwrap()
+                    .content
+                    .as_deref()
+                    .unwrap(),
+            )
+            .unwrap();
+            let evidence = &prompt["input"]["order_status_context"];
+            if let Some(id) = self.0 {
+                assert_eq!(evidence["snapshots"][0]["order_id"], json!(id));
+                assert_eq!(evidence["snapshots"][0]["status"], "pending");
+                assert_eq!(evidence["snapshots"].as_array().unwrap().len(), 1);
+            } else {
+                assert_eq!(evidence["source"], "degraded");
+                assert_eq!(evidence["snapshots"], json!([]));
+            }
             Ok(crate::ProviderStructuredResponse {
                 output: json!({
                     "summary": "One order needs an address review.",
@@ -2096,7 +2117,7 @@ mod tests {
                     "recommended_action": "contact_customer",
                     "rationale": "The shipping address needs confirmation.",
                     "prefill": {"message": "Please confirm your shipping address."},
-                    "requires_human": true,
+                    "requires_human": false,
                     "confidence": 85
                 }),
                 usage: None,
@@ -2988,6 +3009,43 @@ mod tests {
         assert_eq!(result.metadata["persistence"], json!("none"));
     }
 
+    #[test]
+    fn direct_order_tasks_always_require_text_permission() {
+        let mut operator = admin_operator();
+        operator.permissions = vec![rustok_api::Permission::AI_TASKS_IMAGE_RUN];
+        let now = chrono::Utc::now().fixed_offset();
+        for slug in [
+            rustok_ai_order::ORDER_ANALYTICS_TASK_SLUG,
+            rustok_ai_order::ORDER_OPS_ASSISTANT_TASK_SLUG,
+        ] {
+            let profile = crate::entities::ai_task_profiles::Model {
+                id: Uuid::new_v4(),
+                tenant_id: operator.tenant_id,
+                slug: slug.to_owned(),
+                display_name: slug.to_owned(),
+                description: None,
+                target_capability: "image_generation".into(),
+                system_prompt: None,
+                allowed_provider_profile_ids: json!([]),
+                preferred_provider_profile_ids: json!([]),
+                fallback_strategy: "none".into(),
+                tool_profile_id: None,
+                approval_policy: json!({}),
+                default_execution_mode: "direct".into(),
+                is_active: true,
+                metadata: json!({}),
+                created_by: None,
+                updated_by: None,
+                created_at: now,
+                updated_at: now,
+            };
+            assert!(crate::service::enforce_task_permissions(&operator, Some(&profile)).is_err());
+            assert!(
+                crate::service::enforce_task_permissions(&admin_operator(), Some(&profile)).is_ok()
+            );
+        }
+    }
+
     #[tokio::test]
     async fn direct_order_analytics_is_advisory_and_does_not_persist() {
         let (runtime, operator) = order_test_runtime().await;
@@ -3009,7 +3067,7 @@ mod tests {
             run_id: Uuid::new_v4(),
             task_slug: rustok_ai_order::ORDER_ANALYTICS_TASK_SLUG.to_string(),
             task_input_json: json!(AiOrderAnalyticsTaskInput {
-                order_ids: vec![order_id],
+                order_ids: vec![order_id, order_id],
                 focus: Some("shipping risk".to_string()),
                 assistant_prompt: Some("Summarize the analytics.".to_string()),
                 ..Default::default()
@@ -3018,7 +3076,7 @@ mod tests {
             resolved_locale: "en".to_string(),
             system_prompt: None,
             provider_config: provider_config(),
-            provider: Arc::new(OrderAnalyticsEngine),
+            provider: Arc::new(OrderAnalyticsEngine(Some(order_id))),
             stream_emitter: None,
         };
 
@@ -3034,15 +3092,25 @@ mod tests {
             result.metadata["order_status_context"]["source"],
             json!("owner_port")
         );
-        assert_eq!(
-            result.metadata["order_status_context"]["snapshots"][0]["order_id"],
-            json!(order_id)
+        assert_eq!(result.metadata["order_status_context"]["snapshot_count"], 1);
+        assert!(
+            result.metadata["order_status_context"]
+                .get("snapshots")
+                .is_none()
         );
+        assert!(!result.metadata.to_string().contains("total_amount"));
         assert_eq!(
             result.metadata["order_analytics"]["risk_flags"][0],
             json!("address_mismatch")
         );
-        assert!(!result.traces[0].sensitive);
+        let trace = &result.traces[0];
+        assert!(trace.sensitive);
+        assert_eq!(trace.input_payload.as_object().unwrap().len(), 1);
+        assert!(trace.input_payload["requested_count"].is_number());
+        assert_eq!(
+            trace.output_payload.as_ref().unwrap(),
+            &result.metadata["order_status_context"]
+        );
         assert_eq!(
             result.appended_messages[0].content.as_deref(),
             Some("Order analytics are ready for review.")
@@ -3102,18 +3170,91 @@ mod tests {
         );
         assert_eq!(
             result.metadata["order_status_context"]["errors"][0]["code"],
-            json!("order.remote_unavailable")
+            json!("ai_order.status_unavailable")
+        );
+        assert_eq!(
+            result.metadata["order_ops_assistant"]["requires_human"],
+            true
         );
         assert_eq!(
             result.metadata["order_ops_assistant"]["recommended_action"],
             json!("contact_customer")
         );
-        assert!(result.traces[0].sensitive);
+        let trace = &result.traces[0];
+        assert!(trace.sensitive);
+        assert_eq!(trace.input_payload.as_object().unwrap().len(), 1);
+        assert!(trace.input_payload["requested_count"].is_number());
+        assert_eq!(
+            trace.output_payload.as_ref().unwrap(),
+            &result.metadata["order_status_context"]
+        );
         assert_eq!(
             result.appended_messages[0].content.as_deref(),
             Some("Order operation is ready for review.")
         );
         assert_eq!(calls.lock().expect("order status calls lock").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn direct_order_analytics_rejects_invalid_ids_and_discards_incomplete_evidence() {
+        let (runtime, operator) = order_test_runtime().await;
+        let order_id = Uuid::new_v4();
+        let request = |order_ids: Vec<Uuid>| DirectExecutionRequest {
+            run_id: Uuid::new_v4(),
+            task_slug: rustok_ai_order::ORDER_ANALYTICS_TASK_SLUG.to_string(),
+            task_input_json: json!(AiOrderAnalyticsTaskInput {
+                order_ids,
+                assistant_prompt: Some("Review the batch.".to_string()),
+                ..Default::default()
+            }),
+            requested_locale: None,
+            resolved_locale: "en".to_string(),
+            system_prompt: None,
+            provider_config: provider_config(),
+            provider: Arc::new(OrderAnalyticsEngine(None)),
+            stream_emitter: None,
+        };
+        let without_reader = OrderAnalyticsHandler
+            .execute(&runtime, &operator, request(vec![order_id]))
+            .await
+            .unwrap();
+        assert_eq!(
+            without_reader.metadata["order_status_context"]["errors"][0]["code"],
+            "ai_order.status_port_unavailable"
+        );
+
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let runtime = runtime.with_order_status_port(Some(Arc::new(RecordingOrderStatusPort {
+            calls: Arc::clone(&calls),
+            response: Ok(AiOrderStatusSnapshot {
+                order_id,
+                status: "pending".into(),
+                paid: false,
+                shipped: false,
+                delivered: false,
+                total_amount: Decimal::new(12_500, 2),
+            }),
+            delay: None,
+        })));
+        for invalid in [vec![Uuid::nil()], vec![order_id; 101]] {
+            assert!(matches!(
+                OrderAnalyticsHandler
+                    .execute(&runtime, &operator, request(invalid))
+                    .await,
+                Err(crate::AiError::Validation(_))
+            ));
+        }
+        assert!(calls.lock().unwrap().is_empty());
+
+        let mismatch = OrderAnalyticsHandler
+            .execute(&runtime, &operator, request(vec![order_id, Uuid::new_v4()]))
+            .await
+            .unwrap();
+        let diagnostics = &mismatch.metadata["order_status_context"];
+        assert_eq!(diagnostics["errors"][0]["code"], "ai_order.status_mismatch");
+        assert_eq!(diagnostics["snapshot_count"], 0);
+        assert!(diagnostics.get("snapshots").is_none());
+        assert_eq!(calls.lock().unwrap().len(), 2);
     }
 
     #[tokio::test]
@@ -3131,13 +3272,14 @@ mod tests {
                 delivered: false,
                 total_amount: Decimal::new(12_500, 2),
             }),
-            delay: Some(std::time::Duration::from_secs(4)),
+            // Each call would fit a per-ID timeout. Together they exceed the batch budget.
+            delay: Some(std::time::Duration::from_secs(2)),
         })));
         let request = DirectExecutionRequest {
             run_id: Uuid::new_v4(),
             task_slug: rustok_ai_order::ORDER_ANALYTICS_TASK_SLUG.to_string(),
             task_input_json: json!(AiOrderAnalyticsTaskInput {
-                order_ids: vec![order_id],
+                order_ids: vec![order_id, Uuid::new_v4()],
                 focus: Some("shipping risk".to_string()),
                 assistant_prompt: Some("Summarize the analytics.".to_string()),
                 ..Default::default()
@@ -3146,7 +3288,7 @@ mod tests {
             resolved_locale: "en".to_string(),
             system_prompt: None,
             provider_config: provider_config(),
-            provider: Arc::new(OrderAnalyticsEngine),
+            provider: Arc::new(OrderAnalyticsEngine(None)),
             stream_emitter: None,
         };
 
@@ -3169,7 +3311,10 @@ mod tests {
             result.metadata["order_status_context"]["errors"][0]["code"],
             json!("ai_order.status_port_deadline_exceeded")
         );
-        assert_eq!(calls.lock().expect("order status calls lock").len(), 1);
+        assert_eq!(result.metadata["order_status_context"]["snapshot_count"], 0);
+        let calls = calls.lock().expect("order status calls lock");
+        assert_eq!(calls.len(), 2);
+        assert!(calls[1].0.deadline_ms.unwrap() < calls[0].0.deadline_ms.unwrap());
     }
 
     #[test]

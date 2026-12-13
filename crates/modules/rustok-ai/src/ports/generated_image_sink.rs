@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 /// Trusted caller identity projected from the AI request, not the model payload.
 pub struct GeneratedImageActor<'a> {
+    pub run_id: Uuid,
     pub tenant_id: Uuid,
     pub user_id: Uuid,
     pub permissions: &'a [Permission],

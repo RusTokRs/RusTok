@@ -41,7 +41,7 @@ pub const ORDER_AI_VERTICALS: &[OrderAiVerticalDescriptor] = &[
     OrderAiVerticalDescriptor {
         task_slug: ORDER_ANALYTICS_TASK_SLUG,
         tool_name: ORDER_ANALYTICS_TOOL_NAME,
-        sensitive: false,
+        sensitive: true,
         execution_policy: ADVISORY_ORDER_POLICY,
     },
     OrderAiVerticalDescriptor {
@@ -57,14 +57,18 @@ pub fn order_ai_verticals() -> &'static [OrderAiVerticalDescriptor] {
     ORDER_AI_VERTICALS
 }
 
+/// One authoritative source for trace sensitivity, tool identity and review policy.
+pub fn order_ai_vertical(task_slug: &str) -> Option<&'static OrderAiVerticalDescriptor> {
+    order_ai_verticals()
+        .iter()
+        .find(|vertical| vertical.task_slug == task_slug)
+}
+
 /// Returns the domain-owned execution policy for an order AI vertical.
 /// Generated order output is always advisory; an owner-owned operator flow
 /// must apply any order mutation separately.
 pub fn order_ai_execution_policy(task_slug: &str) -> Option<OrderAiExecutionPolicy> {
-    order_ai_verticals()
-        .iter()
-        .find(|vertical| vertical.task_slug == task_slug)
-        .map(|vertical| vertical.execution_policy)
+    order_ai_vertical(task_slug).map(|vertical| vertical.execution_policy)
 }
 
 /// Backward-compatible entrypoint kept for composition callers. Runtime
@@ -210,8 +214,8 @@ mod tests {
             slugs,
             vec![ORDER_ANALYTICS_TASK_SLUG, ORDER_OPS_ASSISTANT_TASK_SLUG]
         );
-        assert!(order_ai_verticals()[1].sensitive);
         for vertical in order_ai_verticals() {
+            assert!(vertical.sensitive);
             assert!(vertical.execution_policy.review_required);
             assert_eq!(vertical.execution_policy.persistence, "none");
             assert_eq!(

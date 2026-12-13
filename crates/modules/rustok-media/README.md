@@ -162,11 +162,10 @@ change any profile fields.
 
 ### AI-generated images
 
-The optional AI Media Connector calls the embedded owner's
-`MediaService::upload_localized` ingress. It uses the same upload validation and
-object reconciliation as ordinary uploads. The asset, blob and initial
-translation/evidence commit in one Media DB transaction. Media has no AI
-dependency. The separate-process Media upload contract is unchanged.
+The optional AI Media binding calls `LocalizedMediaImportPort`. Media
+validates the content and commits the asset, blob, initial translation and
+operation receipt together. Retrying the same operation returns its original
+receipt. [Media ports](ports/README.md#co-located-localized-import)
 
 Upload finalization and rendition processing use per-attempt UUID fences. A
 fresh in-progress claim is not displaced; an unexpired upload can be reclaimed

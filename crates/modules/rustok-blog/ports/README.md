@@ -12,3 +12,12 @@ provenance. The default package contains only these contracts.
 See [CRATE_API.md](CRATE_API.md) for the contract and the
 [Blog implementation plan](../docs/implementation-plan.md#first-standalone-blog-capability)
 for the optional standalone profile.
+
+## Editorial drafts
+
+`BlogEditorialDraftPort` prepares draft creation or reads an editable draft and
+saves a draft with a stable command ID. The authenticated caller sets the
+tenant, user, current role, permission claims and deadline in `PortContext`.
+Set the context idempotency key to the saved command UUID. The owner checks
+the role and author scope, current draft state and revision. The operation
+provides no scheduling or publication.

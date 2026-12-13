@@ -12757,25 +12757,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rustok-ai-blog-connector"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "chrono",
- "rustok-ai",
- "rustok-api",
- "rustok-blog",
- "rustok-core",
- "rustok-outbox",
- "rustok-rbac",
- "rustok-taxonomy",
- "sea-orm",
- "sea-orm-migration",
- "tokio",
- "uuid",
-]
-
-[[package]]
 name = "rustok-ai-content"
 version = "0.1.0"
 dependencies = [
@@ -12792,26 +12773,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rustok-ai-media-connector"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "base64 0.23.1",
- "rustok-ai",
- "rustok-api",
- "rustok-core",
- "rustok-media",
- "rustok-outbox-storage",
- "rustok-storage",
- "sea-orm",
- "sea-orm-migration",
- "tempfile",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
 name = "rustok-ai-order"
 version = "0.1.0"
 dependencies = [
@@ -12822,24 +12783,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rustok-ai-order-connector"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "rust_decimal",
- "rustok-ai",
- "rustok-api",
- "rustok-core",
- "rustok-order",
- "rustok-rbac",
- "sea-orm",
- "sea-orm-migration",
- "serde_json",
- "tokio",
- "uuid",
-]
-
-[[package]]
 name = "rustok-ai-product"
 version = "0.1.0"
 dependencies = [
@@ -12847,23 +12790,6 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "uuid",
-]
-
-[[package]]
-name = "rustok-ai-product-connector"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "rustok-ai",
- "rustok-api",
- "rustok-core",
- "rustok-product",
- "rustok-product-ports",
- "sea-orm",
- "sea-orm-migration",
- "serde_json",
- "tokio",
  "uuid",
 ]
 
@@ -14284,21 +14210,19 @@ dependencies = [
  "alloy",
  "async-graphql",
  "async-trait",
+ "base64 0.23.1",
  "chrono",
  "flex",
  "hex",
  "rust_decimal",
  "rustok-accounting",
  "rustok-ai",
- "rustok-ai-blog-connector",
- "rustok-ai-media-connector",
- "rustok-ai-order-connector",
- "rustok-ai-product-connector",
  "rustok-ai-translation",
  "rustok-api",
  "rustok-auth",
  "rustok-billing",
  "rustok-blog",
+ "rustok-blog-ports",
  "rustok-brand",
  "rustok-cache",
  "rustok-calendar",
@@ -14335,6 +14259,7 @@ dependencies = [
  "rustok-marketplace-payout",
  "rustok-marketplace-seller",
  "rustok-media",
+ "rustok-media-ports",
  "rustok-messenger",
  "rustok-migrations",
  "rustok-moderation",
@@ -14344,6 +14269,7 @@ dependencies = [
  "rustok-notifications",
  "rustok-order",
  "rustok-outbox",
+ "rustok-outbox-storage",
  "rustok-page-builder",
  "rustok-pages",
  "rustok-party",
@@ -14362,6 +14288,7 @@ dependencies = [
  "rustok-security",
  "rustok-seo",
  "rustok-social-graph",
+ "rustok-storage",
  "rustok-tasks",
  "rustok-tax",
  "rustok-taxonomy",
@@ -14374,6 +14301,7 @@ dependencies = [
  "sea-orm-migration",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tokio-stream",
@@ -17288,10 +17216,6 @@ dependencies = [
  "rustok-accounting",
  "rustok-admin",
  "rustok-ai",
- "rustok-ai-blog-connector",
- "rustok-ai-media-connector",
- "rustok-ai-order-connector",
- "rustok-ai-product-connector",
  "rustok-api",
  "rustok-auth",
  "rustok-billing",

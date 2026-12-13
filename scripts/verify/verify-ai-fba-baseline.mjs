@@ -89,17 +89,17 @@ const aiOrder = verifySupportAdapter({
   planMarkers: ['AiOrderStatusReader', 'generate_summary_without_live_status']
 });
 const orderDependency = aiOrder.provider_dependencies?.[0];
-if (orderDependency?.module !== 'ai_order_connector'
+if (orderDependency?.module !== 'order'
   || orderDependency?.contract_version !== 'ai.order_status_reader.v1'
-  || orderDependency?.port !== 'AiOrderStatusReader') fail('ai-order connector dependency drift');
+  || orderDependency?.port !== 'AiOrderStatusReader') fail('ai-order binding dependency drift');
 sameSet(orderDependency.operations ?? [], ['read_order_status'], 'ai-order exposed operations');
-sameSet(orderDependency.required_profiles ?? [], ['in_process'], 'ai-order connector profiles');
+sameSet(orderDependency.required_profiles ?? [], ['in_process'], 'ai-order binding profiles');
 const orderStatusReader = read(orderDependency.source);
 hasAll(orderStatusReader, ['trait AiOrderStatusReader', 'async fn read_order_status'], 'AI order status contract');
 hasNone(orderStatusReader, ['CheckoutCompletionPort', 'complete_checkout', 'rustok_order::'], 'AI order status contract');
-const orderConnector = read(orderDependency.adapter_source);
-hasAll(orderConnector, ['InProcessOrderStatusReader', 'resolve_persisted_role_slug_on',
-  'PermissionScope::All', 'Permission::ORDERS_READ', 'SharedModuleEffectivePolicyReader'], 'Order connector owner admission');
+const orderBinding = read(orderDependency.adapter_source);
+hasAll(orderBinding, ['resolve_persisted_permissions_on', 'SharedStaticModuleSettingsReader', 'order_status_enabled', 'InProcessOrderStatusReader', 'resolve_persisted_role_slug_on',
+  'PermissionScope::All', 'Permission::ORDERS_READ', 'SharedModuleEffectivePolicyReader'], 'Order binding owner admission');
 
 const authRegistryPath = 'crates/modules/rustok-auth/contracts/auth-fba-registry.json';
 const authRegistry = json(authRegistryPath);

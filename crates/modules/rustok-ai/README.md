@@ -131,16 +131,17 @@ both the deployment-selected region and profile.
 - Support direct Alloy Script Assist jobs (`list_scripts`, `get_script`, `validate_script`, `run_script`)
   against the canonical multi-file Alloy workspace contract.
 - Support direct image generation through the AI-owned `GeneratedImageSink`
-  contract. The selected `ai_media_connector` registers the embedded Media
-  adapter; without a sink or admission, no image generation request is sent.
-  The connector requires Media create/update permissions and active module
-  policy, and Media owns asset and localized metadata persistence.
+  contract. Distribution supplies the Media binding when both owners are
+  available. The task checks tenant intent and current Media create and
+  update grants before generation and before saving the asset.
 - Enrich advisory order tasks through the AI-owned `AiOrderStatusReader`.
-  The selected `ai_order_connector` gates tenant status reads by Order
-  permission and module policy; AI has no checkout or order mutation port.
-  Unavailable enrichment supplies no protected Order facts.
+  Distribution binds it only with both owners present. Configure `order_status`
+  in AI settings. Inherited access follows the reviewed deployment default.
+  Both effective owners and tenant-wide Order read access are required.
+  [The worked example](../../../docs/modules/module-presets-plan.md#ai-order-worked-example)
+  covers refusal, missing readers and verification.
 - Support advisory catalogue enrichment and localized product copy through the
-  selected `ai_product_connector`. The bridge narrows Product projections and
+  Distribution binding. It narrows Product projections and
   write authority; Product retains its revision and idempotency checks.
 - Support direct blog-draft jobs that create or update localized drafts through `rustok-blog` /
   `PostService`.
@@ -174,9 +175,8 @@ both the deployment-selected region and profile.
 - Ships a large Leptos operator/admin UI package in `crates/modules/rustok-ai/admin`.
 - Ships a large Next.js operator/admin UI package through `apps/next-admin/packages/rustok-ai`.
 
-The optional [AI Blog connector](../rustok-ai-blog-connector/README.md) exposes the
-`blog_draft` operation only when AI, Blog and the connector are operational in
-the tenant. Generation does not publish or schedule posts, and cannot edit a
+The [AI Blog draft binding](../rustok-distribution/src/ai_blog.rs) requires
+both effective owners, current grants and tenant intent. Generation does not publish or schedule posts, and cannot edit a
 published, archived or scheduled post.
 
 ## Entry points

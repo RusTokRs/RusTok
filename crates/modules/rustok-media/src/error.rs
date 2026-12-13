@@ -84,6 +84,9 @@ pub enum MediaError {
     #[error("Invalid media object key: {0}")]
     StorageKey(#[from] rustok_storage::KeyError),
 
+    #[error(transparent)]
+    OwnerOperation(#[from] rustok_api::PortError),
+
     #[error("Database error: {0}")]
     Db(#[from] sea_orm::DbErr),
 }
@@ -114,7 +117,8 @@ impl From<MediaError> for rustok_core::Error {
             | MediaError::UploadSessionExpired(_) => Self::Validation(err.to_string()),
             MediaError::Db(db_err) => Self::Database(db_err),
             MediaError::Json(json_err) => Self::Serialization(json_err),
-            MediaError::TranslationRevisionExhausted { .. }
+            MediaError::OwnerOperation(_)
+            | MediaError::TranslationRevisionExhausted { .. }
             | MediaError::PresignedUploadUnavailable
             | MediaError::ImageProcessing(_)
             | MediaError::Storage(_)

@@ -90,7 +90,7 @@ The command:
 ### Native module connector
 
 ```bash
-cargo xtask scaffold ai_media_connector --connector ai,media --dry-run
+cargo xtask scaffold example_connector --connector blog,media --dry-run
 ```
 
 `--connector <a>,<b>` generates a normal Optional native module, with no UI,
@@ -510,6 +510,13 @@ Use `--no-bootstrap` to only prepare env files, or `--dry-run` to inspect the ac
 `xtask` does not auto-discover platform modules from `crates/`. The source of truth is the `[modules]` table in `modules.toml`.
 
 - `cargo xtask validate-manifest` validates the central composition contract for every module declared in `modules.toml`.
+  It expands local Cargo feature groups before checking the default server.
+  An automatic connector can retain its tenant preference while a compiled
+  owner is disabled. Ordinary consumers still require their dependency closure.
+  The host UI and central documentation checks use the union of the stock,
+  browser smoke, Digital Case, runtime-local and example package declarations.
+  Conflicting declarations fail validation. This inventory never changes
+  stock membership or tenant defaults.
 - `cargo xtask module validate` validates every local `source = "path"` module declared in `modules.toml`.
 - `cargo xtask module validate <slug>` validates one declared module.
 - `cargo xtask module lint <slug>` checks the native source tree, FFA packages, live Next.js package and route wiring, and any module-local CLI. Add `--cli` to require a CLI package. The scaffold command runs the same lint before publish-metadata validation unless `--skip-validate` is supplied.

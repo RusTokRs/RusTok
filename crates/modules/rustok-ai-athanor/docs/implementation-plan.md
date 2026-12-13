@@ -9,6 +9,9 @@ and [delivery plan](../../../../docs/modules/module-presets-plan.md#standalone-a
   importing the viewer into a platform admin or storefront.
 - [x] Keep the optional RAG API isolated. Preserve existing project and
   tenant identities and reject unsupported vector searches.
+- [x] Connect the local `--context` command to the AI coordinator through
+  its retrieval port. Exercise the real executable and the JSONL store.
+  Keep graph export independent and the platform dependency graph unchanged.
 - [ ] Verify the optional SurrealDB backend on an operator-provided project
   before claiming runtime support for that configuration.
 
@@ -17,9 +20,10 @@ and [delivery plan](../../../../docs/modules/module-presets-plan.md#standalone-a
 Run these commands inside `crates/modules/rustok-ai-athanor`.
 
 ```sh
-cargo test --locked -p rustok-ai-athanor --lib --test graph
-cargo test --locked -p rustok-ai-athanor --features rag --lib
+cargo test --locked -p rustok-ai-athanor --lib --test graph --test context
+cargo test --locked -p rustok-ai-athanor --features rag --lib --test graph --test context
 cargo tree --locked -p rustok-ai-athanor -e normal,build
+cargo tree --locked -p rustok-ai-athanor --features rag -e normal,build
 ```
 
 Run `python3 scripts/architecture_dependency_guard.py` from the repository

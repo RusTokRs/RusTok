@@ -1,2 +1,0 @@
-mod catalog;
-mod contract;

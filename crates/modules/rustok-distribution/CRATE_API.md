@@ -85,3 +85,11 @@ It is authored, not compiled or deployed evidence. Canonical Index materializati
 selected-only generic worker using its single shared runtime; job/checkpoint result verification
 is not a second ACK ledger. Failed-job retry/operator recovery, credentials/deployment, backend
 and full operator-client parity remain pending. No extra stock transport/UI is exposed.
+
+## Optional AI Order reader
+
+`build_runtime_extensions` rejects duplicate `SharedAiOrderStatusReaderFactory`
+values. Both features and both registry entries are necessary. Missing policy
+or settings ports yield no reader. A previous pair entry or unresolved tenant
+row blocks enrichment until a reviewed transition. No pair feature, module,
+worker or independent settings writer is registered.

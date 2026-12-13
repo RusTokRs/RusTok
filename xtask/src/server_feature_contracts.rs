@@ -52,8 +52,13 @@ pub(crate) fn validate_default_enabled_server_contract(
             manifest_path.display()
         )
     })?;
-    let server_features = load_server_module_feature_map(workspace_root)?;
-    let server_default_features = server_features.get("default").cloned().unwrap_or_default();
+    let server_manifest = workspace_root.join("apps/server/Cargo.toml");
+    let server_default_modules =
+        rustok_manifest::native_build::ServerFeatureGraph::from_cargo_toml(
+            &std::fs::read_to_string(&server_manifest)?,
+        )?
+        .effective_module_slugs(&["default".to_owned()])
+        .map_err(anyhow::Error::msg)?;
     let invalid_required_defaults = default_enabled
         .iter()
         .map(|slug| slug.trim())
@@ -85,6 +90,9 @@ pub(crate) fn validate_default_enabled_server_contract(
         .map(|slug| slug.trim())
         .filter(|slug| !slug.is_empty())
         .filter_map(|slug| manifest.modules.get(slug).map(|spec| (slug, spec)))
+        // Automatic connectors express intent even while an owner is off.
+        // The manifest validates their installed dependencies separately.
+        .filter(|(_, spec)| spec.automatic_connector != Some(true))
         .flat_map(|(slug, spec)| {
             spec.depends_on
                 .as_deref()
@@ -111,6 +119,20 @@ pub(crate) fn validate_default_enabled_server_contract(
         );
     }
 
+    for slug in &default_enabled_set {
+        if let Some(spec) = manifest
+            .modules
+            .get(*slug)
+            .filter(|spec| spec.automatic_connector == Some(true))
+        {
+            for owner in spec.depends_on.as_deref().unwrap_or_default() {
+                if !server_default_modules.contains(owner.trim()) {
+                    anyhow::bail!("default connector {slug} requires server build owner {owner}");
+                }
+            }
+        }
+    }
+
     let missing_server_defaults = default_enabled
         .iter()
         .map(|slug| slug.trim())
@@ -122,7 +144,7 @@ pub(crate) fn validate_default_enabled_server_contract(
                 .map(|spec| !spec.required)
                 .unwrap_or(false)
         })
-        .filter(|slug| !server_default_features.contains(&format!("mod-{slug}")))
+        .filter(|slug| !server_default_modules.contains(*slug))
         .map(|slug| slug.to_string())
         .collect::<Vec<_>>();
 

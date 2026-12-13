@@ -79,6 +79,39 @@ pub(crate) fn generate_registry() -> Result<()> {
     Ok(())
 }
 
+/// The hosts and registry document the union of shipped packages. This view
+/// cannot be used for feature selection, dependency closure or tenant defaults.
+fn workspace_package_inventory(manifest_path: &Path, stock: &Manifest) -> Result<Manifest> {
+    let mut inventory = Manifest {
+        schema: stock.schema,
+        app: stock.app.clone(),
+        modules: stock.modules.clone(),
+        settings: None,
+        build: None,
+    };
+    for profile in [
+        "modules.browser-smoke.toml",
+        "modules.digital-case.toml",
+        "modules.runtime-local.toml",
+        "modules.toml.example",
+    ] {
+        let composition = load_manifest_from(&manifest_path.with_file_name(profile))?;
+        rustok_manifest::validate_modules_manifest(&composition)
+            .with_context(|| format!("Invalid module composition in {profile}"))?;
+        for (slug, spec) in composition.modules {
+            if let Some(other) = inventory.modules.get(&slug) {
+                anyhow::ensure!(
+                    other == &spec,
+                    "Conflicting module declaration for '{slug}' in {profile}"
+                );
+            } else {
+                inventory.modules.insert(slug, spec);
+            }
+        }
+    }
+    Ok(inventory)
+}
+
 pub(crate) fn validate_manifest() -> Result<()> {
     println!("Validating modules.toml and rustok-module.toml...");
 
@@ -104,8 +137,9 @@ pub(crate) fn validate_manifest() -> Result<()> {
     }
 
     validate_default_enabled_server_contract(&manifest_path, &manifest)?;
-    validate_host_ui_inventory_contract(&manifest_path, &manifest)?;
-    validate_central_module_registry_inventory_contract(&manifest_path, &manifest)?;
+    let inventory = workspace_package_inventory(&manifest_path, &manifest)?;
+    validate_host_ui_inventory_contract(&manifest_path, &inventory)?;
+    validate_central_module_registry_inventory_contract(&manifest_path, &inventory)?;
     validate_server_event_runtime_contract(&manifest_path)?;
 
     let mut module_manifest_count = 0usize;
@@ -212,4 +246,29 @@ pub(crate) fn list_modules() -> Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod inventory_tests {
+    use super::*;
+
+    #[test]
+    fn workspace_inventory_keeps_dedicated_packages_out_of_stock_selection() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../modules.toml");
+        let mut stock = load_manifest_from(&path).unwrap();
+        let inventory = workspace_package_inventory(&path, &stock).unwrap();
+        assert!(inventory.settings.is_none() && inventory.build.is_none());
+        for slug in ["digital_key", "digiseller_connector"] {
+            assert!(inventory.modules.contains_key(slug));
+            assert!(!stock.modules.contains_key(slug));
+        }
+        assert!(!inventory.modules.contains_key("ai_order_connector"));
+        stock.modules.get_mut("ai").unwrap().crate_name = "other".into();
+        let error = workspace_package_inventory(&path, &stock).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("Conflicting module declaration for 'ai'")
+        );
+    }
 }

@@ -77,6 +77,9 @@ pub struct DeploymentSurfaceContract {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SettingsManifest {
+    /// Reviewed consumer defaults. A key never selects a module or grants access.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub integration_defaults: std::collections::BTreeMap<String, bool>,
     #[serde(default)]
     pub default_enabled: Vec<String>,
 }

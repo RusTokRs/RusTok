@@ -18,7 +18,7 @@ class RemovalMatrixTests(unittest.TestCase):
         self.dependencies, _ = AUDIT["catalog_contract"](self.manifest)
 
     def test_blog_and_forum_keep_taxonomy_and_remove_automatic_dependents(self):
-        for pilot, expected in (("blog", {"blog", "ai_blog_connector"}), ("forum", {"forum"})):
+        for pilot, expected in (("blog", {"blog"}), ("forum", {"forum"})):
             removed = AUDIT["removal_closure"](pilot, self.dependencies)
             self.assertEqual(removed, expected)
             snapshot = AUDIT["removal_snapshot"](self.baseline, self.manifest, removed)
@@ -35,14 +35,15 @@ class RemovalMatrixTests(unittest.TestCase):
         )
 
     def test_media_fixture_removes_real_dependents_but_preserves_other_connectors(self):
+        self.assertNotIn("ai_order_connector", self.manifest["modules"])
         removed = AUDIT["removal_closure"]("media", self.dependencies)
-        self.assertEqual(removed, {"media", "profiles", "forum", "ai_media_connector"})
+        self.assertEqual(removed, {"media", "profiles", "forum"})
         snapshot = AUDIT["removal_snapshot"](self.baseline, self.manifest, removed)
         parsed = tomllib.loads(snapshot)
         for slug in removed:
             self.assertNotIn(slug, parsed["modules"])
             self.assertNotIn(slug, parsed["settings"]["default_enabled"])
-        for slug in ("ai", "ai_blog_connector", "ai_order_connector", "ai_product_connector"):
+        for slug in ("ai", "blog", "order", "product"):
             self.assertIn(slug, parsed["modules"])
 
     def test_tree_parsing_unions_features_and_preserves_featureless_packages(self):
@@ -71,9 +72,9 @@ class RemovalMatrixTests(unittest.TestCase):
 
     def test_comparison_flags_shared_ui_and_unexpectedly_activated_connector(self):
         expected = [("server", "rustok-media"), ("admin", "rustok-media-admin"),
-                    ("server", "rustok-ai-media-connector")]
+                    ("server", "rustok-test-connector")]
         full = {"server": {"rustok-media": {"default", "migrations", "server"},
-                           "rustok-ai-media-connector": set()},
+                           "rustok-test-connector": set()},
                 "admin": {"rustok-media-admin": {"ssr"}}}
         after = {"server": {"rustok-media": {"migrations"}},
                  "admin": {"rustok-media-admin": {"ssr"}}}
@@ -84,11 +85,11 @@ class RemovalMatrixTests(unittest.TestCase):
         self.assertEqual(outcome["retained_packages"], "admin:rustok-media-admin")
         self.assertEqual(compare(full, after, expected[::2])["result"], "fully-sliced")
 
-        del full["server"]["rustok-ai-media-connector"]
-        after["server"]["rustok-ai-media-connector"] = set()
+        del full["server"]["rustok-test-connector"]
+        after["server"]["rustok-test-connector"] = set()
         outcome = compare(full, after, expected)
         self.assertEqual(outcome["result"], "unexpectedly-linked")
-        self.assertEqual(outcome["unexpectedly_linked_packages"], "server:rustok-ai-media-connector")
+        self.assertEqual(outcome["unexpectedly_linked_packages"], "server:rustok-test-connector")
 
     def test_only_selector_composition_mismatch_becomes_a_reportable_blocker(self):
         run = AUDIT["server_features"]

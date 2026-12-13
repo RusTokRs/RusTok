@@ -4,6 +4,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { cargoFeatureGraph } from "../ci/modules-manifest-features.mjs";
 import { fileURLToPath } from "node:url";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
@@ -405,8 +406,19 @@ for (const marker of ["body_format", "bodyFormat", "raw_body", "rawWarning", "rt
   assertNotContains(model, marker, `${modelPath}: canonical rich-text admin model must not expose legacy format state (${marker})`);
   assertNotContains(uiBoundary, marker, `${uiPath}: canonical rich-text admin UI must not expose legacy format state (${marker})`);
 }
-for (const feature of ["rustok-blog-admin/csr", "rustok-blog-admin/hydrate", "rustok-blog-admin/ssr"]) {
-  assertContains(hostCargo, feature, `${hostCargoPath}: host must propagate the blog admin ${feature.split("/")[1]} feature`);
+const features = cargoFeatureGraph(hostCargo);
+const dependency = hostCargo.match(/^rustok-blog-admin\s*=\s*\{([^}]+)\}/m)?.[1];
+if (!/\boptional\s*=\s*true\b/.test(dependency ?? "") ||
+    !features.get("ui-blog")?.includes("dep:rustok-blog-admin")) {
+  fail(`${hostCargoPath}: ui-blog must select an optional rustok-blog-admin dependency`);
+}
+for (const mode of ["csr", "hydrate", "ssr"]) {
+  const edges = features.get(mode) ?? [];
+  if (!edges.includes(`rustok-blog-admin?/${mode}`) ||
+      edges.some((edge) => edge.startsWith("rustok-blog-admin/") ||
+        ["dep:rustok-blog-admin", "ui-blog"].includes(edge))) {
+    fail(`${hostCargoPath}: ${mode} must forward the matching optional Blog mode without selecting Blog`);
+  }
 }
 
 for (const marker of [

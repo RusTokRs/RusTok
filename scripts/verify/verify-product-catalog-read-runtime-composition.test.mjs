@@ -141,7 +141,7 @@ preserves_host_selected_external_product_catalog_runtime
 ProductCatalogReadProfile::External
 ${directMarketplace} ${directAi}`,
   );
-  write(root, "crates/modules/rustok-ai-product-connector/src/integrations/mod.rs", "shared_get::<ProductCatalogReadRuntime>() read.read_port()");
+  write(root, "crates/modules/rustok-distribution/src/ai_product.rs", "shared_get::<ProductCatalogReadRuntime>() read.read_port()");
   write(
     root,
     "crates/modules/rustok-product/contracts/product-fba-registry.json",

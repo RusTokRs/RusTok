@@ -104,6 +104,9 @@ fn default_module_runtime() -> String {
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, Default)]
 pub struct Settings {
+    /// Reviewed consumer defaults. A key never selects a module or grants access.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub integration_defaults: std::collections::BTreeMap<String, bool>,
     #[serde(default)]
     pub default_enabled: Option<Vec<String>>,
 }

@@ -1208,11 +1208,10 @@ backend failure is fail-closed. The retained no-compile harness is
 `graphql_rate_limit` leaf gate in the Blog FBA test chain; mounted Redis
 execution remains maintainer-owned.
 
-### AI Blog connector boundary
+### AI Blog draft binding
 
-The [AI Blog connector](../../rustok-ai-blog-connector/README.md) is the
-only adapter from the AI-owned draft port to Blog. It adapts generated plain
-text with Blog's `article_document_from_plain_text`. Blog creates with
+Distribution binds the AI draft port to Blog's public editorial draft port.
+Blog adapts the generated text with `article_document_from_plain_text`. Blog creates with
 `publish: false`, and owns the revision- and state-checked update of unscheduled
 editorial drafts. AI does not depend on the Blog crate.
 Source evidence is recorded in

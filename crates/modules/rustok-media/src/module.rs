@@ -40,6 +40,16 @@ impl RusToKModule for MediaModule {
         HealthStatus::Healthy
     }
 
+    fn register_runtime_extensions(
+        &self,
+        extensions: &mut rustok_core::ModuleRuntimeExtensions,
+    ) -> rustok_core::Result<()> {
+        extensions.insert(crate::ports::LocalizedMediaImportFactory(
+            crate::ports::make_localized_import,
+        ));
+        Ok(())
+    }
+
     fn permissions(&self) -> Vec<Permission> {
         vec![
             Permission::new(Resource::Media, Action::Create),

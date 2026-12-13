@@ -5,6 +5,21 @@
 //! HTTP routing remains in `apps/server`; command providers remain in their
 //! module-local CLI adapters.
 
+#[cfg(all(feature = "mod-ai", feature = "mod-order"))]
+mod ai_order;
+#[cfg(all(
+    feature = "mod-ai",
+    any(feature = "mod-blog", feature = "mod-media", feature = "mod-product")
+))]
+mod ai_integration;
+#[cfg(all(feature = "mod-ai", feature = "mod-blog"))]
+mod ai_blog;
+#[cfg(all(feature = "mod-ai", feature = "mod-product"))]
+mod ai_product;
+#[cfg(all(feature = "mod-ai", feature = "mod-media"))]
+mod ai_media;
+#[cfg(all(test, feature = "mod-ai", feature = "mod-order"))]
+mod ai_order_tests;
 mod channel_index;
 #[cfg(all(feature = "mod-digital_key", feature = "mod-accounting"))]
 mod digital_key_accounting;
@@ -88,6 +103,22 @@ pub fn build_runtime_extensions(
 ) -> rustok_core::Result<ModuleRuntimeExtensions> {
     let mut extensions = registry.build_runtime_extensions()?;
     register_runtime_bridges(&mut extensions)?;
+    #[cfg(all(feature = "mod-ai", feature = "mod-order"))]
+    if registry.contains("ai") && registry.contains("order") {
+        ai_order::register(&mut extensions)?;
+    }
+    #[cfg(all(feature = "mod-ai", feature = "mod-blog"))]
+    if registry.contains("ai") && registry.contains("blog") {
+        ai_blog::register(&mut extensions)?;
+    }
+    #[cfg(all(feature = "mod-ai", feature = "mod-product"))]
+    if registry.contains("ai") && registry.contains("product") {
+        ai_product::register(&mut extensions)?;
+    }
+    #[cfg(all(feature = "mod-ai", feature = "mod-media"))]
+    if registry.contains("ai") && registry.contains("media") {
+        ai_media::register(&mut extensions)?;
+    }
     #[cfg(all(feature = "mod-digital_key", feature = "mod-accounting"))]
     if registry.contains("digital_key") && registry.contains("accounting") {
         extensions.insert(rustok_digital_key::integrations::StockPostingPortFactory(
@@ -293,14 +324,6 @@ pub fn build_registry() -> ModuleRegistry {
     let registry = registry.register(rustok_digital_key::DigitalKeyModule);
     #[cfg(feature = "mod-digiseller_connector")]
     let registry = registry.register(rustok_digiseller_connector::DigisellerConnectorModule);
-    #[cfg(feature = "mod-ai_media_connector")]
-    let registry = registry.register(rustok_ai_media_connector::AiMediaConnectorModule);
-    #[cfg(feature = "mod-ai_order_connector")]
-    let registry = registry.register(rustok_ai_order_connector::AiOrderConnectorModule);
-    #[cfg(feature = "mod-ai_product_connector")]
-    let registry = registry.register(rustok_ai_product_connector::AiProductConnectorModule);
-    #[cfg(feature = "mod-ai_blog_connector")]
-    let registry = registry.register(rustok_ai_blog_connector::AiBlogConnectorModule);
     generated_promotions::register_promoted_modules(registry)
 }
 

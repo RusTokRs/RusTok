@@ -38,6 +38,7 @@ graph TD
         CORE_SEARCH["search (rustok-search)"]
         CORE_OUTBOX["outbox (rustok-outbox)"]
         CORE_EVENTS["events (rustok-events-module)"]
+        CORE_IGGY_CONNECTOR["iggy_connector (rustok-iggy-connector)"]
         CORE_TENANT["tenant (rustok-tenant)"]
         CORE_RBAC["rbac (rustok-rbac)"]
         CORE_TRANSLATION["translation (rustok-translation)"]
@@ -96,15 +97,10 @@ graph TD
         OPT_CALLS["calls"]
         OPT_CALENDAR["calendar"]
         OPT_TASKS["tasks"]
-        OPT_AI_MEDIA_CONNECTOR["ai_media_connector"]
-        OPT_AI_ORDER_CONNECTOR["ai_order_connector"]
-        OPT_AI_PRODUCT_CONNECTOR["ai_product_connector"]
-        OPT_AI_BLOG_CONNECTOR["ai_blog_connector"]
     end
 
     subgraph Extensions["Capability extensions (runtime = \"extension\")"]
         EXT_AI["ai (rustok-ai)"]
-        EXT_IGGY_CONNECTOR["iggy_connector (rustok-iggy-connector)"]
     end
 
     subgraph Foundations["Platform foundation & shared libraries"]

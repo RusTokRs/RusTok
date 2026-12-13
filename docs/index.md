@@ -229,6 +229,8 @@ RusToK provides a sandboxed, extensible module runtime supporting native Rust cr
 - [ADR: Effective module policy decision](../DECISIONS/2026-07-22-effective-module-policy-decision.md)
 - [ADR: Static promotion review boundary](../DECISIONS/2026-07-22-static-promotion-review-boundary.md)
 - [ADR: Durable artifact-data snapshot and guarded restore](../DECISIONS/2026-07-22-artifact-data-snapshot-restore.md)
+- [ADR for AI bindings to Blog, Product and Media](../DECISIONS/2026-12-12-ai-owner-bindings.md)
+- [ADR: Optional AI Order status binding](../DECISIONS/2026-12-12-ai-order-status-binding.md)
 - [ADR: Dedicated Athanor build](../DECISIONS/2026-12-12-standalone-athanor-build.md)
 - [ADR: Repository connector module with GitHub as the first provider](../DECISIONS/2026-07-18-repository-connector-module-github-first.md)
 - [ADR: Direct object-store runtime and owner-local lifecycle](../DECISIONS/2026-07-22-direct-object-store-runtime-owner-local-lifecycle.md) — canonical object keys with a portable `<instance-root>/storage` Local mapping or an external S3-compatible provider
@@ -244,10 +246,11 @@ RusToK provides a sandboxed, extensible module runtime supporting native Rust cr
 - [Platform Diagram](./architecture/diagram.md)
 - [Backend Module Guides](./backend/README.md) - target backend module architecture, implementation and verification for `rustok-runtime`, `rustok-web`, `rustok-fba` and `rustok-cli-core`
 - [Database](./architecture/database.md) — live DB/i18n storage contract: `base + translations + optional bodies`, `VARCHAR(32)` locale storage, `tenant_locales` policy layer, `flex` standalone schema translations, shared attached localized Flex values, live donor paths for `user`, `product`, `order`, and `topic`, and the generic Index JSONB migration foundation
-- [`rustok-index` documentation](../crates/modules/rustok-index/docs/README.md) — generic schema/query core, accepted JSONB storage model, M3 migration foundation, atomic mutation persistence, and live implementation plan
+- [`rustok-index` documentation](../crates/modules/rustok-index/docs/README.md) — structured catalog reads, optional materialized storage and recovery
 - [ADR: Index PostgreSQL storage model](../DECISIONS/2026-07-24-index-storage-layout.md) — evidence-backed JSONB entity envelope, independent links, source-version rules, and migration/rollback strategy
 - [ADR: Distribution Index owner read contracts](../DECISIONS/2026-11-08-distribution-index-owner-read-contracts.md) — owner-defined PostgreSQL read projections composed by Distribution
-- [ADR for Query Graph inside Index](../DECISIONS/2026-12-03-index-query-graph.md) and [delivery plan](../crates/modules/rustok-index/docs/implementation-plan.md#query-graph-delivery) — select a read strategy for each supported operation and deployment, starting with the Product catalog
+- [ADR for Query Graph inside Index](../DECISIONS/2026-12-03-index-query-graph.md) and [delivery plan](../crates/modules/rustok-index/docs/implementation-plan.md#query-graph-delivery) — Direct catalog reads, shared PostgreSQL joins, bounded federation and selective materialization
+- [Catalog Search migration](../crates/modules/rustok-search/docs/implementation-plan.md#catalog-search-without-retired-index-tables) — remove dependencies on retired Index tables and verify ranked facets on a clean database
 - [Hybrid Installer ADR](../DECISIONS/2026-04-26-hybrid-installer-architecture.md) — installer-core/CLI/web wizard layering, PostgreSQL production policy, explicit separation of build composition, schema composition and tenant enablement
 - [Axum Runtime and Operations CLI Boundary](../DECISIONS/2026-07-02-axum-runtime-and-ops-cli-boundary.md)
 - [ADR: Installer Topology Composition Identity](../DECISIONS/2026-07-12-installer-topology-composition-identity.md) — operator-selected portable instance placement, trusted distribution identity, installer topology ownership, and one role-bundle deployment request without per-role release heads

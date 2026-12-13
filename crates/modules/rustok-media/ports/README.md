@@ -9,3 +9,11 @@ Canonical Fluid Backend Architecture (FBA) ports, DTOs, errors, and optional gRP
 - Pure DTOs, descriptors, and admission contracts with zero database or ORM dependencies.
 - Optional gRPC client (`grpc-client`) and server (`grpc-server`) transport adapters backed by Protobuf wire contracts.
 
+## Co-located localized import
+
+`LocalizedMediaImportPort` imports an existing bounded binary body and its
+initial translation. The authenticated caller supplies tenant binding,
+Media create and update claims, a deadline and a stable idempotency key.
+Retry the same request with the same key to recover the committed asset and
+translation. Media rejects a different fingerprint under the same key.
+Remote users upload through the streaming or presigned transport.

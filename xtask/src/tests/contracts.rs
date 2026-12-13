@@ -1453,6 +1453,27 @@ fn validate_module_server_registry_contract_rejects_server_feature_dependency_dr
 }
 
 #[test]
+fn validate_default_enabled_server_contract_accepts_stock_without_ai_pair_packages() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../modules.toml");
+    let manifest = rustok_manifest::load_modules_manifest(&path).unwrap();
+    validate_default_enabled_server_contract(&path, &manifest).unwrap();
+}
+
+#[test]
+fn validate_default_enabled_server_contract_rejects_missing_connector_build_owner() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut manifest = rustok_manifest::load_modules_manifest(root.join("modules.toml")).unwrap();
+    let mut connector = manifest.modules["blog"].clone();
+    connector.automatic_connector = Some(true);
+    connector.depends_on = Some(vec!["ai".into(), "absent_owner".into()]);
+    manifest.modules.insert("fixture_connector".into(), connector);
+    manifest.settings.as_mut().unwrap().default_enabled.as_mut().unwrap().push("fixture_connector".into());
+    let error = validate_default_enabled_server_contract(&root.join("modules.toml"), &manifest)
+        .unwrap_err();
+    assert!(error.to_string().contains("requires server build owner absent_owner"));
+}
+
+#[test]
 fn validate_default_enabled_server_contract_rejects_missing_server_default_feature() {
     let base = env::temp_dir().join(format!(
         "xtask-default-enabled-missing-{}",
@@ -1514,6 +1535,7 @@ fn validate_default_enabled_server_contract_rejects_missing_server_default_featu
         ]),
         settings: Some(super::Settings {
             default_enabled: Some(vec!["content".to_string(), "pages".to_string()]),
+            ..Default::default()
         }),
     };
 
@@ -1575,6 +1597,7 @@ fn validate_default_enabled_server_contract_rejects_required_module_in_default_e
         )]),
         settings: Some(super::Settings {
             default_enabled: Some(vec!["channel".to_string()]),
+            ..Default::default()
         }),
     };
 
@@ -1652,6 +1675,7 @@ fn validate_default_enabled_server_contract_accepts_present_server_default_featu
         ]),
         settings: Some(super::Settings {
             default_enabled: Some(vec!["content".to_string(), "pages".to_string()]),
+            ..Default::default()
         }),
     };
 
@@ -1727,6 +1751,7 @@ fn validate_default_enabled_server_contract_rejects_missing_optional_dependency_
         ]),
         settings: Some(super::Settings {
             default_enabled: Some(vec!["blog".to_string()]),
+            ..Default::default()
         }),
     };
 
@@ -1949,6 +1974,15 @@ fn validate_host_ui_inventory_contract_rejects_orphan_feature_entry_for_declared
             .to_string()
             .contains("feature 'ssr' references 'rustok-demo-admin/ssr'")
     );
+
+    std::fs::write(
+        admin_dir.join("Cargo.toml"),
+        "[features]\ncsr = [\"rustok-demo-admin?/csr\"]\n[dependencies]\n",
+    )
+    .unwrap();
+    let error = validate_host_ui_inventory_contract(&manifest_path, &manifest)
+        .expect_err("weak forwarding requires the declared dependency too");
+    assert!(error.to_string().contains("feature 'csr' references 'rustok-demo-admin?/csr'"));
 
     let _ = std::fs::remove_file(admin_dir.join("Cargo.toml"));
     let _ = std::fs::remove_file(storefront_dir.join("Cargo.toml"));
@@ -2587,6 +2621,25 @@ fn validate_module_permission_contract_rejects_missing_minimum_runtime_permissio
     let _ = std::fs::remove_file(src_dir.join("lib.rs"));
     let _ = std::fs::remove_dir(&src_dir);
     let _ = std::fs::remove_dir(&base);
+}
+
+#[test]
+fn validate_module_event_listener_contract_requires_the_workflow_event_bus() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/modules/rustok-workflow");
+    validate_module_event_listener_contract("workflow", &root).unwrap();
+
+    let base = env::temp_dir().join(format!("xtask-workflow-bus-{}", std::process::id()));
+    std::fs::create_dir_all(base.join("src")).unwrap();
+    std::fs::write(
+        base.join("src/lib.rs"),
+        "fn register_event_listeners() { registry.register(WorkflowTriggerHandler::new(db)); }",
+    )
+    .unwrap();
+    let error = validate_module_event_listener_contract("workflow", &base).unwrap_err();
+    assert!(error.to_string().contains("with_event_bus"));
+    std::fs::remove_file(base.join("src/lib.rs")).unwrap();
+    std::fs::remove_dir(base.join("src")).unwrap();
+    std::fs::remove_dir(base).unwrap();
 }
 
 #[test]

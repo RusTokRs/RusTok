@@ -358,6 +358,10 @@ pub fn enforce_task_permissions(
         }
     }
 
+    if rustok_ai_order::order_ai_vertical(&task_profile.slug).is_some() {
+        ensure_permission(operator, Permission::AI_TASKS_TEXT_RUN)?;
+    }
+
     if task_profile.slug == "alloy_code" {
         ensure_permission(operator, Permission::AI_TASKS_CODE_RUN)?;
         ensure_permission(operator, Permission::AI_TASKS_ALLOY_RUN)?;

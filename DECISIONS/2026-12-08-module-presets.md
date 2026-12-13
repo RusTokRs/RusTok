@@ -6,7 +6,7 @@
 - Owners: rustok-modules, rustok-manifest, rustok-installer, rustok-distribution, platform UI hosts
 - Extends: [Module composition is the manifest](./2026-11-12-module-composition-is-the-manifest.md), [Installer topology composition identity](./2026-07-12-installer-topology-composition-identity.md)
 - Supersedes: The deployment-extension classification and permanent non-toggleability exception for AI/Iggy in [Core and Optional](./2026-02-19-module-kind-core-vs-optional.md) (partial; existing runtime behavior remains until safe cutover)
-- Superseded by: None
+- Superseded by: [Optional AI Order status binding](./2026-12-12-ai-order-status-binding.md) for Order status and [AI owner bindings](./2026-12-12-ai-owner-bindings.md) for Blog, Product and Media
 
 ## Context
 
@@ -55,7 +55,7 @@ connector hooks, create or clear overrides, or disable ordinary dependents.
 An enabled ordinary dependent of the owner or of a connector that would lose
 availability still blocks the owner toggle. The Modules owner applies both
 rules; the connector still authorizes each request before any provider call.
-The native AI connectors for Media, Blog, Product and Order use this contract.
+Media, Blog and Product retain this contract. [Order status](./2026-12-12-ai-order-status-binding.md) now uses an optional read binding.
 Custom profiles keep control of their tenant defaults.
 
 ## Invariants

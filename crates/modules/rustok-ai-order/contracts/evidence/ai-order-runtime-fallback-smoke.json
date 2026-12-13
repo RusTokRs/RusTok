@@ -7,9 +7,9 @@
   "degraded_mode": "generate_summary_without_live_status",
   "cases": [
     {
-      "provider": "ai_order_connector",
+      "provider": "order",
       "operation": "read_order_status",
-      "expected_behavior": "the connector-provided AiOrderStatusReader receives and enforces a three-second read deadline; typed unavailable and deadline-exceeded errors become degraded context while analytics and operations output remain review-only and never persist order data"
+      "expected_behavior": "AI enforces one three-second deadline across the batch through the distribution-provided AiOrderStatusReader. Failed reads discard the batch. Diagnostics omit snapshots and both tasks remain advisory."
     }
   ]
 }

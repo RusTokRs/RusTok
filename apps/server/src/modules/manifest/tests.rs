@@ -428,54 +428,21 @@ fn blog_install_selection_controls_native_and_leptos_build_features() {
 
 #[test]
 #[serial]
-fn blog_connector_round_trip_is_visible_without_tenant_activation() {
+fn blog_owner_round_trip_preserves_ai_integration_default() {
     let mut manifest = ManifestManager::load().unwrap();
-    let connector = "ai_blog_connector";
-    assert!(manifest.modules.contains_key("ai"));
-    assert!(manifest.modules.contains_key(connector));
-
+    let defaults = manifest.settings.clone();
     let removal = ManifestManager::preview_uninstall_dependencies(&manifest, "blog").unwrap();
-    assert_eq!(removal.removed_connectors, [connector]);
-    assert!(removal.blocking_dependents.is_empty());
-    assert!(removal.added_connectors.is_empty());
+    assert!(removal.removed_connectors.is_empty() && removal.blocking_dependents.is_empty());
     ManifestManager::uninstall_module(&mut manifest, "blog").unwrap();
     ManifestManager::validate_candidate_build_selection(&manifest).unwrap();
-    assert!(manifest.modules.contains_key("ai"));
-    assert!(!manifest.modules.contains_key(connector));
-    assert!(
-        !ManifestManager::build_execution_plan(&manifest)
-            .cargo_features
-            .iter()
-            .any(|feature| feature == "mod-ai_blog_connector")
-    );
-
-    let defaults_before = manifest
-        .settings
-        .default_enabled
-        .iter()
-        .cloned()
-        .collect::<BTreeSet<_>>();
+    assert!(manifest.modules.contains_key("ai") && !manifest.modules.contains_key("blog"));
     let addition = ManifestManager::preview_install_dependencies(&manifest, "blog").unwrap();
-    assert_eq!(addition.added_connectors, [connector]);
-    assert!(addition.missing_dependencies.is_empty());
-    assert!(addition.removed_connectors.is_empty());
+    assert!(addition.added_connectors.is_empty() && addition.missing_dependencies.is_empty());
     ManifestManager::install_builtin_module(&mut manifest, "blog", None).unwrap();
     ManifestManager::validate_candidate_build_selection(&manifest).unwrap();
-    assert_eq!(manifest.modules[connector].depends_on, ["ai", "blog"]);
-    assert!(
-        ManifestManager::build_execution_plan(&manifest)
-            .cargo_features
-            .iter()
-            .any(|feature| feature == "mod-ai_blog_connector")
-    );
-    assert_eq!(
-        manifest
-            .settings
-            .default_enabled
-            .into_iter()
-            .collect::<BTreeSet<_>>(),
-        defaults_before
-    );
+    assert!(!manifest.modules.contains_key("ai_blog_connector"));
+    assert_eq!(manifest.settings.integration_defaults, defaults.integration_defaults);
+    assert_eq!(manifest.settings.default_enabled, defaults.default_enabled);
 }
 
 #[test]

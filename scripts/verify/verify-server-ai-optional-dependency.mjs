@@ -15,7 +15,7 @@ const distributionCargo = read('crates/modules/rustok-distribution/Cargo.toml');
 const distributionSource = read('crates/modules/rustok-distribution/src/lib.rs');
 const commerceCargo = read('crates/modules/rustok-commerce/Cargo.toml');
 const aiCargo = read('crates/modules/rustok-ai/Cargo.toml');
-const orderConnectorSource = read('crates/modules/rustok-ai-order-connector/src/module.rs');
+const orderBinding = read('crates/modules/rustok-distribution/src/ai_order.rs');
 const providerRuntime = read('apps/server/src/services/commerce_provider_runtime.rs');
 const evidence = JSON.parse(
   read('crates/modules/rustok-commerce/contracts/evidence/server-ai-optional-dependency-source.json'),
@@ -63,30 +63,32 @@ if (commerceAiDependency) {
   failures.push(`Commerce crate must not depend on AI: ${commerceAiDependency.trim()}`);
 }
 
-const serverOrderConnector = lineStartingWith(serverCargo, 'mod-ai_order_connector =', 'server connector feature');
-const distributionOrderConnector = lineStartingWith(distributionCargo, 'mod-ai_order_connector =', 'distribution connector feature');
-for (const feature of ['"mod-ai"', '"mod-order"']) {
-  requireText(serverOrderConnector, feature, 'server Order connector owners');
-  requireText(distributionOrderConnector, feature, 'distribution Order connector owners');
+for (const manifest of [read('Cargo.toml'), serverCargo, distributionCargo, read('crates/utils/rustok-cli-registry/Cargo.toml')]) {
+  forbidText(manifest, 'mod-ai_order_connector', 'retired Order feature');
+  forbidText(manifest, 'rustok-ai-order-connector', 'retired Order package');
 }
-requireText(serverOrderConnector, 'rustok-distribution/mod-ai_order_connector', 'server connector delegation');
-requireText(distributionSource, '#[cfg(feature = "mod-ai_order_connector")]', 'distribution Order connector registration gate');
-requireText(distributionSource, 'registry.register(rustok_ai_order_connector::AiOrderConnectorModule)', 'distribution Order connector registration');
-requireText(orderConnectorSource, 'SharedAiOrderStatusReaderFactory', 'Order connector installs read-only factory');
+requireText(distributionSource, '#[cfg(all(feature = "mod-ai", feature = "mod-order"))]', 'joint AI and Order feature gate');
+requireText(distributionSource, 'registry.contains("ai") && registry.contains("order")', 'both Order binding owners registered');
+requireText(distributionSource, 'ai_order::register(&mut extensions)?', 'Order binding registration');
+requireText(orderBinding, 'SharedAiOrderStatusReaderFactory', 'Order binding installs read-only factory');
 forbidText(providerRuntime, 'SharedAiOrderStatusPort', 'removed server Order checkout binding');
 forbidText(aiCargo, 'rustok-order =', 'AI directly depending on Order');
 forbidText(aiCargo, 'dep:rustok-order', 'AI directly selecting Order');
 
-const serverProductConnector = lineStartingWith(serverCargo, 'mod-ai_product_connector =', 'server Product connector feature');
-const distributionProductConnector = lineStartingWith(distributionCargo, 'mod-ai_product_connector =', 'distribution Product connector feature');
-for (const feature of ['"mod-ai"', '"mod-product"']) {
-  requireText(serverProductConnector, feature, 'server Product connector owners');
-  requireText(distributionProductConnector, feature, 'distribution Product connector owners');
+for (const [owner, factory] of [
+  ['blog', 'SharedAiBlogDraftFactory'],
+  ['product', 'SharedAiProductCatalogFactory'],
+  ['media', 'SharedGeneratedImageSinkFactory']
+]) {
+  for (const manifest of [read('Cargo.toml'), serverCargo, distributionCargo, read('crates/utils/rustok-cli-registry/Cargo.toml')]) {
+    forbidText(manifest, `mod-ai_${owner}_connector`, 'retired AI pair feature');
+    forbidText(manifest, `rustok-ai-${owner}-connector`, 'retired AI pair package');
+  }
+  requireText(distributionSource, `#[cfg(all(feature = "mod-ai", feature = "mod-${owner}"))]`, 'joint owner feature gate');
+  requireText(distributionSource, `registry.contains("ai") && registry.contains("${owner}")`, 'both owners registered');
+  requireText(distributionSource, `ai_${owner}::register(&mut extensions)?`, 'owner binding registration');
+  requireText(read(`crates/modules/rustok-distribution/src/ai_${owner}.rs`), factory, 'owner binding publishes factory');
 }
-requireText(serverProductConnector, 'rustok-distribution/mod-ai_product_connector', 'server Product connector delegation');
-requireText(distributionSource, '#[cfg(feature = "mod-ai_product_connector")]', 'distribution Product connector gate');
-requireText(distributionSource, 'registry.register(rustok_ai_product_connector::AiProductConnectorModule)', 'distribution Product connector registration');
-requireText(read('crates/modules/rustok-ai-product-connector/src/module.rs'), 'SharedAiProductCatalogFactory', 'Product connector publishes its factory');
 forbidText(providerRuntime, 'SharedAiProductCatalog', 'removed server AI Product binding');
 forbidText(aiCargo, 'dep:rustok-product-ports', 'AI directly selecting Product ports');
 

@@ -11,10 +11,10 @@
 ## Domain Collaborations
 - Collaborates with `rustok-ai-content`, `rustok-ai-order`, `rustok-ai-product`, and `rustok-ai-media` for vertical AI tasks.
 - Collaborates with `rustok-ai-admin` as a registered admin module package.
-- Product tasks use the Product connector. Blog drafting uses the optional AI
-  Blog draft port; the connector alone adapts it to Blog. When unavailable,
-  saved Blog tasks fail closed without generic provider fallback. Existing
-  posts must be unscheduled drafts; Blog owns version and publication checks.
+- Distribution wires the optional Blog, Product and Media factories. A
+  saved write task requires its direct handler and writer before dispatch.
+  Blog edits require an unscheduled draft at the expected revision. Product
+  copy uses the selected command authority. Media owns image storage.
 ## Public surface
 - `pub mod module`: Native module definition (`AiModule`).
 - `pub mod agent`: Agent descriptor catalog, stage statuses, and principals (`AgentCatalog`, `AgentDescriptor`, `AgentKind`, `AgentPrincipal`).
@@ -44,3 +44,11 @@
 ### Errors / Failure Codes
 - Provider failures, egress denials, and schema validation errors produce typed `AiError` variants.
 
+## Optional Order status
+
+`order_status_reader::order_status_enabled` resolves the AI setting against
+`ORDER_STATUS_DEFAULT` in the active composition. It returns an error on
+malformed intent. The existing `SharedAiOrderStatusReaderFactory` is optional.
+Only a complete, authorized batch reaches structured provider input.
+Run diagnostics contain the source, count, deadline and sanitized errors.
+Model output remains sensitive and requires human review.

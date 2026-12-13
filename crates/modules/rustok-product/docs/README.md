@@ -57,6 +57,10 @@ characters before writing.
   PostgreSQL statement timeouts; a cancelled read returns a retryable timeout instead
   of a partial page. Tag names are resolved after commit with the remaining budget.
   See [the M7 verification boundary](../../rustok-index/docs/m7-product-storefront-parity-gate.md#product-owner-sql-cancellation).
+  The [planned shared PostgreSQL comparison](../../rustok-index/docs/implementation-plan.md#shared-postgresql-joins)
+  must preserve this typed result and owner visibility. Current sorting uses
+  publication or creation time. The [same-variant price example](../../rustok-index/docs/implementation-plan.md#one-product-one-matching-variant)
+  is a proposed test case outside the public sort contract.
 - Storefront catalog filters, sorting, and pagination are carried together in
   `StorefrontProductListQuery`; transports construct this owner query instead
   of passing page controls as an independent positional service contract.

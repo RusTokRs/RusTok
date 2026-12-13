@@ -72,11 +72,13 @@ if (
 
 const ai = 'crates/modules/rustok-ai';
 const blog = 'crates/modules/rustok-blog';
-const connector = 'crates/modules/rustok-ai-blog-connector';
+const distribution = 'crates/modules/rustok-distribution';
 const expectedSources = {
   ai_handler: `${ai}/src/direct.rs`,
-  connector_writer: `${connector}/src/integrations/mod.rs`,
-  blog_writer: `${blog}/src/services/post/commands.rs`,
+  distribution_binding: `${distribution}/src/ai_blog.rs`,
+  blog_editorial_port: `${blog}/src/ports/editorial_draft.rs`,
+  blog_writer: `${blog}/src/services/post/commands/editorial.rs`,
+  blog_guards: `${blog}/src/services/post/commands.rs`,
 };
 for (const [key, sourcePath] of Object.entries(expectedSources)) {
   const descriptor = evidence.sources?.[key];
@@ -93,8 +95,8 @@ for (const [key, sourcePath] of Object.entries(expectedSources)) {
     assertNotContains(source, marker, sourcePath);
   }
 }
-if (evidence.runtime_test !== `${connector}/src/tests/draft.rs`) fail('runtime test path drift');
-assertExists(`${connector}/src/tests/draft.rs`);
+if (evidence.runtime_test !== `${distribution}/src/ai_blog_tests.rs`) fail('runtime test path drift');
+assertExists(`${distribution}/src/ai_blog_tests.rs`);
 if (existsSync(repoPath(`${ai}/src/rustok_blog.rs`))) fail('obsolete AI Blog owner shim');
 assertNotContains(readRepo(`${ai}/Cargo.toml`), 'rustok-blog', 'AI dependency manifest');
 assertNotContains(readRepo(`${blog}/Cargo.toml`), 'rustok-ai', 'Blog dependency manifest');
@@ -150,7 +152,7 @@ for (const marker of [
   evidencePath,
   'scripts/verify/verify-blog-ai-richtext-boundary.mjs',
   'scripts/verify/verify-blog-ai-richtext-boundary.test.mjs',
-  'AI Blog connector boundary',
+  'AI Blog draft binding',
   '35.',
 ]) {
   assertContains(plan, marker, `${planPath}: audited AI richtext plan`);

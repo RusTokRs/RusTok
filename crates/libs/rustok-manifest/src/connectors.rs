@@ -107,30 +107,30 @@ mod tests {
                 vec!["ai".into(), "media".into()],
             ),
             (
-                "ai_order_connector".into(),
-                vec!["ai".into(), "order".into()],
+                "ai_blog_connector".into(),
+                vec!["ai".into(), "blog".into()],
             ),
         ]);
-        let both = reconcile(&rules, &set(&["ai", "media", "order"])).unwrap();
-        assert_eq!(both.add, set(&["ai_media_connector", "ai_order_connector"]));
+        let both = reconcile(&rules, &set(&["ai", "media", "blog"])).unwrap();
+        assert_eq!(both.add, set(&["ai_media_connector", "ai_blog_connector"]));
 
-        let order_removed = reconcile(
+        let blog_removed = reconcile(
             &rules,
-            &set(&["ai", "media", "ai_media_connector", "ai_order_connector"]),
+            &set(&["ai", "media", "ai_media_connector", "ai_blog_connector"]),
         )
         .unwrap();
-        assert!(order_removed.add.is_empty());
-        assert_eq!(order_removed.remove, set(&["ai_order_connector"]));
+        assert!(blog_removed.add.is_empty());
+        assert_eq!(blog_removed.remove, set(&["ai_blog_connector"]));
 
         let ai_removed = reconcile(
             &rules,
-            &set(&["media", "order", "ai_media_connector", "ai_order_connector"]),
+            &set(&["media", "blog", "ai_media_connector", "ai_blog_connector"]),
         )
         .unwrap();
         assert!(ai_removed.add.is_empty());
         assert_eq!(
             ai_removed.remove,
-            set(&["ai_media_connector", "ai_order_connector"])
+            set(&["ai_media_connector", "ai_blog_connector"])
         );
     }
 
@@ -147,7 +147,7 @@ mod tests {
         }
         let rules = BTreeMap::from([
             ("bridge".into(), vec!["ai".into(), "media".into()]),
-            ("chain".into(), vec!["bridge".into(), "order".into()]),
+            ("chain".into(), vec!["bridge".into(), "blog".into()]),
         ]);
         assert!(reconcile(&rules, &selected).is_err());
     }

@@ -793,6 +793,7 @@ fn parse_tenant_id(context: &PortContext) -> Result<Uuid, PortError> {
 
 pub(crate) fn media_error_to_port_error(error: MediaError) -> PortError {
     match error {
+        MediaError::OwnerOperation(error) => error,
         MediaError::NotFound(id) => PortError::new(
             PortErrorKind::NotFound,
             "media.not_found",
@@ -903,6 +904,10 @@ pub(crate) fn media_error_to_port_error(error: MediaError) -> PortError {
         }
     }
 }
+
+mod localized_import;
+pub use localized_import::LocalizedMediaImportFactory;
+pub(crate) use localized_import::make_localized_import;
 
 #[cfg(test)]
 mod tests {

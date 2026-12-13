@@ -32,7 +32,7 @@
       ],
       "context": "rustok_api::ports::PortContext",
       "error": "rustok_api::ports::PortError",
-      "connector": "ai_product_connector",
+      "binding_source": "crates/modules/rustok-distribution/src/ai_product.rs",
       "consumer_port": "AiProductReader"
     }
   ],

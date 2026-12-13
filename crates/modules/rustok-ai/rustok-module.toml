@@ -10,6 +10,12 @@ ui_classification = "admin_only"
 recommended_admin_surfaces = ["leptos-admin"]
 showcase_admin_surfaces = ["next-admin"]
 
+[settings]
+order_status = { type = "string", default = "inherit", options = ["inherit", "enabled", "disabled"], description = "Include live Order status in advisory AI tasks. Inherit uses the deployment default. Tenant-wide Order read access is always required." }
+blog_drafts = { type = "string", default = "inherit", options = ["inherit", "enabled", "disabled"], description = "Allow AI to create or edit unpublished Blog drafts." }
+product_catalog = { type = "string", default = "inherit", options = ["inherit", "enabled", "disabled"], description = "Allow AI catalogue enrichment and localized Product copy." }
+media_images = { type = "string", default = "inherit", options = ["inherit", "enabled", "disabled"], description = "Allow AI to save generated images to Media." }
+
 [crate]
 entry_type = "AiModule"
 

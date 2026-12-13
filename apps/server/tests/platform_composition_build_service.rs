@@ -668,7 +668,7 @@ async fn postgres_blog_and_forum_preset_reuses_shared_dependencies_and_replays_b
     use sea_orm_migration::MigratorTrait;
     use std::{collections::BTreeSet, path::Path};
 
-    const ADDED: [&str; 3] = ["ai_blog_connector", "blog", "forum"];
+    const ADDED: [&str; 2] = ["blog", "forum"];
     let mut base: ModulesManifest = toml::from_str(include_str!("../../../modules.toml")).unwrap();
     for slug in ADDED {
         assert!(base.modules.remove(slug).is_some());
@@ -863,7 +863,7 @@ async fn postgres_blog_and_forum_preset_reuses_shared_dependencies_and_replays_b
         base.settings.default_enabled
     );
     let features = &handoff.execution_plan().cargo_features;
-    for feature in ["mod-blog", "mod-forum", "mod-ai_blog_connector"] {
+    for feature in ["mod-blog", "mod-forum"] {
         assert_eq!(
             features
                 .iter()

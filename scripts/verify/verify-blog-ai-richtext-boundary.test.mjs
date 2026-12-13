@@ -24,9 +24,11 @@ function fixture(options = {}) {
   ), 'utf8'));
   for (const [key, { path: relativePath, required_markers: markers }] of Object.entries(evidence.sources)) {
     let source = markers.join('\n');
-    if (key === 'connector_writer' && options.publishDraft) source = source.replace('publish: false', 'publish: true');
-    if (key === 'connector_writer' && options.markdownWriter) source += '\nCONTENT_FORMAT_MARKDOWN';
-    if (key === 'blog_writer' && options.noScheduleFence) source = source.replace('blog_post::Column::ScheduledAt.is_null()', '');
+    if (key === 'blog_editorial_port' && options.publishDraft) source = source.replace('publish: false', 'publish: true');
+    if (key === 'blog_editorial_port' && options.markdownWriter) source += '\nCONTENT_FORMAT_MARKDOWN';
+    if (key === 'blog_writer' && options.noEdit) source = '';
+    if (key === 'blog_writer' && options.bypass) source = source.replace('input, true)', 'input, false)');
+    if (key === 'blog_guards' && options.noScheduleFence) source = source.replace('blog_post::Column::ScheduledAt.is_null()', '');
     if (key === 'ai_handler' && options.directOwner) source += '\nlet owner = PostService::new(db, events);';
     writeFixtureFile(root, relativePath, source);
   }
@@ -45,7 +47,7 @@ function fixture(options = {}) {
     'crates/modules/rustok-blog/docs/implementation-plan.md',
     [
       '# plan',
-      'AI Blog connector boundary',
+      'AI Blog draft binding',
       'crates/modules/rustok-blog/contracts/evidence/blog-ai-richtext-boundary.json',
       'scripts/verify/verify-blog-ai-richtext-boundary.mjs',
       'scripts/verify/verify-blog-ai-richtext-boundary.test.mjs',
@@ -145,4 +147,12 @@ test('Blog AI richtext verifier rejects missing aggregate self-test wiring', () 
   const result = run(fixture({ omitTestAggregate: true }));
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /self-test aggregate does not include AI richtext boundary fixture/);
+});
+
+test('Blog AI richtext verifier requires the owner entrypoint and draft-only command', () => {
+  for (const options of [{ noEdit: true }, { bypass: true }]) {
+    const result = run(fixture(options));
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /commands\/editorial\.rs: missing/);
+  }
 });

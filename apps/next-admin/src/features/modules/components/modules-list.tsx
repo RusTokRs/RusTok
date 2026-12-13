@@ -75,7 +75,8 @@ import {
   listMarketplaceRegistryFreshness,
   listModules,
   listRetentionHolds,
-  listTenantModules,
+  getTenantModuleSettings,
+  type ModuleSettingField,
   type BuildJob,
   type GqlOpts,
   type InstalledModule,
@@ -284,6 +285,7 @@ export function ModulesList({
     open: boolean;
     slug: string;
     settings: string;
+    settingsSchema: ModuleSettingField[];
     revision: number;
     scope: GqlOpts | null;
     request: number;
@@ -291,6 +293,7 @@ export function ModulesList({
     open: false,
     slug: '',
     settings: '{}',
+    settingsSchema: [],
     revision: 0,
     scope: null,
     request: 0
@@ -350,16 +353,12 @@ export function ModulesList({
     async (slug: string) => {
       const request = ++settingsRequest.current;
       try {
-        const tenantModules = await listTenantModules(apiOpts);
+        const current = await getTenantModuleSettings(slug, apiOpts);
         if (
           request !== settingsRequest.current ||
           activeScope.current !== apiOpts
         )
           return;
-        const current = tenantModules.find(
-          (module) => module.moduleSlug === slug
-        );
-        if (!current) throw new Error(`Settings for ${slug} are unavailable`);
         setSettingsDialog((prev) =>
           activeScope.current !== apiOpts || request !== settingsRequest.current
             ? prev
@@ -367,6 +366,7 @@ export function ModulesList({
                 open: true,
                 slug,
                 settings: current.settings,
+                settingsSchema: current.settingsSchema,
                 revision: current.revision,
                 scope: apiOpts,
                 request
@@ -757,8 +757,8 @@ export function ModulesList({
     ) {
       return;
     }
-    const module = modules.find((candidate) => candidate.moduleSlug === slug);
-    if (!module) {
+    const selected = modules.find((candidate) => candidate.moduleSlug === slug);
+    if (!selected) {
       toast.error(t('error.load'));
       return;
     }
@@ -769,7 +769,7 @@ export function ModulesList({
       const updated = await toggleModule(
         slug,
         enabled,
-        module.lifecycleRevision,
+        selected.lifecycleRevision,
         idempotencyKey,
         apiOpts
       );
@@ -1633,6 +1633,7 @@ export function ModulesList({
           key={settingsDialog.request}
           moduleSlug={settingsDialog.slug}
           initialSettings={settingsDialog.settings}
+          settingsSchema={settingsDialog.settingsSchema}
           expectedRevision={settingsDialog.revision}
           open={settingsDialog.open}
           onOpenChange={(open) => {

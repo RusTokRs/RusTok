@@ -64,6 +64,9 @@ impl RusToKModule for BlogModule {
         &self,
         extensions: &mut ModuleRuntimeExtensions,
     ) -> rustok_core::Result<()> {
+        extensions.insert(crate::ports::BlogEditorialDraftFactory(
+            crate::ports::make_editorial_drafts,
+        ));
         register_seo_target_provider(extensions, seo_targets::BlogSeoTargetProvider).map_err(
             |error| {
                 rustok_core::Error::Internal(format!(

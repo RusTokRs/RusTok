@@ -115,12 +115,11 @@ export function requiredFeatures(manifestSource, serverFeatureNames) {
   return { required, missingFeature, packageErrors };
 }
 
-/// Follow package-local aliases the same way Cargo reaches the effective roots.
-/// Dependency features (including weak edges) are not aliases in this package.
-export function serverFeatures(source) {
+/// Parse the package-local Cargo feature arrays used by host boundary checks.
+export function cargoFeatureGraph(source) {
   const lines = source.split(/\r?\n/).map(stripComment);
   const start = lines.findIndex((line) => line.trim() === '[features]');
-  if (start < 0) throw new Error('apps/server/Cargo.toml has no [features] table');
+  if (start < 0) throw new Error('Cargo.toml has no [features] table');
   const featureLines = [];
   for (const line of lines.slice(start + 1)) {
     if (/^\s*\[\[?[A-Za-z0-9_.'"-]+\]\]?\s*$/.test(line)) break;
@@ -130,6 +129,13 @@ export function serverFeatures(source) {
   for (const [, name, body] of featureLines.join('\n').matchAll(/^([A-Za-z0-9_-]+)\s*=\s*\[([^\]]*)\]/gm)) {
     graph.set(name, [...body.matchAll(/"([^"]+)"|'([^']+)'/g)].map((match) => match[1] ?? match[2]));
   }
+  return graph;
+}
+
+/// Follow package-local aliases the same way Cargo reaches the effective roots.
+/// Dependency features (including weak edges) are not aliases in this package.
+export function serverFeatures(source) {
+  const graph = cargoFeatureGraph(source);
   if (!graph.has('default')) throw new Error('apps/server/Cargo.toml has no default feature list');
   const effective = new Set();
   const pending = [...graph.get('default')];

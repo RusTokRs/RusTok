@@ -3,9 +3,9 @@
 ## Current state
 
 `rustok-ai-order` owns descriptors and generated-payload validation for
-`order_analytics` and the sensitive `order_ops_assistant` flow. `rustok-ai`
+`order_analytics` and `order_ops_assistant`. `rustok-ai`
 consumes its registration API; order status remains owned by `rustok-order`
-through the connector-provided `AiOrderStatusReader`. The crate does not directly depend on an
+through the Distribution-bound `AiOrderStatusReader`. The crate does not directly depend on an
 order runtime or execute provider calls.
 
 ## Completed direct-execution evidence
@@ -13,12 +13,11 @@ order runtime or execute provider calls.
 Both order verticals declare a domain-owned advisory execution policy:
 `review_required: true` and `persistence: none`. The composed `rustok-ai`
 direct-runtime tests prove that `order_analytics` and `order_ops_assistant`
-return generated output without writing order data. The operations assistant
-remains marked sensitive; any future owner-owned order action must consume a
-reviewed, explicit command rather than generated output.
+return generated output without writing order data. Both traces are sensitive because generated output can repeat order details.
+Any future order action must consume an explicitly reviewed command.
 
-The same direct path consumes order status only through the connector-provided
-`AiOrderStatusReader`. It enforces a three-second read timeout and maps
+The same direct path consumes order status only through the Distribution-bound
+`AiOrderStatusReader`. It enforces one three-second batch timeout and maps
 owner `PortError` values into structured degraded context. A missing, slow, or
 unavailable port keeps generation advisory, requires review, and skips any
 prefill execution; it never falls back to an order service or storage access.
@@ -42,7 +41,7 @@ prefill execution; it never falls back to an order service or storage access.
 ## Next results
 
 1. **Maintain the owner-port execution boundary.** The direct runtime proves
-   that status reads use the connector-provided `AiOrderStatusReader`, while generated output never
+   that status reads use the Distribution-bound `AiOrderStatusReader`, while generated output never
    writes order data. Any future action must remain review-gated and use a
    structured prefill contract before an owner workflow can apply it.
 

@@ -305,7 +305,6 @@ product-owned tables:
 - `category_attribute_schema_assignments`, `category_attributes`, `category_attribute_groups`
 - `product_categories`, `virtual_category_product_assignments`
 - `product_attribute_values`, `product_variant_attribute_values` and related localized value/option tables (with detached values tracked across category/schema rebinding)
-- read-side projection tables such as `index_product_attribute_values`
 
 Product Category canonical localization is a cross-module ownership exception to the usual
 module-local `*_translations` pattern. On PostgreSQL, same-ID Product Category bindings point at
@@ -418,12 +417,23 @@ the accepted storage ADR. Its module migration source creates:
 - `index_jobs` for bounded schema/index/rebuild/reconciliation work;
 - `index_consistency_findings` for drift and repair diagnostics.
 
+The [Index migrations](../../crates/modules/rustok-index/src/migrations/mod.rs)
+also maintain job recovery audits, finding lifecycle events, repair commands,
+recovery decisions and the PostgreSQL storage identity. Rebuilding derived
+records must preserve the operational history and storage identity.
+
 Locale-neutral records use the empty locale sentinel in the non-null composite
-key. The first migration is intentionally unpartitioned and does not create a
-general GIN index; registry-managed secondary indexes and partitioning remain
-observable later M3 work. `PostgresMutationStore` now owns atomic inbox, entity,
-tombstone, and ordered-link writes with monotonic source-version admission; query
-storage remains a later M4 slice.
+key. The initial schema is unpartitioned. Secondary index maintenance and
+partition admission have separate [operator checks](../../crates/modules/rustok-index/docs/operations.md).
+`PostgresMutationStore` applies the inbox receipt, entity or tombstone and
+links atomically under source-version checks. Materialized queries check
+persisted schema readiness and read the page and optional exact count in
+one PostgreSQL snapshot.
+
+The filtered Product list uses Query Graph Direct and needs no catalog
+copy in these tables. The [planned shared PostgreSQL join](../../crates/modules/rustok-index/docs/implementation-plan.md#shared-postgresql-joins)
+uses only owner-published live reads on a common snapshot. It has no
+serving admission.
 
 Removed Index v1 tables such as `index_content`, `index_products`,
 `index_product_categories`, and `index_product_attribute_values` are not part of
@@ -432,19 +442,14 @@ projections is a rewrite blocker. Index persistence is a derived read model:
 source modules remain authoritative and Index must never query their tables
 directly.
 
-Facet/search/sort rows have channel scope. For active channels, the indexer creates
-a separate set of rows and computes flags with priority `attribute defaults <
-schema/category overrides < channel settings`; explicit `false` is not lost during
-inheritance. The row also stores effective storefront/comparison/admin-grid
-visibility. If no active channel exists, a single global scope is used with `channel_id = null`. Read model indexes include `channel_id`, so
-search does not mix facet buckets from different channels.
-
-Before updating category projection, the indexer recalculates
-`virtual_category_product_assignments` according to bounded V1 rules. Materialization
-is idempotent at the `(tenant_id, product_id)` level: old product rows are deleted,
-then matched virtual categories are written in a single transaction. Rules
-use only write-side product facts and effective locale-neutral attributes;
-the read model does not become the source of truth for rule evaluation.
+[Search still references the retired category and attribute tables](../../crates/modules/rustok-search/docs/implementation-plan.md#catalog-search-without-retired-index-tables).
+The migration must preserve channel-specific and global scopes separately,
+including explicit false flags in the precedence from attribute defaults
+through schema and category overrides to channel settings. Product determines
+which public values and memberships are effective. Search owns its stored
+document fields and ranked facets. The Product-owned
+`virtual_category_product_assignments` table alone does not establish that
+virtual memberships are populated or refreshed by the generic Index.
 
 ## Workflow Storage
 

@@ -1,3 +1,4 @@
+import type { ModuleSettingField } from '@/shared/api/modules';
 import { isLosslessNumber, parse, stringify } from 'lossless-json';
 
 /** Preserve every JSON number while displaying or submitting a settings document. */
@@ -38,4 +39,29 @@ export function mergeSettingsJson(
   const result = stringify({ ...value, ...updates }, null, 2);
   if (result === undefined) throw new Error('Settings are not serializable');
   return result;
+}
+
+/** Show only declared string choices. Never replace an invalid explicit value with a default. */
+export function settingsChoices(text: string, fields: ModuleSettingField[]) {
+  let values: Record<string, unknown>;
+  try {
+    values = parseSettingsObject(text);
+  } catch {
+    // Keep the raw editor usable while the document is incomplete.
+    return [];
+  }
+  return fields.flatMap(({ key, type, description, options, defaultValue }) => {
+    if (
+      type !== 'string' ||
+      !options.length ||
+      !options.every(
+        (option): option is string =>
+          typeof option === 'string' && option.length > 0
+      )
+    )
+      return [];
+    const raw = Object.hasOwn(values, key) ? values[key] : defaultValue;
+    const value = typeof raw === 'string' && options.includes(raw) ? raw : '';
+    return [{ key, description, options, value }];
+  });
 }

@@ -19,6 +19,7 @@
 - `validate_order_analytics_payload`: validates summary and non-empty finding arrays.
 - `validate_order_ops_assistant_payload`: validates recommended actions and confidence bounds.
 - `validate_order_ops_assistant_confidence`: bounds check confidence between 0 and 100.
+- `order_ai_vertical` returns the task descriptor. Both tools carry sensitive traces and require review.
 - `order_ai_verticals`: retrieves slice of order vertical descriptors.
 - `order_ai_execution_policy`: queries policy by task slug.
 - `register_order_ai_verticals`: discovery helper.

@@ -248,3 +248,21 @@ the retained terminal result is AES-GCM ciphertext rather than plaintext.
 - [Implementation Plan](./implementation-plan.md)
 - [README crate `rustok-mcp`](../../rustok-mcp/README.md)
 - [Platform documentation map](../../../../docs/index.md)
+
+## Order advisory tasks
+
+In Modules, open AI settings and choose `inherit`, `enabled` or `disabled`
+for `order_status`. Save against the current revision. A choice survives
+Order being turned off and back on. It cannot grant Order permissions.
+With no authorized reader the task can still summarize supplied input.
+The [worked example](../../../../docs/modules/module-presets-plan.md#ai-order-worked-example)
+includes the profile default, failure cases and regression commands.
+
+## Integration settings for Blog, Product and Media
+
+Open AI settings in Modules. The package declares `blog_drafts`,
+`product_catalog` and `media_images`. Each setting can inherit the active
+profile default, enable the operation or explicitly refuse it. An owner
+toggle leaves the saved choice intact. Blog, Product copy and Media image
+jobs require their direct writer before inference. Product attributes can
+generate review-only suggestions without live catalogue facts.

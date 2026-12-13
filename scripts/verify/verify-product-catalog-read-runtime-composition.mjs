@@ -119,8 +119,8 @@ requireAll(host, [
   "preserves_host_selected_external_product_catalog_runtime",
   "ProductCatalogReadProfile::External",
 ], "host composition");
-const connector = read('crates/modules/rustok-ai-product-connector/src/integrations/mod.rs');
-requireAll(connector, ["shared_get::<ProductCatalogReadRuntime>()", "read.read_port()"], "AI Product connector's selected read owner");
+const connector = read('crates/modules/rustok-distribution/src/ai_product.rs');
+requireAll(connector, ["shared_get::<ProductCatalogReadRuntime>()", "read.read_port()"], "AI Product binding's selected read owner");
 forbid(host, "SharedAiProductCatalogReadPort", "host must not bind Product directly to AI");
 forbid(
   host,

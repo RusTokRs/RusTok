@@ -596,3 +596,5 @@ receipt responses). A stale precondition returns HTTP 409 without a mutation.
 The existing storefront clients still mount creation only; this change does
 not add edit/delete GraphQL or native mutation surfaces.
 Receipts created under the former system actor are not transferable to a user.
+
+`BlogEditorialDraftPort` in [the Blog contracts package](ports/README.md#editorial-drafts) publishes editorial prepare and save operations. The Blog implementation owns draft authorization, plain-text conversion, command identity and revision fencing.

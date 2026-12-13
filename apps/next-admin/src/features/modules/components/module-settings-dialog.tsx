@@ -10,6 +10,8 @@ import {
 } from 'react';
 import {
   formatSettingsJson,
+  settingsChoices,
+  mergeSettingsJson,
   parseSettingsObject
 } from './module-settings-json';
 import { toast } from 'sonner';
@@ -26,7 +28,18 @@ import {
   DialogTitle
 } from '@/shared/ui/shadcn/dialog';
 import { Textarea } from '@/shared/ui/shadcn/textarea';
-import { updateModuleSettings, type GqlOpts } from '@/shared/api/modules';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from '@/shared/ui/shadcn/select';
+import {
+  updateModuleSettings,
+  type GqlOpts,
+  type ModuleSettingField
+} from '@/shared/api/modules';
 
 interface ModuleSettingsFieldsContext {
   settingsText: string;
@@ -77,6 +90,7 @@ interface ModuleSettingsDialogProps {
     newRevision: number
   ) => void;
   apiOpts?: GqlOpts;
+  settingsSchema?: ModuleSettingField[];
   settingsFields?: (context: ModuleSettingsFieldsContext) => ReactNode;
 }
 
@@ -88,6 +102,7 @@ export function ModuleSettingsDialog({
   onOpenChange,
   onSaved,
   apiOpts = {},
+  settingsSchema = [],
   settingsFields
 }: ModuleSettingsDialogProps) {
   const t = useTranslations('modules');
@@ -288,6 +303,46 @@ export function ModuleSettingsDialog({
 
         <div className='space-y-3 py-2'>
           <Fragment key={JSON.stringify([moduleSlug, initialSettings, open])}>
+            {!settingsFields &&
+              settingsChoices(settingsText, settingsSchema).map(
+                ({ key, description, options, value }) => (
+                  <div key={key} className='space-y-1'>
+                    <label
+                      htmlFor={`setting-${key}`}
+                      className='text-sm font-medium'
+                    >
+                      {key}
+                    </label>
+                    {description && (
+                      <p className='text-muted-foreground text-xs'>
+                        {description}
+                      </p>
+                    )}
+                    <Select
+                      value={value}
+                      disabled={isSaving || lockedDraft}
+                      onValueChange={(next) => {
+                        if (!options.includes(next)) return;
+                        setSettingsText(
+                          mergeSettingsJson(settingsText, { [key]: next })
+                        );
+                        setJsonError(null);
+                      }}
+                    >
+                      <SelectTrigger id={`setting-${key}`}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {options.map((option) => (
+                          <SelectItem key={option} value={option}>
+                            {option}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )
+              )}
             {settingsFields?.({
               settingsText,
               onSettingsTextChange: setSettingsText,

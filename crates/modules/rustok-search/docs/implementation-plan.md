@@ -1,5 +1,58 @@
 # rustok-search implementation plan
 
+## Catalog search without retired Index tables
+
+**Open, 2026-12-12.** A clean [database](../../../../docs/architecture/database.md#indexread-side-tables)
+has neither `index_product_categories` nor `index_product_attribute_values`.
+[PostgreSQL Search](../src/pg_engine.rs) still generates queries for both.
+A text query that matches a Commerce product can reach the attribute facet
+join without any explicit attribute filter. A passing empty search therefore
+cannot establish a working catalog.
+
+This migration can proceed alongside the [Index join comparison](../../rustok-index/docs/implementation-plan.md#shared-postgresql-joins).
+Product defines public catalog facts. Search owns the [projection transaction](../../../../DECISIONS/2026-10-25-search-projection-driver-ownership.md),
+ranked results, sort keys and facets. Keep [audience checks](../../../../DECISIONS/2026-10-25-search-audience-declared-corpus.md)
+authoritative on every request. No Query Graph strategy can restore the retired tables.
+
+| Work in sequence | Why it matters | Exit evidence |
+| --- | --- | --- |
+| Reproduce a product hit on fresh PostgreSQL | Empty results miss the automatic facet path. | Capture category, attribute, ranked facet and attribute sort behavior independently, including the initial failure. |
+| Define bounded Product reads | A primary category and filter terms alone omit other memberships, bucket labels and numeric order. | Owner fixtures cover supported category assignments, effective flags, detached values, channel scope and localized labels. Record unsupported virtual rules explicitly. |
+| Populate Search documents | Ranked filtering must work without runtime SQL against another module's storage. | Full rebuild and incremental refresh produce identical eligible documents after changes and deletes. |
+| Replace all query paths together | Results, counts and facets must use the same eligible set. | Clean-schema regression, transport parity and negative dependency checks pass. |
+
+- [ ] Record the source of each supported category membership, including
+      Taxonomy changes. Product resolves schema and channel overrides,
+      explicit false flags, localized values and typed numeric sort keys.
+      Keep global and channel-specific values distinct. Publish only facts
+      authorized for the public corpus.
+- [ ] Replace the relevant [Commerce projection reads](../src/projector_core.rs)
+      with owner contracts. Update [ingestion](../src/ingestion.rs), deletes
+      and rebuilds under the same scope lock. Preserve tenant, source,
+      product and locale identity. Include category moves, attribute schema
+      edits, channel withdrawal and locale changes without a Product edit.
+      Reconcile duplicates, out-of-order events and removal followed by republication.
+- [ ] Rebuild existing documents from current owners in bounded pages. Prove
+      complete coverage and reconcile concurrent changes before serving the
+      new fields. Keep missing coverage distinct from a legitimate empty set.
+      Rehearse interruption and resumption. Do not recreate the obsolete tables.
+- [ ] Switch category membership, attribute filters, automatic facets and
+      attribute sorting in the same delivery. Exercise full-text and typo
+      results, numeric ranges, ties, exact totals, mixed-source hits, hidden
+      documents and pagination in one Search snapshot. Preserve the separate
+      Product catalog facets operation and Forum category semantics.
+- [ ] Update the [UI guard](../../../../scripts/verify/verify-search-ui-boundary.mjs)
+      and its [negative fixtures](../../../../scripts/verify/verify-search-ui-boundary.test.mjs)
+      with the SQL change. Replace required historical table names with a check
+      that rejects their use. Verify native and GraphQL requests, Leptos and
+      Next storefronts and admin previews against the same data.
+- [ ] Exercise a clean installation and a rebuilt installation with missing,
+      stale and revoked inputs. Withdraw affected results and rebuild on
+      coverage failure. Remove `query_time_index_sql_reads` from the
+      [FBA registry](../contracts/search-fba-registry.json) and its verifier
+      only after the corresponding evidence passes. Assess remaining ingestion,
+      diagnostics and deployment dependencies separately before remote extraction.
+
 ## 2026-12-04 — Search invalidation signals
 
 Search is a derived read model and an event consumer, not a second domain-event
@@ -313,7 +366,7 @@ category filtering through the existing bounded `category_ids` query field.
 Complete Forum category-subtree filtering is not part of that field: an exact id matches
 only the documents Forum projects with that identifier, and subtree expansion happens in
 the Forum-owned scope port below.
-Product queries retain normalized `index_product_categories` matching. Forum
+Product queries still reference the [retired category table](#catalog-search-without-retired-index-tables). Forum
 category documents match their document identifier, while topic and reply
 documents match the owner-projected `facets.category_id`.
 
@@ -557,10 +610,8 @@ the Search service. A selected connector receives canonical `SearchQuery` and
 document inputs and returns normalized `SearchResult` and suggestion DTOs.
 Connector results pass through Search-owned mapping before transport serialization.
 
-`rustok-index` remains a separate ingestion/read-model owner. Query-time reads of
-index-owned category and attribute tables should move to Search-owned denormalized
-fields before database isolation. Search continues to own event ingestion and
-rebuild behavior through replayable event transport.
+Complete the [catalog migration](#catalog-search-without-retired-index-tables)
+before isolating the database. Search continues to own ingestion and rebuilds.
 
 ## Completed implementation slices
 

@@ -16,73 +16,107 @@ use crate::model::{DirectExecutionTarget, ToolTrace};
 use crate::service::{AiHostRuntime, AiOperatorContext};
 use crate::{AiError, AiResult};
 use rustok_ai_order::{
-    ORDER_ANALYTICS_TASK_SLUG, ORDER_ANALYTICS_TOOL_NAME, ORDER_OPS_ASSISTANT_TASK_SLUG,
-    ORDER_OPS_ASSISTANT_TOOL_NAME, order_ai_execution_policy,
+    ORDER_ANALYTICS_TASK_SLUG, ORDER_OPS_ASSISTANT_TASK_SLUG, order_ai_vertical,
 };
 
 const ORDER_STATUS_PORT_DEADLINE: Duration = Duration::from_secs(3);
+
+/// The snapshots are ephemeral provider input. Persist only the outcome.
+struct OrderEvidence {
+    snapshots: Vec<crate::order_status_reader::AiOrderStatusSnapshot>,
+    errors: Vec<serde_json::Value>,
+}
+
+impl OrderEvidence {
+    fn unavailable(error: serde_json::Value) -> Self {
+        Self {
+            snapshots: Vec::new(),
+            errors: vec![error],
+        }
+    }
+
+    fn diagnostics(&self) -> serde_json::Value {
+        json!({
+            "source": if !self.errors.is_empty() { "degraded" } else if self.snapshots.is_empty() { "not_requested" } else { "owner_port" },
+            "snapshot_count": self.snapshots.len(),
+            "errors": self.errors,
+            "deadline_ms": ORDER_STATUS_PORT_DEADLINE.as_millis() as u64,
+        })
+    }
+
+    fn provider_input(&self) -> AiResult<serde_json::Value> {
+        let mut input = self.diagnostics();
+        input["snapshots"] = serde_json::to_value(&self.snapshots).map_err(AiError::Json)?;
+        Ok(input)
+    }
+}
 
 async fn order_status_context(
     runtime: &AiHostRuntime,
     operator: &AiOperatorContext,
     locale: &str,
     task_slug: &str,
-    order_ids: impl IntoIterator<Item = Uuid>,
-) -> serde_json::Value {
-    let deadline_ms = ORDER_STATUS_PORT_DEADLINE.as_millis() as u64;
+    order_ids: &[Uuid],
+) -> OrderEvidence {
+    if order_ids.is_empty() {
+        return OrderEvidence {
+            snapshots: Vec::new(),
+            errors: Vec::new(),
+        };
+    }
     let Some(port) = runtime.order_status_port() else {
-        return json!({
-            "source": "degraded",
-            "snapshots": [],
-            "errors": [{
-                "kind": "unavailable",
-                "code": "ai_order.status_port_unavailable",
-                "retryable": true,
-            }],
-            "deadline_ms": deadline_ms,
-        });
+        return OrderEvidence::unavailable(json!({
+            "kind": "unavailable", "code": "ai_order.status_port_unavailable", "retryable": true,
+        }));
     };
-    let context =
-        direct_operator_port_context(operator, locale, task_slug, ORDER_STATUS_PORT_DEADLINE);
+    // One budget for the complete batch. Never forward a partial result after
+    // revocation, a mismatched owner response or a later timeout.
+    let deadline = tokio::time::Instant::now() + ORDER_STATUS_PORT_DEADLINE;
+    let mut seen = std::collections::HashSet::new();
     let mut snapshots = Vec::new();
-    let mut errors = Vec::new();
-    for order_id in order_ids {
-        match tokio::time::timeout(
-            ORDER_STATUS_PORT_DEADLINE,
-            port.read_order_status(context.clone(), &operator.permissions, order_id),
+    for &order_id in order_ids {
+        if !seen.insert(order_id) {
+            continue;
+        }
+        let remaining = if snapshots.is_empty() {
+            ORDER_STATUS_PORT_DEADLINE
+        } else {
+            deadline.saturating_duration_since(tokio::time::Instant::now())
+        };
+        let expired = || {
+            OrderEvidence::unavailable(json!({
+                "kind": "deadline_exceeded", "code": "ai_order.status_port_deadline_exceeded",
+                "retryable": true,
+            }))
+        };
+        if remaining.is_zero() {
+            return expired();
+        }
+        let context = direct_operator_port_context(operator, locale, task_slug, remaining);
+        match tokio::time::timeout_at(
+            deadline,
+            port.read_order_status(context, &operator.permissions, order_id),
         )
         .await
         {
-            Err(_) => errors.push(json!({
-                "order_id": order_id,
-                "kind": "deadline_exceeded",
-                "code": "ai_order.status_port_deadline_exceeded",
-                "retryable": true,
-            })),
-            Ok(Ok(snapshot)) => match serde_json::to_value(snapshot) {
-                Ok(val) => snapshots.push(val),
-                Err(error) => errors.push(json!({
-                    "order_id": order_id,
-                    "kind": "serialization_failed",
-                    "code": "ai_order.serialization_failed",
-                    "message": error.to_string(),
-                    "retryable": false,
-                })),
-            },
-            Ok(Err(error)) => errors.push(json!({
-                "order_id": order_id,
-                "kind": error.kind,
-                "code": error.code,
-                "retryable": error.retryable,
-            })),
+            Err(_) => return expired(),
+            Ok(Ok(snapshot)) if snapshot.order_id == order_id => snapshots.push(snapshot),
+            Ok(Ok(_)) => {
+                return OrderEvidence::unavailable(json!({
+                    "kind": "invalid_response", "code": "ai_order.status_mismatch", "retryable": false,
+                }));
+            }
+            Ok(Err(error)) => {
+                return OrderEvidence::unavailable(json!({
+                    "kind": error.kind, "code": "ai_order.status_unavailable", "retryable": error.retryable,
+                }));
+            }
         }
     }
-    json!({
-        "source": if errors.is_empty() { "owner_port" } else { "degraded" },
-        "snapshots": snapshots,
-        "errors": errors,
-        "deadline_ms": deadline_ms,
-    })
+    OrderEvidence {
+        snapshots,
+        errors: vec![],
+    }
 }
 
 pub struct OrderAnalyticsHandler;
@@ -101,18 +135,22 @@ impl DirectTaskHandler for OrderAnalyticsHandler {
     ) -> AiResult<DirectExecutionResult> {
         let input: AiOrderAnalyticsTaskInput =
             serde_json::from_value(request.task_input_json.clone()).map_err(AiError::Json)?;
-        let execution_policy = order_ai_execution_policy(ORDER_ANALYTICS_TASK_SLUG)
-            .ok_or_else(|| {
-                AiError::Runtime(format!(
-                    "order analytics execution policy not registered for task `{ORDER_ANALYTICS_TASK_SLUG}`"
-                ))
-            })?;
+        if input.order_ids.len() > 100 || input.order_ids.iter().any(Uuid::is_nil) {
+            return Err(AiError::Validation(
+                "Order analytics accepts up to 100 non-nil order IDs".into(),
+            ));
+        }
+        let vertical = order_ai_vertical(self.task_slug()).ok_or_else(|| {
+            AiError::Runtime(format!(
+                "order analytics descriptor not registered for task `{ORDER_ANALYTICS_TASK_SLUG}`"
+            ))
+        })?;
         let status_context = order_status_context(
             runtime,
             operator,
             request.resolved_locale.as_str(),
             ORDER_ANALYTICS_TASK_SLUG,
-            input.order_ids.clone(),
+            &input.order_ids,
         )
         .await;
         let started = std::time::Instant::now();
@@ -122,18 +160,18 @@ impl DirectTaskHandler for OrderAnalyticsHandler {
             request.system_prompt.as_deref(),
             request.resolved_locale.as_str(),
             &input,
-            status_context.clone(),
+            status_context.provider_input()?,
         )
         .await?;
         let operation_payload = serde_json::to_value(&generated).map_err(AiError::Json)?;
         let summary = "Prepared order analytics summary with findings and risk flags.".to_string();
         let trace = ToolTrace {
-            tool_name: ORDER_ANALYTICS_TOOL_NAME.to_string(),
-            input_payload: request.task_input_json.clone(),
-            output_payload: Some(operation_payload.clone()),
+            tool_name: vertical.tool_name.to_string(),
+            input_payload: json!({"requested_count": input.order_ids.len()}),
+            output_payload: Some(status_context.diagnostics()),
             status: "completed".to_string(),
             duration_ms: started.elapsed().as_millis() as i64,
-            sensitive: false,
+            sensitive: vertical.sensitive,
             error_message: None,
             created_at: Utc::now(),
         };
@@ -157,9 +195,9 @@ impl DirectTaskHandler for OrderAnalyticsHandler {
                 "requested_locale": request.requested_locale,
                 "resolved_locale": request.resolved_locale,
                 "order_analytics": operation_payload,
-                "order_status_context": status_context,
-                "review_required": execution_policy.review_required,
-                "persistence": execution_policy.persistence,
+                "order_status_context": status_context.diagnostics(),
+                "review_required": vertical.execution_policy.review_required,
+                "persistence": vertical.execution_policy.persistence,
             }),
         })
     }
@@ -178,10 +216,15 @@ impl DirectTaskHandler for OrderOpsAssistantHandler {
     ) -> AiResult<DirectExecutionResult> {
         let input: AiOrderOpsAssistantTaskInput =
             serde_json::from_value(request.task_input_json.clone()).map_err(AiError::Json)?;
-        let execution_policy = order_ai_execution_policy(ORDER_OPS_ASSISTANT_TASK_SLUG)
+        if input.order_id.is_nil() {
+            return Err(AiError::Validation(
+                "Order assistance requires a non-nil order ID".into(),
+            ));
+        }
+        let vertical = order_ai_vertical(self.task_slug())
             .ok_or_else(|| {
                 AiError::Runtime(format!(
-                    "order operations execution policy not registered for task `{ORDER_OPS_ASSISTANT_TASK_SLUG}`"
+                    "order operations descriptor not registered for task `{ORDER_OPS_ASSISTANT_TASK_SLUG}`"
                 ))
             })?;
         let status_context = order_status_context(
@@ -189,31 +232,33 @@ impl DirectTaskHandler for OrderOpsAssistantHandler {
             operator,
             request.resolved_locale.as_str(),
             ORDER_OPS_ASSISTANT_TASK_SLUG,
-            [input.order_id],
+            &[input.order_id],
         )
         .await;
         let started = std::time::Instant::now();
-        let generated = generate_order_ops_assistant(
+        let mut generated = generate_order_ops_assistant(
             &request.provider,
             &request.provider_config,
             request.system_prompt.as_deref(),
             request.resolved_locale.as_str(),
             &input,
-            status_context.clone(),
+            status_context.provider_input()?,
         )
         .await?;
+        // The provider cannot waive the owner-defined review policy.
+        generated.requires_human = vertical.execution_policy.review_required;
         let operation_payload = serde_json::to_value(&generated).map_err(AiError::Json)?;
         let summary = format!(
             "Prepared order operation suggestion: {}.",
             generated.recommended_action
         );
         let trace = ToolTrace {
-            tool_name: ORDER_OPS_ASSISTANT_TOOL_NAME.to_string(),
-            input_payload: request.task_input_json.clone(),
-            output_payload: Some(operation_payload.clone()),
+            tool_name: vertical.tool_name.to_string(),
+            input_payload: json!({"requested_count": 1}),
+            output_payload: Some(status_context.diagnostics()),
             status: "completed".to_string(),
             duration_ms: started.elapsed().as_millis() as i64,
-            sensitive: true,
+            sensitive: vertical.sensitive,
             error_message: None,
             created_at: Utc::now(),
         };
@@ -237,9 +282,9 @@ impl DirectTaskHandler for OrderOpsAssistantHandler {
                 "requested_locale": request.requested_locale,
                 "resolved_locale": request.resolved_locale,
                 "order_ops_assistant": operation_payload,
-                "order_status_context": status_context,
-                "review_required": execution_policy.review_required,
-                "persistence": execution_policy.persistence,
+                "order_status_context": status_context.diagnostics(),
+                "review_required": vertical.execution_policy.review_required,
+                "persistence": vertical.execution_policy.persistence,
             }),
         })
     }

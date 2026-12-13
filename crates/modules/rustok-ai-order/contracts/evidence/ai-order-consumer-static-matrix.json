@@ -5,7 +5,7 @@
   "consumer_profile": "ai_order_operator_context",
   "cases": [
     {
-      "provider": "ai_order_connector",
+      "provider": "order",
       "operation": "read_order_status",
       "profiles": [
         "in_process"

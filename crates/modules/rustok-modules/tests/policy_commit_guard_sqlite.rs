@@ -92,7 +92,6 @@ async fn native_ai_connectors_follow_owner_toggles_and_preserve_opt_out() {
         ("media", "ai_media_connector"),
         ("blog", "ai_blog_connector"),
         ("product", "ai_product_connector"),
-        ("order", "ai_order_connector"),
     ] {
         assert_native_ai_connector_lifecycle(&db, owner, connector).await;
     }
@@ -306,7 +305,6 @@ async fn postgres_native_ai_connectors_follow_committed_owner_toggles() {
         ("media", "ai_media_connector"),
         ("blog", "ai_blog_connector"),
         ("product", "ai_product_connector"),
-        ("order", "ai_order_connector"),
     ] {
         let tenant_id = Uuid::new_v4();
         db.execute_raw(Statement::from_sql_and_values(

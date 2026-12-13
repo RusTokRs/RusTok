@@ -37,6 +37,14 @@ export interface TenantModule {
   revision: number;
 }
 
+export interface ModuleSettingField {
+  key: string;
+  type: string;
+  options: unknown[];
+  description?: string | null;
+  defaultValue?: unknown;
+}
+
 export interface MarketplaceModule {
   slug: string;
   name: string;
@@ -299,6 +307,27 @@ query InstalledModules {
     version
     required
     dependencies
+  }
+}
+`;
+
+const TENANT_MODULE_SETTINGS_QUERY = `
+query TenantModuleSettings($slug: String!) {
+  tenantModuleSettings(moduleSlug: $slug) {
+    moduleSlug
+    enabled
+    settings
+    revision
+  }
+  marketplaceModule(slug: $slug) {
+    slug
+    settingsSchema {
+      key
+      type
+      options
+      description
+      defaultValue
+    }
   }
 }
 `;
@@ -867,6 +896,36 @@ export async function listInstalledModules(
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
   return data.installedModules;
+}
+
+/** The exact owner read includes inherited settings before the first save. */
+export async function getTenantModuleSettings(slug: string, opts: GqlOpts = {}) {
+  const { tenantModuleSettings, marketplaceModule } = await graphqlRequest<
+    { slug: string },
+    {
+      tenantModuleSettings: TenantModule;
+      marketplaceModule: {
+        slug: string;
+        settingsSchema: ModuleSettingField[];
+      } | null;
+    }
+  >(
+    TENANT_MODULE_SETTINGS_QUERY,
+    { slug },
+    opts.token,
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
+  );
+  if (
+    tenantModuleSettings?.moduleSlug !== slug ||
+    (marketplaceModule && marketplaceModule.slug !== slug)
+  ) {
+    throw new Error(`Settings for ${slug} are unavailable`);
+  }
+  return {
+    ...tenantModuleSettings,
+    settingsSchema: marketplaceModule?.settingsSchema ?? []
+  };
 }
 
 export async function listTenantModules(

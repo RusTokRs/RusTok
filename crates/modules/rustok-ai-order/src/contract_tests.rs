@@ -32,7 +32,7 @@ fn order_ai_constants_and_descriptors() {
     let verticals = order_ai_verticals();
     assert_eq!(verticals.len(), 2);
     assert_eq!(verticals[0].task_slug, "order_analytics");
-    assert!(!verticals[0].sensitive);
+    assert!(verticals[0].sensitive);
     assert_eq!(verticals[1].task_slug, "order_ops_assistant");
     assert!(verticals[1].sensitive);
 }

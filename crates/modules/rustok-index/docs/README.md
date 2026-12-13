@@ -1,19 +1,21 @@
 # `rustok-index` Architecture Documentation
 
-## Purpose
+## Reading guide
 
-`rustok-index` is RusTok's cross-module relational Index Engine providing high-performance schema-agnostic read-model projections.
+Start with the [implementation plan](./implementation-plan.md). It separates
+current serving behavior, proposed comparisons and historical evidence.
 
-## Scope
+| Question | Where to start |
+| --- | --- |
+| Why keep a materialized engine when owners can answer directly? | [Benefits and trade-offs](./implementation-plan.md#mission) and [strategy selection](./implementation-plan.md#target-architecture) |
+| What serves the storefront now? | [M7 Direct checks](./m7-product-storefront-parity-gate.md#current-boundary) |
+| What comes next? | [Shared PostgreSQL joins](./implementation-plan.md#shared-postgresql-joins) and [same-variant example](./implementation-plan.md#one-product-one-matching-variant) |
+| How do independently deployed owners participate? | [Independent providers](./implementation-plan.md#independent-providers) and [source contracts](./module-source-integration.md) |
+| When can a plan serve traffic? | [Comparison protocol](./implementation-plan.md#comparison-protocol) and [release conditions](./implementation-plan.md#release-evidence-and-withdrawal) |
+| Who maintains ranked results? | [Search ownership and the catalog migration](../../rustok-search/docs/implementation-plan.md#catalog-search-without-retired-index-tables) |
 
-- Schema-agnostic PostgreSQL JSONB storage and derived secondary indexes;
-- Checkpointed ingestion, keyset cursor pagination, and consistency drift discovery;
-- Durable rebuilds, delivery deduplication, and schema contracts.
-
-## Integration
-
-- Consumes Events deliveries through durable inboxes and owner projections;
-- Exposes neutral read ports and cursor pagination to search and domain query layers.
+The storage and recovery sections below apply to materialized queries. The
+Direct catalog binding needs no copy of the Product catalog in Index.
 
 ## Verification
 
@@ -53,21 +55,10 @@ and lib unit tests, with successful execution evidence still pending.
 This is **source-only, unverified** until scoped Rust checks and owner/runtime
 validation execute. It does not establish FS-07 Index crate audit completion.
 
-## Architectural Comparison Matrix
-
-| Indexing Approach | Write Overhead | Cross-Module Filtering | Zero N+1 Queries | Consistency Model | Infrastructure Complexity |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Traditional SQL JOINs** | Low | Slow (Multi-table JOIN bottlenecks) | No (N+1 HTTP calls across microservices) | Immediate | Single DB |
-| **EAV Tables (Magento / Legacy CMS)** | High DDL & Row Bloat | Complex self-JOINs & lock contention | No (N+1 HTTP calls across microservices) | Immediate | Single DB |
-| **External Search Sync (Elasticsearch / Algolia)** | High DDL & Row Bloat | Fast | Yes | Eventual (Lag & drift risks) | Heavy JVM/Cloud cluster |
-| **`rustok-index` (JSONB + Keyset Engine)** | **Low (Event-driven ingestion)** | **Ultra-Fast (Derived B-Tree / GIN Indexes)** | **Yes (Single REPEATABLE READ query)** | **Eventual ingestion; consistent query snapshot** | **Pure Rust + PostgreSQL (Zero external dependencies)** |
-
----
-
-## Key Technical Specifications
+## Materialized storage and recovery
 
 1. **Schema-Agnostic PostgreSQL JSONB Storage**: Envelopes entity state into benchmarked `JSONB` structures while maintaining independent relational graphs (`index_links`).
-2. **Derived Secondary Indexes**: Automatically creates typed PostgreSQL partial B-Tree expression indexes for scalar fields and GIN containment indexes for arrays.
+2. **Derived Secondary Indexes**: Derives eligible B-tree and GIN definitions from the schema. Physical maintenance requires the guarded operator command.
 3. **Derived and Sealed Cursor Boundaries**: Query keyset cursors are checksummed and scope-bound; owner source cursors use a separate authenticated, confidential, tenant/schema/source-bound codec plus a private server `SecretRef` keyring, sealed one-page service boundary, and bounded GraphQL transport. Drift discovery uses a separate exact-scope candidate contract, read-only PostgreSQL `txid` visibility fence, bounded two-phase keyset reader, double-observed owner/materialized confirmation, serializable idempotent finding persistence, authorization-gated lifecycle audit, durable targeted-repair reservations/receipts, concrete missing-entity and orphan-link repair paths through command-bound inbox identities, and an immutable authorization-gated recovery ledger for ambiguous `prepared` commands.
 4. **Durable Rebuilds & Persisted Readiness**: Fences stale checkpoint writers with advisory locks, deduplicates mutations via `index_inbox`, logs consistency findings (`index_consistency_findings`), and fail-closes authoritative cutover unless the explicit tenant schema set matches active persisted `index_schemas` contracts exactly.
 
@@ -83,7 +74,11 @@ The module-owned migration source keeps the generic Index storage vocabulary exp
 - `index_checkpoints` — ingestion and rebuild cursors;
 - `index_consistency_findings` — durable drift and repair diagnostics.
 
-These tables are a derived read model. Source modules remain authoritative and do not write this storage directly.
+These seven tables form the original materialized storage foundation. The
+[migration chain](../src/migrations/mod.rs) also records job recovery audits,
+finding lifecycle events, repair commands, recovery decisions and PostgreSQL
+storage identity. Source modules remain authoritative for their own data
+and do not write Index storage directly.
 
 ## M3 Partition Evidence Status
 

@@ -17,7 +17,7 @@ default = []
 mod-tax = ["dep:rustok-tax"]
 mod-cart = ["dep:rustok-cart", "mod-tax", "mod-region", "mod-fulfillment"]
 mod-customer = ["dep:rustok-customer"]
-mod-product = ["dep:rustok-product", "mod-taxonomy", "dep:rustok-taxonomy-ports", "dep:hex", "dep:rust_decimal"]
+mod-product = ["dep:rustok-product", "dep:rustok-product-ports", "mod-taxonomy", "dep:rustok-taxonomy-ports", "dep:hex", "dep:rust_decimal"]
 mod-product_relations = ["dep:rustok-product-relations", "mod-product"]
 mod-brand = ["dep:rustok-brand", "mod-product"]
 mod-product_bundles = ["dep:rustok-product-bundles", "mod-product"]
@@ -42,7 +42,7 @@ mod-marketplace = ["dep:rustok-marketplace", "mod-marketplace_seller", "mod-mark
 mod-accounting = ["dep:rustok-accounting"]
 mod-moderation = ["dep:rustok-moderation"]
 mod-content = ["dep:rustok-content", "rustok-content/graphql"]
-mod-blog = ["dep:rustok-manifest", "dep:rustok-blog", "dep:rustok-content", "mod-content", "mod-taxonomy"]
+mod-blog = ["dep:rustok-manifest", "dep:rustok-blog-ports", "dep:rustok-blog", "dep:rustok-content", "mod-content", "mod-taxonomy"]
 mod-tasks = ["dep:rustok-tasks"]
 mod-calendar = ["dep:rustok-calendar"]
 mod-calls = ["dep:rustok-calls"]
@@ -64,7 +64,7 @@ mod-alloy = ["dep:alloy"]
 mod-flex = ["dep:flex"]
 mod-docs = ["dep:rustok-docs", "mod-flex"]
 mod-messenger = ["dep:rustok-messenger", "rustok-messenger/graphql"]
-mod-media = ["dep:rustok-media"]
+mod-media = ["dep:rustok-media", "dep:rustok-media-ports"]
 mod-translation = ["rustok-translation/runtime"]
 mod-seo = ["dep:rustok-seo", "mod-content"]
 mod-workflow = ["dep:rustok-workflow"]
@@ -73,10 +73,6 @@ mod-ai = ["dep:rustok-ai", "rustok-ai/server"]
 ai-translation = ["mod-ai", "mod-translation", "dep:rustok-ai-translation"]
 mod-digital_key = ["dep:rustok-digital-key"]
 mod-digiseller_connector = ["dep:rustok-digiseller-connector", "mod-digital_key"]
-mod-ai_media_connector = ["dep:rustok-ai-media-connector", "mod-ai", "mod-media"]
-mod-ai_order_connector = ["dep:rustok-ai-order-connector", "mod-ai", "mod-order"]
-mod-ai_product_connector = ["dep:rustok-ai-product-connector", "mod-ai", "mod-product"]
-mod-ai_blog_connector = ["dep:rustok-ai-blog-connector", "mod-ai", "mod-blog"]
 
 [dependencies]
 rustok-tasks = { workspace = true, optional = true }
@@ -113,6 +109,7 @@ rustok-tax = { workspace = true, optional = true }
 rustok-cart = { workspace = true, optional = true }
 rustok-customer = { workspace = true, optional = true }
 rustok-product = { workspace = true, optional = true }
+rustok-product-ports = { workspace = true, optional = true }
 rustok-product-relations = { workspace = true, optional = true }
 rustok-brand = { workspace = true, optional = true }
 rustok-product-bundles = { workspace = true, optional = true }
@@ -137,6 +134,7 @@ rustok-accounting = { workspace = true, optional = true }
 rustok-moderation = { workspace = true, optional = true, features = ["server"] }
 rustok-content = { workspace = true, optional = true }
 rustok-blog = { workspace = true, optional = true }
+rustok-blog-ports = { workspace = true, optional = true }
 rustok-reactions = { path = "../rustok-reactions", optional = true }
 rustok-forum = { workspace = true, optional = true }
 rustok-notifications = { workspace = true, optional = true, features = ["server"] }
@@ -151,6 +149,7 @@ rustok-page-builder = { workspace = true, optional = true }
 rustok-taxonomy = { workspace = true, optional = true }
 rustok-taxonomy-ports = { workspace = true, optional = true }
 rustok-media = { workspace = true, optional = true }
+rustok-media-ports = { workspace = true, optional = true }
 rustok-translation.workspace = true
 rustok-seo = { workspace = true, optional = true, features = ["server"] }
 rustok-workflow = { workspace = true, optional = true }
@@ -167,12 +166,12 @@ tracing.workspace = true
 uuid.workspace = true
 rustok-digital-key = { workspace = true, optional = true, features = ["server"] }
 rustok-digiseller-connector = { workspace = true, optional = true }
-rustok-ai-media-connector = { workspace = true, optional = true }
-rustok-ai-order-connector = { workspace = true, optional = true }
-rustok-ai-product-connector = { workspace = true, optional = true }
-rustok-ai-blog-connector = { workspace = true, optional = true }
 
 [dev-dependencies]
+rustok-storage.workspace = true
+base64.workspace = true
+rustok-outbox-storage.workspace = true
+tempfile = "3"
 async-graphql.workspace = true
 flex = { workspace = true, features = ["server"] }
 rustok-core = { workspace = true, features = ["server"] }

@@ -2,46 +2,28 @@
 
 ## Purpose
 
-`rustok-index` is RusToK's cross-module relational Index Engine. Source modules
-publish generic schemas, records, mutations, links, and bounded replay sources;
-Index materializes them into optimized storage and executes filtering, projection,
-sorting, counting, and pagination without runtime fan-out to source modules.
+`rustok-index` plans structured reads over owner-published data. Its
+[Query Graph](../../../DECISIONS/2026-12-03-index-query-graph.md) chooses
+one root operation for an admitted request. The module also owns a PostgreSQL
+store for reads that justify maintained copies of entities and links.
 
-The [Query Graph decision](../../../DECISIONS/2026-12-03-index-query-graph.md)
-keeps planning inside Index, separate from its materialized executor. The first
-binding in the [delivery plan](docs/implementation-plan.md#query-graph-delivery)
-uses Direct for the storefront filtered Product list: one call to the selected
-Product catalog port and no materialized lookup. Joins, federation and the
-materialized executor are not admitted alternatives for this operation.
+**Today** the filtered storefront list uses [Direct](src/application/query_graph.rs).
+[Distribution](../rustok-distribution/src/product_index/storefront_query_graph_direct.rs)
+calls the selected Product port once, locally or over gRPC. Product already
+applies channel visibility before count and pagination. Neither storefront
+transport queries the materialized store for this list.
 
-Keep [Query Graph planning](src/application/query_graph.rs) independent of
-[PostgreSQL Index execution](src/infrastructure/postgres). Product-specific
-binding stays in [Distribution](../rustok-distribution/src/product_index/storefront_query_graph_direct.rs).
-Split strategies into a dedicated Query Graph submodule when a second strategy
-is admitted; do not move owner adapters or SQL storage into that layer.
+**Next** compare Product and Channel in one PostgreSQL snapshot. Then test
+a harder case where price and stock on the same variant determine the page.
+The [delivery plan](docs/implementation-plan.md#query-graph-delivery) specifies
+the baseline, owner contracts, costs and release criteria. Its
+[strategy table](docs/implementation-plan.md#target-architecture) describes
+when to choose Direct, SQL join, federation or materialization. No second
+strategy is admitted for this operation.
 
-Backward compatibility with the rejected source-specific implementation is not
-a rewrite goal.
-
-Inventory source/listener/initial replay enqueue and the generic bounded worker are now authored
-through the [selected Distribution bridge](../rustok-distribution/docs/inventory-index.md), using
-current authenticated native owner reads and immutable source mutation UUIDs. This is uncompiled,
-unrun source work, not Inventory/Index or Product step-8 readiness. Failed-job retry/original-job
-operator recovery and backend/deployment/client evidence remain open. Do not substitute Product
-revisions, add Inventory SQL to Index/host code or infer historical delivery from a live scan.
-
----
-
-## Architectural Comparison Matrix
-
-| Indexing Approach                                  | Write Overhead                       | Cross-Module Filtering                        | Zero N+1 Queries                         | Consistency Model                                 | Infrastructure Complexity                               |
-| :------------------------------------------------- | :----------------------------------- | :-------------------------------------------- | :--------------------------------------- | :------------------------------------------------ | :------------------------------------------------------ |
-| **Traditional SQL JOINs**                          | Low                                  | Slow (Multi-table JOIN bottlenecks)           | No (N+1 HTTP calls across microservices) | Immediate                                         | Single DB                                               |
-| **EAV Tables (Magento / Legacy CMS)**              | High DDL & Row Bloat                 | Complex self-JOINs & lock contention          | No                                       | Immediate                                         | Single DB                                               |
-| **External Search Sync (Elasticsearch / Algolia)** | High (Outbox / Event Relay)          | Fast                                          | Yes                                      | Eventual (Lag & drift risks)                      | Heavy JVM/Cloud cluster                                 |
-| **`rustok-index` (JSONB + Keyset Engine)**         | **Low (Event-driven ingestion)**      | **Ultra-Fast (Derived B-Tree / GIN Indexes)** | **Yes (Single REPEATABLE READ query)**   | **Eventual ingestion; consistent query snapshot** | **Pure Rust + PostgreSQL (Zero external dependencies)** |
-
----
+Keep planning independent of [PostgreSQL execution](src/infrastructure/postgres).
+Only split the planning code when a second strategy is admitted. Domain
+adapters stay in Distribution and ranked retrieval stays in Search.
 
 ## Responsibilities
 
@@ -71,8 +53,8 @@ revisions, add Inventory SQL to Index/host code or infer historical delivery fro
   immutable schema and replay-source catalogs.
 - `apps/server` composes the guarded query, replay, and drift-diagnosis runtimes
   with its database and request-bound authorization context.
-- `rustok-search` consumes Index-owned records and query contracts for search
-  projection, while retaining ranking and search-specific behavior.
+- `rustok-search` owns ranked documents and facets. Its remaining SQL references
+  to retired product projections are tracked in the [Search plan](../rustok-search/docs/implementation-plan.md#catalog-search-without-retired-index-tables).
 
 ## Boundaries
 
@@ -94,7 +76,7 @@ revisions, add Inventory SQL to Index/host code or infer historical delivery fro
 
 ## Rewrite status
 
-- Current milestone: [M7 Product catalog](docs/implementation-plan.md#m7---first-vertical-slice), with M5/M6 delivery and recovery evidence pending.
+- Current milestone: [M8 shared PostgreSQL comparison](docs/implementation-plan.md#shared-postgresql-joins). See [M7](docs/implementation-plan.md#m7---first-vertical-slice) for isolated Direct and Events evidence.
 - FFA status: `in_progress`
 - FBA status: `in_progress`
 - M0 code reset: complete
@@ -121,9 +103,7 @@ revisions, add Inventory SQL to Index/host code or infer historical delivery fro
 - M6 bounded multi-page replay and cancellation: source complete, owner execution pending
 - M6 replay runtime host composition and operator guard: source complete
 - Real retained PostgreSQL packet execution: open
-- In-page interruption, retry/dead-letter scheduling, host scheduler, command transports,
-  and Product adapters: open
-- Query-port authorization/consumer cutover and live equivalence evidence: open
+- Selected deployment recovery, cost and consumer admission: open
 
 All legacy ports, adapters, source indexers, projections, migrations, runtime
 configuration, scheduler, and errors from the rejected source-specific design remain
@@ -141,9 +121,9 @@ correlated many-link filtering, nested many-link projection aggregation, explici
 decoding, lookahead pagination, exact count, scoped cursors for ordinary order expressions,
 an Index-owned PostgreSQL execution port, a source-owned immutable schema catalog, and a
 server-owned neutral query runtime. Decimal aggregate ordering remains numeric while its
-hidden tagged value uses an exact JSON string. Aggregate cursor continuation,
-PostgreSQL/reference aggregate evidence, storefront/admin/search authorization and consumer
-cutover, and production partition cutover remain open.
+hidden tagged value uses an exact JSON string. The [M8 checks](docs/implementation-plan.md#m8-after-acceptance--preserve-combinations-and-test-other-strategies)
+extend aggregate cursor coverage. Storefront admission and production partition
+cutover each require separate evidence.
 
 M5/M6 adds a neutral `IndexSource` boundary with bounded opaque cursor scans and targeted
 loads, exact schema/source ownership, page and key limits, continuation progress checks,
@@ -176,17 +156,11 @@ immutable schema and source registries to the host database and publishes
 `SharedIndexReplayRuntime` through `ModuleRuntimeExtensions`. Composition performs no SQL
 and starts no task.
 
-The raw runtime is then wrapped by the server-owned `IndexReplayOperatorRuntime`. It
-requires a request-bound effective permission snapshot for an exact non-nil tenant/actor,
-rejects cross-tenant invocation, requires `modules:manage`, and exposes only bounded
-`run` and `request_cancel`. Future GraphQL, HTTP, CLI, or admin transports must consume this
-guarded operator runtime rather than the raw infrastructure capability.
-
-Runtime presence does not claim persisted tenant schema readiness, source availability,
-automatic retry, scheduler ownership, graceful shutdown, command authorization, successful
-replay, or retained PostgreSQL evidence. In-page interruption, retry/backoff/dead-letter
-policy, a global host scheduler and stop-handle ownership, locale/partition replay
-dimensions, production source adapters, and retained multi-instance evidence remain open.
+The server guards replay commands with `IndexReplayOperatorRuntime`. Operator
+actions require a request-bound effective permission snapshot for the tenant
+and actor. See the [operations guide](docs/operations.md) for authorized
+commands and recovery. Registered capabilities alone do not establish
+persisted readiness or successful recovery in a deployed system.
 
 The module-owned migration source creates:
 
@@ -402,15 +376,11 @@ DDL remains benchmark-only and must not be copied into production migrations.
 - [Accepted storage ADR](../../../DECISIONS/2026-07-24-index-storage-layout.md)
 - [Platform docs index](../../../docs/index.md)
 
-## Known Limitations / Pending Implementation — selected replay consumer
+## Selected replay consumer
 
-The [selected Inventory bridge](../rustok-distribution/docs/inventory-index.md) and generic
-`index_replay` worker are source-authored, uncompiled/unrun. Worker discovery filters actual
-selected bindings and uses the single canonical shared runtime. Busy is held, bounded yield is
-resumable, and completed work checks the original durable job/null checkpoint; none replaces
-required persistence. Current page failures, including retryable source failures, still park
-terminally. Automatic backoff and authorized original-job recovery are not wired, and lease
-attempts include normal yields. Failed/cancelled jobs cannot be replaced by activation redelivery.
-Real credentials, PostgreSQL/concurrency/restart/broker and full operator-client parity remain
-pending in the [existing plan](docs/implementation-plan.md). Source registration or pending
-enqueue is not deployment, source readiness, M6 evidence or Product step-8 completion.
+The [Inventory bridge](../rustok-distribution/docs/inventory-index.md) uses
+Inventory revisions and explicitly enrolled scopes. The [isolated M8 run](docs/implementation-plan.md#m8---commerce-scale-slice)
+covers bounded replay, retained deletes and stock changes. Verify credentials,
+operator recovery, restart and backlog convergence for the selected deployment
+before admitting a materialized read. A source registration or job enqueue
+cannot establish that its initial population is complete.

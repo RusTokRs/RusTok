@@ -45,7 +45,8 @@ pub(crate) fn validate_module_event_listener_contract(
         ],
         "workflow" => &[
             "fn register_event_listeners(",
-            "WorkflowTriggerHandler::new",
+            "registry.register(WorkflowTriggerHandler::with_event_bus(",
+            "ctx.extensions.get().cloned()",
         ],
         _ => return Ok(()),
     };

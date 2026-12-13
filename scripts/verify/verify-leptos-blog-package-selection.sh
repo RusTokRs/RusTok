@@ -36,30 +36,26 @@ repo_root=$PWD
 source "$repo_root/scripts/build/release-composition-input.sh"
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
-# The installer prunes the derived connector with Blog and does not
-# restore tenant defaults when it puts the native packages back.
+# Preserve inherited AI settings while reviewing Blog membership.
 write_snapshot() {
   awk -v remove_blog="$1" '
     /^blog = / { blog++; if (remove_blog) next }
-    /^ai_blog_connector = / { connector++; if (remove_blog) next }
     /^default_enabled = / {
-      for (i = 1; i <= 2; i++) {
-        value = sprintf("%c%s%c", 34, (i == 1 ? "blog" : "ai_blog_connector"), 34)
-        sub(value "[[:space:]]*,[[:space:]]*", "") ||
-          sub(",[[:space:]]*" value, "") ||
-          sub(value, "")
-      }
+      value = sprintf("%cblog%c", 34, 34)
+      sub(value "[[:space:]]*,[[:space:]]*", "") ||
+        sub(",[[:space:]]*" value, "") ||
+        sub(value, "")
     }
     { print }
-    END { if (blog != 1 || connector != 1) exit 1 }
+    END { if (blog != 1) exit 1 }
   ' modules.toml
 }
 write_snapshot 1 > "$scratch/without-blog.toml"
 write_snapshot 0 > "$scratch/restored.toml"
 diff -u <(grep '^default_enabled = ' "$scratch/without-blog.toml") \
   <(grep '^default_enabled = ' "$scratch/restored.toml")
-if grep -Eq '"(blog|ai_blog_connector)"' <(grep '^default_enabled = ' "$scratch/restored.toml"); then
-  echo "Restoring the connector must not create tenant default intent" >&2
+if grep -Fq '"blog"' <(grep '^default_enabled = ' "$scratch/restored.toml"); then
+  echo "Restoring Blog must not create tenant default intent" >&2
   exit 1
 fi
 
@@ -76,13 +72,16 @@ for variant in without-blog restored; do
     grep -q '^rustok-blog-admin v' <<< "$browser_graph"
     grep -q '^rustok-blog-admin v' <<< "$server_graph"
     grep -q '^rustok-blog-storefront v' <<< "$server_graph"
-    grep -q '^rustok-ai-blog-connector v' <<< "$server_graph"
   else
     if grep -q '^rustok-blog-admin v' <<< "$browser_graph" ||
       grep -Eq '^rustok-(blog-(admin|storefront)|ai-blog-connector) v' <<< "$server_graph"; then
-      echo "Release resolver retained Blog UI or its AI connector after uninstall" >&2
+      echo "Release resolver retained Blog UI after uninstall" >&2
       exit 1
     fi
+  fi
+  if grep -q '^rustok-ai-blog-connector v' <<< "$server_graph"; then
+    echo "The retired AI Blog package is still linked" >&2
+    exit 1
   fi
   # Neither the installer schema inventory nor unrelated consumers vanish.
   for dependency in blog ai content events taxonomy channel forum; do
@@ -105,7 +104,7 @@ for variant in without-blog restored; do
   distribution_features=$(cargo tree --locked -p rustok-server --no-default-features \
     --features "$server_features,pages-inline-edit-assets" --edges normal,features -i rustok-distribution)
   grep -Fq 'rustok-distribution feature "mod-ai"' <<< "$distribution_features"
-  if grep -Fq 'rustok-distribution feature "mod-ai_blog_connector"' <<< "$distribution_features"; then
+  if grep -Fq 'rustok-distribution feature "mod-blog"' <<< "$distribution_features"; then
     [[ "$variant" == restored ]]
   else
     [[ "$variant" == without-blog ]]

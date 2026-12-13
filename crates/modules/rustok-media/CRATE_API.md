@@ -27,7 +27,7 @@
 ## Primary Public Types and Signatures
 - `pub struct MediaModule`
 - `pub struct MediaService`
-- `MediaService::upload_localized`: embedded bytes ingress with initial translation in the asset transaction.
+- `LocalizedMediaImportPort::import_localized` accepts co-located bytes and an initial translation. An exact retry returns the original receipt.
 - `pub trait MediaAssetReadPort`
 - `pub trait MediaAssetWritePort`
 - `pub struct MediaAssetPorts`

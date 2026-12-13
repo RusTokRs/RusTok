@@ -144,3 +144,9 @@ in the existing [Inventory](../rustok-inventory/docs/implementation-plan.md) and
 [Index](../rustok-index/docs/implementation-plan.md) plans. Source selection and durable initial
 enqueue are not runtime verification, readiness or Product step-8 completion. No stock transport/
 UI surface or missing historical publication is fabricated by this bridge.
+
+## Optional AI Order binding
+
+With `mod-ai` and `mod-order`, `build_runtime_extensions` installs one
+read-only factory when both owners are registered. See the
+[conversion example](../../../docs/modules/module-presets-plan.md#ai-order-worked-example).

@@ -24,6 +24,12 @@ runtime work support, independently of whether the optional AI bridge is selecte
 deployment state: without the result keyring, the factory resolves to no
 machine provider and manual Translation workflows remain available.
 
+For the filtered catalog list, [Distribution binds Direct](../src/product_index/storefront_query_graph_direct.rs)
+to the selected Product owner. The [M8 comparison plan](../../rustok-index/docs/implementation-plan.md#shared-postgresql-joins)
+requires owner-published SQL, one approved PostgreSQL snapshot and isolated
+tests. The existing Product replay, Inventory and Pricing bridges do not
+authorize a second serving path.
+
 The `mod-product` profile builds the in-process Product Taxonomy adapter.
 When the registry includes both Groups and Taxonomy, the distribution publishes
 the Groups Taxonomy factory in the shared runtime extensions. Both native
@@ -68,3 +74,22 @@ metadata checks; the compile commands above remain the target verification gate.
 ## Related documents
 
 - [Selected Inventory → generic Index consumption](./inventory-index.md)
+
+## Embedded Order status for AI
+
+[The binding](../src/ai_order.rs) uses Modules policy, the serving snapshot,
+tenant settings and persisted RBAC before calling the Order reader.
+[SQLite tests](../src/ai_order_tests.rs) exercise the real extension builder.
+Run `cargo test --locked -p rustok-distribution --features mod-ai,mod-order --lib ai_order`.
+Installed pairs require the [reviewed transition](../../../../docs/modules/module-presets-plan.md#87-cutover-checklist-for-each-pair).
+
+## AI bindings for Blog, Product and Media
+
+Distribution publishes the existing AI factory when the two owner features
+and registry entries are present. The [admission code](../src/ai_integration.rs)
+checks effective owners, active profile defaults, saved AI settings and
+current caller grants. The [Blog binding](../src/ai_blog.rs) calls the Blog editorial draft port. Blog
+owns draft checks, document conversion, revisions and receipts. The [Product binding](../src/ai_product.rs)
+uses the host-selected Product port profiles and restricts writes to localized
+copy. The [Media binding](../src/ai_media.rs) calls the Media localized import port.
+Media commits the upload and its recovery receipt together. Run the [verification commands](../../../../docs/modules/module-presets-plan.md#remaining-ai-pair-conversions).

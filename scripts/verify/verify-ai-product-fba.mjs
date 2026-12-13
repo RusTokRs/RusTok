@@ -44,9 +44,9 @@ if (!dependency) fail('missing product provider dependency');
 if (dependency.module !== 'product' || dependency.registry !== providerPath) fail('provider dependency identity drift');
 if (dependency.contract_version !== provider.contract_version || dependency.port !== 'ProductCatalogReadPort') fail('provider contract/port drift');
 sameSet(dependency.consuming_tasks ?? [], ['product_attributes'], 'product catalog read consuming tasks');
-const productBridge = read('crates/modules/rustok-ai-product-connector/src/integrations/mod.rs');
+const productBridge = read('crates/modules/rustok-distribution/src/ai_product.rs');
 const aiProductContract = read('crates/modules/rustok-ai/src/ports/product_catalog.rs');
-if (dependency.connector !== 'ai_product_connector' || dependency.consumer_port !== 'AiProductReader') fail('Product connector consumer boundary drift');
+if (dependency.binding_source !== 'crates/modules/rustok-distribution/src/ai_product.rs' || dependency.consumer_port !== 'AiProductReader') fail('Product consumer binding drift');
 hasAll(aiProductContract, ['trait AiProductReader', 'trait AiProductCopyWriter', 'check_copy_admission', 'update_product_copy'], 'AI Product consumer ports');
 const productConsumer = provider.consumers?.find(c => c.module === 'ai-product');
 if (!productConsumer) fail('product provider registry lacks ai-product consumer profile');
@@ -122,7 +122,7 @@ if (commerceRuntime.includes('SharedAiProductCatalog')) fail('server must not bi
 hasAll(productBridge, [
   'ProductCatalogReadRuntime', 'ProductCatalogCommandRuntime', 'read.read_port()',
   'command.command_port()', 'PRODUCTS_UPDATE', 'expected_revision'
-], 'connector Product owner binding');
+], 'Product owner binding');
 const directTests = read('crates/modules/rustok-ai/src/direct.rs');
 hasAll(directTests, [
   'direct_product_attributes_returns_review_only_suggestions_without_product_write',

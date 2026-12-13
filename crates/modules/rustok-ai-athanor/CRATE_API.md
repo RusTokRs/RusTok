@@ -9,6 +9,12 @@ projections return a nonzero exit status. No HTTP endpoint is registered.
 
 The following Rust API requires the optional `rag` feature.
 
+The same feature exposes `--context <indexed-project> <tenant-uuid>`.
+The [operator guide](README.md#local-ai-context) defines input and output
+limits. The entry point consumes `RagRetrievalPort` through the AI
+coordinator and emits a serialized `ChatMessage` with citations. Only the
+library's explicit ingestion API can publish chunks.
+
 ### Constants & Configuration
 - `ATHANOR_SOURCE_ID`: stable source identifier for Athanor RAG providers.
 - `AthanorRagConfig`: configuration descriptor (`root`, `tenant_id`, `max_atoms`).
@@ -36,11 +42,17 @@ The following Rust API requires the optional `rag` feature.
 
 ### Domain Invariants
 - **Non-Swallowed Errors**: Snapshot storage, search, or ingestion failures must return typed `RagError` variants.
-- **Tenant Scope Isolation**: All RAG operations are strictly scoped to the configured `tenant_id`.
+- The operator selects one trusted project with an in-project store and a
+  non-nil tenant UUID. Published chunks must have that owner and a valid
+  `athanor` source. A source filter can be empty or select only `athanor`.
+- One adapter pins one snapshot on first retrieval. Construct a new adapter
+  to observe another revision. Ingestion always checks the latest store.
 - **Zero Capacity Prohibition**: `max_atoms` must be non-zero during configuration validation.
 
 ### Events / Outbox Side Effects
-- Publishes atomic snapshot batches and knowledge entities to persistent Athanor storage.
+- Only ingestion publishes atomic snapshot batches to Athanor storage.
+  Context retrieval builds a disposable search index outside the project.
+  Neither path sends prompts or emits platform events.
 
 ### Errors / Failure Codes
 - `RagError`: domain error types (e.g. `InvalidLimit`, `Provider`, `MissingAtom`).

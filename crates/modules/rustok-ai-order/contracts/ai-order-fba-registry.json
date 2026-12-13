@@ -7,7 +7,7 @@
   "consumer_profile": "ai_order_operator_context",
   "provider_dependencies": [
     {
-      "module": "ai_order_connector",
+      "module": "order",
       "contract_version": "ai.order_status_reader.v1",
       "port": "AiOrderStatusReader",
       "operations": [
@@ -27,7 +27,7 @@
       "context": "rustok_api::ports::PortContext",
       "error": "rustok_api::ports::PortError",
       "source": "crates/modules/rustok-ai/src/ports/order_status_reader.rs",
-      "adapter_source": "crates/modules/rustok-ai-order-connector/src/integrations/mod.rs"
+      "adapter_source": "crates/modules/rustok-distribution/src/ai_order.rs"
     }
   ],
   "support_adapter": {
@@ -64,7 +64,7 @@
     ],
     "cases": [
       {
-        "provider": "ai_order_connector",
+        "provider": "order",
         "operation": "read_order_status",
         "assertions": [
           "typed_port_error_mapping",

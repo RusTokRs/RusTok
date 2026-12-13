@@ -57,7 +57,7 @@ not a production credential issuance lock or external quiescence proof.
 ## AI and agent boundary
 
 Storage is infrastructure, not an agent-facing file catalog or knowledge owner.
-AI-generated images already use the optional [AI Media connector](../../modules/rustok-ai-media-connector/README.md)
+AI-generated images already use the optional [AI Media binding](../../modules/rustok-distribution/src/ai_media.rs)
 and the Media owner; tenant policy and Media permissions are checked before
 inference and again before saving. The [AI Media vertical](../../modules/rustok-ai-media/README.md)
 owns the image task descriptor. Do not expose raw object keys, storage

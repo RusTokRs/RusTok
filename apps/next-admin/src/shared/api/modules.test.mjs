@@ -27,7 +27,7 @@ const js =
     )
     .replace(/export async function /g, 'async function ')
     .replace(/export const /g, 'const ') +
-  '\nmodule.exports = { fetchEnabledModules, fetchRegistryPublishRequestStatus, getModuleDependencyPreview, holdRegistryPublishRequest, rollbackModuleTransition, updateModuleSettings, yankRegistryRelease, unyankRegistryRelease };';
+  '\nmodule.exports = { getTenantModuleSettings, fetchEnabledModules, fetchRegistryPublishRequestStatus, getModuleDependencyPreview, holdRegistryPublishRequest, rollbackModuleTransition, updateModuleSettings, yankRegistryRelease, unyankRegistryRelease };';
 
 function client(
   graphqlResult = { rollbackModuleTransition: { operationId: 'operation' } },
@@ -362,4 +362,32 @@ test('native install preview requests automatic connectors separately from prere
   assert.match(document, /\baddedConnectors\b/);
   assert.match(document, /\bremovedConnectors\b/);
   assert.deepEqual(variables, { slug: 'blog', action: 'INSTALL', version: '0.1.0' });
+});
+
+test('settings read uses the exact owner and preserves first-save revision zero', async () => {
+  const tenantModuleSettings = {
+    moduleSlug: 'ai', settings: '{}', enabled: true, revision: 0
+  };
+  const settingsSchema = [{
+    key: 'order_status', type: 'string', defaultValue: 'inherit',
+    options: ['inherit', 'enabled', 'disabled']
+  }];
+  const { api, graphqlCalls } = client({
+    tenantModuleSettings, marketplaceModule: { slug: 'ai', settingsSchema }
+  });
+  const result = await api.getTenantModuleSettings('ai', {
+    tenantId: 'tenant', expectedSessionId: 'session'
+  });
+  assert.deepEqual(result, { ...tenantModuleSettings, settingsSchema });
+  const [document, variables, , , scope] = graphqlCalls[0];
+  assert.match(document, /tenantModuleSettings\(moduleSlug: \$slug\)/);
+  assert.match(document, /marketplaceModule\(slug: \$slug\)/);
+  assert.deepEqual(variables, { slug: 'ai' });
+  assert.deepEqual(scope, { tenantId: 'tenant', expectedSessionId: 'session' });
+  for (const data of [
+    { tenantModuleSettings: { ...tenantModuleSettings, moduleSlug: 'blog' } },
+    { tenantModuleSettings, marketplaceModule: { slug: 'blog', settingsSchema } }
+  ]) {
+    await assert.rejects(client(data).api.getTenantModuleSettings('ai'), /unavailable/);
+  }
 });

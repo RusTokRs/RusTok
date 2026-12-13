@@ -1,229 +1,536 @@
 # Implementation plan for `rustok-index`
 
-The active materialized read work is M8. The isolated live Events gate for
-[M7](#m7---first-vertical-slice) passed; deployment admission and outstanding
-M5/M6 delivery and recovery evidence remain separate. [Query Graph delivery](#query-graph-delivery)
-starts with a single Direct Product list binding. The
-[accepted ADR](../../../../DECISIONS/2026-12-03-index-query-graph.md) governs future
-strategy qualification; no second strategy is admitted for this operation.
+## Current state
 
-## Selected Inventory consumption and neutral replay work (2026-11-02; source only)
+- Current milestone: `M8 - qualify shared PostgreSQL joins` (2026-12-12).
+- **Next change** — capture the Product/Channel reference result, then build the
+  [first live SQL comparison](#shared-postgresql-joins) on a disposable database.
+  In parallel, Search can [remove its retired table dependency](#search-independence).
+- **Serving today** — one Direct call to the selected Product catalog port for
+  the filtered storefront list. Native and GraphQL share the binding. Product
+  serves catalog facets separately. No request runs a second list for comparison.
+- **Evidence so far** — [M7](#m7---first-vertical-slice) passed its isolated Direct
+  and Events checks. [M8](#m8---commerce-scale-slice) exercised a bounded combination
+  of owner reads and stored links. Neither result qualifies a new serving strategy.
+- **Decision to make** — for each operation and deployment, can a candidate return
+  the entire authorized result within its cost and freshness limits? Keep Direct
+  wherever it meets the contract without a demonstrated reason to change.
 
-Ordinary downstream development, not audit advancement. Distribution now authors the native
-Inventory bridge; Index stays domain-neutral and the primary M6 concrete-repair evidence gate
-is not advanced. The canonical runtime materializer registers generic `index_replay` work and
-uses the existing single shared replay runtime, exact original job and durable checkpoint.
-
-- [x] Author persistence-only exact refresh and preserve the loaded immutable owner mutation UUID;
-      the original notification UUID/token remains delivery/ACK identity. Define unrun regressions.
-- [x] Author transactional original-ID enqueue and exact existing-job acquisition/run fences,
-      retained cancellation/terminal history, bounded selected-only work and durable result checks.
-- [x] Author retry-store integration with a failure budget independent of normal lease acquisition
-      and page-budget yield.
-- [x] Author authorized, audited recovery of the original failed replay or reconciliation job.
-      Recovery preserves replay checkpoint identity; reconciliation starts its configured passes again.
-      The native and GraphQL requeue contracts still require end-to-end verification.
-- [ ] Compile/run focused regressions and validate PostgreSQL concurrency, crash/yield/restart,
-      real current authority/credentials, schema installation, broker delivery and operational cutover.
-
-Targeted source review checked principal identity against canonical `AuthContext::port_actor()`
-and reused that mapper without changing service identity. It replaced racy cached
-credential refresh with the Secrets owner's fresh-resolution operation, refused orphan-checkpoint
-enqueue and unproven already-complete acquisition, made mutation-inbox INTEGER decoding explicit
-for PostgreSQL duplicate delivery, and aligned regression SQL with the actual
-`index_entities.is_deleted` storage contract. New/updated regressions remain uncompiled/unrun.
-These source changes do not advance the M6 evidence gate or an audit phase.
-
-Source/worker/empty-source/failure definitions are not executed evidence. See
-[refresh identity](m5-source-refresh-event.md),
-[actual composition](../../rustok-distribution/docs/inventory-index.md) and
-[source packet](../../rustok-inventory/contracts/evidence/source-index-consumer-source.json).
-No Index/Inventory or Product step-8 readiness is promoted; existing audit status is untouched.
-
-## FS-07 deep audit remediation — 2026-10-30 (completed)
-
-- **Comprehensive Behavioral & Logic Audit**: Systematically verified the 6 Universal Logic Dimensions across all 137 source files in `crates/modules/rustok-index` and 9 files in `crates/modules/rustok-index/admin`.
-- **IDX-TEST-GAP Remediated**: Replaced the placeholder panic and `Uuid::nil()` stub in `tests/integration.rs` with a complete, fully functioning integration test `test_index_rebuild_flow` that registers schema/source contracts, materializes `SharedIndexReplayDryRunRuntime`, publishes `DomainEvent::ReindexRequested` to the event bus, and verifies complete replay status with `mutation_count == 1`.
-- **IDX-CURSOR-BOUNDS Verified**: `domain/query.rs`, `application/cursor.rs`, and `application/localized_cursor.rs` enforce `MAX_QUERY_CURSOR_BYTES` (64 KiB) before Base64 decoding, preventing unbounded allocation.
-- **IDX-ROLLBACK-ERROR Verified**: All 13 transactional rollback failure paths in PostgreSQL adapters propagate typed storage errors instead of silently swallowing rollback failures.
-- **Verification Evidence**:
-  - `cargo test -p rustok-index`: 320/320 test cases succeeded (302 lib + 18 integration across 11 test suites), 0 failures.
-  - `cargo test -p rustok-index-admin`: 16/16 test cases succeeded (15 lib + 1 integration), 0 failures.
-  - `python scripts/verify/verify-remediation-gate.py`: ALL GATES PASSED (clean diff invariants, architecture dependency guard passed, 0 clippy warnings across `--all-targets`).
-  - Zero AI slop, strict FFA framework-agnostic `core/` separation with pure Rust unit tests.
-
-
-## FFA/FBA status
-
-- FFA status: `in_progress`
-- FBA status: `boundary_ready`
-- Structural shape: `core_transport_ui`
-- Internal native-only exception: the Index admin dashboard bootstraps a combined tenant
-  storage, readiness and operator snapshot that has no public GraphQL/REST contract.
-  Trunk CSR uses `/api/fn/index/bootstrap` for that snapshot only. Standalone SSR uses its
-  configured API origin to relay the protected native functions.
-- CSR uses the shared GraphQL client for bounded replay, replay cancellation, and exact-kind
-  replay/reconciliation requeue. SSR/hydrate uses native commands with the same tenant/operator
-  guards and host shutdown signal. Commands never fall back across transports. GraphQL also
-  exposes secondary-index maintenance separately. Browser and runtime verification is pending;
-  this does not add a headless snapshot or a Next.js Index page.
+[Delivery order](#query-graph-delivery) · [Worked example](#one-product-one-matching-variant) ·
+[Release criteria](#release-evidence-and-withdrawal) · [Verification](#verification) ·
+[Milestone records](#milestones) · [Progress log](#progress-log)
 
 ## Mission
 
-`rustok-index` is the platform-owned cross-module relational index and query engine.
-Source modules publish generic schemas, records, mutations, links, and bounded replay
-sources; Index materializes them into PostgreSQL and executes structured filtering,
-projection, sorting, counting, and pagination without runtime fan-out to source tables.
+A shopper asks for the cheapest available red shoes in size 42. The catalog
+must find the right products **before** it selects the first page. Fetching
+twenty products and then checking stock can hide the cheapest pair on page
+two. Replicating every product, translation, offer and warehouse change to
+answer a simple published-products list adds work even when the owner already
+answers it correctly.
 
-`rustok-index` is not a search engine. Ranking, relevance, typo tolerance, synonyms,
-autocomplete, search UX, and external search-engine connectors remain owned by
-`rustok-search`.
+Keep **one typed operation** for clients and choose its execution inside the
+existing `index` module. This lets a store on one PostgreSQL database and a
+marketplace with independent services use the same result contract. Each
+deployment qualifies the strategies it can actually support.
 
-## Rewrite policy
+| What we want | How the design helps | What to verify |
+| --- | --- | --- |
+| A newly published or withdrawn item takes effect when the contract promises | Read the current owner or a shared snapshot for live selection. Require explicit coverage and maximum lag for copies. | Change visibility during a read. Check the in-flight snapshot and the next request, including a newly matching product. |
+| Accurate totals and a stable first page | Bind all eligibility conditions to the right child, collapse to one row per root and order before paging. | Compare every ID, sort key, total and continuation, including ties and duplicate links. |
+| Less synchronization work for ordinary reads | Direct and live joins require no new projection, replay job or refresh event. | Count extra writes, WAL bytes, background work and end-to-end latency against the current path. |
+| Predictable costs across services | Batch display data for a fixed page. Bound any remote input to selection before executing it. | Track calls, bytes, memory, deadlines and behavior at the first over-limit input. |
+| Independent module evolution | Owners publish supported fields and visibility. Distribution binds compatible implementations. | Change provider or withdraw a capability without changing client APIs or reading another module's private tables. |
+| Search that works on a clean installation | Search owns ranked documents, filtering and facets. Remove queries against retired Index tables. | Rebuild from current owners on a fresh schema and exercise real product hits. |
 
-The project is in early development. Backward compatibility with the rejected
-implementation is not a goal. Prefer clean replacement over compatibility layers.
-Index core must not import source-domain semantics or query source-module tables.
-Benchmark/evidence code remains outside production migrations and runtime
-composition. Partition cutover remains forbidden until one retained real
-PostgreSQL packet satisfies the explicit admission policy.
+### Why the approach changed
 
-The repository owner performs test, benchmark, and evidence execution. Commits and
-pull requests record checks and PostgreSQL runs that were not executed.
+The [original rewrite](../../../../DECISIONS/2026-07-23-index-engine-rewrite.md)
+solved cross-module reads by copying selected records and links. The
+[storage comparison](../../../../DECISIONS/2026-07-24-index-storage-layout.md)
+selected JSONB **for those copies**. It did not compare the cost of querying
+the owners directly with the total cost of maintaining a copy.
 
-## Current state
+[Medusa 2.22.7](https://github.com/medusajs/medusa/releases/tag/v2.22.7)
+deprecated its Index Module and moved product queries to `query.graph()` with
+cross-module joins. Its [Query documentation](https://docs.medusajs.com/learn/fundamentals/query)
+explains when filtering moves into memory, including separate databases and
+computed prices. That can load the whole candidate set for a single page.
+Its [Search module](https://docs.medusajs.com/resources/infrastructure-modules/search)
+handles ranked retrieval separately.
 
-- Rewrite status: `in_progress`
-- Current milestone: `M8 - scoped relations and commerce inputs`. The isolated M7
-  Events gate passed; persisted deployment readiness and consumer cutover remain open.
-- FFA status: `in_progress`
-- FBA status: `in_progress`
-- M0 code reset: `complete`
-- M1 domain/application core: `complete`
-- M2 storage benchmark: `complete`
-- M2 storage decision: `JSONB accepted; rejected prototypes removed`
-- M3 storage-schema foundation: `complete`
-- M3 atomic mutation persistence: `complete`
-- M3 schema-application leases: `complete`
-- M3 secondary-index lifecycle: `complete`
-- M3 partition admission and shadow planning: `complete`
-- M3 partition evidence packet tooling: `complete`
-- M3 partition evidence capture/assembly: `complete`
-- M3 partition baseline/shadow snapshot runner: `complete`
-- M3 partition query evidence runner: `complete`
-- M3 partition mutation/WAL evidence runner: `complete`
-- M3 partition maintenance evidence runner: `complete`
-- M3 partition cutover rehearsal evidence runner: `complete`
-- M3 retained packet owner orchestration: `complete`
-- M3 retained bundle review/report: `complete`
-- M3 admitted archive manifest: `complete`
-- M3 retained archive verification and filesystem snapshot: `complete`
-- Real retained PostgreSQL packet execution: `open`
-- M4 deterministic executable query planning: `complete`
-- M4 stable explicit-link relation aliases: `complete`
-- M4 controlled PostgreSQL query compilation: `complete`
-- M4 typed root/one-link query semantics: `complete`
-- M4 deterministic PostgreSQL result decoding: `complete`
-- M4 many-link `EXISTS` filtering: `complete`
-- M4 nested many-link projection aggregation: `complete`
-- M4 PostgreSQL query port and strict row adapter: `source_complete`
-- M4 retained plan/SQL snapshots: `source_complete`
-- M4 explicit many-link aggregate ordering: `source_complete`
-- M4 source-owned schema catalog and shared query runtime: `source_complete`
-- M4 first Social Graph privacy parity shadow: `source_complete_metrics_evidence_tooling_execution_pending`
-- M5 inbox deduplication and monotonic source-version persistence: `complete`
-- M5/M6 bounded source replay contract: `source_complete_owner_execution_pending`
-- M6 one-page replay and durable checkpoint progression: `source_complete`
-- M6 replay job leases and checkpoint attempt fencing: `source_complete_owner_execution_pending`
-- M6 bounded multi-page replay and cancellation: `source_complete_owner_execution_pending`
-- M6 bounded multi-pass source reconciliation: `source_complete_owner_execution_pending`
-- M6 replay runtime host composition and operator guard: `source_complete_owner_execution_pending`
-- M7 Product/ProductVariant graph schemas and bounded sources: `source_complete_owner_execution_pending`
-- M7 SalesChannel schema, bounded source, and retained deletes: `source_complete_owner_execution_pending`
-- Production persistence: mutation writes, schema/index coordination, fail-closed
-  partition admission, snapshot/query/mutation/maintenance/cutover evidence tooling,
-  full-capture orchestration, exact-byte packet assembly, retained bundle review,
-  admitted archive manifest generation, saved-manifest verification, recursive
-  filesystem integrity checks, typed executable query planning, controlled projection,
-  root/one-link filtering, ordering, exact-count, keyset, bounded-offset SQL
-  compilation, correlated many-link filtering, deterministic nested many-link
-  projection aggregation, explicit bounded many-link MIN/MAX ordering, one-row page
-  lookahead, tagged row decoding, exact-count decoding, scoped next-cursor construction,
-  persisted-schema query preflight, PostgreSQL page/count execution, compiler-driven
-  row adaptation, source-owned schema publication, shared query-runtime composition,
-  bounded source replay/load contracts, one-page replay mutation application, durable
-  rebuild checkpoint progression, schema-scoped rebuild job claims, lease/heartbeat,
-  attempt fencing, fenced checkpoint writes, bounded multi-page execution, immediate
-  pending resume, durable cancellation requests, fenced between-page terminal
-  cancellation, bounded multi-pass reconciliation, immutable source-registry host
-  materialization, shared replay-runtime publication, request-bound operator
-  authorization, atomic PostgreSQL source-factory composition, stable source event
-  identities, Product/ProductVariant/SalesChannel current-state sources, versioned
-  Product-to-ProductVariant links, and retained Product/ProductVariant/SalesChannel
-  hard-delete mutations are implemented; one retained admitted packet, live
-  PostgreSQL/reference equivalence, in-page interruption, retry/backoff, dead-letter
-  scheduling, host scheduling, graceful task shutdown, command transport, incremental
-  event acknowledgement, persisted per-tenant schema readiness, durable
-  Product-to-SalesChannel relations, freshness/recovery evidence, authoritative
-  consumer cutover, tombstone purge admission, and production partition lifecycle
-  remain open
-
-The production crate contains the generic domain/application core, seven canonical
-M3 tables, an atomic mutation adapter, durable schema leases, secondary-index
-lifecycle management, measured partition admission that emits shadow bootstrap
-plans only, an M4 typed structural query planner with deterministic relation aliases,
-a controlled PostgreSQL compiler for root/one-link projection, filtering, ordering,
-exact count, keyset and bounded offset plus duplicate-free correlated many-link
-filtering, deterministic nested many-link projection aggregates, and explicit
-many-link MIN/MAX aggregate ordering, a strict compiled-row decoder with aligned
-nested identities/values, lookahead pagination, and scoped cursor construction,
-`PostgresIndexQueryPort` for exact-schema-preflighted execution in one read-only
-repeatable-read page/count snapshot, source-owned schema and replay catalogs, a
-neutral bounded `IndexSource` scan/load boundary, a one-page replay executor,
-`PostgresIndexReplayJobStore` for durable fenced schema-scoped rebuild ownership,
-a lease-bound PostgreSQL rebuild-checkpoint adapter, `PostgresIndexReplayRunner` for
-bounded heartbeat/yield/cancellation execution, a bounded multi-pass source
-reconciliation runner with durable pass/source cursor state, `SharedIndexReplayRuntime`
-for host capability transfer, and atomic host-database-aware source factory composition.
-The server publishes `IndexReplayOperatorRuntime` as the request-bound authorization
-boundary. The selected distribution contributes Product, ProductVariant, and
-SalesChannel schemas/sources without adding source-domain dependencies to Index core
-or server. Owner-operated evidence tools live under `ops/benches`; they do not become
-runtime storage code.
-
-## Ownership
-
-Index owns schema/link/source registration, generic records and mutations, ingestion,
-inbox deduplication, PostgreSQL storage, query validation/planning/compilation,
-filtering, projection, sorting, counting, pagination, rebuild, checkpointing,
-reconciliation, drift repair, distributed coordination, and operator diagnostics.
-
-Source modules own normalized domain data, schema declarations, conversion to
-generic Index records/mutations, bounded `IndexSource::scan` and targeted `load`
-adapters, stable replay event identities, source ordering and version information,
-and retained deletion identities needed for replay. Selected cross-module adapters
-that require both owner storage and Index contracts live in `rustok-distribution`;
-they do not move storage ownership into Index or server.
+For RusToK, the [accepted Query Graph decision](../../../../DECISIONS/2026-12-03-index-query-graph.md)
+and [owner-local operations policy](../../../../DECISIONS/2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md)
+set the rules. Keep live reads cheap, forbid unbounded scans in application
+memory, and justify each replicated field with a specific consumer. Existing
+materialization, delivery receipts and checkpoints remain in service for their
+registered uses. This plan changes the order of work. It authorizes no data
+deletion, new public query language, module, feature flag or traffic change.
 
 ## Target architecture
 
-The following path describes materialized execution under the accepted decision.
+```text
+Leptos native ─────┐
+                   ├─ typed catalog operation ─ trusted request context
+Next / GraphQL ────┘                  │
+                              Query Graph in Index
+                     check scope, shape, topology and budget
+                           choose one root before execution
+                                      │
+        ┌─────────────────┬───────────┴──────────┬──────────────────┐
+      Direct           SQL join             Federated         Materialized
+   owner port     published projections   bounded batches     IndexQueryPort
+  local or gRPC      one PG snapshot     independent owners    Index storage
+        └─────────────────┴───────────┬──────────┴──────────────────┘
+                         same typed result or typed error
+
+Ranked search ── Search query port ── selected search provider
+```
+
+Only the Direct branch serves the current catalog list. The diagram shows
+the target choices for participating operations. Ordinary module-local reads
+stay with the owner. Clients never choose a database or request a strategy.
+
+| Strategy | Admit when | Work and trade-off | Reason to reject |
+| --- | --- | --- | --- |
+| **Direct** | A published owner operation covers the whole request locally or remotely. | One root call. Owner SQL, policy and downstream work still count against the deadline. | Owner lacks a requested predicate, order, consistency guarantee or required scope. |
+| **SQL join** | All participating owners offer compatible parameterized reads in the same selected PostgreSQL database and snapshot. | Push filtering, ordering and counting into SQL. Joins can increase intermediate rows, memory and lock waits. | Private tables, mismatched database or schema, missing visibility, remote-only provider or computed value without an equivalent SQL contract. |
+| **Federated** | A root can select a complete page and other services can return bounded batches. Remote selection needs a complete bounded input with compatible revisions first. | Owners can run independently. Extra hops consume time and bytes. | Per-row calls, unbounded IDs, partial batches, incompatible revisions or a post-page change to membership. |
+| **Materialized** | A named consumer needs global selection across stores or demonstrates a cost or isolation benefit. All required fields, links and watermarks are ready. | Query a prepared snapshot. Pay for ingestion, lag monitoring, deletes, reconciliation and rebuild. | Missing coverage, excessive lag, stale policy, unknown schema, incomplete deletion history or no measured benefit. |
+
+## Ownership
+
+| Owner | Responsibility and handoff |
+| --- | --- |
+| Product, Taxonomy and Channel | Product owns the product root, variants, publication, channel allowlist, catalog filters, localized card and typed list. Taxonomy supplies category identity and hierarchy. Channel supplies current tenant-scoped channel identity and activity. |
+| Pricing, Inventory and Marketplace Listing | Pricing defines amounts and validity. Inventory defines channel quantities and availability semantics. Listing defines seller, offer identity and buyer eligibility. Quotes, reservations, checkout and permission decisions stay with their owners. |
+| Index | Validate logical paths, predicate scopes, requested uses and limits. Select one admitted plan. Own generic storage, ingestion, replay, checkpoints, drift detection and repair for materialized reads. |
+| Distribution | Compose selected owner ports and [published SQL contracts](../../../../DECISIONS/2026-11-08-distribution-index-owner-read-contracts.md). Keep the underlying owner binding available for tests and replay without calling the router recursively. |
+| Server | Install one immutable generation of bindings, propagate authenticated context and remaining time, and guard operator commands. |
+| Search | Own ranked results, dictionaries, suggestions, documents and ranked facets. Consume owner-published public facts. Keep the [Search boundary](../../../../DECISIONS/2026-03-29-index-search-boundary.md) independent of catalog routing. |
+| Clients | Use the same typed filters, order, page metadata and errors across native and GraphQL paths. A different execution plan requires no UI switch. |
+
+## Query Graph delivery
+
+Read this table in order. The Search work can proceed independently. M7 stays
+the reference while M8 evaluates additional plans. A negative comparison is
+a valid result when the evidence and the decision to keep Direct are recorded.
+
+| Order | Deliverable and owner | Dependency | Exit decision |
+| --- | --- | --- | --- |
+| 1 | Index and Product freeze the [reference operation](#reference-operation) and collect the Direct baseline. | Existing M7 binding and fixtures | A reproducible result, failure matrix and agreed budgets for the selected deployment. |
+| 2 | Product, Channel and Distribution run the [shared PostgreSQL join](#shared-postgresql-joins). | Step 1 and two published live projections | Record parity, cost and eligibility. Keep the simpler path if it wins. |
+| 3 | Pricing, Inventory and Product prove [same-variant selection](#one-product-one-matching-variant) with live data. | The shared snapshot technique from step 2, regardless of whether that plan ships | Compare exact results to independent owner calculations and the existing bounded M8 candidate. |
+| 4 | Distribution verifies [independent providers](#independent-providers) on the same business cases. | Fixed selection contract and explicit consistency requirements | Bound every call. Identify requests that need a copy or cannot be served. |
+| 5 | Index and the contributing owners [qualify only necessary copies](#selective-materialization). | A measured need from steps 3–4 or a named existing consumer | Prove coverage, recovery and cost for that scope. Skip unnecessary projections. |
+| Parallel | Search removes [retired catalog SQL](#search-independence). | Product facts and Search ingestion contract | Clean-database verification of product filtering, ordering and ranked facets. |
+| 6 | Server, Distribution, owners and both clients [release or reject each candidate](#release-evidence-and-withdrawal). | Applicable steps above, including Search for a combined catalog and Search release | One serving plan per scope, observable selection and rehearsed withdrawal. |
+| Later | M9–M11 qualify other operations, scaling and operator support. | A named consumer or observed bottleneck | Apply the same criteria to each extension. No blanket enrollment. |
+
+### Reference operation
+
+- [x] Route `list_filtered_published_products` through the selected Product port
+      in [Distribution](../../rustok-distribution/src/product_index/storefront_query_graph_direct.rs)
+      and [host composition](../../../../apps/server/src/services/commerce_provider_runtime.rs).
+      See [M7 Direct](#m7--one-catalog-read) for the isolated results.
+- [ ] Freeze a reproducible fixture and expected [typed result](../../rustok-product/ports/src/types.rs).
+      Start with a trusted active channel, one requested locale and owner fallback,
+      page one of at most 48 published products, existing timestamp order and
+      the Product identity tie-breaker. Include handle, title, tags, media,
+      price, currency, total and page metadata. Record separate facet results.
+- [ ] Capture the same fixture and caller context for embedded and remote Direct.
+      Trace owner SQL, downstream calls and bytes separately from root calls.
+      Set the [comparison budgets](#comparison-protocol) before testing alternatives.
+- [ ] Keep valid channel-less, deeper offset, category, brand, attribute and
+      text requests on Direct outside the initial comparison. Preserve the
+      [owner's text matching and locale behavior](m7-product-storefront-parity-gate.md#searchcollationeav-source-state).
+      A comparison limit never becomes a new public limit.
+
+### Shared PostgreSQL joins
+
+**Next implementation.** Test the smallest join whose inputs are already
+understood. [Product already applies channel visibility](../../rustok-product/src/services/catalog/queries.rs)
+before count and page selection. A join is worth deploying only if it preserves
+that behavior and improves a measured constraint. The first experiment also
+tests the shared-snapshot technique needed for more complex selections.
+
+| Step | Concrete change | Evidence to retain |
+| --- | --- | --- |
+| 1. Fix the reference | Exercise Product Direct with the selected Channel context. Use products visible globally, visible to one channel only, unpublished, hidden, and owned by a second tenant. Include duplicate timestamps. | Exact expected IDs, row order, totals, full cards, errors and SQL plans. |
+| 2. Publish the live inputs | Channel provides [active tenant, ID and slug](../../rustok-channel/src/index_projection.rs) through `POSTGRES_ACTIVE_CHANNEL_SELECTORS`. Product publishes a parameterized read reusing its publication and [visibility rules](../../rustok-product/src/services/catalog/helpers.rs). Distinguish live selection from [replay and freshness reads](../../rustok-product/src/index_projection.rs). | Owner tests show the projection and the typed operation agree. Replay eligibility alone grants no read access. |
+| 3. Compose the test | Distribution binds only selected embedded projections using the same database and approved schema. Check the actual selected providers and relation resolution. Bind request values as parameters. Reject a mismatched tenant, schema, inactive channel, renamed slug or conflicting ID under the owner's error semantics. | A wrong schema with look-alike tables and a remote-only provider cannot select the join. No private table references in Distribution, Index or server. |
+| 4. Execute once | Open one read-only repeatable-read transaction with the remaining SQL deadline. Establish authorized Product membership using the active Channel, preserve one Product per root and reuse the predicate for exact count and ordered page. Use a semi-join for existence where appropriate. Fetch display fields in bounded batches. | One snapshot for membership, order and count, deterministic ties, independent exact count even on an empty page. The live candidate issues zero reads of materialized Index tables. |
+| 5. Exercise races | Pause between count and page. Commit a publication, channel rename, revocation or category move from another session. Check the current snapshot, the next authorized request, a blocked statement and cancellation. | No partial result or mixed count, no leaked SQL work or pooled transaction settings. Recheck current authority wherever the owner requires immediate revocation. |
+| 6. Decide | Run candidate and Direct separately on identical data. Compare the same result boundaries. Add a named non-skipped test to the [M8 runner](../../../../scripts/verify/run-index-m8-evidence.sh) and assert the selected case actually ran. | Keep the comparison isolated until [release criteria](#release-evidence-and-withdrawal) pass. Document why the join wins, loses or is unsupported. |
+
+The next comparison adds a real cross-owner selection. It can proceed even if
+the simple Product/Channel join offers no advantage. Keep the test out of
+mounted traffic and avoid a generic optimizer or a second schema registry.
+
+### One product, one matching variant
+
+**Proposed comparison, outside the current storefront API.** For one tenant,
+channel, currency and effective time, find published products with a red
+size-42 variant, positive quantity in the selected channel and a base price
+of at most 150. Sort by the minimum qualifying price, then Product ID. The
+fixture uses regular and wide fits as distinct SKUs when a product has two
+red size-42 variants. Fit is unfiltered. Positive quantity alone makes no
+promise about reservations, fulfillment or checkout.
+
+| Product | Variants in the fixture | Expected outcome |
+| --- | --- | --- |
+| A | Red 41 at 70 in stock. Blue 42 at 80 in stock. | Exclude. No single variant satisfies both axes. |
+| B | Red 42 at 60 stocked only elsewhere. Red 42 at 120 in the selected channel. | Include once at 120. The cheaper SKU is ineligible. |
+| C | Red 42 at 110 and red 42 at 130, both stocked here. | Include once at 110. Both SKUs contribute to one product. |
+| D | Red 42 at 151 in stock. | Exclude before count and pagination. |
+
+With a page size of one, page one contains C, page two contains B and both
+report a total of two. Change B's eligible price to 100 and start a fresh
+request. B now comes first. Withdraw B's last eligible stock and the total
+falls to one. An unavailable price source cannot establish an empty result.
+
+- [ ] **Define a reference independent of the SQL compiler.** Have Product
+      supply the eligible root and SKU set. Verify axes on the same SKU.
+      Apply owner amounts and channel quantities to the complete bounded
+      fixture before grouping. The current [Product sort contract](../../rustok-product/ports/src/types.rs)
+      offers published and created time. A Direct page sorted afterwards
+      cannot serve as the reference for a price-sorted catalog.
+- [ ] **Publish the missing owner inputs.** Use [Pricing's base-price rules](../../rustok-pricing/src/services/pricing/storefront_card_prices.rs)
+      and [Inventory's channel quantity](../../rustok-inventory/src/services/public_channel.rs).
+      Require live owner projections for amount and quantity in the caller's
+      snapshot. [Price revisions](../../rustok-pricing/src/index_projection.rs)
+      and [Inventory freshness](../../rustok-inventory/src/source_history/index_projection.rs)
+      alone cannot supply values. If an owner cannot expose equivalent SQL,
+      record the exclusion and test a different strategy.
+- [ ] **Exercise the live join.** Extend the isolated test to select Product,
+      Variant, Channel, price and stock in one snapshot. Apply eligibility
+      and exact Decimal comparisons before the minimum, count and pagination.
+      Compare zero, missing price, ties, duplicated links and deleted variants.
+      A hidden or unmatched row must never contribute a price.
+- [ ] **Compare like for like.** Start with the same predicates implemented
+      by both candidates in the [M8 fixture](../../rustok-distribution/tests/product_linked_target_availability_equivalence_postgres/commerce_load.rs).
+      Add the axes case above to both before claiming that comparison. Keep
+      an unsupported predicate visible in the results. Check category,
+      seller and market separately before combining them.
+- [ ] **Extend only through the owners.** Test price-list validity, region,
+      currency, quantity breaks and clock-driven expiry before claiming
+      effective-price support. Require Inventory's actual sellability rules
+      for an availability promise. For a seller filter, bind the eligible
+      listing to the same variant and seller before computing a minimum.
+      Count listings only when the operation explicitly returns listings.
+- [ ] **Authorize a product feature separately.** A public price sort needs
+      a Product contract, typed request and response handling, transport
+      parity and both storefront clients. Keep the existing list unchanged
+      until those changes and their release evidence are complete.
+
+### Independent providers
+
+A remote Product owner that returns the complete page is still Direct.
+Federation becomes useful when another owner contributes data to that page.
+
+- [ ] Start with [display tags for a fixed page](#m8-after-acceptance--preserve-combinations-and-test-other-strategies).
+      Deduplicate IDs by tenant and locale, bound calls, bytes, concurrency
+      and total time, and restore the exact root order. Exercise repeated
+      IDs, missing translations, policy withdrawal and a timeout mid-batch.
+- [ ] For a remote filter, prove that the owner returns the complete bounded
+      eligible set at compatible revisions before selection. Test exactly
+      the limit and one more candidate. Never truncate to fit. Reject a
+      partial batch or unknown completeness with a typed error.
+- [ ] Use independent databases and processes. Change price, seller or
+      channel membership between reads. Check that a mixed revision cannot
+      satisfy a promised snapshot. Re-run against mixed local and remote
+      deployments. Separate RPCs alone provide no common database snapshot.
+- [ ] If completeness cannot be bounded, evaluate a qualified materialized
+      strategy before dispatch or decline the shape. Never fetch an entire
+      catalog into application memory to produce a page.
+
+### Selective materialization
+
+Keep the [JSONB entity and link store](README.md#canonical-storage-tables)
+for justified reads. The following work applies per consumer and deployment.
+Direct and live SQL reads have no dependency on a replay job.
+
+| Question | Required work before admission |
+| --- | --- |
+| Who needs the copy? | Name the operation, selected owners, predicates, sorts, identity, update rate and cost that the cheaper plan cannot meet. Project only required records, links and fields. |
+| How current must it be? | Specify allowed lag per source and how to observe a consistent cut across sources. Include linked targets, visibility, deletes, new matches and time-based expiry. Reauthorize the page. |
+| How does it get there? | Use owner-transactional revisions, durable delivery and stable mutation identities. Apply the entity, links and inbox receipt atomically. Acknowledge only after commit. Preserve current checkpoint and job identities. |
+| Can exact totals be trusted? | Validate tenant schema readiness, coverage from the baseline through the required revisions and current policy. A stale-row filter cannot detect a newly qualifying product that has yet to arrive. Reject incomplete coverage for exact results. |
+| Can it recover? | Prove bounded owner backfill, concurrent writes during catch-up, out-of-order delivery, duplicate acknowledgement, tombstones, recreation, lease loss, restart and reconciliation. Measure time to recover and write cost. |
+| Can it be retired? | Identify other readers and workers first. Withdraw serving separately from stopping refresh. Keep data, receipts and checkpoints until a reviewed retention or migration decision permits cleanup. |
+
+Re-use [M5](#m5---incremental-ingestion) and [M6](#m6---rebuild-and-reconciliation)
+for delivery and recovery. Apply the [Inventory contract](../../rustok-distribution/docs/inventory-index.md)
+only to explicitly selected scopes. Existing localized readers and Social Graph
+privacy comparisons retain their own admission and authority rules.
+
+### Search independence
+
+**Parallel release blocker for Search.** The [PostgreSQL engine](../../rustok-search/src/pg_engine.rs)
+still references `index_product_categories` and `index_product_attribute_values`
+for category filters, attribute filters, facets and sorting. The
+[database baseline](../../../../docs/architecture/database.md#indexread-side-tables)
+does not create those tables. A query with a matching product can reach
+attribute facets even without an explicit attribute filter.
+
+Search owns the [retirement checklist](../../rustok-search/docs/implementation-plan.md#catalog-search-without-retired-index-tables).
+Product supplies supported public facts. Search rebuilds its own documents,
+replaces all four SQL uses and verifies fresh-install and upgraded data.
+Release evidence must include a real product hit, mixed content, ranked totals
+and facets across channels and locales. Keep the Search isolation blocker
+until verified. This work requires neither a second Query Graph root nor a
+new Index projection.
+
+### Plan selection and failure behavior
+
+The current [Direct executor](../src/application/query_graph.rs) enforces a
+deadline around one owner call. It has no runtime strategy selector. Once a
+second plan qualifies in isolation, implement the selection rules below in
+the following order.
+
+| Boundary | Implementation change | Regression to keep |
+| --- | --- | --- |
+| Index application | Reuse the logical [registry](../src/application/registry.rs) and [query types](../src/domain/query.rs) for declared paths and field uses. Keep PostgreSQL aliases and replay readiness local to the materialized executor. | Direct works with zero registered materialized sources. Unknown or ambiguous paths fail before dispatch. |
+| Distribution | Bind the operation to the selected owner and only the alternatives proved for that deployment. Keep the owner port separate from the routed list. | A remote selection cannot silently acquire an embedded SQL adapter. An operation never calls itself through a provider. |
+| Host | Publish the selected list through the existing [catalog binding](../../../../apps/server/src/services/commerce_provider_runtime.rs). Reuse the [Index query port](../src/application/query_port.rs) only for an admitted materialized branch. | Native and GraphQL exercise the same binding. A missing binding or failed call cannot construct another provider. |
+| Operator | Report the operation, selected plan, bounded rejection reason and cost counters. Exclude raw filter values, credentials, actor IDs and cursor contents. | A rejected candidate explains why it was ineligible. Observability causes no extra root read. |
+
+**Per request**
+
+1. Resolve the typed operation and the selected provider generation from
+   trusted host context. Check tenant, enabled modules, policy, channel,
+   requested and fallback locales, market, currency, price context and time
+   where applicable. Carry trace context and the remaining deadline.
+2. Check every requested field, relation and use against owner declarations.
+   Decide membership, order, consistency and result identity before considering
+   cost. Reject over-budget depth, fan-out, operands, calls and bytes.
+3. Choose the prequalified plan for this operation and deployment. Prefer
+   Direct when it meets the requirements. Compare costs offline. Select one
+   root before dispatch. Denial is final and an empty page is successful.
+4. Apply membership and visibility before ordering, counting and paging.
+   Only display data may be filled afterwards. Required enrichment failures
+   fail the request. Propagate typed errors on timeout or unavailable owners.
+   Never race plans, mirror live traffic, reconstruct a local owner or try a
+   second root after failure.
+5. Preserve published offset semantics. For cursor operations bind the
+   normalized filters, order, scope, schema and relevant execution generation.
+   Reauthorize each page and require restart on incompatibility. Stable ties
+   alone cannot freeze changing data across requests.
+
+### Comparison protocol
+
+For each trial record the revision, operation, providers, database identity,
+PostgreSQL version, collation, dataset seed, cardinalities, fan-out, skew,
+update load, concurrency, warmups and sample count. Run candidates separately
+against identical immutable fixtures or equivalent owner revisions. Repeat
+with concurrent changes as a separate test. Mark incomparable reads
+**inconclusive** and repeat with a controlled snapshot.
+
+| Run | Purpose | Pass condition |
+| --- | --- | --- |
+| Small deterministic fixture | Reproduce eligibility, ties and errors, including the worked example. | Zero unexplained differences in membership, order, full cards, error classes, totals, facets where applicable and continuation. Zero cross-tenant or hidden rows. |
+| Existing [M8 load profile](#m8---commerce-scale-slice) | Repeat the bounded 512-product, 128-variant, eight-client comparison before and after mutations. | Report full cursor journeys separately from individual SQL pages and HTTP requests. No skipped required cases. |
+| Representative catalog | Repeat on distributions matching the target deployment, including rare and common filters, empty and deep pages, hot tenants and concurrent writes. | Compare p50/p95/p99, throughput, timeouts, SQL plans and buffers, calls, bytes, peak memory, WAL, lag and rebuild duration against limits agreed **before** the trial. |
+| Failure and withdrawal | Block owner SQL, stop a provider, delay events, revoke access and change generation during pagination. | No false empty results, second roots, scope widening, leaked work or reuse of incompatible continuations. Recovery stays within the agreed limit. |
+
+The operation owner records numeric latency, capacity, resource, staleness
+and recovery limits for the target deployment before testing. Missing limits
+or an absent baseline block promotion. Use `EXPLAIN (ANALYZE, BUFFERS)` on
+the disposable stand. A generic 100k-row storage run cannot establish
+end-to-end catalog capacity. A candidate must meet every correctness and
+operational limit and show a concrete advantage or enable a required operation
+that the simpler plan cannot perform.
+
+### Release evidence and withdrawal
+
+- [ ] **Correctness per operation and topology.** Compare direct, applicable joined,
+      federated and materialized results on identical fixtures. Record unsupported
+      combinations. Require zero unexplained differences in IDs, full DTOs, errors,
+      exact totals, facets, all page boundaries and continuation behavior. Include
+      tenant isolation, locale and channel changes, permission withdrawal, nulls,
+      empty sets, tied order, maximum bounds and partially deployed capabilities.
+- [ ] **Delivery and recovery.** Exercise initial coverage, duplicate and out-of-order
+      delivery, retained deletes, recreate, replay interruption, stale links, schema
+      promotion, drift repair and restart. A freshness predicate that drops old rows
+      also needs proof that newly qualifying rows have arrived. Close applicable M5/M6
+      gates. Preserve existing inbox, job and checkpoint identities.
+- [ ] **Cost and operations (M10/M11).** Set budgets before the trial. Record fixture
+      cardinality, update load, p50/p95/p99 latency, SQL plans, batch/RPC counts,
+      bytes, memory, write amplification, rebuild time and lag against direct reads.
+      Expose bounded strategy, reason, mismatch and timeout metrics. Keep actor data,
+      raw filters and tokens out of telemetry. Exercise withdrawal under load.
+- [ ] **Rollout.** Record owner, commit, profile, admitted shapes, freshness limits,
+      evidence and rollback trigger. Qualify on an isolated stand, then enable only
+      the proven scope with one root plan per request. Withdraw on policy mismatch,
+      unexplained result drift or breached budgets. Rehearse direct restoration on
+      subsequent compatible requests, explicit rejection for unsupported shapes and
+      cursor restart. Retain data for recovery. Never mount comparison wiring.
+- [ ] **Verification per change.** Run scoped Index checks and tests, affected owner and
+      Distribution checks with selected features, the architecture dependency guard,
+      Index query and storefront guards, and targeted PostgreSQL/reference comparisons.
+      Verify Leptos native/headless and Next through mounted catalog paths. For changed
+      operator surfaces check both supported clients and document transport gaps.
+      Synchronize ADR status, owner docs, public contracts, fixtures, guards and the
+      registry with observed results. Record skipped executions explicitly.
+
+Before rollout, record the decision in this plan's progress log and link the
+run results. Include the operation and owner, allowed shapes and exclusions,
+provider generation, fixture and commit, measured limits, chosen plan, reason
+for rejecting alternatives, and the person or team responsible for withdrawal.
+A successful isolated trial alone never changes server composition.
+
+| Observed condition | Action | Check after the action |
+| --- | --- | --- |
+| Correctness, visibility or coverage failure | Stop admitting the affected plan. Treat policy denial as final. | No hidden IDs, counts or facet buckets. A request already in flight returns its result only if still authorized and valid. |
+| Owner unavailable, timeout or partial batch during execution | Return the selected plan's typed error and release resources. | One root dispatch, terminated SQL/RPC work and no partial response. |
+| Latency, resource or lag limit breached | Withdraw the affected admission for future requests. Preserve receipts and recovery state. | Direct resumes only where it covers the full operation. Unsupported requests fail explicitly. |
+| Cursor no longer compatible | Reject it and require restart under the new generation. | No silently skipped or repeated roots. |
+| Re-admission after repair | Repeat failed scenarios, baseline comparison and withdrawal rehearsal on the new revision. | Publish the verified scope and limits before switching one binding. |
+
+## Verification
+
+Run the checks for the changed boundary from the repository root. Documentation
+and source checks cannot establish database behavior.
+
+```bash
+npm run verify:docs
+npm run verify:adrs
+node scripts/verify/verify-index-fba.mjs
+node scripts/verify/verify-index-query-contract.mjs
+node scripts/verify/verify-index-product-storefront-parity-gate.mjs
+node scripts/verify/verify-search-ui-boundary.mjs
+```
+
+For implementation changes, run the affected packages only. Include the
+architecture dependency guard when touching owner boundaries.
+
+```bash
+cargo check --locked -p rustok-index
+cargo test --locked -p rustok-index --lib
+cargo test --locked -p rustok-product --lib
+cargo test --locked -p rustok-channel --lib
+cargo test --locked -p rustok-distribution --features mod-product --lib storefront_direct
+cargo test --locked -p rustok-search --lib
+python3 scripts/architecture_dependency_guard.py
+```
+
+On disposable PostgreSQL, reproduce the [Direct reference profile](m7-product-storefront-parity-gate.md#repeatable-ci-reference-profile)
+and choose the relevant M8 run. Inspect the selected test names and counts,
+failures and skips in `target/verification/index-m8-*/`. The current runner
+covers the existing comparisons. Add the live SQL test in the implementation
+change before using these results to judge a join.
+
+```bash
+bash scripts/verify/run-index-m8-evidence.sh
+bash scripts/verify/run-index-m8-evidence.sh --commerce-load
+bash scripts/verify/run-index-m8-evidence.sh --scale
+```
+
+### Storage, replay and partition checks
+
+```bash
+cargo test -p rustok-index planner_tests -- --nocapture
+cargo test -p rustok-index postgres_compiler_tests -- --nocapture
+cargo test -p rustok-index postgres_query_result_tests -- --nocapture
+cargo test -p rustok-index source_registry --lib -- --nocapture
+cargo test -p rustok-index source_event_id --lib -- --nocapture
+cargo test -p rustok-index source_replay --lib -- --nocapture
+cargo test -p rustok-index source_replay_job --lib -- --nocapture
+cargo test -p rustok-index source_replay_runner --lib -- --nocapture
+cargo test -p rustok-index source_reconciliation_runner --lib -- --nocapture
+cargo test -p rustok-index source_factory --lib -- --nocapture
+cargo test -p rustok-index replay_runtime --lib -- --nocapture
+cargo test -p rustok-distribution --all-targets --features mod-product -- --nocapture
+cargo xtask module validate index
+npm run verify:index:fba
+npm run verify:index:runtime-fallback-smoke
+node scripts/verify/index-storage-tooling.mjs contract
+node scripts/verify/index-storage-tooling.mjs fixtures
+node --test scripts/verify/index-partition-evidence.test.mjs
+node --test scripts/verify/index-partition-evidence-assembly.test.mjs
+cargo check -p rustok-benchmarks --bin index-partition-snapshot-capture
+cargo test -p rustok-benchmarks partition_snapshot
+cargo check -p rustok-benchmarks --bin index-partition-query-evidence
+cargo test -p rustok-benchmarks partition_query
+cargo check -p rustok-benchmarks --bin index-partition-mutation-evidence
+cargo test -p rustok-benchmarks partition_mutation
+cargo check -p rustok-benchmarks --bin index-partition-maintenance-evidence
+cargo test -p rustok-benchmarks partition_maintenance
+cargo check -p rustok-benchmarks --bin index-partition-cutover-evidence
+cargo test -p rustok-benchmarks partition_cutover
+cargo check -p rustok-benchmarks --bin index-partition-capture-finalize
+```
+
+Select the guards relevant to the storage or replay change.
+
+```bash
+node scripts/verify/verify-index-mutation-storage.mjs
+node scripts/verify/verify-index-schema-leases.mjs
+node scripts/verify/verify-index-secondary-index-lifecycle.mjs
+node scripts/verify/verify-index-partition-admission.mjs
+node scripts/verify/verify-index-partition-evidence.mjs
+node scripts/verify/verify-index-partition-snapshot-capture.mjs
+node scripts/verify/verify-index-partition-query-evidence.mjs
+node scripts/verify/verify-index-partition-mutation-evidence.mjs
+node scripts/verify/verify-index-partition-maintenance-evidence.mjs
+node scripts/verify/verify-index-partition-cutover-evidence.mjs
+node scripts/verify/verify-index-partition-full-capture.mjs
+node scripts/verify/verify-index-partition-post-inspection-drift.mjs
+node scripts/verify/verify-index-query-contract.mjs
+node scripts/verify/verify-index-query-planner.mjs
+node scripts/verify/verify-index-postgres-query-compiler.mjs
+node scripts/verify/verify-index-query-result-decoder.mjs
+node scripts/verify/verify-index-many-link-filtering.mjs
+node scripts/verify/verify-index-source-replay-contract.mjs
+node scripts/verify/verify-index-replay-job-leases.mjs
+node scripts/verify/verify-index-replay-multipage-runner.mjs
+node scripts/verify/verify-index-source-reconciliation.mjs
+node scripts/verify/verify-index-replay-runtime-composition.mjs
+node scripts/verify/verify-index-product-source.mjs
+node scripts/verify/verify-index-product-variant-source.mjs
+node scripts/verify/verify-index-product-graph-source.mjs
+node scripts/verify/verify-index-product-tombstone-source.mjs
+node scripts/verify/verify-index-sales-channel-source.mjs
+```
+
+## Implementation reference
+
+### Source map and gaps
+
+The map separates the mounted list from the PostgreSQL materialized executor.
+Follow the bindings in source when changing providers. A dependency or a
+registered schema does not prove that an operation reads it.
+
+| Boundary | Current path and consequence |
+| --- | --- |
+| Logical links | [SchemaRegistry](../src/application/registry.rs) resolves paths. The [planner](../src/application/planner.rs) already records cardinality, paths, fingerprints and nested projections. Reuse these definitions. |
+| Execution | [Server composition](../../../../apps/server/src/services/mod.rs) installs the [PostgreSQL runtime](../src/infrastructure/postgres/query_runtime.rs) from the immutable schema registry. [SharedIndexQueryRuntime](../src/application/query_runtime.rs) delegates ordinary and localized queries to one port. Its executable plan targets Index storage. |
+| Registration | [Distribution](../../rustok-distribution/src/lib.rs) selects Channel, localized sources and feature-dependent Product and Inventory bridges. [Product admission](../../rustok-distribution/src/product_index/query_admission.rs) composes owner freshness and target availability. Registration, successful replay and permission to serve a particular page are separate checks. |
+| Dependencies | Direct Cargo dependents in this checkout are Server, Distribution, Social Graph, migrations, Index admin and benchmarks, including optional edges. Keep Product, Pricing, Inventory and other owner implementations out of Index core. Inspect generated bindings as well as manifest edges. |
+| Product entry | [Leptos native](../../rustok-product/storefront/src/transport/catalog_list_native.rs) and [Commerce GraphQL](../../rustok-commerce/src/graphql/product_catalog.rs) reach [ProductCatalogReadPort](../../rustok-product/ports/src/ports.rs). [Leptos headless](../../rustok-product/storefront/src/transport/graphql_adapter.rs) and [Next storefront](../../../../apps/next-frontend/packages/rustok-product/src/api/products.ts) use GraphQL. Facets have a separate operation. |
+| Parity gap | [Product](../../rustok-product/src/services/catalog/queries.rs) expands the live Taxonomy subtree and treats missing categories as empty. The [shadow adapter](../../rustok-distribution/src/product_index/storefront_shadow.rs) now consumes the owner-resolved whole subtree. Its [executor](../../rustok-distribution/src/product_index/storefront_shadow_executor.rs) compares identities, count and next-page presence, with separate PostgreSQL assertions for supported card fields and tag hydration. These helpers are [test-only](../../rustok-distribution/src/product_index/mod.rs). |
+| Query limits | [Many-link SQL](../src/application/postgres_query_sql.rs) keeps independent predicates distinct from scoped `AnyLinked` conditions. [Localized validation](../src/application/localized_validation.rs) admits explicit anchor scopes and linked aggregates, including [aggregate cursor continuation](../src/application/aggregate_ordering.rs). The M8 base-price comparison does not establish effective-price ordering on the storefront. |
+| Other consumers | [Social Graph](../../rustok-social-graph/src/index_privacy_shadow.rs) compares privacy reads while returning the owner decision. The [localized bridge](../../rustok-distribution/src/localized_record_index/mod.rs) activates on registration, including [scaffolded owners](../../../../xtask/src/scaffold/backend.rs). Its [remote reader](../../rustok-distribution/src/localized_record_index/public_reader.rs) rechecks candidates and tracks inspected positions. Preserve its continuation semantics. |
+
+### Materialized execution
 
 ```text
-source modules
-    -> IndexSchemaSourceCatalog / IndexSourceCatalog / IndexMutation
-    -> ingestion and rebuild engines
-    -> PostgreSQL index storage
-    -> schema/link registry and query planner
-    -> SQL compiler
-    -> IndexQueryPort
-    -> server, storefront, admin, and rustok-search
+Owner schemas and source adapters
+    -> IndexSchemaSourceCatalog / IndexSourceCatalog
+    -> IndexMutation, inbox, replay and reconciliation
+    -> PostgreSQL entities and links
+
+Admitted materialized read
+    -> validated plan and persisted schema readiness
+    -> IndexQueryPort / PostgreSQL page and count on one snapshot
+    -> typed result for the selected consumer
 ```
 
 ```text
 crates/modules/rustok-index/src/
   domain/
   application/
+    query_graph.rs
     planner.rs
     postgres_compiler.rs
     postgres_query_sql.rs
@@ -246,13 +553,13 @@ crates/modules/rustok-index/src/
     secondary_index.rs
     partition_admission.rs
     query_port.rs
-  api/
 
 crates/modules/rustok-distribution/src/
   product_index/
   channel_index.rs
 
 apps/server/src/services/
+  commerce_provider_runtime.rs
   index_replay_runtime_composition.rs
 
 ops/benches/src/index_storage/
@@ -281,35 +588,35 @@ second database stack, unvalidated JSON-only public queries, unbounded rebuild I
 collection, direct source-table reads, source-owned writes to Index tables, and
 destructive partition cutover without retained evidence and rollback proof.
 
-## Query Graph delivery
+## Rewrite policy
 
-**Status on 2026-12-08.** Decision accepted; Direct Product list binding is wired
-in source. This is the delivery sequence within M7–M11. The
-[Query Graph ADR](../../../../DECISIONS/2026-12-03-index-query-graph.md) owns execution
-rules, together with the [Index Engine](../../../../DECISIONS/2026-07-23-index-engine-rewrite.md)
-and [owner read boundary](../../../../DECISIONS/2026-11-08-distribution-index-owner-read-contracts.md).
-Direct is the sole mounted list plan. It does not select from the materialized
-registry. Deployment, HTTP/UI evidence and multi-strategy qualification are separate.
+The project is in early development. Backward compatibility with the rejected
+implementation is not a goal. Prefer clean replacement over compatibility layers.
+Index core must not import source-domain semantics or query source-module tables.
+Benchmark/evidence code remains outside production migrations and runtime
+composition. Partition cutover remains forbidden until one retained real
+PostgreSQL packet satisfies the explicit admission policy.
 
-### Source map and gaps
+Run the [scoped checks](#verification) for the changed operation. Record which
+checks ran, which were skipped and which need a deployment stand. The owner
+reviews the retained evidence before admitting a new serving plan.
 
-Inspection used the working tree based on `71f13ffeaee2f2f9a742692dcaebaf22ad410702`.
-GitNexus at `c7f032b` located the server composition caller. Its upstream walk of
-`materialize_postgres_index_query_runtime` reported medium impact and no mapped
-processes. The graph was stale. Current source and `cargo metadata --no-deps`
-confirmed the boundaries below. These are static findings. Runtime equivalence,
-cost and deployment readiness require separate evidence.
+## FFA/FBA status
 
-| Boundary | Current path and consequence |
-| --- | --- |
-| Logical links | [SchemaRegistry](../src/application/registry.rs) resolves paths. The [planner](../src/application/planner.rs) already records cardinality, paths, fingerprints and nested projections. Reuse these definitions. |
-| Execution | [Server composition](../../../../apps/server/src/services/mod.rs) installs the [PostgreSQL runtime](../src/infrastructure/postgres/query_runtime.rs) from the immutable schema registry. [SharedIndexQueryRuntime](../src/application/query_runtime.rs) delegates ordinary and localized queries to one port. Its executable plan targets Index storage. |
-| Registration | [Distribution](../../rustok-distribution/src/lib.rs) selects Channel, localized sources and feature-dependent Product and Inventory bridges. [Product admission](../../rustok-distribution/src/product_index/query_admission.rs) composes owner freshness and target availability. Registration, successful replay and permission to serve a particular page are separate checks. |
-| Dependencies | Direct Cargo dependents in this checkout are Server, Distribution, Social Graph, migrations, Index admin and benchmarks, including optional edges. Keep Product, Pricing, Inventory and other owner implementations out of Index core. Inspect generated bindings as well as manifest edges. |
-| Product entry | [Leptos native](../../rustok-product/storefront/src/transport/catalog_list_native.rs) and [Commerce GraphQL](../../rustok-commerce/src/graphql/product_catalog.rs) reach [ProductCatalogReadPort](../../rustok-product/ports/src/ports.rs). [Leptos headless](../../rustok-product/storefront/src/transport/graphql_adapter.rs) and [Next storefront](../../../../apps/next-frontend/packages/rustok-product/src/api/products.ts) use GraphQL. Facets have a separate operation. |
-| Parity gap | [Product](../../rustok-product/src/services/catalog/queries.rs) expands the live Taxonomy subtree and treats missing categories as empty. The [shadow adapter](../../rustok-distribution/src/product_index/storefront_shadow.rs) now consumes the owner-resolved whole subtree. Its [executor](../../rustok-distribution/src/product_index/storefront_shadow_executor.rs) compares identities, count and next-page presence, with separate PostgreSQL assertions for supported card fields and tag hydration. These helpers are [test-only](../../rustok-distribution/src/product_index/mod.rs). |
-| Query limits | [Many-link SQL](../src/application/postgres_query_sql.rs) evaluates atomic predicates independently. [Localized validation](../src/application/localized_validation.rs) admits explicit anchor scopes and linked aggregates, including [aggregate cursor continuation](../src/application/aggregate_ordering.rs). A localized, price-sorted variant query still needs owner-published effective prices and comparison evidence. |
-| Other consumers | [Social Graph](../../rustok-social-graph/src/index_privacy_shadow.rs) compares privacy reads while returning the owner decision. The [localized bridge](../../rustok-distribution/src/localized_record_index/mod.rs) activates on registration, including [scaffolded owners](../../../../xtask/src/scaffold/backend.rs). Its [remote reader](../../rustok-distribution/src/localized_record_index/public_reader.rs) rechecks candidates and tracks inspected positions. Preserve its continuation semantics. |
+- FFA status: `in_progress`
+- FBA status: `in_progress`
+- Structural shape: `core_transport_ui`
+- Internal native-only exception: the Index admin dashboard bootstraps a combined tenant
+  storage, readiness and operator snapshot that has no public GraphQL/REST contract.
+  Trunk CSR uses `/api/fn/index/bootstrap` for that snapshot only. Standalone SSR uses its
+  configured API origin to relay the protected native functions.
+- CSR uses the shared GraphQL client for bounded replay, replay cancellation, and exact-kind
+  replay/reconciliation requeue. SSR/hydrate uses native commands with the same tenant/operator
+  guards and host shutdown signal. Commands never fall back across transports. GraphQL also
+  exposes secondary-index maintenance separately. Browser and runtime verification is pending;
+  this does not add a headless snapshot or a Next.js Index page.
+
+## Catalog evidence and remaining coverage
 
 ### Preparation under the current decision
 
@@ -378,12 +685,9 @@ needed for Direct.
    describes the only Direct capability. Additional strategy descriptors belong
    to step 3. Tests cover a Direct binding with zero materialized sources, duplicate
    registration, missing targets and distinct or ambiguous named paths.
-3. [ ] **Qualify a second plan only if justified.** The Direct-only plan
-   has no materialized execution edge. If a materialized candidate is proposed, validate trusted scope,
-   then eliminate unsupported plans before comparing cost. Unit-test the decision table
-   below. Preserve the original Product port outside the routed operation so shadow,
-   replay and rollback cannot call the router recursively. Adapt the existing
-   `IndexQueryPort` for materialized execution. Keep existing query callers working.
+3. [ ] **Qualify a second plan only if justified.** Run the [live SQL comparison](#shared-postgresql-joins)
+   first. Apply the [selection rules](#plan-selection-and-failure-behavior)
+   and test the decision table below before changing a binding.
 4. [x] **Verify the bound callers.** Distribution passes the typed owner request
    and response through Direct. The server publishes one binding for both callers.
    Compose through host runtime extensions. Check both [native lookup](../../rustok-product/storefront/src/transport/native_server_adapter.rs)
@@ -478,6 +782,8 @@ needed for Direct.
 | Condition | Expected decision |
 | --- | --- |
 | Owner alone covers request within budget | Direct by default |
+| Compatible shared snapshot and owner projections deliver a measured benefit | SQL join only for the proven shape and provider generation |
+| Independent owners supply bounded batches with sufficient consistency | Federated only for the qualified combination of inputs |
 | Complete admitted replicated result has demonstrated benefit | Materialized for the qualified shape and topology |
 | Missing coverage, stale schema or unsupported shape before selection | Direct only if it satisfies the entire contract, otherwise typed unavailable or unsupported |
 | Missing authorization, disabled source or invalid scope | Apply owner denial or validation semantics across all plans |
@@ -485,6 +791,10 @@ needed for Direct.
 | Incompatible continuation after policy, plan or schema change | Reject continuation and require restart |
 
 ### M8 after acceptance — preserve combinations and test other strategies
+
+These checkboxes cover the full operation. The evidence under each entry
+describes partial results. Follow the [live join steps](#shared-postgresql-joins)
+before expanding stored relations.
 
 - [ ] **Bind predicates to one child.** Extend [FilterExpr](../src/domain/query.rs)
       with an explicit scoped existential over a declared many link. Preserve independent
@@ -689,37 +999,56 @@ correct plan. Require an invalidation, deletion and rebuild path before material
 Exit with one justified extension using registration alone, or record why expansion
 is deferred. A demonstration fixture can prove extensibility without enabling a source.
 
-### Release evidence and withdrawal
+## Milestone records
 
-- [ ] **Correctness per operation and topology.** Compare direct, applicable joined,
-      federated and materialized results on identical fixtures. Record unsupported
-      combinations. Require zero unexplained differences in IDs, full DTOs, errors,
-      exact totals, facets, all page boundaries and continuation behavior. Include
-      tenant isolation, locale and channel changes, permission withdrawal, nulls,
-      empty sets, tied order, maximum bounds and partially deployed capabilities.
-- [ ] **Delivery and recovery.** Exercise initial coverage, duplicate and out-of-order
-      delivery, retained deletes, recreate, replay interruption, stale links, schema
-      promotion, drift repair and restart. A freshness predicate that drops old rows
-      also needs proof that newly qualifying rows have arrived. Close applicable M5/M6
-      gates. Preserve existing inbox, job and checkpoint identities.
-- [ ] **Cost and operations (M10/M11).** Set budgets before the trial. Record fixture
-      cardinality, update load, p50/p95/p99 latency, SQL plans, batch/RPC counts,
-      bytes, memory, write amplification, rebuild time and lag against direct reads.
-      Expose bounded strategy, reason, mismatch and timeout metrics. Keep actor data,
-      raw filters and tokens out of telemetry. Exercise withdrawal under load.
-- [ ] **Rollout.** Record owner, commit, profile, admitted shapes, freshness limits,
-      evidence and rollback trigger. Qualify on an isolated stand, then enable only
-      the proven scope with one root plan per request. Withdraw on policy mismatch,
-      unexplained result drift or breached budgets. Rehearse direct restoration on
-      subsequent compatible requests, explicit rejection for unsupported shapes and
-      cursor restart. Retain data for recovery. Never mount comparison wiring.
-- [ ] **Verification per change.** Run scoped Index checks and tests, affected owner and
-      Distribution checks with selected features, the architecture dependency guard,
-      Index query and storefront guards, and targeted PostgreSQL/reference comparisons.
-      Verify Leptos native/headless and Next through mounted catalog paths. For changed
-      operator surfaces check both supported clients and document transport gaps.
-      Synchronize ADR status, owner docs, public contracts, fixtures, guards and the
-      registry with observed results. Record skipped executions explicitly.
+The [delivery order](#query-graph-delivery) governs the next change. The
+records below distinguish source delivery, isolated evidence and open release
+checks. A historical source status applies to that slice only. See the
+[M7 Events run](#m7---first-vertical-slice) and [M8 measurements](#m8---commerce-scale-slice)
+for later execution evidence.
+
+- M0 code reset: `complete`
+- M1 domain/application core: `complete`
+- M2 storage benchmark: `complete`
+- M2 storage decision: `JSONB accepted; rejected prototypes removed`
+- M3 storage-schema foundation: `complete`
+- M3 atomic mutation persistence: `complete`
+- M3 schema-application leases: `complete`
+- M3 secondary-index lifecycle: `complete`
+- M3 partition admission and shadow planning: `complete`
+- M3 partition evidence packet tooling: `complete`
+- M3 partition evidence capture/assembly: `complete`
+- M3 partition baseline/shadow snapshot runner: `complete`
+- M3 partition query evidence runner: `complete`
+- M3 partition mutation/WAL evidence runner: `complete`
+- M3 partition maintenance evidence runner: `complete`
+- M3 partition cutover rehearsal evidence runner: `complete`
+- M3 retained packet owner orchestration: `complete`
+- M3 retained bundle review/report: `complete`
+- M3 admitted archive manifest: `complete`
+- M3 retained archive verification and filesystem snapshot: `complete`
+- Real retained PostgreSQL packet execution: `open`
+- M4 deterministic executable query planning: `complete`
+- M4 stable explicit-link relation aliases: `complete`
+- M4 controlled PostgreSQL query compilation: `complete`
+- M4 typed root/one-link query semantics: `complete`
+- M4 deterministic PostgreSQL result decoding: `complete`
+- M4 many-link `EXISTS` filtering: `complete`
+- M4 nested many-link projection aggregation: `complete`
+- M4 PostgreSQL query port and strict row adapter: `source_complete`
+- M4 retained plan/SQL snapshots: `source_complete`
+- M4 explicit many-link aggregate ordering: `source_complete`
+- M4 source-owned schema catalog and shared query runtime: `source_complete`
+- M4 first Social Graph privacy parity shadow: `source_complete_metrics_evidence_tooling_execution_pending`
+- M5 inbox deduplication and monotonic source-version persistence: `complete`
+- M5/M6 bounded source replay contract: `source_complete_owner_execution_pending`
+- M6 one-page replay and durable checkpoint progression: `source_complete`
+- M6 replay job leases and checkpoint attempt fencing: `source_complete_owner_execution_pending`
+- M6 bounded multi-page replay and cancellation: `source_complete_owner_execution_pending`
+- M6 bounded multi-pass source reconciliation: `source_complete_owner_execution_pending`
+- M6 replay runtime host composition and operator guard: `source_complete_owner_execution_pending`
+- M7 Product/ProductVariant graph schemas and bounded sources: `source_complete_owner_execution_pending`
+- M7 SalesChannel schema, bounded source, and retained deletes: `source_complete_owner_execution_pending`
 
 ## Milestones
 
@@ -767,6 +1096,12 @@ decision. Partitioning was not measured by M2, so canonical production tables re
 unpartitioned until separate shadow evidence is retained and admitted.
 
 ### M3 - PostgreSQL storage engine
+
+Production admission still requires one retained admitted packet, live
+PostgreSQL/reference equivalence for the relevant materialized reads, and
+a rehearsed rollback. Keep partition rollout separate from selecting a
+catalog strategy. The Direct baseline and live SQL comparison need no
+partition changes.
 
 - [x] Add canonical schema/entity/link/inbox/job/checkpoint/consistency migrations.
 - [x] Add tenant/schema/entity/locale keys and source-version guards.
@@ -878,6 +1213,9 @@ relations.
 
 ### M4 - Query engine v1
 
+This milestone describes the first generic materialized executor. The retired
+product-specific Index tables have no role in its SQL or in Query Graph.
+
 - [x] Produce deterministic executable plans from validated queries.
 - [x] Resolve explicit link paths and assign stable aliases.
 - [x] Capture typed referenced-field contracts in executable plans.
@@ -932,8 +1270,9 @@ the lookahead row, reports `has_more`, preserves flat and nested selection order
 emits a query-scoped cursor from the last retained root identity plus hidden order
 values. Offset pages use the same lookahead rule but do not synthesize a cursor.
 
-Many-link filtering compiles every atomic predicate through an independent nested
-correlated `EXISTS` chain. Many paths never enter the outer rowset, so root pagination,
+Independent many-link predicates compile through separate correlated `EXISTS`
+chains. The [M8 scoped form](#m8-after-acceptance--preserve-combinations-and-test-other-strategies)
+keeps multiple conditions on one child. Many paths stay outside the outer rowset, so root pagination,
 lookahead, result decoding, and exact count stay duplicate free. Positive operators use
 any-match semantics; `IsNull` checks for the absence of a reachable non-null value;
 `Ne` requires at least one stored reachable value and rejects any null or equal value.
@@ -964,8 +1303,13 @@ and authoritative consumer cutover remain open.
 
 ### M5 - Incremental ingestion
 
+The [M7 Events run](#m7---first-vertical-slice) covers selected Product,
+Variant and Channel deliveries in isolation. The open checks below apply to
+the full set of sources required by each proposed materialized operation.
+Reuse the selected Events transport and existing consumer registration.
+
 - [x] Add a source replay registry with bounded failure classification.
-- [ ] Add a mutation-source event registry and broker acknowledgement orchestration.
+- [ ] Verify selected source registration and broker acknowledgement after durable application.
 - [x] Add inbox deduplication and monotonic source versions.
 - [ ] Add batch transactions, retry classification, bounded backoff, dead-letter state,
       and lag metrics around the source contracts.
@@ -979,6 +1323,11 @@ only bounded machine-readable codes classified as retryable or permanent; raw so
 database, or transport causes stay in owner logs.
 
 ### M6 - Rebuild and reconciliation
+
+An open group includes all its modes and deployment evidence. Before adding
+code, exercise the [existing operators and recovery procedures](operations.md)
+and identify the specific missing behavior. In particular, registration of
+a worker does not demonstrate successful recovery after a crash.
 
 - [x] Add cursor-based `IndexSource::scan` and targeted `load` contracts.
 - [x] Bound cursor bytes, scan pages, targeted key counts, tenant/schema scope,
@@ -1027,19 +1376,13 @@ existing attempt fence. It repairs replay-visible stale and missing materialized
 does not claim an owner snapshot/high-watermark, proof against every concurrent final-pass
 write, or authoritative drift-repair admission.
 
-The server materializes `SharedIndexSourceRegistry` only after all selected modules have
-registered their source-owned schema and replay contracts. The Index-owned
-`materialize_postgres_index_replay_runtime` requires both immutable registries, performs no
-SQL, starts no task, and publishes only bounded `run` and `request_cancel` through
-`SharedIndexReplayRuntime`.
-
-`IndexReplayOperatorRuntime` requires an exact request-bound tenant/actor permission snapshot,
-requires `modules:manage`, rejects cross-tenant run requests before delegation, and derives
-cancel tenant scope only from the authorized context. GraphQL, HTTP, CLI, and admin transports
-must not call the raw replay runtime directly. In-page interruption, automatic retry/backoff,
-dead-letter scheduling, host scheduling, graceful task shutdown, command/audit transports,
-additional production source adapters, and retained multi-instance PostgreSQL evidence remain
-open.
+The [replay runtime](../src/infrastructure/postgres/replay_runtime.rs) uses
+the schema and source registries and registers work without starting a task.
+The host owns polling and graceful shutdown. The [operator boundary](../../../../apps/server/src/services/index_replay_runtime_composition.rs)
+checks the request tenant, actor and `modules:manage` authority. Keep raw
+runtime access out of transports. Exercise bounded execution, cancellation,
+requeue and failure recovery across hosts before treating the selected
+projection as ready.
 
 ### M7 - First vertical slice
 
@@ -1056,7 +1399,9 @@ Use the [first parity regression](#preparation-under-the-current-decision) and
 - [x] Add ProductVariant and SalesChannel schemas and bounded sources.
 - [x] Add Product-to-ProductVariant v2 links and bounded graph projection fields.
 - [x] Add ProductVariant and SalesChannel hard-delete tombstones.
-- [ ] Add source-versioned Product, ProductVariant, and SalesChannel incremental event acknowledgement.
+- [x] Verify Product, ProductVariant and SalesChannel incremental acknowledgement
+      on the isolated Iggy profile documented below.
+- [ ] Confirm persisted readiness, selected transport and recovery in the target deployment.
 - [x] Prove durable Product-to-SalesChannel membership and revision convergence on
       the isolated PostgreSQL profile, including a [channel visibility change while
       querying a Variant SKU](m7-product-materialized-query-freshness.md#filterordercountruntime-equivalence-packet).
@@ -1182,8 +1527,11 @@ The separate `--scale` profile measures the generic 100k-row Index
 layout. Neither is a production capacity or latency claim. See the
 [M8 execution sequence](#m8-after-acceptance--preserve-combinations-and-test-other-strategies).
 
-- [ ] Add Pricing, Inventory, Category, Collection, Tags, Region/Currency, and
-      Marketplace Seller schemas/sources.
+- [ ] Qualify the [live Product/Channel comparison](#shared-postgresql-joins)
+      before expanding the materialized graph.
+- [ ] Compare the [same-variant operation](#one-product-one-matching-variant)
+      across supported deployments. Record which inputs must be replicated
+      and which stay live. No schema follows automatically from a module name.
 - [x] Filter the bounded embedded comparison by price, stock, category,
       channel, and seller before ordering, pagination and count. Product and
       Marketplace still supply the bounded category and seller selections.
@@ -1191,13 +1539,12 @@ layout. Neither is a production capacity or latency claim. See the
 
 ### M9 - Content, Flex, and extension schemas
 
-The checklist below records the existing scope pending review. On acceptance replace
-it with [consumer-driven admission](#m9-after-acceptance--admit-extensions-by-use-case).
-Hold bulk enrollment while the scope is under review.
+Use [consumer-driven admission](#m9-after-acceptance--admit-extensions-by-use-case).
 
-- [ ] Add Content, Pages, Blog, Forum, Taxonomy, SEO, and Flex schemas.
-- [ ] Make Flex use ordinary dynamic schema/source registration.
-- [ ] Prove a new module requires no Index-core code changes.
+- [ ] Name one operation with a demonstrated need or record a deferral.
+- [ ] Exercise registration, revocation and removal without Index-core edits
+      for a justified extension. Apply ordinary schema registration to Flex
+      only when a consumer needs a materialized field.
 
 ### M10 - Horizontal scaling
 
@@ -1214,84 +1561,16 @@ Hold bulk enrollment while the scope is under review.
       strict tenant binding, `MODULES_MANAGE` guards, and pure view-model action formatters).
 - [x] Add retry operator actions and live failure recovery metrics.
 - [ ] Publish new FBA contracts and runtime evidence.
-- [ ] Migrate consumers and delete final compatibility code.
+- [ ] Release only qualified scopes, remove superseded bindings and exercise
+      withdrawal. Track Search SQL retirement in the [Search plan](../../rustok-search/docs/implementation-plan.md#catalog-search-without-retired-index-tables).
 - [ ] Promote FBA only after compiled/live evidence.
 
-## Verification
-
-```bash
-cargo fmt --all -- --check
-cargo check --workspace --all-targets --all-features
-cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo nextest run --workspace --all-targets --all-features
-cargo test --workspace --doc --all-features
-cargo test -p rustok-index planner_tests -- --nocapture
-cargo test -p rustok-index postgres_compiler_tests -- --nocapture
-cargo test -p rustok-index postgres_query_result_tests -- --nocapture
-cargo test -p rustok-index source_registry --lib -- --nocapture
-cargo test -p rustok-index source_event_id --lib -- --nocapture
-cargo test -p rustok-index source_replay --lib -- --nocapture
-cargo test -p rustok-index source_replay_job --lib -- --nocapture
-cargo test -p rustok-index source_replay_runner --lib -- --nocapture
-cargo test -p rustok-index source_reconciliation_runner --lib -- --nocapture
-cargo test -p rustok-index source_factory --lib -- --nocapture
-cargo test -p rustok-index replay_runtime --lib -- --nocapture
-cargo test -p rustok-distribution --all-targets --features mod-product -- --nocapture
-cargo test -p rustok-server index_replay_runtime_composition -- --nocapture
-cargo xtask module validate index
-cargo xtask module test index
-npm run verify:index:fba
-npm run verify:index:runtime-fallback-smoke
-node scripts/verify/index-storage-tooling.mjs contract
-node scripts/verify/index-storage-tooling.mjs fixtures
-node --test scripts/verify/index-partition-evidence.test.mjs
-node --test scripts/verify/index-partition-evidence-assembly.test.mjs
-cargo check -p rustok-benchmarks --bin index-partition-snapshot-capture
-cargo test -p rustok-benchmarks partition_snapshot
-cargo check -p rustok-benchmarks --bin index-partition-query-evidence
-cargo test -p rustok-benchmarks partition_query
-cargo check -p rustok-benchmarks --bin index-partition-mutation-evidence
-cargo test -p rustok-benchmarks partition_mutation
-cargo check -p rustok-benchmarks --bin index-partition-maintenance-evidence
-cargo test -p rustok-benchmarks partition_maintenance
-cargo check -p rustok-benchmarks --bin index-partition-cutover-evidence
-cargo test -p rustok-benchmarks partition_cutover
-cargo check -p rustok-benchmarks --bin index-partition-capture-finalize
-```
-
-Targeted M3/M4/M5/M6/M7 guards:
-
-```bash
-node scripts/verify/verify-index-mutation-storage.mjs
-node scripts/verify/verify-index-schema-leases.mjs
-node scripts/verify/verify-index-secondary-index-lifecycle.mjs
-node scripts/verify/verify-index-partition-admission.mjs
-node scripts/verify/verify-index-partition-evidence.mjs
-node scripts/verify/verify-index-partition-snapshot-capture.mjs
-node scripts/verify/verify-index-partition-query-evidence.mjs
-node scripts/verify/verify-index-partition-mutation-evidence.mjs
-node scripts/verify/verify-index-partition-maintenance-evidence.mjs
-node scripts/verify/verify-index-partition-cutover-evidence.mjs
-node scripts/verify/verify-index-partition-full-capture.mjs
-node scripts/verify/verify-index-partition-post-inspection-drift.mjs
-node scripts/verify/verify-index-query-contract.mjs
-node scripts/verify/verify-index-query-planner.mjs
-node scripts/verify/verify-index-postgres-query-compiler.mjs
-node scripts/verify/verify-index-query-result-decoder.mjs
-node scripts/verify/verify-index-many-link-filtering.mjs
-node scripts/verify/verify-index-source-replay-contract.mjs
-node scripts/verify/verify-index-replay-job-leases.mjs
-node scripts/verify/verify-index-replay-multipage-runner.mjs
-node scripts/verify/verify-index-source-reconciliation.mjs
-node scripts/verify/verify-index-replay-runtime-composition.mjs
-node scripts/verify/verify-index-product-source.mjs
-node scripts/verify/verify-index-product-variant-source.mjs
-node scripts/verify/verify-index-product-graph-source.mjs
-node scripts/verify/verify-index-product-tombstone-source.mjs
-node scripts/verify/verify-index-sales-channel-source.mjs
-```
-
 ## Progress log
+
+- 2026-12-12 — Reordered M8 around a Direct baseline and a shared PostgreSQL
+  comparison. Added the variant fixture, cost and withdrawal criteria and
+  linked the Search migration. This is a planning change based on
+  `e3677a0d77a9`. No new strategy, projection, transport or deployment was enabled.
 
 - 2026-12-03: traced catalog callers, schema registration, query execution and
   owner admission. Added the proposed Query Graph sequence and identified the
@@ -1370,11 +1649,60 @@ locale)` cursor and targeted loads. Product delete/translation tombstones,
 - 2026-09-06: modernized rustok-index-admin with M11 operator diagnostics dashboard, tabbed Leptos UI (Overview, Schemas Catalog, Storage Foundation, Replay & Operations), zero-Leptos core view models, and purged obsolete FTS/search terminology from en/ru locales.
 - 2026-09-06: implemented rebuild and cancellation operator actions in rustok-index-admin with native Leptos server functions, strict tenant-scope binding and MODULES_MANAGE permission guards, pure view-model result formatters, and contract verification.
 
-## Verification
+## Historical evidence
 
-- Contract tests cover every public use case.
+The following entries record earlier source and test results at their original
+scope. For current Inventory coverage see the [M8 profile](#m8---commerce-scale-slice).
+
+### Selected Inventory consumption and neutral replay work (2026-11-02; source only)
+
+Ordinary downstream development, not audit advancement. Distribution now authors the native
+Inventory bridge; Index stays domain-neutral and the primary M6 concrete-repair evidence gate
+is not advanced. The canonical runtime materializer registers generic `index_replay` work and
+uses the existing single shared replay runtime, exact original job and durable checkpoint.
+
+- [x] Author persistence-only exact refresh and preserve the loaded immutable owner mutation UUID;
+      the original notification UUID/token remains delivery/ACK identity. Define unrun regressions.
+- [x] Author transactional original-ID enqueue and exact existing-job acquisition/run fences,
+      retained cancellation/terminal history, bounded selected-only work and durable result checks.
+- [x] Author retry-store integration with a failure budget independent of normal lease acquisition
+      and page-budget yield.
+- [x] Author authorized, audited recovery of the original failed replay or reconciliation job.
+      Recovery preserves replay checkpoint identity; reconciliation starts its configured passes again.
+      The native and GraphQL requeue contracts still require end-to-end verification.
+- [ ] Compile/run focused regressions and validate PostgreSQL concurrency, crash/yield/restart,
+      real current authority/credentials, schema installation, broker delivery and operational cutover.
+
+Targeted source review checked principal identity against canonical `AuthContext::port_actor()`
+and reused that mapper without changing service identity. It replaced racy cached
+credential refresh with the Secrets owner's fresh-resolution operation, refused orphan-checkpoint
+enqueue and unproven already-complete acquisition, made mutation-inbox INTEGER decoding explicit
+for PostgreSQL duplicate delivery, and aligned regression SQL with the actual
+`index_entities.is_deleted` storage contract. New/updated regressions remain uncompiled/unrun.
+These source changes do not advance the M6 evidence gate or an audit phase.
+
+Source/worker/empty-source/failure definitions are not executed evidence. See
+[refresh identity](m5-source-refresh-event.md),
+[actual composition](../../rustok-distribution/docs/inventory-index.md) and
+[source packet](../../rustok-inventory/contracts/evidence/source-index-consumer-source.json).
+No Index/Inventory or Product step-8 readiness is promoted; existing audit status is untouched.
+
+### FS-07 deep audit remediation — 2026-10-30 (completed)
+
+- **Comprehensive Behavioral & Logic Audit**: Systematically verified the 6 Universal Logic Dimensions across all 137 source files in `crates/modules/rustok-index` and 9 files in `crates/modules/rustok-index/admin`.
+- **IDX-TEST-GAP Remediated**: Replaced the placeholder panic and `Uuid::nil()` stub in `tests/integration.rs` with a complete, fully functioning integration test `test_index_rebuild_flow` that registers schema/source contracts, materializes `SharedIndexReplayDryRunRuntime`, publishes `DomainEvent::ReindexRequested` to the event bus, and verifies complete replay status with `mutation_count == 1`.
+- **IDX-CURSOR-BOUNDS Verified**: `domain/query.rs`, `application/cursor.rs`, and `application/localized_cursor.rs` enforce `MAX_QUERY_CURSOR_BYTES` (64 KiB) before Base64 decoding, preventing unbounded allocation.
+- **IDX-ROLLBACK-ERROR Verified**: All 13 transactional rollback failure paths in PostgreSQL adapters propagate typed storage errors instead of silently swallowing rollback failures.
+- **Verification Evidence**:
+  - `cargo test -p rustok-index`: 320/320 test cases succeeded (302 lib + 18 integration across 11 test suites), 0 failures.
+  - `cargo test -p rustok-index-admin`: 16/16 test cases succeeded (15 lib + 1 integration), 0 failures.
+  - `python scripts/verify/verify-remediation-gate.py`: ALL GATES PASSED (clean diff invariants, architecture dependency guard passed, 0 clippy warnings across `--all-targets`).
+  - Zero AI slop, strict FFA framework-agnostic `core/` separation with pure Rust unit tests.
 
 ## Periodic release verification handoff
+
+Historical July snapshot. The [current delivery order](#query-graph-delivery)
+and [scoped verification](#verification) supersede its next action.
 
 - Cycle: `cycle-001`
 - Status: `blocked`
@@ -1385,7 +1713,6 @@ locale)` cursor and targeted loads. Product delete/translation tombstones,
 - Remaining risks or blockers: `one retained admitted real PostgreSQL partition packet is absent; live PostgreSQL/reference query equivalence remains open; in-page interruption, automatic retry/backoff, dead-letter scheduling, host scheduling, graceful task shutdown, authorized command transports, locale/partition checkpoint dimensions, mutation-source event acknowledgement, persisted per-tenant schema readiness, durable Product-to-SalesChannel relations, tombstone purge admission, and additional production source adapters remain absent; no retained per-tenant freshness/watermark, lag, negative-result safety, outage/restart/backlog catch-up, delete/recreate, cancellation, authorization, replay, reconciliation, or repair evidence exists; consumer and production partition cutover remain forbidden`
 - Evidence: `PR #2604 added the first Product source; PR #2611 added ProductVariant; PR #2616 added SalesChannel; PR #2623 added Product graph v2 and Product-to-ProductVariant links; PR #2628 added retained Product/translation/ProductVariant deletes; PR #2632 added bounded source reconciliation. This SalesChannel tombstone slice is source-ready without implementation-agent test, verifier, Cargo, CI, or PostgreSQL execution.`
 - Next action: `define the source-versioned incremental mutation event and acknowledgement contract, then persist/apply exact per-tenant M7 schemas and add durable Product-to-SalesChannel relations; execute retained delete/recreate, replay/reconciliation, freshness/outage/recovery, live query equivalence, and partition evidence before authoritative cutover`
-- Resume command: `cargo fmt --all -- --check && cargo check -p rustok-channel --all-targets && cargo check -p rustok-index --all-targets && cargo check -p rustok-distribution --all-targets --features mod-product && cargo check -p rustok-server --all-targets && node scripts/verify/verify-index-sales-channel-source.mjs && node scripts/verify/verify-index-source-reconciliation.mjs && node scripts/verify/verify-index-product-tombstone-source.mjs && node scripts/verify/verify-index-query-contract.mjs && node scripts/verify/index-storage-tooling.mjs contract && node scripts/verify/index-storage-tooling.mjs fixtures`
 
 ## Milestone marker archive (M4–M7)
 
@@ -1468,4 +1795,3 @@ This section retains historical milestone delivery and evidence markers required
 - M6 explicit source absence watermark registry and Product locale provider
 - Register Product locale absence
 - M6 concrete orphan-link evidence reader and command-bound edge-removal owner: complete
-

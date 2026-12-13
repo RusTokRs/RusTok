@@ -41,8 +41,9 @@ checks and freshness policy still apply.
 
 The embedded PostgreSQL provider is the current Search profile. The isolated
 whole-module service is a [proposed target](./implementation-plan.md#deployment-and-connector-boundary).
-The current catalog query path reads Index-owned category and attribute projections;
-removing query-time SQL access to those projections is an isolation prerequisite.
+The [catalog migration](./implementation-plan.md#catalog-search-without-retired-index-tables)
+tracks remaining SQL against retired projections. Selected product searches
+can fail on a fresh PostgreSQL schema until that dependency is removed.
 
 ## Projection correctness
 
@@ -73,16 +74,20 @@ removing query-time SQL access to those projections is an isolation prerequisite
   events to the PostgreSQL-only projector.
 - Embedded owners registered through `SearchProjectionSourceFactory` can opt in to `index.reindex_requested` with the target `source:<module-slug>`. An entity request replaces all its locale documents in the tenant/source scope. A source request rebuilds that scope. Embedded PostgreSQL reads use the locked transaction for the same scope as index replacement. Storefront visibility still follows the host's declared Search audience.
 - Sources whose availability can change by tenant or channel need host admission backed by the corresponding live policy. A delayed projection event cannot grant storefront visibility.
-- Text queries with no matching product documents compute their facets from Search-owned storage. The product attribute filter, sort, and facet cutover from the retired Index v1 projection remains a separate owner migration.
+- Text queries with no matching product documents compute facets from Search storage.
+  A product hit can trigger the retired attribute join even with no attribute filter.
 - `search_documents.document_key` is the primary key; content/product materialization uses `ON CONFLICT (document_key) DO UPDATE`, so a repeated upsert updates the existing row rather than creating a duplicate.
-- Product catalog search reads normalized high-load projections built by `rustok-index`: `index_product_categories` for primary/additional/materialized virtual category assignments and `index_product_attribute_values` for effective attribute facet/search/sort rows.
+- Category filters still reference `index_product_categories`. Attribute filters,
+  facets and sorting reference `index_product_attribute_values`. Generic Index
+  migrations create neither table.
 - GraphQL search input supports optional `channelId`, `categoryIds`, `attributeFilters`, `sortAttributeCode` and `sortDesc`. If `channelId` is not set, the PostgreSQL engine reads only global rows (`channel_id IS NULL`); if set, it reads only rows for that channel without a fallback chain.
 - Leptos admin/storefront DTO support the same catalog filters/sort fields: admin native `#[server]` is the monolith/hydrate selected path, GraphQL remains the headless/CSR selected path. Localized facet labels come from the projection for the effective locale set by the host, without package-local query/header/cookie fallback.
 - Leptos and Next admin/storefront surfaces show catalog filter/sort controls over the same contract. The Leptos storefront stores selection state in the URL via typed `snake_case` query keys (`channel_id`, `category_ids`, `attribute_code`, `attribute_values`, `sort_attribute_code`, `sort_desc`), while Next packages receive locale only from host/runtime props.
 - Search UI surfaces support picker-ready host metadata: the host can pass category/attribute option lists, and Leptos/Next packages show datalist hints without a direct import from `rustok-product`. The real source of these options must remain product-owned public/admin transport.
 - The Next admin host already passes real category/attribute options to the search playground via product-owned GraphQL helpers from `packages/rustok-product`; labels are requested with the host effective locale, and on error the metadata search surface remains available without hints.
-- Category filtering works through `index_product_categories`, so materialized virtual categories participate in listing/search just like structural/collection assignments.
-- Attribute facets are built only from effective `is_filterable = TRUE` and `is_detached = FALSE` rows. The bucket `value` remains a stable `facet_bucket_key`, and optional `label` returns a localized caption from the projection for clients that need display text.
+- The catalog migration must preserve effective filterability, exclusion of
+  detached values, stable bucket keys and localized labels. Verify supported
+  virtual categories through Product before claiming coverage.
 - Exact-query pinned rules do not load additional raw `search_documents` items with catalog filters; a pinned result can only rise if it is already in the filtered result set.
 - `SearchProjector::ensure_bootstrap` rebuilds the two direct scopes when the
   tenant has no rows belonging to either direct projector.

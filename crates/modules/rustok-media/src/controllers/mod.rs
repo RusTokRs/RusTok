@@ -103,6 +103,7 @@ impl MediaHttpRuntime {
 
 fn media_error(error: MediaError) -> HttpError {
     match error {
+        MediaError::OwnerOperation(error) => rustok_web::port_error_to_http_error(error),
         MediaError::NotFound(_) => HttpError::not_found("media_not_found", "Media asset not found"),
         MediaError::Forbidden => HttpError::forbidden("media_access_denied", "Access denied"),
         MediaError::UnsupportedMimeType(content_type) => HttpError::bad_request(

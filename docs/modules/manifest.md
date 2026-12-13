@@ -71,6 +71,22 @@ the three representations; that mechanical synchronization does not prove the ed
 semantically unconditional. The canonical classification and provider-disable rules
 are in the [Settings and Configuration Architecture](../architecture/settings.md).
 
+### Optional integration defaults
+
+A reviewed composition can carry a boolean map in its existing `[settings]`
+table. The quoted key is one literal TOML key.
+
+```toml
+[settings]
+integration_defaults = { "ai.order_status" = true, "ai.blog_drafts" = true, "ai.product_catalog" = true, "ai.media_images" = false }
+```
+
+This value selects no packages and grants no permissions. Preserve it when
+removing an owner. AI declares the tenant settings `order_status`,
+`blog_drafts`, `product_catalog` and `media_images`, each with default `inherit`. Missing profile intent means off for inherited
+requests. Explicit tenant intent still requires both effective owners and
+current access. See the [Order decision](../../DECISIONS/2026-12-12-ai-order-status-binding.md) and [Blog, Product and Media decision](../../DECISIONS/2026-12-12-ai-owner-bindings.md).
+
 ### Module settings contract
 
 `[settings]` declares the static package schema consumed by the canonical

@@ -315,7 +315,15 @@ function withFixture(options = {}) {
   writeFixtureFile(root, "crates/modules/rustok-blog/admin/src/transport/graphql_adapter.rs", graphqlAdapterSource(options));
   writeFixtureFile(root, "crates/modules/rustok-blog/admin/src/transport/moderation_adapter.rs", moderationAdapterSource(options));
   writeFixtureFile(root, "crates/modules/rustok-blog/admin/src/transport/native_server_adapter.rs", nativeAdapterSource(options));
-  writeFixtureFile(root, "apps/admin/Cargo.toml", 'csr = ["rustok-blog-admin/csr"]\nhydrate = ["rustok-blog-admin/hydrate"]\nssr = ["rustok-blog-admin/ssr"]');
+  writeFixtureFile(root, "apps/admin/Cargo.toml", `
+[features]
+ui-blog = ["dep:rustok-blog-admin"]
+csr = ["rustok-blog-admin?/csr"]
+hydrate = [${options.noBlogHydrate ? "" : '"rustok-blog-admin?/hydrate"'}]
+ssr = ["rustok-blog-admin?/ssr"${options.forceBlog ? ', "rustok-blog-admin/ssr"' : ""}]
+[dependencies]
+rustok-blog-admin = { path = "../../crates/modules/rustok-blog/admin", optional = ${!options.requiredBlog} }
+`);
   writeFixtureFile(root, "crates/modules/rustok-blog/src/graphql/types.rs", options.omitModeration ? "pub struct GqlPost;" : "async fn moderation_comments() {} Permission::COMMENTS_MODERATE GqlModerationCommentList");
   writeFixtureFile(root, "crates/modules/rustok-blog/src/graphql/mutation.rs", options.omitModeration ? "pub struct BlogMutation;" : "async fn moderate_comment() {} Permission::COMMENTS_MODERATE ModerateCommentInput");
   writeFixtureFile(root, "crates/modules/rustok-blog/src/graphql/rate_limit.rs", options.omitModeration ? "enum Surface {}" : "ModerateComment moderateComment Permission::COMMENTS_MODERATE");
@@ -531,3 +539,12 @@ test("blog admin boundary verifier rejects editor without canonical forms", () =
     assert.match(result.stderr, /editor must bind canonical form components/);
   });
 });
+
+for (const variant of ["noBlogHydrate", "forceBlog", "requiredBlog"]) {
+  test(`blog admin boundary rejects invalid package selection (${variant})`, () => {
+    withRoot({ [variant]: true }, (result) => {
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /optional (Blog mode|rustok-blog-admin dependency)/);
+    });
+  });
+}

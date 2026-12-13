@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   formatSettingsJson,
+  settingsChoices,
   mergeSettingsJson,
   parseSettingsObject,
   parseSettingsUnsignedInteger
@@ -45,4 +46,25 @@ test('invalid and non-object settings cannot be silently merged', () => {
     assert.throws(() => mergeSettingsJson(text, { enabled: true }));
   }
   assert.throws(() => formatSettingsJson('{"a":1,"a":2}', false));
+});
+
+test('owner choices preserve inheritance, explicit refusal and unrelated settings', () => {
+  const field = {
+    key: 'order_status',
+    type: 'string',
+    defaultValue: 'inherit',
+    options: ['inherit', 'enabled', 'disabled']
+  };
+  const raw = '{"quota":9007199254740993}';
+  assert.equal(settingsChoices(raw, [field])[0].value, 'inherit');
+  const edited = mergeSettingsJson(raw, { order_status: 'disabled' });
+  assert.equal(settingsChoices(edited, [field])[0].value, 'disabled');
+  assert.equal(
+    parseSettingsObject(edited).quota.toString(),
+    '9007199254740993'
+  );
+  assert.equal(settingsChoices('{"order_status":null}', [field])[0].value, '');
+  assert.deepEqual(settingsChoices('{', [field]), []);
+  assert.deepEqual(settingsChoices(raw, [{ ...field, options: [false] }]), []);
+  assert.deepEqual(settingsChoices(raw, []), []);
 });

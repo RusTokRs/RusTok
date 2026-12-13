@@ -1193,7 +1193,7 @@ The [server feature check](../../scripts/ci/modules-manifest-features.mjs)
 guessed a directory from each slug and treated a failed read as absence of a
 runtime entry. The [preset review](../modules/module-presets-plan.md#composition-review-on-2026-12-12)
 found 15 skipped packages, including all four AI connectors. For example,
-`ai_blog_connector` lives in `rustok-ai-blog-connector`.
+the former `ai_blog_connector` lived in `rustok-ai-blog-connector`.
 
 Resolve each first-party path entry through its manifest path and verify the
 package slug. Fail on unreadable or invalid metadata before deciding whether
@@ -4156,6 +4156,30 @@ envelope, releases all queue permits, and exits before the shutdown deadline.
 
 - **Fast detection:** `rg -n 'DELETE FROM search_documents|CORE_(NODE|PRODUCT)_SCOPE_SQL' crates/modules/rustok-search/src`. Verify that each delete uses a writer identity in addition to tenant and any entity filters.
 
+### P-RETRIEVAL-SNAPSHOT — Use one authorized revision for search and expansion
+
+**Category and dimensions** Read consistency, scope, ordering and data minimization.
+
+**Observed failure** A two-step retrieval adapter searched the latest snapshot,
+then opened the latest snapshot again to expand the results. A publication
+between calls could replace an entity under the same identifier. Comparing
+the request tenant with the configured tenant also missed foreign chunks
+already in the selected store.
+
+**Remedy** Validate stored ownership and source identities before searching.
+Pin one immutable snapshot per request. Resolve each citation against that
+snapshot and project only the fields the consumer needs. Start a fresh read
+for the next request. Exercise a publication between the two calls.
+
+```rust
+let snapshot = self.snapshot().await?;
+let revision = snapshot_revision(snapshot)?;
+atoms.push(entity_atom(entity, snapshot, revision)?);
+```
+
+**Fast detection** Run `rg -n 'load_latest_snapshot|expand_structure|search_snapshot_with_composition' crates/modules`.
+Check whether both stages observe the same authorized revision.
+
 ### P-PROJECTION-REVERSIBLE-REMOVAL — Reconcile current visibility on redelivery
 
 - **Category and dimensions** Derived state, lifecycle transitions and event ordering.
@@ -5032,3 +5056,46 @@ PostgreSQL concurrency and SQLite exact transition regression sources authored, 
 - **Evidence:** [dispatcher](../../crates/workers/rustok-module-build-dispatcher/src/lib.rs),
   [shared PostgreSQL fence regression](../../crates/modules/rustok-iggy/tests/postgres_journal.rs).
   Extended source regression authored, unrun.
+
+### P-ADVISORY-READ — Bound and authorize optional evidence
+
+- **Category / dimensions** — authorization, side effects, failure handling and bounds.
+- **Failure** — the previous AI Order reader accepted a forwarded grant after
+  revocation. Per-ID timeouts accumulated and run diagnostics copied amounts
+  and status snapshots from the model input.
+- **Correction** — require both the request grant and current persisted
+  tenant-wide scope. Apply one absolute deadline, deduplicate IDs and
+  discard the whole batch on error or identity mismatch. Keep snapshots out
+  of diagnostics. A required writer must instead reject before inference.
+
+```rust
+match tokio::time::timeout_at(deadline, read).await {
+    Ok(Ok(row)) if row.order_id == requested => snapshots.push(row),
+    _ => return degraded_without_snapshots(),
+}
+```
+
+- **Detection** — `rg -n 'read_order_status|order_status_context|timeout_at' crates/modules/rustok-{ai,distribution}/src`.
+- **Evidence** — [binding](../../crates/modules/rustok-distribution/src/ai_order.rs)
+  and [advisory handlers](../../crates/modules/rustok-ai/src/direct_order_tasks.rs).
+
+### P-REAUTHORIZE-AI-WRITES — Require current grants at owner calls
+
+**Authorization and effect ordering.** The former Blog, Product and Media
+pair factories checked forwarded permissions. A grant revoked during
+inference could therefore survive the second admission check. Require both
+the request grant and the current persisted grant. Run the check before
+provider execution and again before the owner operation. Preserve owner
+revision and receipt checks.
+
+```rust
+if !has_effective_permission(request_grants, &required)
+    || !has_effective_permission(current_grants, &required)
+{
+    return Err(permission_denied());
+}
+```
+
+Detect write paths with `rg -n 'check_admission|check_copy_admission|async fn save' crates/modules/rustok-distribution/src/ai_*.rs`.
+See [shared admission](../../crates/modules/rustok-distribution/src/ai_integration.rs)
+and the [Media revocation test](../../crates/modules/rustok-distribution/src/ai_media_tests.rs).

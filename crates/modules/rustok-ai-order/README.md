@@ -14,7 +14,7 @@ For full public interface and operational contract definitions, see [CRATE_API.m
 ## Interactions
 
 - Uses `rustok-ai` execution runtime.
-- Integrates with `rustok-order` and `rustok-commerce` contracts.
+- Describes advisory tasks. Distribution optionally binds the Order status reader to AI.
 
 ## Entry points
 
@@ -25,7 +25,7 @@ For full public interface and operational contract definitions, see [CRATE_API.m
 
 - `rustok-ai-order` intentionally depends only on `serde`/`serde_json` and owns pure domain contracts.
 - Provider calls, model runtime, and direct handler execution remain in `rustok-ai` (server runtime crate).
-- Integration with `rustok-order` / `rustok-commerce` is currently **contract-level** through runtime flows, not direct compile-time coupling in this crate.
+- The embedded reader supplies status only. Neither task receives checkout or mutation access.
 
 ## Docs
 

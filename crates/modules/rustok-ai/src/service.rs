@@ -1224,15 +1224,33 @@ impl AiManagementService {
         let db = runtime.db();
         let run_started = std::time::Instant::now();
         let provider_slug = provider_slug_from_str(&provider_profile.provider_slug)?;
-        if task_profile
-            .as_ref()
-            .is_some_and(|profile| profile.slug == rustok_ai_content::BLOG_DRAFT_TASK_SLUG)
-            && runtime.blog_draft_port().is_none()
-        {
-            // A saved Blog task may outlive the package that implements it.
-            // Never send that task to the generic provider as a fallback.
-            let error =
-                AiError::Validation("Blog draft requires the installed AI Blog connector".into());
+        // Saved sessions and resumed work can outlive the original permissions
+        // or an installed writer. Settle the admitted run before dispatch.
+        let direct_registry = DirectExecutionRegistry::with_defaults();
+        let admission = enforce_task_permissions(operator, task_profile.as_ref()).and_then(|()| {
+            let Some(profile) = task_profile.as_ref() else {
+                return Ok(());
+            };
+            let slug = profile.slug.as_str();
+            let writer_available = match slug {
+                rustok_ai_content::BLOG_DRAFT_TASK_SLUG => runtime.blog_draft_port().is_some(),
+                rustok_ai_product::PRODUCT_COPY_TASK_SLUG => {
+                    runtime.product_catalog_command_port().is_some()
+                }
+                rustok_ai_media::IMAGE_ASSET_TASK_SLUG => runtime.generated_image_sink().is_some(),
+                _ => return Ok(()),
+            };
+            if !writer_available
+                || !matches!(execution_mode, ExecutionMode::Direct)
+                || direct_registry.handler(slug).is_none()
+            {
+                return Err(AiError::Validation(format!(
+                    "AI task {slug} requires direct execution with an available owner writer"
+                )));
+            }
+            Ok(())
+        });
+        if let Err(error) = admission {
             mark_run_failed(db, operator.tenant_id, run_id, error.to_string()).await?;
             publish_ai_run_stream_event(
                 session_id,
@@ -1266,7 +1284,6 @@ impl AiManagementService {
             .map(map_chat_message)
             .collect::<AiResult<Vec<_>>>()?;
 
-        let direct_registry = DirectExecutionRegistry::with_defaults();
         if matches!(execution_mode, ExecutionMode::Direct)
             && let (Some(task_profile), Some(handler)) = (
                 task_profile.as_ref(),
@@ -1399,7 +1416,23 @@ impl AiManagementService {
         }
 
         let messages =
-            apply_rag_context(runtime, operator.tenant_id, task_profile.as_ref(), messages).await?;
+            match apply_rag_context(runtime, operator.tenant_id, task_profile.as_ref(), messages)
+                .await
+            {
+                Ok(messages) => messages,
+                Err(error) => {
+                    mark_run_failed(db, operator.tenant_id, run_id, error.to_string()).await?;
+                    publish_ai_run_stream_event(
+                        session_id,
+                        run_id,
+                        crate::streaming::AiRunStreamEventKind::Failed,
+                        None,
+                        None,
+                        Some(error.to_string()),
+                    );
+                    return Err(error);
+                }
+            };
         let provider_config = provider_config(
             &provider_profile,
             runtime.provider_targets(),

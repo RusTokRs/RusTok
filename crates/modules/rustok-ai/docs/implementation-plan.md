@@ -305,3 +305,10 @@ durable publication. Search retains its own FTS and trigram read model.
 - [Capability README](../README.md)
 - [Capability documentation](./README.md)
 - [AI capability ADR](../../../../DECISIONS/2026-04-03-rustok-ai-capability-module.md)
+
+## Embedded Order status
+
+The advisory handlers consume the Distribution binding when admitted.
+The [conversion checklist](../../../../docs/modules/module-presets-plan.md#87-cutover-checklist-for-each-pair)
+tracks installed composition upgrades and the remaining AI pairs.
+Keep required writers separate from this optional read path.

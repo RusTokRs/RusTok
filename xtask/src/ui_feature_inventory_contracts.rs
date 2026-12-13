@@ -7,7 +7,7 @@ pub(crate) fn validate_host_ui_feature_inventory(
     declared_ui_crates: &HashMap<String, (String, PathBuf)>,
     surface: &str,
 ) -> Result<()> {
-    for host_feature_name in ["hydrate", "ssr"] {
+    for host_feature_name in ["csr", "hydrate", "ssr"] {
         let Some(entries) = host_features
             .get(host_feature_name)
             .and_then(TomlValue::as_array)
@@ -30,6 +30,8 @@ pub(crate) fn validate_host_ui_feature_inventory(
                 continue;
             }
 
+            // Optional Cargo forwarding still references the same package.
+            let crate_name = crate_name.strip_suffix('?').unwrap_or(crate_name);
             let declared_ui = declared_ui_crates.get(crate_name);
             let host_dependency = host_dependencies
                 .get(crate_name)

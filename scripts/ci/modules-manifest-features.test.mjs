@@ -98,20 +98,16 @@ test('resolves the declared package path, including slugs with underscores', () 
   assert.deepEqual(result.missingFromDefault, ['mod-digital_key']);
 });
 
-test('shipped defaults cover every automatic connector through the feature group', () => {
+test('stock features select AI and each owner without the retired package features', () => {
   const shipped = readFileSync(new URL('../../modules.toml', import.meta.url), 'utf8');
   const cargo = readFileSync(new URL('../../apps/server/Cargo.toml', import.meta.url), 'utf8');
-  const full = compare(shipped, cargo);
-  assert.deepEqual(full.packageErrors, []);
-  assert.deepEqual(full.missingFeature, []);
-  assert.deepEqual(full.missingFromDefault, []);
-  assert.deepEqual(full.absentFromManifest, []);
-  for (const owner of ['order', 'blog', 'product', 'media']) {
-    const feature = `mod-ai_${owner}_connector`;
-    assert.ok(full.required.has(feature));
-    assert.match(cargo, new RegExp(`native-default-connectors = \\[.*"${feature}"`));
-    const changed = cargo.replace(/^(native-default-connectors = .*)$/m,
-      (group) => group.replace(`"${feature}"`, ''));
-    assert.deepEqual(compare(shipped, changed).missingFromDefault, [feature]);
+  const result = compare(shipped, cargo);
+  for (const key of ['packageErrors', 'missingFeature', 'missingFromDefault', 'absentFromManifest']) {
+    assert.deepEqual(result[key], []);
+  }
+  for (const owner of ['blog', 'product', 'media', 'order']) {
+    assert.ok(result.required.has(`mod-${owner}`));
+    assert.ok(!result.required.has(`mod-ai_${owner}_connector`));
+    assert.ok(!cargo.includes(`mod-ai_${owner}_connector`));
   }
 });
