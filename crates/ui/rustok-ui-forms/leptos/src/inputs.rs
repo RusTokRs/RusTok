@@ -9,7 +9,16 @@ use leptos::ev::Event;
 use leptos::prelude::*;
 use rustok_ui_forms::FieldOption;
 
-use crate::context::FieldContext;
+use crate::context::{FieldContext, FormContext};
+
+fn control_disabled(disabled: Option<Signal<bool>>, field: Option<FieldContext>) -> Signal<bool> {
+    let form = use_context::<FormContext>();
+    Signal::derive(move || {
+        disabled.is_some_and(|signal| signal.get())
+            || field.as_ref().is_some_and(|field| field.is_submitting())
+            || form.is_some_and(|form| form.state.get().is_submitting)
+    })
+}
 
 // ─── FormInput ─────────────────────────────────────────────────────────────
 
@@ -43,7 +52,7 @@ pub fn FormInput(
     /// Placeholder text.
     #[prop(optional, into)]
     placeholder: Option<String>,
-    /// Disabled state. If omitted, disables automatically during form submission.
+    /// Additional disabled state. Form submission always disables the control.
     #[prop(optional, into)]
     disabled: Option<Signal<bool>>,
     /// Required attribute.
@@ -94,7 +103,8 @@ pub fn FormInput(
     let t = input_type.unwrap_or("text");
     // HTML must carry the initial value for document rendering, independently
     // of DOM property writes. Never serialize password or file values.
-    let initial_html_value = (!matches!(t, "password" | "file")).then(|| value.get_untracked());
+    let initial_html_value = (!t.eq_ignore_ascii_case("password") && !t.eq_ignore_ascii_case("file"))
+        .then(|| value.get_untracked());
     let name_attr = name.or_else(|| field.as_ref().map(|f| f.name.clone()));
     let input_id = id.or_else(|| {
         field
@@ -103,16 +113,7 @@ pub fn FormInput(
             .or_else(|| name_attr.clone())
     });
 
-    let field_for_disabled = field.clone();
-    let is_disabled = Signal::derive(move || {
-        if let Some(sig) = disabled {
-            sig.get()
-        } else if let Some(ref f) = field_for_disabled {
-            f.is_submitting()
-        } else {
-            false
-        }
-    });
+    let is_disabled = control_disabled(disabled, field.clone());
 
     let field_for_invalid = field.clone();
     let is_invalid = Signal::derive(move || {
@@ -275,16 +276,7 @@ pub fn FormPasswordInput(
 
     let show_password = RwSignal::new(false);
 
-    let field_for_disabled = field.clone();
-    let is_disabled = Signal::derive(move || {
-        if let Some(sig) = disabled {
-            sig.get()
-        } else if let Some(ref f) = field_for_disabled {
-            f.is_submitting()
-        } else {
-            false
-        }
-    });
+    let is_disabled = control_disabled(disabled, field.clone());
 
     let field_for_invalid = field.clone();
     let is_invalid = Signal::derive(move || {
@@ -464,6 +456,7 @@ pub fn FormNumberInput(
         maxlength: None,
         pattern: None,
         autocomplete: None,
+        list: None,
         aria_label: None,
         aria_describedby: None,
         class,
@@ -506,16 +499,15 @@ pub fn FormSearchInput(
     let ph = placeholder.unwrap_or_else(|| "Search...".to_string());
 
     let field = use_context::<FieldContext>();
-    let is_disabled = Signal::derive(move || {
-        disabled.map(|signal| signal.get()).unwrap_or(false)
-            || field.as_ref().map(|f| f.is_submitting()).unwrap_or(false)
-    });
+    let is_disabled = control_disabled(disabled, field);
     let val = value;
     let has_value = Signal::derive(move || !val.get().is_empty());
 
     let on_clear_click = move |_| {
-        if let Some(cb) = on_clear {
-            cb.run(());
+        if !is_disabled.get_untracked() {
+            if let Some(cb) = on_clear {
+                cb.run(());
+            }
         }
     };
 
@@ -547,6 +539,7 @@ pub fn FormSearchInput(
                 maxlength: None,
                 pattern: None,
                 autocomplete: None,
+                list: None,
                 aria_label: None,
                 aria_describedby: None,
                 class: format!("pl-8 pr-8 {class}"),
@@ -589,6 +582,7 @@ pub fn FormHiddenInput(
             type="hidden"
             id=input_id
             name=name
+            value=value.get_untracked()
             prop:value=move || value.get()
         />
     }
@@ -662,16 +656,7 @@ pub fn FormTextarea(
     });
     let r = rows.unwrap_or(3);
 
-    let field_for_disabled = field.clone();
-    let is_disabled = Signal::derive(move || {
-        if let Some(sig) = disabled {
-            sig.get()
-        } else if let Some(ref f) = field_for_disabled {
-            f.is_submitting()
-        } else {
-            false
-        }
-    });
+    let is_disabled = control_disabled(disabled, field.clone());
 
     let field_for_invalid = field.clone();
     let is_invalid = Signal::derive(move || {
@@ -762,7 +747,7 @@ pub fn FormTextarea(
             aria-describedby=aria_describedby_signal
             aria-errormessage=aria_errormessage_signal
             class=textarea_class
-        />
+        >{value.get_untracked()}</textarea>
     }
 }
 
@@ -814,16 +799,7 @@ pub fn FormSelect(
             .or_else(|| name_attr.clone())
     });
 
-    let field_for_disabled = field.clone();
-    let is_disabled = Signal::derive(move || {
-        if let Some(sig) = disabled {
-            sig.get()
-        } else if let Some(ref f) = field_for_disabled {
-            f.is_submitting()
-        } else {
-            false
-        }
-    });
+    let is_disabled = control_disabled(disabled, field.clone());
 
     let field_for_invalid = field.clone();
     let is_invalid = Signal::derive(move || {
@@ -966,16 +942,7 @@ pub fn FormCheckbox(
             .or_else(|| name_attr.clone())
     });
 
-    let field_for_disabled = field.clone();
-    let is_disabled = Signal::derive(move || {
-        if let Some(sig) = disabled {
-            sig.get()
-        } else if let Some(ref f) = field_for_disabled {
-            f.is_submitting()
-        } else {
-            false
-        }
-    });
+    let is_disabled = control_disabled(disabled, field.clone());
 
     let field_for_invalid = field.clone();
     let is_invalid = Signal::derive(move || {
@@ -1095,16 +1062,7 @@ pub fn FormSwitch(
             .or_else(|| name_attr.clone())
     });
 
-    let field_for_disabled = field.clone();
-    let is_disabled = Signal::derive(move || {
-        if let Some(sig) = disabled {
-            sig.get()
-        } else if let Some(ref f) = field_for_disabled {
-            f.is_submitting()
-        } else {
-            false
-        }
-    });
+    let is_disabled = control_disabled(disabled, field.clone());
 
     let field_for_invalid = field.clone();
     let is_invalid = Signal::derive(move || {
@@ -1219,16 +1177,7 @@ pub fn FormRadioGroup(
         .or_else(|| field.as_ref().map(|f| f.name.clone()))
         .unwrap_or_else(|| "radio_group".to_string());
 
-    let field_for_disabled = field.clone();
-    let is_disabled = Signal::derive(move || {
-        if let Some(sig) = disabled {
-            sig.get()
-        } else if let Some(ref f) = field_for_disabled {
-            f.is_submitting()
-        } else {
-            false
-        }
-    });
+    let is_disabled = control_disabled(disabled, field.clone());
 
     let field_for_invalid = field.clone();
     let is_invalid = Signal::derive(move || {
@@ -1348,16 +1297,7 @@ pub fn FormColorInput(
             .or_else(|| name_attr.clone())
     });
 
-    let field_for_disabled = field.clone();
-    let is_disabled = Signal::derive(move || {
-        if let Some(sig) = disabled {
-            sig.get()
-        } else if let Some(ref f) = field_for_disabled {
-            f.is_submitting()
-        } else {
-            false
-        }
-    });
+    let is_disabled = control_disabled(disabled, field.clone());
 
     let field_for_dirty = field;
     let on_change_handler = move |ev: Event| {
@@ -1377,6 +1317,7 @@ pub fn FormColorInput(
                     id=input_id
                     type="color"
                     name=name_attr
+                    value=value.get_untracked()
                     prop:value=move || value.get()
                     on:change=on_change_handler
                     disabled=move || is_disabled.get()
@@ -1438,16 +1379,7 @@ pub fn FormRangeInput(
             .or_else(|| name_attr.clone())
     });
 
-    let field_for_disabled = field.clone();
-    let is_disabled = Signal::derive(move || {
-        if let Some(sig) = disabled {
-            sig.get()
-        } else if let Some(ref f) = field_for_disabled {
-            f.is_submitting()
-        } else {
-            false
-        }
-    });
+    let is_disabled = control_disabled(disabled, field.clone());
 
     let field_for_dirty = field;
     let on_input_handler = move |ev| {
@@ -1476,6 +1408,7 @@ pub fn FormRangeInput(
                     min=min.to_string()
                     max=max.to_string()
                     step=step.to_string()
+                    value=value.get_untracked()
                     prop:value=move || value.get()
                     on:input=on_input_handler
                     on:change=on_change_handler
@@ -1535,16 +1468,7 @@ pub fn FormOtpInput(
         .or_else(|| field.as_ref().map(|f| f.id.clone()))
         .unwrap_or_else(|| name_attr.clone());
 
-    let field_for_disabled = field.clone();
-    let is_disabled = Signal::derive(move || {
-        if let Some(sig) = disabled {
-            sig.get()
-        } else if let Some(ref f) = field_for_disabled {
-            f.is_submitting()
-        } else {
-            false
-        }
-    });
+    let is_disabled = control_disabled(disabled, field.clone());
 
     let field_for_invalid = field.clone();
     let is_invalid = Signal::derive(move || {
@@ -1677,16 +1601,7 @@ pub fn FormFileInput(
             .or_else(|| name_attr.clone())
     });
 
-    let field_for_disabled = field.clone();
-    let is_disabled = Signal::derive(move || {
-        if let Some(sig) = disabled {
-            sig.get()
-        } else if let Some(ref f) = field_for_disabled {
-            f.is_submitting()
-        } else {
-            false
-        }
-    });
+    let is_disabled = control_disabled(disabled, field.clone());
 
     let field_for_invalid = field.clone();
     let is_invalid = Signal::derive(move || {
@@ -1796,10 +1711,63 @@ mod tests {
     fn general_password_input_does_not_serialize_value() {
         let owner = Owner::new();
         let html = owner.with(|| view! {
-            <FormInput input_type="password" name="password"
-                value=Signal::derive(|| "must-not-appear".to_string()) />
+            <div>
+                <FormInput input_type="password" name="password"
+                    value=Signal::derive(|| "must-not-appear".to_string()) />
+                <FormInput input_type="PASSWORD" name="uppercase_password"
+                    value=Signal::derive(|| "must-not-appear".to_string()) />
+            </div>
         }.to_html());
         assert!(!html.contains("must-not-appear"));
+    }
+
+    #[test]
+    fn document_controls_preserve_initial_values_in_html() {
+        use crate::{DocumentForm, DocumentFormMethod};
+
+        let owner = Owner::new();
+        let html = owner.with(|| view! {
+            <DocumentForm method=DocumentFormMethod::Post action="/owner/submit">
+                <FormHiddenInput name="csrf" value=Signal::derive(|| "form-token".to_string()) />
+                <FormTextarea name="notes" value=Signal::derive(|| "restored notes".to_string()) />
+                <FormColorInput name="color" value=Signal::derive(|| "#123456".to_string()) />
+                <FormRangeInput name="range" value=Signal::derive(|| "25".to_string()) />
+            </DocumentForm>
+        }.to_html());
+
+        for (name, value) in [("csrf", "form-token"), ("color", "#123456"), ("range", "25")] {
+            let input = html.split('<').find(|tag| {
+                tag.starts_with("input ") && tag.contains(&format!("name=\"{name}\""))
+            }).expect("input must be rendered");
+            assert!(input.contains(&format!("value=\"{value}\"")), "{input}");
+        }
+        let textarea = html.split("</textarea>").next().expect("textarea must render");
+        assert!(textarea.contains("restored notes"));
+    }
+
+    #[test]
+    fn explicit_enabled_state_cannot_override_pending_form_submission() {
+        use crate::{Form, FormField};
+
+        let owner = Owner::new();
+        let html = owner.with(|| {
+            let state = RwSignal::new(FormState::submitting());
+            view! {
+                <Form state=state on_submit=Callback::new(|()| ())>
+                    <FormField name="scoped">
+                        <FormInput value=Signal::derive(String::new) disabled=Signal::derive(|| false) />
+                    </FormField>
+                    <FormInput name="direct" value=Signal::derive(String::new) disabled=Signal::derive(|| false) />
+                </Form>
+            }.to_html()
+        });
+
+        for name in ["scoped", "direct"] {
+            let input = html.split('<').find(|tag| {
+                tag.starts_with("input ") && tag.contains(&format!("name=\"{name}\""))
+            }).expect("input must be rendered");
+            assert!(input.contains(" disabled"), "{input}");
+        }
     }
 
     #[test]

@@ -46,7 +46,8 @@
 - **Hydration and SSR Parity**: Emits valid, compliant SSR HTML matching client hydration output without divergence.
 - **Framework Parity**: Maintained with 1:1 structural and component parity against `rustok-forms-dioxus`.
 - **WAI-ARIA Accessibility**: Automated and complete `for`/`id` linking, `aria-invalid`, `aria-describedby`, and `aria-errormessage` bindings.
-- **Double-Submit Prevention**: Submission triggers are disabled whenever the underlying `FormState` reports `is_submitting`.
+- **Double-Submit Prevention**: Submission triggers and editable controls are disabled whenever the underlying `FormState` reports `is_submitting`; explicit disabled conditions cannot override this guard.
+- **Document Values**: Initial hidden, textarea, color and range values render into HTML independently of hydration. Password and file values are excluded from initial value serialization.
 - **Boundary Isolation**: Depends purely on `rustok-ui-forms` core models and `leptos`; never accesses backend storage or private tables directly.
 
 ## Dependencies & Boundaries

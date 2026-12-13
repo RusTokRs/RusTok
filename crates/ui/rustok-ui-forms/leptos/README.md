@@ -28,6 +28,10 @@ HTML alternative for scriptless SSR and ordinary browser navigation. It renders 
 validation remains enabled. POST authorization, CSRF, duplicate-write protection,
 validation and post/redirect/error recovery belong to the owner HTTP contract, not this UI crate.
 `FormInput` emits initial non-secret values and accepts an optional native datalist ID.
+Hidden fields (including owner-provided form tokens), textarea, color and range controls
+also render their initial values in the document. Password and file values must not be
+serialized into HTML. Interactive controls combine explicit disabled conditions with the
+pending form state, including controls placed directly inside the form.
 Do not use document GET for secrets or mutations. Interactive reset cannot unlock a pending submit.
 
 ## Components
