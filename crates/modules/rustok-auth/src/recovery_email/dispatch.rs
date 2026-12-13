@@ -372,10 +372,11 @@ async fn claim_on(
     // Expiry during a DB wait cannot authorize a new attempt. Roll back the
     // claim; a later wakeup may cancel it. A consumer must recheck after commit.
     let final_now = application_clock::verified_now(tx).await.map_err(|_| Failure::Unavailable)?;
-    if final_now.timestamp() < now || final_now >= next.expires_at {
+    let attempt = RecoveryEmailAttempt { intent: next };
+    if final_now.timestamp() < now || final_now >= attempt.dispatch_deadline()? {
         return Err(Failure::Unavailable);
     }
-    Ok(RecoveryEmailClaim::Claimed(RecoveryEmailAttempt { intent: next }))
+    Ok(RecoveryEmailClaim::Claimed(attempt))
 }
 
 /// Record the known result of exactly one admitted attempt. This consumes

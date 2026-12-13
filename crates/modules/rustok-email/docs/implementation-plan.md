@@ -467,6 +467,31 @@ composition and never falls through to the legacy sender before the durable
 marker is published. An incomplete startup suppresses the request-side effect
 rather than admitting work into an unconfirmed runtime.
 
+### Revision, expiry, operator evidence and retention
+
+```sh
+cargo test --locked -p rustok-server --lib recovery_postgres_acceptance_revision_and_expiry -- --ignored --test-threads=1
+cargo test --locked -p rustok-server --lib recovery_postgres_acceptance_reconciliation_and_retention -- --ignored --test-threads=1
+```
+
+The first scenario uses the selected Events runtime, a counting delivery
+adapter and the database-owned revision trigger after password change.
+It separately tests an expired intent with a current revision. Historical
+fixtures construct already elapsed deadlines inside the disposable database;
+they do not alter live clocks, immutable identity or disable SQL guards.
+Initial wakeups still use the transactional Events writer. No SMTP attempt
+is permitted for either invalidation.
+
+The second scenario exercises the Auth owner service and production retention
+sweep on migrated PostgreSQL, without broker or SMTP dependencies. It checks
+concurrent identical operator evidence, conflicting evidence, wrong scope
+and ordinal, nonacceptance before expiry, positive acceptance evidence,
+parent/direct-delete guards, old terminal pruning, recent reconciliation
+retention, unresolved/admitted evidence preservation and late wakeup refusal
+after deletion. Historical rows obey normal transition guards. This does
+not authenticate an operator or attest external SMTP evidence; the existing
+`auth recovery-email-reconcile` CLI remains the deployment operator boundary.
+
 These are source-authored acceptance candidates, not executed evidence.
 External relay and Events infrastructure setup, actual sink counts, Events-owned
 transport acknowledgement evidence, full multi-process fleet rehearsal,

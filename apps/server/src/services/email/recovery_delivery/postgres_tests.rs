@@ -19,7 +19,7 @@ use rustok_test_utils::{
     assert_postgres_url, connect_postgres, create_postgres_database,
     drop_postgres_database_if_exists, postgres_database_url, unique_postgres_database_name,
 };
-use sea_orm::{ActiveModelTrait, ConnectionTrait, DatabaseConnection, DbBackend, Statement};
+use sea_orm::{ActiveModelTrait, ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait};
 use sea_orm_migration::MigratorTrait;
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
@@ -637,5 +637,196 @@ async fn recovery_postgres_acceptance_split_api_worker_composition() -> TestResu
             }
             Ok(())
         }).await
+    }).await
+}
+
+
+// Historical owner fixtures model time passing without changing the real
+// host/database clocks or disabling the immutable identity/transition guards.
+async fn historical_pending(
+    db: &impl ConnectionTrait,
+    user: &users::Model,
+    created: i64,
+) -> TestResult<Uuid> {
+    let id = Uuid::new_v4();
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO auth_recovery_email_intents
+         (id, tenant_id, user_id, purpose, recovery_revision, locale, created_at, expires_at)
+         VALUES ($1, $2, $3, 'password_reset', $4, 'en', $5, $6)",
+        [id.into(), user.tenant_id.into(), user.id.into(), user.recovery_revision.into(),
+         created.into(), (created + 900).into()],
+    )).await?;
+    Ok(id)
+}
+
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL and selected Events fixture"]
+async fn recovery_postgres_acceptance_revision_and_expiry() -> TestResult<()> {
+    with_database(|writer, reader, _url| async move {
+        let user = subject(&writer, "recovery@example.test").await?;
+        let ctx = ServerRuntimeContext::new(writer.clone(), events_settings(RustokSettings::default())?);
+        with_events_acceptance_runtime(&ctx, || async {
+            let stale = admit(&ctx, &user, RecoveryEmailPurpose::PasswordReset).await?;
+            let verify = admit(&ctx, &user, RecoveryEmailPurpose::EmailVerification).await?;
+            let now = rustok_auth::application_clock::admit_now(&writer).await?.timestamp();
+            let tx = writer.begin().await?;
+            let expired = historical_pending(&tx, &user, now - 1000).await?;
+            let events = crate::services::event_bus::transactional_event_bus_from_context(&ctx);
+            assert_eq!(events.publish_contract_once_in_tx(
+                &tx, duplicate_envelope(user.tenant_id, expired)?,
+            ).await?, expired);
+            tx.commit().await?;
+
+            // Update a real credential, not the database-owned revision.
+            writer.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres, "UPDATE users SET password_hash = $1 WHERE id = $2",
+                ["changed-test-only-password-hash".into(), user.id.into()],
+            )).await?;
+            let row = reader.query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres, "SELECT recovery_revision FROM users WHERE id = $1",
+                [user.id.into()],
+            )).await?.ok_or("missing subject")?;
+            assert_eq!(row.try_get::<i64>("", "recovery_revision")?, user.recovery_revision + 1);
+
+            // A separate expired fixture with the CURRENT revision isolates
+            // expiry from revision invalidation.
+            let mut current = user.clone();
+            current.recovery_revision += 1;
+            let tx = writer.begin().await?;
+            let expired_current = historical_pending(&tx, &current, now - 1000).await?;
+            assert_eq!(events.publish_contract_once_in_tx(
+                &tx, duplicate_envelope(user.tenant_id, expired_current)?,
+            ).await?, expired_current);
+            tx.commit().await?;
+            let delivery = Arc::new(UnknownDelivery::default());
+            let binding = RecoveryEmailListenerBinding(delivery.clone());
+            let observed = start_delivery(&ctx, binding.clone()).await?;
+            for id in [stale, verify, expired, expired_current] {
+                await_delivery(&observed, user.tenant_id, id).await?;
+                assert_eq!(state(&reader, id).await?, ("cancelled".into(), 0));
+                let listener = RecoveryEmailListener::new(reader.clone(), binding.clone());
+                listener.handle_contract(&duplicate_envelope(user.tenant_id, id)?).await?;
+            }
+            assert_eq!(delivery.0.load(Ordering::SeqCst), 0);
+            Ok(())
+        }).await
+    }).await
+}
+
+async fn historical_attempt(
+    db: &DatabaseConnection,
+    user: &users::Model,
+    created: i64,
+    outcome: &str,
+) -> TestResult<Uuid> {
+    let id = historical_pending(db, user, created).await?;
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE auth_recovery_email_intents SET status = 'admitted', attempt = 1,
+         attempt_started_at = $1 WHERE id = $2",
+        [(created + 1).into(), id.into()],
+    )).await?;
+    if outcome != "admitted" {
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE auth_recovery_email_intents SET status = $1, settled_at = $2 WHERE id = $3",
+            [outcome.into(), (created + 2).into(), id.into()],
+        )).await?;
+    }
+    Ok(id)
+}
+
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL with canonical migrations; no SMTP"]
+async fn recovery_postgres_acceptance_reconciliation_and_retention() -> TestResult<()> {
+    use rustok_auth::recovery_email::{
+        RecoveryEmailReconciliation, RecoveryEmailReconciliationDecision as Decision,
+        reconcile_recovery_email_attempt,
+    };
+    with_database(|writer, reader, _url| async move {
+        let user = subject(&writer, "recovery@example.test").await?;
+        let now = rustok_auth::application_clock::admit_now(&writer).await?.timestamp();
+        let old = now - 40 * 86_400;
+        let old_accepted = historical_attempt(&writer, &user, old, "accepted").await?;
+        let unresolved = historical_attempt(&writer, &user, old, "reconciliation_required").await?;
+        let admitted = historical_attempt(&writer, &user, old, "admitted").await?;
+        let pending = historical_pending(&writer, &user, old).await?;
+        let recent_decision = historical_attempt(&writer, &user, old, "reconciliation_required").await?;
+        let live = historical_attempt(&writer, &user, now - 120, "reconciliation_required").await?;
+        let request = RecoveryEmailReconciliation {
+            tenant_id: user.tenant_id, intent_id: recent_decision, ordinal: 1,
+            operator_id: Uuid::new_v4(), evidence_id: Uuid::new_v4(),
+            decision: Decision::SmtpNotAccepted,
+        };
+        for wrong in [
+            RecoveryEmailReconciliation { tenant_id: Uuid::new_v4(), ..request },
+            RecoveryEmailReconciliation { ordinal: 2, ..request },
+            RecoveryEmailReconciliation { intent_id: live, ..request },
+        ] {
+            assert!(reconcile_recovery_email_attempt(&writer, wrong).await?.is_none());
+        }
+        // Independent pools race on the same evidence. Both must observe
+        // the one terminal receipt, not authorize any subsequent attempt.
+        let (a, b) = tokio::join!(
+            reconcile_recovery_email_attempt(&writer, request),
+            reconcile_recovery_email_attempt(&reader, request),
+        );
+        let receipt = a?.ok_or("operator decision refused")?;
+        assert_eq!(b?, Some(receipt.clone()));
+        assert_eq!(receipt.request, request);
+        assert_eq!(reconcile_recovery_email_attempt(&reader, request).await?, Some(receipt));
+        assert!(reconcile_recovery_email_attempt(&reader, RecoveryEmailReconciliation {
+            evidence_id: Uuid::new_v4(), ..request
+        }).await?.is_none());
+        assert!(reconcile_recovery_email_attempt(&reader, RecoveryEmailReconciliation {
+            decision: Decision::SmtpAccepted, ..request
+        }).await?.is_none());
+
+        // Positive SMTP evidence may close an unexpired quarantine.
+        let positive = RecoveryEmailReconciliation {
+            intent_id: live, decision: Decision::SmtpAccepted, evidence_id: Uuid::new_v4(), ..request
+        };
+        assert!(reconcile_recovery_email_attempt(&reader, positive).await?.is_some());
+
+        for id in [unresolved, admitted, pending, recent_decision, live] {
+            assert!(writer.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres, "DELETE FROM auth_recovery_email_intents WHERE id = $1", [id.into()],
+            )).await.is_err());
+        }
+        for (table, id) in [("users", user.id), ("tenants", user.tenant_id)] {
+            assert!(writer.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres, format!("DELETE FROM {table} WHERE id = $1"), [id.into()],
+            )).await.is_err());
+        }
+        let report = crate::services::auth_retention::purge_expired_auth_artifacts(&writer).await?;
+        assert_eq!(report.recovery_email_intents, 1);
+        assert_eq!(report.recovery_email_cancelled, 1);
+        assert!(reader.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres, "SELECT id FROM auth_recovery_email_intents WHERE id = $1",
+            [old_accepted.into()],
+        )).await?.is_none());
+        for (id, status, ordinal) in [
+            (unresolved, "reconciliation_required", 1),
+            (admitted, "admitted", 1),
+            (pending, "cancelled", 0),
+            (recent_decision, "terminal_refusal", 1),
+            (live, "accepted", 1),
+        ] {
+            assert_eq!(state(&reader, id).await?, (status.into(), ordinal));
+        }
+        // Late Events replay after evidence settlement cannot resend;
+        // after retention, a missing owner row must refuse, never recreate.
+        let delivery = Arc::new(UnknownDelivery::default());
+        let listener = RecoveryEmailListener::new(reader.clone(), RecoveryEmailListenerBinding(delivery.clone()));
+        for id in [recent_decision, live, unresolved, pending] {
+            listener.handle_contract(&duplicate_envelope(user.tenant_id, id)?).await?;
+        }
+        assert!(listener.handle_contract(&duplicate_envelope(user.tenant_id, old_accepted)?).await.is_err());
+        assert_eq!(delivery.0.load(Ordering::SeqCst), 0);
+        let again = crate::services::auth_retention::purge_expired_auth_artifacts(&writer).await?;
+        assert_eq!(again.recovery_email_intents, 0);
+        assert_eq!(again.recovery_email_cancelled, 0);
+        Ok(())
     }).await
 }
