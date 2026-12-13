@@ -486,6 +486,61 @@ mod tests {
         assert!(matches!(claim_recovery_email_attempt(&db, tenant, id).await.unwrap(), RecoveryEmailClaim::Waiting { .. }));
     }
 
+    // Construct an already-due or abandoned attempt without sleeping or
+    // modifying the application clock. All mutations obey the SQL guard.
+    async fn aged_attempt_fixture() -> (DatabaseConnection, Uuid, Uuid, Intent) {
+        let (db, mut request) = fixture().await;
+        request.requested_at -= chrono::Duration::seconds(120);
+        let started = request.requested_at.timestamp() + 1;
+        let tenant = request.tenant_id;
+        let events = TransactionalEventBus::new(Arc::new(TestPublisher { refuse_after_write: false }));
+        let id = admit_recovery_email_intent(&db, &events, request).await.unwrap().unwrap();
+        db.execute_raw(statement(DbBackend::Sqlite,
+            "UPDATE auth_recovery_email_intents
+             SET status = 'admitted', attempt = 1, attempt_started_at = $1
+             WHERE tenant_id = $2 AND id = $3",
+            [Value::from(started), tenant.into(), id.into()],
+        )).await.unwrap();
+        let tx = db.begin().await.unwrap();
+        let original = read_intent(&tx, tenant, id, false).await.unwrap().unwrap();
+        tx.rollback().await.unwrap();
+        (db, tenant, id, original)
+    }
+
+    #[tokio::test]
+    async fn abandoned_attempt_is_quarantined_and_late_ack_cannot_reopen_it() {
+        let (db, tenant, id, original) = aged_attempt_fixture().await;
+        assert!(matches!(claim_recovery_email_attempt(&db, tenant, id).await.unwrap(),
+            RecoveryEmailClaim::Closed(RecoveryEmailStatus::ReconciliationRequired)));
+        let tx = db.begin().await.unwrap();
+        assert!(!settle_on(&tx, &original, RecoveryEmailOutcome::SmtpAccepted).await.unwrap());
+        let retained = read_intent(&tx, tenant, id, false).await.unwrap().unwrap();
+        assert_eq!(retained.attempt, 1);
+        assert_eq!(retained.status, RecoveryEmailStatus::ReconciliationRequired);
+        tx.rollback().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn due_explicit_refusal_increments_fence_and_rejects_old_settlement() {
+        let (db, tenant, id, original) = aged_attempt_fixture().await;
+        let settled = original.attempt_started_at.unwrap() + 1;
+        db.execute_raw(statement(DbBackend::Sqlite,
+            "UPDATE auth_recovery_email_intents
+             SET status = 'retryable_refusal', settled_at = $1, next_attempt_at = $2
+             WHERE tenant_id = $3 AND id = $4",
+            [Value::from(settled), Value::from(settled + 30), tenant.into(), id.into()],
+        )).await.unwrap();
+        let second = claim(&db, tenant, id).await;
+        assert_eq!(second.ordinal(), 2);
+        assert_eq!(second.expires_at(), original.expires_at);
+        let tx = db.begin().await.unwrap();
+        assert!(!settle_on(&tx, &original, RecoveryEmailOutcome::SmtpAccepted).await.unwrap());
+        tx.rollback().await.unwrap();
+        assert!(settle_recovery_email_attempt(&db, second, RecoveryEmailOutcome::SmtpAccepted).await.unwrap());
+        assert!(matches!(claim_recovery_email_attempt(&db, tenant, id).await.unwrap(),
+            RecoveryEmailClaim::Closed(RecoveryEmailStatus::Accepted)));
+    }
+
     #[tokio::test]
     async fn changed_account_cancels_pending_but_does_not_erase_smtp_acceptance() {
         let (db, tenant, id) = admitted_fixture().await;
