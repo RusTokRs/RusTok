@@ -152,7 +152,7 @@ pub(super) fn ChannelCard(
     let modules_no_descriptors_label = t(
         ui_locale.as_deref(),
         "channel.modules.noDescriptors",
-        "No module descriptors are currently available for binding.",
+        "No unbound modules are available. Edit an existing binding to change it.",
     );
     let modules_enabled_for_channel_label = t(
         ui_locale.as_deref(),
@@ -192,7 +192,7 @@ pub(super) fn ChannelCard(
     let oauth_no_apps_label = t(
         ui_locale.as_deref(),
         "channel.oauth.noApps",
-        "No active OAuth apps are available for this tenant yet.",
+        "No unbound active OAuth apps are available. Edit an existing binding to change it.",
     );
     let oauth_role_placeholder = t(
         ui_locale.as_deref(),
@@ -211,24 +211,50 @@ pub(super) fn ChannelCard(
     );
     let oauth_bind_label = t(ui_locale.as_deref(), "channel.oauth.bind", "Bind OAuth App");
     let oauth_revoked_locale = ui_locale.clone();
-    let has_available_modules = !available_modules.is_empty();
-    let has_available_oauth_apps = !oauth_apps.is_empty();
     let is_default_channel = channel.channel.is_default;
     let editing_target_id = RwSignal::new(Option::<String>::None);
     let editing_module_slug = RwSignal::new(Option::<String>::None);
     let editing_oauth_app_id = RwSignal::new(Option::<String>::None);
-    let initial_module_slug = RwSignal::new(
-        available_modules
-            .first()
-            .map(|item| item.slug.clone())
-            .unwrap_or_default(),
+    let bound_module_keys = RwSignal::new(
+        channel.module_bindings.iter().map(|binding| binding.module_slug.clone()).collect::<Vec<_>>(),
     );
-    let initial_oauth_app_id = RwSignal::new(
-        oauth_apps
-            .first()
-            .map(|item| item.id.clone())
-            .unwrap_or_default(),
+    let bound_oauth_keys = RwSignal::new(
+        channel.oauth_apps.iter().map(|binding| binding.oauth_app_id.clone()).collect::<Vec<_>>(),
     );
+    let module_descriptors = StoredValue::new(
+        available_modules.iter().map(|item| {
+            (item.slug.clone(), format!("{} ({})", item.name, item.kind))
+        }).collect::<Vec<_>>(),
+    );
+    let oauth_descriptors = StoredValue::new(
+        oauth_apps.iter().filter(|item| item.is_active).map(|item| {
+            (item.id.clone(), format!("{} ({})", item.name, item.app_type))
+        }).collect::<Vec<_>>(),
+    );
+    let initial_module_slug = Signal::derive(move || {
+        crate::core::binding_form_options(
+            &module_descriptors.get_value(), &bound_module_keys.get(), None,
+        ).into_iter().next().map(|(key, _)| key).unwrap_or_default()
+    });
+    let initial_oauth_app_id = Signal::derive(move || {
+        crate::core::binding_form_options(
+            &oauth_descriptors.get_value(), &bound_oauth_keys.get(), None,
+        ).into_iter().next().map(|(key, _)| key).unwrap_or_default()
+    });
+    let module_options = Signal::derive(move || {
+        crate::core::binding_form_options(
+            &module_descriptors.get_value(),
+            &bound_module_keys.get(),
+            editing_module_slug.get().as_deref(),
+        )
+    });
+    let oauth_app_options = Signal::derive(move || {
+        crate::core::binding_form_options(
+            &oauth_descriptors.get_value(),
+            &bound_oauth_keys.get(),
+            editing_oauth_app_id.get().as_deref(),
+        )
+    });
     let target_type = RwSignal::new("web_domain".to_string());
     let target_value = RwSignal::new(String::new());
     let target_count = RwSignal::new(channel.targets.len());
@@ -244,23 +270,6 @@ pub(super) fn ChannelCard(
     let bind_module_enabled = RwSignal::new(true);
     let bind_oauth_app_id = RwSignal::new(initial_oauth_app_id.get_untracked());
     let bind_oauth_role = RwSignal::new(String::new());
-    // The design-system `Select` takes `SelectOption` rows, so the two descriptor lists are mapped
-    // once here instead of being re-derived inside the view; the signal hands out a clone per
-    // render, which is what a `Signal<Vec<_>>` prop expects.
-    let module_options = available_modules
-        .iter()
-        .map(|item| {
-            let label = format!("{} ({})", item.name, item.kind);
-            SelectOption::new(item.slug.clone(), label)
-        })
-        .collect::<Vec<_>>();
-    let oauth_app_options = oauth_apps
-        .iter()
-        .map(|item| {
-            let label = format!("{} ({})", item.name, item.app_type);
-            SelectOption::new(item.id.clone(), label)
-        })
-        .collect::<Vec<_>>();
     let busy = RwSignal::new(false);
     let channel_id = channel.channel.id.clone();
     let channel_slug = channel.channel.slug.clone();
@@ -687,6 +696,17 @@ pub(super) fn ChannelCard(
     let bind_module_locale = ui_locale.clone();
     let bind_module_submit = move |ev: SubmitEvent| {
         ev.prevent_default();
+        if busy.get_untracked() {
+            return;
+        }
+        let editing = editing_module_slug.get_untracked();
+        let Some(binding_key) = crate::core::binding_form_key(
+            &module_options.get_untracked(),
+            editing.as_deref(),
+            &bind_module_slug.get_untracked(),
+        ) else {
+            return;
+        };
         busy.set(true);
         set_feedback.set(None);
         set_error.set(None);
@@ -697,8 +717,6 @@ pub(super) fn ChannelCard(
             let channel_id = channel_id_for_module.clone();
             let channel_slug = channel_slug_for_module.clone();
             let ui_locale = bind_module_locale.clone();
-            let editing = editing_module_slug.get_untracked();
-            let binding_key = editing.clone().unwrap_or_else(|| bind_module_slug.get_untracked());
             let payload = BindChannelModulePayload {
                 module_slug: binding_key.clone(),
                 is_enabled: bind_module_enabled.get_untracked(),
@@ -714,6 +732,9 @@ pub(super) fn ChannelCard(
                 .await;
                 match result {
                     Ok(_) => {
+                        if editing.is_none() {
+                            bound_module_keys.update(|keys| keys.push(binding_key.clone()));
+                        }
                         let message = if editing.is_some() {
                             t(
                                 ui_locale.as_deref(),
@@ -754,6 +775,17 @@ pub(super) fn ChannelCard(
     let bind_oauth_locale = ui_locale.clone();
     let bind_oauth_submit = move |ev: SubmitEvent| {
         ev.prevent_default();
+        if busy.get_untracked() {
+            return;
+        }
+        let editing = editing_oauth_app_id.get_untracked();
+        let Some(binding_key) = crate::core::binding_form_key(
+            &oauth_app_options.get_untracked(),
+            editing.as_deref(),
+            &bind_oauth_app_id.get_untracked(),
+        ) else {
+            return;
+        };
         busy.set(true);
         set_feedback.set(None);
         set_error.set(None);
@@ -764,8 +796,6 @@ pub(super) fn ChannelCard(
             let channel_id = channel_id_for_app.clone();
             let channel_slug = channel_slug_for_app.clone();
             let ui_locale = bind_oauth_locale.clone();
-            let editing = editing_oauth_app_id.get_untracked();
-            let binding_key = editing.clone().unwrap_or_else(|| bind_oauth_app_id.get_untracked());
             let payload = BindChannelOauthAppPayload {
                 oauth_app_id: binding_key.clone(),
                 role: optional_text(bind_oauth_role.get_untracked()),
@@ -780,6 +810,9 @@ pub(super) fn ChannelCard(
                 .await;
                 match result {
                     Ok(_) => {
+                        if editing.is_none() {
+                            bound_oauth_keys.update(|keys| keys.push(binding_key.clone()));
+                        }
                         let message = if editing.is_some() {
                             t(
                                 ui_locale.as_deref(),
@@ -1345,6 +1378,7 @@ pub(super) fn ChannelCard(
                                                                         .await;
                                                                         match result {
                                                                             Ok(deleted) => {
+                                                                                bound_module_keys.update(|keys| keys.retain(|key| key != &deleted.module_slug));
                                                                                 if editing_module_slug
                                                                                     .get_untracked()
                                                                                     .as_deref()
@@ -1382,30 +1416,23 @@ pub(super) fn ChannelCard(
                                 }.into_any()
                             }}
                             <form class="space-y-3" on:submit=bind_module_submit>
-                                {if has_available_modules {
-                                    view! {
-                                        <Select
-                                            value=bind_module_slug.read_only()
-                                            set_value=bind_module_slug.write_only()
-                                            disabled=Signal::derive(move || busy.get() || editing_module_slug.get().is_some())
-                                            options=Signal::derive(move || {
-                                                let mut options = module_options.clone();
-                                                if let Some(key) = editing_module_slug.get()
-                                                    && !options.iter().any(|option| option.value == key)
-                                                {
-                                                    options.push(SelectOption::new(key.clone(), key));
-                                                }
-                                                options
-                                            })
-                                        />
-                                    }.into_any()
-                                } else {
-                                    view! {
-                                        <div class="rounded-lg border border-dashed border-border px-3 py-2 text-sm text-muted-foreground">
-                                            {move || editing_module_slug.get().unwrap_or_else(|| modules_no_descriptors_label.clone())}
-                                        </div>
-                                    }.into_any()
-                                }}
+                                <Show when=move || !module_options.get().is_empty()>
+                                    <Select
+                                        value=bind_module_slug.read_only()
+                                        set_value=bind_module_slug.write_only()
+                                        disabled=Signal::derive(move || busy.get() || editing_module_slug.get().is_some())
+                                        options=Signal::derive(move || {
+                                            module_options.get().into_iter()
+                                                .map(|(key, label)| SelectOption::new(key, label))
+                                                .collect()
+                                        })
+                                    />
+                                </Show>
+                                <Show when=move || module_options.get().is_empty()>
+                                    <div class="rounded-lg border border-dashed border-border px-3 py-2 text-sm text-muted-foreground">
+                                        {modules_no_descriptors_label.clone()}
+                                    </div>
+                                </Show>
                                 <label class="flex items-center gap-2 text-sm text-muted-foreground">
                                     <Checkbox
                                         checked=bind_module_enabled.read_only()
@@ -1416,7 +1443,9 @@ pub(super) fn ChannelCard(
                                 <Button
                                     r#type="submit"
                                     class="w-full"
-                                    disabled=move || busy.get() || (!has_available_modules && editing_module_slug.get().is_none())
+                                    disabled=move || busy.get() || crate::core::binding_form_key(
+                                        &module_options.get(), editing_module_slug.get().as_deref(), &bind_module_slug.get(),
+                                    ).is_none()
                                 >
                                     {move || if editing_module_slug.get().is_some() {
                                         modules_update_label.clone()
@@ -1540,6 +1569,7 @@ pub(super) fn ChannelCard(
                                                                         .await;
                                                                         match result {
                                                                             Ok(deleted) => {
+                                                                                bound_oauth_keys.update(|keys| keys.retain(|key| key != &deleted.oauth_app_id));
                                                                                 if editing_oauth_app_id
                                                                                     .get_untracked()
                                                                                     .as_deref()
@@ -1577,30 +1607,23 @@ pub(super) fn ChannelCard(
                                 }.into_any()
                             }}
                             <form class="space-y-3" on:submit=bind_oauth_submit>
-                                {if has_available_oauth_apps {
-                                    view! {
-                                        <Select
-                                            value=bind_oauth_app_id.read_only()
-                                            set_value=bind_oauth_app_id.write_only()
-                                            disabled=Signal::derive(move || busy.get() || editing_oauth_app_id.get().is_some())
-                                            options=Signal::derive(move || {
-                                                let mut options = oauth_app_options.clone();
-                                                if let Some(key) = editing_oauth_app_id.get()
-                                                    && !options.iter().any(|option| option.value == key)
-                                                {
-                                                    options.push(SelectOption::new(key.clone(), key));
-                                                }
-                                                options
-                                            })
-                                        />
-                                    }.into_any()
-                                } else {
-                                    view! {
-                                        <div class="rounded-lg border border-dashed border-border px-3 py-2 text-sm text-muted-foreground">
-                                            {move || editing_oauth_app_id.get().unwrap_or_else(|| oauth_no_apps_label.clone())}
-                                        </div>
-                                    }.into_any()
-                                }}
+                                <Show when=move || !oauth_app_options.get().is_empty()>
+                                    <Select
+                                        value=bind_oauth_app_id.read_only()
+                                        set_value=bind_oauth_app_id.write_only()
+                                        disabled=Signal::derive(move || busy.get() || editing_oauth_app_id.get().is_some())
+                                        options=Signal::derive(move || {
+                                            oauth_app_options.get().into_iter()
+                                                .map(|(key, label)| SelectOption::new(key, label))
+                                                .collect()
+                                        })
+                                    />
+                                </Show>
+                                <Show when=move || oauth_app_options.get().is_empty()>
+                                    <div class="rounded-lg border border-dashed border-border px-3 py-2 text-sm text-muted-foreground">
+                                        {oauth_no_apps_label.clone()}
+                                    </div>
+                                </Show>
                                 <Input
                                     aria_label=oauth_role_label.clone()
                                     placeholder=oauth_role_placeholder.clone()
@@ -1610,7 +1633,9 @@ pub(super) fn ChannelCard(
                                 <Button
                                     r#type="submit"
                                     class="w-full"
-                                    disabled=move || busy.get() || (!has_available_oauth_apps && editing_oauth_app_id.get().is_none())
+                                    disabled=move || busy.get() || crate::core::binding_form_key(
+                                        &oauth_app_options.get(), editing_oauth_app_id.get().as_deref(), &bind_oauth_app_id.get(),
+                                    ).is_none()
                                 >
                                     {move || if editing_oauth_app_id.get().is_some() {
                                         oauth_update_label.clone()

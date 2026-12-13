@@ -46,6 +46,10 @@ Leptos admin UI package for the `rustok-channel` module.
 - The target creation form suggests Primary only for a channel's first
   target. Additional targets default to non-primary; an operator can explicitly
   promote one. Editing preserves the selected target's stored flag.
+- Binding creation offers only unbound module/app identities from the loaded
+  catalog. Editing is a separate explicit selection, preserving the existing
+  key even if its descriptor is absent. The form rejects empty or stale local
+  selections before dispatch; the owner upsert contract remains unchanged.
 - Must keep API assumptions aligned with the `rustok-channel` module and server wiring.
 - Reads the effective UI locale from `UiRouteContext.locale`; package-local translations must stay aligned with the host locale contract.
 

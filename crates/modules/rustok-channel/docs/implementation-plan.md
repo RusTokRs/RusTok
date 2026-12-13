@@ -152,6 +152,13 @@ evidence before it can be called verified:
   lookup was removed in favor of the real transport regression. The inactive
   channel fixture now uses the owner lifecycle command rather than violating
   the default-active database constraint. No Tenant or Auth owner changes.
+- **Binding creation and editing use separate admin choices.** The core
+  excludes already-bound identities from create forms, preserves the selected
+  key during edits, and rejects empty or stale local selections before
+  dispatch. Confirmed mutations update the local choice set until reload.
+  The owner upsert contract is unchanged: a concurrent external creation
+  after the catalog snapshot is not a create-only CAS. Core regression and
+  localized empty-state copy are authored; mounted verification is pending.
 - **A foreign identifier answers `404` everywhere.** The controller's OAuth-app
   guard now matches the channel and policy-set guards: a `400` for "belongs to
   another tenant" told the caller that the app exists elsewhere.
