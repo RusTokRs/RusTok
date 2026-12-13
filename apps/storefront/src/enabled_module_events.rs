@@ -2,6 +2,10 @@
 
 #[cfg(any(test, all(target_arch = "wasm32", feature = "product-buyer-island")))]
 use std::collections::BTreeSet;
+#[cfg(any(
+    feature = "ssr",
+    not(any(feature = "blog-comment-island", feature = "product-buyer-island"))
+))]
 use std::collections::HashSet;
 
 #[cfg(target_arch = "wasm32")]
@@ -24,6 +28,10 @@ pub(crate) fn cart_available(content: &str) -> bool {
 
 /// Called synchronously by the host context when its effective module snapshot is replaced.
 /// The public list contains no credentials; server-side Cart admission is still authoritative.
+#[cfg(any(
+    feature = "ssr",
+    not(any(feature = "blog-comment-island", feature = "product-buyer-island"))
+))]
 pub(crate) fn publish(modules: &HashSet<String>) {
     #[cfg(target_arch = "wasm32")]
     {

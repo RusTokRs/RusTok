@@ -14,6 +14,12 @@
 mod cart_buyer_client;
 #[cfg(any(test, all(feature = "product-buyer-island", target_arch = "wasm32")))]
 mod cart_buyer_route;
+#[cfg(any(
+    test,
+    feature = "ssr",
+    all(feature = "product-buyer-island", target_arch = "wasm32"),
+    not(any(feature = "blog-comment-island", feature = "product-buyer-island"))
+))]
 mod enabled_module_events;
 
 #[cfg(any(
