@@ -1014,7 +1014,12 @@ export function lintNativeModule(root, modulePath, slug, { embedded = false, cli
   } else if (!/#\s*\[\s*(?:tokio::)?test\s*\]/.test(maskRustNonCode(readFileSync(contractPath, "utf8")))) {
     diagnostics.push(relative(repo, contractPath) + ": contract test file has no tests");
   }
-  if (!/#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]\s*mod\s+tests\s*;/.test(libCode)) {
+  const testOnly = /#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]\s*mod\s+tests\s*;/;
+  // Feature-gated owners may compile contract tests only when that feature is
+  // present. maskRustNonCode has already replaced the feature string with spaces.
+  const testAndFeature =
+    /#\s*\[\s*cfg\s*\(\s*all\s*\(\s*(?:test\s*,\s*feature\s*=\s*|feature\s*=\s*,\s*test\s*),?\s*\)\s*\)\s*\]\s*mod\s+tests\s*;/;
+  if (!testOnly.test(libCode) && !testAndFeature.test(libCode)) {
     diagnostics.push(relative(repo, join(src, "lib.rs")) + ": missing cfg(test) tests module");
   }
 
