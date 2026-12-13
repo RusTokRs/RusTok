@@ -23,6 +23,10 @@ rejection from unconfirmed outcomes on Native and direct GraphQL paths.
 GraphQL creation emits explicit rejection evidence only for non-internal
 owner failures; internal or missing receipts stay uncertain. Mounted
 failure-injection evidence and scoped compilation remain pending.
+Leptos and Next Admin user details retire previous snapshots after mutations,
+reconcile uncertain results by reading rather than replaying writes, and
+preserve explicit name clearing. Legacy Leptos delete remains a deactivation
+lifecycle operation; the operator label no longer promises physical erasure.
 
 The Leptos Auth profile exposes account name, the separate email-change flow
 and the host's admin language selector. Avatar and notification locale edits

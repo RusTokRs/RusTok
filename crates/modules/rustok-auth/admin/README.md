@@ -64,6 +64,11 @@ PEM, deployment paths or host credentials.
   codes with explicit rejected outcome allow another submission. Missing receipts,
   network, decode, preflight transport and internal failures remain
   unconfirmed. No error-message parsing or automatic mutation retry is used.
+  User details retire the previous read revision after every submitted update
+  or account-deactivation outcome; errors close the stale editor and require
+  a fresh read. Name clearing uses an explicit empty string, and receipts
+  verify requested name as well as identity, role and status. The legacy
+  delete action is labelled deactivation, not physical erasure.
   Mounted browser and Rust compilation evidence remain pending.
 - User creation and user details reject malformed role-choice responses on both
   transports. An authoritative empty list is not a failed read; an unavailable

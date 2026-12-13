@@ -994,6 +994,7 @@ pub async fn update_user_details(
 ) -> Result<crate::model::GraphqlUser, ApiError> {
     let expected_role = input.role_target.clone();
     let expected_status = input.status.clone();
+    let expected_name = input.name.clone();
     let response = match selected_transport_path() {
         UiTransportPath::NativeServer => {
             native_server_adapter::update_user_native(scope, id.clone(), input)
@@ -1009,11 +1010,12 @@ pub async fn update_user_details(
         &id,
         expected_role.as_ref(),
         expected_status.as_deref(),
+        expected_name.as_deref(),
         response,
     )
     .ok_or_else(|| {
         ApiError::Graphql(
-            "User update was not confirmed for the requested user, role and status".to_string(),
+            "User update was not confirmed for the requested user, role, status and name".to_string(),
         )
     })
 }

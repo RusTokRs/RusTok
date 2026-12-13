@@ -63,12 +63,13 @@ fn user_update_requires_a_receipt_for_the_target_user_role_and_status() {
         id: Uuid::from_u128(2),
         slug: "support".into(),
     };
-    assert!(confirm_user_update(&user_id, Some(&role), Some("active"), Some(receipt.clone())).is_some());
-    assert!(confirm_user_update(&user_id, Some(&role), None, None).is_none());
+    assert!(confirm_user_update(&user_id, Some(&role), Some("active"), Some(""), Some(receipt.clone())).is_some());
+    assert!(confirm_user_update(&user_id, Some(&role), None, None, None).is_none());
     assert!(
         confirm_user_update(
             &Uuid::from_u128(3).to_string(),
             Some(&role),
+            None,
             None,
             Some(receipt.clone()),
         )
@@ -78,9 +79,13 @@ fn user_update_requires_a_receipt_for_the_target_user_role_and_status() {
         slug: "editor".into(),
         ..role
     };
-    assert!(confirm_user_update(&user_id, None, Some("INACTIVE"), Some(receipt.clone())).is_none());
-    assert!(confirm_user_update(&user_id, None, None, Some(receipt.clone())).is_some());
-    assert!(confirm_user_update(&user_id, Some(&other_role), None, Some(receipt)).is_none());
+    assert!(confirm_user_update(&user_id, None, Some("INACTIVE"), None, Some(receipt.clone())).is_none());
+    assert!(confirm_user_update(&user_id, None, None, None, Some(receipt.clone())).is_some());
+    assert!(confirm_user_update(&user_id, None, None, Some("Alice"), Some(receipt.clone())).is_none());
+    let named = GraphqlUser { name: Some("Alice".into()), ..receipt.clone() };
+    assert!(confirm_user_update(&user_id, None, None, Some(" Alice "), Some(named.clone())).is_some());
+    assert!(confirm_user_update(&user_id, None, None, Some(""), Some(named)).is_none());
+    assert!(confirm_user_update(&user_id, Some(&other_role), None, None, Some(receipt)).is_none());
 }
 
 #[test]
