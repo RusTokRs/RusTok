@@ -112,3 +112,12 @@ conflicting records fail closed. Writes and deletion resolve only after the
 read/write transaction commits. It never stores credentials or sends commands.
 Identical requests may still be retried concurrently; the owner receipt is the
 mutation authority. Unavailable storage rejects writes rather than falling back.
+
+## Richtext owner epochs
+
+An optional owner epoch signal on RichTextEditorFrame fences document and error
+callbacks after a logical document replacement. A caller opting in must remount
+the frame on epoch changes (for example with a keyed view), so prior undo history
+and queued input cannot affect a new owner document. Other callers retain the
+default constant epoch; there is no frame wire protocol change.
+

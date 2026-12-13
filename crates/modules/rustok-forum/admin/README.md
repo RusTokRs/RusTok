@@ -119,6 +119,17 @@ User reports, cases and decisions remain in the Moderation-owned queue under
 the [accepted report ADR](../../../../DECISIONS/2026-10-09-forum-user-reports-via-moderation.md).
 Forum does not implement a duplicate report queue.
 
+## Editor frame lifecycle
+
+The topic and reply editors use independent document epochs. Loading, resetting,
+changing the active locale, reconciling a topic save or clearing a reply after
+success invalidates the old frame and its undo history. A queued callback from
+the invalidated frame cannot write the replacement document. Save completion
+preserves newer richtext input already received by the host; locale loading
+rechecks topic and reply drafts before applying a replacement. Existing topic
+category and slug are read-only in the ordinary editor because dedicated owner
+commands manage those identities.
+
 ## Known Limitations / Pending Implementation
 
 Mounted mutation/route race and rich-text editor runtime checks are pending.

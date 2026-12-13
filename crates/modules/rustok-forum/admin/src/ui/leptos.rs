@@ -314,6 +314,8 @@ pub fn ForumAdmin() -> impl IntoView {
     let (topic_tags, set_topic_tags) = signal(String::new());
     let (topic_filter_category_id, set_topic_filter_category_id) = signal(String::new());
     let (reply_body, set_reply_body) = signal(RichTextDocument::empty());
+    let (topic_editor_epoch, set_topic_editor_epoch) = signal(0_u64);
+    let (reply_editor_epoch, set_reply_editor_epoch) = signal(0_u64);
 
     let categories = loaded_resource(
         move || {
@@ -455,6 +457,7 @@ pub fn ForumAdmin() -> impl IntoView {
                 Ok(topic) => {
                     let form = TopicFormSnapshot::from_detail(&topic);
                     set_topic_locale_input.set(form.locale.clone());
+                    set_topic_editor_epoch.update(|epoch| *epoch += 1);
                     apply_topic_to_form(
                         set_editing_topic_id,
                         set_topic_expected_revision,
@@ -471,6 +474,7 @@ pub fn ForumAdmin() -> impl IntoView {
                 }
                 Err(err) => {
                     set_topic_locale_input.set(topic_locale.get_untracked());
+                    set_topic_editor_epoch.update(|epoch| *epoch += 1);
                     clear_topic_form(
                         set_editing_topic_id,
                         set_topic_expected_revision,
@@ -661,6 +665,12 @@ pub fn ForumAdmin() -> impl IntoView {
                 None => None,
             };
 
+            if topic_body.get_untracked() != current.body {
+                set_topic_locale_input.set(active_locale.clone());
+                set_error.set(Some(dirty_error));
+                set_busy_key.set(None);
+                return;
+            }
             match topic_locale_switch_decision(
                 &current,
                 persisted.as_ref(),
@@ -701,8 +711,25 @@ pub fn ForumAdmin() -> impl IntoView {
                         .await
                         {
                             Ok(topic) => {
+                                if topic_body.get_untracked() != current.body {
+                                    set_topic_locale_input.set(active_locale.clone());
+                                    set_error.set(Some(dirty_error));
+                                    set_busy_key.set(None);
+                                    return;
+                                }
+                                if (ReplyFormSnapshot {
+                                    locale: active_locale.clone(),
+                                    content: reply_body.get_untracked(),
+                                }).to_draft().is_some() {
+                                    set_topic_locale_input.set(active_locale.clone());
+                                    set_error.set(Some(reply_error));
+                                    set_busy_key.set(None);
+                                    return;
+                                }
+                                set_reply_editor_epoch.update(|epoch| *epoch += 1);
                                 let form = topic_target_form(&topic);
                                 set_topic_locale_input.set(form.locale.clone());
+                                set_topic_editor_epoch.update(|epoch| *epoch += 1);
                                 apply_topic_to_form(
                                     set_editing_topic_id,
                                     set_topic_expected_revision,
@@ -726,6 +753,8 @@ pub fn ForumAdmin() -> impl IntoView {
                             }
                         }
                     } else {
+                        set_topic_editor_epoch.update(|epoch| *epoch += 1);
+                        set_reply_editor_epoch.update(|epoch| *epoch += 1);
                         set_topic_locale.set(locale.clone());
                         set_topic_locale_input.set(locale);
                     }
@@ -771,12 +800,18 @@ pub fn ForumAdmin() -> impl IntoView {
         }
         handled_topic.set_value(Some(selected.clone()));
         if editing_topic_id.get_untracked() != selected {
+            set_reply_editor_epoch.update(|epoch| *epoch += 1);
             set_reply_body.set(RichTextDocument::empty());
         }
         match selected {
-            Some(topic_id) => initial_edit_topic.run(topic_id),
+            Some(topic_id) => {
+                if editing_topic_id.get_untracked().as_deref() != Some(topic_id.as_str()) {
+                    initial_edit_topic.run(topic_id);
+                }
+            }
             None => {
                 set_topic_locale_input.set(topic_locale.get_untracked());
+                set_topic_editor_epoch.update(|epoch| *epoch += 1);
                 clear_topic_form(
                     set_editing_topic_id,
                     set_topic_expected_revision,
@@ -916,6 +951,7 @@ pub fn ForumAdmin() -> impl IntoView {
                 return;
             }
         };
+        let submitted_body = draft.body.clone();
         let token_value = token.get_untracked();
         let tenant_value = tenant.get_untracked();
         let editing_id = form.editing_id.clone();
@@ -934,8 +970,13 @@ pub fn ForumAdmin() -> impl IntoView {
             match result {
                 Ok(topic) => {
                     let topic_id = topic.id.clone();
-                    let form = TopicFormSnapshot::from_detail(&topic);
+                    let mut form = TopicFormSnapshot::from_detail(&topic);
+                    let latest_body = topic_body.get_untracked();
+                    if latest_body != submitted_body {
+                        form.body = latest_body;
+                    }
                     set_topic_locale_input.set(form.locale.clone());
+                    set_topic_editor_epoch.update(|epoch| *epoch += 1);
                     apply_topic_to_form(
                         set_editing_topic_id,
                         set_topic_expected_revision,
@@ -993,6 +1034,7 @@ pub fn ForumAdmin() -> impl IntoView {
         };
         let token_value = token.get_untracked();
         let tenant_value = tenant.get_untracked();
+        let submitted_body = draft.content.clone();
         let save_reply_error = save_reply_error.clone();
         set_busy_key.set(Some(forum_admin_busy_key(
             ForumAdminBusySurface::Reply,
@@ -1002,7 +1044,10 @@ pub fn ForumAdmin() -> impl IntoView {
         auth_scope.spawn(async move {
             match transport::create_reply(token_value, tenant_value, topic_id, draft).await {
                 Ok(_) => {
-                    set_reply_body.set(RichTextDocument::empty());
+                    if reply_body.get_untracked() == submitted_body {
+                        set_reply_editor_epoch.update(|epoch| *epoch += 1);
+                        set_reply_body.set(RichTextDocument::empty());
+                    }
                     set_refresh_nonce.update(|value| *value += 1);
                 }
                 Err(err) => set_error.set(Some(forum_admin_transport_error_message(
@@ -1093,8 +1138,10 @@ pub fn ForumAdmin() -> impl IntoView {
                         delete_topic_query_writer.apply_query_intent(intent);
                     }
                     if outcome.should_clear_form {
+                        set_reply_editor_epoch.update(|epoch| *epoch += 1);
                         set_reply_body.set(RichTextDocument::empty());
                         set_topic_locale_input.set(topic_locale.get_untracked());
+                        set_topic_editor_epoch.update(|epoch| *epoch += 1);
                         clear_topic_form(
                             set_editing_topic_id,
                             set_topic_expected_revision,
@@ -1349,11 +1396,13 @@ pub fn ForumAdmin() -> impl IntoView {
     });
     let reset_topic = Callback::new(move |_| {
         if !auth_scope.current() || busy_key.get_untracked().is_some() { return; }
+        set_reply_editor_epoch.update(|epoch| *epoch += 1);
         set_reply_body.set(RichTextDocument::empty());
         reset_topic_query_writer.apply_query_intent(forum_admin_reset_query_intent(
             ForumAdminQuerySurface::Topic,
         ));
         set_topic_locale_input.set(topic_locale.get_untracked());
+        set_topic_editor_epoch.update(|epoch| *epoch += 1);
         clear_topic_form(
             set_editing_topic_id,
             set_topic_expected_revision,
@@ -1451,6 +1500,8 @@ pub fn ForumAdmin() -> impl IntoView {
                         replies=replies
                         reply_body=reply_body
                         set_reply_body=set_reply_body
+                        topic_editor_epoch=topic_editor_epoch
+                        reply_editor_epoch=reply_editor_epoch
                         busy_key=busy_key
                         editing_id=editing_topic_id
                         locale=topic_locale
@@ -2115,6 +2166,8 @@ fn TopicsPage(
     replies: Resource<Result<Vec<ReplyListItem>, String>>,
     reply_body: ReadSignal<RichTextDocument>,
     set_reply_body: WriteSignal<RichTextDocument>,
+    topic_editor_epoch: ReadSignal<u64>,
+    reply_editor_epoch: ReadSignal<u64>,
     busy_key: ReadSignal<Option<String>>,
     editing_id: ReadSignal<Option<String>>,
     locale: ReadSignal<String>,
@@ -2611,6 +2664,7 @@ fn TopicsPage(
                                     Ok(items) => view! {
                                         <select
                                             class="w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm outline-none transition focus:border-primary"
+                                            disabled=move || editing_id.get().is_some() || busy_key.get().is_some()
                                             prop:value=move || category_id.get()
                                             on:change=move |ev| set_category_id.set(event_target_value(&ev))
                                         >
@@ -2659,6 +2713,7 @@ fn TopicsPage(
                                 class="w-full rounded-2xl border border-border bg-background px-4 py-3 font-mono text-sm outline-none transition focus:border-primary"
                                 dir="ltr"
                                 spellcheck="false"
+                                disabled=move || editing_id.get().is_some() || busy_key.get().is_some()
                                 prop:value=move || slug.get()
                                 on:input=move |ev| set_slug.set(event_target_value(&ev))
                                 placeholder=placeholders.topic_slug.clone()
@@ -2700,6 +2755,7 @@ fn TopicsPage(
                         <ForumRichTextEditor
                             document=body
                             set_document=set_body
+                            epoch=topic_editor_epoch
                             content_locale=locale
                             label=topic_form_labels.body_label.clone()
                             disabled=Signal::derive(move || busy_key.get().is_some())
@@ -2786,6 +2842,7 @@ fn TopicsPage(
                             <ForumRichTextEditor
                                 document=reply_body
                                 set_document=set_reply_body
+                                epoch=reply_editor_epoch
                                 content_locale=locale
                                 label=reply_body_label.clone()
                                 disabled=Signal::derive(move || busy_key.get().is_some())
