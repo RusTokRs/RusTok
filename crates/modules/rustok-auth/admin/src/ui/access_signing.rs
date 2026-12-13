@@ -78,6 +78,7 @@ pub(super) fn AccessSigningPanel(scope_current: Signal<bool>) -> impl IntoView {
     // In a scriptless document the read is useful, but the mutation controls
     // must not pretend to be actionable. Hydration/CSR enables them on mount.
     let interactive = RwSignal::new(false);
+    #[cfg(target_arch = "wasm32")]
     Effect::new(move |_| interactive.set(true));
 
     let current_credentials = move || {
@@ -129,7 +130,7 @@ pub(super) fn AccessSigningPanel(scope_current: Signal<bool>) -> impl IntoView {
         });
     });
 
-    let activate = Callback::new(move |_| {
+    let activate = Callback::new(move |rendered: ReviewIntent| {
         if interactive.try_get_untracked() != Some(true) {
             return;
         }
@@ -137,9 +138,9 @@ pub(super) fn AccessSigningPanel(scope_current: Signal<bool>) -> impl IntoView {
         let Some(SigningOperation::Checked(intent, Some(_), true)) =
             operation.try_get_untracked()
         else { return; };
-        // Recheck the exact currently selected candidate at dispatch. A stale
-        // callback cannot borrow a different preflight or a new Auth session.
-        if current_status.try_get_untracked().flatten()
+        // Bind the actual rendered button to its own review, not just the
+        // currently available review. A queued old callback cannot borrow it.
+        if rendered != intent || current_status.try_get_untracked().flatten()
             .and_then(|status| status.selection_for(&selected.get_untracked()))
             .as_ref() != Some(&intent.selection)
         {
@@ -230,12 +231,15 @@ pub(super) fn AccessSigningPanel(scope_current: Signal<bool>) -> impl IntoView {
                                                 SigningOperation::Checking(_) => view! {
                                                     <p role="status">{label("signing.checking", "Checking key…")}</p>
                                                 }.into_any(),
-                                                SigningOperation::Checked(_, Some(args), can_activate) => view! {
+                                                SigningOperation::Checked(intent, Some(args), can_activate) => view! {
                                                     <p class="text-sm">{label("signing.arguments", "Arguments for the local activation command")}</p>
                                                     <code class="break-all">{args}</code>
                                                     {can_activate.then(|| view! {
                                                         <div>
-                                                            <Button disabled=Signal::derive(move || !interactive.get()) on_click=activate>
+                                                            <Button
+                                                                disabled=Signal::derive(move || !interactive.get())
+                                                                on_click=Callback::new(move |_| activate.run(intent.clone()))
+                                                            >
                                                                 {label("signing.activate", "Activate on local dev server")}
                                                             </Button>
                                                         </div>
