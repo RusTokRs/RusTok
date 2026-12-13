@@ -276,6 +276,8 @@ pub(super) fn ChannelCard(
     let channel_targets = channel.targets.clone();
     let channel_module_bindings = channel.module_bindings.clone();
     let channel_oauth_bindings = channel.oauth_apps.clone();
+    let module_binding_snapshot = StoredValue::new(channel_module_bindings.clone());
+    let oauth_binding_snapshot = StoredValue::new(channel_oauth_bindings.clone());
     let is_selected_channel = Signal::derive({
         let channel_id = channel_id.clone();
         move || {
@@ -707,6 +709,11 @@ pub(super) fn ChannelCard(
         ) else {
             return;
         };
+        let Some(expected) = crate::core::module_binding_expectation(
+            editing.as_deref(), &module_binding_snapshot.get_value(),
+        ) else {
+            return;
+        };
         busy.set(true);
         set_feedback.set(None);
         set_error.set(None);
@@ -721,6 +728,7 @@ pub(super) fn ChannelCard(
                 module_slug: binding_key.clone(),
                 is_enabled: bind_module_enabled.get_untracked(),
                 settings: None,
+                expected: Some(expected),
             };
             async move {
                 let result = transport::bind_module(
@@ -786,6 +794,11 @@ pub(super) fn ChannelCard(
         ) else {
             return;
         };
+        let Some(expected) = crate::core::oauth_binding_expectation(
+            editing.as_deref(), &oauth_binding_snapshot.get_value(),
+        ) else {
+            return;
+        };
         busy.set(true);
         set_feedback.set(None);
         set_error.set(None);
@@ -799,6 +812,7 @@ pub(super) fn ChannelCard(
             let payload = BindChannelOauthAppPayload {
                 oauth_app_id: binding_key.clone(),
                 role: optional_text(bind_oauth_role.get_untracked()),
+                expected: Some(expected),
             };
             async move {
                 let result = transport::bind_oauth_app(

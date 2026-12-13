@@ -49,7 +49,10 @@ Leptos admin UI package for the `rustok-channel` module.
 - Binding creation offers only unbound module/app identities from the loaded
   catalog. Editing is a separate explicit selection, preserving the existing
   key even if its descriptor is absent. The form rejects empty or stale local
-  selections before dispatch; the owner upsert contract remains unchanged.
+  selections before dispatch. Both admin transports also submit an explicit
+  missing/existing precondition; the owner compares the observed ID and state
+  before mutating. An out-of-date form must reload rather than overwrite a
+  newer binding. Legacy API callers retain the optional upsert contract.
 - Must keep API assumptions aligned with the `rustok-channel` module and server wiring.
 - Reads the effective UI locale from `UiRouteContext.locale`; package-local translations must stay aligned with the host locale contract.
 

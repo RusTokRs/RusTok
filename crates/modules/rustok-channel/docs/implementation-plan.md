@@ -156,9 +156,12 @@ evidence before it can be called verified:
   excludes already-bound identities from create forms, preserves the selected
   key during edits, and rejects empty or stale local selections before
   dispatch. Confirmed mutations update the local choice set until reload.
-  The owner upsert contract is unchanged: a concurrent external creation
-  after the catalog snapshot is not a create-only CAS. Core regression and
-  localized empty-state copy are authored; mounted verification is pending.
+  Both transports carry the exact observed binding ID/state (or an explicit
+  missing expectation) into the owner transaction. Stale creates, changed
+  values and delete/recreate identities conflict before any DML; generation
+  stays unchanged. Legacy callers without a precondition still upsert.
+  SQLite/PostgreSQL and wire regressions are authored; execution is pending.
+  Value comparisons do not detect an ABA that restores the identical state.
 - **A foreign identifier answers `404` everywhere.** The controller's OAuth-app
   guard now matches the channel and policy-set guards: a `400` for "belongs to
   another tenant" told the caller that the app exists elsewhere.

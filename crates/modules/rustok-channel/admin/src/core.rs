@@ -271,6 +271,39 @@ pub(crate) fn binding_form_options(
         .collect()
 }
 
+pub(crate) fn module_binding_expectation(
+    editing: Option<&str>,
+    bindings: &[crate::model::ChannelModuleBindingRecord],
+) -> Option<crate::model::BindingExpectation<crate::model::ModuleBindingState>> {
+    use crate::model::{BindingExpectation, ModuleBindingState};
+    let Some(key) = editing else {
+        return Some(BindingExpectation::Missing);
+    };
+    let row = bindings.iter().find(|row| row.module_slug == key)?;
+    Some(BindingExpectation::Existing {
+        id: uuid::Uuid::parse_str(&row.id).ok()?,
+        value: ModuleBindingState {
+            is_enabled: row.is_enabled,
+            settings: row.settings.clone(),
+        },
+    })
+}
+
+pub(crate) fn oauth_binding_expectation(
+    editing: Option<&str>,
+    bindings: &[crate::model::ChannelOauthAppRecord],
+) -> Option<crate::model::BindingExpectation<Option<String>>> {
+    use crate::model::BindingExpectation;
+    let Some(key) = editing else {
+        return Some(BindingExpectation::Missing);
+    };
+    let row = bindings.iter().find(|row| row.oauth_app_id == key)?;
+    Some(BindingExpectation::Existing {
+        id: uuid::Uuid::parse_str(&row.id).ok()?,
+        value: row.role.clone(),
+    })
+}
+
 /// Do not submit an empty, stale or already-bound create selection, even
 /// when the form is submitted without using its disabled button.
 pub(crate) fn binding_form_key(

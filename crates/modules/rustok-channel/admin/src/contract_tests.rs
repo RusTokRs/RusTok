@@ -230,6 +230,7 @@ fn payload_dto_serde_roundtrips() {
         module_slug: "pricing".to_string(),
         is_enabled: true,
         settings: Some(json!({})),
+        expected: Some(crate::model::BindingExpectation::Missing),
     };
     let s = serde_json::to_string(&module_payload).unwrap();
     let d: BindChannelModulePayload = serde_json::from_str(&s).unwrap();
@@ -238,10 +239,22 @@ fn payload_dto_serde_roundtrips() {
     let oauth_payload = BindChannelOauthAppPayload {
         oauth_app_id: "550e8400-e29b-41d4-a716-446655440000".to_string(),
         role: Some("admin".to_string()),
+        expected: Some(crate::model::BindingExpectation::Existing {
+            id: uuid::Uuid::from_u128(1),
+            value: None,
+        }),
     };
     let s = serde_json::to_string(&oauth_payload).unwrap();
     let d: BindChannelOauthAppPayload = serde_json::from_str(&s).unwrap();
     assert_eq!(oauth_payload, d);
+    assert_eq!(
+        serde_json::to_value(&oauth_payload).unwrap()["expected"],
+        json!({"kind": "existing", "id": uuid::Uuid::from_u128(1), "value": null})
+    );
+    assert_eq!(
+        serde_json::to_value(&module_payload).unwrap()["expected"],
+        json!({"kind": "missing"})
+    );
 
     let policy_set_payload = CreateResolutionPolicySetPayload {
         slug: "mobile-policy".to_string(),

@@ -108,6 +108,21 @@ pub struct UpdateChannelTargetInput {
     pub settings: Option<Value>,
 }
 
+/// Observed binding identity and state, compared under the owner write fence.
+/// Missing is create-only; Existing cannot recreate a deleted association.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum BindingExpectation<T> {
+    Missing,
+    Existing { id: Uuid, value: T },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModuleBindingState {
+    pub is_enabled: bool,
+    pub settings: Value,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BindChannelModuleInput {
     pub module_slug: String,
@@ -120,6 +135,23 @@ pub struct BindChannelModuleInput {
 pub struct BindChannelOauthAppInput {
     pub oauth_app_id: Uuid,
     pub role: Option<String>,
+}
+
+/// Legacy requests without an expectation retain the explicit upsert contract.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BindChannelModuleRequest {
+    #[serde(flatten)]
+    pub input: BindChannelModuleInput,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected: Option<BindingExpectation<ModuleBindingState>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BindChannelOauthAppRequest {
+    #[serde(flatten)]
+    pub input: BindChannelOauthAppInput,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected: Option<BindingExpectation<Option<String>>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

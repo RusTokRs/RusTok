@@ -7,8 +7,8 @@ use axum::{
 };
 use rustok_api::{Permission, has_effective_permission};
 use rustok_channel::{
-    AvailableChannelModuleItem, AvailableChannelOauthAppItem, BindChannelModuleInput,
-    BindChannelOauthAppInput, ChannelBootstrapRequest, ChannelBootstrapResponse, ChannelResponse,
+    AvailableChannelModuleItem, AvailableChannelOauthAppItem, BindChannelModuleRequest,
+    BindChannelOauthAppRequest, ChannelBootstrapRequest, ChannelBootstrapResponse, ChannelResponse,
     ChannelService, ChannelTargetResponse, CreateChannelRequest, CreateChannelTargetInput,
     ReorderChannelResolutionRulesInput, ReorderResolutionRulesRequest, SetChannelActiveRequest,
     UpdateChannelRequest, UpdateChannelTargetInput, create_channel_input,
@@ -411,8 +411,9 @@ async fn bind_module(
     CurrentTenant(tenant): CurrentTenant,
     current: CurrentUser,
     Path(channel_id): Path<Uuid>,
-    Json(mut input): Json<BindChannelModuleInput>,
+    Json(request): Json<BindChannelModuleRequest>,
 ) -> Result<Response> {
+    let mut input = request.input;
     tracing::debug!(
         tenant_id = %tenant.id,
         user_id = %current.user.id,
@@ -433,7 +434,7 @@ async fn bind_module(
 
     let service = ChannelService::new(ctx.db_clone());
     let binding = service
-        .bind_module(channel_id, input)
+        .bind_module_checked(channel_id, input, request.expected)
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
@@ -446,8 +447,9 @@ async fn bind_oauth_app(
     CurrentTenant(tenant): CurrentTenant,
     current: CurrentUser,
     Path(channel_id): Path<Uuid>,
-    Json(input): Json<BindChannelOauthAppInput>,
+    Json(request): Json<BindChannelOauthAppRequest>,
 ) -> Result<Response> {
+    let input = request.input;
     tracing::debug!(
         tenant_id = %tenant.id,
         user_id = %current.user.id,
@@ -461,7 +463,7 @@ async fn bind_oauth_app(
 
     let service = ChannelService::new(ctx.db_clone());
     let binding = service
-        .bind_oauth_app(channel_id, input)
+        .bind_oauth_app_checked(channel_id, input, request.expected)
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
