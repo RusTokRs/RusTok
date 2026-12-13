@@ -28,7 +28,9 @@ key is bound to the node, agent label, and scope. Certificate rotation within
 the same scope preserves the principal; changing scope does not transfer a
 lease. Drain or let existing native claims expire before deploying this
 controller revision: it does not reuse the former unscoped lease keys.
-Update native agents together with the controller for native protocol revision 2.
+Update native agents together with the controller for native protocol revision 3.
+Work now carries the recorded predecessor rollout ID. An absent predecessor
+identity is not proof that a previous process has stopped.
 The dynamic agent framing is unchanged.
 
 The shared listener uses the `RUSTOK_ARTIFACT_NODE_CONTROLLER` prefix:

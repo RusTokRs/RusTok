@@ -99,14 +99,14 @@
       "browser_roundtrip": true,
       "current_runtime": true,
       "purpose": "Real GrapesJS browser normalization and bidirectional reload baseline",
-      "grapesjs_version": "0.23.6",
+      "grapesjs_version": "0.23.9",
       "grapesjs_preset_webpage_version": "1.0.3",
-      "browser": "chromium 155.0.8059.41",
-      "capture_commit": "4a6387a1409ad1e565064047706a5694f14dd667",
+      "browser": "chromium 159.0.8154.6",
+      "capture_commit": "367672233aa67f7c8be6055bc933388c92f4c248",
       "plugins": [
         "grapesjs-preset-webpage@1.0.3"
       ],
-      "captured_at": "2026-10-15T14:01:05.917Z"
+      "captured_at": "2026-12-13T17:29:51.598Z"
     }
   ],
   "required_real_capture_metadata": [

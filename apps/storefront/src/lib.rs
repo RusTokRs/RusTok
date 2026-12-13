@@ -48,11 +48,23 @@ pub mod shared;
 pub mod widgets;
 
 #[cfg(all(feature = "blog-comment-island", target_arch = "wasm32"))]
+thread_local! {
+    static BLOG_UNMOUNT: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = std::cell::RefCell::new(None);
+    static BLOG_RETIRED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(all(feature = "blog-comment-island", target_arch = "wasm32"))]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn start_blog_comment_client() -> Result<(), wasm_bindgen::JsValue> {
     use leptos::prelude::*;
     use wasm_bindgen::JsCast;
 
+    if BLOG_RETIRED.with(std::cell::Cell::get) {
+        return Err(wasm_bindgen::JsValue::from_str("Blog discussion requires a fresh document"));
+    }
+    if BLOG_UNMOUNT.with(|slot| slot.borrow().is_some()) {
+        return Ok(());
+    }
     let Some(document) = web_sys::window().and_then(|window| window.document()) else {
         return Ok(());
     };
@@ -96,15 +108,28 @@ pub fn start_blog_comment_client() -> Result<(), wasm_bindgen::JsValue> {
     console_error_panic_hook::set_once();
     root.set_attribute("data-blog-comment-client-mounted", "true")?;
     root.set_inner_html("");
-    mount_to(root, move || {
+    let handle = mount_to(root, move || {
         view! {
             <rustok_auth_ui::ui::leptos::AuthProvider tenant_slug=tenant>
                 <rustok_blog_storefront::BlogDiscussion props />
             </rustok_auth_ui::ui::leptos::AuthProvider>
         }
-    })
-    .forget();
+    });
+    if BLOG_RETIRED.with(std::cell::Cell::get) {
+        drop(handle);
+        return Err(wasm_bindgen::JsValue::from_str("Blog discussion was retired during mount"));
+    }
+    BLOG_UNMOUNT.with(|slot| *slot.borrow_mut() = Some(Box::new(move || drop(handle))));
     Ok(())
+}
+
+#[cfg(all(feature = "blog-comment-island", target_arch = "wasm32"))]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn stop_blog_comment_client() {
+    BLOG_RETIRED.with(|retired| retired.set(true));
+    if let Some(unmount) = BLOG_UNMOUNT.with(|slot| slot.borrow_mut().take()) {
+        unmount();
+    }
 }
 
 #[cfg(all(feature = "product-buyer-island", target_arch = "wasm32"))]

@@ -4,6 +4,7 @@ use rustok_auth_ui::model::ClientAuthScope;
 use rustok_auth_ui::ui::leptos::storage::matches_request_tenant;
 use rustok_auth_ui::ui::leptos::{AuthContext, use_auth};
 use rustok_ui_core::UiRouteContext;
+use rustok_forms_leptos::{FormField, FormInput, FormLabel};
 use rustok_ui_forms::FormState;
 use rustok_ui_leptos::{Input as DesignInput, Label};
 
@@ -12,7 +13,7 @@ use crate::core::{
 };
 use crate::i18n::{auth_transport_error_message, t};
 use crate::transport::{confirm_email_change, request_email_change, update_profile};
-use crate::ui::components::{Button, Input, PageHeader};
+use crate::ui::components::{Button, PageHeader};
 
 #[component]
 pub fn Profile<F, IV>(language_toggle: F) -> impl IntoView
@@ -182,12 +183,12 @@ where
                         }
                     />
                     <Show when=move || form_state.get().form_error.is_some()>
-                        <div class="rounded-xl bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
+                        <div role="alert" class="rounded-xl bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
                             {move || form_state.get().form_error.unwrap_or_default()}
                         </div>
                     </Show>
                     <Show when=move || form_state.get().is_success>
-                        <div class="rounded-xl bg-emerald-100 border border-emerald-200 px-4 py-2 text-sm text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400">
+                        <div role="status" class="rounded-xl bg-emerald-100 border border-emerald-200 px-4 py-2 text-sm text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400">
                             {t_local("profile.saved", "Name saved.")}
                         </div>
                     </Show>
@@ -241,16 +242,19 @@ fn EmailChangeForm(
     let (password, set_password) = signal(String::new());
     let (confirmation, set_confirmation) = signal(String::new());
     let busy = RwSignal::new(false);
+    let reconciliation_required = RwSignal::new(false);
     let error = RwSignal::new(None::<String>);
     let notice = RwSignal::new(None::<String>);
     let disabled = Signal::derive({
         let auth = auth.clone();
-        move || busy.get() || !auth.is_authenticated()
+        move || busy.get() || reconciliation_required.get() || !auth.is_authenticated()
     });
 
     let request_auth = auth.clone();
     let on_request = Callback::new(move |_| {
-        if busy.try_get_untracked() != Some(false) {
+        if busy.try_get_untracked() != Some(false)
+            || reconciliation_required.try_get_untracked() != Some(false)
+        {
             return;
         }
         notice.set(None);
@@ -265,6 +269,8 @@ fn EmailChangeForm(
         };
         busy.set(true);
         error.set(None);
+        set_password.set(String::new());
+        set_confirmation.set(String::new());
         let auth = request_auth.clone();
         spawn_local(async move {
             if busy.try_get_untracked().is_none() {
@@ -281,7 +287,6 @@ fn EmailChangeForm(
             }
             match result {
                 Ok(()) => {
-                    set_password.set(String::new());
                     notice.set(Some(t_local(
                         "profile.emailChangeRequested",
                         "Delivery of the confirmation token was requested. Check the new mailbox.",
@@ -296,7 +301,9 @@ fn EmailChangeForm(
     });
 
     let on_confirm = Callback::new(move |_| {
-        if busy.try_get_untracked() != Some(false) {
+        if busy.try_get_untracked() != Some(false)
+            || reconciliation_required.try_get_untracked() != Some(false)
+        {
             return;
         }
         notice.set(None);
@@ -309,6 +316,9 @@ fn EmailChangeForm(
         };
         busy.set(true);
         error.set(None);
+        set_confirmation.set(String::new());
+        set_password.set(String::new());
+        set_new_email.set(String::new());
         let auth = auth.clone();
         spawn_local(async move {
             if busy.try_get_untracked().is_none() {
@@ -324,9 +334,6 @@ fn EmailChangeForm(
             }
             match result {
                 Ok(confirmed_email) => {
-                    set_confirmation.set(String::new());
-                    set_password.set(String::new());
-                    set_new_email.set(String::new());
                     let reconciled = auth.reconcile_account_email(active, &actor, &confirmed_email).await;
                     if busy.try_get_untracked().is_none() || auth.client_scope_untracked() != active {
                         return;
@@ -337,16 +344,28 @@ fn EmailChangeForm(
                             "Email address updated. Other active sessions were signed out.",
                         )));
                     } else {
+                        reconciliation_required.set(true);
                         error.set(Some(t_local(
                             "profile.emailChangeProfileUnconfirmed",
                             "Email address updated, but this profile could not be refreshed. Reload the page; do not reuse the token.",
                         )));
                     }
                 }
-                Err(_) => error.set(Some(t_local(
-                    "profile.emailChangeUnconfirmed",
-                    "Could not confirm the email change. Check the current email before trying again.",
-                ))),
+                Err(_) => {
+                    let refreshed = auth.refresh_account_email(active, &actor).await;
+                    if busy.try_get_untracked().is_none() || auth.client_scope_untracked() != active {
+                        return;
+                    }
+                    if !refreshed {
+                        reconciliation_required.set(true);
+                    }
+                    let (key, fallback) = if refreshed {
+                        ("profile.emailChangeUnconfirmed", "Email change not confirmed. The current address was refreshed. Review it before requesting a new token.")
+                    } else {
+                        ("profile.emailChangeRecoveryRequired", "Email change not confirmed and the current address could not be refreshed. Reload this page before requesting a new token.")
+                    };
+                    error.set(Some(t_local(key, fallback)));
+                }
             }
             busy.set(false);
         });
@@ -361,29 +380,27 @@ fn EmailChangeForm(
                 {t_local("profile.emailChangeHint", "Confirm ownership of the new mailbox. Your current address remains active until confirmation.")}
             </p>
             <fieldset disabled=move || disabled.get() class="grid gap-3">
-                <Input
-                    value=new_email
-                    set_value=set_new_email
-                    placeholder="name@example.com"
-                    type_="email"
-                    label=t_local("profile.newEmailLabel", "New email address")
-                />
-                <Input
-                    value=password
-                    set_value=set_password
-                    placeholder="********"
-                    type_="password"
-                    label=t_local("profile.currentPasswordLabel", "Current password")
-                />
+                <FormField name="new_email" id="account-new-email">
+                    <FormLabel>{t_local("profile.newEmailLabel", "New email address")}</FormLabel>
+                    <FormInput value=new_email on_input=move |value: String| set_new_email.set(value)
+                        placeholder="name@example.com" input_type="email" autocomplete="email"
+                        omit_initial_value=true disabled=disabled />
+                </FormField>
+                <FormField name="current_password" id="account-email-current-password">
+                    <FormLabel>{t_local("profile.currentPasswordLabel", "Current password")}</FormLabel>
+                    <FormInput value=password on_input=move |value: String| set_password.set(value)
+                        placeholder="********" input_type="password" autocomplete="current-password"
+                        disabled=disabled />
+                </FormField>
                 <Button on_click=on_request disabled=disabled>
                     {t_local("profile.sendEmailChangeToken", "Send confirmation token")}
                 </Button>
-                <Input
-                    value=confirmation
-                    set_value=set_confirmation
-                    placeholder="64-character token"
-                    label=t_local("profile.emailChangeTokenLabel", "Confirmation token")
-                />
+                <FormField name="confirmation" id="account-email-confirmation">
+                    <FormLabel>{t_local("profile.emailChangeTokenLabel", "Confirmation token")}</FormLabel>
+                    <FormInput value=confirmation on_input=move |value: String| set_confirmation.set(value)
+                        placeholder="64-character token" autocomplete="one-time-code"
+                        omit_initial_value=true disabled=disabled />
+                </FormField>
                 <Button on_click=on_confirm disabled=disabled>
                     {t_local("profile.confirmEmailChange", "Confirm new email")}
                 </Button>

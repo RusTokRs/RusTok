@@ -84,6 +84,11 @@ pub struct ModuleEventDispatcherHandle {
 
 impl ModuleEventDispatcherHandle {
     #[cfg(test)]
+    pub(crate) fn for_acceptance(running: rustok_core::RunningDispatcher) -> Self {
+        Self { running }
+    }
+
+    #[cfg(test)]
     pub(crate) fn for_test() -> Self {
         Self {
             running: EventDispatcher::new(EventBus::new()).start(),
@@ -194,6 +199,15 @@ pub fn spawn_module_event_dispatcher(
     };
 
     let recovery_selected = extensions.get::<rustok_auth::recovery_email::RecoveryEmailListenerBinding>().is_some();
+    let recovery_configured = ctx.settings().email.durable_auth_recovery_enabled
+        && !ctx.settings().runtime.is_registry_only();
+    if recovery_configured != recovery_selected {
+        return Err(Error::Message(if recovery_configured {
+            "Configured Auth recovery email binding is missing from runtime extensions".into()
+        } else {
+            "Auth recovery email binding is not authorized by deployment settings".into()
+        }));
+    }
     // Claim ownership before enriching the runtime or registering listeners.
     // The guard releases the claim on errors, unwinds and abandoned startups.
     // A concurrent *in-progress* attempt must never be reported as success.
@@ -228,13 +242,7 @@ pub fn spawn_module_event_dispatcher(
                 "Auth recovery email binding requires the Auth module on a non-registry host".into(),
             ));
         }
-        use rustok_core::events::ReliabilityLevel;
-        let writer = crate::services::event_bus::transactional_event_bus_from_context(ctx);
-        if !matches!(writer.reliability_level(), Some(ReliabilityLevel::Outbox | ReliabilityLevel::Streaming)) {
-            return Err(Error::Message(
-                "Auth recovery email admission requires the host-selected durable Events writer".into(),
-            ));
-        }
+        validate_recovery_email_admission_prerequisites(ctx)?;
         ctx.shared_insert_if_absent(crate::services::email::DurableRecoveryEmailAdmission);
     } else if ctx.shared_contains::<crate::services::email::DurableRecoveryEmailAdmission>() {
         return Err(Error::Message(
@@ -275,6 +283,29 @@ pub fn spawn_module_event_dispatcher(
     // Required dispatcher startup has succeeded. Optional recovery workers may
     // now begin their own loops; a failed dispatcher start leaves none behind.
     start_optional_module_recovery_workers(ctx)
+}
+
+/// Verify local prerequisites before a candidate binding is admitted. Split
+/// API/Worker deployments still require operator evidence that all hosts use
+/// the same writer, binding and retention policy.
+fn validate_recovery_email_admission_prerequisites(ctx: &ServerRuntimeContext) -> Result<()> {
+    use sea_orm::{ConnectionTrait, DbBackend};
+    if ctx.db().get_database_backend() != DbBackend::Postgres {
+        return Err(Error::Message(
+            "Auth recovery email runtime selection requires PostgreSQL".into(),
+        ));
+    }
+    if !ctx.settings().runtime.background_workers.auth_retention_enabled {
+        return Err(Error::Message(
+            "Auth recovery email admission requires Auth retention to be enabled".into(),
+        ));
+    }
+    if !crate::services::event_bus::durable_transactional_writer_available(ctx) {
+        return Err(Error::Message(
+            "Auth recovery email admission requires a durable owner-transaction Events writer".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Optional recovery dependencies can become available after the dispatcher
@@ -508,6 +539,29 @@ pub fn build_shared_runtime_extensions(
     Ok(Arc::new(extensions))
 }
 
+/// Select both sides of the recovery contract from one immutable deployment
+/// setting. Registry-only hosts never serve Auth or own its consumer.
+pub(super) fn install_configured_recovery_email_binding(
+    ctx: &ServerRuntimeContext,
+    registry: &ModuleRegistry,
+    extensions: &mut ModuleRuntimeExtensions,
+    auth_config: &AuthConfig,
+) -> Result<()> {
+    if !ctx.settings().email.durable_auth_recovery_enabled || ctx.settings().runtime.is_registry_only() {
+        return Ok(());
+    }
+    if !registry.contains("auth") {
+        return Err(Error::Message(
+            "Configured Auth recovery email requires the Auth module".into(),
+        ));
+    }
+    validate_recovery_email_admission_prerequisites(ctx)?;
+    extensions.insert(crate::services::email::recovery_email_listener_binding(
+        ctx, auth_config.clone(),
+    ));
+    Ok(())
+}
+
 pub fn build_shared_runtime_extensions_with_host_providers(
     registry: &ModuleRegistry,
     settings: &RustokSettings,
@@ -521,6 +575,7 @@ pub fn build_shared_runtime_extensions_with_host_providers(
                 .to_string(),
         )
     })?;
+    install_configured_recovery_email_binding(&runtime_ctx, registry, &mut extensions, &auth_config)?;
     let db = runtime_ctx.db_clone();
     const CHANNEL_STOCK_ENV: &str = "RUSTOK_CHANNEL_STOCK_INDEX_SCOPES_JSON";
     match std::env::var(CHANNEL_STOCK_ENV) {
@@ -1145,6 +1200,88 @@ mod tests {
     use rustok_core::{EventBus, ModuleRegistry};
     use rustok_index::IndexModule;
     use rustok_search::SearchModule;
+
+    #[tokio::test]
+    async fn configured_recovery_binding_is_off_by_default_and_rejects_missing_owner() {
+        use crate::common::settings::RuntimeHostMode;
+        use crate::services::server_runtime_context::ServerRuntimeContext;
+        use rustok_auth::recovery_email::RecoveryEmailListenerBinding;
+        use rustok_core::ModuleRuntimeExtensions;
+
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let config = crate::auth::test_auth_config("recovery-composition-test".to_string());
+        let registry = ModuleRegistry::new();
+        for mode in [RuntimeHostMode::Full, RuntimeHostMode::Api, RuntimeHostMode::Worker,
+                     RuntimeHostMode::AdminSsr, RuntimeHostMode::StorefrontSsr, RuntimeHostMode::RegistryOnly] {
+            let mut settings = RustokSettings::default();
+            settings.runtime.host_mode = mode;
+            let ctx = ServerRuntimeContext::new(db.clone(), settings.clone());
+            let mut extensions = ModuleRuntimeExtensions::default();
+            super::install_configured_recovery_email_binding(&ctx, &registry, &mut extensions, &config).unwrap();
+            assert!(extensions.get::<RecoveryEmailListenerBinding>().is_none());
+
+            settings.email.durable_auth_recovery_enabled = true;
+            let ctx = ServerRuntimeContext::new(db.clone(), settings);
+            let result = super::install_configured_recovery_email_binding(&ctx, &registry, &mut extensions, &config);
+            if mode == RuntimeHostMode::RegistryOnly {
+                result.unwrap();
+            } else {
+                assert!(result.unwrap_err().to_string().contains("requires the Auth module"));
+            }
+            assert!(extensions.get::<RecoveryEmailListenerBinding>().is_none());
+        }
+    }
+
+    #[test]
+    fn configured_api_rejects_missing_recovery_binding_before_publication() {
+        use crate::common::settings::RuntimeHostMode;
+        use crate::services::server_runtime_context::ServerRuntimeContext;
+        use rustok_core::ModuleRuntimeExtensions;
+        let mut settings = RustokSettings::default();
+        settings.email.durable_auth_recovery_enabled = true;
+        settings.runtime.host_mode = RuntimeHostMode::Api;
+        let ctx = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
+        let registry = ModuleRegistry::new().register(rustok_auth::AuthModule);
+        let error = super::spawn_module_event_dispatcher(
+            &ctx, &registry, std::sync::Arc::new(ModuleRuntimeExtensions::default()),
+        ).expect_err("configured durable recovery cannot silently select legacy");
+        assert!(error.to_string().contains("binding is missing"));
+        assert!(!ctx.shared_contains::<crate::services::email::DurableRecoveryEmailAdmission>());
+        assert!(!ctx.shared_contains::<std::sync::Arc<ModuleRuntimeExtensions>>());
+    }
+
+    #[test]
+    fn unconfigured_api_and_registry_only_reject_injected_recovery_binding() {
+        use crate::common::settings::RuntimeHostMode;
+        use crate::services::server_runtime_context::ServerRuntimeContext;
+        use rustok_core::ModuleRuntimeExtensions;
+        for (mode, enabled) in [(RuntimeHostMode::Api, false), (RuntimeHostMode::RegistryOnly, true)] {
+            let mut settings = RustokSettings::default();
+            settings.email.durable_auth_recovery_enabled = enabled;
+            settings.runtime.host_mode = mode;
+            let ctx = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
+            let registry = ModuleRegistry::new().register(rustok_auth::AuthModule);
+            let mut extensions = ModuleRuntimeExtensions::default();
+            extensions.insert(crate::services::email::recovery_email_listener_binding(
+                &ctx, crate::auth::test_auth_config("unauthorized-recovery-binding-test".into()),
+            ));
+            let error = super::spawn_module_event_dispatcher(
+                &ctx, &registry, std::sync::Arc::new(extensions),
+            ).expect_err("a binding cannot override the deployment setting");
+            assert!(error.to_string().contains("not authorized by deployment settings"));
+            assert!(!ctx.shared_contains::<crate::services::email::DurableRecoveryEmailAdmission>());
+            assert!(!ctx.shared_contains::<std::sync::Arc<ModuleRuntimeExtensions>>());
+        }
+    }
+
+    #[tokio::test]
+    async fn recovery_email_runtime_selection_refuses_sqlite_even_with_outbox() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let ctx = crate::services::event_bus::outbox_test_context(db, RustokSettings::default());
+        let error = super::validate_recovery_email_admission_prerequisites(&ctx)
+            .expect_err("source fixtures must not admit a production runtime");
+        assert!(error.to_string().contains("requires PostgreSQL"));
+    }
 
     #[tokio::test]
     async fn build_module_event_dispatcher_collects_registry_owned_handlers() {

@@ -1,0 +1,126 @@
+//! Local drain evidence, not authority to launch, activate, or accept traffic.
+
+use std::time::Duration;
+
+use rustok_modules::ModuleStaticDistributionAssignmentWorkItem;
+use rustok_runtime::NativeRoleProbeSnapshot;
+use tokio::{process::Child, time::timeout};
+use uuid::Uuid;
+
+use super::{ListeningSocket, exact_listener};
+
+/// Holds the exact serving child and prevents its handle being substituted
+/// between verification, the shutdown request and exit observation.
+pub struct ManagedNativeDrain<'a> {
+    snapshot: &'a NativeRoleProbeSnapshot,
+    child: &'a mut Child,
+    listener: ListeningSocket,
+    port: u16,
+    requested: bool,
+}
+
+/// Non-durable local process evidence. The rollout owner still decides
+/// whether to admit a successor using its own assignment and lease.
+#[derive(Debug)]
+pub struct ManagedNativeExit {
+    pid: u32,
+    operation_id: Uuid,
+    role: String,
+    artifact_digest: String,
+}
+
+impl ManagedNativeExit {
+    pub fn pid(&self) -> u32 {
+        self.pid
+    }
+
+    pub fn artifact_digest(&self) -> &str {
+        &self.artifact_digest
+    }
+
+    /// Correlate local exit evidence with the owner's exact predecessor.
+    /// Equal bytes from a different rollout are not evidence. This is not
+    /// permission to drain or launch and does not verify assignment liveness.
+    pub fn matches_assignment_predecessor(
+        &self,
+        work: &ModuleStaticDistributionAssignmentWorkItem,
+        local_node_id: Uuid,
+    ) -> bool {
+        !local_node_id.is_nil()
+            && !self.operation_id.is_nil()
+            && !work.rollout.rollout_id.is_nil()
+            && work.rollout.rollout_id != self.operation_id
+            && work.rollout.predecessor_rollout_id == Some(self.operation_id)
+            && work.assignment.node_id == local_node_id.to_string()
+            && work.assignment.role.as_str() == self.role
+            && work.assignment.predecessor_artifact_digest.as_deref()
+                == Some(self.artifact_digest.as_str())
+    }
+}
+
+impl<'a> ManagedNativeDrain<'a> {
+    /// The caller started the verified child in managed mode and retained
+    /// its piped stdin. A foreign listener or missing pipe is rejected.
+    pub async fn track(
+        snapshot: &'a NativeRoleProbeSnapshot,
+        child: &'a mut Child,
+        port: u16,
+    ) -> Result<Self, String> {
+        if child.stdin.is_none() || port == 0 {
+            return Err("managed drain requires a private control pipe and loopback port".into());
+        }
+        let listener = exact_listener(child, snapshot, port).await?;
+        Ok(Self {
+            snapshot,
+            child,
+            listener,
+            port,
+            requested: false,
+        })
+    }
+
+    /// Close the parent's pipe exactly once and wait for the same OS child.
+    /// A deadline or cancellation leaves the guard in place for another wait.
+    /// Neither a timeout nor a nonzero exit is evidence of clean drain.
+    pub async fn drain(&mut self, limit: Duration) -> Result<ManagedNativeExit, String> {
+        if limit.is_zero() {
+            return Err("managed drain requires a positive deadline".into());
+        }
+        timeout(limit, self.drain_inner())
+            .await
+            .map_err(|_| "managed child did not exit before the drain deadline".to_string())?
+    }
+
+    async fn drain_inner(&mut self) -> Result<ManagedNativeExit, String> {
+        if !self.requested {
+            if exact_listener(self.child, self.snapshot, self.port).await? != self.listener {
+                return Err("managed listener changed before drain".into());
+            }
+            let pipe = self
+                .child
+                .stdin
+                .take()
+                .ok_or("managed child no longer has its control pipe")?;
+            drop(pipe);
+            self.requested = true;
+        }
+
+        let status = self
+            .child
+            .wait()
+            .await
+            .map_err(|_| "could not confirm managed child exit".to_string())?;
+        if !status.success() {
+            return Err("managed child exited without confirming clean drain".into());
+        }
+        Ok(ManagedNativeExit {
+            pid: self.listener.pid,
+            operation_id: self.snapshot.operation_id(),
+            role: self.snapshot.role().to_owned(),
+            artifact_digest: self.snapshot.artifact_digest().to_owned(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

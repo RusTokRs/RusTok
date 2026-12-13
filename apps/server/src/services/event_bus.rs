@@ -151,6 +151,20 @@ fn shared_event_transport(ctx: &ServerRuntimeContext) -> Option<Arc<dyn EventTra
         .or_else(|| ctx.shared_get::<Arc<dyn EventTransport>>())
 }
 
+/// A durable owner must use the admitted Events graph, not a standalone
+/// transport registered for an unrelated caller or a pre-composition fixture.
+/// Reliability alone does not establish owner-transaction admission.
+pub(crate) fn durable_transactional_writer_available(ctx: &ServerRuntimeContext) -> bool {
+    use rustok_core::events::ReliabilityLevel;
+    ctx.shared_get::<Arc<EventRuntime>>().is_some_and(|runtime| {
+        runtime.transport.supports_transactional_writes()
+            && matches!(
+                runtime.transport.reliability_level(),
+                ReliabilityLevel::Outbox | ReliabilityLevel::Streaming
+            )
+    })
+}
+
 fn ensure_event_forwarder(ctx: &ServerRuntimeContext, bus: Arc<EventBus>) {
     let Some(transport) = shared_event_transport(ctx) else {
         return;
@@ -637,6 +651,52 @@ fn build_event_bus(ctx: &ServerRuntimeContext, settings: Option<&RustokSettings>
             critical_threshold,
         )),
     )
+}
+
+/// Test-only composition for domain acceptance suites. The deployment's Events
+/// runtime owns writer admission, delivery workers and transport shutdown.
+#[cfg(test)]
+pub(crate) async fn with_events_acceptance_runtime<F, Fut>(
+    ctx: &ServerRuntimeContext,
+    test: F,
+) -> std::result::Result<(), Box<dyn std::error::Error + Send + Sync>>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = std::result::Result<(), Box<dyn std::error::Error + Send + Sync>>>,
+{
+    use crate::services::app_lifecycle::{
+        admit_iggy_journal_for_bootstrap, shutdown_runtime_workers,
+    };
+    use crate::services::event_transport_factory::{
+        IggyConnectorInstalled, build_event_runtime,
+    };
+
+    // This fixture explicitly includes the connector in its serving manifest.
+    // The normal Events startup still validates the selected profile and route.
+    ctx.shared_insert(IggyConnectorInstalled(true));
+    crate::services::cache_runtime::ensure_cache_service(ctx);
+    let run = async {
+        let runtime = build_event_runtime(ctx).await?;
+        if runtime.delivery_profile != ctx.settings().events.delivery_profile {
+            return Err("prepared database selected a different Events profile".into());
+        }
+        admit_iggy_journal_for_bootstrap(ctx, &runtime, &StopHandle::ensure(ctx)).await?;
+        test().await
+    };
+    let result = AssertUnwindSafe(run).catch_unwind().await;
+    let cleanup = shutdown_runtime_workers(ctx).await;
+    match result {
+        Ok(result) => {
+            cleanup?;
+            result
+        }
+        Err(panic) => {
+            if let Err(error) = cleanup {
+                tracing::error!(%error, "Events acceptance fixture shutdown failed");
+            }
+            std::panic::resume_unwind(panic)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1294,6 +1354,63 @@ mod tests {
             .expect("forwarder must deliver to the registered transport")
             .expect("registered transport must report the delivered event");
         assert_root_delivery(&[received], &[&envelope]);
+    }
+
+    #[tokio::test]
+    async fn durable_writer_requires_transaction_capability_not_just_reliability() {
+        struct BrokerOnly;
+        #[async_trait::async_trait]
+        impl EventTransport for BrokerOnly {
+            async fn publish(
+                &self,
+                _envelope: rustok_core::events::EventEnvelope,
+            ) -> rustok_core::Result<()> {
+                Ok(())
+            }
+            fn reliability_level(&self) -> rustok_core::events::ReliabilityLevel {
+                rustok_core::events::ReliabilityLevel::Streaming
+            }
+            fn as_any(&self) -> &dyn std::any::Any {
+                self
+            }
+        }
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let ctx = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
+        assert!(!super::durable_transactional_writer_available(&ctx));
+        let broker: Arc<dyn EventTransport> = Arc::new(BrokerOnly);
+        ctx.shared_insert(broker);
+        assert!(!super::durable_transactional_writer_available(&ctx));
+        let memory: Arc<dyn EventTransport> =
+            Arc::new(rustok_core::events::MemoryTransport::with_capacity(8));
+        ctx.shared_insert(memory);
+        assert!(!super::durable_transactional_writer_available(&ctx));
+        let outbox: Arc<dyn EventTransport> =
+            Arc::new(rustok_outbox::OutboxTransport::new(db));
+        ctx.shared_insert(outbox.clone());
+        assert!(!super::durable_transactional_writer_available(&ctx),
+            "a standalone transport is not an admitted Events runtime");
+
+        // Exercise capability checks on the admitted graph, including its
+        // precedence over the standalone writer. No network is needed.
+        for (transport, expected) in [
+            (Arc::new(BrokerOnly) as Arc<dyn EventTransport>, false),
+            (outbox, true),
+        ] {
+            ctx.shared_insert(Arc::new(super::EventRuntime {
+                delivery_profile: crate::common::settings::EventDeliveryProfile::Outbox,
+                iggy_mode: None,
+                iggy_consumer_runtime: None,
+                transport,
+                listener_bus: EventBus::new(),
+                relay_config: None,
+                outbox_retention: None,
+                owner_receipt_retention: None,
+                channel_capacity: 8,
+                relay_fallback_active: false,
+            }));
+            assert_eq!(super::durable_transactional_writer_available(&ctx), expected);
+        }
     }
 
     #[tokio::test]

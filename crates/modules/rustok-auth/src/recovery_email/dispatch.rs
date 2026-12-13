@@ -76,15 +76,25 @@ impl RecoveryEmailAttempt {
     pub fn expires_at(&self) -> DateTime<Utc> { self.intent.expires_at }
     pub fn ordinal(&self) -> i32 { self.intent.attempt }
 
+    /// Exclusive upper bound for preparation and the external exchange.
+    /// This is not a lease or takeover authority. Never extend token expiry
+    /// or permit an exchange to run beyond the abandoned-attempt horizon.
+    pub fn dispatch_deadline(&self) -> Result<DateTime<Utc>, RecoveryEmailAdmissionError> {
+        let started = self.intent.attempt_started_at.ok_or(Failure::Unavailable)?;
+        let cutoff = started.checked_add(ABANDONED_AFTER_SECS)
+            .and_then(|seconds| DateTime::<Utc>::from_timestamp(seconds, 0))
+            .ok_or(Failure::Unavailable)?;
+        Ok(self.expires_at().min(cutoff))
+    }
+
     /// Last-mile owner fence observation, not a lock across the SMTP exchange.
     /// The host separately checks the signed credential and remaining budget.
     pub async fn is_current(&self, db: &DatabaseConnection) -> Result<bool, Failure> {
         check_scope(db, self.tenant_id(), self.intent_id())?;
         let now = application_clock::admit_now(db).await.map_err(|_| Failure::Unavailable)?;
         let started = self.intent.attempt_started_at.ok_or(Failure::Unavailable)?;
-        if now >= self.expires_at() || now.timestamp() < started
-            || now.timestamp().saturating_sub(started) >= ABANDONED_AFTER_SECS
-        {
+        let deadline = self.dispatch_deadline()?;
+        if now >= deadline || now.timestamp() < started {
             return Ok(false);
         }
         let row = db.query_one_raw(statement(db.get_database_backend(),
@@ -104,8 +114,7 @@ impl RecoveryEmailAttempt {
             ],
         )).await.map_err(|_| Failure::Unavailable)?;
         let live = application_clock::local_now().map_err(|_| Failure::Unavailable)?;
-        Ok(row.is_some() && live >= now && live < self.expires_at()
-            && live.timestamp().saturating_sub(started) < ABANDONED_AFTER_SECS)
+        Ok(row.is_some() && live >= now && live < deadline)
     }
 }
 
@@ -363,10 +372,11 @@ async fn claim_on(
     // Expiry during a DB wait cannot authorize a new attempt. Roll back the
     // claim; a later wakeup may cancel it. A consumer must recheck after commit.
     let final_now = application_clock::verified_now(tx).await.map_err(|_| Failure::Unavailable)?;
-    if final_now.timestamp() < now || final_now >= next.expires_at {
+    let attempt = RecoveryEmailAttempt { intent: next };
+    if final_now.timestamp() < now || final_now >= attempt.dispatch_deadline()? {
         return Err(Failure::Unavailable);
     }
-    Ok(RecoveryEmailClaim::Claimed(RecoveryEmailAttempt { intent: next }))
+    Ok(RecoveryEmailClaim::Claimed(attempt))
 }
 
 /// Record the known result of exactly one admitted attempt. This consumes
@@ -491,6 +501,22 @@ mod tests {
         assert_eq!(settlement(ProvenTemporaryRefusal, 1, 100, 100), (Cancelled, None));
         assert_eq!(settlement(SmtpAccepted, 1, 100, 99), (Accepted, None));
         assert_eq!(settlement(Unknown, 1, 100, 99), (ReconciliationRequired, None));
+    }
+
+    #[tokio::test]
+    async fn dispatch_deadline_is_bounded_by_both_attempt_age_and_original_expiry() {
+        let (db, tenant, id) = admitted_fixture().await;
+        let mut attempt = claim(&db, tenant, id).await;
+        let started = attempt.intent.attempt_started_at.unwrap();
+        let horizon = DateTime::<Utc>::from_timestamp(started + ABANDONED_AFTER_SECS, 0).unwrap();
+        assert_eq!(attempt.dispatch_deadline().unwrap(), horizon.min(attempt.expires_at()));
+        // In-memory boundary cases only; no mutation of the committed fence.
+        attempt.intent.expires_at = horizon - chrono::Duration::seconds(1);
+        assert_eq!(attempt.dispatch_deadline().unwrap(), attempt.expires_at());
+        attempt.intent.attempt_started_at = Some(i64::MAX);
+        assert!(attempt.dispatch_deadline().is_err());
+        attempt.intent.attempt_started_at = None;
+        assert!(attempt.dispatch_deadline().is_err());
     }
 
     #[tokio::test]

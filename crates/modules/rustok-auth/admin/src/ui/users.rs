@@ -1,4 +1,5 @@
 use leptos::prelude::*;
+use rustok_forms_leptos::{FormField, FormInput, FormLabel};
 use leptos::task::spawn_local;
 use leptos_router::components::A;
 use leptos_router::hooks::{use_navigate, use_query_map};
@@ -14,10 +15,10 @@ use crate::core::{
     prepare_create_user_input, selected_user_role, user_grid_columns, user_list_page,
     user_list_page_size, user_list_query_params, user_list_status,
 };
-use crate::i18n::{auth_transport_error_message, t};
-use crate::model::{UserAdminScope, UserRoleChoice};
+use crate::i18n::t;
+use crate::model::{UserAdminScope, UserCreationFailure, UserRoleChoice};
 use crate::transport::{create_user, fetch_user_role_choices, fetch_users, user_creation_scope};
-use crate::ui::components::{Button, Input, PageHeader};
+use crate::ui::components::{Button, PageHeader};
 
 /// Builds a resource the response resolves.
 ///
@@ -88,6 +89,8 @@ pub fn Users() -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let locale = StoredValue::new(route_context.locale);
     let access = use_user_directory_access();
+    let auth = use_auth();
+    let scope = Signal::derive(move || auth.client_scope());
     view! {
         <Show
             when=move || access.get().can_open()
@@ -98,7 +101,14 @@ pub fn Users() -> impl IntoView {
                 </p>
             }
         >
-            <UsersDirectory access=access />
+            <For
+                each=move || {
+                    let active = scope.get();
+                    active.is_ready().then_some(active).into_iter()
+                }
+                key=|active| active.generation
+                children=move |_| view! { <UsersDirectory access=access /> }
+            />
         </Show>
     }
 }
@@ -178,50 +188,42 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
         navigate_effect(&format!("/users{}", search_string), Default::default());
     });
 
+    // Only display a response belonging to the current non-secret request key.
+    let list_key = Signal::derive(move || {
+        let (page, size) = page_window.get();
+        (
+            client_scope.get().generation,
+            access.get().can_list,
+            refresh_counter.get(),
+            page as i64,
+            size as i64,
+            debounced_search.get(),
+            role_filter.get(),
+            status_filter.get(),
+        )
+    });
     let users_resource = loaded_resource(
-        move || {
-            let (page, size) = page_window.get();
-            (
-                access.get().can_list,
-                refresh_counter.get(),
-                page as i64,
-                size as i64,
-                debounced_search.get(),
-                role_filter.get(),
-                status_filter.get(),
-                token.get(),
-                tenant.get(),
-            )
-        },
-        move |(
-            can_list,
-            _,
-            page_val,
-            limit_val,
-            search_val,
-            role_val,
-            status_val,
-            token_value,
-            tenant_value,
-        )| {
-            async move {
-                if !can_list {
-                    return Ok(None);
-                }
+        move || (list_key.get(), token.get(), tenant.get()),
+        move |(key, token_value, tenant_value)| async move {
+            let result = if key.1 {
                 fetch_users(
-                    page_val,
-                    limit_val,
-                    search_val,
-                    role_val,
-                    status_val,
-                    token_value,
-                    tenant_value,
+                    key.3, key.4, key.5.clone(), key.6.clone(), key.7.clone(),
+                    token_value, tenant_value,
                 )
                 .await
                 .map(Some)
-            }
+            } else {
+                Ok(None)
+            };
+            (key, result)
         },
     );
+    let current_users = Signal::derive(move || {
+        let expected = list_key.get();
+        users_resource.get()
+            .filter(|(key, _)| *key == expected)
+            .map(|(_, result)| result)
+    });
 
     let refresh = Callback::new(move |_| set_refresh_counter.update(|value| *value += 1));
 
@@ -338,6 +340,8 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
     let (new_status, set_new_status) = signal(String::new());
     let (create_error, set_create_error) = signal(Option::<String>::None);
     let (is_creating, set_is_creating) = signal(false);
+    let (create_unconfirmed, set_create_unconfirmed) = signal(false);
+    let create_disabled = Signal::derive(move || is_creating.get() || create_unconfirmed.get());
     let (created, set_created) = signal(false);
     let (role_choices, set_role_choices) = signal(None::<Vec<UserRoleChoice>>);
     let (loading_choices, set_loading_choices) = signal(false);
@@ -357,6 +361,12 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
     };
     let clear_draft = move || {
         set_new_password.set(String::new());
+        set_new_email.set(String::new());
+        set_new_name.set(String::new());
+        set_new_role.set(String::new());
+        set_new_status.set(String::new());
+        set_create_error.set(None);
+        set_create_unconfirmed.set(false);
         set_create_intent.set(None);
         set_is_creating.set(false);
         set_loading_choices.set(false);
@@ -364,6 +374,9 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
     };
     let close_create_modal = Callback::new(move |_| {
         if !is_creating.get_untracked() {
+            if create_unconfirmed.get_untracked() && access.get_untracked().can_list {
+                set_refresh_counter.update(|value| *value = value.wrapping_add(1));
+            }
             clear_draft();
         }
     });
@@ -463,7 +476,7 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
     ));
 
     let create_user_action = Callback::new(move |_| {
-        if is_creating.get_untracked() {
+        if create_disabled.try_get_untracked() != Some(false) {
             return;
         }
         let Some(intent) = create_intent.get_untracked() else {
@@ -511,6 +524,9 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
         set_create_error.set(None);
 
         spawn_local(async move {
+            if !is_current(&intent) {
+                return;
+            }
             let result = create_user(
                 intent.token.clone(),
                 intent.tenant.clone(),
@@ -530,10 +546,43 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
                     }
                     set_created.set(true);
                 }
-                Err(error) => {
-                    set_create_error.set(Some(locale.with_value(|locale| {
-                        auth_transport_error_message(locale.as_deref(), &error.to_string())
-                    })));
+                Err(failure @ (UserCreationFailure::InvalidInput | UserCreationFailure::Rejected)) => {
+                    let message = match failure {
+                        UserCreationFailure::InvalidInput => t_local(
+                            "users.create.invalidInput",
+                            "The server rejected the submitted data. Check the email, password, role and status.",
+                        ),
+                        _ => t_local(
+                            "users.create.rejected",
+                            "The server rejected this request. Check your access and role selection.",
+                        ),
+                    };
+                    set_create_error.set(Some(message));
+                    if !new_role.get_untracked().is_empty() {
+                        set_new_role.set(String::new());
+                        set_role_choices.set(None);
+                        set_loading_choices.set(true);
+                        let choices = fetch_user_role_choices(
+                            intent.token.clone(),
+                            intent.tenant.clone(),
+                            intent.scope.clone(),
+                            None,
+                        )
+                        .await;
+                        if is_current(&intent) {
+                            set_role_choices.set(choices.ok());
+                            set_loading_choices.set(false);
+                        }
+                    }
+                }
+                Err(UserCreationFailure::Unconfirmed) => {
+                    // A missing receipt cannot authorize a replay of account creation.
+                    set_create_unconfirmed.set(true);
+                    set_create_error.set(Some(if access.get_untracked().can_list {
+                        t_local("users.create.unconfirmed", "User creation could not be confirmed. Close the form and check the refreshed user list before trying again.")
+                    } else {
+                        t_local("users.create.unconfirmedNoList", "User creation could not be confirmed. Close the form and ask an authorized operator to verify the account before trying again.")
+                    }));
                 }
             }
         });
@@ -577,10 +626,16 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
                 <h4 class="mb-4 text-lg font-semibold text-card-foreground">
                     {t_local("users.graphql.title", "GraphQL: users")}
                 </h4>
+                <div class="mb-4 w-full md:w-72">
+                    <FormField name="search" id="users-directory-search">
+                        <FormLabel>{t_local("users.filters.search", "Search")}</FormLabel>
+                        <FormInput value=search_query on_input=move |value: String| set_search_query.set(value) placeholder=t_local("users.filters.searchPlaceholder", "Email or name") input_type="search" omit_initial_value=true autocomplete="off" />
+                    </FormField>
+                </div>
                 <Suspense
                     fallback=move || view! { <div>{users_table_skeleton()}</div> }
                 >
-                    {move || match users_resource.get() {
+                    {move || match current_users.get() {
                         None => view! { <div>{users_table_skeleton()}</div> }.into_any(),
                         Some(Ok(None)) => ().into_any(),
                         Some(Ok(Some(response))) => {
@@ -619,14 +674,7 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
                                         </div>
                                     </Show>
                                     <div class="flex flex-col md:flex-row gap-3 items-center justify-between">
-                                        <div class="w-full md:w-72">
-                                            <Input
-                                                value=search_query
-                                                set_value=set_search_query
-                                                placeholder=t_local("users.filters.searchPlaceholder", "Email or name")
-                                                label=t_local("users.filters.search", "Search")
-                                            />
-                                        </div>
+
                                         <div class="text-xs text-muted-foreground">
                                             {t_local("users.graphql.total", "Total users:")} " " {total_count}
                                         </div>
@@ -636,7 +684,7 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
                                         data=Signal::derive(move || user_items.clone())
                                         key_fn=|item: &GraphqlUserViewModel| item.id.clone()
                                         cell_renderer=cell_renderer
-                                        is_loading=Signal::derive(move || users_resource.get().is_none())
+                                        is_loading=Signal::derive(move || current_users.get().is_none())
                                         empty_message=t_local("users.empty", "No users found").to_string()
                                         selection=selection
                                         pagination=pagination
@@ -673,31 +721,24 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
                         </h3>
 
                         <Show when=move || create_error.get().is_some()>
-                            <div class="mb-4 rounded-xl bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
+                            <div role="alert" class="mb-4 rounded-xl bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
                                 {move || create_error.get().unwrap_or_default()}
                             </div>
                         </Show>
 
-                        <fieldset disabled=is_creating class="space-y-4">
-                            <Input
-                                value=new_email
-                                set_value=set_new_email
-                                placeholder="admin@rustok.io"
-                                label=t_local("users.create.emailLabel", "Email")
-                            />
-                            <Input
-                                value=new_name
-                                set_value=set_new_name
-                                placeholder="John Doe"
-                                label=t_local("users.create.nameLabel", "Full name")
-                            />
-                            <Input
-                                value=new_password
-                                set_value=set_new_password
-                                placeholder="••••••••"
-                                type_="password"
-                                label=t_local("users.create.passwordLabel", "Password")
-                            />
+                        <fieldset disabled=move || create_disabled.get() class="space-y-4">
+                            <FormField name="email" id="create-user-email">
+                                <FormLabel>{t_local("users.create.emailLabel", "Email")}</FormLabel>
+                                <FormInput value=new_email on_input=move |value: String| set_new_email.set(value) placeholder="admin@rustok.io" input_type="email" autocomplete="off" omit_initial_value=true />
+                            </FormField>
+                            <FormField name="name" id="create-user-name">
+                                <FormLabel>{t_local("users.create.nameLabel", "Full name")}</FormLabel>
+                                <FormInput value=new_name on_input=move |value: String| set_new_name.set(value) placeholder="John Doe" autocomplete="off" omit_initial_value=true />
+                            </FormField>
+                            <FormField name="password" id="create-user-password">
+                                <FormLabel>{t_local("users.create.passwordLabel", "Password")}</FormLabel>
+                                <FormInput value=new_password on_input=move |value: String| set_new_password.set(value) placeholder="••••••••" input_type="password" autocomplete="new-password" />
+                            </FormField>
                             <Show
                                 when=move || access.get().can_manage
                                 fallback=move || view! {
@@ -712,7 +753,7 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
                                 </label>
                                 <Select id="create-user-role" options=role_options
                                     value=new_role set_value=set_new_role
-                                    disabled=Signal::derive(move || is_creating.get() || role_choices.with(|choices|
+                                    disabled=Signal::derive(move || create_disabled.get() || role_choices.with(|choices|
                                         choices.as_ref().is_none_or(Vec::is_empty)
                                     )) />
                                 <Show when=move || loading_choices.get()>
@@ -732,12 +773,10 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
                                 </Show>
                             </div>
                             <Show when=move || role_choices.with(Option::is_some)>
-                                <Input
-                                    value=new_status
-                                    set_value=set_new_status
-                                    placeholder="ACTIVE, INACTIVE"
-                                    label=t_local("users.create.statusLabel", "Status (optional)")
-                                />
+                                <FormField name="status" id="create-user-status">
+                                    <FormLabel>{t_local("users.create.statusLabel", "Status (optional)")}</FormLabel>
+                                    <FormInput value=new_status on_input=move |value: String| set_new_status.set(value) placeholder="ACTIVE, INACTIVE" />
+                                </FormField>
                             </Show>
                             </Show>
                         </fieldset>
@@ -745,7 +784,7 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
                         <div class="mt-6 flex gap-3">
                             <Button
                                 on_click=create_user_action
-                                disabled=is_creating.into()
+                                disabled=create_disabled
                                 class="flex-1"
                             >
                                 {move || if is_creating.get() {
@@ -759,7 +798,15 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
                                 disabled=is_creating.into()
                                 class="border border-input bg-transparent text-foreground hover:bg-accent hover:text-accent-foreground"
                             >
-                                {t_local("users.create.cancel", "Cancel")}
+                                {move || if create_unconfirmed.get() {
+                                    if access.get().can_list {
+                                        t_local("users.create.closeAndRefresh", "Close and refresh")
+                                    } else {
+                                        t_local("users.create.close", "Close")
+                                    }
+                                } else {
+                                    t_local("users.create.cancel", "Cancel")
+                                }}
                             </Button>
                         </div>
                     </div>

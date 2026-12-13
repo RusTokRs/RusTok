@@ -1037,6 +1037,19 @@ of the child port without an owner report. The lease in this test is
 served by the mTLS fixture owner. A separately fenced serving launch,
 worker handoff, and traffic admission are still required.
 
+The explicit `native-managed` server mode gives a future supervisor a portable
+shutdown mechanism: the parent holds the child's stdin pipe open and closes it
+to request the ordinary HTTP and worker drain. EOF is not a receipt. The
+supervisor still needs to confirm a clean exit of the exact tracked process
+before launching another worker-capable process. Do not start this mode as a
+standby beside a worker-capable predecessor; it performs normal host startup.
+It is not wired to stock apply.
+The external native-controller port stays preparation-only for replacement
+and recovery rollouts until the owner has a durable predecessor-drain handoff.
+This rule also applies if a degraded rollout lost its observed head. It does
+not prevent byte staging, and an execution certificate alone cannot resume a
+previous execution lease or advance the assignment.
+
 Linux and Windows use the same native launch, readiness, and lease protocol.
 The OS boundary differs: Linux validates the private executable and socket
 inode via `/proc`; Windows uses a protected, pinned executable and verifies

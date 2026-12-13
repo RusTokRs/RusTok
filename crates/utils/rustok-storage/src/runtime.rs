@@ -393,10 +393,10 @@ fn normalize_public_base_url(value: Option<&str>) -> object_store::Result<Option
     {
         return Err(invalid());
     }
-    let path = if value.starts_with('/') {
+    let path = if let Some(path) = value.strip_prefix('/') {
         // Remove exactly the root separator; an additional separator is
         // an empty path segment, not a different spelling of the same base.
-        &value[1..]
+        path
     } else {
         let authority_and_path = value
             .strip_prefix("https://")
@@ -852,9 +852,24 @@ mod tests {
         std::fs::write(directory.join("present.bin"), b"unchanged").unwrap();
         let present = Path::from("shared/present.bin");
         let absent = Path::from("shared/absent.bin");
-        assert!(runtime.inspect_local_cleanup_paths(&[present.clone()]).await.is_err());
-        assert!(runtime.inspect_local_cleanup_paths(&[absent.clone()]).await.is_err());
-        assert!(runtime.sync_local_cleanup_absence(&[absent.clone()]).await.is_err());
+        assert!(
+            runtime
+                .inspect_local_cleanup_paths(std::slice::from_ref(&present))
+                .await
+                .is_err()
+        );
+        assert!(
+            runtime
+                .inspect_local_cleanup_paths(std::slice::from_ref(&absent))
+                .await
+                .is_err()
+        );
+        assert!(
+            runtime
+                .sync_local_cleanup_absence(std::slice::from_ref(&absent))
+                .await
+                .is_err()
+        );
         assert_eq!(std::fs::read(directory.join("present.bin")).unwrap(), b"unchanged");
         std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
         runtime.inspect_local_cleanup_paths(&[present]).await.unwrap();

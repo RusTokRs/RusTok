@@ -129,7 +129,7 @@ impl ModuleStaticDistributionAgentPort for SeaOrmModuleStaticDistributionAgentSe
         Option<ModuleStaticDistributionAssignmentWorkItem>,
         ModuleStaticDistributionRolloutError,
     > {
-        self.inner.claim_assignment(command).await
+        self.inner.claim_in_scope(command, ClaimScope::Native).await
     }
 
     async fn claim_preparation(
@@ -151,7 +151,9 @@ impl ModuleStaticDistributionAgentPort for SeaOrmModuleStaticDistributionAgentSe
         ModuleStaticDistributionAssignmentHeartbeatReceipt,
         ModuleStaticDistributionRolloutError,
     > {
-        self.inner.heartbeat_assignment(command).await
+        self.inner
+            .heartbeat_in_scope(command, ClaimScope::Native)
+            .await
     }
 
     async fn report_assignment(
@@ -159,6 +161,8 @@ impl ModuleStaticDistributionAgentPort for SeaOrmModuleStaticDistributionAgentSe
         command: ModuleStaticDistributionAssignmentReport,
     ) -> Result<ModuleStaticDistributionAssignmentReportReceipt, ModuleStaticDistributionRolloutError>
     {
-        self.inner.report(command).await
+        self.inner
+            .report_in_scope(command, ClaimScope::Native)
+            .await
     }
 }

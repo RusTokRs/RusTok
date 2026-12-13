@@ -1,5 +1,5 @@
 //! Host composition of the Auth attempt and existing Email delivery port.
-//! Not installed by default; durable retry/retention admission is pending.
+//! Selected only through the explicit deployment cutover switch.
 use super::*;
 use crate::services::server_runtime_context::ServerRuntimeContextLink;
 use rustok_api::{PortActor, PortContext, PortError};
@@ -82,6 +82,9 @@ impl ServerRecoveryEmailDelivery {
             Err(_) => return ProvenTemporaryRefusal,
         };
         let deadline = attempt.expires_at();
+        let Ok(dispatch_deadline) = attempt.dispatch_deadline() else {
+            return ProvenTemporaryRefusal;
+        };
         let token = match attempt.purpose() {
             PasswordReset => crate::auth::encode_password_reset_token_bounded(
                 &self.config, &user, PASSWORD_RESET_TOKEN_TTL_SECS, Some(deadline)),
@@ -114,11 +117,11 @@ impl ServerRecoveryEmailDelivery {
         let Ok(now) = rustok_auth::application_clock::local_now() else {
             return ProvenTemporaryRefusal;
         };
-        let Ok(remaining) = (deadline - now).to_std() else {
+        let Ok(remaining) = (dispatch_deadline - now).to_std() else {
             return CancelledBeforeDispatch;
         };
-        // Leave time for owner settlement within the default relay publish
-        // timeout. The relay may still cancel earlier: that is uncertain.
+        // Bound the exchange by the owner attempt horizon as well as the
+        // original credential expiry. Transport cancellation remains uncertain.
         let budget = remaining.min(Duration::from_secs(20));
         if budget.as_millis() == 0 {
             return CancelledBeforeDispatch;
@@ -136,21 +139,23 @@ impl ServerRecoveryEmailDelivery {
         }, || async {
             // This callback runs after rendering and inside the port's
             // original monotonic budget, before SMTP is first polled.
+            if !recovery_email_admitted(db, credential).await {
+                // The existing gate masks account/clock/JWT denial.
+                // No SMTP effect occurred, so only bounded retry is safe.
+                return Err(pre_dispatch_refusal());
+            }
             if rustok_core::events::check_event_dispatch(&attempt.intent_id().to_string()).await.is_err() {
                 return Err(pre_dispatch_refusal());
             }
+            // Perform the owner fence check after potentially blocking
+            // credential and Events observations, immediately before SMTP.
             match attempt.is_current(db).await {
                 Ok(true) => {}
                 Ok(false) => return Err(PortError::conflict(
                     "auth.recovery_attempt_cancelled", "recovery attempt is not current")),
                 Err(_) => return Err(pre_dispatch_refusal()),
             }
-            if !recovery_email_admitted(db, credential).await {
-                // The existing gate masks account/clock/JWT denial.
-                // No SMTP effect occurred, so only bounded retry is safe.
-                return Err(pre_dispatch_refusal());
-            }
-            if rustok_auth::application_clock::local_now().map_or(true, |now| now >= deadline) {
+            if rustok_auth::application_clock::local_now().map_or(true, |now| now >= dispatch_deadline) {
                 return Err(pre_dispatch_refusal());
             }
             Ok(())
@@ -233,3 +238,6 @@ mod tests {
         assert_eq!(classify(Err(PortError::conflict("email.smtp_outcome_unknown", "unknown"))), Unknown);
     }
 }
+
+#[cfg(test)]
+mod postgres_tests;

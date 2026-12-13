@@ -113,6 +113,21 @@ test("a minimal native module omits unused responsibility directories", () => {
   });
 });
 
+test("backend contracts may require a server feature but must always require test cfg", () => {
+  fixture((ctx) => {
+    for (const cfg of ['all(test, feature = "server")', 'all(feature = "server", test,)']) {
+      ctx.write("src/lib.rs",
+        'mod module;\npub use module::SampleModule;\n#[cfg(' + cfg + ')]\nmod tests;\n');
+      assert.deepEqual(lint(ctx), []);
+    }
+    for (const cfg of ['any(test, feature = "server")', 'feature = "server"', 'not(test)']) {
+      ctx.write("src/lib.rs",
+        'mod module;\npub use module::SampleModule;\n#[cfg(' + cfg + ')]\nmod tests;\n');
+      assert(lint(ctx).some((error) => error.includes("missing cfg(test) tests module")), cfg);
+    }
+  });
+});
+
 test("integration source uses canonical names and package source size limits", () => {
   fixture((ctx) => {
     ctx.write("tests/integration/main.rs", "mod posts;\n");

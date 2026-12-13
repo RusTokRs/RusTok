@@ -38,8 +38,9 @@ refusals are terminal, and ambiguous transport errors remain nonretryable. Durab
 first Notifications consumer are tracked in the
 [implementation plan](docs/implementation-plan.md#provider-expansion).
 
-Auth email dispatch is supervised in the server process but is not durable
-across restart. Both Email admin clients expose a read-only, non-secret deployment projection;
+The default legacy Auth email path is supervised in the server process but is
+not durable across restart. The optional durable recovery path is implemented
+for password reset and email verification; production acceptance remains open. Both Email admin clients expose a read-only, non-secret deployment projection;
 tenant writes are rejected. The platform settings migration
 `m20261213_000900_scrub_legacy_email_settings` scrubs obsolete tenant
 email JSON; operators must apply it and rotate historically exposed credentials.
@@ -64,6 +65,10 @@ caller deadline. Expiry during an exchange is an unknown acceptance outcome,
 not permission to retry. Loopback regression sources are unrun.
 
 The legacy Auth recovery admission is bounded to five seconds before dispatch.
-A timeout fails closed without calling SMTP. Restart-safe Auth delivery still
-requires the consumer-owned durable intent and recovery contract described in
+A timeout fails closed without calling SMTP. The candidate Auth-owned durable intent and recovery path is selectable by an
+explicit deployment switch (off by default). Shared Events/TLS SMTP fault and
+separate-process acceptance-loss and supervised owner-worker harnesses are
+source-authored but unrun. The SMTP exchange is bounded by both original
+expiry and the owner attempt horizon; ambiguous effects remain quarantined.
+Production selection requires the selected Events runtime and fleet acceptance gates in
 [the implementation plan](docs/implementation-plan.md).

@@ -268,6 +268,11 @@ stored tenant is refused by Auth UI. Guest visitors can mount the discussion,
 but the Comments composer remains authenticated-only and the backend checks
 every mutation. Replaced mount points or a changed URL during async asset
 loading are rejected; missing or invalid payloads leave the SSR list intact.
+Concurrent bootstrap calls share a single pending mount. Pagehide and external
+navigation retire the Blog owner, dispose its subscriptions and prevent late
+asset completion from remounting it; BFCache restore requests a fresh document.
+These are source-level changes with unrun bootstrap regressions, not mounted
+browser evidence. Blog and Cart/Product still have distinct WASM runtimes.
 Mounted cookie restore, simultaneous Auth providers and browser write/reload
 verification are still required.
 The bounded, single-value query admission middleware runs before document Auth,

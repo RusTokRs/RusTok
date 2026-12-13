@@ -34,7 +34,7 @@ fn sha256(bytes: &[u8]) -> String {
     format!("sha256:{}", hex::encode(Sha256::digest(bytes)))
 }
 
-fn work(node_id: Uuid, bytes: &[u8]) -> ModuleStaticDistributionAssignmentWorkItem {
+pub(crate) fn work(node_id: Uuid, bytes: &[u8]) -> ModuleStaticDistributionAssignmentWorkItem {
     let claim_id = Uuid::new_v4();
     let lease_expires_at = Utc::now() + chrono::Duration::minutes(5);
     ModuleStaticDistributionAssignmentWorkItem {
@@ -42,6 +42,7 @@ fn work(node_id: Uuid, bytes: &[u8]) -> ModuleStaticDistributionAssignmentWorkIt
         lease_expires_at,
         expected_observation_revision: 0,
         rollout: ModuleStaticDistributionRolloutWorkIdentity {
+            predecessor_rollout_id: None,
             rollout_id: Uuid::new_v4(),
             rollout_revision: 1,
             status: ModuleStaticDistributionRolloutStatus::Preparing,

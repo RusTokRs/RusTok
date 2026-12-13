@@ -863,7 +863,25 @@ where
 
 /// The caller owns the host worker startup reservation. The registration lock
 /// keeps the prepared consumer and relay from publishing after shutdown.
-async fn start_event_delivery_workers(ctx: &ServerRuntimeContext, stop: &StopHandle) -> Result<()> {
+/// Bind a domain acceptance handler to the same dispatcher and selected
+/// delivery-worker startup used by the host. No backend-specific test path.
+#[cfg(test)]
+pub(crate) async fn start_events_acceptance_delivery(
+    ctx: &ServerRuntimeContext,
+    handler: impl rustok_core::events::EventHandler,
+) -> Result<()> {
+    let runtime = ctx.shared_get::<std::sync::Arc<EventRuntime>>()
+        .ok_or_else(|| Error::Message("EventRuntime not initialized".into()))?;
+    let mut dispatcher = rustok_core::events::EventDispatcher::new(runtime.listener_bus.clone());
+    dispatcher.register(handler);
+    let running = dispatcher.start_with_contract_delivery()?;
+    ctx.shared_insert(
+        crate::services::module_event_dispatcher::ModuleEventDispatcherHandle::for_acceptance(running),
+    );
+    start_event_delivery_workers(ctx, &StopHandle::ensure(ctx)).await
+}
+
+pub(super) async fn start_event_delivery_workers(ctx: &ServerRuntimeContext, stop: &StopHandle) -> Result<()> {
     let runtime = ctx
         .shared_get::<std::sync::Arc<EventRuntime>>()
         .ok_or_else(|| Error::Message("EventRuntime not initialized".to_string()))?;
