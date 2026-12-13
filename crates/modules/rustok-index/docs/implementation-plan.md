@@ -12,7 +12,7 @@
   and build the [first live SQL comparison](#shared-postgresql-joins) on a
   disposable database. Search can [remove its retired table dependency](#search-independence)
   in parallel. Direct remains the only admitted strategy for the storefront list.
-- **M9 extension admission** — the first candidate, [public Pages lookup](#first-candidate-public-pages-lookup),
+- Current milestone: `M9 - consumer-driven extension admission`. The first candidate, [public Pages lookup](#first-candidate-public-pages-lookup),
   stays with the Pages owner.
 
 
@@ -433,7 +433,7 @@ cargo test -p rustok-index planner_tests -- --nocapture
 cargo test -p rustok-index postgres_compiler_tests -- --nocapture
 cargo test -p rustok-index postgres_query_result_tests -- --nocapture
 cargo test -p rustok-index source_registry --lib -- --nocapture
-cargo test -p rustok-index source_event_id --lib -- --nocapture
+cargo test -p rustok-index-ports source_event_id --lib -- --nocapture
 cargo test -p rustok-index source_replay --lib -- --nocapture
 cargo test -p rustok-index source_replay_job --lib -- --nocapture
 cargo test -p rustok-index source_replay_runner --lib -- --nocapture
