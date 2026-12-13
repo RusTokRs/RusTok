@@ -228,13 +228,7 @@ pub fn spawn_module_event_dispatcher(
                 "Auth recovery email binding requires the Auth module on a non-registry host".into(),
             ));
         }
-        use rustok_core::events::ReliabilityLevel;
-        let writer = crate::services::event_bus::transactional_event_bus_from_context(ctx);
-        if !matches!(writer.reliability_level(), Some(ReliabilityLevel::Outbox | ReliabilityLevel::Streaming)) {
-            return Err(Error::Message(
-                "Auth recovery email admission requires the host-selected durable Events writer".into(),
-            ));
-        }
+        validate_recovery_email_admission_prerequisites(ctx)?;
         ctx.shared_insert_if_absent(crate::services::email::DurableRecoveryEmailAdmission);
     } else if ctx.shared_contains::<crate::services::email::DurableRecoveryEmailAdmission>() {
         return Err(Error::Message(
@@ -275,6 +269,29 @@ pub fn spawn_module_event_dispatcher(
     // Required dispatcher startup has succeeded. Optional recovery workers may
     // now begin their own loops; a failed dispatcher start leaves none behind.
     start_optional_module_recovery_workers(ctx)
+}
+
+/// Verify local prerequisites before a candidate binding is admitted. Split
+/// API/Worker deployments still require operator evidence that all hosts use
+/// the same writer, binding and retention policy.
+fn validate_recovery_email_admission_prerequisites(ctx: &ServerRuntimeContext) -> Result<()> {
+    use sea_orm::{ConnectionTrait, DbBackend};
+    if ctx.db().get_database_backend() != DbBackend::Postgres {
+        return Err(Error::Message(
+            "Auth recovery email runtime selection requires PostgreSQL".into(),
+        ));
+    }
+    if !ctx.settings().runtime.background_workers.auth_retention_enabled {
+        return Err(Error::Message(
+            "Auth recovery email admission requires Auth retention to be enabled".into(),
+        ));
+    }
+    if !crate::services::event_bus::durable_transactional_writer_available(ctx) {
+        return Err(Error::Message(
+            "Auth recovery email admission requires a durable owner-transaction Events writer".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Optional recovery dependencies can become available after the dispatcher
@@ -1145,6 +1162,15 @@ mod tests {
     use rustok_core::{EventBus, ModuleRegistry};
     use rustok_index::IndexModule;
     use rustok_search::SearchModule;
+
+    #[tokio::test]
+    async fn recovery_email_runtime_selection_refuses_sqlite_even_with_outbox() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let ctx = crate::services::event_bus::outbox_test_context(db, RustokSettings::default());
+        let error = super::validate_recovery_email_admission_prerequisites(&ctx)
+            .expect_err("source fixtures must not admit a production runtime");
+        assert!(error.to_string().contains("requires PostgreSQL"));
+    }
 
     #[tokio::test]
     async fn build_module_event_dispatcher_collects_registry_owned_handlers() {

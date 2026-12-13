@@ -151,6 +151,19 @@ fn shared_event_transport(ctx: &ServerRuntimeContext) -> Option<Arc<dyn EventTra
         .or_else(|| ctx.shared_get::<Arc<dyn EventTransport>>())
 }
 
+/// Reliability describes delivery, not owner-transaction admission. A raw
+/// streaming broker is reliable but cannot atomically append an Auth intent.
+pub(crate) fn durable_transactional_writer_available(ctx: &ServerRuntimeContext) -> bool {
+    use rustok_core::events::ReliabilityLevel;
+    shared_event_transport(ctx).is_some_and(|transport| {
+        transport.supports_transactional_writes()
+            && matches!(
+                transport.reliability_level(),
+                ReliabilityLevel::Outbox | ReliabilityLevel::Streaming
+            )
+    })
+}
+
 fn ensure_event_forwarder(ctx: &ServerRuntimeContext, bus: Arc<EventBus>) {
     let Some(transport) = shared_event_transport(ctx) else {
         return;
@@ -1294,6 +1307,41 @@ mod tests {
             .expect("forwarder must deliver to the registered transport")
             .expect("registered transport must report the delivered event");
         assert_root_delivery(&[received], &[&envelope]);
+    }
+
+    #[tokio::test]
+    async fn durable_writer_requires_transaction_capability_not_just_reliability() {
+        struct BrokerOnly;
+        #[async_trait::async_trait]
+        impl EventTransport for BrokerOnly {
+            async fn publish(
+                &self,
+                _envelope: rustok_core::events::EventEnvelope,
+            ) -> rustok_core::Result<()> {
+                Ok(())
+            }
+            fn reliability_level(&self) -> rustok_core::events::ReliabilityLevel {
+                rustok_core::events::ReliabilityLevel::Streaming
+            }
+            fn as_any(&self) -> &dyn std::any::Any {
+                self
+            }
+        }
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let ctx = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
+        assert!(!super::durable_transactional_writer_available(&ctx));
+        let broker: Arc<dyn EventTransport> = Arc::new(BrokerOnly);
+        ctx.shared_insert(broker);
+        assert!(!super::durable_transactional_writer_available(&ctx));
+        let memory: Arc<dyn EventTransport> =
+            Arc::new(rustok_core::events::MemoryTransport::with_capacity(8));
+        ctx.shared_insert(memory);
+        assert!(!super::durable_transactional_writer_available(&ctx));
+        let outbox: Arc<dyn EventTransport> =
+            Arc::new(rustok_outbox::OutboxTransport::new(db));
+        ctx.shared_insert(outbox);
+        assert!(super::durable_transactional_writer_available(&ctx));
     }
 
     #[tokio::test]

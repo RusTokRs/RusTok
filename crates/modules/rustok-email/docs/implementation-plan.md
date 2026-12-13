@@ -296,3 +296,12 @@ this binding. The source regression exercises the existing Outbox writer and
 missing-writer rollback without invoking legacy SMTP. Tests are unrun; event
 digest, real PostgreSQL/SMTP/worker-profile and deployment evidence remain
 mandatory before production selection and deletion of the staged legacy path.
+
+Candidate host selection now rejects non-PostgreSQL storage, disabled Auth
+retention and transport reliability labels without owner-transaction write
+capability. Raw Iggy broker delivery is not a transactional publisher; the
+selected journal adapter or Outbox must support owner writes. Source tests
+cover the broker-only false positive and SQLite selection refusal. This is
+local preflight, not cross-host deployment attestation or write-once runtime
+evidence. The default production composition remains unchanged pending the ADR
+gates; no new configuration flag or implicit activation is introduced.
