@@ -6,6 +6,8 @@ use crate::model::OrderDetailEnvelope;
 #[allow(clippy::too_many_arguments)]
 pub async fn handle_action_result(
     result: Result<(), crate::transport::ApiError>,
+    is_current: impl Fn() -> bool,
+    selection_is_current: impl Fn(&str) -> bool,
     token_value: Option<String>,
     tenant_value: Option<String>,
     tenant_id: String,
@@ -25,16 +27,32 @@ pub async fn handle_action_result(
     set_delivered_signature: WriteSignal<String>,
     set_cancel_reason: WriteSignal<String>,
 ) {
+    if !is_current() {
+        return;
+    }
+    if result.is_ok() {
+        set_refresh_nonce.update(|value| *value = value.saturating_add(1));
+    }
+    if !selection_is_current(&order_id) {
+        set_busy.set(false);
+        return;
+    }
     match result {
         Ok(()) => {
-            match crate::transport::fetch_order_detail(
+            let detail_result = crate::transport::fetch_order_detail(
                 token_value,
                 tenant_value,
                 tenant_id,
-                order_id,
-            )
-            .await
-            {
+                order_id.clone(),
+            ).await;
+            if !is_current() {
+                return;
+            }
+            if !selection_is_current(&order_id) {
+                set_busy.set(false);
+                return;
+            }
+            match detail_result {
                 Ok(Some(detail)) => {
                     apply_order_detail(
                         &detail,
@@ -47,7 +65,6 @@ pub async fn handle_action_result(
                         set_delivered_signature,
                         set_cancel_reason,
                     );
-                    set_refresh_nonce.update(|value| *value += 1);
                 }
                 Ok(None) => {
                     clear_order_detail(

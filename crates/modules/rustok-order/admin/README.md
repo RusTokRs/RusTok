@@ -27,6 +27,20 @@ Leptos admin UI package for the `rustok-order` module.
 - Uses the `rustok-commerce` GraphQL order queries and lifecycle mutations through `admin/src/transport/mod.rs` and `admin/src/transport/graphql_adapter.rs` in parallel with the ongoing ecommerce UI split.
 - Reads the effective UI locale from `UiRouteContext.locale`; package-local translations must stay aligned with the host locale contract.
 
+## Auth and selection isolation
+
+The order workspace mounts only for a verified authenticated Auth UI scope.
+Each mounted generation captures one credential pair and validates the bootstrap
+actor and tenant before using its IDs. List loads, selected-order reads and all
+four lifecycle commands reject a retired scope before dispatch or publication.
+A route change clears the old selected record and form state, and queues the
+latest selection behind the single active operation. Late detail or mutation
+reloads cannot replace the newly selected order. A successful mutation refreshes
+the list even if its detail selection has changed. The server remains responsible
+for authorization and lifecycle invariants; a client fence does not cancel a
+request already sent. Unknown status values do not enable lifecycle actions.
+Mounted account-switch, route-race and build verification remain pending.
+
 ## Documentation
 
 - [CRATE_API.md](CRATE_API.md)

@@ -22,7 +22,8 @@
 ### Domain Invariants
 - FFA boundary separation: `core/` contains no UI framework types.
 - Order filter normalization: trims whitespace and handles default pagination limits.
-- Order status transitions strictly reflect domain lifecycle states.
+- Order status transitions strictly reflect domain lifecycle states; unknown statuses disable all commands.
+- Admin reads and writes are fenced by the verified Auth UI generation and current route selection. Private GraphQL requests require bearer and tenant credentials.
 
 ### Events / Outbox Side Effects
 - UI adapter package; does not dispatch events directly; mutations are sent to the backend GraphQL / native endpoints.
