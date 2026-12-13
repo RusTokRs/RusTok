@@ -40,6 +40,10 @@ Next/React has an independent UI implementation; this migration does not claim
 runtime parity with it.
 
 Native credential server functions use the `/api/fn/auth/` namespace.
+The four browser cookie transitions (login, registration, refresh and logout)
+require exactly one `Sec-Fetch-Site: same-origin` before any upstream request.
+The host's document SSR exchange is separate and continues to admit navigation
+under its request-scoped snapshot policy. Direct-cookie REST admission is unchanged.
 The server uses Leptos's registered POST paths to apply the shared Auth
 ingress budget before a relay forwards the request. Read-only current-user
 and the general GraphQL relay stay on the general API budget.
