@@ -2283,6 +2283,23 @@ impl CatalogService {
                 "existing Product images require Media hold backfill before image admission".into(),
             )));
         }
+        // Reject an already invalid insertion slot before creating a durable
+        // Media hold. The locked transaction below must still recheck the
+        // current order because another image mutation can race this read.
+        if let Some(position) = input.position {
+            let requested_position = u64::try_from(position).map_err(|_| {
+                CommerceError::Validation("Product image position cannot be negative".to_owned())
+            })?;
+            let image_count = entities::product_image::Entity::find()
+                .filter(entities::product_image::Column::ProductId.eq(product_id))
+                .count(&self.db)
+                .await?;
+            if requested_position > image_count {
+                return Err(CommerceError::Validation(
+                    "Product image position must not exceed the current image count".to_owned(),
+                ));
+            }
+        }
         let media_id = input.media_id;
         self.retain_product_image(tenant_id, actor_id, image_id, media_id)
             .await?;
@@ -2315,8 +2332,8 @@ impl CatalogService {
     /// Stages a retained Product image inside its owner transaction without
     /// committing it.
     ///
-    /// Split from `add_product_image` so a definite rollback can compensate the
-    /// Media hold that was taken before the transaction opened.
+    /// The caller commits the staged rows, event and receipt together.
+    /// Even a definite local rollback does not authorize Media release.
     async fn stage_product_image_addition_in_tx(
         &self,
         tenant_id: Uuid,

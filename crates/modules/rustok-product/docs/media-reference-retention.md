@@ -67,7 +67,11 @@ retries. Network payload claims are not a replacement for `TrustedMediaAuthority
   mismatch, and remote authorization/configuration failure are unavailable/retryable.
   They must not finalize a caller's valid Product request as rejected.
 - Authoritative Media not-found is deterministic Product validation. Nil asset IDs
-  and invalid local input are rejected before Media writes.
+  and invalid local input are rejected before Media writes. An explicit insertion
+  position beyond the current image count is also rejected before retain. The
+  owner transaction rechecks the slot under the parent write lock; a concurrent
+  deletion can still invalidate a previously valid slot, and any resulting hold
+  remains conservative under the existing reconciliation contract.
 - Receipt replay is not a new admission to Media. Updating/reordering images requires
   no mutable Media preflight; metadata changes do not create/remove hold identities.
 - Only a committed Product removal queue row authorizes automatic release. A worker
