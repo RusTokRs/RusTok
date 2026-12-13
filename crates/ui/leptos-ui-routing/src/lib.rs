@@ -244,8 +244,10 @@ fn use_route_query_writer_browser() -> RouteQueryWriter {
 
     RouteQueryWriter {
         apply: Arc::new(move |updates, replace| {
+            let Some(raw_query) = raw_query.try_get_untracked() else {
+                return;
+            };
             let mut next_query = raw_query
-                .get_untracked()
                 .latest_values()
                 .map(|(key, value)| (key.to_string(), value.to_string()))
                 .collect::<BTreeMap<_, _>>();
@@ -270,13 +272,13 @@ fn use_route_query_writer_browser() -> RouteQueryWriter {
                 subpath.as_deref(),
                 &next_query,
             );
-            let pathname = location.pathname.get_untracked();
-            let href = if next_query.is_empty() {
-                pathname
-            } else {
-                let query = serde_urlencoded::to_string(next_query).unwrap_or_default();
-                format!("{pathname}?{query}")
+            let (Some(pathname), Some(hash)) = (
+                location.pathname.try_get_untracked(),
+                location.hash.try_get_untracked(),
+            ) else {
+                return;
             };
+            let href = route_query_href(&pathname, &next_query, &hash);
 
             navigate(
                 &href,
@@ -288,6 +290,28 @@ fn use_route_query_writer_browser() -> RouteQueryWriter {
             );
         }),
     }
+}
+
+/// Rebuild the query of an existing browser pathname without changing its
+/// fragment. The caller supplies an already admitted/sanitized query map.
+pub fn route_query_href(pathname: &str, query: &BTreeMap<String, String>, hash: &str) -> String {
+    let pairs = query
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect::<Vec<_>>();
+    let encoded = rustok_ui_core::encode_ui_query_pairs(&pairs);
+    let mut href = pathname.to_owned();
+    if !encoded.is_empty() {
+        href.push('?');
+        href.push_str(&encoded);
+    }
+    if !hash.is_empty() {
+        if !hash.starts_with('#') {
+            href.push('#');
+        }
+        href.push_str(hash);
+    }
+    href
 }
 
 fn sanitize_route_query(

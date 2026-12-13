@@ -138,6 +138,9 @@ GraphQL request or server-function call.
 
 Dashboard reads and header search respect the host-selected transport (GraphQL for standalone SSR, native for the embedded server). Dashboard resource payloads are scoped to the current verified Auth generation and redact upstream failure text. Header search invalidates on every edit/close and accepts results only for the current request, raw query and verified scope; retired owners and late replies cannot publish or navigate stale suggestions.
 
+Query-only navigation and Admin route sanitization use the shared Leptos URL builder,
+preserving the existing mount path and fragment when selectors are replaced or removed.
+
 The host-owned dashboard keeps its read DTOs, GraphQL selected path, SQL snapshots and native
 server functions in `src/features/dashboard/`. Its page owns only host composition and rendering.
 The native read endpoints require `analytics:read` for statistics and `users:list`

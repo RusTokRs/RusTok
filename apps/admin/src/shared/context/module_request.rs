@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashSet};
 use leptos::prelude::*;
 use leptos_router::NavigateOptions;
 use leptos_router::hooks::{use_location, use_navigate, use_query_map};
-use leptos_ui_routing::{RouteLocale, RouteQueryPolicy};
+use leptos_ui_routing::{RouteLocale, RouteQueryPolicy, route_query_href};
 use rustok_ui_core::{UiEnabledModules, UiRouteContext, sanitize_admin_route_query};
 
 use crate::{Locale, use_admin_locale};
@@ -47,13 +47,9 @@ pub fn ModuleRequestProvider(
             return;
         }
 
-        let pathname = location.pathname.get();
-        let href = if sanitized_query.is_empty() {
-            pathname
-        } else {
-            let query = serde_urlencoded::to_string(sanitized_query).unwrap_or_default();
-            format!("{pathname}?{query}")
-        };
+        let pathname = location.pathname.get_untracked();
+        let hash = location.hash.get_untracked();
+        let href = route_query_href(&pathname, &sanitized_query, &hash);
         navigate(
             &href,
             NavigateOptions {

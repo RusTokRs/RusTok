@@ -21,6 +21,14 @@ export function installStorefrontNavigationGuard(win) {
     valid = false;
     win.dispatchEvent(new win.Event("rustok:storefront:navigation"));
   };
+  // A document can be frozen with in-flight requests and restored with its
+  // old Auth, capability and route projections intact. Retire that mount
+  // before freezing it; a BFCache restoration must establish a fresh document.
+  const restore = (event) => {
+    if (!event.persisted) return;
+    invalidate();
+    win.location.reload();
+  };
   const push = function (...args) {
     invalidate();
     return Reflect.apply(originalPush, this, args);
@@ -59,12 +67,16 @@ export function installStorefrontNavigationGuard(win) {
     if (history.pushState !== push || history.replaceState !== replace) throw new Error("History hooks are unavailable");
     win.addEventListener("popstate", invalidate);
     win.addEventListener("hashchange", invalidate);
+    win.addEventListener("pagehide", invalidate);
+    win.addEventListener("pageshow", restore);
     Object.defineProperty(win, property, { value: guard, configurable: false, writable: false });
   } catch (error) {
     if (history.pushState === push) history.pushState = originalPush;
     if (history.replaceState === replace) history.replaceState = originalReplace;
     win.removeEventListener("popstate", invalidate);
     win.removeEventListener("hashchange", invalidate);
+    win.removeEventListener("pagehide", invalidate);
+    win.removeEventListener("pageshow", restore);
     throw error;
   }
   return guard;

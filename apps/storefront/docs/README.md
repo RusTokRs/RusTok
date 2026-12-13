@@ -225,7 +225,9 @@ browser AuthProvider and Cart controller are mounted by the host; the Product ow
 controller rather than creating a separate Cart session. The provider binds a missing canonical
 public tenant before refresh and refuses foreign stored scope. No bearer or guest capability is
 serialized. The host projects enabled modules and synchronously fences same-document history
-changes; client policy is not server authorization. Build the client with
+changes; client policy is not server authorization. Pagehide permanently retires the
+mounted buyer context; a persisted pageshow (BFCache restoration) invalidates the
+context and reloads the document before another client operation can start. Build the client with
 `node apps/storefront/scripts/build-product-buyer-client.mjs` and explicitly enable
 `product-buyer-assets`; generated target assets are not tracked. Without a client, SSR controls
 remain disabled with an explicit notice. The navigation guard and late-landing handshake have
