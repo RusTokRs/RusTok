@@ -37,6 +37,7 @@
 - Mark-read commands for topics and categories.
 
 ### Domain Invariants
+- Mounted Forum results and draft actions belong to a verified Auth scope; scoped native reads check the server audience and private GraphQL operations carry verified credentials.
 - Only channel-visible categories and topics are accessible to users.
 - Public quote reads enforce storefront channel/audience visibility; owner quote reads use the current author/moderator audience policy, including policy-admitted archived topics.
 - The Next.js storefront verifies selected quote text against the exact public snapshot before attaching the relation; the Leptos package exposes equivalent APIs but does not yet render a quote-selection action.

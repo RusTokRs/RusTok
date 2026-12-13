@@ -14695,6 +14695,7 @@ dependencies = [
  "leptos-ui-routing",
  "leptos_axum",
  "rustok-api",
+ "rustok-auth-ui",
  "rustok-channel",
  "rustok-core",
  "rustok-forum",
