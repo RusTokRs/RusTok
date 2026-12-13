@@ -77,7 +77,8 @@ Module availability distinguishes an unresolved or failed policy read from a
 successful empty decision; a read failure is not reported as a disabled module.
 The module guard and module-owned admin route offer a localized retry of the
 owner policy read without exposing the raw transport error as an availability
-decision. Leptos `Resource` retains its previous value while a new fetch is
+decision. The serialized resource also contains only a fixed failure message,
+never a raw transport payload. Leptos `Resource` retains its previous value while a new fetch is
 pending, so availability accepts only results stamped with the current ready
 client-auth scope generation and refresh generation. The resource result does
 not serialize credentials. Rust, hydration, and scope-switch runtime tests are

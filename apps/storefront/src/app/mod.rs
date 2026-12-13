@@ -122,7 +122,7 @@ fn StorefrontShellContent(locale: String) -> impl IntoView {
 }
 
 #[component]
-pub(crate) fn StorefrontRouteNotFound(locale: String) -> impl IntoView {
+pub fn StorefrontRouteNotFound(locale: String) -> impl IntoView {
     let (title, description) = crate::shared::local::route_not_found_strings(&locale);
     view! {
         <main class="container-app px-4 py-16">

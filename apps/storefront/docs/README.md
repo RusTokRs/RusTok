@@ -57,6 +57,10 @@ route facade and perform only HTTP composition in the host.
   as live data. Catalog links are available only when the registered Product page is enabled.
 - Standalone CSR admits query selectors through the same bounded single-value decoder as SSR.
   Invalid or duplicate selectors render a localized error before Auth or module initialization.
+  CSR matches only home, generic module, and Messages document route shapes, with or without
+  a locale prefix. The normalized path locale takes precedence over the `lang` query preference.
+  Unsupported routes (including owner-specific canonical SSR routes) render the localized
+  not-found view instead of silently mounting Home or a different module; CSR cannot set HTTP 404.
 - A changed enabled-module set remounts the provider's host composition so static page and
   slot selections cannot retain the previous policy. Identical sets do not invalidate the memo.
 - Generic storefront routes live under the `/modules/{route_segment}` and `/{locale}/modules/{route_segment}` families.

@@ -115,7 +115,12 @@ pub fn EnabledModulesProvider(children: ChildrenFn) -> impl IntoView {
             } else {
                 transport::fetch_module_navigation_slugs(token_value, tenant_value, path)
                     .await
-                    .map_err(|error| error.to_string())
+                    .map_err(|_| {
+                        // Resources can serialize their result into the SSR document.
+                        // Do not include raw transport payloads in that public projection.
+                        tracing::warn!("admin module availability read failed");
+                        "module availability read failed".to_string()
+                    })
             };
             // Never serialize the bearer token or tenant input into the resource result.
             (scope_generation, refresh, result)
