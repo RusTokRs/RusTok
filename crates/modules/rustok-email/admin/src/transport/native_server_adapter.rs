@@ -61,26 +61,3 @@ pub(super) async fn email_settings_native(
         .map(snapshot)
         .map_err(|_| ServerFnError::new("Unable to read email settings"))
 }
-
-#[server(prefix = "/api/fn", endpoint = "admin/save-email-settings")]
-pub(super) async fn save_email_settings_native(
-    expected_tenant: String,
-    expected_actor: String,
-    settings: String,
-    revision: i32,
-) -> Result<SettingsSnapshot, ServerFnError> {
-    let (owner, auth) = email_admin_scope(
-        &expected_tenant,
-        &expected_actor,
-        rustok_api::Permission::SETTINGS_MANAGE,
-    )
-    .await?;
-    let settings = serde_json::from_str(&settings)
-        .map_err(|_| ServerFnError::new("Invalid email settings"))?;
-    owner
-        .0
-        .write(auth.tenant_id, auth.user_id, settings, revision)
-        .await
-        .map(snapshot)
-        .map_err(|_| ServerFnError::new("Unable to save email settings; reload before retrying"))
-}

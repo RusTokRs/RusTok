@@ -412,13 +412,6 @@ pub struct EmailAdminSettingsSnapshot {
 pub trait EmailAdminSettings: Send + Sync {
     async fn read(&self, tenant_id: uuid::Uuid) -> Result<EmailAdminSettingsSnapshot, PortError>;
 
-    async fn write(
-        &self,
-        tenant_id: uuid::Uuid,
-        actor_id: uuid::Uuid,
-        settings: serde_json::Value,
-        expected_schema_version: i32,
-    ) -> Result<EmailAdminSettingsSnapshot, PortError>;
 }
 
 #[derive(Clone)]

@@ -60,8 +60,9 @@ on one SHA, so they do not count as a completed release fix.
 3. **Make the settings control plane authoritative or remove it.** Backend source
    cutover implemented: deployment configuration is the sole SMTP authority.
    Single and aggregate Settings reads project active values and tenant writes
-   fail before persistence. Deployment edits require restart. Both client
-   read-only surfaces and mounted runtime evidence must match this contract.
+   fail before persistence. Both admin clients are read-only, obsolete native
+   and GraphQL Email write adapters are removed, and deployment edits require
+   restart. Mounted runtime and compilation evidence remain maintainer-run.
 
 4. **Scrub historical email secrets with an owned migration.** Existing
    `platform_settings.email` rows may contain SMTP passwords or other secret
@@ -136,8 +137,7 @@ Regression sources are authored; compilation and tests are maintainer-run.
 Tenant settings reads now use a typed allowlist and writes reject secrets or
 unsupported fields; historical password fields are never restored on save. The
 Next admin no longer presents a password field or converts corrupt responses or
-unsuccessful writes into successful snapshots. Both admin clients disclose that
-stored tenant values are not active SMTP configuration.
+unsuccessful writes into successful snapshots. Both admin clients now show the active deployment projection and expose no save action.
 
 Durable auth delivery across process restart, historical secret cleanup and live
 SMTP readiness are still open; the deployment projection cutover is source-only. The closed

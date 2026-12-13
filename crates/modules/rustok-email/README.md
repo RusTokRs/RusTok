@@ -39,7 +39,7 @@ first Notifications consumer are tracked in the
 [implementation plan](docs/implementation-plan.md#provider-expansion).
 
 Auth email dispatch is supervised in the server process but is not durable
-across restart. The Email settings backend exposes a read-only, non-secret deployment projection;
+across restart. Both Email admin clients expose a read-only, non-secret deployment projection;
 tenant writes are rejected. Historical secret cleanup and provider readiness remain open
 in the implementation plan.
 

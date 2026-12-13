@@ -3,13 +3,12 @@ use rustok_api::PortError;
 use rustok_email::ports::{
     EmailAdminSettings, EmailAdminSettingsSnapshot, SharedEmailAdminSettings,
 };
-use serde_json::Value;
 use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::services::server_runtime_context::ServerRuntimeContext;
 use crate::services::settings_service::{
-    SettingsService, SettingsSnapshot, ValidatorRegistry, category,
+    SettingsService, SettingsSnapshot, category,
 };
 
 struct ServerEmailAdminSettings(ServerRuntimeContext);
@@ -29,30 +28,6 @@ impl EmailAdminSettings for ServerEmailAdminSettings {
         Ok(project_email_admin_snapshot(snapshot))
     }
 
-    async fn write(
-        &self,
-        tenant_id: Uuid,
-        actor_id: Uuid,
-        settings: Value,
-        expected_schema_version: i32,
-    ) -> Result<EmailAdminSettingsSnapshot, PortError> {
-        let event_bus = crate::services::event_bus::transactional_event_bus_from_context(&self.0);
-        let snapshot = SettingsService::update_if_current(
-            &self.0,
-            &event_bus,
-            tenant_id,
-            category::EMAIL,
-            settings,
-            Some(actor_id),
-            &ValidatorRegistry::default(),
-            expected_schema_version,
-        )
-        .await
-        .map_err(|_| {
-            PortError::validation("email.settings_read_only", "Email transport settings are deployment-owned and read-only")
-        })?;
-        Ok(project_email_admin_snapshot(snapshot))
-    }
 }
 
 fn project_email_admin_snapshot(snapshot: SettingsSnapshot) -> EmailAdminSettingsSnapshot {
