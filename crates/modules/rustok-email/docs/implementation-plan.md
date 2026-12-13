@@ -410,7 +410,7 @@ RUSTOK_RECOVERY_TEST_SMTP_FAULT=lost_ack cargo test --locked -p rustok-server --
 ```
 
 Temporary: return 451 on both submissions; expect owner retry after the real
-30-second backoff, without republishing. Permanent: return 550; one terminal
+30-second backoff through the supervised Auth owner worker, without republishing. Permanent: return 550; one terminal
 attempt. Lost ACK: accept DATA into the controlled sink then close without
 the final reply; one quarantined attempt, no automatic resend.
 
@@ -423,11 +423,25 @@ cargo test --locked -p rustok-server --lib recovery_postgres_acceptance_process_
 The producer commits an intent before starting the delivery workers. A separate
 process opens the same selected Events runtime and exits immediately after the
 real SMTP adapter confirms acceptance and before owner settlement. The parent
-observes the committed admitted fence, waits for the abandoned-attempt horizon,
-quarantines and observes the original event through the reopened Events
-runtime. Child-only environment variables are set by the parent; do not set
+observes the committed admitted fence, starts the real Auth owner worker
+without Events delivery workers, waits for quarantine at the abandoned-attempt
+horizon, and observes the original event through the reopened Events runtime. Child-only environment variables are set by the parent; do not set
 them manually. Child output is suppressed. Inspect only opaque Message-ID
 metadata and submission counts: two for temporary refusal, one per other case.
+
+The owner recovery worker also has a standalone acceptance scenario using
+the same Events fixture, with delivery workers deliberately stopped:
+
+```sh
+cargo test --locked -p rustok-server --lib recovery_postgres_acceptance_owner_worker_without_event_delivery -- --ignored --test-threads=1
+```
+
+It checks aged pending recovery using the disabled sender and immediate
+cancellation of fresh pending work after tenant deactivation, without an
+SMTP attempt. The SMTP exchange budget is additionally bounded by the
+Auth attempt's exclusive abandoned-attempt horizon as well as original
+expiry; the final owner fence observation follows credential and Events
+admission. This is not a distributed SMTP fence or a takeover lease.
 
 These are source-authored acceptance candidates, not executed evidence.
 External relay and Events infrastructure setup, actual sink counts, Events-owned

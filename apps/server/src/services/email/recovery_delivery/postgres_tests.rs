@@ -307,23 +307,42 @@ fn controlled_smtp_settings() -> TestResult<(RustokSettings, String)> {
     Ok((settings, recipient))
 }
 
-async fn recover_until(
-    listener: &RecoveryEmailListener,
+// Start the production owner worker, owned and drained by the same host
+// lifecycle as the selected Events runtime. No manually driven recovery loop.
+fn start_owner_recovery(
+    ctx: &ServerRuntimeContext,
+    binding: RecoveryEmailListenerBinding,
+) -> TestResult<()> {
+    use crate::services::email::{RecoveryEmailWorkerHandle, spawn_recovery_email_worker};
+    use crate::services::stop_handle::StopHandle;
+    if ctx.shared_contains::<RecoveryEmailWorkerHandle>() {
+        return Err("owner recovery worker already started".into());
+    }
+    ctx.require_runtime_worker::<RecoveryEmailWorkerHandle>();
+    let stop = StopHandle::ensure(ctx);
+    ctx.shared_insert(spawn_recovery_email_worker(ctx.db_clone(), binding, stop.subscribe()));
+    Ok(())
+}
+
+async fn await_owner_recovery(
+    ctx: &ServerRuntimeContext,
     db: &DatabaseConnection,
     id: Uuid,
     expected: (&str, i32),
     budget: Duration,
 ) -> TestResult<()> {
+    use crate::services::email::RecoveryEmailWorkerHandle;
     tokio::time::timeout(budget, async {
-        let mut cursor = RecoveryEmailRecoveryCursor::default();
         loop {
+            if ctx.shared_map::<RecoveryEmailWorkerHandle, _>(RecoveryEmailWorkerHandle::is_finished) != Some(false) {
+                return Err("owner recovery worker is missing or stopped".into());
+            }
             if state(db, id).await? == (expected.0.to_owned(), expected.1) {
                 return Ok::<(), Box<dyn std::error::Error + Send + Sync>>(());
             }
-            listener.recover_one(&mut cursor).await?;
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            tokio::time::sleep(Duration::from_millis(200)).await;
         }
-    }).await.map_err(|_| "owner recovery did not reach the expected state before deadline")?
+    }).await.map_err(|_| "owner recovery worker did not reach the expected state before deadline")?
 }
 
 #[tokio::test]
@@ -348,7 +367,7 @@ async fn recovery_postgres_acceptance_smtp_faults_through_events() -> TestResult
             let observed = start_delivery(&ctx, binding.clone()).await?;
             await_delivery(&observed, user.tenant_id, id).await?;
             assert_eq!(state(&reader, id).await?, (expected.into(), 1));
-            let listener = RecoveryEmailListener::new(reader.clone(), binding);
+            let listener = RecoveryEmailListener::new(reader.clone(), binding.clone());
             listener.handle_contract(&duplicate_envelope(user.tenant_id, id)?).await?;
             assert_eq!(state(&reader, id).await?, (expected.into(), 1));
             if mode == "temporary_refusal" {
@@ -358,7 +377,8 @@ async fn recovery_postgres_acceptance_smtp_faults_through_events() -> TestResult
                     [id.into()],
                 )).await?.ok_or("missing retry schedule")?;
                 assert_eq!(row.try_get::<i64>("", "delay")?, 30);
-                recover_until(&listener, &reader, id, (expected, 2), Duration::from_secs(55)).await?;
+                start_owner_recovery(&ctx, binding)?;
+                await_owner_recovery(&ctx, &reader, id, (expected, 2), Duration::from_secs(55)).await?;
             } else {
                 let mut cursor = RecoveryEmailRecoveryCursor::default();
                 assert!(!listener.recover_one(&mut cursor).await?);
@@ -446,14 +466,50 @@ async fn recovery_postgres_acceptance_process_loss_after_smtp() -> TestResult<()
             let binding = recovery_email_listener_binding(
                 &ctx, crate::auth::test_auth_config("smtp-process-loss-acceptance-test".into()),
             );
-            let listener = RecoveryEmailListener::new(reader.clone(), binding.clone());
-            listener.handle_contract(&duplicate_envelope(user.tenant_id, id)?).await?;
-            recover_until(&listener, &reader, id, ("reconciliation_required", 1),
+            start_owner_recovery(&ctx, binding.clone())?;
+            await_owner_recovery(&ctx, &reader, id, ("reconciliation_required", 1),
                 Duration::from_secs(85)).await?;
-            // Reopen the selected Events route. A replay cannot resend.
+            // Reopen the selected Events route only after owner recovery.
+            // A transport replay cannot resend the quarantined attempt.
             let observed = start_delivery(&ctx, binding).await?;
             await_delivery(&observed, user.tenant_id, id).await?;
             assert_eq!(state(&reader, id).await?, ("reconciliation_required".into(), 1));
+            Ok(())
+        }).await
+    }).await
+}
+
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL and selected Events fixture"]
+async fn recovery_postgres_acceptance_owner_worker_without_event_delivery() -> TestResult<()> {
+    with_database(|writer, reader, _url| async move {
+        let user = subject(&writer, "recovery@example.test").await?;
+        let ctx = ServerRuntimeContext::new(writer.clone(), events_settings(RustokSettings::default())?);
+        with_events_acceptance_runtime(&ctx, || async {
+            // Events publication is real but delivery workers are deliberately
+            // stopped. The aged pending intent must be recovered by Auth.
+            let aged = admit(&ctx, &user, RecoveryEmailPurpose::PasswordReset).await?;
+            assert_eq!(state(&reader, aged).await?, ("pending".into(), 0));
+            let config = crate::auth::test_auth_config("recovery-owner-worker-acceptance".into());
+            let binding = recovery_email_listener_binding(&ctx, config);
+            start_owner_recovery(&ctx, binding)?;
+            await_owner_recovery(&ctx, &reader, aged, ("cancelled", 1),
+                Duration::from_secs(15)).await?;
+
+            // Fresh pending work is not due yet, but inactive tenants must
+            // cancel immediately without granting an SMTP attempt.
+            let mut fresh = request(&writer, &user, RecoveryEmailPurpose::EmailVerification).await?;
+            fresh.requested_at = rustok_auth::application_clock::admit_now(&writer).await?;
+            let events = crate::services::event_bus::transactional_event_bus_from_context(&ctx);
+            let id = admit_recovery_email_intent(&writer, &events, fresh).await?
+                .ok_or("fresh intent was not admitted")?;
+            assert_eq!(state(&reader, id).await?, ("pending".into(), 0));
+            writer.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres, "UPDATE tenants SET is_active = FALSE WHERE id = $1",
+                [user.tenant_id.into()],
+            )).await?;
+            await_owner_recovery(&ctx, &reader, id, ("cancelled", 0),
+                Duration::from_secs(15)).await?;
             Ok(())
         }).await
     }).await
