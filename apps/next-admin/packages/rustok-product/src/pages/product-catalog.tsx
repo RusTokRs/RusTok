@@ -1,6 +1,8 @@
 'use client';
 
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
+import { useCatalogRecovery } from '../ui/use-catalog-recovery';
+import type { ProductSession } from '../transport/editor-commands';
 import { useRouter } from 'next/navigation';
 import { Card, CardContent } from '@/shared/ui/shadcn/card';
 import { useAdminQuery } from '@/shared/hooks/use-admin-query';
@@ -26,7 +28,9 @@ export function ProductCatalog({ filter, locale, routeQuery, currentQuery }: {
   routeQuery: Record<string, string>;
   currentQuery: string;
 }) {
-  const { graphqlScope, loading } = useDashboardSessionScope();
+  const { scope, graphqlScope, loading } = useDashboardSessionScope();
+  const session = useMemo<ProductSession | null>(() => scope && graphqlScope
+    ? { ...graphqlScope, actorId: scope.actorId, locale } : null, [scope, graphqlScope, locale]);
   const router = useRouter();
   const { page, perPage, categoryId, attributeFilters, sortBy, sortDirection } = filter;
   const load = useCallback(async () => {
@@ -55,7 +59,24 @@ export function ProductCatalog({ filter, locale, routeQuery, currentQuery }: {
     ]);
     return { normalizedPage, result, categories, attributes, facets };
   }, [graphqlScope, filter, locale, page, perPage, attributeFilters]);
-  const { result } = useAdminQuery(load);
+  const { result, reload } = useAdminQuery(load);
+  const recovery = useCatalogRecovery(session, reload);
+  const recoveryPanel = (!recovery.ready || recovery.error || recovery.batch) ? (
+    <section aria-label='Catalog operation recovery' className='space-y-2 rounded border p-3 text-sm'>
+      {!recovery.ready && <p role='status'>Catalog write recovery is unavailable or loading.</p>}
+      {recovery.error && <p role='alert' className='text-destructive'>{recovery.error}</p>}
+      {!recovery.ready && session && <button type='button' onClick={recovery.restore} className='underline'>Retry loading recovery</button>}
+      {recovery.batch && <>
+        <h2 className='font-medium'>{{ ACTIVE: 'Publish products', DRAFT: 'Set products to draft', ARCHIVED: 'Archive products', DELETE: 'Delete products' }[recovery.batch.operation]}</h2>
+        <p role='status'>Confirmed: {recovery.batch.items.filter((item) => item.state === 'confirmed').length}; rejected: {recovery.batch.items.filter((item) => item.state === 'rejected').length}; pending: {recovery.batch.items.filter((item) => item.state === 'pending').length}</p>
+        {recovery.batch.items.some((item) => item.state === 'rejected') && <p className='break-all text-destructive'>Rejected Products: {recovery.batch.items.filter((item) => item.state === 'rejected').map((item) => item.id).join(', ')}</p>}
+        {recovery.batch.items.some((item) => item.state === 'pending') && <>
+          <details><summary>Remaining Products</summary><p className='break-all'>{recovery.batch.items.filter((item) => item.state === 'pending').map((item) => item.id).join(', ')}</p></details>
+          <button type='button' className='rounded border px-3 py-2' disabled={recovery.busy || !recovery.ready} onClick={() => void recovery.resume()}>Resume saved operation</button>
+        </>}
+      </>}
+    </section>
+  ) : null;
   const normalizedPage = result.status === 'ready' ? result.data.normalizedPage : page;
 
   useEffect(() => {
@@ -67,23 +88,27 @@ export function ProductCatalog({ filter, locale, routeQuery, currentQuery }: {
   }, [router, currentQuery, normalizedPage, page, perPage]);
 
   if (loading || result.status === 'loading' || normalizedPage !== page) {
-    return <p role='status'>Loading products…</p>;
+    return <>{recoveryPanel}<p role='status'>Loading products…</p></>;
   }
   if (result.status === 'error') {
     return (
-      <Card className='border-destructive/50'>
+      <>{recoveryPanel}<Card className='border-destructive/50'>
         <CardContent className='text-destructive py-6 text-sm' role='alert'>
           {graphqlScope ? 'Product catalog is temporarily unavailable.' : 'Sign in again to manage products.'}
         </CardContent>
-      </Card>
+      </Card></>
     );
   }
   const { result: products, categories, attributes, facets } = result.data;
   const filtersUnavailable = [categories, attributes, facets].some((state) => state?.status === 'rejected');
   return (
     <>
+      {recoveryPanel}
       {filtersUnavailable && <p role='alert'>Some catalog filters could not be loaded.</p>}
       <ProductTable
+        key={JSON.stringify([scope?.key, filter])}
+        writeBlocked={recovery.blocked}
+        onCatalogOperation={recovery.start}
         data={products.items}
         totalItems={products.total}
         categoryOptions={categories?.status === 'fulfilled' ? categories.value : []}

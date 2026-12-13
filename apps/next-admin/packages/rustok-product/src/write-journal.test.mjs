@@ -372,6 +372,8 @@ function browser(
       }
     },
     localStorage: {
+      get length() { return records.size; },
+      key: (index) => [...records.keys()][index] ?? null,
       getItem: (key) => records.get(key) ?? null,
       setItem: (key, value) => {
         records.set(key, value);
@@ -710,4 +712,22 @@ test('the variant lifecycle journal has its own URL intent and retains exact pen
   const next = browserProductVariantWriteJournal(testScope, productId, true);
   assert.notEqual(next.storageKey, journal.storageKey);
   assert.equal(next.read(), null);
+});
+
+test('a fresh editor intent cannot write over a pending sibling in another tab', async (t) => {
+  const { win, nav } = browser(t);
+  const first = browserProductWriteJournal(testScope, 'new');
+  let firstLock;
+  nav.locks.request = async (name, _options, work) => { firstLock = name; return work({}); };
+  await new ProductWriteAttempt(first).execute('save', save(), async () => unknown);
+  const originalLock = firstLock;
+  win.location.href = 'https://admin.example/dashboard/product/new';
+  const second = browserProductWriteJournal(testScope, 'new');
+  let calls = 0;
+  await new ProductWriteAttempt(second).execute('save', save(), async () => {
+    calls++; return confirmation('save');
+  });
+  assert.equal(firstLock, originalLock);
+  assert.equal(calls, 0);
+  assert.equal(second.read(), null);
 });

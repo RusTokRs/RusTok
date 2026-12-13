@@ -355,8 +355,9 @@ never authorize replay or initialize missing records. Explicit recovery of an
 existing attempt does not depend on the sibling admission fence. Authentication
 and exact predecessor checks run before terminal settlement; filter navigation
 may reattach only a matching persisted catalog marker. This is not cross-tab,
-cross-client, or server-side mutual exclusion. Next.js currently exposes status
-and deletion in the document editor, not equivalent grid bulk actions; feature
-parity for the grid remains open. The reference composition is not expanded.
+cross-client, or server-side mutual exclusion. The Next.js mounted grid now
+implements the matching status/delete batch recovery, with a separate browser
+storage format and same-origin Web Lock described in the Next package README.
+The reference composition is not expanded.
 Rust regressions and source guards are authored; compilation, tests, browser
 replay and gatekeeper remain unexecuted.

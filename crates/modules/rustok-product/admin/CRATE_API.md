@@ -166,5 +166,6 @@ original auth scope and predecessor; unknown outcomes stop the suffix. A batch
 is a sequence of independent owner commands, not a transaction. The shared
 journal's detached reads only fence new sibling operations in the same browser
 tab. The mounted editor reciprocally checks pending catalog targets. No cross-tab
-coordination or optimistic grid status/delete revision is added. Next.js grid
-bulk parity and runtime verification remain open.
+coordination or optimistic grid status/delete revision is added in Leptos.
+Next.js implements matching grid bulk recovery with same-origin tenant/actor
+Web Locks; Leptos/Next shared coordination and runtime verification remain open.
