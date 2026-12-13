@@ -441,3 +441,4 @@ app-dashboard-stats-unavailable = Статистика пользователе�
 app-dashboard-activity-unavailable = Не удалось загрузить последнюю активность.
 app-dashboard-retry = Повторить
 app-search-catalogUnavailable = Подсказки фильтров каталога недоступны. Ручной ввод фильтров работает.
+modules-moduleDisabledTitle = Модуль недоступен

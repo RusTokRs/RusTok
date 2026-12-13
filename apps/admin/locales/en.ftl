@@ -441,3 +441,4 @@ app-dashboard-stats-unavailable = User statistics are unavailable.
 app-dashboard-activity-unavailable = Recent activity could not be loaded.
 app-dashboard-retry = Try again
 app-search-catalogUnavailable = Catalog filter suggestions are unavailable. Manual filters still work.
+modules-moduleDisabledTitle = Module unavailable

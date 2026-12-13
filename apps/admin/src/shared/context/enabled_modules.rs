@@ -236,7 +236,7 @@ pub fn ModuleGuard(slug: &'static str, children: ChildrenFn) -> impl IntoView {
                 Some(modules) if modules.contains(slug) => children().into_any(),
                 Some(_) => view! {
                     <div class="rounded-xl border border-border bg-card p-6 text-card-foreground shadow-sm">
-                        <h3 class="text-lg font-semibold">{move || i18n.translate("modules.moduleNotFoundTitle")}</h3>
+                        <h3 class="text-lg font-semibold">{move || i18n.translate("modules.moduleDisabledTitle")}</h3>
                         <p class="mt-2 text-sm text-muted-foreground">
                             {move || i18n.translate("modules.moduleDisabled")}
                         </p>

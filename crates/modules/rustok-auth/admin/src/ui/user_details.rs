@@ -2,7 +2,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_router::hooks::{use_navigate, use_params};
 use leptos_router::params::Params;
-use leptos_ui_routing::mounted_href;
+use leptos_router::components::A;
 use rustok_api::{Permission, has_effective_permission};
 use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
 use rustok_ui_core::{AdminQueryKey, UiRouteContext, encode_ui_query_pairs};
@@ -464,9 +464,9 @@ pub fn UserDetails(
                 subtitle=t_local("users.detail.subtitle", "User details from GraphQL.")
                 eyebrow=t_local("app.nav.users", "Users")
                 actions=view! {
-                    <a href=mounted_href("/users") class="inline-flex h-9 items-center rounded-md border border-input px-3 text-sm hover:bg-accent">
+                    <A href="/users" attr:class="inline-flex h-9 items-center rounded-md border border-input px-3 text-sm hover:bg-accent">
                         {t_local("users.detail.back", "Back to users")}
-                    </a>
+                    </A>
                     <Suspense fallback=|| ()>
                     {move || (!is_editing.get() && delete_intent.with(Option::is_none))
                         .then(|| role_history_href.get()).flatten().map(|href| view! {
