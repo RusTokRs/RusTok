@@ -115,6 +115,8 @@ pub fn ForumTopicForkAdmin() -> impl IntoView {
         },
     );
 
+    let submit_reply_locale = replies_locale.clone();
+    let view_reply_locale = replies_locale.clone();
     let replies = Resource::new(
         move || {
             (
@@ -126,11 +128,12 @@ pub fn ForumTopicForkAdmin() -> impl IntoView {
         },
         move |(source_topic_id, token, tenant, locale)| async move {
             auth_scope.read(async move {
-                if source_topic_id.trim().is_empty() {
-                    Ok(ForumTopicForkReplyPage { items: Vec::new() })
+                let page = if source_topic_id.trim().is_empty() {
+                    ForumTopicForkReplyPage { items: Vec::new() }
                 } else {
-                    transport::fetch_topic_fork_replies(token, tenant, source_topic_id, locale).await
-                }
+                    transport::fetch_topic_fork_replies(token, tenant, source_topic_id.clone(), locale.clone()).await?
+                };
+                Ok((source_topic_id, locale, page))
             }).await
         },
     );
@@ -139,10 +142,14 @@ pub fn ForumTopicForkAdmin() -> impl IntoView {
         event.prevent_default();
         if !auth_scope.current() || busy.get_untracked() { return; }
         set_error.set(None);
-        let Some(Ok(reply_page)) = replies.get_untracked() else {
+        let Some(Ok((loaded_topic, loaded_locale, reply_page))) = replies.get_untracked() else {
             set_error.set(Some("Source replies are not available".to_string()));
             return;
         };
+        if loaded_topic != source_topic_id.get_untracked() || loaded_locale != submit_reply_locale {
+            set_error.set(Some("Source replies are not available".to_string()));
+            return;
+        }
         let current_identity = identity.get_untracked();
         let command = match build_forum_topic_fork_command(
             &current_identity,
@@ -214,10 +221,11 @@ pub fn ForumTopicForkAdmin() -> impl IntoView {
                                 view! {
                                     <label class="block space-y-2 text-sm font-medium text-foreground">
                                         <span class="block">{source_label.clone()}</span>
-                                        <select
+                                        <select disabled=move || busy.get()
                                             class="w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm"
                                             prop:value=move || source_topic_id.get()
                                             on:change=move |event| {
+                                        if !auth_scope.current() || busy.get_untracked() { return; }
                                                 let value = event_target_value(&event);
                                                 let selected_locale = option_items
                                                     .iter()
@@ -253,7 +261,7 @@ pub fn ForumTopicForkAdmin() -> impl IntoView {
                         <h2 class="text-sm font-semibold text-foreground">{root_label}</h2>
                         <Suspense fallback=move || view! { <div class="h-36 animate-pulse rounded-2xl bg-muted"></div> }>
                             {move || replies.get().map(|result| match result {
-                                Ok(page) if !page.items.is_empty() => view! {
+                                Ok((loaded_topic, loaded_locale, page)) if loaded_topic == source_topic_id.get() && loaded_locale == view_reply_locale && !page.items.is_empty() => view! {
                                     <div class="max-h-96 space-y-2 overflow-y-auto rounded-2xl border border-border p-3">
                                         {page.items.into_iter().map(|reply| {
                                             let reply_id = reply.id.clone();
@@ -262,12 +270,13 @@ pub fn ForumTopicForkAdmin() -> impl IntoView {
                                             let label = forum_topic_fork_reply_label(&reply);
                                             view! {
                                                 <label class="flex items-start gap-3 rounded-xl px-3 py-2 text-sm hover:bg-muted/50">
-                                                    <input
+                                                    <input disabled=move || busy.get()
                                                         class="mt-1"
                                                         type="radio"
                                                         name="forum-topic-fork-root"
                                                         prop:checked=move || root_reply_id.get() == checked_id
                                                         on:change=move |_| {
+                                        if !auth_scope.current() || busy.get_untracked() { return; }
                                                             set_root_reply_id.set(change_id.clone());
                                                             rotate_command_identity(
                                                                 set_identity,
@@ -295,13 +304,14 @@ pub fn ForumTopicForkAdmin() -> impl IntoView {
                     <div class="grid gap-5 md:grid-cols-2">
                         <label class="space-y-2 text-sm font-medium text-foreground">
                             <span class="block">{locale_label}</span>
-                            <input
+                            <input disabled=move || busy.get()
                                 class="w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm"
                                 maxlength=64
                                 dir="ltr"
                                 spellcheck="false"
                                 prop:value=move || target_locale.get()
                                 on:input=move |event| {
+                                        if !auth_scope.current() || busy.get_untracked() { return; }
                                     set_target_locale.set(event_target_value(&event));
                                     rotate_command_identity(set_identity, set_receipt, set_error, source_topic_id.get_untracked().as_str());
                                 }
@@ -309,13 +319,14 @@ pub fn ForumTopicForkAdmin() -> impl IntoView {
                         </label>
                         <label class="space-y-2 text-sm font-medium text-foreground">
                             <span class="block">{slug_label}</span>
-                            <input
+                            <input disabled=move || busy.get()
                                 class="w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm"
                                 maxlength=255
                                 dir="ltr"
                                 spellcheck="false"
                                 prop:value=move || target_slug.get()
                                 on:input=move |event| {
+                                        if !auth_scope.current() || busy.get_untracked() { return; }
                                     set_target_slug.set(event_target_value(&event));
                                     rotate_command_identity(set_identity, set_receipt, set_error, source_topic_id.get_untracked().as_str());
                                 }
@@ -325,13 +336,14 @@ pub fn ForumTopicForkAdmin() -> impl IntoView {
 
                     <label class="block space-y-2 text-sm font-medium text-foreground">
                         <span class="block">{target_title_label}</span>
-                        <input
+                        <input disabled=move || busy.get()
                             class="w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm"
                             maxlength=500
                             lang=move || forum_topic_fork_content_lang(target_locale.get().as_str())
                             dir="auto"
                             prop:value=move || target_title.get()
                             on:input=move |event| {
+                                        if !auth_scope.current() || busy.get_untracked() { return; }
                                 set_target_title.set(event_target_value(&event));
                                 rotate_command_identity(set_identity, set_receipt, set_error, source_topic_id.get_untracked().as_str());
                             }
@@ -340,7 +352,8 @@ pub fn ForumTopicForkAdmin() -> impl IntoView {
 
                     <label class="block space-y-2 text-sm font-medium text-foreground">
                         <span class="block">{reason_label}</span>
-                        <textarea class="min-h-28 w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm" maxlength=500 prop:value=move || reason.get() on:input=move |event| {
+                        <textarea disabled=move || busy.get() class="min-h-28 w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm" maxlength=500 prop:value=move || reason.get() on:input=move |event| {
+                                        if !auth_scope.current() || busy.get_untracked() { return; }
                             set_reason.set(event_target_value(&event));
                             rotate_command_identity(set_identity, set_receipt, set_error, source_topic_id.get_untracked().as_str());
                         }></textarea>

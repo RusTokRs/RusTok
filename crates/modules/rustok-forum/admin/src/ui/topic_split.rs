@@ -124,11 +124,12 @@ pub fn ForumTopicSplitAdmin() -> impl IntoView {
         },
         move |(source_topic_id, token, tenant, locale)| async move {
             auth_scope.read(async move {
-                if source_topic_id.trim().is_empty() {
-                    Ok(ForumTopicSplitReplyPage { items: Vec::new() })
+                let page = if source_topic_id.trim().is_empty() {
+                    ForumTopicSplitReplyPage { items: Vec::new() }
                 } else {
-                    transport::fetch_topic_split_replies(token, tenant, source_topic_id, locale).await
-                }
+                    transport::fetch_topic_split_replies(token, tenant, source_topic_id.clone(), locale.clone()).await?
+                };
+                Ok((source_topic_id, locale, page))
             }).await
         },
     );
@@ -138,10 +139,14 @@ pub fn ForumTopicSplitAdmin() -> impl IntoView {
         event.prevent_default();
         if !auth_scope.current() || busy.get_untracked() { return; }
         set_error.set(None);
-        let Some(Ok(reply_page)) = submit_replies.get_untracked() else {
+        let Some(Ok((loaded_topic, loaded_locale, reply_page))) = submit_replies.get_untracked() else {
             set_error.set(Some("Source replies are not available".to_string()));
             return;
         };
+        if loaded_topic != source_topic_id.get_untracked() || loaded_locale != target_locale.get_untracked() {
+            set_error.set(Some("Source replies are not available".to_string()));
+            return;
+        }
         let current_identity = identity.get_untracked();
         let command = match build_forum_topic_split_command(
             &current_identity,
@@ -212,10 +217,11 @@ pub fn ForumTopicSplitAdmin() -> impl IntoView {
                             Ok(items) => view! {
                                 <label class="block space-y-2 text-sm font-medium text-foreground">
                                     <span class="block">{source_label.clone()}</span>
-                                    <select
+                                    <select disabled=move || busy.get()
                                         class="w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm"
                                         prop:value=move || source_topic_id.get()
                                         on:change=move |event| {
+                                        if !auth_scope.current() || busy.get_untracked() { return; }
                                             let value = event_target_value(&event);
                                             set_source_topic_id.set(value.clone());
                                             set_selected_reply_ids.set(Vec::new());
@@ -244,7 +250,7 @@ pub fn ForumTopicSplitAdmin() -> impl IntoView {
                         <Suspense fallback=move || view! { <div class="h-36 animate-pulse rounded-2xl bg-muted"></div> }>
                             {let view_replies = replies;
                             move || view_replies.get().map(|result| match result {
-                                Ok(page) if !page.items.is_empty() => view! {
+                                Ok((loaded_topic, loaded_locale, page)) if loaded_topic == source_topic_id.get() && loaded_locale == target_locale.get() && !page.items.is_empty() => view! {
                                     <div class="max-h-96 space-y-2 overflow-y-auto rounded-2xl border border-border p-3">
                                         {page.items.into_iter().map(|reply| {
                                             let reply_id = reply.id.clone();
@@ -253,11 +259,12 @@ pub fn ForumTopicSplitAdmin() -> impl IntoView {
                                             let label = forum_topic_split_reply_label(&reply);
                                             view! {
                                                 <label class="flex items-start gap-3 rounded-xl px-3 py-2 text-sm hover:bg-muted/50">
-                                                    <input
+                                                    <input disabled=move || busy.get()
                                                         class="mt-1"
                                                         type="checkbox"
                                                         prop:checked=move || selected_reply_ids.get().iter().any(|value| value == &checked_id)
                                                         on:change=move |event| {
+                                        if !auth_scope.current() || busy.get_untracked() { return; }
                                                             let checked = event_target_checked(&event);
                                                             set_selected_reply_ids.update(|values| {
                                                                 values.retain(|value| value != &change_id);
@@ -291,13 +298,14 @@ pub fn ForumTopicSplitAdmin() -> impl IntoView {
                     <div class="grid gap-5 md:grid-cols-2">
                         <label class="space-y-2 text-sm font-medium text-foreground">
                             <span class="block">{locale_label}</span>
-                            <input
+                            <input disabled=move || busy.get()
                                 class="w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm"
                                 maxlength=64
                                 dir="ltr"
                                 spellcheck="false"
                                 prop:value=move || target_locale.get()
                                 on:input=move |event| {
+                                        if !auth_scope.current() || busy.get_untracked() { return; }
                                     set_target_locale.set(event_target_value(&event));
                                     rotate_command_identity(set_identity, set_receipt, set_error, source_topic_id.get_untracked().as_str());
                                 }
@@ -305,13 +313,14 @@ pub fn ForumTopicSplitAdmin() -> impl IntoView {
                         </label>
                         <label class="space-y-2 text-sm font-medium text-foreground">
                             <span class="block">{slug_label}</span>
-                            <input
+                            <input disabled=move || busy.get()
                                 class="w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm"
                                 maxlength=255
                                 dir="ltr"
                                 spellcheck="false"
                                 prop:value=move || target_slug.get()
                                 on:input=move |event| {
+                                        if !auth_scope.current() || busy.get_untracked() { return; }
                                     set_target_slug.set(event_target_value(&event));
                                     rotate_command_identity(set_identity, set_receipt, set_error, source_topic_id.get_untracked().as_str());
                                 }
@@ -321,13 +330,14 @@ pub fn ForumTopicSplitAdmin() -> impl IntoView {
 
                     <label class="block space-y-2 text-sm font-medium text-foreground">
                         <span class="block">{target_title_label}</span>
-                        <input
+                        <input disabled=move || busy.get()
                             class="w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm"
                             maxlength=500
                             lang=move || forum_topic_split_content_lang(target_locale.get().as_str())
                             dir="auto"
                             prop:value=move || target_title.get()
                             on:input=move |event| {
+                                        if !auth_scope.current() || busy.get_untracked() { return; }
                                 set_target_title.set(event_target_value(&event));
                                 rotate_command_identity(set_identity, set_receipt, set_error, source_topic_id.get_untracked().as_str());
                             }
@@ -336,7 +346,8 @@ pub fn ForumTopicSplitAdmin() -> impl IntoView {
 
                     <label class="block space-y-2 text-sm font-medium text-foreground">
                         <span class="block">{reason_label}</span>
-                        <textarea class="min-h-28 w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm" maxlength=500 prop:value=move || reason.get() on:input=move |event| {
+                        <textarea disabled=move || busy.get() class="min-h-28 w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm" maxlength=500 prop:value=move || reason.get() on:input=move |event| {
+                                        if !auth_scope.current() || busy.get_untracked() { return; }
                             set_reason.set(event_target_value(&event));
                             rotate_command_identity(set_identity, set_receipt, set_error, source_topic_id.get_untracked().as_str());
                         }></textarea>

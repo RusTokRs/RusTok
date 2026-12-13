@@ -189,10 +189,11 @@ pub fn ForumTopicReplyRangeAdmin() -> impl IntoView {
                                     <div class="grid gap-5 md:grid-cols-2">
                                         <label class="space-y-2 text-sm font-medium text-foreground">
                                             <span class="block">{source_label.clone()}</span>
-                                            <select
+                                            <select disabled=move || busy.get()
                                                 class="w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm"
                                                 prop:value=move || source_topic_id.get()
                                                 on:change=move |event| {
+                                        if busy.get_untracked() || !auth_scope.current() { return; }
                                                     let value = event_target_value(&event);
                                                     set_source_topic_id.set(value.clone());
                                                     if target_topic_id.get_untracked() == value {
@@ -215,10 +216,11 @@ pub fn ForumTopicReplyRangeAdmin() -> impl IntoView {
                                         </label>
                                         <label class="space-y-2 text-sm font-medium text-foreground">
                                             <span class="block">{target_label.clone()}</span>
-                                            <select
+                                            <select disabled=move || busy.get()
                                                 class="w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm"
                                                 prop:value=move || target_topic_id.get()
                                                 on:change=move |event| {
+                                        if busy.get_untracked() || !auth_scope.current() { return; }
                                                     set_target_topic_id.set(event_target_value(&event));
                                                     rotate_command_identity(
                                                         set_identity,
@@ -255,13 +257,14 @@ pub fn ForumTopicReplyRangeAdmin() -> impl IntoView {
                     <div class="grid gap-5 md:grid-cols-2">
                         <label class="space-y-2 text-sm font-medium text-foreground">
                             <span class="block">{start_label}</span>
-                            <input
+                            <input disabled=move || busy.get()
                                 class="w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm"
                                 type="number"
                                 min="1"
                                 step="1"
                                 prop:value=move || start_position.get()
                                 on:input=move |event| {
+                                        if busy.get_untracked() || !auth_scope.current() { return; }
                                     set_start_position.set(event_target_value(&event));
                                     rotate_command_identity(set_identity, set_receipt, set_error, source_topic_id.get_untracked().as_str());
                                 }
@@ -269,13 +272,14 @@ pub fn ForumTopicReplyRangeAdmin() -> impl IntoView {
                         </label>
                         <label class="space-y-2 text-sm font-medium text-foreground">
                             <span class="block">{end_label}</span>
-                            <input
+                            <input disabled=move || busy.get()
                                 class="w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm"
                                 type="number"
                                 min="1"
                                 step="1"
                                 prop:value=move || end_position.get()
                                 on:input=move |event| {
+                                        if busy.get_untracked() || !auth_scope.current() { return; }
                                     set_end_position.set(event_target_value(&event));
                                     rotate_command_identity(set_identity, set_receipt, set_error, source_topic_id.get_untracked().as_str());
                                 }
@@ -285,11 +289,12 @@ pub fn ForumTopicReplyRangeAdmin() -> impl IntoView {
 
                     <label class="block space-y-2 text-sm font-medium text-foreground">
                         <span class="block">{reason_label}</span>
-                        <textarea
+                        <textarea disabled=move || busy.get()
                             class="min-h-28 w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm"
                             maxlength=500
                             prop:value=move || reason.get()
                             on:input=move |event| {
+                                        if busy.get_untracked() || !auth_scope.current() { return; }
                                 set_reason.set(event_target_value(&event));
                                 rotate_command_identity(set_identity, set_receipt, set_error, source_topic_id.get_untracked().as_str());
                             }

@@ -26,8 +26,8 @@ use crate::core::{
     forum_admin_sidebar_category_class, forum_admin_sidebar_copy_labels,
     forum_admin_status_badge_class, forum_admin_tag_chips, forum_admin_title_envelope_view_model,
     forum_admin_topic_form_labels, forum_admin_topic_stream_labels,
-    forum_admin_topic_tag_count_label, forum_admin_transport_error_message, item_busy,
-    reply_card_view_model, result_item_count, selected_category_filter_label, selected_query_id,
+    forum_admin_topic_tag_count_label, forum_admin_transport_error_message,
+    reply_card_view_model, result_item_count, route_selection_pending, selected_category_filter_label, selected_query_id,
     toggle_topic_quote_removal, topic_card_view_model, topic_category_filter,
 };
 use crate::i18n::t;
@@ -377,7 +377,7 @@ pub fn ForumAdmin() -> impl IntoView {
     );
 
     let edit_category = Callback::new(move |category_id: String| {
-        if !auth_scope.current() { return; }
+        if !auth_scope.current() || busy_key.get_untracked().is_some() { return; }
         let token_value = token.get_untracked();
         let tenant_value = tenant.get_untracked();
         let locale = category_locale.get_untracked();
@@ -389,9 +389,12 @@ pub fn ForumAdmin() -> impl IntoView {
             Some(category_id.as_str()),
         )));
         auth_scope.spawn(async move {
-            match transport::fetch_category(token_value, tenant_value, category_id.clone(), locale)
-                .await
-            {
+            let result = transport::fetch_category(token_value, tenant_value, category_id.clone(), locale).await;
+            if selected_query_id(selected_category_query.get_untracked()).as_deref() != Some(category_id.as_str()) {
+                set_busy_key.set(None);
+                return;
+            }
+            match result {
                 Ok(category) => {
                     let form = CategoryFormSnapshot::from_detail(&category);
                     set_category_locale_input.set(form.locale.clone());
@@ -431,7 +434,7 @@ pub fn ForumAdmin() -> impl IntoView {
     });
 
     let edit_topic = Callback::new(move |topic_id: String| {
-        if !auth_scope.current() { return; }
+        if !auth_scope.current() || busy_key.get_untracked().is_some() { return; }
         let token_value = token.get_untracked();
         let tenant_value = tenant.get_untracked();
         let locale = topic_locale.get_untracked();
@@ -443,8 +446,12 @@ pub fn ForumAdmin() -> impl IntoView {
             Some(topic_id.as_str()),
         )));
         auth_scope.spawn(async move {
-            match transport::fetch_topic(token_value, tenant_value, topic_id.clone(), locale).await
-            {
+            let result = transport::fetch_topic(token_value, tenant_value, topic_id.clone(), locale).await;
+            if selected_query_id(selected_topic_query.get_untracked()).as_deref() != Some(topic_id.as_str()) {
+                set_busy_key.set(None);
+                return;
+            }
+            match result {
                 Ok(topic) => {
                     let form = TopicFormSnapshot::from_detail(&topic);
                     set_topic_locale_input.set(form.locale.clone());
@@ -489,7 +496,7 @@ pub fn ForumAdmin() -> impl IntoView {
     let category_switch_dirty_error = locale_switch_dirty_error.clone();
     let category_switch_invalid_error = locale_switch_invalid_error.clone();
     let switch_category_locale = Callback::new(move |requested_locale: String| {
-        if !auth_scope.current() { return; }
+        if !auth_scope.current() || busy_key.get_untracked().is_some() { return; }
         let active_locale = category_locale.get_untracked();
         let current = CategoryFormSnapshot {
             editing_id: editing_category_id.get_untracked(),
@@ -603,7 +610,7 @@ pub fn ForumAdmin() -> impl IntoView {
     let topic_switch_invalid_error = locale_switch_invalid_error;
     let topic_switch_reply_error = locale_switch_reply_error.clone();
     let switch_topic_locale = Callback::new(move |requested_locale: String| {
-        if !auth_scope.current() { return; }
+        if !auth_scope.current() || busy_key.get_untracked().is_some() { return; }
         let active_locale = topic_locale.get_untracked();
         let current = TopicFormSnapshot {
             editing_id: editing_topic_id.get_untracked(),
@@ -730,8 +737,16 @@ pub fn ForumAdmin() -> impl IntoView {
 
     let initial_edit_category = edit_category;
     let initial_edit_topic = edit_topic;
-    Effect::new(
-        move |_| match selected_query_id(selected_category_query.get()) {
+    let handled_category = StoredValue::new(None::<Option<String>>);
+    let handled_topic = StoredValue::new(None::<Option<String>>);
+    Effect::new(move |_| {
+        if !is_categories_page { return; }
+        let selected = selected_query_id(selected_category_query.get());
+        if !route_selection_pending(handled_category.get_value().as_ref(), &selected, busy_key.get().is_some()) {
+            return;
+        }
+        handled_category.set_value(Some(selected.clone()));
+        match selected {
             Some(category_id) => initial_edit_category.run(category_id),
             None => {
                 set_category_locale_input.set(category_locale.get_untracked());
@@ -746,10 +761,19 @@ pub fn ForumAdmin() -> impl IntoView {
                     set_category_moderated,
                 );
             }
-        },
-    );
-    Effect::new(
-        move |_| match selected_query_id(selected_topic_query.get()) {
+        }
+    });
+    Effect::new(move |_| {
+        if is_categories_page { return; }
+        let selected = selected_query_id(selected_topic_query.get());
+        if !route_selection_pending(handled_topic.get_value().as_ref(), &selected, busy_key.get().is_some()) {
+            return;
+        }
+        handled_topic.set_value(Some(selected.clone()));
+        if editing_topic_id.get_untracked() != selected {
+            set_reply_body.set(RichTextDocument::empty());
+        }
+        match selected {
             Some(topic_id) => initial_edit_topic.run(topic_id),
             None => {
                 set_topic_locale_input.set(topic_locale.get_untracked());
@@ -765,8 +789,8 @@ pub fn ForumAdmin() -> impl IntoView {
                     set_topic_tags,
                 );
             }
-        },
-    );
+        }
+    });
 
     let category_query_writer = query_writer.clone();
     let topic_query_writer = query_writer.clone();
@@ -810,6 +834,7 @@ pub fn ForumAdmin() -> impl IntoView {
         let token_value = token.get_untracked();
         let tenant_value = tenant.get_untracked();
         let editing_id = form.editing_id.clone();
+        let submitted_selection = selected_query_id(selected_category_query.get_untracked());
         let save_category_error = save_category_error.clone();
         set_busy_key.set(Some(forum_admin_busy_key(
             ForumAdminBusySurface::Category,
@@ -839,10 +864,12 @@ pub fn ForumAdmin() -> impl IntoView {
                         form,
                     );
                     set_refresh_nonce.update(|value| *value += 1);
-                    category_query_writer.apply_query_intent(forum_admin_saved_query_intent(
+                    if selected_query_id(selected_category_query.get_untracked()) == submitted_selection {
+                        category_query_writer.apply_query_intent(forum_admin_saved_query_intent(
                         ForumAdminQuerySurface::Category,
-                        category_id,
-                    ));
+                            category_id,
+                        ));
+                    }
                 }
                 Err(err) => set_error.set(Some(forum_admin_transport_error_message(
                     save_category_error.as_str(),
@@ -892,6 +919,7 @@ pub fn ForumAdmin() -> impl IntoView {
         let token_value = token.get_untracked();
         let tenant_value = tenant.get_untracked();
         let editing_id = form.editing_id.clone();
+        let submitted_selection = selected_query_id(selected_topic_query.get_untracked());
         let save_topic_error = save_topic_error.clone();
         set_busy_key.set(Some(forum_admin_busy_key(
             ForumAdminBusySurface::Topic,
@@ -922,10 +950,12 @@ pub fn ForumAdmin() -> impl IntoView {
                         form,
                     );
                     set_refresh_nonce.update(|value| *value += 1);
-                    topic_query_writer.apply_query_intent(forum_admin_saved_query_intent(
+                    if selected_query_id(selected_topic_query.get_untracked()) == submitted_selection {
+                        topic_query_writer.apply_query_intent(forum_admin_saved_query_intent(
                         ForumAdminQuerySurface::Topic,
-                        topic_id,
-                    ));
+                            topic_id,
+                        ));
+                    }
                 }
                 Err(err) => set_error.set(Some(forum_admin_transport_error_message(
                     save_topic_error.as_str(),
@@ -986,7 +1016,7 @@ pub fn ForumAdmin() -> impl IntoView {
 
     let delete_category_query_writer = query_writer.clone();
     let delete_category = Callback::new(move |category_id: String| {
-        if !auth_scope.current() { return; }
+        if !auth_scope.current() || busy_key.get_untracked().is_some() { return; }
         let token_value = token.get_untracked();
         let tenant_value = tenant.get_untracked();
         let delete_category_error = delete_category_error.clone();
@@ -1005,7 +1035,9 @@ pub fn ForumAdmin() -> impl IntoView {
                         editing_category_id.get_untracked().as_deref(),
                         category_id.as_str(),
                     );
-                    if let Some(intent) = outcome.route_query_intent {
+                    if let Some(intent) = outcome.route_query_intent
+                        && selected_query_id(selected_category_query.get_untracked()).as_deref() == Some(category_id.as_str())
+                    {
                         delete_category_query_writer.apply_query_intent(intent);
                     }
                     if outcome.should_clear_form {
@@ -1036,7 +1068,7 @@ pub fn ForumAdmin() -> impl IntoView {
 
     let delete_topic_query_writer = query_writer.clone();
     let delete_topic = Callback::new(move |topic_id: String| {
-        if !auth_scope.current() { return; }
+        if !auth_scope.current() || busy_key.get_untracked().is_some() { return; }
         let token_value = token.get_untracked();
         let tenant_value = tenant.get_untracked();
         let delete_topic_error = delete_topic_error.clone();
@@ -1055,10 +1087,13 @@ pub fn ForumAdmin() -> impl IntoView {
                         editing_topic_id.get_untracked().as_deref(),
                         topic_id.as_str(),
                     );
-                    if let Some(intent) = outcome.route_query_intent {
+                    if let Some(intent) = outcome.route_query_intent
+                        && selected_query_id(selected_topic_query.get_untracked()).as_deref() == Some(topic_id.as_str())
+                    {
                         delete_topic_query_writer.apply_query_intent(intent);
                     }
                     if outcome.should_clear_form {
+                        set_reply_body.set(RichTextDocument::empty());
                         set_topic_locale_input.set(topic_locale.get_untracked());
                         clear_topic_form(
                             set_editing_topic_id,
@@ -1086,7 +1121,7 @@ pub fn ForumAdmin() -> impl IntoView {
     });
 
     let restore_topic = Callback::new(move |topic_id: String| {
-        if !auth_scope.current() { return; }
+        if !auth_scope.current() || busy_key.get_untracked().is_some() { return; }
         let token_value = token.get_untracked();
         let tenant_value = tenant.get_untracked();
         let restore_topic_error = restore_topic_error.clone();
@@ -1109,7 +1144,7 @@ pub fn ForumAdmin() -> impl IntoView {
     });
 
     let restore_reply = Callback::new(move |reply_id: String| {
-        if !auth_scope.current() { return; }
+        if !auth_scope.current() || busy_key.get_untracked().is_some() { return; }
         let token_value = token.get_untracked();
         let tenant_value = tenant.get_untracked();
         let restore_reply_error = restore_reply_error.clone();
@@ -1132,7 +1167,7 @@ pub fn ForumAdmin() -> impl IntoView {
     });
 
     let pin_topic = Callback::new(move |(topic_id, pinned): (String, bool)| {
-        if !auth_scope.current() { return; }
+        if !auth_scope.current() || busy_key.get_untracked().is_some() { return; }
         let token_value = token.get_untracked();
         let tenant_value = tenant.get_untracked();
         let pin_topic_error = pin_topic_error.clone();
@@ -1155,7 +1190,7 @@ pub fn ForumAdmin() -> impl IntoView {
     });
 
     let lock_topic = Callback::new(move |(topic_id, locked): (String, bool)| {
-        if !auth_scope.current() { return; }
+        if !auth_scope.current() || busy_key.get_untracked().is_some() { return; }
         let token_value = token.get_untracked();
         let tenant_value = tenant.get_untracked();
         let lock_topic_error = lock_topic_error.clone();
@@ -1178,7 +1213,7 @@ pub fn ForumAdmin() -> impl IntoView {
     });
 
     let toggle_close_topic = Callback::new(move |(topic_id, should_close): (String, bool)| {
-        if !auth_scope.current() { return; }
+        if !auth_scope.current() || busy_key.get_untracked().is_some() { return; }
         let token_value = token.get_untracked();
         let tenant_value = tenant.get_untracked();
         let close_topic_error = close_topic_error.clone();
@@ -1206,7 +1241,7 @@ pub fn ForumAdmin() -> impl IntoView {
     });
 
     let delete_reply = Callback::new(move |reply_id: String| {
-        if !auth_scope.current() { return; }
+        if !auth_scope.current() || busy_key.get_untracked().is_some() { return; }
         let token_value = token.get_untracked();
         let tenant_value = tenant.get_untracked();
         let delete_reply_error = delete_reply_error.clone();
@@ -1229,7 +1264,7 @@ pub fn ForumAdmin() -> impl IntoView {
     });
 
     let approve_reply = Callback::new(move |(reply_id, topic_id): (String, String)| {
-        if !auth_scope.current() { return; }
+        if !auth_scope.current() || busy_key.get_untracked().is_some() { return; }
         let token_value = token.get_untracked();
         let tenant_value = tenant.get_untracked();
         let approve_reply_error = approve_reply_error.clone();
@@ -1252,7 +1287,7 @@ pub fn ForumAdmin() -> impl IntoView {
     });
 
     let reject_reply = Callback::new(move |(reply_id, topic_id): (String, String)| {
-        if !auth_scope.current() { return; }
+        if !auth_scope.current() || busy_key.get_untracked().is_some() { return; }
         let token_value = token.get_untracked();
         let tenant_value = tenant.get_untracked();
         let reject_reply_error = reject_reply_error.clone();
@@ -1282,18 +1317,21 @@ pub fn ForumAdmin() -> impl IntoView {
     let reset_category_query_writer = query_writer.clone();
     let reset_topic_query_writer = query_writer.clone();
     let open_category = Callback::new(move |category_id: String| {
+        if !auth_scope.current() || busy_key.get_untracked().is_some() { return; }
         open_category_query_writer.apply_query_intent(forum_admin_open_query_intent(
             ForumAdminQuerySurface::Category,
             category_id,
         ));
     });
     let open_topic = Callback::new(move |topic_id: String| {
+        if !auth_scope.current() || busy_key.get_untracked().is_some() { return; }
         open_topic_query_writer.apply_query_intent(forum_admin_open_query_intent(
             ForumAdminQuerySurface::Topic,
             topic_id,
         ));
     });
     let reset_category = Callback::new(move |_| {
+        if !auth_scope.current() || busy_key.get_untracked().is_some() { return; }
         reset_category_query_writer.apply_query_intent(forum_admin_reset_query_intent(
             ForumAdminQuerySurface::Category,
         ));
@@ -1310,6 +1348,8 @@ pub fn ForumAdmin() -> impl IntoView {
         );
     });
     let reset_topic = Callback::new(move |_| {
+        if !auth_scope.current() || busy_key.get_untracked().is_some() { return; }
+        set_reply_body.set(RichTextDocument::empty());
         reset_topic_query_writer.apply_query_intent(forum_admin_reset_query_intent(
             ForumAdminQuerySurface::Topic,
         ));
@@ -1374,7 +1414,10 @@ pub fn ForumAdmin() -> impl IntoView {
                     <CategoriesPage
                         categories=categories
                         set_refresh_nonce=set_refresh_nonce
+                        auth_scope=auth_scope
                         busy_key=busy_key
+                        set_busy_key=set_busy_key
+                        set_error=set_error
                         editing_id=editing_category_id
                         locale=category_locale
                         locale_input=category_locale_input
@@ -1638,7 +1681,10 @@ fn StaticChip(label: String) -> impl IntoView {
 fn CategoriesPage(
     categories: Resource<Result<Vec<CategoryListItem>, String>>,
     set_refresh_nonce: WriteSignal<u64>,
+    auth_scope: ForumAdminScope,
     busy_key: ReadSignal<Option<String>>,
+    set_busy_key: WriteSignal<Option<String>>,
+    set_error: WriteSignal<Option<String>>,
     editing_id: ReadSignal<Option<String>>,
     locale: ReadSignal<String>,
     locale_input: ReadSignal<String>,
@@ -1855,6 +1901,7 @@ fn CategoriesPage(
                         <button
                             type="button"
                             class="rounded-full border border-border bg-background px-4 py-2 text-sm font-medium text-foreground transition hover:bg-muted"
+                            disabled=move || busy_key.get().is_some()
                             on:click=move |_| on_reset.run(())
                         >
                             {matrix_labels.new_category_label.clone()}
@@ -1869,7 +1916,10 @@ fn CategoriesPage(
                       <CategoryDndGrid
                           items=items
                           editing_id=editing_id.get()
-                          busy_key=busy_key.get()
+                          auth_scope=auth_scope
+                          busy_key=busy_key
+                          set_busy_key=set_busy_key
+                          set_error=set_error
                           on_edit=on_edit
                           on_delete=on_delete
                           set_refresh_nonce=set_refresh_nonce
@@ -1921,6 +1971,7 @@ fn CategoriesPage(
                         })}
                 </div>
                 <form class="mt-6 space-y-4" lang=move || locale.get() on:submit=on_submit>
+                    <fieldset class="space-y-4" disabled=move || busy_key.get().is_some()>
                     <FieldShell label=category_form_labels.locale_label.clone() hint=category_form_labels.locale_hint.clone()>
                         <div class="flex gap-2">
                             <input
@@ -2024,11 +2075,14 @@ fn CategoriesPage(
                         <button
                             type="button"
                             class="rounded-full border border-border px-5 py-2.5 text-sm font-medium transition hover:bg-muted"
+                            disabled=move || busy_key.get().is_some()
                             on:click=move |_| on_reset.run(())
                         >
                             {category_form_labels.reset_label.clone()}
                         </button>
                     </div>
+                
+                    </fieldset>
                 </form>
 
                 <div class="mt-6">
@@ -2375,6 +2429,7 @@ fn TopicsPage(
                         <button
                             type="button"
                             class="rounded-full border border-border bg-background px-4 py-2 text-sm font-medium transition hover:bg-muted"
+                            disabled=move || busy_key.get().is_some()
                             on:click=move |_| on_reset.run(())
                         >
                             {topic_stream_labels.new_topic_label.clone()}
@@ -2528,6 +2583,7 @@ fn TopicsPage(
                     }}
 
                     <form class="mt-6 space-y-4" lang=move || locale.get() on:submit=on_submit>
+                    <fieldset class="space-y-4" disabled=move || busy_key.get().is_some()>
                         <FieldShell label=topic_form_labels.locale_label.clone() hint=topic_form_labels.locale_hint.clone()>
                             <div class="flex gap-2">
                                 <input
@@ -2699,12 +2755,15 @@ fn TopicsPage(
                             <button
                                 type="button"
                                 class="rounded-full border border-border px-5 py-2.5 text-sm font-medium transition hover:bg-muted"
-                                on:click=move |_| on_reset.run(())
+                                disabled=move || busy_key.get().is_some()
+                            on:click=move |_| on_reset.run(())
                             >
                                 {topic_form_labels.reset_label.clone()}
                             </button>
                         </div>
-                    </form>
+                    
+                    </fieldset>
+                </form>
                 </section>
 
                 <section class="rounded-[1.75rem] border border-border bg-card p-6 shadow-sm">
@@ -2743,7 +2802,10 @@ fn TopicsPage(
                     })}
                     <Suspense fallback=move || view! { <div class="mt-6 h-40 animate-pulse rounded-[1.5rem] bg-muted"></div> }>
                         {move || replies.get().map(|result| render_reply_stack(
-                            result,
+                            result.map(|items| {
+                                let active = editing_id.get();
+                                items.into_iter().filter(|item| active.as_deref() == Some(item.topic_id.as_str())).collect()
+                            }),
                             busy_key.get(),
                             on_delete_reply,
                             on_restore_reply,
@@ -2858,8 +2920,8 @@ fn render_category_grid(
                                     })}
                                 </div>
                                 <div class="mt-5 flex flex-wrap gap-2">
-                                    <button type="button" class=forum_admin_action_button_class(ForumAdminActionButtonKind::Action) on:click={ let item_id = item_id.clone(); move |_| on_edit.run(item_id.clone()) } disabled=vm.is_busy>{vm.action_label.clone()}</button>
-                                    <button type="button" class=forum_admin_action_button_class(ForumAdminActionButtonKind::Delete) on:click={ let item_id = item_id.clone(); move |_| on_delete.run(item_id.clone()) } disabled=vm.is_busy>{delete_label.clone()}</button>
+                                    <button type="button" class=forum_admin_action_button_class(ForumAdminActionButtonKind::Action) on:click={ let item_id = item_id.clone(); move |_| on_edit.run(item_id.clone()) } disabled=busy_key.is_some()>{vm.action_label.clone()}</button>
+                                    <button type="button" class=forum_admin_action_button_class(ForumAdminActionButtonKind::Delete) on:click={ let item_id = item_id.clone(); move |_| on_delete.run(item_id.clone()) } disabled=busy_key.is_some()>{delete_label.clone()}</button>
                                 </div>
                             </div>
                         </article>
@@ -3006,7 +3068,7 @@ fn render_topic_feed(
                                             type="button"
                                             class=forum_admin_action_button_class(ForumAdminActionButtonKind::Action)
                                             on:click={ let item_id = item_id.clone(); move |_| on_restore.run(item_id.clone()) }
-                                            disabled=vm.is_busy
+                                            disabled=busy_key.is_some()
                                         >
                                             {restore_label.clone()}
                                         </button>
@@ -3017,7 +3079,7 @@ fn render_topic_feed(
                                             type="button"
                                             class=forum_admin_action_button_class(ForumAdminActionButtonKind::Action)
                                             on:click={ let item_id = item_id.clone(); move |_| on_edit.run(item_id.clone()) }
-                                            disabled=vm.is_busy
+                                            disabled=busy_key.is_some()
                                         >
                                             {vm.action_label.clone()}
                                         </button>
@@ -3025,7 +3087,7 @@ fn render_topic_feed(
                                             type="button"
                                             class=forum_admin_action_button_class(ForumAdminActionButtonKind::Action)
                                             on:click={ let item_id = item_id.clone(); let pinned = item.is_pinned; move |_| on_pin.run((item_id.clone(), !pinned)) }
-                                            disabled=vm.is_busy
+                                            disabled=busy_key.is_some()
                                         >
                                             {if item.is_pinned { unpin_label.clone() } else { pin_label.clone() }}
                                         </button>
@@ -3033,7 +3095,7 @@ fn render_topic_feed(
                                             type="button"
                                             class=forum_admin_action_button_class(ForumAdminActionButtonKind::Action)
                                             on:click={ let item_id = item_id.clone(); let locked = item.is_locked; move |_| on_lock.run((item_id.clone(), !locked)) }
-                                            disabled=vm.is_busy
+                                            disabled=busy_key.is_some()
                                         >
                                             {if item.is_locked { unlock_label.clone() } else { lock_label.clone() }}
                                         </button>
@@ -3052,7 +3114,7 @@ fn render_topic_feed(
                                                     }
                                                 }
                                             }
-                                            disabled=vm.is_busy
+                                            disabled=busy_key.is_some()
                                         >
                                             {if item.status == "pending" { approve_label.clone() } else if item.status == "closed" { reopen_label.clone() } else { close_label.clone() }}
                                         </button>
@@ -3060,7 +3122,7 @@ fn render_topic_feed(
                                             type="button"
                                             class=forum_admin_action_button_class(ForumAdminActionButtonKind::Delete)
                                             on:click={ let item_id = item_id.clone(); move |_| on_delete.run(item_id.clone()) }
-                                            disabled=vm.is_busy
+                                            disabled=busy_key.is_some()
                                         >
                                             {delete_label.clone()}
                                         </button>
@@ -3103,7 +3165,7 @@ fn render_reply_stack(
                     let content_lang = forum_admin_content_lang(vm.effective_locale.as_str());
                     let item_id = item.id.clone();
                     let topic_id = item.topic_id.clone();
-                    let is_busy = item_busy(busy_key.as_deref(), item.id.as_str());
+                    let is_busy = busy_key.is_some();
                     let is_pending = item.status == "pending";
                     let is_approved = item.status == "approved";
                     view! {

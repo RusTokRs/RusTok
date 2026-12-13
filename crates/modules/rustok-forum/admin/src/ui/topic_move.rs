@@ -177,10 +177,11 @@ pub fn ForumTopicMoveAdmin() -> impl IntoView {
                                     <div class="space-y-6">
                                         <label class="space-y-2 text-sm font-medium text-foreground">
                                             <span class="block">{topic_label.clone()}</span>
-                                            <select
+                                            <select disabled=move || busy.get()
                                                 class="w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm"
                                                 prop:value=move || topic_id.get()
                                                 on:change=move |event| {
+                                        if busy.get_untracked() || !auth_scope.current() { return; }
                                                     let value = event_target_value(&event);
                                                     set_topic_id.set(value.clone());
                                                     set_operation_id.set(new_forum_topic_move_operation_id(
@@ -200,10 +201,11 @@ pub fn ForumTopicMoveAdmin() -> impl IntoView {
                                         </label>
                                         <label class="space-y-2 text-sm font-medium text-foreground">
                                             <span class="block">{category_label.clone()}</span>
-                                            <select
+                                            <select disabled=move || busy.get()
                                                 class="w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm"
                                                 prop:value=move || target_category_id.get()
                                                 on:change=move |event| {
+                                        if busy.get_untracked() || !auth_scope.current() { return; }
                                                     let value = event_target_value(&event);
                                                     set_target_category_id.set(value.clone());
                                                     set_operation_id.set(new_forum_topic_move_operation_id(
@@ -223,11 +225,12 @@ pub fn ForumTopicMoveAdmin() -> impl IntoView {
                                         </label>
                                         <label class="space-y-2 text-sm font-medium text-foreground">
                                             <span class="block">{reason_label.clone()}</span>
-                                            <textarea
+                                            <textarea disabled=move || busy.get()
                                                 class="min-h-28 w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm"
                                                 maxlength=500
                                                 prop:value=move || reason.get()
                                                 on:input=move |event| {
+                                        if busy.get_untracked() || !auth_scope.current() { return; }
                                                     set_reason.set(event_target_value(&event));
                                                     set_operation_id.set(new_forum_topic_move_operation_id(
                                                         topic_id.get_untracked().as_str(),

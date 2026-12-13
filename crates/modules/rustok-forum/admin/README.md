@@ -101,7 +101,29 @@ continuations cannot update forms, refresh data or write route state. This is
 client lifecycle fencing, not a rollback guarantee for a request already
 committed on the server or a replacement for owner permission checks.
 
+## Admin mutation and route integrity
+
+The category/topic workspace uses one busy key across editor loads, saves, reply
+creation, moderation and category drag/drop or subtree lifecycle commands.
+Controls cannot submit a competing command or change its draft while busy.
+Tree operations retain the workspace-owned completion and error state across
+grid rerenders. Route selection changes are deferred until the workspace is
+idle; stale editor loads cannot populate a different selected route, and a
+completed save/delete cannot replace a newer browser selection. A reply draft
+is cleared when selecting a different topic or resetting/deleting the active
+topic; reply previews are limited to the active topic. Dedicated Move, Merge,
+Split, Fork, Rename Slug and Reply Range inputs stay locked during submission.
+Split and Fork admit reply candidates only for the current source/locale.
+
+User reports, cases and decisions remain in the Moderation-owned queue under
+the [accepted report ADR](../../../../DECISIONS/2026-10-09-forum-user-reports-via-moderation.md).
+Forum does not implement a duplicate report queue.
+
 ## Known Limitations / Pending Implementation
+
+Mounted mutation/route race and rich-text editor runtime checks are pending.
+Next-admin workflow parity and the Moderation queue's own client lifecycle
+require separate verification; no changes to those owners are claimed.
 
 Mounted account-switch, SSR/hydrate and CSR regression evidence for the admin
 generation boundary remains pending. Native cookie-authenticated reply creation, merge candidate reads and merge writes

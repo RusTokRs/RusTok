@@ -195,10 +195,11 @@ pub fn ForumTopicSlugRenameAdmin() -> impl IntoView {
                                 view! {
                                     <label class="space-y-2 text-sm font-medium text-foreground">
                                         <span class="block">{topic_label.clone()}</span>
-                                        <select
+                                        <select disabled=move || busy.get()
                                             class="w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm"
                                             prop:value=move || topic_id.get()
                                             on:change=move |event| {
+                                        if busy.get_untracked() || !auth_scope.current() { return; }
                                                 let value = event_target_value(&event);
                                                 let current_slug = selection_items
                                                     .iter()
@@ -228,7 +229,7 @@ pub fn ForumTopicSlugRenameAdmin() -> impl IntoView {
 
                     <label class="mt-6 block space-y-2 text-sm font-medium text-foreground">
                         <span class="block">{slug_label}</span>
-                        <input
+                        <input disabled=move || busy.get()
                             data-forum-route-identifier=""
                             class="w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm"
                             maxlength=255
@@ -236,6 +237,7 @@ pub fn ForumTopicSlugRenameAdmin() -> impl IntoView {
                             spellcheck="false"
                             prop:value=move || slug.get()
                             on:input=move |event| {
+                                        if busy.get_untracked() || !auth_scope.current() { return; }
                                 set_slug.set(event_target_value(&event));
                                 set_receipt.set(None);
                                 set_error.set(None);
