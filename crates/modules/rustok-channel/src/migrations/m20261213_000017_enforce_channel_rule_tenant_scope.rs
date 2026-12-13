@@ -57,12 +57,9 @@ WHERE NOT EXISTS (
 LIMIT 1
 "#;
 
-// Reuse the existing channels (tenant_id, id) unique key. The policy-set
-// index is required by the second composite FK, not a speculative query index.
-// Both original single-ID cascade FKs are retained.
+// Reuse the existing (tenant_id, id) unique keys introduced by the target
+// and localized-name migrations. Both original single-ID cascade FKs remain.
 const POSTGRES_UP: &str = r#"
-CREATE UNIQUE INDEX uq_channel_policy_sets_tenant_id_id
-    ON channel_resolution_policy_sets (tenant_id, id);
 ALTER TABLE channel_resolution_policy_rules
     ALTER COLUMN tenant_id SET NOT NULL,
     ADD CONSTRAINT fk_channel_rules_tenant_policy
@@ -78,7 +75,6 @@ ALTER TABLE channel_resolution_policy_rules
     DROP CONSTRAINT fk_channel_rules_tenant_action,
     DROP CONSTRAINT fk_channel_rules_tenant_policy,
     DROP COLUMN tenant_id;
-DROP INDEX uq_channel_policy_sets_tenant_id_id;
 "#;
 
 // SQLite cannot add composite FKs to an existing table. These triggers

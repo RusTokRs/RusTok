@@ -1366,7 +1366,7 @@ async fn verify_rule_tenant_scope_migration_round_trip(db: &DatabaseConnection) 
         tenant_id: tenant, slug: "policy".into(), name: "Policy".into(), is_active: false,
     }).await?;
     let foreign_policy = service.create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
-        tenant_id: other, slug: "policy".into(), name: "Policy".into(), is_active: false,
+        tenant_id: other, slug: "foreign-policy".into(), name: "Policy".into(), is_active: false,
     }).await?;
     let rule = service.create_resolution_rule(policy.id, CreateChannelResolutionRuleInput {
         priority: 10, is_active: true,

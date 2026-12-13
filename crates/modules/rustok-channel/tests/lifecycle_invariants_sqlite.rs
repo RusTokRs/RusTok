@@ -539,8 +539,8 @@ async fn rule_tenant_scope_migration_round_trip() {
     let db = setup_channel_db().await;
     let tenant = Uuid::new_v4();
     let other = Uuid::new_v4();
-    seed_tenant(&db, tenant, "rule-scope").await.unwrap();
-    seed_tenant(&db, other, "rule-scope-other").await.unwrap();
+    seed_tenant(&db, tenant, "rule-scope").await;
+    seed_tenant(&db, other, "rule-scope-other").await;
     let service = ChannelService::new(db.clone());
     let mut channels = Vec::new();
     for (tenant_id, slug) in [(tenant, "default"), (tenant, "target"), (other, "foreign-default"), (other, "foreign-target")] {
@@ -554,7 +554,7 @@ async fn rule_tenant_scope_migration_round_trip() {
         tenant_id: tenant, slug: "policy".into(), name: "Policy".into(), is_active: false,
     }).await.unwrap();
     let foreign_policy = service.create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
-        tenant_id: other, slug: "policy".into(), name: "Policy".into(), is_active: false,
+        tenant_id: other, slug: "foreign-policy".into(), name: "Policy".into(), is_active: false,
     }).await.unwrap();
     let rule = service.create_resolution_rule(policy.id, CreateChannelResolutionRuleInput {
         priority: 10, is_active: true,
