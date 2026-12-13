@@ -21,6 +21,49 @@ fn validate_published_product_scan_limit(limit: u64) -> CommerceResult<u64> {
     Ok(limit)
 }
 
+fn validate_storefront_price_snapshot(
+    variant_to_product: &HashMap<Uuid, Uuid>,
+    currency_code: Option<&str>,
+    prices: &HashMap<Uuid, StorefrontProductListPrice>,
+) -> CommerceResult<()> {
+    let products: HashSet<_> = variant_to_product.values().copied().collect();
+    if prices.iter().any(|(product_id, price)| {
+        !products.contains(product_id)
+            || currency_code.is_some_and(|currency| {
+                !price.currency_code.eq_ignore_ascii_case(currency.trim())
+            })
+    }) {
+        return Err(rustok_core::error::Error::Internal(
+            "Pricing returned a catalog card price outside the requested scope".into(),
+        ).into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod price_snapshot_tests {
+    use super::*;
+
+    #[test]
+    fn card_price_snapshot_refuses_foreign_products_and_wrong_currency() {
+        let product = Uuid::from_u128(1);
+        let foreign = Uuid::from_u128(2);
+        let mapping = HashMap::from([(Uuid::from_u128(3), product)]);
+        let price = StorefrontProductListPrice {
+            currency_code: "USD".into(),
+            amount: rust_decimal::Decimal::ONE,
+            compare_at_amount: None,
+            on_sale: false,
+        };
+        assert!(validate_storefront_price_snapshot(&mapping, Some("USD"), &HashMap::new()).is_ok());
+        let prices = HashMap::from([(product, price.clone())]);
+        assert!(validate_storefront_price_snapshot(&mapping, Some("usd"), &prices).is_ok());
+        assert!(validate_storefront_price_snapshot(&mapping, Some("EUR"), &prices).is_err());
+        assert!(validate_storefront_price_snapshot(&mapping, None, &prices).is_ok());
+        assert!(validate_storefront_price_snapshot(&mapping, None, &HashMap::from([(foreign, price)])).is_err());
+    }
+}
+
 impl CatalogService {
     /// Batch scope check for SEO public-route projections. SEO's compact
     /// projection intentionally omits Product metadata, so public consumers
@@ -772,19 +815,21 @@ impl CatalogService {
             .iter()
             .map(|variant| variant.id)
             .collect::<Vec<_>>();
-        let variant_to_product = variants
+        let variant_to_product: HashMap<Uuid, Uuid> = variants
             .into_iter()
             .map(|variant| (variant.id, variant.product_id))
             .collect();
         configure_catalog_read_sql(conn, sql_deadline).await?;
-        port.load_storefront_list_prices(
+        let prices = port.load_storefront_list_prices(
             conn.as_pricing_connection(),
             &variant_to_product,
             &variant_ids,
             currency_code,
             public_channel_slug,
         )
-        .await
+        .await?;
+        validate_storefront_price_snapshot(&variant_to_product, currency_code, &prices)?;
+        Ok(prices)
     }
 
     /// Loads the lowest-position image of every listed product together with

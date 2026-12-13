@@ -105,6 +105,11 @@ characters before writing.
   channel price must not suppress another SKU's eligible unscoped price.
   Equal minima are ordered by stable SKU and price identities. Mixed eligible
   currencies without a requested currency produce no summary.
+  Product checks Pricing and Inventory response identities against its tenant-filtered request
+  before projecting data or completing write receipts. Foreign SKU/Product identities, duplicate
+  base prices and wrong requested card currencies are provider invariant failures; legitimate
+  missing entries and existing inventory fallback semantics remain unchanged. Focused source
+  regressions are authored, not executed.
 - FBA boundary is published as `ProductCatalogReadPort` / `product.catalog_read.v1`.
   Registry `contracts/product-fba-registry.json`, static matrix,
   no-compile runtime contract smoke, source-locked runtime fallback smoke, and

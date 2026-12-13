@@ -225,6 +225,7 @@ impl AsInventoryConnection for crate::services::write_transaction::ProductWriteT
 pub trait ProductInventoryPort: Send + Sync {
     /// Loads available stock quantities for a tenant-owned batch of variants.
     /// Inventory must prove each Variant/parent and every saved location binding before summing.
+    /// Return only requested variant identities; missing entries keep the existing projection semantics.
     async fn load_available_quantities(
         &self,
         conn: InventoryConnection<'_>,
@@ -233,6 +234,7 @@ pub trait ProductInventoryPort: Send + Sync {
     ) -> Result<HashMap<Uuid, i32>, CommerceError>;
 
     /// Loads available stock quantities for variants scoped to a public sales channel.
+    /// Return only requested variant identities.
     /// A missing identity in a successful response means no proven channel stock.
     /// Consumers must not substitute unscoped catalog quantities; provider errors propagate.
     async fn load_available_inventory_by_variant_for_public_channel(
