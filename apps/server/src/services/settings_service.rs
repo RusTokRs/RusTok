@@ -145,27 +145,10 @@ impl SettingsValidator for EmailSettingsValidator {
     fn validate(&self, settings: &Value) -> Result<(), Vec<String>> {
         let mut errors = Vec::new();
 
-        if let Some(from_val) = settings.get("from") {
-            if let Some(from) = from_val.as_str() {
-                let from = from.trim();
-                if from.is_empty() || !from.contains('@') {
-                    errors.push("email.from must be a valid email address".to_string());
-                }
-            } else {
-                errors.push("email.from must be a string".to_string());
-            }
-        }
-
-        if let Some(provider_val) = settings.get("provider") {
-            if let Some(provider) = provider_val.as_str() {
-                if !matches!(provider, "smtp" | "none") {
-                    errors.push(format!(
-                        "email.provider must be a supported provider (smtp or none); got '{provider}'"
-                    ));
-                }
-            } else {
-                errors.push("email.provider must be a string".to_string());
-            }
+        if !settings.is_object() || *settings != project_email_settings(settings) {
+            errors.push(
+                "Email settings contain unsupported, secret, or invalid fields".to_string(),
+            );
         }
 
         if errors.is_empty() {
@@ -902,6 +885,11 @@ impl SettingsService {
                 return Err(SettingsError::WriteConflict);
             }
         }
+        if cat == category::EMAIL {
+            EmailSettingsValidator
+                .validate(settings)
+                .map_err(SettingsError::ValidationFailed)?;
+        }
         let settings = preserve_secrets_from_row(cat, existing.as_ref(), settings.clone());
         validators
             .validate(cat, &settings)
@@ -1040,21 +1028,7 @@ fn prepare_features_settings_for_write(
 
 fn redact_secrets(cat: &str, mut settings: Value) -> Value {
     match cat {
-        category::EMAIL => {
-            if let Some(object) = settings.as_object_mut() {
-                if object.contains_key("smtp_password") {
-                    object.insert("smtp_password".to_string(), Value::String(String::new()));
-                }
-                if object.contains_key("smtpPassword") {
-                    object.insert("smtpPassword".to_string(), Value::String(String::new()));
-                }
-                if let Some(smtp) = object.get_mut("smtp").and_then(Value::as_object_mut)
-                    && smtp.contains_key("password")
-                {
-                    smtp.insert("password".to_string(), Value::String(String::new()));
-                }
-            }
-        }
+        category::EMAIL => settings = project_email_settings(&settings),
         category::CACHE => {
             if let Some(object) = settings.as_object_mut() {
                 if object.contains_key("redis_password") {
@@ -1118,7 +1092,6 @@ fn preserve_secrets_from_row(
         return incoming;
     };
     match cat {
-        category::EMAIL => preserve_email_secret_fields(existing.settings.clone(), incoming),
         category::CACHE => preserve_cache_secret_fields(existing.settings.clone(), incoming),
         category::OAUTH => preserve_oauth_secret_fields(existing.settings.clone(), incoming),
         _ => incoming,
@@ -1405,55 +1378,58 @@ fn prepare_cache_settings_for_write(
     })
 }
 
-fn preserve_email_secret_fields(existing: Value, mut incoming: Value) -> Value {
-    let (Some(existing_object), Some(incoming_object)) =
-        (existing.as_object(), incoming.as_object_mut())
-    else {
-        return incoming;
+// Only explicitly supported non-secret settings may cross the tenant JSON boundary.
+// Historical unknown keys and password fields must not be returned or restored.
+fn project_email_settings(settings: &Value) -> Value {
+    let mut result = serde_json::Map::new();
+    let Some(root) = settings.as_object() else {
+        return Value::Object(result);
     };
-
-    let is_mask_or_empty = |v: &str| v.is_empty() || v == "[REDACTED]" || v == "********";
-
-    for key in ["smtp_password", "smtpPassword"] {
-        if let Some(incoming_val) = incoming_object.get(key).and_then(Value::as_str)
-            && is_mask_or_empty(incoming_val)
-        {
-            if let Some(existing_pwd) = existing_object
-                .get("smtp_password")
-                .or_else(|| existing_object.get("smtpPassword"))
-                .and_then(Value::as_str)
-                .filter(|s| !is_mask_or_empty(s))
-            {
-                incoming_object.insert(key.to_string(), Value::String(existing_pwd.to_string()));
-            } else {
-                incoming_object.insert(key.to_string(), Value::String(String::new()));
+    let valid_port = |value: &Value| {
+        value.as_u64().is_some_and(|port| (1..=65535).contains(&port))
+    };
+    let valid_text = |value: &Value| {
+        value.as_str().is_some_and(|text| !text.contains(['\r', '\n']))
+    };
+    let valid_from = |value: &Value| {
+        value.as_str().is_some_and(|text| {
+            !text.trim().is_empty() && text.contains('@') && !text.contains(['\r', '\n'])
+        })
+    };
+    let valid_url = |value: &Value| {
+        value.as_str().and_then(|text| url::Url::parse(text).ok()).is_some_and(|url| {
+            matches!(url.scheme(), "http" | "https")
+                && url.host().is_some()
+                && url.username().is_empty()
+                && url.password().is_none()
+        })
+    };
+    for (key, value) in root {
+        let valid = match key.as_str() {
+            "enabled" => value.is_boolean(),
+            "provider" => value.as_str().is_some_and(|provider| matches!(provider, "smtp" | "none")),
+            "from" | "from_address" => valid_from(value),
+            "reset_base_url" | "resetBaseUrl" => valid_url(value),
+            "smtp_host" | "smtpHost" | "smtp_username" | "smtpUsername" => valid_text(value),
+            "smtp_port" | "smtpPort" => valid_port(value),
+            "smtp" => {
+                if let Some(smtp) = value.as_object() {
+                    let safe = smtp.iter().filter(|(key, value)| match key.as_str() {
+                        "host" | "username" => valid_text(value),
+                        "port" => valid_port(value),
+                        _ => false,
+                    }).map(|(key, value)| (key.clone(), value.clone())).collect();
+                    result.insert(key.clone(), Value::Object(safe));
+                }
+                false
             }
+            _ => false,
+        };
+        if valid {
+            result.insert(key.clone(), value.clone());
         }
     }
-
-    if let Some(incoming_smtp) = incoming_object
-        .get_mut("smtp")
-        .and_then(Value::as_object_mut)
-        && let Some(incoming_pwd) = incoming_smtp.get("password").and_then(Value::as_str)
-        && is_mask_or_empty(incoming_pwd)
-    {
-        if let Some(existing_pwd) = existing_object
-            .get("smtp")
-            .and_then(Value::as_object)
-            .and_then(|s| s.get("password"))
-            .and_then(Value::as_str)
-            .filter(|s| !is_mask_or_empty(s))
-        {
-            incoming_smtp.insert(
-                "password".to_string(),
-                Value::String(existing_pwd.to_string()),
-            );
-        } else {
-            incoming_smtp.insert("password".to_string(), Value::String(String::new()));
-        }
-    }
-
-    incoming
+    Value::Object(result)
 }
 
 fn ensure_supported_category(cat: &str) -> Result<&str, SettingsError> {
@@ -1477,6 +1453,35 @@ mod tests {
             ensure_supported_category("search"),
             Err(SettingsError::InvalidCategory(category)) if category == "search"
         ));
+    }
+
+    #[test]
+    fn email_settings_projection_is_an_allowlist_and_secrets_are_not_writable() {
+        let historical = json!({
+            "enabled": true,
+            "provider": "smtp",
+            "smtp": {"host": "smtp.example.test", "port": 465, "username": "sender", "password": "secret", "api_key": "also-secret"},
+            "smtpPassword": "legacy-secret",
+            "custom": {"token": "unknown-secret"},
+            "allow_disabled_in_production": true
+        });
+        let safe = json!({
+            "enabled": true,
+            "provider": "smtp",
+            "smtp": {"host": "smtp.example.test", "port": 465, "username": "sender"}
+        });
+        assert_eq!(redact_secrets(category::EMAIL, historical.clone()), safe);
+        assert!(EmailSettingsValidator.validate(&historical).is_err());
+        assert!(EmailSettingsValidator.validate(&safe).is_ok());
+        for invalid in [
+            json!({"smtp": {"port": 0}}),
+            json!({"smtp": {"password": ""}}),
+            json!({"reset_base_url": "https://user:secret@example.test/reset"}),
+            json!({"enabled": "true"}),
+            json!({"from": "user@example.test\r\nBcc: other@example.test"}),
+        ] {
+            assert!(EmailSettingsValidator.validate(&invalid).is_err());
+        }
     }
 
     fn stored_cache_row(url: &str, password: &str) -> Value {

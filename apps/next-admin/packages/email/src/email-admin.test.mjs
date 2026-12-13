@@ -75,7 +75,6 @@ test('DEFAULT_EMAIL_SETTINGS defines expected fallbacks', () => {
   assert.equal(api.DEFAULT_EMAIL_SETTINGS.smtpHost, '');
   assert.equal(api.DEFAULT_EMAIL_SETTINGS.smtpPort, 587);
   assert.equal(api.DEFAULT_EMAIL_SETTINGS.smtpUsername, '');
-  assert.equal(api.DEFAULT_EMAIL_SETTINGS.smtpPassword, '');
 });
 
 test('GraphQL queries and mutations expose required schema fields', () => {
@@ -113,9 +112,7 @@ test('getEmailSettings parses valid JSON, merges with defaults, and propagates a
         category: 'email',
         settings: JSON.stringify({
           enabled: true,
-          smtpHost: 'mail.provider.org',
-          smtpPort: 465,
-          smtpUsername: 'sender@provider.org'
+          smtp: { host: 'mail.provider.org', port: 465, username: 'sender@provider.org', password: 'must-not-leak' }
         }),
         schemaVersion: 7
       }
@@ -132,11 +129,13 @@ test('getEmailSettings parses valid JSON, merges with defaults, and propagates a
   assert.equal(res.settings.smtpHost, 'mail.provider.org');
   assert.equal(res.settings.smtpPort, 465);
   assert.equal(res.settings.smtpUsername, 'sender@provider.org');
+  assert.equal(Object.hasOwn(res.settings, 'smtpPassword'), false);
+  assert.equal(Object.hasOwn(res.settings, 'smtp'), false);
   assert.equal(res.settings.from, 'noreply@example.com'); // Preserved from defaults
   assert.equal(res.settings.resetBaseUrl, 'https://example.com'); // Preserved from defaults
 });
 
-test('getEmailSettings falls back to DEFAULT_EMAIL_SETTINGS on unparseable JSON', async () => {
+test('getEmailSettings rejects unparseable JSON', async () => {
   const api = createApiModule(async () => ({
     platformSettings: {
       category: 'email',
@@ -145,11 +144,7 @@ test('getEmailSettings falls back to DEFAULT_EMAIL_SETTINGS on unparseable JSON'
     }
   }));
 
-  const res = await api.getEmailSettings();
-  assert.deepEqual(res, {
-    settings: api.DEFAULT_EMAIL_SETTINGS,
-    schemaVersion: 4
-  });
+  await assert.rejects(api.getEmailSettings(), SyntaxError);
 });
 
 test('updateEmailSettings serializes payload and returns merged settings', async () => {
@@ -181,7 +176,7 @@ test('updateEmailSettings serializes payload and returns merged settings', async
 
   const api = createApiModule(mockGraphqlRequest);
   const updated = await api.updateEmailSettings(
-    { enabled: true, from: 'admin@rustok.io', smtpHost: 'smtp.rustok.io' },
+    { ...api.DEFAULT_EMAIL_SETTINGS, enabled: true, from: 'admin@rustok.io', smtpHost: 'smtp.rustok.io' },
     8,
     { expectedSessionId: '11111111-1111-4111-8111-111111111111', tenantSlug: 'tenant-prod' }
   );
@@ -197,14 +192,16 @@ test('updateEmailSettings serializes payload and returns merged settings', async
   assert.equal(calledVars.input.expectedSchemaVersion, 8);
   assert.deepEqual(JSON.parse(calledVars.input.settings), {
     enabled: true,
+    provider: 'smtp',
     from: 'admin@rustok.io',
-    smtpHost: 'smtp.rustok.io'
+    reset_base_url: api.DEFAULT_EMAIL_SETTINGS.resetBaseUrl,
+    smtp: { host: 'smtp.rustok.io', port: 587, username: '' }
   });
   assert.equal(calledSession, '11111111-1111-4111-8111-111111111111');
   assert.equal(calledTenant, 'tenant-prod');
 });
 
-test('updateEmailSettings returns defaults if backend returns unparseable response', async () => {
+test('updateEmailSettings rejects an unparseable response', async () => {
   const api = createApiModule(async () => ({
     updatePlatformSettings: {
       success: true,
@@ -214,11 +211,7 @@ test('updateEmailSettings returns defaults if backend returns unparseable respon
     }
   }));
 
-  const res = await api.updateEmailSettings({ enabled: true }, 5);
-  assert.deepEqual(res, {
-    settings: api.DEFAULT_EMAIL_SETTINGS,
-    schemaVersion: 6
-  });
+  await assert.rejects(api.updateEmailSettings(api.DEFAULT_EMAIL_SETTINGS, 5), SyntaxError);
 });
 
 test('updateEmailSettings propagates a stale-revision conflict without replacing the snapshot', async () => {
@@ -231,7 +224,7 @@ test('updateEmailSettings propagates a stale-revision conflict without replacing
   });
 
   await assert.rejects(
-    api.updateEmailSettings({ enabled: true }, 7),
+    api.updateEmailSettings(api.DEFAULT_EMAIL_SETTINGS, 7),
     (error) => error === conflict
   );
 });
@@ -242,4 +235,22 @@ test('email settings reads reject a missing revision instead of inventing a CAS 
   }));
 
   await assert.rejects(api.getEmailSettings(), TypeError);
+});
+
+test('updateEmailSettings rejects an unsuccessful mutation instead of showing a saved toast', async () => {
+  const api = createApiModule(async () => ({
+    updatePlatformSettings: {
+      success: false, category: 'email', settings: '{}', schemaVersion: 7
+    }
+  }));
+  await assert.rejects(api.updateEmailSettings(api.DEFAULT_EMAIL_SETTINGS, 6), /not saved/);
+});
+
+test('email settings reject invalid known field types and SMTP ports', async () => {
+  for (const settings of [{ enabled: 'false' }, { smtp: null }, { smtp: { port: 0 } }]) {
+    const api = createApiModule(async () => ({
+      platformSettings: { category: 'email', settings: JSON.stringify(settings), schemaVersion: 1 }
+    }));
+    await assert.rejects(api.getEmailSettings(), TypeError);
+  }
 });

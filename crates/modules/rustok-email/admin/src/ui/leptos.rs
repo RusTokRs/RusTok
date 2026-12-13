@@ -126,6 +126,7 @@ fn EmailSettingsForm(
 
     view! {
         <section class="max-w-xl space-y-4 rounded-xl border border-border bg-card p-6">
+            <p role="status">{t(locale.as_deref(), "email.deploymentNotice", "Saved tenant settings are not applied to the active SMTP transport. Configure SMTP credentials through the deployment configuration.")}</p>
             {fields.into_iter().map(|(field, key, fallback)| {
                 let label = t(form_locale.as_deref(), key, fallback);
                 let value = Signal::derive(move || {

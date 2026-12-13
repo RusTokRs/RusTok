@@ -37,6 +37,7 @@ export function EmailSettingsForm({
   const [isPending, startTransition] = useTransition();
 
   const handleSave = () => {
+    if (isPending) return;
     startTransition(async () => {
       try {
         const updated = await updateEmailSettings(
@@ -55,6 +56,7 @@ export function EmailSettingsForm({
 
   return (
     <div className='space-y-6'>
+      <p role='status' className='text-sm text-muted-foreground'>{t('deploymentNotice')}</p>
       <Card>
         <CardHeader>
           <CardTitle>{t('general.title')}</CardTitle>
@@ -64,6 +66,7 @@ export function EmailSettingsForm({
           <div className='flex items-center gap-3'>
             <Switch
               id='email-enabled'
+              disabled={isPending}
               checked={settings.enabled}
               onCheckedChange={(checked) =>
                 setSettings((s) => ({ ...s, enabled: checked }))
@@ -75,6 +78,7 @@ export function EmailSettingsForm({
             <Label htmlFor='email-from'>{t('general.from')}</Label>
             <Input
               id='email-from'
+              disabled={isPending}
               type='email'
               value={settings.from}
               onChange={(e) =>
@@ -87,6 +91,7 @@ export function EmailSettingsForm({
             <Label htmlFor='reset-base-url'>{t('general.resetBaseUrl')}</Label>
             <Input
               id='reset-base-url'
+              disabled={isPending}
               value={settings.resetBaseUrl}
               onChange={(e) =>
                 setSettings((s) => ({ ...s, resetBaseUrl: e.target.value }))
@@ -107,6 +112,7 @@ export function EmailSettingsForm({
             <Label htmlFor='smtp-host'>{t('smtp.host')}</Label>
             <Input
               id='smtp-host'
+              disabled={isPending}
               value={settings.smtpHost}
               onChange={(e) =>
                 setSettings((s) => ({ ...s, smtpHost: e.target.value }))
@@ -118,7 +124,11 @@ export function EmailSettingsForm({
             <Label htmlFor='smtp-port'>{t('smtp.port')}</Label>
             <Input
               id='smtp-port'
+              disabled={isPending}
               type='number'
+              min={1}
+              max={65535}
+              step={1}
               value={settings.smtpPort}
               onChange={(e) =>
                 setSettings((s) => ({ ...s, smtpPort: Number(e.target.value) }))
@@ -130,22 +140,10 @@ export function EmailSettingsForm({
             <Label htmlFor='smtp-username'>{t('smtp.username')}</Label>
             <Input
               id='smtp-username'
+              disabled={isPending}
               value={settings.smtpUsername}
               onChange={(e) =>
                 setSettings((s) => ({ ...s, smtpUsername: e.target.value }))
-              }
-            />
-          </div>
-          <div className='space-y-2'>
-            <Label htmlFor='smtp-password'>{t('smtp.password')}</Label>
-            <Input
-              id='smtp-password'
-              type='password'
-              value={settings.smtpPassword}
-              placeholder='Leave blank to keep the current password'
-              autoComplete='new-password'
-              onChange={(e) =>
-                setSettings((s) => ({ ...s, smtpPassword: e.target.value }))
               }
             />
           </div>

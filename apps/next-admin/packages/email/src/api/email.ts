@@ -16,10 +16,9 @@ export interface EmailSettings {
   smtpHost: string;
   smtpPort: number;
   smtpUsername: string;
-  smtpPassword: string;
 }
 
-export type EmailSettingsInput = Partial<EmailSettings>;
+export type EmailSettingsInput = EmailSettings;
 
 export const DEFAULT_EMAIL_SETTINGS: EmailSettings = {
   enabled: false,
@@ -28,8 +27,7 @@ export const DEFAULT_EMAIL_SETTINGS: EmailSettings = {
   resetBaseUrl: 'https://example.com',
   smtpHost: '',
   smtpPort: 587,
-  smtpUsername: '',
-  smtpPassword: ''
+  smtpUsername: ''
 };
 
 // ---------- GraphQL ----------
@@ -77,6 +75,63 @@ interface UpdateSettingsResponse {
   };
 }
 
+// Decode the owner document explicitly. Deployment defaults are nested SMTP
+// settings; historical tenant documents may still contain the known flat keys.
+// Never retain arbitrary response fields or substitute defaults for corrupt JSON.
+function objectValue(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new TypeError('Invalid email settings document');
+  }
+  return value as Record<string, unknown>;
+}
+
+function field<T extends string | number | boolean>(
+  fallback: T,
+  ...values: unknown[]
+): T {
+  const value = values.find((candidate) => candidate !== undefined);
+  if (value === undefined) return fallback;
+  if (typeof value !== typeof fallback) {
+    throw new TypeError('Invalid email settings field');
+  }
+  return value as T;
+}
+
+function parseEmailSettings(document: string): EmailSettings {
+  const root = objectValue(JSON.parse(document));
+  const smtp = root.smtp === undefined ? {} : objectValue(root.smtp);
+  const defaults = DEFAULT_EMAIL_SETTINGS;
+  const result = {
+    enabled: field(defaults.enabled, root.enabled),
+    provider: field(defaults.provider, root.provider),
+    from: field(defaults.from, root.from, root.from_address),
+    resetBaseUrl: field(defaults.resetBaseUrl, root.reset_base_url, root.resetBaseUrl),
+    smtpHost: field(defaults.smtpHost, smtp.host, root.smtp_host, root.smtpHost),
+    smtpPort: field(defaults.smtpPort, smtp.port, root.smtp_port, root.smtpPort),
+    smtpUsername: field(defaults.smtpUsername, smtp.username, root.smtp_username, root.smtpUsername)
+  };
+  if (!['smtp', 'none'].includes(result.provider) ||
+      !Number.isInteger(result.smtpPort) ||
+      result.smtpPort < 1 || result.smtpPort > 65535) {
+    throw new TypeError('Invalid email settings provider or port');
+  }
+  return result;
+}
+
+function settingsDocument(settings: EmailSettingsInput) {
+  return {
+    enabled: settings.enabled,
+    provider: settings.provider,
+    from: settings.from,
+    reset_base_url: settings.resetBaseUrl,
+    smtp: {
+      host: settings.smtpHost,
+      port: settings.smtpPort,
+      username: settings.smtpUsername
+    }
+  };
+}
+
 // ---------- API functions ----------
 
 export async function getEmailSettings(
@@ -99,17 +154,13 @@ export async function getEmailSettings(
       'Platform settings response is missing a valid schema version'
     );
   }
-  try {
-    const parsed = JSON.parse(
-      data.platformSettings.settings ?? '{}'
-    ) as Partial<EmailSettings>;
-    return {
-      settings: { ...DEFAULT_EMAIL_SETTINGS, ...parsed },
-      schemaVersion
-    };
-  } catch {
-    return { settings: { ...DEFAULT_EMAIL_SETTINGS }, schemaVersion };
+  if (data.platformSettings.category !== 'email') {
+    throw new TypeError('Unexpected platform settings category');
   }
+  return {
+    settings: parseEmailSettings(data.platformSettings.settings),
+    schemaVersion
+  };
 }
 
 export async function updateEmailSettings(
@@ -131,7 +182,7 @@ export async function updateEmailSettings(
     {
       input: {
         category: 'email',
-        settings: JSON.stringify(settings),
+        settings: JSON.stringify(settingsDocument(settings)),
         expectedSchemaVersion
       }
     },
@@ -146,15 +197,11 @@ export async function updateEmailSettings(
       'Platform settings response is missing a valid schema version'
     );
   }
-  try {
-    const parsed = JSON.parse(
-      data.updatePlatformSettings.settings ?? '{}'
-    ) as Partial<EmailSettings>;
-    return {
-      settings: { ...DEFAULT_EMAIL_SETTINGS, ...parsed },
-      schemaVersion
-    };
-  } catch {
-    return { settings: { ...DEFAULT_EMAIL_SETTINGS }, schemaVersion };
+  if (!data.updatePlatformSettings.success || data.updatePlatformSettings.category !== 'email') {
+    throw new Error('Email settings were not saved');
   }
+  return {
+    settings: parseEmailSettings(data.updatePlatformSettings.settings),
+    schemaVersion
+  };
 }

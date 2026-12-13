@@ -136,6 +136,12 @@ redacts recovery credentials and recipient diagnostics, rejects multiline
 subjects and aligns disabled-provider recipient validation with SMTP.
 Regression sources are authored; compilation and tests are maintainer-run.
 
+Tenant settings reads now use a typed allowlist and writes reject secrets or
+unsupported fields; historical password fields are never restored on save. The
+Next admin no longer presents a password field or converts corrupt responses or
+unsuccessful writes into successful snapshots. Both admin clients disclose that
+stored tenant values are not active SMTP configuration.
+
 Durable auth delivery across process restart, authoritative email settings,
 historical secret cleanup and live SMTP readiness are still open. The closed
 draft PR #2490 is historical evidence, not an integration target.

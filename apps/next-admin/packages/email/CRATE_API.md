@@ -2,14 +2,14 @@
 
 ## Purpose
 
-`@rustok/email-admin` (`apps/next-admin/packages/email`) is the Next.js administration UI package for platform email transport and delivery configuration. It provides administrative controls for managing global email delivery switches, sender identity, password reset URL templates, and SMTP connection credentials in the Next.js admin dashboard.
+`@rustok/email-admin` (`apps/next-admin/packages/email`) is the Next.js administration UI package for platform email transport and delivery configuration. It provides administrative controls for managing global email delivery switches, sender identity, password reset URL templates, and non-secret SMTP connection parameters in the Next.js admin dashboard.
 
 ## Architecture & Responsibilities
 
 - **Module Registration:** Registers the email settings module with the host admin registry via `registerAdminModule` and supplies structured navigation items (`emailNavItems`) under Platform Settings with `admin` role access guards and keyboard shortcut `['e', 'm']`.
-- **Settings Workspace:** Exposes `EmailSettingsPage` / `EmailSettingsAdminPage` and `EmailSettingsForm` for reviewing and modifying SMTP credentials, delivery toggles, and base URL configurations with optimistic toast feedback.
+- **Settings Workspace:** Exposes `EmailSettingsPage` / `EmailSettingsAdminPage` and `EmailSettingsForm` for reviewing and modifying non-secret SMTP parameters, delivery toggles, and base URL configurations with feedback only after an acknowledged save.
 - **Dynamic Configuration Storage:** Integrates directly with the platform settings store via typed GraphQL queries (`platformSettings(category: "email")`) and mutations (`updatePlatformSettings(input: { category: "email", settings: "...", expectedSchemaVersion })`) without intermediate server proxies.
-- **Fail-Safe Defaults:** Hardened against uninitialized or invalid platform settings JSON with canonical `DEFAULT_EMAIL_SETTINGS` fallbacks.
+- **Response Validation:** Missing individual fields in historical partial documents use form defaults; invalid JSON, field types, category, revision or failed mutation is rejected. The nested deployment SMTP document is decoded explicitly.
 
 ## Public Surface
 
@@ -25,9 +25,9 @@
 ## Invariants & Guarantees
 
 1. **GraphQL Contract Hygiene:** All operations execute through the canonical platform settings contract with category `'email'`.
-2. **Safe Fallbacks:** Unparsable or missing settings JSON falls back to `DEFAULT_EMAIL_SETTINGS` while retaining the server-provided revision. A missing revision or GraphQL conflict is not replaced with a fabricated snapshot.
+2. **Safe Responses:** Invalid JSON, revision, field types, wrong category, and unsuccessful writes are never replaced with a fabricated successful snapshot.
 3. **Admin Guard:** Navigation and access strictly require the `admin` role (`access: { role: 'admin' }`).
-4. **Credential Security:** Password field uses `type='password'` and `autoComplete='new-password'`, with a placeholder explaining that leaving it blank preserves the existing secret.
+4. **Credential Security:** No SMTP password is accepted or returned through tenant settings. The form sends an explicit non-secret document; deployment credentials remain outside tenant JSON. Saved tenant values do not configure the active transport.
 5. **Optimistic Concurrency:** The form submits the revision it read and advances to the returned revision after a successful write. A stale writer must re-read rather than overwrite another operator's update.
 6. **Parity with Leptos Admin:** Email configuration capabilities and fields maintain functional parity with `apps/admin/src/pages/email_settings.rs`.
 
