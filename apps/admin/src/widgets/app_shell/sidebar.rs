@@ -17,6 +17,10 @@ use crate::widgets::app_shell::core::{
 #[component]
 pub fn Sidebar(#[prop(into)] sidebar_open: Signal<bool>) -> impl IntoView {
     let i18n = use_admin_locale();
+    #[cfg(feature = "ssr")]
+    let document = crate::app::preferences::standalone_document();
+    #[cfg(not(feature = "ssr"))]
+    let document = false;
     let current_user = use_current_user();
     let tenant = use_tenant();
     let auth = use_auth();
@@ -51,23 +55,27 @@ pub fn Sidebar(#[prop(into)] sidebar_open: Signal<bool>) -> impl IntoView {
     });
 
     view! {
-        <aside class=move || {
-            format!(
-                "hidden h-svh min-h-0 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-[width] duration-200 ease-linear md:flex {}",
-                if sidebar_open.get() { "w-64" } else { "w-14" }
-            )
+        <aside id="admin-navigation" class=move || {
+            if document && !sidebar_open.get() {
+                "flex max-h-[50svh] w-full min-h-0 flex-col border-b border-sidebar-border bg-sidebar text-sidebar-foreground md:hidden".to_owned()
+            } else {
+                format!(
+                    "flex max-h-[50svh] w-full min-h-0 shrink-0 flex-col border-b border-sidebar-border bg-sidebar text-sidebar-foreground transition-[width] duration-200 ease-linear md:h-svh md:max-h-none md:border-b-0 md:border-r {}",
+                    if sidebar_open.get() { "md:w-64" } else { "md:w-14" }
+                )
+            }
         }>
-            <div class="flex h-16 items-center px-2">
+            <div class="hidden h-16 shrink-0 items-center px-2 md:flex">
                 <A href=mounted_href("/dashboard") attr:class=move || {
                     format!(
                         "flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground {}",
-                        if sidebar_open.get() { "" } else { "justify-center" }
+                        if sidebar_open.get() { "" } else { "md:justify-center" }
                     )
                 }>
                     <div class="flex h-8 w-8 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
                         <span class="text-sm font-semibold">"R"</span>
                     </div>
-                    <Show when=move || sidebar_open.get()>
+                    <div class=move || if sidebar_open.get() { "contents" } else { "contents md:hidden" }>
                         <div class="grid flex-1 text-left text-sm leading-tight">
                             <span class="truncate font-semibold">
                                 {move || {
@@ -81,19 +89,14 @@ pub fn Sidebar(#[prop(into)] sidebar_open: Signal<bool>) -> impl IntoView {
                                 {move || current_user.get().map(|u| u.role).unwrap_or_else(|| "Workspace".to_string())}
                             </span>
                         </div>
-                    </Show>
+                    </div>
                 </A>
             </div>
 
-            <nav class=move || {
-                format!(
-                    "admin-sidebar-scrollbar flex min-h-0 flex-1 flex-col gap-1 overflow-x-hidden overscroll-contain px-2 py-2 {}",
-                    if sidebar_open.get() { "overflow-y-auto" } else { "overflow-hidden" }
-                )
-            }>
-                <Show when=move || sidebar_open.get()>
+            <nav class="admin-sidebar-scrollbar flex min-h-0 flex-1 flex-col gap-1 overflow-x-hidden overflow-y-auto overscroll-contain px-2 py-2">
+                <div class=move || if sidebar_open.get() { "contents" } else { "contents md:hidden" }>
                     <NavGroupLabel label=move || i18n.translate("app.nav.group.overview").to_string() />
-                </Show>
+                </div>
                 <NavLink sidebar_open=sidebar_open href="/dashboard" icon="grid" label=move || i18n.translate("app.nav.dashboard").to_string() />
 
                 {move || {
@@ -112,9 +115,9 @@ pub fn Sidebar(#[prop(into)] sidebar_open: Signal<bool>) -> impl IntoView {
 
                     view! {
                         <div class="pt-3">
-                            <Show when=move || sidebar_open.get()>
+                            <div class=move || if sidebar_open.get() { "contents" } else { "contents md:hidden" }>
                                 <NavGroupLabel label=move || i18n.translate("app.nav.group.management").to_string() />
-                            </Show>
+                            </div>
                             <Show when=move || platform_admin>
                                 <NavContainer
                                     sidebar_open=sidebar_open
@@ -182,9 +185,9 @@ pub fn Sidebar(#[prop(into)] sidebar_open: Signal<bool>) -> impl IntoView {
 
                 <Show when=move || !module_nav_groups.get().is_empty()>
                     <div class="pt-3">
-                        <Show when=move || sidebar_open.get()>
+                        <div class=move || if sidebar_open.get() { "contents" } else { "contents md:hidden" }>
                             <NavGroupLabel label=move || i18n.translate("app.nav.modulePlugins").to_string() />
-                        </Show>
+                        </div>
                         {move || {
                             module_nav_groups
                                 .get()
@@ -192,9 +195,9 @@ pub fn Sidebar(#[prop(into)] sidebar_open: Signal<bool>) -> impl IntoView {
                                 .map(|group| {
                                     let label = module_group_label(group.key);
                                     view! {
-                                        <Show when=move || sidebar_open.get()>
+                                        <div class=move || if sidebar_open.get() { "contents" } else { "contents md:hidden" }>
                                             <NavGroupLabel label=label.clone() />
-                                        </Show>
+                                        </div>
                                         <div class="space-y-1">
                                             {group.items
                                                 .into_iter()
@@ -231,9 +234,9 @@ pub fn Sidebar(#[prop(into)] sidebar_open: Signal<bool>) -> impl IntoView {
                     }
                     view! {
                         <div class="pt-3">
-                            <Show when=move || sidebar_open.get()>
+                            <div class=move || if sidebar_open.get() { "contents" } else { "contents md:hidden" }>
                                 <NavGroupLabel label=move || i18n.translate("app.nav.group.account").to_string() />
-                            </Show>
+                            </div>
                             {links.into_iter().map(|link| {
                                 let label = (link.translate)(Some(&locale), link.label_key, link.label);
                                 view! { <NavLink sidebar_open=sidebar_open href=link.href icon=link.icon label=label /> }
@@ -243,17 +246,17 @@ pub fn Sidebar(#[prop(into)] sidebar_open: Signal<bool>) -> impl IntoView {
                 }}
             </nav>
 
-            <div class="border-t border-sidebar-border p-2">
+            <div class="hidden shrink-0 border-t border-sidebar-border p-2 md:block">
                 <div class=move || {
                     format!(
                         "flex items-center gap-3 rounded-lg px-2 py-2 text-sm transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground {}",
-                        if sidebar_open.get() { "" } else { "justify-center" }
+                        if sidebar_open.get() { "" } else { "md:justify-center" }
                     )
                 }>
                     <div class="flex h-8 w-8 items-center justify-center rounded-lg bg-sidebar-accent text-sm font-semibold text-sidebar-accent-foreground">
                         {move || current_user.get().and_then(|u| u.name.as_ref().and_then(|n| n.chars().next())).unwrap_or('?')}
                     </div>
-                    <Show when=move || sidebar_open.get()>
+                    <div class=move || if sidebar_open.get() { "contents" } else { "contents md:hidden" }>
                         <div class="grid min-w-0 flex-1 text-left text-sm leading-tight">
                             <span class="truncate font-semibold">
                                 {move || current_user.get().and_then(|u| u.name.clone()).unwrap_or_else(|| i18n.translate("app.menu.defaultUser").to_string())}
@@ -262,7 +265,7 @@ pub fn Sidebar(#[prop(into)] sidebar_open: Signal<bool>) -> impl IntoView {
                                 {move || current_user.get().map(|u| u.email.clone()).unwrap_or_default()}
                             </span>
                         </div>
-                    </Show>
+                    </div>
                 </div>
             </div>
         </aside>
@@ -299,14 +302,14 @@ fn NavContainer(
             href_is_active(unmounted_path(&path), module_query.as_deref(), &child.href)
         })
     });
-    let is_open = Memo::new(move |_| sidebar_open.get() && (expanded.get() || is_active.get()));
+    let is_open = Memo::new(move |_| expanded.get() || is_active.get());
     let container_class = move || {
         format!(
             "flex h-8 w-full items-center gap-2 rounded-md px-2 text-sm transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground {} {}",
             if sidebar_open.get() {
                 ""
             } else {
-                "justify-center"
+                "md:justify-center"
             },
             if is_active.get() {
                 "bg-sidebar-accent text-sidebar-accent-foreground font-medium"
@@ -361,13 +364,13 @@ fn NavContainer(
                 on:click=move |_| set_expanded(expanded, !expanded.get())
             >
                 <NavIcon d=icon />
-                <span class=move || if sidebar_open.get() { "truncate" } else { "hidden" }>
+                <span class=move || if sidebar_open.get() { "truncate" } else { "truncate md:hidden" }>
                     {move || label_for_button.get()}
                 </span>
                 <span class=move || {
                     format!(
-                        "ml-auto hidden h-4 w-4 items-center justify-center transition-transform {} {}",
-                        if sidebar_open.get() { "inline-flex" } else { "" },
+                        "ml-auto inline-flex h-4 w-4 shrink-0 items-center justify-center transition-transform {} {}",
+                        if sidebar_open.get() { "" } else { "md:hidden" },
                         if is_open.get() { "rotate-90" } else { "" }
                     )
                 }>
@@ -375,7 +378,9 @@ fn NavContainer(
                 </span>
             </button>
             <Show when=move || is_open.get()>
-                {render_children}
+                <div class=move || if sidebar_open.get() { "contents" } else { "contents md:hidden" }>
+                    {render_children}
+                </div>
             </Show>
         </div>
     }.into_any()
@@ -409,12 +414,12 @@ fn NavLink(
             attr:title=move || label_for_title.get()
             attr:class=move || format!(
                 "flex h-8 items-center gap-2 rounded-md px-2 text-sm transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground {} {}",
-                if sidebar_open.get() { "" } else { "justify-center" },
+                if sidebar_open.get() { "" } else { "md:justify-center" },
                 if is_active() { "bg-sidebar-accent text-sidebar-accent-foreground font-medium" } else { "text-sidebar-foreground/80" }
             )
         >
             <NavIcon d=icon />
-            <span class=move || if sidebar_open.get() { "truncate" } else { "hidden" }>
+            <span class=move || if sidebar_open.get() { "truncate" } else { "truncate md:hidden" }>
                 {move || label_text.get()}
             </span>
         </A>

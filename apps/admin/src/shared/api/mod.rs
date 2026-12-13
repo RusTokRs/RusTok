@@ -52,13 +52,20 @@ pub fn get_graphql_ws_url() -> String {
 pub type ApiError = GraphqlHttpError;
 
 /// Read the admin UI locale from LocalStorage.
-/// Returns None in non-WASM environments or if the key is absent.
+/// Standalone SSR reads the explicit document preference from the request cookie.
 pub fn get_stored_locale() -> Option<String> {
     #[cfg(target_arch = "wasm32")]
     {
         gloo_storage::LocalStorage::get::<String>("rustok-admin-locale").ok()
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "ssr"))]
+    {
+        crate::app::preferences::standalone_document()
+            .then(|| crate::app::preferences::request_preferences().locale)
+            .flatten()
+            .map(str::to_owned)
+    }
+    #[cfg(all(not(target_arch = "wasm32"), not(feature = "ssr")))]
     {
         None
     }

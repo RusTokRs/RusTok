@@ -28,6 +28,7 @@ All paths use the `/api/digital-keys` prefix and the resolved active tenant.
 | `POST /api/digital-keys/imports` | Direct user | `digital_keys:update` |
 | `GET /api/digital-keys/imports/template/{format}` | Direct user | `digital_keys:update` |
 | `GET /api/digital-keys/stock` | Direct user | `digital_keys:read` |
+| `GET /api/digital-keys/workspace` | Direct user | `digital_keys:read` |
 | `GET /api/digital-keys/units` | Direct user | `digital_keys:read` |
 | `POST /api/digital-keys/units/{id}/reveal` | Direct user | `digital_keys:read` and `digital_key_secrets:read` |
 | `POST /api/digital-keys/accounting/{operation}/{id}` | Direct operator | `digital_keys:execute` and `accounting:update` |
@@ -43,6 +44,18 @@ availability. The route requires an explicit Authorization header. OAuth
 service requests require the matching scope and a configured binding. The
 database stores ciphertext, key IDs and keyed fingerprints. Deployment-owned
 `SecretRef` bindings resolve the AES-256-GCM and HMAC-SHA-256 keys.
+
+The uncached workspace response contains only operator capabilities.
+`can_receive`, `can_reveal` and `can_decide` check update, separate secret
+read and execute grants independently. A bound Accounting provider and
+effective tenant enablement are required for `can_post` and
+`can_read_journal`. Posting also checks both posting permissions. Reading
+the journal requires `accounting:read`. The journal, enabled Flex and both
+definition list and entry read permissions gate `can_read_fields`.
+`can_create_fields` additionally checks Accounting management and Flex
+definition creation. `can_edit_fields` checks Accounting and Flex entry
+updates. Hints expire with the current context. Each operation still enforces
+its own permission and module policy.
 
 ## Domain Collaborations
 
@@ -112,7 +125,9 @@ tracked in the implementation plan.
   receipt's store and pools to remain authorized. Digiseller uses it to
   replay delivery independently of changes to the current product pool.
 - Accounting posting accepts `receive` with a batch UUID or `issue` with an
-  approved invoice UUID. Values come from the owner stock and cost facts.
+  approved invoice UUID. The owner checks the batch count or the allocation
+  for each invoice line in the same query that reads the costs. Incomplete
+  documents cannot post.
   The result contains the Accounting journal UUID. The same document and
   operation replay the same journal entry.
 
@@ -126,7 +141,10 @@ tracked in the implementation plan.
 - Approval and rejection are mutually exclusive. Approval fills every line
   or rolls back. A trusted store can initiate approval in its delivery request.
   The owner consumes the oldest received batch first and uses
-  stable tie-breaks. No key returns to stock after issue.
+  stable tie-breaks. No key returns to stock after issue. A missing line,
+  a short allocation or a mismatched pool blocks disclosure. Acknowledgement
+  rechecks the authorized store and pools. Missing mandatory audit writes
+  roll back the operation.
 - Acquisition source, location, currency and cost remain attached to each
   assigned unit through its batch. Reports distinguish current available
   stock from issues during the selected period. All costs use integer minor units.

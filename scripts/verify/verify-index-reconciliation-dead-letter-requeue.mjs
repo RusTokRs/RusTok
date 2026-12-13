@@ -24,7 +24,7 @@ const recoveryPath =
   'crates/modules/rustok-index/src/infrastructure/postgres/source_job_recovery.rs';
 const operatorPath = 'apps/server/src/services/index_reconciliation_operator.rs';
 const graphqlPath = 'apps/server/src/graphql/index_replay.rs';
-const nativePath = 'crates/modules/rustok-index/admin/src/transport/native_server_adapter.rs';
+const nativePath = 'crates/modules/rustok-index/src/admin_http.rs';
 const schedulerPath =
   'crates/modules/rustok-index/src/infrastructure/postgres/source_reconciliation_scheduler.rs';
 const docsPath =
@@ -99,7 +99,7 @@ for (const [field, dispatch] of [
   }
 }
 requireMarkers(nativePath, [
-  'let (authority, runtime, _) = operator_context().await?;',
+  'let (authority, runtime, _) = operator_context(host, auth, &tenant)?;',
   'let outcome = match input.kind {',
   'RetryJobKind::Replay =>',
   'RetryJobKind::Reconciliation =>',

@@ -2,11 +2,16 @@ use axum::Extension;
 use axum::Router as AxumRouter;
 use axum::middleware as axum_middleware;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::get;
+#[cfg(any(feature = "embed-admin", feature = "embed-storefront"))]
+use axum::routing::post;
+#[cfg(any(feature = "embed-admin", feature = "embed-storefront"))]
 use leptos::prelude::provide_context;
+#[cfg(any(feature = "embed-admin", feature = "embed-storefront"))]
 use leptos_axum::handle_server_fns_with_context;
 use rustok_api::HostRuntimeContext;
-use rustok_index_admin::transport::IndexAdminReplayStop;
+use rustok_index::admin_http::IndexAdminReplayStop;
+
 use std::sync::Arc;
 
 use tower::ServiceExt;
@@ -28,6 +33,8 @@ use crate::services::host_runtime::host_runtime_context_from_context;
 use crate::services::platform_composition::ServerStaticInstalledModuleReader;
 use crate::services::server_runtime_context::{ServerAuthRuntime, ServerRuntimeContext};
 use crate::services::static_module_registry::static_module_registry_reader_from_context;
+
+mod index_http;
 
 pub(crate) mod routes_codegen {
     include!(concat!(env!("OUT_DIR"), "/app_routes_codegen.rs"));
@@ -788,6 +795,7 @@ pub fn compose_application_router(
     } else {
         server_fn_runtime_ctx
     };
+    #[cfg(any(feature = "embed-admin", feature = "embed-storefront"))]
     let server_fn_registry = runtime.registry.clone();
     let storefront_runtime_ctx = server_fn_runtime_ctx.clone();
 
@@ -806,28 +814,36 @@ pub fn compose_application_router(
         runtime.deployment_surfaces.embed_storefront,
     );
 
-    let router = mount_application_shell(
-        router.route(
-            "/api/fn/{*fn_name}",
-            post(move |req| {
-                let runtime_ctx = server_fn_runtime_ctx.clone();
-                let registry = server_fn_registry.clone();
-                async move {
-                    handle_server_fns_with_context(
-                        move || {
-                            provide_context(runtime_ctx.clone());
-                            provide_context(registry.clone());
-                        },
-                        req,
-                    )
-                    .await
-                }
-            })
-            .layer(axum_middleware::from_fn_with_state(
-                auth_runtime.clone(),
-                native_server_fn_authority,
-            )),
+    let router = router.merge(
+        index_http::routes(server_fn_runtime_ctx.clone()).route_layer(
+            axum_middleware::from_fn_with_state(auth_runtime.clone(), native_server_fn_authority),
         ),
+    );
+    #[cfg(any(feature = "embed-admin", feature = "embed-storefront"))]
+    let router = router.route(
+        "/api/fn/{*fn_name}",
+        post(move |req| {
+            let runtime_ctx = server_fn_runtime_ctx.clone();
+            let registry = server_fn_registry.clone();
+            async move {
+                handle_server_fns_with_context(
+                    move || {
+                        provide_context(runtime_ctx.clone());
+                        provide_context(registry.clone());
+                    },
+                    req,
+                )
+                .await
+            }
+        })
+        .layer(axum_middleware::from_fn_with_state(
+            auth_runtime.clone(),
+            native_server_fn_authority,
+        )),
+    );
+
+    let router = mount_application_shell(
+        router,
         runtime
             .deployment_surfaces
             .embed_admin
@@ -1186,25 +1202,17 @@ mod tests {
 
     #[tokio::test]
     async fn index_native_json_routes_enforce_request_scope_without_embedded_admin() {
-        use axum::routing::post;
         use rustok_api::{
             AuthContext, AuthContextExtension, Permission, TenantContext, TenantContextExtension,
         };
         use uuid::Uuid;
 
-        let app = AxumRouter::new().route(
+        let app = index_http::routes(rustok_api::HostRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+        ))
+        .route(
             "/api/fn/{*fn_name}",
-            post(|req| async {
-                leptos_axum::handle_server_fns_with_context(
-                    || {
-                        leptos::prelude::provide_context(rustok_api::HostRuntimeContext::new(
-                            sea_orm::DatabaseConnection::default(),
-                        ));
-                    },
-                    req,
-                )
-                .await
-            }),
+            axum::routing::post(|| async { "embedded UI dispatcher" }),
         );
         let tenant_id = Uuid::new_v4();
         let tenant = TenantContext {
@@ -1236,6 +1244,12 @@ mod tests {
                 "{}",
                 Some(&wrong_tenant),
                 "Index admin access is denied",
+            ),
+            (
+                "trigger-replay",
+                r#"{"input":{"schema_module":"fixture","schema_entity":"record","schema_version":1,"locale":null}}"#,
+                Some(&reader),
+                "modules:manage required",
             ),
             (
                 "cancel-job",

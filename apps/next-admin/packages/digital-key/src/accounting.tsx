@@ -6,6 +6,7 @@ import type { GqlOpts } from '@/lib/graphql';
 import { useAdminSubmission } from '@/shared/hooks/use-admin-submission';
 import type { DashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import { Button } from '@/shared/ui/shadcn/button';
+import { Checkbox } from '@/shared/ui/shadcn/checkbox';
 import { Input } from '@/shared/ui/shadcn/input';
 import {
   Select,
@@ -26,7 +27,6 @@ import {
   fieldLabel,
   listFields,
   listJournal,
-  loadAnnotationEditor,
   loadValues,
   makePatch,
   updateValues,
@@ -34,10 +34,16 @@ import {
   type JournalPage,
   type Values
 } from './accounting-api';
-import { InventoryError, postMovement } from './inventory-api';
+import { InventoryError, postMovement, type Workspace } from './inventory-api';
 import { ActorDetails } from './actor';
 
-export function PostMovement({ scope }: { scope: DashboardSessionScope }) {
+export function PostMovement({
+  scope,
+  onPosted
+}: {
+  scope: DashboardSessionScope;
+  onPosted: () => void;
+}) {
   const t = useTranslations('digital.keys');
   const [operation, setOperation] = useState<'receive' | 'issue'>('receive');
   const [result, setResult] = useState<
@@ -59,7 +65,10 @@ export function PostMovement({ scope }: { scope: DashboardSessionScope }) {
       setResult(undefined);
       try {
         const journalId = await postMovement(scope, operation, id);
-        if (mounted.current) setResult({ id: journalId });
+        if (mounted.current) {
+          setResult({ id: journalId });
+          onPosted();
+        }
       } catch (error) {
         const status = error instanceof InventoryError ? error.status : 0;
         if (mounted.current)
@@ -133,10 +142,12 @@ const emptyJournalFilter = { number: '', documentId: '' };
 
 export function AccountingSection({
   scope,
-  flexEnabled
+  access,
+  revision
 }: {
   scope: GqlOpts;
-  flexEnabled: boolean;
+  access: Workspace;
+  revision: number;
 }) {
   const locale = useLocale();
   const t = useTranslations('digital.keys');
@@ -152,10 +163,16 @@ export function AccountingSection({
       <summary className='cursor-pointer font-medium'>{t('title')}</summary>
       {opened && (
         <AccountingWorkspace
-          key={`${locale}:${flexEnabled}`}
+          key={JSON.stringify([
+            locale,
+            access.can_read_fields,
+            access.can_create_fields,
+            access.can_edit_fields
+          ])}
           opts={{ ...scope, locale }}
           locale={locale}
-          flexEnabled={flexEnabled}
+          access={access}
+          revision={revision}
         />
       )}
     </details>
@@ -165,12 +182,15 @@ export function AccountingSection({
 function AccountingWorkspace({
   opts,
   locale,
-  flexEnabled
+  access,
+  revision
 }: {
   opts: GqlOpts;
   locale: string;
-  flexEnabled: boolean;
+  access: Workspace;
+  revision: number;
 }) {
+  const flexEnabled = access.can_read_fields === true;
   const t = useTranslations('digital.keys');
   const loadError = t('error');
   const scope = useRef(opts);
@@ -189,9 +209,7 @@ function AccountingWorkspace({
   const [values, setValues] = useState<Values>({});
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState<string | null>(null);
-  const [editor, setEditor] = useState<
-    { id: string | null } | { unavailable: true }
-  >({ id: null });
+  const [editor, setEditor] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [documentId, setDocumentId] = useState('');
   const [filter, setFilter] = useState(emptyJournalFilter);
@@ -199,6 +217,13 @@ function AccountingWorkspace({
   const [label, setLabel] = useState('');
   const [kind, setKind] = useState('text');
   const [required, setRequired] = useState(false);
+  const [localized, setLocalized] = useState(false);
+  const [cursors, setCursors] = useState<string[]>([]);
+  const time = new Intl.DateTimeFormat(locale, {
+    timeZone: 'UTC',
+    dateStyle: 'short',
+    timeStyle: 'short'
+  });
 
   useEffect(() => {
     active.current = true;
@@ -225,6 +250,17 @@ function AccountingWorkspace({
     };
   }, [loadError, flexEnabled]);
 
+  const seenRevision = useRef(revision);
+  useEffect(() => {
+    if (busy || revision === seenRevision.current) return;
+    seenRevision.current = revision;
+    // Preserve an annotation draft while refreshing the journal.
+    void run(
+      () => listJournal(scope.current, cursors.at(-1) ?? null, filter),
+      setPage
+    );
+  }, [revision, busy, cursors, filter]);
+
   async function run<T>(operation: () => Promise<T>, apply: (data: T) => void) {
     if (running.current) return;
     running.current = true;
@@ -233,11 +269,11 @@ function AccountingWorkspace({
     try {
       const result = await operation();
       if (active.current) apply(result);
-    } catch (error) {
+    } catch {
       if (active.current)
         setFeedback({
           ok: false,
-          text: error instanceof Error ? error.message : t('error')
+          text: t('error')
         });
     } finally {
       running.current = false;
@@ -245,12 +281,17 @@ function AccountingWorkspace({
     }
   }
 
-  function load(cursor: string | null, requested: typeof emptyJournalFilter) {
+  function load(
+    cursor: string | null,
+    requested: typeof emptyJournalFilter,
+    history: string[] = cursor ? [...cursors, cursor] : []
+  ) {
     void run(
       () => listJournal(scope.current, cursor, requested),
       (data) => {
         setPage(data);
         setFilter(requested);
+        setCursors(history);
         setSelected(null);
         setValues({});
         setDraft({});
@@ -264,7 +305,7 @@ function AccountingWorkspace({
       (data) => {
         setSelected(id);
         setValues(data.values);
-        setEditor({ id: data.editor });
+        setEditor(data.editor);
         setDraft({});
       }
     );
@@ -274,21 +315,28 @@ function AccountingWorkspace({
     event.preventDefault();
     void run(
       async () => {
-        await createField(scope.current, {
+        const opts = scope.current;
+        await createField(opts, {
           key: fieldKey,
           label,
           kind,
           locale,
+          localized,
           required
         });
-        return listFields(scope.current);
+        if (!active.current) return null;
+        return listFields(opts).catch(() => null);
       },
       (definitions) => {
         setFields(definitions);
         setFieldKey('');
         setLabel('');
         setRequired(false);
-        setFeedback({ ok: true, text: t('saved') });
+        setLocalized(false);
+        setFeedback({
+          ok: !!definitions,
+          text: t(definitions ? 'saved' : 'savedRefresh')
+        });
       }
     );
   }
@@ -304,18 +352,19 @@ function AccountingWorkspace({
     void run(
       async () => {
         const opts = scope.current;
-        const saved = await updateValues(opts, selected, locale, patch);
-        const author = await loadAnnotationEditor(opts, selected).then(
-          (id) => ({ id }),
-          () => ({ unavailable: true as const })
-        );
-        return { saved, author };
+        await updateValues(opts, selected, locale, patch);
+        if (!active.current) return null;
+        return loadValues(opts, selected, locale).catch(() => null);
       },
-      ({ saved, author }) => {
-        setValues(saved);
-        setEditor(author);
+      (updated) => {
+        if (!updated) setSelected(null);
+        setValues(updated?.values ?? {});
+        setEditor(updated?.editor ?? null);
         setDraft({});
-        setFeedback({ ok: true, text: t('saved') });
+        setFeedback({
+          ok: !!updated,
+          text: t(updated ? 'saved' : 'savedRefresh')
+        });
       }
     );
   }
@@ -378,22 +427,24 @@ function AccountingWorkspace({
                       {row.isStorno && ` · ${t('reversal')}`}
                     </span>
                     <span className='text-muted-foreground text-xs'>
-                      {row.postedAt} {row.documentId}
+                      {time.format(new Date(row.postedAt))} UTC ·{' '}
+                      {row.documentId}
                     </span>
                   </>
                 );
                 return (
                   <li key={row.id}>
                     {flexEnabled ? (
-                      <button
+                      <Button
+                        variant='ghost'
                         type='button'
-                        className='hover:bg-muted grid w-full gap-1 py-2 text-start'
+                        className='grid h-auto w-full justify-start gap-1 py-2 text-start break-all whitespace-normal'
                         disabled={busy}
                         aria-pressed={selected === row.id}
                         onClick={() => open(row.id)}
                       >
                         {summary}
-                      </button>
+                      </Button>
                     ) : (
                       <div className='grid gap-1 py-2'>{summary}</div>
                     )}
@@ -408,6 +459,18 @@ function AccountingWorkspace({
                 );
               })}
             </ul>
+            {cursors.length > 0 && (
+              <Button
+                type='button'
+                variant='outline'
+                disabled={busy}
+                onClick={() =>
+                  load(cursors.at(-2) ?? null, filter, cursors.slice(0, -1))
+                }
+              >
+                {t('previous')}
+              </Button>
+            )}
             {page?.nextBeforeId && (
               <Button
                 type='button'
@@ -427,7 +490,17 @@ function AccountingWorkspace({
             </CardHeader>
             <CardContent className='space-y-4'>
               <p className='text-muted-foreground text-sm'>{t('help')}</p>
-              {fields && (
+              {!fields && !busy && (
+                <Button
+                  variant='outline'
+                  onClick={() =>
+                    void run(() => listFields(scope.current), setFields)
+                  }
+                >
+                  {t('refresh')}
+                </Button>
+              )}
+              {access.can_create_fields && fields && (
                 <form onSubmit={add}>
                   <fieldset
                     className='grid gap-2 border-b pb-4'
@@ -454,24 +527,44 @@ function AccountingWorkspace({
                     </label>
                     <label className='grid gap-1'>
                       {t('type')}
-                      <select
-                        className='bg-background rounded border p-2'
+                      <Select
                         value={kind}
-                        onChange={(event) => setKind(event.target.value)}
+                        onValueChange={(kind) => {
+                          setKind(kind);
+                          setLocalized(false);
+                        }}
+                        disabled={busy}
                       >
-                        <option value='text'>{t('text')}</option>
-                        <option value='integer'>{t('integer')}</option>
-                        <option value='boolean'>{t('boolean')}</option>
-                      </select>
+                        <SelectTrigger aria-label={t('type')}>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {(['text', 'integer', 'boolean'] as const).map(
+                            (type) => (
+                              <SelectItem key={type} value={type}>
+                                {t(type)}
+                              </SelectItem>
+                            )
+                          )}
+                        </SelectContent>
+                      </Select>
                     </label>
                     <label className='flex gap-2'>
-                      <input
-                        type='checkbox'
+                      <Checkbox
                         checked={required}
-                        onChange={(event) => setRequired(event.target.checked)}
+                        onCheckedChange={(v) => setRequired(v === true)}
                       />
                       {t('required')}
                     </label>
+                    {kind === 'text' && (
+                      <label className='flex gap-2'>
+                        <Checkbox
+                          checked={localized}
+                          onCheckedChange={(v) => setLocalized(v === true)}
+                        />
+                        {t('localized')}
+                      </label>
+                    )}
                     <Button className='justify-self-start' disabled={busy}>
                       {t('add')}
                     </Button>
@@ -481,22 +574,21 @@ function AccountingWorkspace({
               {!selected && <p>{t('open')}</p>}
               {selected && fields && (
                 <form onSubmit={save}>
-                  <fieldset className='grid gap-3' disabled={busy}>
+                  <fieldset
+                    className='grid gap-3'
+                    disabled={busy || !access.can_edit_fields}
+                  >
                     <h3 className='font-medium'>
                       {
                         page?.entries.find((row) => row.id === selected)
                           ?.transactionNumber
                       }
                     </h3>
-                    {'id' in editor ? (
-                      <ActorDetails
-                        id={editor.id}
-                        label={t('annotationsEditedBy')}
-                        unknown={t('unknownActor')}
-                      />
-                    ) : (
-                      <p>{t('annotationActorUnavailable')}</p>
-                    )}
+                    <ActorDetails
+                      id={editor}
+                      label={t('annotationsEditedBy')}
+                      unknown={t('unknownActor')}
+                    />
                     {fields.filter(editable).map((field) => {
                       const value =
                         draft[field.fieldKey] ??
@@ -508,18 +600,33 @@ function AccountingWorkspace({
                         }));
                       return (
                         <label className='grid gap-1' key={field.fieldKey}>
-                          {fieldLabel(field, locale)}
+                          {fieldLabel(field, locale)}{' '}
+                          {field.isLocalized && (
+                            <span>
+                              {t('localized')} · {locale}
+                            </span>
+                          )}
                           {field.fieldType === 'boolean' ? (
-                            <select
-                              className='bg-background rounded border p-2'
-                              value={value}
-                              required={field.isRequired}
-                              onChange={(event) => onChange(event.target.value)}
+                            <Select
+                              disabled={busy || !access.can_edit_fields}
+                              value={value || 'unset'}
+                              onValueChange={(value) =>
+                                onChange(value === 'unset' ? '' : value)
+                              }
                             >
-                              <option value=''>{t('unset')}</option>
-                              <option value='true'>{t('yes')}</option>
-                              <option value='false'>{t('no')}</option>
-                            </select>
+                              <SelectTrigger
+                                aria-label={fieldLabel(field, locale)}
+                              >
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value='unset'>
+                                  {t('unset')}
+                                </SelectItem>
+                                <SelectItem value='true'>{t('yes')}</SelectItem>
+                                <SelectItem value='false'>{t('no')}</SelectItem>
+                              </SelectContent>
+                            </Select>
                           ) : (
                             <Input
                               value={value}
@@ -538,12 +645,14 @@ function AccountingWorkspace({
                     <p className='text-muted-foreground text-sm'>
                       {t('unsupported')}
                     </p>
-                    <Button
-                      className='justify-self-start'
-                      disabled={busy || Object.keys(draft).length === 0}
-                    >
-                      {t('save')}
-                    </Button>
+                    {access.can_edit_fields && (
+                      <Button
+                        className='justify-self-start'
+                        disabled={busy || Object.keys(draft).length === 0}
+                      >
+                        {t('save')}
+                      </Button>
+                    )}
                   </fieldset>
                 </form>
               )}

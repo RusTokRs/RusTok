@@ -197,3 +197,13 @@ projected ID is rejected before I/O; a mismatch is rejected by the Auth
 server before mutation. The native refresh adapter also checks the returned
 lineage before persisting cookies. Discovery without a prior projection
 remains credential-only; arbitrary late cookie delivery is not solved.
+
+The standalone Admin document logout reuses native cookie-session revocation
+with a required canonical expected session UUID and explicit tenant. The host
+mounts the Auth-owned bounded POST handler and excludes it from refresh-snapshot
+middleware. The handler checks same-origin document Fetch Metadata, rejects
+explicit Authorization, never rotates the refresh cookie, and only emits its
+deletion and a 303 sign-in redirect after owner confirmation. Rejected or
+unconfirmed attempts do not clear the cookie or claim success. The existing
+native RPC and browser-direct transports remain unchanged in purpose. Mounted
+browser/replica verification is still pending.

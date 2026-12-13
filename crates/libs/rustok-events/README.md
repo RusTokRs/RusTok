@@ -95,3 +95,7 @@ No production source/Index listener is installed by schema registration. See
 [API](CRATE_API.md#inventory-source-facts-and-delivery-policy-2026-11-02-source-only) and
 [pending admission](docs/event-contract-digest-admission.md#pending-inventory-source-admission-2026-11-02).
 Six family definitions and all downstream definitions remain uncompiled/unrun.
+
+Auth recovery adds sealed `auth.recovery_email.requested` v1 with only
+`intent_id` and mandatory module acknowledgement. Digest admission and
+production consumer selection remain pending.

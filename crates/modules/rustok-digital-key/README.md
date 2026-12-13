@@ -9,9 +9,15 @@ invoice and holds them in memory to send the buyer email.
 
 The [inventory workspace](./docs/README.md#receiving-stock) lists keys by
 pool or SKU and receives stock through manual entry and file import.
+Open an invoice in the order grid to check the store, lines and quantities.
+Operators with decision rights can approve or reject a pending request.
 Its [Accounting section](./docs/README.md#accounting-workspace) opens posted
 Digital Keys movements and edits their configurable document fields. Operators
 can post stock receipts and issue costs through either admin client.
+Both clients refresh the current tenant and operator permissions when the
+window regains focus or the operator selects **Refresh**. Disabling Accounting
+hides posting, the journal and its annotations. Disabling only Flex keeps
+posting and the journal available. Neither action deletes saved documents.
 
 - [Operator setup and API examples](./docs/README.md)
 - [Backend contract](./CRATE_API.md)
@@ -20,6 +26,6 @@ can post stock receipts and issue costs through either admin client.
 
 ## Known limitations
 
-The workspace edits shared text, integer and yes/no fields. Stock postings
+The workspace edits shared text, integer and yes/no fields and localized text. Stock postings
 are initiated by an operator. The embedded native
 Commerce fulfilment flow remains in the implementation plan.

@@ -201,3 +201,39 @@ test('forwards validated template downloads as attachments', async () => {
     [`${api}/api/digital-keys/imports/template/xlsx`, 'GET', undefined]
   ]);
 });
+
+test('workspace and order decisions forward only explicit operator operations', async () => {
+  const calls = [];
+  const { GET, POST } = gateway(async (url, init) => {
+    calls.push([url, init.method]);
+    return Response.json({});
+  });
+  const order = `view=order&id=${documentId}`;
+  const post = (query, body) => POST(request(query, { method: 'POST', body }));
+  assert.equal(
+    (await GET(request('view=workspace'))).headers.get('cache-control'),
+    'no-store'
+  );
+  assert.equal((await GET(request(order))).status, 200);
+  for (const action of ['approve', 'reject']) {
+    assert.equal((await post(`${order}&decision=${action}`)).status, 200);
+  }
+  assert.equal((await GET(request(`${order}&decision=approve`))).status, 400);
+  assert.equal((await GET(request('view=workspace&extra=1'))).status, 400);
+  assert.equal((await post(`${order}&decision=approve`, '{}')).status, 400);
+  for (const query of [
+    'view=workspace',
+    order,
+    'view=order&id=bad&decision=reject',
+    `${order}&decision=disclose`,
+    `${order}&decision=approve&decision=reject`
+  ]) {
+    assert.equal((await post(query)).status, 400);
+  }
+  assert.deepEqual(calls, [
+    [`${api}/api/digital-keys/workspace`, 'GET'],
+    [`${api}/api/digital-keys/invoices/${documentId}`, 'GET'],
+    [`${api}/api/digital-keys/invoices/${documentId}/approve`, 'POST'],
+    [`${api}/api/digital-keys/invoices/${documentId}/reject`, 'POST']
+  ]);
+});

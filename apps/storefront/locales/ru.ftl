@@ -8,6 +8,7 @@ nav-home = Главная
 nav-catalog = Каталог
 nav-about = О нас
 nav-contact = Контакты
+nav-menu = Меню
 nav-language = Язык
 footer-tagline = RusToK — модульная платформа для современной коммерции.
 module-policy-title = Не удалось проверить доступность модулей

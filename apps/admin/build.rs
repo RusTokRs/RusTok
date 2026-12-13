@@ -58,6 +58,8 @@ struct LeptosUiContract {
     #[serde(default)]
     nav_label: Option<String>,
     #[serde(default)]
+    nav_label_key: Option<String>,
+    #[serde(default)]
     nav_group: Option<String>,
     #[serde(default)]
     nav_order: Option<usize>,
@@ -119,6 +121,7 @@ struct AdminUiEntry {
     component_name: String,
     route_segment: String,
     nav_label: String,
+    nav_label_key: Option<String>,
     nav_group: String,
     nav_order: usize,
     nav_permissions_any: Option<Vec<String>>,
@@ -276,6 +279,7 @@ fn generate_admin_module_codegen() -> Result<(), Box<dyn Error>> {
             component_name: format!("{}Admin", pascal_case(&slug)),
             route_segment: admin_ui.route_segment.unwrap_or_else(|| slug.clone()),
             nav_label: admin_ui.nav_label.unwrap_or_else(|| name.clone()),
+            nav_label_key: admin_ui.nav_label_key,
             nav_group,
             nav_order,
             nav_permissions_any: admin_ui.nav_permissions_any,
@@ -526,11 +530,14 @@ fn render_admin_registry_codegen(
 
     let mut labels = String::new();
     for entry in entries {
-        for page in &entry.child_pages {
-            if let Some(key) = &page.nav_label_key {
+        let pages = std::iter::once(("", &entry.nav_label_key)).chain(
+            entry.child_pages.iter().map(|page| (page.subpath.as_str(), &page.nav_label_key)),
+        );
+        for (path, key) in pages {
+            if let Some(key) = key {
                 labels.push_str(&format!(
-                    "        ({:?}, {:?}) => {}::translate_ui(Some(locale), {key:?}, fallback),\n",
-                    entry.slug, page.subpath, entry.crate_ident,
+                    "        ({:?}, {path:?}) => {}::translate_ui(Some(locale), {key:?}, fallback),\n",
+                    entry.slug, entry.crate_ident,
                 ));
             }
         }

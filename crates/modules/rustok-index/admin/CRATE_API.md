@@ -45,6 +45,8 @@
 - Native browser calls use `AuthorizedBrowserClient`; CSR GraphQL calls pass the captured
   bearer and tenant to `rustok-graphql`. Only the internal combined bootstrap requires a
   native endpoint in CSR.
-- The server provides `IndexAdminReplayStop` for bounded native replay. Only the standalone
+- The server exposes the shared Index JSON contract through Axum; the
+  Leptos functions relay the same wire types or invoke the same owner operations in-process.
+  The server provides `IndexAdminReplayStop` for bounded native replay. Only the standalone
   SSR host configures `IndexAdminUpstream`; its relay uses a trusted API origin. See
   [Index operations](../docs/operations.md).

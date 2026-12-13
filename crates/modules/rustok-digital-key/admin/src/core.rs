@@ -6,16 +6,14 @@ const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 
 pub fn editable(field: &Field) -> bool {
     field.is_active
-        && !field.is_localized
+        && (!field.is_localized || field.field_type == "text")
         && matches!(field.field_type.as_str(), "text" | "integer" | "boolean")
 }
 
 pub fn label(field: &Field, locale: &str) -> String {
-    field
-        .label
-        .get(locale)
-        .or_else(|| field.label.get(locale.split('-').next().unwrap_or(locale)))
-        .or_else(|| field.label.get("en"))
+    rustok_ui_i18n::locale_candidates(Some(locale), "en")
+        .iter()
+        .find_map(|candidate| field.label.get(candidate))
         .or_else(|| field.label.values().next())
         .cloned()
         .unwrap_or_else(|| field.field_key.clone())
@@ -31,6 +29,9 @@ pub fn input_value(value: Option<&Value>) -> String {
 }
 
 pub fn set_edit(patch: &mut FieldValues, field: &Field, raw: &str) -> Result<(), ()> {
+    if !editable(field) || (raw.is_empty() && field.is_required) {
+        return Err(());
+    }
     let value = match (field.field_type.as_str(), raw) {
         (_, "") => Value::Null,
         ("text", text) => json!(text),
@@ -133,4 +134,33 @@ pub fn order_status(order: &SaleOrder) -> StatusText {
     } else {
         handoff_status(order.delivered_at, order.delivery_started_at).0
     }
+}
+
+pub fn pending_order(order: &SaleOrder) -> bool {
+    order.approved_at.is_none() && order.rejected_at.is_none()
+}
+
+pub fn utc_time(locale: &str, millis: Option<i64>) -> String {
+    use rustok_ui_i18n::{UiDateStyle, UiDateTimeFormatter, UiTimeStyle};
+    millis
+        .and_then(|value| {
+            UiDateTimeFormatter::new(locale, Some(UiDateStyle::Short), Some(UiTimeStyle::Short))
+                .and_then(|formatter| formatter.format_unix_millis(value))
+                .ok()
+        })
+        .unwrap_or_else(|| "—".into())
+}
+
+pub fn journal_time(locale: &str, value: &str) -> String {
+    let millis = chrono::DateTime::parse_from_rfc3339(value)
+        .ok()
+        .map(|date| date.timestamp_millis());
+    format!("{} UTC", utc_time(locale, millis))
+}
+
+pub fn unit_cost(locale: &str, unit: &Unit) -> String {
+    let amount = rustok_ui_i18n::UiDecimalFormatter::new(locale, true)
+        .and_then(|formatter| formatter.format(&unit.unit_cost))
+        .unwrap_or_else(|_| unit.unit_cost.clone());
+    format!("{amount} {}", unit.currency)
 }

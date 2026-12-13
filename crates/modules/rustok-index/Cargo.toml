@@ -15,7 +15,11 @@ rustdoc-args = ["--cfg", "docsrs"]
 [lints]
 workspace = true
 
+[features]
+admin-http = ["dep:rustok-api"]
+
 [dependencies]
+rustok-api = { workspace = true, features = ["server"], optional = true }
 rustok-core.workspace = true
 rustok-index-ports.workspace = true
 rustok-runtime.workspace = true

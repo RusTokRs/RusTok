@@ -30,7 +30,7 @@ For platform modules, there are only two categories:
 
 The selected build manifest defines module membership. The tables below
 show the stock [modules.toml](../../modules.toml). The [Digital Case build](module-presets-plan.md#current-pilot-and-digital-case)
-selects Digital Keys, Accounting, Media and the DigiSeller adapter alongside Core.
+selects Digital Keys, Accounting, Flex, Media and the DigiSeller adapter alongside Core.
 
 It is important to distinguish:
 

@@ -14,9 +14,12 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use rustok_accounting_ports::{AccountingDocumentPostingPort, PostingRuleAmount, PostingRuleRequest};
+use rustok_accounting_ports::{
+    AccountingDocumentPostingPort, PostingRuleAmount, PostingRuleRequest,
+};
 use rustok_api::{
-    HostRuntimeContext, Permission, PortActor, PortContext, PortErrorKind,
+    HostRuntimeContext, ModuleEffectivePolicyView, Permission, PortActor, PortContext,
+    PortErrorKind,
     context::{AuthContext, AuthPrincipalContext, TenantContext},
     has_effective_permission,
     module_policy::SharedModuleEffectivePolicyReader,
@@ -115,6 +118,7 @@ fn router(state: HttpState) -> Router {
         .route("/api/digital-keys/invoices/{id}/approve", post(approve))
         .route("/api/digital-keys/invoices/{id}/disclose", post(disclose))
         .route("/api/digital-keys/stock", get(stock))
+        .route("/api/digital-keys/workspace", get(workspace))
         .route("/api/digital-keys/units", get(units))
         .route("/api/digital-keys/units/{id}/reveal", post(reveal_unit))
         .route(
@@ -146,6 +150,20 @@ impl HttpState {
         access: Access,
         headers: &HeaderMap,
     ) -> HttpResult<Uuid> {
+        Ok(self
+            .admit_with_policy(tenant, auth, principal, access, headers)
+            .await?
+            .0)
+    }
+
+    async fn admit_with_policy(
+        &self,
+        tenant: &TenantContext,
+        auth: &AuthContext,
+        principal: AuthPrincipalContext,
+        access: Access,
+        headers: &HeaderMap,
+    ) -> HttpResult<(Uuid, ModuleEffectivePolicyView)> {
         if headers.get(header::AUTHORIZATION).is_none() {
             return Err(deny());
         }
@@ -160,7 +178,7 @@ impl HttpState {
         auth: &AuthContext,
         principal: AuthPrincipalContext,
         access: Access,
-    ) -> Result<Uuid, SupplierError> {
+    ) -> Result<(Uuid, ModuleEffectivePolicyView), SupplierError> {
         let required = match access {
             Access::Bridge(permission) | Access::Operator(permission) => permission,
         };
@@ -195,15 +213,83 @@ impl HttpState {
             .resolve(tenant.id)
             .await
             .map_err(|_| DigitalKeyError::Storage)?;
-        if !view
-            .decisions
-            .iter()
-            .any(|decision| decision.module_slug == "digital_key" && decision.enabled)
-        {
+        if !enabled(&view, "digital_key") {
             return Err(SupplierError::Forbidden);
         }
-        Ok(actor)
+        Ok((actor, view))
     }
+}
+
+fn enabled(policy: &ModuleEffectivePolicyView, slug: &str) -> bool {
+    policy
+        .decisions
+        .iter()
+        .any(|decision| decision.module_slug == slug && decision.enabled)
+}
+
+#[derive(serde::Serialize)]
+struct Workspace {
+    can_reveal: bool,
+    can_receive: bool,
+    can_decide: bool,
+    can_post: bool,
+    can_read_journal: bool,
+    can_read_fields: bool,
+    can_create_fields: bool,
+    can_edit_fields: bool,
+}
+
+impl Workspace {
+    fn resolve(auth: &AuthContext, policy: &ModuleEffectivePolicyView, bound: bool) -> Self {
+        let has = |permission| has_effective_permission(&auth.permissions, &permission);
+        let accounting = bound && enabled(policy, "accounting");
+        let can_decide = has(Permission::DIGITAL_KEYS_EXECUTE);
+        let can_read_journal = accounting && has(Permission::ACCOUNTING_READ);
+        let can_read_fields = can_read_journal
+            && enabled(policy, "flex")
+            && has(Permission::FLEX_SCHEMAS_LIST)
+            && has(Permission::FLEX_ENTRIES_READ);
+        Self {
+            can_reveal: has(Permission::DIGITAL_KEY_SECRETS_READ),
+            can_receive: has(Permission::DIGITAL_KEYS_UPDATE),
+            can_decide,
+            can_post: accounting && can_decide && has(Permission::ACCOUNTING_UPDATE),
+            can_read_journal,
+            can_read_fields,
+            can_create_fields: can_read_fields
+                && has(Permission::ACCOUNTING_MANAGE)
+                && has(Permission::FLEX_SCHEMAS_CREATE),
+            can_edit_fields: can_read_fields
+                && has(Permission::ACCOUNTING_UPDATE)
+                && has(Permission::FLEX_ENTRIES_UPDATE),
+        }
+    }
+}
+
+async fn workspace(
+    State(state): State<HttpState>,
+    tenant: TenantContext,
+    auth: AuthContext,
+    principal: AuthPrincipalContext,
+    headers: HeaderMap,
+) -> HttpResult<([(HeaderName, HeaderValue); 1], Json<Workspace>)> {
+    let (_, policy) = state
+        .admit_with_policy(
+            &tenant,
+            &auth,
+            principal,
+            Access::Operator(Permission::DIGITAL_KEYS_READ),
+            &headers,
+        )
+        .await?;
+    Ok((
+        [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))],
+        Json(Workspace::resolve(
+            &auth,
+            &policy,
+            state.accounting.is_some(),
+        )),
+    ))
 }
 
 async fn submit(
@@ -659,6 +745,12 @@ async fn delivered(
             &headers,
         )
         .await?;
+    let binding = state.stores.get(&actor).ok_or_else(deny)?;
+    state
+        .vault
+        .validate_delivery_scope(tenant.id, actor, id, &binding.store_id, &binding.pools)
+        .await
+        .map_err(error)?;
     Ok(Json(
         state
             .vault
@@ -688,8 +780,8 @@ async fn post_stock(
     headers: HeaderMap,
     Path((operation, id)): Path<(StockOperation, Uuid)>,
 ) -> HttpResult<Json<Receipt>> {
-    let initiated_by = state
-        .admit(
+    let (initiated_by, view) = state
+        .admit_with_policy(
             &tenant,
             &auth,
             principal,
@@ -707,19 +799,7 @@ async fn post_stock(
             "Accounting is not selected",
         )
     })?;
-    let view = state
-        .policy
-        .as_ref()
-        .ok_or_else(deny)?
-        .0
-        .resolve(tenant.id)
-        .await
-        .map_err(|_| error(DigitalKeyError::Storage))?;
-    if !view
-        .decisions
-        .iter()
-        .any(|decision| decision.module_slug == "accounting" && decision.enabled)
-    {
+    if !enabled(&view, "accounting") {
         return Err(deny());
     }
     let amounts = state

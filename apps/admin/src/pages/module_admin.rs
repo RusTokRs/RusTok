@@ -115,22 +115,25 @@ pub fn ModuleAdminPage() -> impl IntoView {
                         </div>
                     }
                     .into_any(),
-                    AdminPageLookup::Missing => view! {
-                        <div class="rounded-xl border border-border bg-card p-6 shadow-sm">
-                            <div class="max-w-2xl space-y-3">
-                                <span class="inline-flex items-center rounded-full border border-border px-3 py-1 text-xs font-medium text-muted-foreground">
-                                    "module route"
-                                </span>
-                                <h1 class="text-2xl font-semibold text-card-foreground">
-                                    {i18n.translate("modules.moduleNotFoundTitle")}
-                                </h1>
-                                <p class="text-sm text-muted-foreground">
-                                    {i18n.translate("modules.moduleNotFound")}
-                                </p>
+                    AdminPageLookup::Missing => {
+                        crate::pages::not_found::mark_route_not_found();
+                        view! {
+                            <div class="rounded-xl border border-border bg-card p-6 shadow-sm">
+                                <div class="max-w-2xl space-y-3">
+                                    <span class="inline-flex items-center rounded-full border border-border px-3 py-1 text-xs font-medium text-muted-foreground">
+                                        "module route"
+                                    </span>
+                                    <h1 class="text-2xl font-semibold text-card-foreground">
+                                        {i18n.translate("modules.moduleNotFoundTitle")}
+                                    </h1>
+                                    <p class="text-sm text-muted-foreground">
+                                        {i18n.translate("modules.moduleNotFound")}
+                                    </p>
+                                </div>
                             </div>
-                        </div>
-                    }
-                    .into_any(),
+                        }
+                        .into_any()
+                    },
                 }
             }}
             </Suspense>

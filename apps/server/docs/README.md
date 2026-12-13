@@ -2502,7 +2502,9 @@ parameters, credentials and private manifest data are omitted.
   Artifact and Alloy Rhai now share one mTLS-authenticated
   `rustok-sandbox-worker` client after exact readiness and register only the
   `isolated_worker` placement; connection, attestation/cgroup readiness,
-  protocol, cancellation, or worker failure has no in-process fallback.
+  protocol, cancellation, or worker failure has no in-process fallback. Core
+  and Digital Case keep this client but do not compile the Rhai engine into
+  the server; optional authoring/runtime owners may select the engine themselves.
   Wasmtime remains explicitly `in_process` under its accepted component-runtime
   threat model. The canonical Kubernetes renderer now supplies the
   digest-pinned gVisor/Kata, mTLS-probed, restricted-network worker profile;

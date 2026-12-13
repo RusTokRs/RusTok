@@ -80,17 +80,28 @@ pub async fn fields(scope: Scope) -> Result<Vec<Field>, String> {
     struct Data {
         field_definitions: Vec<Field>,
     }
-    let data: Data = scope
-        .execute(
-            "query DigitalKeyFields {
-            fieldDefinitions(entityType:\"accounting.document\", pagination:{limit:100}) {
-                fieldKey fieldType label isActive isLocalized isRequired
+    let mut fields = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    loop {
+        let data: Data = scope.clone().execute(
+            r#"query DigitalKeyFields($offset:Int!) {
+                fieldDefinitions(entityType:"accounting.document", pagination:{limit:100, offset:$offset}) {
+                    fieldKey fieldType label isActive isLocalized isRequired
+                }
+            }"#,
+            json!({"offset":fields.len()}),
+        ).await?;
+        let complete = data.field_definitions.len() < 100;
+        for field in data.field_definitions {
+            if !seen.insert(field.field_key.clone()) {
+                return Err("Inconsistent Flex page".into());
             }
-        }",
-            json!({}),
-        )
-        .await?;
-    Ok(data.field_definitions)
+            fields.push(field);
+        }
+        if complete {
+            return Ok(fields);
+        }
+    }
 }
 
 pub async fn values(scope: Scope, id: &str) -> Result<(FieldValues, Option<String>), String> {
@@ -117,19 +128,6 @@ pub async fn values(scope: Scope, id: &str) -> Result<(FieldValues, Option<Strin
     ))
 }
 
-pub async fn annotation_editor(scope: Scope, id: &str) -> Result<Option<String>, String> {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Data {
-        accounting_document_annotation_editor: Option<String>,
-    }
-    let data: Data = scope.execute(
-        "query DigitalKeyAnnotationEditor($id: UUID!) { accountingDocumentAnnotationEditor(journalId: $id) }",
-        json!({"id": id}),
-    ).await?;
-    Ok(data.accounting_document_annotation_editor)
-}
-
 pub async fn add_field(scope: Scope, definition: FieldDefinition) -> Result<(), String> {
     #[derive(Deserialize)]
     struct Created {
@@ -148,7 +146,7 @@ pub async fn add_field(scope: Scope, definition: FieldDefinition) -> Result<(), 
         }",
             json!({"input":{
                 "entityType":"accounting.document", "fieldKey":definition.key,
-                "fieldType":definition.kind,"label":label,"isRequired":definition.required
+                "fieldType":definition.kind, "isLocalized":definition.localized, "label":label,"isRequired":definition.required
             }}),
         )
         .await?;

@@ -31,12 +31,14 @@ server = [
   "dep:once_cell",
   "dep:rhai",
   "migrations",
+  "dep:rustok-ai-alloy",
   "dep:rustok-ai-content",
   "dep:rustok-ai-order",
   "dep:rustok-ai-product",
   "dep:rustok-ai-media",
   "dep:rustok-mcp",
   "dep:rustok-runtime",
+  "rustok-secrets/cloud-providers",
   "dep:rustok-telemetry",
   "dep:rig",
   "dep:rig-bedrock",
@@ -73,7 +75,7 @@ rustok-ai-content = { workspace = true, optional = true }
 rustok-ai-order = { workspace = true, optional = true }
 rustok-ai-product = { workspace = true, optional = true }
 rustok-ai-media = { workspace = true, optional = true }
-rustok-ai-alloy.workspace = true
+rustok-ai-alloy = { workspace = true, optional = true }
 rustok-api.workspace = true
 rustok-core = { workspace = true, optional = true }
 rustok-mcp = { workspace = true, optional = true }

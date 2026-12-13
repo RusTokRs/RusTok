@@ -34,23 +34,6 @@ pub async fn read(path: UiTransportPath, scope: RequestScope) -> Result<Settings
     }
 }
 
-pub async fn write(
-    path: UiTransportPath,
-    scope: RequestScope,
-    settings: String,
-    revision: i32,
-) -> Result<SettingsSnapshot, String> {
-    match path {
-        UiTransportPath::NativeServer => {
-            let (tenant, actor) = native_identity(scope)?;
-            native_server_adapter::save_email_settings_native(tenant, actor, settings, revision)
-                .await
-                .map_err(|error| error.to_string())
-        }
-        UiTransportPath::Graphql => graphql_adapter::write(scope, settings, revision).await,
-    }
-}
-
 fn native_identity(scope: RequestScope) -> Result<(String, String), String> {
     scope
         .tenant

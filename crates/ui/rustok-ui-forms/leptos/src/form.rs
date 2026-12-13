@@ -7,7 +7,7 @@ use crate::context::FormContext;
 
 /// Top-level form component.
 ///
-/// Renders a `<form>` element, prevents default submission, provides
+/// Interactive form: renders a `<form>` element, prevents default submission, provides
 /// [`FormContext`] to all descendant components, and guards against
 /// double-submit while the form is in the submitting state.
 ///
@@ -43,10 +43,10 @@ pub fn Form(
     /// Optional callback fired on form reset.
     #[prop(optional, into)]
     on_reset: Option<Callback<()>>,
-    /// HTML form method (e.g. "post", "get", "dialog").
+    /// HTML fallback method. For native document submission use [`DocumentForm`].
     #[prop(optional, into)]
     method: Option<String>,
-    /// HTML form action URL.
+    /// HTML fallback action. Interactive submission still calls `on_submit`.
     #[prop(optional, into)]
     action: Option<String>,
     /// HTML form encoding type (e.g. "multipart/form-data").
@@ -85,6 +85,10 @@ pub fn Form(
 
     let handle_reset = move |ev: leptos::ev::Event| {
         ev.prevent_default();
+        // Reset must not release the submit guard while an owner write is pending.
+        if state.get_untracked().is_submitting {
+            return;
+        }
         if let Some(cb) = on_reset {
             cb.run(());
         }
@@ -112,9 +116,101 @@ pub fn Form(
     }
 }
 
+/// Native browser form method. Explicit selection avoids an accidental GET
+/// fallback when a caller intends to send a POST.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DocumentFormMethod {
+    /// Read-only navigation; fields are encoded in the URL.
+    Get,
+    /// Submit to an owner-provided HTTP endpoint.
+    Post,
+}
+
+impl DocumentFormMethod {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Get => "get",
+            Self::Post => "post",
+        }
+    }
+}
+
+/// Native HTML form for document navigation and owner HTTP endpoints.
+/// Does not intercept submit/reset or disable browser constraint validation.
+/// A POST owner must supply the required CSRF, authorization, idempotency and
+/// response/recovery contract; rendering a form does not implement those.
+#[component]
+pub fn DocumentForm(
+    /// Explicit browser form method.
+    method: DocumentFormMethod,
+    /// Owner-provided, mounted action URL.
+    #[prop(into)]
+    action: String,
+    /// Optional read-only state (for example, validation errors on a new document).
+    #[prop(optional, into)]
+    state: Option<Signal<FormState>>,
+    /// HTML encoding type, when required by the owner endpoint.
+    #[prop(optional, into)]
+    enctype: Option<String>,
+    /// HTML id.
+    #[prop(optional, into)]
+    id: Option<String>,
+    /// Accessible name.
+    #[prop(optional, into)]
+    aria_label: Option<String>,
+    /// CSS classes.
+    #[prop(optional, into)]
+    class: String,
+    children: Children,
+) -> impl IntoView {
+    provide_context(FormContext::new(
+        state.unwrap_or_else(|| Signal::derive(FormState::idle)),
+    ));
+    view! {
+        <form id=id method=method.as_str() action=action enctype=enctype
+            aria-label=aria_label class=class>
+            {children()}
+        </form>
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn document_form_preserves_native_validation_and_controls() {
+        use crate::{FormField, FormInput, FormLabel};
+        let owner = Owner::new();
+        let html = owner.with(|| view! {
+            <DocumentForm method=DocumentFormMethod::Get action="/admin/modules/search/playground">
+                <FormField name="q">
+                    <FormLabel required=true>"Query"</FormLabel>
+                    <FormInput value=Signal::derive(|| "boots".to_string()) required=true />
+                </FormField>
+            </DocumentForm>
+        }.to_html());
+        assert!(html.contains("method=\"get\""));
+        assert!(html.contains("action=\"/admin/modules/search/playground\""));
+        assert!(html.contains("name=\"q\""));
+        assert!(html.contains("value=\"boots\""));
+        assert!(html.contains("for=\"q\""));
+        assert!(html.contains("required"));
+        assert!(!html.contains("novalidate"));
+    }
+
+    #[test]
+    fn document_post_renders_explicit_method_and_encoding() {
+        let owner = Owner::new();
+        let html = owner.with(|| view! {
+            <DocumentForm method=DocumentFormMethod::Post action="/owner/submit" enctype="multipart/form-data">
+                <button type="submit">"Submit"</button>
+            </DocumentForm>
+        }.to_html());
+        assert!(html.contains("method=\"post\""));
+        assert!(html.contains("enctype=\"multipart/form-data\""));
+        assert!(!html.contains("novalidate"));
+    }
 
     #[test]
     fn test_form_renders_novalidate_and_id() {

@@ -290,7 +290,7 @@ mod tests {
     }
 
     #[test]
-    fn digital_case_adds_four_owners_to_core_and_enables_digiseller_by_default() {
+    fn digital_case_enables_stock_accounting_fields_and_delivery() {
         use std::collections::BTreeSet;
 
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
@@ -303,9 +303,9 @@ mod tests {
         let case = load_modules_manifest(&root.join(case_path)).unwrap();
         let core_path = "modules.browser-smoke.toml";
         let core = load_modules_manifest(&root.join(core_path)).unwrap();
-        let added = ["accounting", "digital_key", "digiseller_connector", "media"];
+        let added = ["accounting", "digital_key", "digiseller_connector", "flex", "media"];
         assert_eq!(core.modules.len(), 13);
-        assert_eq!(case.modules.len(), 17);
+        assert_eq!(case.modules.len(), 18);
         for (slug, spec) in &core.modules {
             assert_eq!(case.modules.get(slug), Some(spec), "{slug}");
         }
@@ -329,7 +329,7 @@ mod tests {
         assert_eq!(
             features(&args(case_path)).unwrap(),
             [
-                "redis-cache", "mod-accounting", "mod-translation", "mod-media",
+                "redis-cache", "mod-accounting", "mod-translation", "mod-flex", "mod-media",
                 "mod-digital_key", "mod-digiseller_connector",
             ]
         );

@@ -799,6 +799,15 @@ pub(crate) fn additional_runtime_worker_snapshots(
                 MarketplaceFinancialWorkerHandle::is_finished,
             ),
         },
+        RuntimeWorkerSnapshot {
+            name: "auth_recovery_email_recovery",
+            required: local && ctx.shared_get::<std::sync::Arc<rustok_core::ModuleRuntimeExtensions>>()
+                .is_some_and(|extensions| extensions
+                    .get::<rustok_auth::recovery_email::RecoveryEmailListenerBinding>().is_some()),
+            finished: ctx.shared_map::<crate::services::email::RecoveryEmailWorkerHandle, _>(
+                crate::services::email::RecoveryEmailWorkerHandle::is_finished,
+            ),
+        },
         #[cfg(feature = "mod-product")]
         RuntimeWorkerSnapshot {
             name: "product_media_release",
@@ -1660,6 +1669,16 @@ async fn drain_runtime_workers(
     // Auth sends are request-spawned, not startup-owned. Their registry retains
     // task ownership after HTTP callers discard JoinHandles, and closes new
     // admission while allowing a bounded grace period for accepted sends.
+    let auth_recovery_email_drain = async {
+        if let Some(worker) =
+            crate::services::module_event_dispatcher::take_dispatcher_started_worker_for_shutdown::<
+                crate::services::email::RecoveryEmailWorkerHandle,
+            >(runtime_ctx)
+            && !await_module_worker_shutdown("Auth recovery email recovery", worker.into_task()).await
+        {
+            failures.record("Auth recovery email recovery");
+        }
+    };
     let auth_email_drain = async {
         if !crate::services::email::drain_auth_email_tasks(runtime_ctx).await {
             failures.record("auth email drain");
@@ -2207,6 +2226,7 @@ async fn drain_runtime_workers(
         owner_receipt_retention_drain,
         auth_retention_drain,
         auth_email_drain,
+        auth_recovery_email_drain,
         installer_job_drain,
         reaper_drain,
         seo_drain,

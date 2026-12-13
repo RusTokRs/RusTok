@@ -99,7 +99,11 @@ pub fn Form(
                 }
                 on_submit.call(());
             },
-            onreset: move |_| {
+            onreset: move |ev| {
+                ev.prevent_default();
+                if state.read().is_submitting {
+                    return;
+                }
                 if let Some(cb) = on_reset {
                     cb.call(());
                 }

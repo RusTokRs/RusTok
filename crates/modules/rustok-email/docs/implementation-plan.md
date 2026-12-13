@@ -57,24 +57,23 @@ on one SHA, so they do not count as a completed release fix.
    **Done when:** auth no longer owns SMTP/rendering policy, background work is
    supervised, and targeted restart/cancellation tests preserve delivery intent.
 
-3. **Make the settings control plane authoritative or remove it.** GraphQL and
-   admin write tenant email JSON, while the actual sender reads bootstrap
-   `ctx.settings()`. A successful save therefore does not change runtime SMTP
-   behavior. Define which non-secret tenant fields are supported and resolve
-   them in the owner sender, or remove the misleading write surface.
-   **Depends on:** provider/configuration ownership and reload semantics.
-   **Done when:** reads, writes, runtime delivery, health and operator docs use
-   one configuration source with explicit restart or live-reload behavior.
+3. **Make the settings control plane authoritative or remove it.** Backend source
+   cutover implemented: deployment configuration is the sole SMTP authority.
+   Single and aggregate Settings reads project active values and tenant writes
+   fail before persistence. Both admin clients are read-only, obsolete native
+   and GraphQL Email write adapters are removed, and deployment edits require
+   restart. Mounted runtime and compilation evidence remain maintainer-run.
 
-4. **Scrub historical email secrets with an owned migration.** Existing
-   `platform_settings.email` rows may contain SMTP passwords or other secret
-   fields. Draft PR #2490 prevents further reads/writes of these fields, but it
-   does not remove data already at rest. `EmailModule` is not currently present
-   in the global migration-source registry, so migration ownership must be made
-   explicit before cleanup.
-   **Depends on:** platform migration aggregation and secret-rotation procedure.
-   **Done when:** historical rows are scrubbed, affected credentials are rotated,
-   migration replay is tested, and no API or native surface returns the secret.
+4. **Scrub historical email secrets with an owned migration.** Source implemented
+   by the platform settings schema owner in `m20261213_000900_scrub_legacy_email_settings`.
+   It clears complete obsolete email JSON (including unknown nested secrets)
+   without deleting row identity, revision or audit metadata; non-email rows
+   are untouched. No separate Email migration source is needed for this table.
+   The PostgreSQL backfill register and SQLite predecessor-schema replay test
+   cover the cutover. The down step does not recover removed payloads.
+   **Remaining:** stop legacy writers, apply the migration, rotate affected
+   provider credentials, protect pre-cutover backups/WAL, and collect migration
+   replay evidence. No old binary may be restarted with the obsolete write path.
 
 5. **Merge and verify the staged security/port hardening.** Draft PR #2490
    applies deadlines, bounded request identity, HTML escaping, PII-safe logs and
@@ -84,13 +83,12 @@ on one SHA, so they do not count as a completed release fix.
    **Done when:** targeted owner, server and admin tests pass on one PR SHA and
    the reviewed changes are merged without weakening the explicit blockers.
 
-6. **Probe SMTP readiness rather than configuration shape only.** Current health
-   validates configured fields but does not prove DNS/connectivity/TLS/auth.
-   Add a bounded provider probe or document a deliberately weaker readiness
-   contract with separate delivery-failure alerting.
-   **Depends on:** provider operational policy and safe probe semantics.
-   **Done when:** outage/authentication failure is observable without leaking
-   credentials or blocking unrelated traffic indefinitely.
+6. **Probe SMTP readiness rather than configuration shape only.** Source
+   implemented using the active sender's SMTP connection and NOOP, under the
+   existing host dependency deadline and circuit guard. It reports sanitized
+   degradation without submitting mail or preventing unrelated traffic.
+   **Remaining:** maintainer-run SMTP success, outage, TLS and authentication
+   verification; relay readiness does not establish acceptance or mailbox delivery.
 
 7. **Extend typed delivery payloads only with an owned contract.** Add a new
    template, delivery field, or receipt behavior together with module docs and
@@ -99,13 +97,75 @@ on one SHA, so they do not count as a completed release fix.
    **Done when:** request validation, idempotency, template-error retry policy,
    and disabled-provider behavior are covered by targeted tests.
 
+## Auth durable delivery: staged cutover requirements
+
+The current best-effort Auth send path is not a durable operation. Its recovery
+admission now has a five-second budget and fails closed before the sender is
+invoked; SMTP has its separate exchange ceiling. These limits do not make an
+accepted request restart-safe.
+
+The accepted [Auth recovery email delivery ADR](../../../../DECISIONS/2026-12-13-auth-recovery-email-delivery.md)
+records the owner and dispatch boundaries. Bounded purpose-specific JWT issuance
+is implemented in source: the original password-reset request clock caps its
+signed expiry, and both reset and verification signing APIs support an absolute
+deadline. No durable consumer or new persistence/event contract is active yet.
+
+The next slice must follow the accepted
+[durable side-effect recovery](../../../../DECISIONS/2026-11-12-durable-side-effect-recovery.md)
+and [owner-local operations](../../../../DECISIONS/2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md)
+decisions. No separate generic Email queue or direct Outbox/Iggy implementation
+is admitted.
+
+- Start with Auth password-reset and verification intents. Auth owns their
+  stable request identity, tenant/user identity, issuance recovery revision,
+  original expiry, locale and terminal disposition. Do not use the latest
+  account state or a fresh TTL to recreate an earlier request. At dispatch,
+  check the same active account, revision, purpose and live signing authority;
+  cancel expired, changed or already-verified subjects.
+- Commit admission with the existing host-selected transactional Events writer
+  for the named delivery consumer. Publish only an opaque intent identity and
+  nonsecret routing context. Never put a recipient, password hash, credential
+  fingerprint, signed JWT, raw challenge, recovery URL or rendered mail into
+  event payloads or delivery diagnostics. Auth must define and test a bounded
+  purpose-specific issuance operation before a worker can sign the original
+  intent under the live key gate.
+- Use the Email delivery port with a stable tenant-scoped operation key and
+  bounded deadline. The durable attempt fence must be committed before SMTP
+  contact; provider acceptance is distinct from mailbox delivery. Reuse existing
+  owner receipt primitives where their settlement semantics actually match.
+  Only a proven pre-dispatch failure or explicit temporary refusal may become
+  retryable, with current authorization, original expiry and a bounded attempt
+  policy. A lost acknowledgement or process crash after dispatch admission is
+  reconciliation-required, not an automatic replay.
+- Email-change confirmation is a separate cutover. It stores only the digest
+  of a random opaque challenge; the digest cannot reconstruct the plaintext.
+  Do not reissue or replace the challenge from a worker. Before enabling
+  durable confirmation, Auth must own an approved recoverable secret handle
+  or a reviewed equivalent credential contract, with expiry and destruction.
+  Notification to the former mailbox also needs a protected immutable recipient
+  reference because the current user email is already changed.
+- Preserve generic password-reset responses, original account recovery
+  authority, rate limits and transactional challenge consumption. Do not run
+  the old detached sender for a flow once its durable consumer is admitted.
+
+Required evidence: PostgreSQL independent connections, duplicate intake,
+restart before and after dispatch fencing, credential revision change, key
+revocation/rotation, original expiry, temporary and permanent refusal, lost
+acknowledgement, disabled transport, no credentials in event/log/receipt
+payloads, and unchanged public response semantics. This is a proposed
+implementation sequence, not a new accepted event or storage contract and not
+a claim of durable delivery.
+
 ## Provider expansion
 
 The SMTP delivery port derives a stable tenant-scoped `Message-ID` from the
 write idempotency key for correlation. This header is not a provider-side
 idempotency receipt; ambiguous outcomes still require reconciliation.
 The SMTP delivery port consumes the request deadline before dispatch and during
-the exchange. Explicit SMTP 4xx and 5xx negative responses are distinguished
+the exchange. A 30-second SMTP exchange ceiling also covers legacy senders.
+Port 587 now requires STARTTLS; port 465 and custom ports retain implicit TLS.
+Plaintext fallback is prohibited. Mode-selection and missing-STARTTLS regression
+sources are authored; positive TLS integration and compilation remain pending. Explicit SMTP 4xx and 5xx negative responses are distinguished
 from ambiguous transport outcomes; only the former is retryable. If the deadline expires before dispatch, the call is safe to
 retry. After dispatch starts, a timeout or transport failure returns
 `email.smtp_outcome_unknown` with automatic retry disabled. Durable admission
@@ -125,6 +185,26 @@ acknowledgement.
   test timeout, rejection, throttling, restart, and provider receipt handling.
   Consider failover only when the primary outcome establishes that another
   attempt is safe or a documented provider contract prevents duplicate effects.
+
+## Scoped source hardening (2026-12-13)
+
+Current main already has supervised auth email tasks and SMTP refusal/deadline
+classification. This continuation preserves those boundaries, escapes auth HTML
+variables exactly once while keeping plaintext unchanged, rejects non-web or
+credential-bearing recovery origins and replaces stale reserved query parameters,
+redacts recovery credentials and recipient diagnostics, rejects multiline
+subjects and aligns disabled-provider recipient validation with SMTP.
+Regression sources are authored; compilation and tests are maintainer-run.
+
+Tenant settings reads now use a typed allowlist and writes reject secrets or
+unsupported fields; historical password fields are never restored on save. The
+Next admin no longer presents a password field or converts corrupt responses or
+unsuccessful writes into successful snapshots. Both admin clients now show the active deployment projection and expose no save action.
+
+Durable auth delivery across process restart remains open. The SMTP readiness
+probe is implemented in source, with runtime verification pending. The deployment projection and historical secret cleanup are source-only;
+operator migration execution, rotation and verification remain pending. The closed
+draft PR #2490 is historical evidence, not an integration target.
 
 ## Verification
 
@@ -161,3 +241,23 @@ acknowledgement.
 - Evidence: `PR #2490 at SHA 53f84914b37d61b7b5078a3cba42caf65c96a65a; owner port/service/template sources; server auth/email/settings and GraphQL callers; admin native adapter; platform settings migration and migration-source registry; CI run 30519187116 had not started jobs; earlier smoke stopped before compilation on an unlocked Athanor dependency and advisory validation found two expired exceptions`
 - Next action: `resume PR #2490 when targeted runners are available, fix email-specific failures, then implement one durable owner delivery path and remove the auth/settings bypasses before closing-gate completion`
 - Resume command: `cargo xtask module validate email && cargo xtask module test email && cargo test -p rustok-email ports::tests`
+
+The candidate Auth recovery consumer reuses EmailDeliveryPort and the existing
+host-rendered Auth templates over the cached sender. Its stable idempotency
+key is the tenant-scoped intent identity; Message-ID is correlation only.
+Disabled noop is cancellation, not SMTP acceptance. Only explicit SMTP
+refusals (or the port's proven before-send timeout) authorize retry; generic
+errors remain uncertain. Host listener binding is not installed pending
+Events retry scheduling, Auth retention/reconciliation and runtime checks.
+
+The candidate consumer's final Auth/Events admission runs after template
+preparation via the existing Email service's shared port implementation.
+Callback timeout is a proven before-send refusal; SMTP timeout is unknown.
+The same monotonic budget bounds both. The callback does not hold a domain
+transaction across SMTP and is not a remote provider fence.
+
+The Auth owner recovery pass now owns due retry wakeups from the same intent
+row, independent of Outbox/Iggy failure budgets. The transport ACK confirms
+owner handoff/settlement, not SMTP success. No additional Email queue or
+transport retry configuration is introduced. Candidate listener and recovery
+worker must be selected together after the remaining activation gates.

@@ -37,6 +37,9 @@
 - `MountedFileResolver`: Reads secrets from mounted filesystem paths with strict canonical path traversal containment.
 - `VaultResolver`: HashiCorp Vault KV v2 resolver supporting Token or Kubernetes Service Account authentication.
 - `KubernetesSecretResolver`: Reads in-cluster Kubernetes Secrets via service account tokens.
+
+The following adapters require the `cloud-providers` Cargo feature; the registry and the four resolvers above do not.
+
 - `AwsSecretsManagerResolver`: Reads AWS Secrets Manager via default AWS credentials or custom client.
 - `GcpSecretManagerResolver`: Reads GCP Secret Manager via Application Default Credentials (ADC) or custom client.
 - `AzureKeyVaultResolver`: Reads Azure Key Vault via workload, managed, or developer identity credentials.

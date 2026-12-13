@@ -14,9 +14,11 @@ pub use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use tokio::sync::RwLock;
 
+#[cfg(feature = "cloud-providers")]
 mod cloud;
 mod remote;
 
+#[cfg(feature = "cloud-providers")]
 pub use cloud::{AwsSecretsManagerResolver, AzureKeyVaultResolver, GcpSecretManagerResolver};
 pub use remote::{KubernetesSecretResolver, VaultAuth, VaultResolver};
 

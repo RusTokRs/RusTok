@@ -51,6 +51,12 @@ standardizing identity, lifecycle, compatibility, localization, and verification
 RusToK adopts a single settings contract with owner-specific persistence and behavior.
 There is no universal untyped settings authority.
 
+SMTP transport configuration is deployment-owned: tenant Email admin reads a
+non-secret projection of the running configuration and cannot write it. A
+future tenant email policy must have an actual consumer and a separate owned
+contract; it must never redirect the deployment relay or store its credentials.
+Deployment changes take effect after restart.
+
 Every mutable setting belongs to exactly one semantic owner. The owner publishes a
 typed schema or command contract, validates and normalizes writes, owns runtime
 resolution, and defines restart/reload, event, cache, and migration semantics. Shared

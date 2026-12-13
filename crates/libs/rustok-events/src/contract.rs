@@ -6,7 +6,7 @@ use ulid::Ulid;
 use uuid::Uuid;
 
 use crate::{
-    BlogCommentsDelegationScheduleAuditEvent, CheckoutOperationEvent, DomainEvent, EventEnvelope,
+    AuthRecoveryEmailEvent, BlogCommentsDelegationScheduleAuditEvent, CheckoutOperationEvent, DomainEvent, EventEnvelope,
     EventValidationError, FormSubmissionEvent, ForumMentionEvent, ForumSearchProjectionEvent,
     InventoryReservationEvent, InventorySourceEvent, LocalizedIndexRefreshEvent,
     MarketplaceListingEvent, MarketplaceSellerEvent, ProductIndexRefreshEvent,
@@ -76,6 +76,8 @@ pub enum ContractEventPayload {
     SalesChannelIndexRefresh(SalesChannelIndexRefreshEvent),
     #[serde(rename = "workflow_signal")]
     WorkflowSignal(WorkflowSignalEvent),
+    #[serde(rename = "auth_recovery_email")]
+    AuthRecoveryEmail(AuthRecoveryEmailEvent),
 }
 
 impl ContractEventPayload {
@@ -89,6 +91,7 @@ impl ContractEventPayload {
                 | Self::LocalizedIndexRefresh(_)
                 | Self::SalesChannelIndexRefresh(_)
                 | Self::WorkflowSignal(_)
+                | Self::AuthRecoveryEmail(_)
         )
     }
 
@@ -113,6 +116,7 @@ impl ContractEventPayload {
             Self::LocalizedIndexRefresh(event) => event.event_type(),
             Self::SalesChannelIndexRefresh(event) => event.event_type(),
             Self::WorkflowSignal(event) => event.event_type(),
+            Self::AuthRecoveryEmail(event) => event.event_type(),
         }
     }
 
@@ -137,6 +141,7 @@ impl ContractEventPayload {
             Self::LocalizedIndexRefresh(event) => event.schema_version(),
             Self::SalesChannelIndexRefresh(event) => event.schema_version(),
             Self::WorkflowSignal(event) => event.schema_version(),
+            Self::AuthRecoveryEmail(event) => event.schema_version(),
         }
     }
 }
@@ -163,6 +168,7 @@ impl ValidateEvent for ContractEventPayload {
             Self::LocalizedIndexRefresh(event) => event.validate(),
             Self::SalesChannelIndexRefresh(event) => event.validate(),
             Self::WorkflowSignal(event) => event.validate(),
+            Self::AuthRecoveryEmail(event) => event.validate(),
         }
     }
 }
@@ -372,6 +378,19 @@ impl ContractEventEnvelope {
             }
         }
         self.event.validate()?;
+        // A write-once owner fact, not an actor command.
+        if let ContractEventPayload::AuthRecoveryEmail(event) = &self.event {
+            if self.id != event.intent_id
+                || self.correlation_id != event.intent_id
+                || self.actor_id.is_some()
+                || self.causation_id.is_some()
+            {
+                return Err(EventValidationError::InvalidValue(
+                    "intent_id",
+                    "recovery email requires exact intent identity and no actor or causation".into(),
+                ).into());
+            }
+        }
         let schema = crate::event_schema(&self.event_type).ok_or_else(|| {
             EventContractEnvelopeError::UnregisteredEventType(self.event_type.clone())
         })?;

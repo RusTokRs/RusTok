@@ -198,3 +198,18 @@ Review actual full-tree output (registry and sealed payload/envelope schemas) an
 checks before admission. The [source packet](../../../modules/rustok-inventory/contracts/evidence/source-delivery-source.json)
 keeps digest/compiler/runtime, selected Distribution authority/replay/consumer, Index and step-8
 gates false. No live baseline before real handlers plus operator preflight/recovery are selected.
+
+## Pending Auth recovery email admission (2026-12-13)
+
+`AuthRecoveryEmailEvent` registers `auth.recovery_email.requested` v1 with
+only an opaque UUID and matching envelope/correlation identity. The sealed
+family is appended and requires module acknowledgement. Root event types
+are unchanged. The committed digest artifact is unchanged pending:
+
+```bash
+cargo run --locked -p rustok-events --example event_contract_digests -- --write
+```
+
+Compilation and generation are unrun. The release equality test is expected
+to fail until the canonical generated output is admitted. No alternative
+hash, test bypass or production cutover is admitted.

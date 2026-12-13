@@ -25,7 +25,7 @@ pub(super) fn build_module_nav_groups(
         .map(|entry| UiNavigationEntry {
             module_slug: entry.module_slug.to_string(),
             route_segment: entry.route_segment.to_string(),
-            nav_label: entry.nav_label.to_string(),
+            nav_label: module_navigation_label(entry.module_slug, "", locale, entry.nav_label),
             nav_group: entry.nav_group,
             nav_order: entry.nav_order,
             has_settings: entry.has_settings,

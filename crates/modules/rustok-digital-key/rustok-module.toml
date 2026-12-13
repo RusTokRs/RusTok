@@ -23,6 +23,7 @@ leptos_crate = "rustok-digital-key-admin"
 next_package = "@rustok/digital-key-admin"
 route_segment = "digital-keys"
 nav_label = "Digital keys"
+nav_label_key = "digital-keys-inventory"
 nav_group = "Commerce"
 nav_permissions_any = ["digital_keys:read"]
 

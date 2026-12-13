@@ -76,6 +76,9 @@ pub fn FormInput(
     /// Autocomplete attribute.
     #[prop(optional, into)]
     autocomplete: Option<String>,
+    /// Optional native datalist ID.
+    #[prop(optional_no_strip)]
+    list: Option<String>,
     /// Explicit ARIA label.
     #[prop(optional, into)]
     aria_label: Option<String>,
@@ -89,6 +92,9 @@ pub fn FormInput(
     let field = use_context::<FieldContext>();
 
     let t = input_type.unwrap_or("text");
+    // HTML must carry the initial value for document rendering, independently
+    // of DOM property writes. Never serialize password or file values.
+    let initial_html_value = (!matches!(t, "password" | "file")).then(|| value.get_untracked());
     let name_attr = name.or_else(|| field.as_ref().map(|f| f.name.clone()));
     let input_id = id.or_else(|| {
         field
@@ -188,7 +194,8 @@ pub fn FormInput(
             type=t
             name=name_attr
             placeholder=placeholder
-            value=move || (t == "search").then(|| value.get())
+            value=initial_html_value
+            list=list
             prop:value=move || value.get()
             on:input=on_input_handler
             on:change=on_change_handler
@@ -1778,10 +1785,21 @@ mod tests {
         assert!(html.contains("id=\"username\""));
         assert!(html.contains("name=\"username\""));
         assert!(html.contains("placeholder=\"Enter username\""));
+        assert!(html.contains("value=\"Initial\""));
         assert!(html.contains("aria-invalid=\"false\""));
         assert!(html.contains("aria-describedby=\"username-description\""));
         assert!(html.contains("required"));
         assert!(html.contains("custom-input"));
+    }
+
+    #[test]
+    fn general_password_input_does_not_serialize_value() {
+        let owner = Owner::new();
+        let html = owner.with(|| view! {
+            <FormInput input_type="password" name="password"
+                value=Signal::derive(|| "must-not-appear".to_string()) />
+        }.to_html());
+        assert!(!html.contains("must-not-appear"));
     }
 
     #[test]

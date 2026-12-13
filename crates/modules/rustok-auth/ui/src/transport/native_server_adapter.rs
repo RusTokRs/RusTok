@@ -279,6 +279,31 @@ pub(super) async fn sign_up_native(
     }
 }
 
+/// Shared revocation for the native RPC and standalone document form.
+/// The caller owns response delivery; neither path clears the cookie before confirmation.
+#[cfg(feature = "ssr")]
+pub(crate) async fn revoke_cookie_session(
+    headers: &axum::http::HeaderMap,
+    tenant: &str,
+    expected_session_id: Option<&str>,
+) -> Result<(), ServerFnError> {
+    if expected_session_id.is_some_and(|id| !crate::core::canonical_session_id(id)) {
+        return Err(ServerFnError::new("HTTP error: 409"));
+    }
+    if let Some(credential) = refresh_cookie_from(headers)? {
+        if credential.tenant() != tenant {
+            return Err(ServerFnError::new("Authentication tenant mismatch"));
+        }
+        // The Auth owner compares the expected lineage under its authenticated
+        // cookie-session logout contract. No preliminary refresh or bearer exchange.
+        auth_rest_cookie_logout(tenant, &credential.api_cookie_value(), expected_session_id)
+            .await?;
+    } else if expected_session_id.is_some() {
+        return Err(ServerFnError::new("HTTP error: 409"));
+    }
+    Ok(())
+}
+
 #[server(prefix = "/api/fn", endpoint = "auth/sign-out")]
 pub(super) async fn sign_out_native(
     tenant: String,
@@ -287,24 +312,7 @@ pub(super) async fn sign_out_native(
     #[cfg(feature = "ssr")]
     {
         let headers = request_headers().await?;
-        // Do not report logout or clear a different tenant's cookie. If revocation fails,
-        // preserve the cookie for recovery and leave the caller's scope unverified.
-        if let Some(credential) = refresh_cookie_from(&headers)? {
-            if credential.tenant() != tenant {
-                return Err(ServerFnError::new("Authentication tenant mismatch"));
-            }
-            // Use the API's idempotent cookie-session logout contract: an already expired
-            // or revoked refresh token is a completed logout, while persistence failures
-            // remain errors. This Cookie header is server-to-server only, never rendered.
-            auth_rest_cookie_logout(
-                &tenant,
-                &credential.api_cookie_value(),
-                expected_session_id.as_deref(),
-            )
-            .await?;
-        } else if expected_session_id.is_some() {
-            return Err(ServerFnError::new("HTTP error: 409"));
-        }
+        revoke_cookie_session(&headers, &tenant, expected_session_id.as_deref()).await?;
         clear_refresh_cookie(&headers)?;
         Ok(())
     }

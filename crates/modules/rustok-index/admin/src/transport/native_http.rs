@@ -1,12 +1,12 @@
-use leptos::{prelude::ServerFnError, server_fn::ServerFn};
+use leptos::prelude::ServerFnError;
 use reqwest::{
     Client, Url,
     header::{ACCEPT, AUTHORIZATION, HeaderMap},
 };
 use serde::{Serialize, de::DeserializeOwned};
 
-use super::native_server_adapter::{
-    CancelJobNative, FetchBootstrapNative, RetryJobNative, TriggerReplayNative,
+use rustok_index_ports::admin_http::{
+    BOOTSTRAP_PATH, CANCEL_JOB_PATH, RETRY_JOB_PATH, TRIGGER_REPLAY_PATH,
 };
 
 #[derive(Clone, Copy)]
@@ -20,10 +20,10 @@ pub(super) enum IndexEndpoint {
 impl IndexEndpoint {
     fn path(self) -> &'static str {
         match self {
-            Self::Bootstrap => FetchBootstrapNative::PATH,
-            Self::Trigger => TriggerReplayNative::PATH,
-            Self::Cancel => CancelJobNative::PATH,
-            Self::Retry => RetryJobNative::PATH,
+            Self::Bootstrap => BOOTSTRAP_PATH,
+            Self::Trigger => TRIGGER_REPLAY_PATH,
+            Self::Cancel => CANCEL_JOB_PATH,
+            Self::Retry => RETRY_JOB_PATH,
         }
     }
 }
@@ -176,6 +176,18 @@ mod tests {
     use reqwest::header::HeaderValue;
 
     use super::*;
+
+    #[test]
+    fn generated_leptos_routes_match_the_server_contract() {
+        use super::super::native_server_adapter::{
+            CancelJobNative, FetchBootstrapNative, RetryJobNative, TriggerReplayNative,
+        };
+        use leptos::server_fn::ServerFn;
+        assert_eq!(FetchBootstrapNative::PATH, BOOTSTRAP_PATH);
+        assert_eq!(TriggerReplayNative::PATH, TRIGGER_REPLAY_PATH);
+        assert_eq!(CancelJobNative::PATH, CANCEL_JOB_PATH);
+        assert_eq!(RetryJobNative::PATH, RETRY_JOB_PATH);
+    }
 
     #[test]
     fn relay_refuses_missing_duplicate_conflicting_and_relayed_scope() {

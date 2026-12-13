@@ -23,6 +23,12 @@ Local documentation for `apps/storefront` as the Leptos SSR-host storefront appl
 
 FFA classification: `apps/storefront` is an `FFA-compatible composition host`, not a module-owned UI package. Its FFA responsibility is to maintain storefront shell/routing/context composition and not move module-specific storefront workflows from owner packages into the host.
 
+The responsive header renders registered navigation contributions once, in a
+native checkbox-controlled panel below the desktop breakpoint. Fallback links
+use the same panel; search and owner action controls wrap independently.
+No new navigation binding or authorization policy is inferred by the host.
+Browser and CSS build verification remain pending.
+
 The first host-level FFA slice has already been applied to the storefront header: route/link policy lives in
 `src/widgets/header/core.rs` without Leptos dependencies, while `header/mod.rs` remains the Leptos
 render adapter. This split is enforced by the fast verifier `npm run verify:frontend:host-ffa-contract`.
@@ -185,7 +191,10 @@ The GraphQL path remains a working and supported headless contract for module-ow
 - `SeoPageContext.document.structured_data_blocks` contains typed JSON-LD blocks (`schema_kind`, `schema_type`, `source`, payload), not host-local raw schema mapping.
 - `storefront/seo-page-context` on SSR now also passes the host `RequestContext.channel_slug` to `rustok-seo`, so channel-restricted forum topics receive SEO head only in the matching public channel.
 - Rust-side head serialization is extracted to `rustok-seo-render`, so the host does not maintain its own second renderer over the same SEO contract.
-- Locale-prefixed routes are the primary route contract.
+- Locale-prefixed routes are the primary route contract. A malformed locale path
+  selector (or reserved host route segment) returns a localized private noindex
+  404 before owner route resolution. Valid locale tags still pass through the
+  tenant site-locale policy, including its existing fallback for disabled locales.
 - Host locale normalization goes through the shared `rustok_api::normalize_locale_tag`, not through package-local rules.
 - Legacy query-based locale fallback is only allowed as a backward-compatible generic module path.
 

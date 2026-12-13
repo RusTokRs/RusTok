@@ -16,7 +16,7 @@ Magento sells and sends emails using only the per-invoice delivery response.
 
 1. For the Digital Case installation, use
    [modules.digital-case.toml](../../../../modules.digital-case.toml).
-   It selects the thirteen Core owners plus Digital Keys, Accounting, Media and the DigiSeller adapter,
+   It selects the thirteen Core owners plus Digital Keys, Accounting, Flex, Media and the DigiSeller adapter,
    with external Next.js Admin and no embedded storefront. The existing
    Distribution binds Accounting's document posting provider when both owners
    are present. Magento connects as a separately configured external client.
@@ -131,6 +131,12 @@ awaiting issue. The payment timestamp comes from the external system.
 The handoff status records waiting for pickup, connector retrieval and
 explicit confirmation. Magento confirms its mail handoff. Digiseller's
 retrieval remains visible while its external delivery is unconfirmed in RusToK.
+Select the invoice number to review the store and all pool quantities.
+For a pending request, operators with `digital_keys:execute` can choose
+**Issue keys** or reject the request, then confirm. Successful decisions
+refresh the queue and inventory. An insufficient pool leaves the invoice
+pending without a partial allocation. Approving an invoice does not reveal
+any key to the operator.
 
 Choose **Add keys** to enter one key per line, or **Import file** to select a
 CSV, XLSX or XML file. Under **Download template**, choose the supplier's
@@ -243,13 +249,16 @@ accounting** below the inventory. The journal lists posted movements and
 supports search by journal number, batch ID or issue receipt ID. Enable Flex
 to open and edit a selected document's configurable fields.
 
-The Accounting section loads on first open. Inventory queries and receiving
+Both clients read `GET /api/digital-keys/workspace` on entry, window focus
+and **Refresh**. After changing a module or a role, return to the tab or
+select **Refresh**. The Accounting section loads on first open. Inventory queries and receiving
 are available through Digital Keys independently of that section.
 With Accounting disabled for the tenant, both clients hide the Accounting
 journal and posting controls. With Flex disabled, they hide only the
 annotation controls. These availability changes preserve saved journal data
 and annotations for authorized use after re-enable. Stock receipt and issue
-remain Digital Keys operations. [Optional integration UI contract](../../../../docs/UI/module-package-architecture.md#optional-integrations-inside-module-editors)
+remain Digital Keys operations. Currency and unit cost are acquisition facts
+and stay visible with Accounting disabled. [Optional integration UI contract](../../../../docs/UI/module-package-architecture.md#optional-integrations-inside-module-editors)
 
 The inventory trace and accounting author details resolve user display names
 through the tenant's Auth directory. The current user can resolve their own
@@ -257,7 +266,11 @@ name. Viewing another user's name requires `users:read`. If the name is
 unavailable, the record retains its user ID. Flex annotations show their latest
 editor separately from the person responsible for the immutable posting.
 
-Use **Add field** for shared text, whole number and yes/no fields. A definition
+Use **Add field** for shared text, whole number and yes/no fields.
+For translated text, select **Separate text for each language** at creation.
+The editor loads the preferred language with fallback. Saving writes only
+changed values, using the active language for localized fields. Switch
+languages after saving to edit the other translation. A definition
 applies across Accounting documents. Use **Required** when the value must be
 present when annotations are saved. Enter the values for the selected journal
 and click **Save fields**. Store supplier references and other operational
@@ -266,7 +279,7 @@ and Digital Keys supplies the acquisition cost. Configurable field values
 remain separate from journal postings.
 
 The journal requires `accounting:read`. Opening annotations requires the
-corresponding Flex read grants. Creating a field requires `accounting:manage` and
+`flex_schemas:list` and `flex_entries:read` grants. Creating a field requires `accounting:manage` and
 `flex_schemas:create`. Saving values requires `accounting:update` and
 `flex_entries:update`. Post the stock movement before editing its fields.
 

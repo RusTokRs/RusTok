@@ -65,17 +65,31 @@ EXTRA_SCHEMA_ONLY_CRATES = {
 }
 
 
-def optional_graph_violations(features, env):
-    edges = run("cargo", "tree", "--locked", "-p", "rustok-server",
-                "--no-default-features", "--features", features,
-                "-e", "normal", "--prefix", "none", "--format", "{p}|{f}",
-                env=env, output=True)
+PILOT_EXCLUDED_CRATES = {
+    "rhai", "rustok-ai-alloy", "aws-sdk-secretsmanager", "aws-sdk-sso", "aws-sdk-ssooidc",
+    "azure_security_keyvault_secrets", "google-cloud-secretmanager-v1",
+    "leptos", "leptos_axum", "rustok-index-admin", "rustok-admin", "rustok-storefront",
+}
+
+
+def server_graph(features, env, target=None):
+    args = ["cargo", "tree", "--locked", "-p", "rustok-server",
+            "--no-default-features", "--features", features,
+            "-e", "normal,build", "--prefix", "none", "--format", "{p}|{f}"]
+    if target:
+        args.extend(("--target", target))
+    return run(*args, env=env, output=True).splitlines()
+
+
+def optional_graph_violations(edges, env):
     manifest = ROOT / env["RUSTOK_MODULES_MANIFEST"]
     selected = {spec["crate"] for spec in tomllib.loads(manifest.read_text())["modules"].values()}
     violations = set()
-    for line in edges.splitlines():
+    for line in edges:
         package, _, active = line.partition("|")
         crate = package.split(" ", 1)[0]
+        if crate in PILOT_EXCLUDED_CRATES:
+            violations.add(f"{crate}: outside the two pilot server compositions")
         active = active.removesuffix(" (*)")
         active_features = set(filter(None, active.split(",")))
         _, _, path = package.partition(" (")
@@ -115,6 +129,61 @@ def binary_name(profile):
     return profile + (".exe" if os.name == "nt" else "")
 
 
+def pilot_selections(env):
+    selections = []
+    for name, manifest in MANIFESTS.items():
+        env = dict(env, RUSTOK_MODULES_MANIFEST=str(ROOT / manifest))
+        features = run("cargo", "run", "--locked", "--quiet", "-p", "rustok-manifest",
+                       "--bin", "rustok-release-composition", "--", "server", manifest,
+                       "apps/server/Cargo.toml", env=env, output=True).strip()
+        expected = CORE_FEATURES
+        if name == "digital_case":
+            expected = expected | {"mod-accounting", "mod-digital_key", "mod-flex", "mod-media", "mod-digiseller_connector"}
+        require(set(features.split(",")) == expected, f"{name}: unexpected pilot feature set: {features}")
+        selections.append((name, features, env))
+    return selections
+
+
+def dependency_audit(target):
+    profiles = {}
+    for name, features, env in pilot_selections(os.environ):
+        edges = server_graph(features, env, target)
+        packages = {}
+        for edge in edges:
+            package, _, active = edge.partition("|")
+            # Omit machine-specific path annotations and keep each resolved
+            # feature set (host and target builds can differ for one crate).
+            package = package.partition(" (")[0]
+            packages.setdefault(package, set()).add(active.removesuffix(" (*)"))
+        profiles[name] = {
+            "packages": {package: sorted(variants) for package, variants in packages.items()},
+            "violations": optional_graph_violations(edges, env),
+        }
+    adapter_profiles = (
+        ("rustok-events-module", "profile-read,outbox-worker", False),
+        ("rustok-events-module", "profile-control", True),
+        ("rustok-iggy-connector", "migrations", False),
+        ("rustok-iggy-connector", "iggy,migrations", True),
+    )
+    adapters = []
+    for package, features, expects_sdk in adapter_profiles:
+        graph = run("cargo", "tree", "--locked", "--target", target, "-p", package,
+                    "--no-default-features", "--features", features,
+                    "-e", "normal,build", "--prefix", "none", "--format", "{p}", output=True)
+        packages = {line.partition(" (")[0] for line in graph.splitlines() if " v" in line}
+        has_sdk = any(item.startswith("iggy v") for item in packages)
+        adapters.append({
+            "package": package, "features": features, "package_count": len(packages),
+            "iggy_sdk": has_sdk,
+            "violations": [] if has_sdk == expects_sdk else [
+                "expected the Iggy SDK" if expects_sdk else "unexpected Iggy SDK"
+            ],
+        })
+    print(json.dumps({"target": target, "profiles": profiles, "events_adapters": adapters},
+                     indent=2, sort_keys=True))
+    return int(any(entry["violations"] for entry in [*profiles.values(), *adapters]))
+
+
 def build_servers(destination):
     env = os.environ.copy()
     # Use the same target directory for all profiles; copy each linked binary.
@@ -122,21 +191,12 @@ def build_servers(destination):
     env.update(CARGO_TARGET_DIR=str(target))
     env.setdefault("CARGO_BUILD_JOBS", "2")
     revision = run("git", "rev-parse", "HEAD", output=True).strip()
-    selections = []
-    violations = []
-    for name, manifest in MANIFESTS.items():
-        require(run("git", "rev-parse", "HEAD", output=True).strip() == revision,
-                "checkout changed while building the pilot profiles")
-        env["RUSTOK_MODULES_MANIFEST"] = str(ROOT / manifest)
-        features = run("cargo", "run", "--locked", "--quiet", "-p", "rustok-manifest",
-                       "--bin", "rustok-release-composition", "--", "server", manifest,
-                       "apps/server/Cargo.toml", env=env, output=True).strip()
-        expected = CORE_FEATURES
-        if name == "digital_case":
-            expected = expected | {"mod-accounting", "mod-digital_key", "mod-media", "mod-digiseller_connector"}
-        require(set(features.split(",")) == expected, f"{name}: unexpected pilot feature set: {features}")
-        violations.extend(f"[{name}] {edge}" for edge in optional_graph_violations(features, env))
-        selections.append((name, features, env.copy()))
+    selections = pilot_selections(env)
+    violations = [
+        f"[{name}] {violation}"
+        for name, features, build_env in selections
+        for violation in optional_graph_violations(server_graph(features, build_env), build_env)
+    ]
 
     require(not violations, "Unexpected optional dependencies before build:\n" + "\n".join(violations))
     for name, features, build_env in selections:
@@ -327,20 +387,20 @@ def registry(base, token, expected):
     http(base, "/admin/", status=404)
 
 
-def toggle_supplier(base, token, enabled):
+def toggle_module(base, token, slug, enabled):
     modules = graphql(
         base, token, "{ moduleRegistry(limit: 100) { moduleSlug lifecycleRevision } }",
     )["moduleRegistry"]
     revision = next(row["lifecycleRevision"] for row in modules
-                    if row["moduleSlug"] == "digiseller_connector")
+                    if row["moduleSlug"] == slug)
     result = graphql(
         base, token,
-        "mutation PilotToggle($enabled: Boolean!, $revision: Int!, $key: UUID!) {"
-        " toggleModule(moduleSlug: \"digiseller_connector\", enabled: $enabled,"
+        "mutation PilotToggle($slug: String!, $enabled: Boolean!, $revision: Int!, $key: UUID!) {"
+        " toggleModule(moduleSlug: $slug, enabled: $enabled,"
         " expectedRevision: $revision, idempotencyKey: $key) { enabled } }",
-        {"enabled": enabled, "revision": revision, "key": str(uuid4())},
+        {"slug": slug, "enabled": enabled, "revision": revision, "key": str(uuid4())},
     )["toggleModule"]
-    require(result["enabled"] == enabled, "connector module change did not take effect")
+    require(result["enabled"] == enabled, f"{slug} module change did not take effect")
 
 
 def create_bridge(base, token):
@@ -364,6 +424,15 @@ def exercise_keys(base, token, bridge, supplier_check=None):
          headers={"Idempotency-Key": "pilot-issue-rule"},
          payload={"document_type": "digital_key", "operation_type": "issue",
                   "debit_account_code": "pilot-expense", "credit_account_code": "pilot-stock"})
+    workspace = "/api/digital-keys/workspace"
+    access = http(base, workspace, token=token)
+    require(all(access.get(key) for key in ("can_read_journal", "can_post", "can_read_fields",
+                                            "can_create_fields", "can_edit_fields")), "missing operator access")
+    toggle_module(base, token, "accounting", False)
+    masked = http(base, workspace, token=token)
+    require(masked["can_receive"] and masked["can_decide"] and
+            not any(masked[key] for key in ("can_read_journal", "can_post", "can_read_fields",
+                                             "can_create_fields", "can_edit_fields")), "Accounting still available")
     batch_id = str(uuid4())
     query = urlencode({"id": batch_id, "format": "csv", "source": "pilot", "pool": POOL,
                        "location": "pilot", "currency": "USD", "unit_cost": "2.50"})
@@ -386,7 +455,16 @@ def exercise_keys(base, token, bridge, supplier_check=None):
     invoice = http(base, f"/api/digital-keys/invoices/{receipt}", token=token)
     require(sum(row["quantity"] for row in invoice["allocations"]) == 1, "expected one issued key")
     path = f"/api/digital-keys/accounting/issue/{receipt}"
+    http(base, path, token=token, raw=b"", status=403)
+    toggle_module(base, token, "accounting", True)
+    require(http(base, workspace, token=token) == access, "Accounting access did not recover")
     journal = http(base, path, token=token, raw=b"")["id"]
+    toggle_module(base, token, "flex", False)
+    limited = http(base, workspace, token=token)
+    require(limited["can_read_journal"] and limited["can_post"] and not limited["can_read_fields"],
+            "Flex toggle affected the wrong controls")
+    toggle_module(base, token, "flex", True)
+    require(http(base, workspace, token=token) == access, "Flex access did not recover")
     require(http(base, path, token=token, raw=b"")["id"] == journal, "posting replay changed journal ID")
     rows = http(base, "/api/accounting/journal?" + urlencode({"document_id": receipt}),
                 token=token)["entries"]
@@ -519,17 +597,19 @@ def core_readiness(binary, work, db, config, jwt, pg_bin):
     print(f"PASS: exact Core sha256:{digest}, restart, and fail-closed recovery")
 
 
-def verify_candidate(binary, env, work, db, pg_bin, predecessor, password):
-    port = urlsplit(db).port
+def pilot_sql(pg_bin, work, db, database, statement):
+    result = subprocess.run(
+        [pg_bin / "psql", "-X", "-w", "-h", work, "-p", str(urlsplit(db).port), "-U", "pilot",
+         "-d", database, "-At", "-v", "ON_ERROR_STOP=1"],
+        input=statement, text=True, stdout=subprocess.PIPE, timeout=10,
+        env=fixture_environment(), check=True,
+    )
+    return result.stdout.strip()
 
+
+def verify_candidate(binary, env, work, db, pg_bin, predecessor, password):
     def sql(database, statement):
-        result = subprocess.run(
-            [pg_bin / "psql", "-X", "-w", "-h", work, "-p", str(port), "-U", "pilot",
-             "-d", database, "-At", "-v", "ON_ERROR_STOP=1"],
-            input=statement, text=True, stdout=subprocess.PIPE,
-            env=fixture_environment(), check=True,
-        )
-        return result.stdout.strip()
+        return pilot_sql(pg_bin, work, db, database, statement)
 
     candidate = {**env, "DATABASE_AUTO_MIGRATE": "false", "RUSTOK_BINDING": "0.0.0.0"}
     rejected = subprocess.run(
@@ -584,7 +664,36 @@ def verify_candidate(binary, env, work, db, pg_bin, predecessor, password):
           flush=True)
 
 
-def pilot(bins, work, db, config, jwt):
+def check_headless_index_snapshot(base, token):
+    """Keep the native Index wire contract independent of embedded UI."""
+    path = "/api/fn/index/bootstrap"
+    snapshot = http(base, path, token=token, payload={}, headers={"Accept": "application/json"})
+    require(isinstance(snapshot, dict), "headless Index bootstrap did not return JSON")
+    require(snapshot.get("tenant", {}).get("slug") == TENANT, "Index snapshot returned another tenant")
+    require(snapshot.get("module", {}).get("slug") == "index", "Index snapshot lost module identity")
+    require(snapshot.get("storage", {}).get("backend") == "PostgreSQL",
+            "Index snapshot lost the PostgreSQL storage contract")
+    require(isinstance(snapshot.get("schemas"), list) and isinstance(snapshot.get("operations"), dict),
+            "Index snapshot lost schemas or operations")
+    # This check intentionally does not pin Leptos's error serialization or
+    # exact status for denied requests. A neutral transport may improve it.
+    request = Request(
+        base + path,
+        data=b"{}",
+        headers={"x-tenant-slug": TENANT, "Content-Type": "application/json", "Accept": "application/json"},
+    )
+    try:
+        with OPENER.open(request, timeout=8):
+            raise RuntimeError("headless Index bootstrap allowed an anonymous request")
+    except HTTPError as error:
+        with error:
+            require(400 <= error.code < 600 and error.code not in (404, 405),
+                    f"headless Index did not enforce anonymous admission: HTTP {error.code}")
+            require(b'"operations"' not in error.read(4096),
+                    "denied Index request exposed the diagnostics snapshot")
+
+
+def pilot(bins, work, db, config, jwt, pg_bin):
     password = "Pilot-Aa1!" + secrets.token_hex(16)
     env = pilot_environment(work, config, jwt, password)
     for name, filename in MANIFESTS.items():
@@ -595,7 +704,7 @@ def pilot(bins, work, db, config, jwt):
         required = {"modules", "auth", "rbac", "tenant", "cache", "channel", "email",
                     "index", "search", "outbox", "events", "iggy_connector", "translation"}
         selected = required if name == "core" else required | {
-            "digital_key", "accounting", "media", "digiseller_connector",
+            "digital_key", "accounting", "flex", "media", "digiseller_connector",
         }
         require(expected == selected, f"{name}: unexpected pilot manifest membership")
         require({slug for slug, spec in modules.items() if spec.get("required")} == required,
@@ -610,8 +719,15 @@ def pilot(bins, work, db, config, jwt):
             profile_env.update(PILOT_ENCRYPTION=secrets.token_hex(32), PILOT_FINGERPRINT=secrets.token_hex(32))
         print(f"[{name}] migration, startup, login and registry", flush=True)
         with host(bins / name, profile_env, work, name) as (base, _process):
+            login_event_count = "SELECT count(*) FROM public.sys_events WHERE event_type = 'user.logged_in'"
+            before = int(pilot_sql(pg_bin, work, db, name, login_event_count))
             token = login(base, password)
+            after = int(pilot_sql(pg_bin, work, db, name, login_event_count))
+            require(after == before + 1, f"{name}: login did not commit exactly one SQL Outbox event")
+            print(f"[{name}] login committed one Outbox event without an Iggy broker", flush=True)
             registry(base, token, expected)
+            check_headless_index_snapshot(base, token)
+            print(f"[{name}] headless Index diagnostics preserved tenant and authentication", flush=True)
             http(base, "/supplier/stock", payload={}, status=404)
             if name == "digital_case":
                 bridge = create_bridge(base, token)
@@ -647,9 +763,9 @@ def pilot(bins, work, db, config, jwt):
                 reply = http(base, "/supplier/stock", payload=request)
                 require(reply == {"product_id": "pilot", "count": 1},
                         "native DigiSeller stock did not use the bound Digital Keys pool")
-                toggle_supplier(base, token, False)
+                toggle_module(base, token, "digiseller_connector", False)
                 http(base, "/supplier/stock", payload=request, status=404)
-                toggle_supplier(base, token, True)
+                toggle_module(base, token, "digiseller_connector", True)
                 require(http(base, "/supplier/stock", payload=request) == reply,
                         "native supplier did not recover after re-enabling it")
 
@@ -662,6 +778,8 @@ def main():
     parser.add_argument("--pg-bin", type=Path, default=None)
     parser.add_argument("--pg-share", type=Path, help="PostgreSQL share directory for relocated binaries")
     binaries = parser.add_mutually_exclusive_group()
+    binaries.add_argument("--dependency-audit", metavar="TARGET",
+                          help="report both Cargo graphs as JSON without building either server")
     binaries.add_argument("--build-only", type=Path,
                           help="link both native profiles to a new directory; do not start PostgreSQL")
     binaries.add_argument("--binaries", type=Path, help="reuse previously built 'core' and 'digital_case' binaries")
@@ -669,6 +787,10 @@ def main():
     binaries.add_argument("--core-readiness-binary", type=Path,
                           help="verify an existing Core binary, isolated candidate and PostgreSQL failure")
     args = parser.parse_args()
+    if args.dependency_audit:
+        if args.pg_bin or args.pg_share:
+            parser.error("PostgreSQL options do not apply to --dependency-audit")
+        sys.exit(dependency_audit(args.dependency_audit))
     if args.build_only:
         if args.pg_bin or args.pg_share:
             parser.error("PostgreSQL options do not apply to --build-only")
@@ -706,8 +828,8 @@ def main():
         for name in MANIFESTS:
             require((bins / name).is_file(), f"missing server binary: {name}")
         with postgres(pg_bin, args.pg_share, work) as db:
-            pilot(bins, work, db, work / "config", jwt)
-    print("PASS: Core (13), Digital Case (17), restart, DigiSeller toggle and exactly-one posting")
+            pilot(bins, work, db, work / "config", jwt, pg_bin)
+    print("PASS: Core (13), Digital Case (18), restart, Accounting, Flex and DigiSeller toggles and exactly-one posting")
 
 
 if __name__ == "__main__":

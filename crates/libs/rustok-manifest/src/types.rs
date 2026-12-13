@@ -254,6 +254,8 @@ pub struct ModuleUiProvides {
     pub route_segment: Option<String>,
     #[serde(default)]
     pub nav_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nav_label_key: Option<String>,
     #[serde(default)]
     pub nav_group: Option<String>,
     #[serde(default)]
