@@ -11,7 +11,7 @@ The agent operates under strict architectural isolation boundaries:
 - It executes untrusted Rhai scripts only via an out-of-process sandbox (`rustok-sandbox-transport`) and validates WebAssembly components via `wasm-tools`/wasmtime runtime checks.
 - It supervises side-by-side execution slots (`Slot A` and `Slot B`) enabling zero-downtime traffic switching with retained hot-standby predecessor slots.
 - It runs an out-of-process node watchdog (`NodeWatchdog`) providing automatic, single-attempt rollback upon candidate crashes or probe threshold failures.
-- It coordinates fenced worker generation handoffs (`FencedWorkerGenerationCoordinator`) preventing concurrent job claims during rollouts.
+- It models fenced worker generation handoffs (`FencedWorkerGenerationCoordinator`); the supervisor and rollout owner must enforce them.
 
 ## Public surface
 
@@ -35,8 +35,9 @@ The agent operates under strict architectural isolation boundaries:
 - `SlotState`: Lifecycle state of an execution slot (`Empty`, `PreStaged`, `Serving`, `Standby`).
 - `SlotSupervisor`: State machine managing transitions and traffic switching across Slot A and Slot B.
 - `HttpSsrSwitchingCoordinator`: Proxy router coordinator enforcing pre-switch safety, atomic cutover, and bounded rollback.
-- `FencedWorkerGenerationCoordinator`: Multi-generation coordinator guaranteeing mutually exclusive worker execution.
+- `FencedWorkerGenerationCoordinator`: Local handoff state; binds the prepared generation and rollback predecessor and rejects reuse of admitted generations. A host must separately enforce these decisions and confirm process drain.
 - `NativeReadinessObserver` (Linux and Windows): Reads the exact supervised native child's loopback readiness under an owner-issued lease. Can send an explicit `ok` as `Healthy` on that same lease; returns the owner receipt without authorizing activation.
+- `ManagedNativeDrain` (Linux and Windows): Borrows the exact tracked serving child and its verified snapshot, then returns local evidence only after a successful process exit. Does not grant worker or traffic admission.
 - `NativeCandidatePreflight` (Linux and Windows): A point-in-time result for the verified diagnostic child, returned only after cleanup and a final lease renewal. It is separate from serving readiness and never changes slot, worker, or owner state.
 - `NodeWatchdog`: Active health monitor observing candidate execution windows and triggering recovery on failure.
 - `WatchdogConfig`, `WatchdogStatus`, `WatchdogRecoveryReceipt`: Configuration and outcome receipts for watchdog monitoring.

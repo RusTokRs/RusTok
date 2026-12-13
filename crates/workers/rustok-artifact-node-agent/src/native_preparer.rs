@@ -21,6 +21,8 @@ use crate::native_lease::{
 };
 
 mod startup_probe;
+#[cfg(test)]
+pub(crate) use tests::work as test_work;
 
 pub struct NativeRolePreparer {
     client: NativeClient,

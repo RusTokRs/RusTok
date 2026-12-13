@@ -175,7 +175,8 @@ fn main() -> eyre::Result<()> {
             return Ok(());
         }
     }
-    if !args.is_empty() {
+    let managed = matches!(args.as_slice(), [command] if command == OsStr::new("native-managed"));
+    if !args.is_empty() && !managed {
         return Err(eyre::eyre!("Unknown rustok-server command"));
     }
 
@@ -185,7 +186,7 @@ fn main() -> eyre::Result<()> {
         .enable_all()
         .thread_stack_size(stack_size)
         .build()?;
-    runtime.block_on(run_server())
+    runtime.block_on(run_server(managed))
 }
 
 fn native_startup_probe(nonce: uuid::Uuid) -> eyre::Result<()> {
@@ -207,12 +208,16 @@ fn native_startup_probe(nonce: uuid::Uuid) -> eyre::Result<()> {
     Ok(())
 }
 
-async fn run_server() -> eyre::Result<()> {
+async fn run_server(managed: bool) -> eyre::Result<()> {
     // The OTLP gRPC channel spawns its worker on the current Tokio runtime.
     let telemetry_cfg = telemetry_config();
     let has_otel = telemetry_cfg.otel.is_some();
     let _telemetry = rustok_telemetry::init(telemetry_cfg)?;
-    let result = rustok_server::host::run().await;
+    let result = if managed {
+        rustok_server::host::run_managed().await
+    } else {
+        rustok_server::host::run().await
+    };
     if result.is_err() {
         tracing::error!(
             failure_code = "server_host_terminated",
