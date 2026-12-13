@@ -189,7 +189,7 @@ fn get_graphql_url() -> String {
     format!("{}/api/graphql", get_api_url())
 }
 
-fn now_unix_secs() -> i64 {
+pub(crate) fn now_unix_secs() -> i64 {
     #[cfg(target_arch = "wasm32")]
     {
         (js_sys::Date::now() / 1000.0) as i64

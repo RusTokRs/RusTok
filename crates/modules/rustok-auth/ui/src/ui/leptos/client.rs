@@ -2,10 +2,13 @@ use futures_util::{Sink, Stream};
 use leptos::server_fn::{
     Bytes,
     client::{Client, browser::BrowserClient},
-    error::{FromServerFnError, ServerFnErrorErr},
+    error::FromServerFnError,
     request::browser::BrowserRequest,
     response::browser::BrowserResponse,
 };
+
+#[cfg(target_arch = "wasm32")]
+use leptos::server_fn::error::ServerFnErrorErr;
 
 /// Leptos browser client for authenticated first-party server functions.
 ///
@@ -39,7 +42,7 @@ where
         #[cfg(target_arch = "wasm32")]
         let expected_epoch = crate::transport::browser_epoch::read();
         #[cfg(target_arch = "wasm32")]
-        let failure = (|| -> Result<(), AuthorizedBrowserClientError> {
+        let prepared = (|| -> Result<crate::model::AuthSession, AuthorizedBrowserClientError> {
             let epoch = expected_epoch
                 .as_ref()
                 .map_err(|_| AuthorizedBrowserClientError::SessionUnavailable)?;
@@ -52,8 +55,8 @@ where
             let headers = request.headers().into_raw();
             // Never fall back to an ambient SSR cookie if the verified
             // memory projection was invalidated by another tab or transition.
-            let session = super::storage::load_session()
-                .map_err(|_| AuthorizedBrowserClientError::SessionUnavailable)?;
+            let session = super::storage::request_session()
+                .ok_or(AuthorizedBrowserClientError::SessionUnavailable)?;
             headers
                 .set(
                     "Authorization",
@@ -69,25 +72,25 @@ where
             if !crate::transport::browser_epoch::matches(epoch) {
                 return Err(AuthorizedBrowserClientError::SessionUnavailable);
             }
-            Ok(())
-        })()
-        .err();
-        #[cfg(not(target_arch = "wasm32"))]
-        let failure: Option<AuthorizedBrowserClientError> = None;
+            Ok(session)
+        })();
         async move {
-            if let Some(message) = failure {
-                return Err(Error::from_server_fn_error(ServerFnErrorErr::Request(
-                    message.to_string(),
-                )));
-            }
             #[cfg(target_arch = "wasm32")]
-            if !expected_epoch
-                .as_ref()
-                .is_ok_and(crate::transport::browser_epoch::matches)
             {
-                return Err(Error::from_server_fn_error(ServerFnErrorErr::Request(
-                    AuthorizedBrowserClientError::SessionUnavailable.to_string(),
-                )));
+                let session = prepared.map_err(|error| {
+                    Error::from_server_fn_error(ServerFnErrorErr::Request(error.to_string()))
+                })?;
+                // The returned future may be polled after the access deadline
+                // or after the verified projection has been replaced.
+                if !expected_epoch
+                    .as_ref()
+                    .is_ok_and(crate::transport::browser_epoch::matches)
+                    || super::storage::request_session().as_ref() != Some(&session)
+                {
+                    return Err(Error::from_server_fn_error(ServerFnErrorErr::Request(
+                        AuthorizedBrowserClientError::SessionUnavailable.to_string(),
+                    )));
+                }
             }
             <BrowserClient as Client<Error, InputStreamError, OutputStreamError>>::send(request)
                 .await

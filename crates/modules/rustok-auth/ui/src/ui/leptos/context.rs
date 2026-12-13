@@ -6,7 +6,7 @@ use leptos_use::use_interval_fn;
 
 use super::storage;
 use crate::model::{AuthError, AuthSession, AuthUser, ClientAuthScope, ProtectedRouteStatus};
-use crate::transport::{self, browser_epoch};
+use crate::transport::{self, browser_epoch, now_unix_secs};
 
 pub use browser_epoch::{AUTH_SCOPE_CHANGE_EVENT, AUTH_SCOPE_CHANGE_STORAGE_KEY};
 
@@ -115,20 +115,6 @@ impl Drop for ScopeTransition {
                 }
             }
         }
-    }
-}
-
-fn now_unix_secs() -> i64 {
-    #[cfg(target_arch = "wasm32")]
-    {
-        (js_sys::Date::now() / 1000.0) as i64
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs() as i64)
-            .unwrap_or(0)
     }
 }
 
@@ -1020,16 +1006,16 @@ impl AuthContext {
 
     /// Do not hand an unverified or otherwise uncertain session to transport consumers.
     pub fn get_token(&self) -> Option<String> {
-        if !self.client_scope().is_ready()
-            || !self
-                .user
-                .try_get()
-                .flatten()
-                .is_some_and(|user| !user.email_verification_required)
-        {
+        self.get_token_at(now_unix_secs())
+    }
+
+    fn get_token_at(&self, now: i64) -> Option<String> {
+        if !self.client_scope().is_ready() {
             return None;
         }
-        self.session.try_get().flatten().map(|s| s.token)
+        let user = self.user.try_get().flatten()?;
+        let session = self.session.try_get().flatten()?;
+        crate::model::access_session_is_usable(&session, &user, now).then_some(session.token)
     }
 
     pub fn get_tenant(&self) -> Option<String> {
@@ -1581,6 +1567,28 @@ mod tests {
             assert_eq!(auth.get_token(), None);
             // The tenant remains available to the public verification flow.
             assert_eq!(auth.get_tenant().as_deref(), Some("shop"));
+        });
+    }
+
+    #[test]
+    fn credentials_stop_at_the_refresh_safety_boundary_without_losing_lineage() {
+        let owner = Owner::new();
+        owner.with(|| {
+            let auth = AuthContext::new();
+            let retained = AuthSession {
+                expires_at: 1_000,
+                ..logout_session()
+            };
+            auth.session_state.set(Some(retained.clone()));
+            auth.user_state.set(Some(user()));
+
+            assert_eq!(auth.get_token_at(939), Some(retained.token.clone()));
+            assert_eq!(auth.get_token_at(940), None);
+            assert_eq!(auth.get_token_at(1_000), None);
+            assert_eq!(auth.get_token(), None);
+            assert_eq!(auth.session().get_untracked(), Some(retained));
+            assert!(auth.expected_session_id().unwrap().is_some());
+            assert!(auth.observed_logout_target().is_ok());
         });
     }
 

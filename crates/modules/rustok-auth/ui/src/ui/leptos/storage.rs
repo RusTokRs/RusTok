@@ -228,16 +228,18 @@ pub(crate) fn clear_session() {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn clear_session() {}
 
-#[cfg(target_arch = "wasm32")]
-pub fn get_token() -> Option<String> {
-    memory::load_session().map(|session| session.token)
+/// Select a usable bearer from the same verified identity pair. The raw
+/// session projection remains available for refresh and explicit logout.
+pub(crate) fn request_session() -> Option<AuthSession> {
+    let (session, user) = load_identity();
+    let session = session?;
+    let user = user?;
+    crate::model::access_session_is_usable(&session, &user, crate::transport::now_unix_secs())
+        .then_some(session)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub fn get_token() -> Option<String> {
-    leptos::prelude::use_context::<ServerAuthSnapshot>()
-        .and_then(|snapshot| snapshot.session)
-        .map(|session| session.token)
+    request_session().map(|session| session.token)
 }
 
 /// Check both the persisted public tenant and any in-memory session. This detects a tenant
@@ -295,6 +297,53 @@ pub fn get_tenant() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn bearer_reader_requires_a_usable_complete_snapshot() {
+        let owner = leptos::prelude::Owner::new();
+        owner.with(|| {
+            let session = AuthSession {
+                token: "token".into(),
+                expires_at: i64::MAX,
+                tenant: "shop".into(),
+            };
+            let mut user = AuthUser {
+                id: "user".into(),
+                email: "user@example.test".into(),
+                name: None,
+                role: "customer".into(),
+                permissions: Vec::new(),
+                email_verification_required: false,
+            };
+            provide_server_auth_snapshot(ServerAuthSnapshot {
+                session: Some(session.clone()),
+                user: None,
+            });
+            assert_eq!(get_token(), None);
+            provide_server_auth_snapshot(ServerAuthSnapshot {
+                session: Some(session.clone()),
+                user: Some(user.clone()),
+            });
+            assert_eq!(get_token().as_deref(), Some("token"));
+            user.email_verification_required = true;
+            provide_server_auth_snapshot(ServerAuthSnapshot {
+                session: Some(session.clone()),
+                user: Some(user.clone()),
+            });
+            assert_eq!(get_token(), None);
+            user.email_verification_required = false;
+            provide_server_auth_snapshot(ServerAuthSnapshot {
+                session: Some(AuthSession {
+                    expires_at: 0,
+                    ..session
+                }),
+                user: Some(user),
+            });
+            assert_eq!(get_token(), None);
+            assert!(load_session().is_ok());
+        });
+    }
 
     #[test]
     fn server_snapshot_is_plain_request_scoped_data() {
