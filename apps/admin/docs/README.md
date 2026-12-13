@@ -365,6 +365,10 @@ HttpOnly refresh envelope, with bounded same-operation retry. Admin SSR
 middleware uses the shared Auth SSR adapter, excludes Auth server functions,
 health/assets/installer and non-navigation reads, does not overwrite a
 handler's cookie update, and marks credential-bearing HTML private/no-store.
+The standalone security middleware also makes nonce-bearing HTML private/no-store
+regardless of credential or speculative-navigation state, removing validators.
+Static CSS/JS/WASM assets retain their own cache policy. Preview responses
+preserve existing Vary dimensions when adding Cookie and Authorization.
 Explicit Page Builder preview/intents and cookie-consuming native POST calls
 retain snapshot admission; explicit bearer requests never exchange the cookie.
 Old bare-cookie sessions require coordinated revocation and reauthentication.

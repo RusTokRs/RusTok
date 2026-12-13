@@ -144,6 +144,12 @@ The GraphQL path remains a working and supported headless contract for module-ow
 
 - Canonical and alias state is stored in backend/domain layers, not in the storefront host.
 - Storefront uses SEO preflight before rendering a generic module page: it first reads `SeoPageContext`, and the canonical-only path remains a fallback branch.
+- All host document redirects, including SEO 301/302/307/308 and canonical fallback, are
+  private/no-store: their decisions depend on the current tenant, channel, locale and owner
+  state. Invalid redirect status or HTTP Location values return private 503.
+  Generic shell/module HTML is also private/no-store, even without a CSP nonce.
+  Only the existing canonical Pages composition contract allows private revalidation
+  for eligible anonymous nonce-free documents. Static resources are unaffected.
 - Forum topic route admission is separate from SEO composition: `rustok-forum-storefront` returns only visibility-admitted `CANONICAL` or `REDIRECT` DTOs, and the host applies private `308`, `404` or `503` responses before rendering.
 - Forum `GONE` remains hidden and collapses to the same public `404` as missing or non-visible content until an owner-approved visibility snapshot exists.
 - Consume policy is build-profile-selected: Leptos monolith/hydrate uses native `#[server]`, headless/CSR uses GraphQL, and transport errors do not automatically switch from native execution to GraphQL.

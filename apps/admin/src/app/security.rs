@@ -41,6 +41,17 @@ pub async fn admin_security_headers(mut request: Request, next: Next) -> Respons
         csp_nonce.as_ref(),
         !is_production_environment(),
     );
+    // Nonce-bearing console documents are request-specific even when anonymous
+    // or speculative. Do not let a cache replay the document or its validators.
+    if csp_nonce.is_some()
+        && response
+            .headers()
+            .get(axum::http::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.starts_with("text/html"))
+    {
+        rustok_auth_ui::ui::leptos::ssr::mark_private(&mut response);
+    }
     let headers = response.headers_mut();
     let assignment = is_layout_assignment_surface(&path);
     // A preview route derives its policy from the stylesheet the document it is answering with
@@ -96,7 +107,7 @@ pub async fn admin_security_headers(mut request: Request, next: Next) -> Respons
         // The body is the caller's working copy. A proxy must not hand it to another caller, and
         // the answer differs per caller, so it is derived from the request rather than the path.
         headers.insert("cache-control", HeaderValue::from_static("no-store"));
-        headers.insert("vary", HeaderValue::from_static("Cookie, Authorization"));
+        headers.append("vary", HeaderValue::from_static("Cookie, Authorization"));
     }
     if hsts_enabled() {
         headers.insert("strict-transport-security", HeaderValue::from_static(HSTS));
@@ -475,6 +486,53 @@ mod tests {
             response.headers().get("content-security-policy").unwrap(),
             super::PAGE_PREVIEW_CSP
         );
+    }
+
+    #[tokio::test]
+    async fn console_html_is_private_but_static_assets_keep_their_cache_policy() {
+        use axum::http::header;
+        use axum::response::Html;
+
+        let app = Router::new()
+            .route(
+                "/dashboard",
+                get(|| async {
+                    (
+                        [
+                            (header::CACHE_CONTROL, "public, max-age=60"),
+                            (header::ETAG, "\"stale\""),
+                            (header::LAST_MODIFIED, "Wed, 21 Oct 2015 07:28:00 GMT"),
+                        ],
+                        Html("<html></html>"),
+                    )
+                }),
+            )
+            .route(
+                "/assets/app.css",
+                get(|| async {
+                    (
+                        [
+                            (header::CONTENT_TYPE, "text/css"),
+                            (header::CACHE_CONTROL, "public, max-age=60"),
+                        ],
+                        "body {}",
+                    )
+                }),
+            )
+            .layer(middleware::from_fn(admin_security_headers));
+        let document = app.clone().oneshot(
+            Request::get("/dashboard")
+                .header("sec-purpose", "prefetch")
+                .body(Body::empty()).unwrap()
+        ).await.unwrap();
+        assert_eq!(document.headers()[header::CACHE_CONTROL], "private, no-store");
+        assert!(!document.headers().contains_key(header::ETAG));
+        assert!(!document.headers().contains_key(header::LAST_MODIFIED));
+
+        let asset = app.oneshot(
+            Request::get("/assets/app.css").body(Body::empty()).unwrap()
+        ).await.unwrap();
+        assert_eq!(asset.headers()[header::CACHE_CONTROL], "public, max-age=60");
     }
 
     #[tokio::test]
