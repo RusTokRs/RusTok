@@ -744,6 +744,31 @@ async fn admit_registered_module_route(
 }
 
 #[cfg(feature = "ssr")]
+fn unregistered_route_response(
+    locale: &str,
+    csp_nonce: Option<&CspNonce>,
+    seo: Result<Option<ResolvedSeoPageContext>, crate::shared::api::ApiError>,
+) -> Response {
+    match seo {
+        Ok(Some(resolved)) => {
+            if let Some(redirect) = resolved.route.redirect.as_ref() {
+                return redirect_response(&redirect.target_url, Some(redirect.status_code));
+            }
+        }
+        Ok(None) => {}
+        Err(error) => {
+            tracing::warn!(%error, "failed to resolve storefront SEO alias");
+            // No mounted page exists, so an unavailable alias reader cannot prove absence.
+            return private_status_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Storefront route resolution is temporarily unavailable",
+            );
+        }
+    }
+    module_route_not_found(locale, csp_nonce)
+}
+
+#[cfg(feature = "ssr")]
 async fn render_module_page_response(
     locale: &str,
     route_segment: &str,
@@ -763,23 +788,14 @@ async fn render_module_page_response(
         StorefrontPageLookup::Missing => {
             // SEO owns explicit legacy aliases even when no local page is mounted
             // at the source URL. Never render a missing page as a successful document.
-            if !pinned_product {
-                match fetch_seo_page_context(locale, route_segment, &query_params).await {
-                    Ok(Some(resolved)) => {
-                        if let Some(redirect) = resolved.route.redirect.as_ref() {
-                            return redirect_response(
-                                redirect.target_url.as_str(),
-                                Some(redirect.status_code),
-                            );
-                        }
-                    }
-                    Ok(None) => {}
-                    Err(error) => {
-                        tracing::warn!(%error, "failed to resolve storefront SEO alias");
-                    }
-                }
+            if pinned_product {
+                return module_route_not_found(locale, csp_nonce);
             }
-            return module_route_not_found(locale, csp_nonce);
+            return unregistered_route_response(
+                locale,
+                csp_nonce,
+                fetch_seo_page_context(locale, route_segment, &query_params).await,
+            );
         }
         StorefrontPageLookup::Found(_) => {}
     }
@@ -1444,6 +1460,37 @@ mod tests {
         let html = std::str::from_utf8(&body).unwrap();
         assert!(html.contains("Страница не найдена"));
         assert!(!html.contains("rustok-enabled-modules"));
+    }
+
+    #[test]
+    fn missing_route_requires_a_confirmed_alias_decision() {
+        use crate::shared::context::seo_page_context::ResolvedSeoRedirectDecision;
+        use leptos::prelude::ServerFnError;
+
+        let failure = super::unregistered_route_response(
+            "en",
+            None,
+            Err(ServerFnError::new("internal reader failure").into()),
+        );
+        assert_eq!(failure.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(failure.headers()[CACHE_CONTROL], "private, no-store");
+        assert!(!failure.headers().contains_key(LOCATION));
+
+        for result in [None, Some(ResolvedSeoPageContext::default())] {
+            let missing = super::unregistered_route_response("en", None, Ok(result));
+            assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+            assert_eq!(missing.headers()["x-robots-tag"], "noindex");
+        }
+
+        let mut resolved = ResolvedSeoPageContext::default();
+        resolved.route.redirect = Some(ResolvedSeoRedirectDecision {
+            target_url: "/en/modules/blog".into(),
+            status_code: 308,
+        });
+        let redirect = super::unregistered_route_response("en", None, Ok(Some(resolved)));
+        assert_eq!(redirect.status(), StatusCode::PERMANENT_REDIRECT);
+        assert_eq!(redirect.headers()[LOCATION], "/en/modules/blog");
+        assert_eq!(redirect.headers()[CACHE_CONTROL], "private, no-store");
     }
 
     #[tokio::test]

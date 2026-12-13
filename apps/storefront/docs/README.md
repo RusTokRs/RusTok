@@ -164,6 +164,8 @@ The GraphQL path remains a working and supported headless contract for module-ow
 - Storefront admits the enabled-module projection before owner route or SEO preflight.
   Disabled pages return the same localized private noindex 404 as unregistered pages.
   Unregistered source URLs may still receive an explicit SEO-owned redirect.
+  If the alias reader fails for an unregistered source, return private/no-store 503
+  instead of a false 404; only a successful read without a redirect confirms absence.
   Pages and canonical Forum routes reuse the admitted module projection for rendering;
   policy-read failures return 503 before route resolution.
   A failed SEO read on a registered page renders without SEO metadata or redirect;
