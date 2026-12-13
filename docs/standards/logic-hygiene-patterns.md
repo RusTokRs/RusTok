@@ -5261,3 +5261,11 @@ Regression sources authored, unrun.
 - **Correction:** bind each publication to the active request sequence and ready Auth generation, verify after every await, and use one catalog publisher for the current applied filters. Refuse disposed or stale readers; a failed composition read cannot supply a write revision.
 - **Detection:** `rg -n 'refresh_orchestration_state|refresh_marketplace_catalog|accepts_module_refresh_response' apps/admin/src/features/modules/components/modules_list.rs`.
 - **Evidence:** [Leptos workspace and regression](../../apps/admin/src/features/modules/components/modules_list.rs), [Next workspace](../../apps/next-admin/src/features/modules/components/modules-list.tsx), [Next regression](../../apps/next-admin/src/features/modules/components/module-refresh.test.mjs). Regression sources authored, not executed.
+
+### P-HOST-BUILD-SUBSCRIPTION-LIFECYCLE — Scope and release live build subscriptions
+
+- **Category:** UI lifecycle. **Dimensions:** ownership, cleanup, stale response and recovery.
+- **Failure:** leaked browser WebSocket closures survived route/session changes; connection acknowledgement prematurely disabled polling, subscription completion did not restore it, and broadcast payloads could overwrite newer owner state.
+- **Correction:** one mounted Auth/tenant scope owns the socket and detaches its handlers before closing; accept only matching subscribed operation frames; bound handshake/reconnect and stop retrying protocol/operation denials. Treat broadcast events as hints coalesced into the next polling tick and retain periodic owner reconciliation, including while idle. Fence recovery reads as well.
+- **Detection:** `rg -n 'BuildProgressSocket|SocketMaintenance|refresh_live_state' apps/admin/src/features/modules`.
+- **Evidence:** [browser adapter and protocol regression](../../apps/admin/src/features/modules/transport/build_progress_socket.rs), [Leptos workspace](../../apps/admin/src/features/modules/components/modules_list.rs), [Next polling](../../apps/next-admin/src/features/modules/components/modules-list.tsx). Regression source authored, not executed.

@@ -683,8 +683,7 @@ export function ModulesList({
   };
 
   useEffect(() => {
-    if (!isBuildActive(activeBuild)) return undefined;
-
+    const active = isBuildActive(activeBuild);
     let cancelled = false;
     let pending = false;
     const refreshLiveState = async () => {
@@ -714,10 +713,10 @@ export function ModulesList({
       }
     };
 
-    void refreshLiveState();
+    if (active) void refreshLiveState();
     const intervalId = window.setInterval(() => {
       void refreshLiveState();
-    }, 5000);
+    }, active ? 5000 : 30000);
 
     return () => {
       cancelled = true;

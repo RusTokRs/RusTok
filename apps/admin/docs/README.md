@@ -190,7 +190,7 @@ call a native adapter directly.
   including a pricing-owned selector for active price lists, and also performs base-price
   variant updates via module-owned server-function transport.
 - `apps/admin` is not considered a CSR-first host. CSR remains a mandatory standalone debug profile, but the architectural target for Leptos admin is an SSR-first host with headless GraphQL/REST parity.
-- WebSocket transport `/api/graphql/ws` remains an active path for live update scenarios, including build/progress and subscription-based surfaces.
+- WebSocket transport `/api/graphql/ws` remains an active path for live update scenarios. In the Leptos module workspace, build progress is a refresh hint coalesced into the next polling tick, not an authoritative snapshot: the scoped owner reads still run every five seconds while active and every thirty seconds while idle. One mounted scope owns one socket; cleanup detaches handlers and closes it. Missing acknowledgement is bounded by three polling ticks, transient failure retries at most every thirty seconds, and operation error/completion stops reconnects for the current mount. The exact subscription ID and current Auth/tenant scope must match before a hint can trigger a read. Mounted browser lifecycle verification remains pending.
 - Build/release native and GraphQL reads deserialize the same browser-safe
   `rustok-api` snapshots. The admin does not define a parallel build/release
   DTO or map owner persistence models.
