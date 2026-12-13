@@ -14049,6 +14049,7 @@ dependencies = [
  "rustok-api",
  "rustok-cache-ports",
  "rustok-events",
+ "rustok-search-ports",
  "rustok-telemetry",
  "sea-orm",
  "sea-orm-migration",
@@ -17027,6 +17028,7 @@ dependencies = [
  "rustok-forum",
  "rustok-outbox",
  "rustok-profiles-ports",
+ "rustok-search-ports",
  "rustok-taxonomy",
  "rustok-telemetry",
  "sea-orm",
@@ -17061,6 +17063,16 @@ dependencies = [
  "serde",
  "serde_json",
  "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "rustok-search-ports"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
  "uuid",
 ]
 

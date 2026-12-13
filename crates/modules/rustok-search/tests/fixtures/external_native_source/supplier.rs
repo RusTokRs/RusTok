@@ -7,19 +7,20 @@ use rustok_api::search_publication::{
 };
 use rustok_api::{PortError, SharedStaticModuleSettingsReader};
 use rustok_core::search_projection::{
-    MAX_SEARCH_PROJECTION_PAGE_SIZE, SearchProjectionDocument, SearchProjectionPage,
     SearchProjectionSource, SearchProjectionSourceFactory, register_search_projection_source,
 };
 use rustok_core::{Error, MigrationSource, ModuleRuntimeExtensions, Result, RusToKModule};
+use rustok_search_ports::{
+    MAX_SEARCH_PROJECTION_PAGE_SIZE, SearchProjectionDocument, SearchProjectionPage,
+};
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, QueryResult, Statement,
 };
 use sea_orm_migration::MigrationTrait;
-use serde_json::json;
 use uuid::Uuid;
 
-pub const SLUG: &str = "third_party_classifieds";
-pub const ENTITY: &str = "classified_ad";
+use classifieds_projection::project;
+pub use classifieds_projection::{ENTITY, SLUG};
 pub struct Classifieds;
 
 impl MigrationSource for Classifieds {
@@ -100,32 +101,12 @@ impl SearchProjectionSourceFactory for SourceFactory {
 struct Source(DatabaseConnection);
 
 fn document(row: QueryResult, tenant: Uuid) -> Result<SearchProjectionDocument> {
-    let id: Uuid = row.try_get("", "id")?;
-    let title: String = row.try_get("", "title")?;
-    let now = Utc::now();
-    Ok(SearchProjectionDocument {
-        document_key: format!("{SLUG}:{tenant}:{id}:en"),
-        tenant_id: tenant,
-        document_id: id,
-        source_module: SLUG.into(),
-        entity_type: ENTITY.into(),
-        locale: "en".into(),
-        status: "published".into(),
-        is_public: true,
-        title,
-        subtitle: None,
-        slug: None,
-        handle: None,
-        body: String::new(),
-        keywords_text: String::new(),
-        facets: json!({}),
-        payload: json!({
-            "module_record": { "route": format!("/en/modules/third-party-classifieds?id={id}") }
-        }),
-        published_at: Some(now),
-        created_at: now,
-        updated_at: now,
-    })
+    Ok(project(
+        tenant,
+        row.try_get("", "id")?,
+        row.try_get("", "title")?,
+        Utc::now(),
+    ))
 }
 
 async fn entity<C: ConnectionTrait>(

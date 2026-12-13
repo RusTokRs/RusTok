@@ -15,12 +15,16 @@ From the repository root, run:
 bash crates/modules/rustok-search/scripts/smoke-external-native-source.sh
 ```
 
-The script builds a separate Cargo workspace. Its supplier does not depend on
-the Search engine, but the current embedded contract still requires Core and
-SeaORM. The isolated workspace also mirrors the platform Fluent Cargo patches
-required by the transitive i18n implementation. The probe uses the real module registry and Search listener to check
-registration, reindex event routing, and duplicate-source rejection. Its
-PostgreSQL connection is mocked in the default run.
+First, the script compiles and tests the classified-ad projection producer in
+its own Cargo workspace with no platform patches. Its only RusToK dependency
+is `rustok-search-ports`. Use `--data-only` to stop after that check.
+
+The full smoke test links that same producer into an embedded supplier.
+That host adapter still uses Core and SeaORM for registration and
+transaction-aware reads. The host workspace mirrors the platform's Fluent
+Cargo patches for its transitive i18n dependencies. The probe runs the real
+module registry and Search listener to check registration, event routing,
+and duplicate-source rejection. It uses a mock connection by default.
 
 To exercise real projection persistence and public Search execution, pass an
 isolated PostgreSQL database with `pg_trgm` available and a role permitted to

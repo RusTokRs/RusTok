@@ -6,7 +6,42 @@ repo="$(cd -- "$module_root/../../.." && pwd)"
 fixture="$module_root/tests/fixtures/external_native_source"
 pilot="$(mktemp -d)"
 trap 'rm -rf -- "$pilot"' EXIT
-mkdir -p "$pilot/supplier/src" "$pilot/probe/src"
+mkdir -p "$pilot/data/classifieds-projection/src" "$pilot/supplier/src" "$pilot/probe/src"
+cp "$fixture/projection.rs" "$pilot/data/classifieds-projection/src/lib.rs"
+cp "$repo/Cargo.lock" "$pilot/data/classifieds-projection/Cargo.lock"
+cat > "$pilot/data/classifieds-projection/Cargo.toml" <<TOML
+[package]
+name = "classifieds-projection"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[profile.dev]
+debug = 0
+
+[dependencies]
+rustok-search-ports = { path = "$module_root/ports" }
+chrono = "0.4"
+serde_json = "1"
+uuid = "1"
+TOML
+
+# Resolve and compile the producer alone, with no Cargo patches or host feature
+# unification. The exact same package is then linked into the embedded probe.
+cd -- "$repo"
+producer="$pilot/data/classifieds-projection/Cargo.toml"
+cargo tree --manifest-path "$producer" --edges normal --prefix none > "$pilot/producer-tree.txt"
+if grep -E '^(rustok-(core|api|search|ui-i18n)|sea-orm(-migration)?|sqlx(-[^ ]+)?|fluent-(bundle|syntax)) v' "$pilot/producer-tree.txt"; then
+    echo 'The independent projection producer links a host dependency.' >&2
+    exit 1
+fi
+cargo test --locked --manifest-path "$producer"
+if [[ "${1:-}" == "--data-only" ]]; then
+    exit 0
+fi
+
 cp "$repo/Cargo.lock" "$pilot/Cargo.lock"
 cp "$fixture/supplier.rs" "$pilot/supplier/src/lib.rs"
 cp "$fixture/host.rs" "$pilot/probe/src/main.rs"
@@ -14,6 +49,7 @@ cp "$fixture/host.rs" "$pilot/probe/src/main.rs"
 cat > "$pilot/Cargo.toml" <<TOML
 [workspace]
 members = ["supplier", "probe"]
+exclude = ["data/classifieds-projection"]
 resolver = "3"
 
 [profile.dev]
@@ -33,6 +69,8 @@ edition = "2024"
 publish = false
 
 [dependencies]
+classifieds-projection = { path = "../data/classifieds-projection" }
+rustok-search-ports = { path = "$module_root/ports" }
 rustok-core = { path = "$repo/crates/libs/rustok-core" }
 rustok-api = { path = "$repo/crates/libs/rustok-api", features = ["server"] }
 chrono = "0.4"
