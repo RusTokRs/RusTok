@@ -510,7 +510,14 @@ changes on unbound exchange; previously verified peers with a different witness
 must prove the exact expected session ID even with usable access. Normal browser
 refresh cannot discover an ambient identity. Canonical lineage and tenant are
 checked on the restored receipt. Cold admission regressions are authored, unrun.
-Direct 401 remains distinct from verified native absence; late noncooperating
+Account-switch source hardening retires the prior pair and retry target before
+explicit login/register, validates the new receipt, and checks the observed tenant
+even on an unbound Admin provider. A retired foreign logout target is discarded.
+Blog discussion scopes its action, reply target and composer subtree to the
+rendered Auth generation; ambiguous command IDs remain in the mount-local
+actor/payload journal. A failed-switch source regression is authored, unrun.
+Full consumer isolation, mounted account switching and draft lifecycle verification
+remain open. Direct 401 remains distinct from verified native absence; late noncooperating
 cookie delivery, SSR navigation and mounted multi-tab CSR/hydrate verification
 remain open.
 Expected-lineage admission is source-wired for raw/cookie REST refresh/logout

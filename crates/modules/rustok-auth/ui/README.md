@@ -86,7 +86,13 @@ Auth providers subscribe to the existing custom event, storage, focus and
 pageshow notifications. Foreign epochs immediately invalidate usable projections.
 A successful same-lineage refresh may reconcile a previously verified pair; an
 identity change, logout, failed/abandoned transition or malformed epoch never
-adopts a foreign identity. Explicit sign-in or reload can establish a new scope. Shared
+adopts a foreign identity. Explicit sign-in or reload can establish a new scope.
+Explicit login/registration retires the previous user/session and logout recovery
+before its start notification; a failed switch remains unverified and cannot
+silently renew the former actor. Successful credential receipts must match the
+requested tenant and contain a canonical session ID and nonempty subject. A foreign
+invalidation retires the old logout retry. Even an unbound Admin provider checks
+its observed session tenant against the public tenant metadata. Shared
 memory contains one verified user/session pair tagged with the completed epoch;
 all readers refuse stale epochs synchronously. Authenticated native functions
 refuse absent credentials rather than falling back to ambient cookies, and

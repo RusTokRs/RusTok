@@ -85,7 +85,12 @@ A provider refuses stale refresh/logout/revalidation intents when its observed
 epoch differs. A new, internally scheduled reconciliation is permitted only for
 a previously verified pair and a successful same-chain epoch; explicit sign-in
 or a document reload can establish a new identity. Failed
-sign-in in a stale document does not adopt the current epoch. The Auth backend
+sign-in in a stale document does not adopt the current epoch. Every explicit
+login/register retires the former pair and logout recovery before start publication;
+a failed switch cannot silently renew that actor. The new receipt must match the
+requested tenant and contain a canonical session ID and nonempty subject. Foreign
+invalidation retires obsolete logout retries. Providers without a fixed host tenant
+still fence their observed session against the public tenant metadata. The Auth backend
 retains session rotation and revocation transaction ownership.
 
 ## Context dimensions
