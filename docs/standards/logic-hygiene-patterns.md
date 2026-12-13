@@ -5331,6 +5331,19 @@ be mounted in every workspace. Detect with
 Category: client scope; dimensions: identity, concurrency and transport feedback.
 Source regressions authored, unrun; cross-card coordination remains open.
 
+### P-CHANNEL-WORKSPACE-COMMAND-ADMISSION
+
+Per-card busy flags allowed overlapping writes and releasing them before a
+fresh bootstrap made obsolete observations actionable after a write or
+ambiguous failure. Share one root-mounted admission gate across every card
+and create form. Bind each command to its ready catalog stamp (Auth
+generation, tenant, refresh and request); check before dispatch and receipt
+publication, reconcile on completion before releasing the gate, and do not
+publish into a disposed card. Detect with
+`rg -n 'MutationGate|MutationGuard|catalog_stamp' crates/modules/rustok-channel/admin/src`.
+Category: client lifecycle; dimensions: concurrency, identity and outcome integrity.
+Source regressions authored, unrun.
+
 ### P-HOST-MUTATION-ADMISSION — Serialize workspace command admission and reconciliation
 
 - **Category:** UI lifecycle. **Failure:** per-card loading indicators did not prevent two callbacks sharing form state and owner revisions from dispatching concurrently; an old poll or an old-session receipt could publish after a command.

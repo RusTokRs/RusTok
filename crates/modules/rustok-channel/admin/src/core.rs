@@ -29,6 +29,22 @@ pub(crate) fn catalog_scope_matches(
         && loaded_tenant == current_tenant
 }
 
+/// Identity of a catalog observation used to admit a single operator command.
+/// A refresh or different selection invalidates the observation even within one tenant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CatalogStamp {
+    pub(crate) generation: u64,
+    pub(crate) tenant: Option<String>,
+    pub(crate) refresh: u64,
+    pub(crate) request: ChannelAdminBootstrapRequest,
+}
+
+impl CatalogStamp {
+    pub(crate) fn same_scope(&self, generation: Option<u64>, tenant: Option<&str>) -> bool {
+        catalog_scope_matches(Some(self.generation), self.tenant.as_deref(), generation, tenant)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) enum CreateNameDraft {
     #[default]
@@ -1064,6 +1080,27 @@ mod tests {
         assert!(
             missing_name_translation_target("en", true, Some(&english), Some(&resource)).is_none()
         );
+    }
+
+    #[test]
+    fn command_observation_changes_on_refresh_or_selection() {
+        let stamp = CatalogStamp {
+            generation: 1,
+            tenant: Some("site".into()),
+            refresh: 0,
+            request: admin_bootstrap_request(1, 1, None, None),
+        };
+        let refreshed = CatalogStamp { refresh: 1, ..stamp.clone() };
+        let other_page = CatalogStamp {
+            request: admin_bootstrap_request(2, 1, None, None),
+            ..stamp.clone()
+        };
+        assert_ne!(stamp, refreshed);
+        assert_ne!(stamp, other_page);
+        assert!(stamp.same_scope(Some(1), Some("site")));
+        assert!(!stamp.same_scope(Some(2), Some("site")));
+        assert!(!stamp.same_scope(Some(1), Some("other")));
+        assert!(!stamp.same_scope(None, Some("site")));
     }
 
     #[test]
