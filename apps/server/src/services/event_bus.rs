@@ -151,14 +151,15 @@ fn shared_event_transport(ctx: &ServerRuntimeContext) -> Option<Arc<dyn EventTra
         .or_else(|| ctx.shared_get::<Arc<dyn EventTransport>>())
 }
 
-/// Reliability describes delivery, not owner-transaction admission. A raw
-/// streaming broker is reliable but cannot atomically append an Auth intent.
+/// A durable owner must use the admitted Events graph, not a standalone
+/// transport registered for an unrelated caller or a pre-composition fixture.
+/// Reliability alone does not establish owner-transaction admission.
 pub(crate) fn durable_transactional_writer_available(ctx: &ServerRuntimeContext) -> bool {
     use rustok_core::events::ReliabilityLevel;
-    shared_event_transport(ctx).is_some_and(|transport| {
-        transport.supports_transactional_writes()
+    ctx.shared_get::<Arc<EventRuntime>>().is_some_and(|runtime| {
+        runtime.transport.supports_transactional_writes()
             && matches!(
-                transport.reliability_level(),
+                runtime.transport.reliability_level(),
                 ReliabilityLevel::Outbox | ReliabilityLevel::Streaming
             )
     })
@@ -1386,8 +1387,30 @@ mod tests {
         assert!(!super::durable_transactional_writer_available(&ctx));
         let outbox: Arc<dyn EventTransport> =
             Arc::new(rustok_outbox::OutboxTransport::new(db));
-        ctx.shared_insert(outbox);
-        assert!(super::durable_transactional_writer_available(&ctx));
+        ctx.shared_insert(outbox.clone());
+        assert!(!super::durable_transactional_writer_available(&ctx),
+            "a standalone transport is not an admitted Events runtime");
+
+        // Exercise capability checks on the admitted graph, including its
+        // precedence over the standalone writer. No network is needed.
+        for (transport, expected) in [
+            (Arc::new(BrokerOnly) as Arc<dyn EventTransport>, false),
+            (outbox, true),
+        ] {
+            ctx.shared_insert(Arc::new(super::EventRuntime {
+                delivery_profile: crate::common::settings::EventDeliveryProfile::Outbox,
+                iggy_mode: None,
+                iggy_consumer_runtime: None,
+                transport,
+                listener_bus: EventBus::new(),
+                relay_config: None,
+                outbox_retention: None,
+                owner_receipt_retention: None,
+                channel_capacity: 8,
+                relay_fallback_active: false,
+            }));
+            assert_eq!(super::durable_transactional_writer_available(&ctx), expected);
+        }
     }
 
     #[tokio::test]

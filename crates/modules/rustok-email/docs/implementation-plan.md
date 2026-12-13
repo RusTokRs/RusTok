@@ -462,10 +462,17 @@ invocation verify two accepted messages in the controlled sink. These are
 in-process composition tests, not a multi-process fleet or complete server
 router/readiness rehearsal. Full and split use the same Events settings.
 
-A configured non-registry host now refuses missing recovery bindings during
+A configured non-registry host refuses missing recovery bindings during
 composition and never falls through to the legacy sender before the durable
-marker is published. An incomplete startup suppresses the request-side effect
-rather than admitting work into an unconfirmed runtime.
+marker is published. A binding on an unconfigured or registry-only host is
+also refused: extensions cannot override the deployment selection. The
+prerequisite requires the admitted Events runtime and a durable transactional
+writer, not a standalone transport. An incomplete startup suppresses the
+request-side effect rather than admitting work into an unconfirmed runtime.
+
+```sh
+cargo test --locked -p rustok-server --lib recovery_postgres_acceptance_refuses_unadmitted_events_runtime -- --ignored --test-threads=1
+```
 
 ### Revision, expiry, operator evidence and retention
 
@@ -491,6 +498,34 @@ retention, unresolved/admitted evidence preservation and late wakeup refusal
 after deletion. Historical rows obey normal transition guards. This does
 not authenticate an operator or attest external SMTP evidence; the existing
 `auth recovery-email-reconcile` CLI remains the deployment operator boundary.
+
+### Cutover evidence checklist
+
+Record a single exact repository revision and deployment manifest. Do not
+enable the switch until every applicable gate below has actual evidence:
+
+- Regenerate the canonical Events digest with
+  `cargo run --locked -p rustok-events --example event_contract_digests -- --write`.
+  Review and commit the generated diff, then run
+  `cargo test --locked -p rustok-events` and
+  `node scripts/verify/verify-event-contract-digest-admission.mjs`.
+  See the [Events admission contract](../../../libs/rustok-events/docs/event-contract-digest-admission.md).
+  Never compute or enter digest values manually.
+- Compile and test the affected Auth, Email, Events and server crates on the
+  exact candidate; run the named PostgreSQL scenarios individually with fresh
+  isolated fixtures. Record the SMTP sink counts and Events-owned persistent
+  acknowledgement/cursor evidence for each profile intended for deployment.
+- Rehearse the actual multi-process host fleet with the same admitted Events
+  route, database, keyring/signing authority and compatible SMTP configuration.
+  Verify worker readiness, restart recovery, retention, operator access and
+  the absence of legacy recovery effects; do not equate in-process composition
+  with fleet acceptance.
+- Apply the canonical migrations and complete the separate legacy settings
+  scrub/credential-rotation obligations. Quiesce legacy producers, drain their
+  tasks, start compatible durable workers, then reopen coordinated producers.
+- On failure stop new producers, keep durable recovery and evidence available,
+  and reconcile ambiguous attempts. Never automatically switch live producers
+  back to legacy or roll back the populated ledger.
 
 These are source-authored acceptance candidates, not executed evidence.
 External relay and Events infrastructure setup, actual sink counts, Events-owned

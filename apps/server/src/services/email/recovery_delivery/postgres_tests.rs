@@ -830,3 +830,28 @@ async fn recovery_postgres_acceptance_reconciliation_and_retention() -> TestResu
         Ok(())
     }).await
 }
+
+
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL; no SMTP or Events workers"]
+async fn recovery_postgres_acceptance_refuses_unadmitted_events_runtime() -> TestResult<()> {
+    use crate::common::settings::RuntimeHostMode;
+    use crate::services::module_event_dispatcher::install_configured_recovery_email_binding;
+    use rustok_core::{ModuleRegistry, ModuleRuntimeExtensions};
+    with_database(|writer, _reader, _url| async move {
+        let mut settings = RustokSettings::default();
+        settings.email.durable_auth_recovery_enabled = true;
+        settings.runtime.host_mode = RuntimeHostMode::Api;
+        settings.runtime.background_workers.auth_retention_enabled = true;
+        let ctx = ServerRuntimeContext::new(writer, settings);
+        let registry = ModuleRegistry::new().register(rustok_auth::AuthModule);
+        let config = crate::auth::test_auth_config("recovery-writer-preflight".into());
+        let mut extensions = ModuleRuntimeExtensions::default();
+        let error = install_configured_recovery_email_binding(&ctx, &registry, &mut extensions, &config)
+            .expect_err("no Events graph is admitted");
+        assert!(error.to_string().contains("durable owner-transaction Events writer"));
+        assert!(extensions.get::<RecoveryEmailListenerBinding>().is_none());
+        assert!(!ctx.shared_contains::<crate::services::email::DurableRecoveryEmailAdmission>());
+        Ok(())
+    }).await
+}

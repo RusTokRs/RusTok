@@ -38,8 +38,9 @@ refusals are terminal, and ambiguous transport errors remain nonretryable. Durab
 first Notifications consumer are tracked in the
 [implementation plan](docs/implementation-plan.md#provider-expansion).
 
-Auth email dispatch is supervised in the server process but is not durable
-across restart. Both Email admin clients expose a read-only, non-secret deployment projection;
+The default legacy Auth email path is supervised in the server process but is
+not durable across restart. The optional durable recovery path is implemented
+for password reset and email verification; production acceptance remains open. Both Email admin clients expose a read-only, non-secret deployment projection;
 tenant writes are rejected. The platform settings migration
 `m20261213_000900_scrub_legacy_email_settings` scrubs obsolete tenant
 email JSON; operators must apply it and rotate historically exposed credentials.

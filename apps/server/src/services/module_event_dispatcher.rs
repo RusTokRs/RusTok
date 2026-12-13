@@ -199,13 +199,14 @@ pub fn spawn_module_event_dispatcher(
     };
 
     let recovery_selected = extensions.get::<rustok_auth::recovery_email::RecoveryEmailListenerBinding>().is_some();
-    if ctx.settings().email.durable_auth_recovery_enabled
-        && !ctx.settings().runtime.is_registry_only()
-        && !recovery_selected
-    {
-        return Err(Error::Message(
-            "Configured Auth recovery email binding is missing from runtime extensions".into(),
-        ));
+    let recovery_configured = ctx.settings().email.durable_auth_recovery_enabled
+        && !ctx.settings().runtime.is_registry_only();
+    if recovery_configured != recovery_selected {
+        return Err(Error::Message(if recovery_configured {
+            "Configured Auth recovery email binding is missing from runtime extensions".into()
+        } else {
+            "Auth recovery email binding is not authorized by deployment settings".into()
+        }));
     }
     // Claim ownership before enriching the runtime or registering listeners.
     // The guard releases the claim on errors, unwinds and abandoned startups.
@@ -1247,6 +1248,30 @@ mod tests {
         assert!(error.to_string().contains("binding is missing"));
         assert!(!ctx.shared_contains::<crate::services::email::DurableRecoveryEmailAdmission>());
         assert!(!ctx.shared_contains::<std::sync::Arc<ModuleRuntimeExtensions>>());
+    }
+
+    #[test]
+    fn unconfigured_api_and_registry_only_reject_injected_recovery_binding() {
+        use crate::common::settings::RuntimeHostMode;
+        use crate::services::server_runtime_context::ServerRuntimeContext;
+        use rustok_core::ModuleRuntimeExtensions;
+        for (mode, enabled) in [(RuntimeHostMode::Api, false), (RuntimeHostMode::RegistryOnly, true)] {
+            let mut settings = RustokSettings::default();
+            settings.email.durable_auth_recovery_enabled = enabled;
+            settings.runtime.host_mode = mode;
+            let ctx = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
+            let registry = ModuleRegistry::new().register(rustok_auth::AuthModule);
+            let mut extensions = ModuleRuntimeExtensions::default();
+            extensions.insert(crate::services::email::recovery_email_listener_binding(
+                &ctx, crate::auth::test_auth_config("unauthorized-recovery-binding-test".into()),
+            ));
+            let error = super::spawn_module_event_dispatcher(
+                &ctx, &registry, std::sync::Arc::new(extensions),
+            ).expect_err("a binding cannot override the deployment setting");
+            assert!(error.to_string().contains("not authorized by deployment settings"));
+            assert!(!ctx.shared_contains::<crate::services::email::DurableRecoveryEmailAdmission>());
+            assert!(!ctx.shared_contains::<std::sync::Arc<ModuleRuntimeExtensions>>());
+        }
     }
 
     #[tokio::test]
