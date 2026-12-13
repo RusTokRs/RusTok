@@ -261,3 +261,10 @@ row, independent of Outbox/Iggy failure budgets. The transport ACK confirms
 owner handoff/settlement, not SMTP success. No additional Email queue or
 transport retry configuration is introduced. Candidate listener and recovery
 worker must be selected together after the remaining activation gates.
+
+The candidate binding now uses the existing weak host runtime link, resolving
+an owning reference only for a delivery operation. Retaining the binding in
+its own runtime cannot create a reference cycle. Exact Email port validation
+and rendering failures are terminal proven nonacceptance rather than ambiguous
+SMTP outcomes; unknown provider failures remain quarantined. Regression source
+is authored and unrun. This hardening does not select production admission.
