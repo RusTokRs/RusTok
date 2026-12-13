@@ -4,7 +4,7 @@ on:
   push:
     branches:
       - main
-      - ci/cache-ports-green-764aa7c
+      - ci/cache-ports-buyer-764aa7c
   pull_request:
     branches:
       - "**"
@@ -57,8 +57,40 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - run: cargo clippy --workspace --all-targets --no-deps -- -D warnings
 
+  product-buyer-assets:
+    name: Build Product Buyer Client
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Install lockfile-matched wasm-bindgen
+        run: |
+          version="$(node apps/storefront/scripts/build-product-buyer-client.mjs --print-wasm-bindgen-version)"
+          [[ "$version" =~ ^0\.[0-9]+\.[0-9]+$ ]]
+          cargo install wasm-bindgen-cli --locked --version "=$version"
+      - name: Build the real storefront assets
+        run: node apps/storefront/scripts/build-product-buyer-client.mjs
+        env:
+          RUSTOK_PRODUCT_BUYER_PROFILE: debug
+      - name: Upload Product buyer assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: product-buyer-assets
+          path: target/site/assets/product-buyer/
+          if-no-files-found: error
+          retention-days: 3
+
   check:
     name: Cargo Check (${{ matrix.rust }})
+    needs: product-buyer-assets
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -69,6 +101,11 @@ jobs:
           - stable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Download Product buyer assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v7
+        with:
+          name: product-buyer-assets
+          path: target/site/assets/product-buyer/
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
         with:
           toolchain: ${{ matrix.rust }}
@@ -173,10 +210,16 @@ jobs:
 
   doc:
     name: Documentation
+    needs: product-buyer-assets
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Download Product buyer assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v7
+        with:
+          name: product-buyer-assets
+          path: target/site/assets/product-buyer/
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
         with:
           toolchain: "1.100.1"
@@ -186,6 +229,7 @@ jobs:
 
   udeps:
     name: Unused Dependencies
+    needs: product-buyer-assets
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
@@ -193,6 +237,11 @@ jobs:
       CARGO_ENCODED_RUSTFLAGS: ""
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Download Product buyer assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v7
+        with:
+          name: product-buyer-assets
+          path: target/site/assets/product-buyer/
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
         with:
           toolchain: "1.100.1"
@@ -204,7 +253,7 @@ jobs:
     name: Tests & Coverage (Nextest)
     runs-on: ubuntu-latest
     timeout-minutes: 80
-    needs: check
+    needs: [check, product-buyer-assets]
     services:
       postgres:
         image: postgres:16
@@ -231,6 +280,11 @@ jobs:
           sudo docker image prune --all --force || true
           df -h
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Download Product buyer assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v7
+        with:
+          name: product-buyer-assets
+          path: target/site/assets/product-buyer/
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
         with:
           toolchain: "1.100.1"
@@ -305,9 +359,14 @@ jobs:
     name: Build Server
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    needs: check
+    needs: [check, product-buyer-assets]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Download Product buyer assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v7
+        with:
+          name: product-buyer-assets
+          path: target/site/assets/product-buyer/
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
         with:
           toolchain: "1.100.1"
@@ -381,9 +440,14 @@ jobs:
     name: Doc Tests
     runs-on: ubuntu-latest
     timeout-minutes: 35
-    needs: check
+    needs: [check, product-buyer-assets]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Download Product buyer assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v7
+        with:
+          name: product-buyer-assets
+          path: target/site/assets/product-buyer/
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
         with:
           toolchain: "1.100.1"
@@ -523,13 +587,14 @@ jobs:
     name: CI Success
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [fmt, clippy, check, platform-contract, doctor, audit, deny, typos, doc, udeps, coverage, sbom, build-crates, build-server, build-storefront, migration-smoke, doc-tests, next-apps, server-library-docs-snapshot, reference-artifacts]
+    needs: [fmt, clippy, product-buyer-assets, check, platform-contract, doctor, audit, deny, typos, doc, udeps, coverage, sbom, build-crates, build-server, build-storefront, migration-smoke, doc-tests, next-apps, server-library-docs-snapshot, reference-artifacts]
     if: always()
     steps:
       - name: Check all jobs
         run: |
           if [[ "${{ needs.fmt.result }}" != "success" ]] || \
              [[ "${{ needs.clippy.result }}" != "success" ]] || \
+             [[ "${{ needs.product-buyer-assets.result }}" != "success" ]] || \
              [[ "${{ needs.check.result }}" != "success" ]] || \
              [[ "${{ needs.platform-contract.result }}" != "success" ]] || \
              [[ "${{ needs.doctor.result }}" != "success" ]] || \

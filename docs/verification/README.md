@@ -398,6 +398,16 @@ Practical criteria for choosing an implementation:
    - one script only proxies another without added logic;
    - the command is already covered by `cargo xtask ...` and does not add a separate contract.
 
+## Product Buyer Assets in Workspace CI
+
+The native `product-buyer-assets` feature embeds a generated Leptos client. Before
+native all-feature commands, CI builds it once with the `wasm-bindgen` version from
+`Cargo.lock`. The check, documentation, unused-dependencies, coverage, and server
+build jobs consume that run's files under `target/site/assets/product-buyer/`.
+For equivalent local checks, install `wasm32-unknown-unknown` and the matching
+`wasm-bindgen` CLI, then run
+`node apps/storefront/scripts/build-product-buyer-client.mjs` from the repository root.
+
 ## GitHub Actions Failure Logs
 
 Pull the most recent completed failed GitHub Actions run directly to the local
