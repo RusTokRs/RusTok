@@ -199,6 +199,14 @@ pub fn spawn_module_event_dispatcher(
     };
 
     let recovery_selected = extensions.get::<rustok_auth::recovery_email::RecoveryEmailListenerBinding>().is_some();
+    if ctx.settings().email.durable_auth_recovery_enabled
+        && !ctx.settings().runtime.is_registry_only()
+        && !recovery_selected
+    {
+        return Err(Error::Message(
+            "Configured Auth recovery email binding is missing from runtime extensions".into(),
+        ));
+    }
     // Claim ownership before enriching the runtime or registering listeners.
     // The guard releases the claim on errors, unwinds and abandoned startups.
     // A concurrent *in-progress* attempt must never be reported as success.
@@ -532,7 +540,7 @@ pub fn build_shared_runtime_extensions(
 
 /// Select both sides of the recovery contract from one immutable deployment
 /// setting. Registry-only hosts never serve Auth or own its consumer.
-fn install_configured_recovery_email_binding(
+pub(super) fn install_configured_recovery_email_binding(
     ctx: &ServerRuntimeContext,
     registry: &ModuleRegistry,
     extensions: &mut ModuleRuntimeExtensions,
@@ -1221,6 +1229,24 @@ mod tests {
             }
             assert!(extensions.get::<RecoveryEmailListenerBinding>().is_none());
         }
+    }
+
+    #[test]
+    fn configured_api_rejects_missing_recovery_binding_before_publication() {
+        use crate::common::settings::RuntimeHostMode;
+        use crate::services::server_runtime_context::ServerRuntimeContext;
+        use rustok_core::ModuleRuntimeExtensions;
+        let mut settings = RustokSettings::default();
+        settings.email.durable_auth_recovery_enabled = true;
+        settings.runtime.host_mode = RuntimeHostMode::Api;
+        let ctx = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
+        let registry = ModuleRegistry::new().register(rustok_auth::AuthModule);
+        let error = super::spawn_module_event_dispatcher(
+            &ctx, &registry, std::sync::Arc::new(ModuleRuntimeExtensions::default()),
+        ).expect_err("configured durable recovery cannot silently select legacy");
+        assert!(error.to_string().contains("binding is missing"));
+        assert!(!ctx.shared_contains::<crate::services::email::DurableRecoveryEmailAdmission>());
+        assert!(!ctx.shared_contains::<std::sync::Arc<ModuleRuntimeExtensions>>());
     }
 
     #[tokio::test]

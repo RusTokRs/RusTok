@@ -514,3 +514,128 @@ async fn recovery_postgres_acceptance_owner_worker_without_event_delivery() -> T
         }).await
     }).await
 }
+
+fn compose_recovery_host(
+    ctx: &ServerRuntimeContext,
+    config: &crate::auth::AuthConfig,
+) -> TestResult<()> {
+    use crate::services::module_event_dispatcher::{
+        install_configured_recovery_email_binding, spawn_module_event_dispatcher,
+        ModuleEventDispatcherHandle,
+    };
+    use crate::services::email::{DurableRecoveryEmailAdmission, RecoveryEmailWorkerHandle};
+    use rustok_core::{ModuleRegistry, ModuleRuntimeExtensions};
+
+    // Exercise the real switch election and module-owned listener registration.
+    // Do not insert the durable marker or manually spawn Auth recovery here.
+    let registry = ModuleRegistry::new().register(rustok_auth::AuthModule);
+    let mut extensions = ModuleRuntimeExtensions::default();
+    install_configured_recovery_email_binding(ctx, &registry, &mut extensions, config)?;
+    assert!(extensions.get::<RecoveryEmailListenerBinding>().is_some());
+    spawn_module_event_dispatcher(ctx, &registry, Arc::new(extensions))?;
+    assert!(ctx.shared_contains::<DurableRecoveryEmailAdmission>());
+    let local = ctx.settings().runtime.runs_background_workers();
+    assert_eq!(ctx.shared_contains::<ModuleEventDispatcherHandle>(), local);
+    assert_eq!(ctx.runtime_worker_required::<RecoveryEmailWorkerHandle>(), local);
+    assert_eq!(ctx.shared_contains::<RecoveryEmailWorkerHandle>(), local);
+    if local {
+        assert_eq!(ctx.shared_map::<RecoveryEmailWorkerHandle, _>(
+            RecoveryEmailWorkerHandle::is_finished), Some(false));
+    }
+    Ok(())
+}
+
+async fn admit_public_recovery_requests(
+    ctx: &ServerRuntimeContext,
+    config: &crate::auth::AuthConfig,
+    user: &users::Model,
+) -> TestResult<Vec<Uuid>> {
+    // Public request and post-registration verification use the real request
+    // boundary, rather than calling the owner admission service directly.
+    crate::services::email::request_recovery_email_runtime(
+        ctx, config, user.tenant_id, &user.email, "en", RecoveryEmailPurpose::PasswordReset,
+    ).await?;
+    crate::services::email::spawn_email_verification(ctx, config, user, "en").await;
+    assert!(!ctx.shared_contains::<Arc<crate::services::email::AuthEmailTaskRegistry>>());
+    let rows = ctx.db().query_all_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT id, purpose FROM auth_recovery_email_intents WHERE tenant_id = $1 AND user_id = $2 ORDER BY purpose",
+        [user.tenant_id.into(), user.id.into()],
+    )).await?;
+    assert_eq!(rows.len(), 2, "both public requests must have durable owner rows");
+    assert_eq!(rows[0].try_get::<String>("", "purpose")?, "email_verification");
+    assert_eq!(rows[1].try_get::<String>("", "purpose")?, "password_reset");
+    Ok(vec![rows[0].try_get("", "id")?, rows[1].try_get("", "id")?])
+}
+
+async fn start_composed_events_workers(ctx: &ServerRuntimeContext) -> TestResult<()> {
+    use crate::services::app_lifecycle::start_event_delivery_workers;
+    use crate::services::stop_handle::StopHandle;
+    start_event_delivery_workers(ctx, &StopHandle::ensure(ctx)).await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL, selected Events fixture and accepting TLS SMTP"]
+async fn recovery_postgres_acceptance_full_host_composition() -> TestResult<()> {
+    use crate::common::settings::RuntimeHostMode;
+    let (settings, recipient) = controlled_smtp_settings()?;
+    let mut settings = events_settings(settings)?;
+    settings.email.durable_auth_recovery_enabled = true;
+    settings.runtime.host_mode = RuntimeHostMode::Full;
+    with_database(|writer, reader, _url| async move {
+        let user = subject(&writer, &recipient).await?;
+        let ctx = ServerRuntimeContext::new(writer, settings);
+        let config = crate::auth::test_auth_config("recovery-composition-acceptance".into());
+        with_events_acceptance_runtime(&ctx, || async {
+            compose_recovery_host(&ctx, &config)?;
+            start_composed_events_workers(&ctx).await?;
+            let ids = admit_public_recovery_requests(&ctx, &config, &user).await?;
+            for id in ids {
+                await_owner_recovery(&ctx, &reader, id, ("accepted", 1), Duration::from_secs(180)).await?;
+            }
+            Ok(())
+        }).await
+    }).await
+}
+
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL, selected Events fixture and accepting TLS SMTP"]
+async fn recovery_postgres_acceptance_split_api_worker_composition() -> TestResult<()> {
+    use crate::common::settings::RuntimeHostMode;
+    let (settings, recipient) = controlled_smtp_settings()?;
+    let mut settings = events_settings(settings)?;
+    settings.email.durable_auth_recovery_enabled = true;
+    settings.runtime.host_mode = RuntimeHostMode::Worker;
+    with_database(|writer, reader, _url| async move {
+        let user = subject(&writer, &recipient).await?;
+        let mut api_settings = settings.clone();
+        api_settings.runtime.host_mode = RuntimeHostMode::Api;
+        let api = ServerRuntimeContext::new(writer, api_settings);
+        let worker = ServerRuntimeContext::new(reader.clone(), settings);
+        let config = crate::auth::test_auth_config("recovery-composition-acceptance".into());
+        // Prepare the authoritative Events writer on the worker host first
+        // (some profiles require journal admission). No module listener or
+        // owner recovery worker is started before the API commits its work.
+        with_events_acceptance_runtime(&worker, || async {
+            let ids = std::cell::RefCell::new(Vec::new());
+            with_events_acceptance_runtime(&api, || async {
+                compose_recovery_host(&api, &config)?;
+                let admitted = admit_public_recovery_requests(&api, &config, &user).await?;
+                for id in &admitted {
+                    assert_eq!(state(&reader, *id).await?, ("pending".into(), 0));
+                }
+                ids.replace(admitted);
+                Ok(())
+            }).await?;
+            let ids = ids.into_inner();
+            // API has shut down; independent worker context owns all effects.
+            compose_recovery_host(&worker, &config)?;
+            start_composed_events_workers(&worker).await?;
+            for id in ids {
+                await_owner_recovery(&worker, &reader, id, ("accepted", 1), Duration::from_secs(180)).await?;
+            }
+            Ok(())
+        }).await
+    }).await
+}

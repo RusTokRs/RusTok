@@ -881,7 +881,7 @@ pub(crate) async fn start_events_acceptance_delivery(
     start_event_delivery_workers(ctx, &StopHandle::ensure(ctx)).await
 }
 
-async fn start_event_delivery_workers(ctx: &ServerRuntimeContext, stop: &StopHandle) -> Result<()> {
+pub(super) async fn start_event_delivery_workers(ctx: &ServerRuntimeContext, stop: &StopHandle) -> Result<()> {
     let runtime = ctx
         .shared_get::<std::sync::Arc<EventRuntime>>()
         .ok_or_else(|| Error::Message("EventRuntime not initialized".to_string()))?;

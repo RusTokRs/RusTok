@@ -443,8 +443,32 @@ Auth attempt's exclusive abandoned-attempt horizon as well as original
 expiry; the final owner fence observation follows credential and Events
 admission. This is not a distributed SMTP fence or a takeover lease.
 
+### Auth host composition acceptance
+
+Use the same Events fixture and accepting TLS SMTP settings (final 250):
+
+```sh
+cargo test --locked -p rustok-server --lib recovery_postgres_acceptance_full_host_composition -- --ignored --test-threads=1
+cargo test --locked -p rustok-server --lib recovery_postgres_acceptance_split_api_worker_composition -- --ignored --test-threads=1
+```
+
+Both exercise actual durable switch election, Auth module listener registration,
+the public password-reset and post-registration verification entry points,
+and the production owner and Events delivery workers. The split case uses
+independent API and Worker contexts/pools, commits both intents while module
+delivery is stopped, verifies the API has no local dispatcher/recovery worker
+or legacy tasks, shuts down the API, and then starts the worker. For each
+invocation verify two accepted messages in the controlled sink. These are
+in-process composition tests, not a multi-process fleet or complete server
+router/readiness rehearsal. Full and split use the same Events settings.
+
+A configured non-registry host now refuses missing recovery bindings during
+composition and never falls through to the legacy sender before the durable
+marker is published. An incomplete startup suppresses the request-side effect
+rather than admitting work into an unconfirmed runtime.
+
 These are source-authored acceptance candidates, not executed evidence.
 External relay and Events infrastructure setup, actual sink counts, Events-owned
-transport acknowledgement evidence, full host and split fleet rehearsal,
+transport acknowledgement evidence, full multi-process fleet rehearsal,
 canonical digest generation, compilation and execution remain cutover gates.
 The production switch remains off by default.

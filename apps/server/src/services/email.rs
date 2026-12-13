@@ -1095,10 +1095,13 @@ async fn admit_selected_recovery_email(
         RecoveryEmailListenerBinding, RecoveryEmailRequest, admit_recovery_email_intent,
     };
     if !ctx.shared_contains::<DurableRecoveryEmailAdmission>() {
-        // A provisional binding is not a completed composition decision.
-        // Do not send through legacy while that decision is in progress.
-        return ctx.shared_get::<Arc<rustok_core::ModuleRuntimeExtensions>>()
-            .is_some_and(|extensions| extensions.get::<RecoveryEmailListenerBinding>().is_some());
+        // The immutable deployment choice is already authoritative even if
+        // composition has not published its marker/binding yet. Never start a
+        // legacy effect on a configured durable host during a failed startup.
+        return (ctx.settings().email.durable_auth_recovery_enabled
+            && !ctx.settings().runtime.is_registry_only())
+            || ctx.shared_get::<Arc<rustok_core::ModuleRuntimeExtensions>>()
+                .is_some_and(|extensions| extensions.get::<RecoveryEmailListenerBinding>().is_some());
     }
     if ctx.shared_get::<crate::services::stop_handle::StopHandle>()
         .is_some_and(|stop| stop.is_stopping())
@@ -1377,6 +1380,19 @@ mod tests {
             sea_orm::DbBackend::Sqlite, "SELECT COUNT(*) AS total FROM auth_recovery_email_intents",
         )).await.unwrap().unwrap();
         assert_eq!(row.try_get::<i64>("", "total").unwrap(), 2);
+
+        // Even a working writer must not admit work or launch a legacy
+        // sender before the configured durable composition is confirmed.
+        let mut settings = crate::common::settings::RustokSettings::default();
+        settings.email.durable_auth_recovery_enabled = true;
+        let configuring = crate::services::event_bus::outbox_test_context(db.clone(), settings);
+        request_recovery_email_runtime(
+            &configuring, &config, tenant.id, &user.email, "en", RecoveryEmailPurpose::PasswordReset,
+        ).await.unwrap();
+        spawn_email_verification(&configuring, &config, &user, "en").await;
+        assert!(!configuring.shared_contains::<Arc<AuthEmailTaskRegistry>>());
+        assert_eq!(count("auth_recovery_email_intents").await, 2);
+        assert_eq!(count("sys_events").await, 2);
     }
 
     #[tokio::test]
