@@ -5,18 +5,17 @@ use leptos_ui_routing::mounted_href;
 use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
 use rustok_ui_core::UiRouteContext;
 
-use super::leptos::{ProductAttributeValuesSection, ProductVariantsPanel};
+use super::leptos::{ProductAttributeValuesSection, ProductMediaPanel, ProductVariantsPanel};
 use super::variant_axes::ProductVariantAxesSection;
 use super::variant_create::ProductVariantCreateSection;
 use super::variant_mutation::ProductVariantMutationSection;
 use crate::catalog_transport;
 use crate::core::{
-    ProductAttributeEditorState, ProductKind, build_product_image_view_models,
-    parse_product_media_asset_id, slugify,
+    ProductAttributeEditorState, ProductKind, slugify, translation_for_locale,
     validate_editor_variant_draft, variant_price_editor_fields_for_currency,
 };
 use crate::model::{
-    CatalogCategorySummary, ProductDetail, ProductDraft, ProductEffectiveForm, ProductImageDraft,
+    CatalogCategorySummary, ProductAdminBootstrap, ProductDetail, ProductDraft, ProductEffectiveForm,
     ProductVariant, VariantUpdateDraft,
 };
 
@@ -116,9 +115,14 @@ pub fn ProductEditorPage(
     let (meta_title, set_meta_title) = signal(String::new());
     let (meta_description, set_meta_description) = signal(String::new());
 
-    // Image addition form
-    let (new_image_media_id, set_new_image_media_id) = signal(String::new());
-    let (new_image_alt, set_new_image_alt) = signal(String::new());
+    // Bind Media operations to the scope of the loaded Product.
+    let media_bootstrap = RwSignal::new(None::<(Option<String>, Option<String>, ProductAdminBootstrap)>);
+    let media_refresh_required = RwSignal::new(false);
+    let panel_bootstrap = Signal::derive(move || {
+        media_bootstrap.get().and_then(|(tok, ten, bootstrap)| {
+            (tok == token.get() && ten == tenant.get()).then_some(bootstrap)
+        })
+    });
 
     // Product state in edit mode
     let (loaded_product, set_loaded_product) = signal(Option::<ProductDetail>::None);
@@ -296,11 +300,19 @@ pub fn ProductEditorPage(
                 return;
             };
             if let Ok(Some(detail)) =
-                catalog_transport::fetch_product(tok, ten, bootstrap.current_tenant.id, pid, loc)
+                catalog_transport::fetch_product(tok.clone(), ten.clone(), bootstrap.current_tenant.id.clone(), pid, loc.clone())
                     .await
             {
-                // Populate signals from loaded product detail
-                if let Some(tr) = detail.translations.first() {
+                if token.try_get_untracked() != Some(tok.clone())
+                    || tenant.try_get_untracked() != Some(ten.clone())
+                {
+                    return;
+                }
+                media_bootstrap.set(Some((tok, ten, bootstrap)));
+                media_refresh_required.set(false);
+                // Populate signals from the selected Product language.
+                if let Some(tr) = translation_for_locale(&detail.translations, loc.as_deref())
+                    .or_else(|| detail.translations.first().cloned()) {
                     set_title.set(tr.title.clone());
                     set_handle.set(tr.handle.clone());
                     set_description.set(tr.description.clone().unwrap_or_default());
@@ -373,139 +385,50 @@ pub fn ProductEditorPage(
         set_tags.update(|t| t.retain(|tag| tag != &tag_to_remove));
     };
 
-    // Image actions
-    let on_add_image = {
-        let edit_id = product_id.clone();
-        let base_token = token;
-        let base_tenant = tenant;
-        let base_locale = locale.clone();
-        move || {
-            if is_busy.get_untracked() || product_write_blocked() {
-                return;
-            }
-            let media_id = match parse_product_media_asset_id(&new_image_media_id.get_untracked()) {
-                Ok(id) => id,
-                Err(_) => {
-                    set_error_msg.set(Some(if is_ru {
-                        "Введите UUID существующего ресурса Media, а не URL.".to_string()
-                    } else {
-                        "Enter an existing Media asset UUID, not a URL.".to_string()
-                    }));
-                    return;
-                }
-            };
-            let alt = new_image_alt.get_untracked().trim().to_string();
-            let Some(pid) = edit_id.clone() else {
-                return;
-            };
-
+    // Refresh only the Media projection after a confirmed image write. A full
+    // editor reload would overwrite unsaved document and SKU drafts.
+    let on_media_mutated = {
+        let loc = locale.clone();
+        Callback::new(move |pid: String| {
+            media_refresh_required.set(true);
             set_is_busy.set(true);
-            let tok = base_token.get_untracked();
-            let ten = base_tenant.get_untracked();
-            let loc = base_locale.clone();
-
+            let tok = token.get_untracked();
+            let ten = tenant.get_untracked();
+            let loc = loc.clone();
+            let Some(bootstrap) = panel_bootstrap.get_untracked() else {
+                set_error_msg.set(Some("Media scope changed; reload the Product before editing images.".into()));
+                set_is_busy.set(false);
+                return;
+            };
             spawn_local(async move {
-                let Ok(bootstrap) =
-                    catalog_transport::fetch_bootstrap(tok.clone(), ten.clone()).await
-                else {
-                    set_is_busy.set(false);
-                    set_error_msg.set(Some(if is_ru {
-                        "Не удалось получить данные сессии".to_string()
-                    } else {
-                        "Failed to authenticate bootstrap".to_string()
-                    }));
+                let result = catalog_transport::fetch_product(
+                    tok.clone(), ten.clone(), bootstrap.current_tenant.id, pid.clone(), loc,
+                ).await;
+                if loaded_product.try_get_untracked().is_none() {
                     return;
-                };
-
-                let draft = ProductImageDraft {
-                    media_id,
-                    alt_text: if alt.is_empty() { None } else { Some(alt) },
-                    position: None,
-                    locale: loc.clone(),
-                };
-
-                match catalog_transport::add_product_image(
-                    tok,
-                    ten,
-                    bootstrap.current_tenant.id,
-                    bootstrap.me.id,
-                    pid,
-                    draft,
-                )
-                .await
-                {
-                    Ok(_) => {
-                        set_new_image_media_id.set(String::new());
-                        set_new_image_alt.set(String::new());
-                        set_refresh_nonce.update(|n| *n += 1);
-                    }
-                    Err(err) => {
-                        set_error_msg.set(Some(if is_ru {
-                            format!("Не удалось добавить изображение: {err}")
-                        } else {
-                            format!("Could not add the image: {err}")
-                        }));
-                    }
                 }
-
+                if token.try_get_untracked() != Some(tok)
+                    || tenant.try_get_untracked() != Some(ten)
+                {
+                    set_is_busy.set(false);
+                    return;
+                }
+                match result {
+                    Ok(Some(detail)) if detail.id == pid
+                        && loaded_product.get_untracked().is_some_and(|current| current.id == pid) => {
+                        set_loaded_product.update(|current| {
+                            if let Some(current) = current.as_mut() {
+                                current.images = detail.images;
+                            }
+                        });
+                        media_refresh_required.set(false);
+                        set_error_msg.set(None);
+                    }
+                    _ => set_error_msg.set(Some("Image changes may be saved, but the gallery could not be refreshed. Refresh the gallery before making another image change.".into())),
+                }
                 set_is_busy.set(false);
             });
-        }
-    };
-
-    let on_delete_image = {
-        let edit_id = product_id.clone();
-        let base_token = token;
-        let base_tenant = tenant;
-        move |image_id: String| {
-            if is_busy.get_untracked() || product_write_blocked() {
-                return;
-            }
-            let Some(pid) = edit_id.clone() else {
-                return;
-            };
-            set_is_busy.set(true);
-            let tok = base_token.get_untracked();
-            let ten = base_tenant.get_untracked();
-
-            spawn_local(async move {
-                let Ok(bootstrap) =
-                    catalog_transport::fetch_bootstrap(tok.clone(), ten.clone()).await
-                else {
-                    set_is_busy.set(false);
-                    set_error_msg.set(Some(if is_ru {
-                        "Не удалось получить данные сессии".to_string()
-                    } else {
-                        "Failed to authenticate bootstrap".to_string()
-                    }));
-                    return;
-                };
-
-                match catalog_transport::delete_product_image(
-                    tok,
-                    ten,
-                    bootstrap.current_tenant.id,
-                    bootstrap.me.id,
-                    pid,
-                    image_id,
-                )
-                .await
-                {
-                    Ok(_) => {
-                        set_refresh_nonce.update(|n| *n += 1);
-                    }
-                    Err(err) => {
-                        set_error_msg.set(Some(if is_ru {
-                            format!("Не удалось удалить изображение: {err}")
-                        } else {
-                            format!("Could not delete the image: {err}")
-                        }));
-                    }
-                }
-
-                set_is_busy.set(false);
-            });
-        }
+        })
     };
 
     let select_variant_editor_target =
@@ -1552,102 +1475,44 @@ pub fn ProductEditorPage(
                         </div>
                     </div>
 
-                    // Media Gallery Card
-                    <div class="bg-card rounded-2xl border border-border p-5 shadow-sm space-y-4">
-                        <div class="flex items-center justify-between border-b border-border pb-2.5">
-                            <h2 class="text-sm font-semibold text-foreground">
-                                {if is_ru { "Медиафайлы и галерея" } else { "Media Gallery" }}
-                            </h2>
-                            <span class="text-xs text-muted-foreground">
-                                {move || loaded_product.get().as_ref().map(|p| p.images.len()).unwrap_or(0)} " images"
-                            </span>
-                        </div>
-
-                        // Existing images grid
-                        {move || {
-                            if let Some(ref prod) = loaded_product.get() {
-                                let image_vms = build_product_image_view_models(prod);
-                                if image_vms.is_empty() {
-                                    view! {
-                                        <p class="text-xs text-muted-foreground italic py-3 text-center">
-                                            {if is_ru { "Нет загруженных изображений" } else { "No images uploaded yet" }}
-                                        </p>
-                                    }.into_any()
-                                } else {
-                                    view! {
-                                        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                                            {image_vms.into_iter().map(|img| {
-                                                let del_id = img.id.clone();
-                                                let on_del = on_delete_image.clone();
-                                                view! {
-                                                    <div class="relative group rounded-xl border border-border overflow-hidden bg-background">
-                                                        <img
-                                                            src=img.url
-                                                            alt=img.alt_text.clone()
-                                                            class="w-full h-28 object-cover"
-                                                        />
-                                                        <div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
-                                                            <button
-                                                                type="button"
-                                                                class="p-1.5 rounded-lg bg-rose-600 text-white text-xs hover:bg-rose-700"
-                                                                title=if is_ru { "Удалить" } else { "Delete" }
-                                                                on:click=move |_| on_del(del_id.clone())
-                                                            >
-                                                                "🗑"
-                                                            </button>
-                                                        </div>
-                                                        <div class="p-1.5 text-[10px] text-muted-foreground truncate">
-                                                            {if img.alt_text.is_empty() { "—".to_string() } else { img.alt_text.clone() }}
-                                                        </div>
-                                                    </div>
-                                                }
-                                            }).collect_view()}
-                                        </div>
-                                    }.into_any()
-                                }
-                            } else {
-                                view! {
-                                    <p class="text-xs text-muted-foreground italic py-2">
-                                        {if is_ru {
-                                            "Изображения можно будет добавить сразу после сохранения товара"
-                                        } else {
-                                            "Images can be added immediately after saving the product"
-                                        }}
-                                    </p>
-                                }.into_any()
-                            }
-                        }}
-
-                        // Add image form (available if editing)
-                        <Show when=move || is_editing>
-                            <div class="pt-3 border-t border-border/60 flex flex-col sm:flex-row gap-2 items-center">
-                                <input
-                                    type="text"
-                                    placeholder="Media asset UUID"
-                                    prop:value=move || new_image_media_id.get()
-                                    on:input=move |ev| set_new_image_media_id.set(event_target_value(&ev))
-                                    class="w-full sm:w-2/3 text-xs rounded-xl border border-border bg-background px-3 py-2 text-foreground font-mono outline-none focus:border-primary"
-                                />
-                                <input
-                                    type="text"
-                                    placeholder=if is_ru { "Alt описание" } else { "Alt text" }
-                                    prop:value=move || new_image_alt.get()
-                                    on:input=move |ev| set_new_image_alt.set(event_target_value(&ev))
-                                    class="w-full sm:w-1/3 text-xs rounded-xl border border-border bg-background px-3 py-2 text-foreground outline-none focus:border-primary"
-                                />
-                                <button
-                                    type="button"
-                                    class="h-9 px-3.5 rounded-xl bg-secondary text-secondary-foreground text-xs font-medium hover:bg-accent transition whitespace-nowrap"
-                                    on:click={
-                                        let on_add = on_add_image.clone();
-                                        move |_| on_add()
+                    // One shared Media panel for both Leptos compositions.
+                    {if is_editing {
+                        let media_locale = locale.clone();
+                        view! {
+                            <Show when=move || media_refresh_required.get()>
+                                <button type="button"
+                                    disabled=move || is_busy.get() || panel_bootstrap.get().is_none()
+                                    on:click=move |_| {
+                                        if !is_busy.get_untracked() {
+                                            if let Some(product) = loaded_product.get_untracked() {
+                                                on_media_mutated.run(product.id);
+                                            }
+                                        }
                                     }
                                 >
-                                    {if is_ru { "Добавить" } else { "Add" }}
+                                    {if is_ru { "Обновить галерею" } else { "Refresh gallery" }}
                                 </button>
-                            </div>
-                        </Show>
-                    </div>
+                            </Show>
+                            <fieldset class="contents" disabled=move || media_refresh_required.get() || panel_bootstrap.get().is_none()>
+                                {move || view! {
+                                    <ProductMediaPanel
+                                        locale=media_locale.clone()
+                                        product=loaded_product.get()
+                                        token=token tenant=tenant bootstrap=panel_bootstrap
+                                        busy=is_busy set_busy=set_is_busy set_error=set_error_msg
+                                        before_begin=Callback::new(move |_| !media_refresh_required.get_untracked() && !product_write_blocked())
+                                        on_media_mutated=on_media_mutated
+                                    />
+                                }}
+                            </fieldset>
+                        }.into_any()
+                    } else {
+                        view! {
+                            <p class="text-xs text-muted-foreground italic py-2">
+                                {if is_ru { "Изображения можно будет добавить сразу после сохранения товара" } else { "Images can be added immediately after saving the product" }}
+                            </p>
+                        }.into_any()
+                    }}
 
                     // Product Relations & Merchandising Panel
                     {

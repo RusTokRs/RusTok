@@ -245,5 +245,16 @@ image mutations retain the same projection. The shared Media panel initializes
 edits from the exact locale, omits position from alt-only changes, and forwards
 an explicit empty string instead of treating it as an omitted patch. Next Admin
 uses its active Product language and the same exact rows. The standalone mounted
-Leptos editor still needs update/reorder wiring and durable Media write recovery.
+Leptos editor now mounts the same Media panel, with durable Media write recovery
+still outstanding.
 Tests and compilation were not executed.
+
+### Mounted Media gallery parity (2026-12-13; source only)
+
+The routed editor mounts the shared Media panel for attach, remove, reorder and
+exact-locale alt edits. Confirmed mutations reload only images, preserving dirty
+Product and SKU drafts and the document predecessor revision. The busy fence
+extends through the gallery reload; on failure a refresh action is required
+before another image mutation. The shared panel defaults to append, accepts an
+explicit insertion position, and refuses unconfirmed Boolean write results.
+Regression sources are authored, not executed.

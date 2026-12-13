@@ -506,6 +506,8 @@ fn ProductCatalogReference() -> impl IntoView {
                     set_inventory_quantity,
                     set_publish_now,
                 );
+            } else {
+                set_busy.set(false);
             }
         }
     };
@@ -1225,6 +1227,7 @@ fn ProductCatalogReference() -> impl IntoView {
                             busy=busy
                             set_busy=set_busy
                             set_error=set_error
+                            before_begin=Callback::new(move |_| true)
                             on_media_mutated=on_media_mutated
                         />
                         {
@@ -2128,7 +2131,7 @@ pub(super) fn ProductVariantsPanel(
 }
 
 #[component]
-fn ProductMediaPanel(
+pub(super) fn ProductMediaPanel(
     locale: Option<String>,
     product: Option<ProductDetail>,
     token: Signal<Option<String>>,
@@ -2137,6 +2140,7 @@ fn ProductMediaPanel(
     busy: ReadSignal<bool>,
     set_busy: WriteSignal<bool>,
     set_error: WriteSignal<Option<String>>,
+    before_begin: Callback<(), bool>,
     on_media_mutated: Callback<String>,
 ) -> impl IntoView {
     let copy = build_product_media_panel_copy(locale.as_deref());
@@ -2145,7 +2149,7 @@ fn ProductMediaPanel(
     let (alt_text, set_alt_text) = signal(String::new());
     // Holds the raw text so a typo stays visible and is refused at submit
     // instead of being silently coerced to a wrong position.
-    let (position, set_position) = signal("0".to_string());
+    let (position, set_position) = signal(String::new());
     let (editing_image_id, set_editing_image_id) = signal(Option::<String>::None);
     let (edit_alt_text, set_edit_alt_text) = signal(String::new());
 
@@ -2163,6 +2167,7 @@ fn ProductMediaPanel(
         let locale_for_add = locale.clone();
         move |ev: SubmitEvent| {
             ev.prevent_default();
+            if busy.get_untracked() || !before_begin.run(()) { return; }
             let Some(bootstrap) = bootstrap.get_untracked() else {
                 return;
             };
@@ -2178,11 +2183,16 @@ fn ProductMediaPanel(
                 }
             };
 
-            let position_val = match parse_product_admin_quantity_input(&position.get_untracked()) {
-                Ok(value) => Some(value),
-                Err(message) => {
-                    set_error.set(Some(message));
-                    return;
+            let position_text = position.get_untracked();
+            let position_val = if position_text.trim().is_empty() {
+                None
+            } else {
+                match parse_product_admin_quantity_input(&position_text) {
+                    Ok(value) => Some(value),
+                    Err(message) => {
+                        set_error.set(Some(message));
+                        return;
+                    }
                 }
             };
 
@@ -2209,13 +2219,15 @@ fn ProductMediaPanel(
                     Ok(_) => {
                         set_media_id.set(String::new());
                         set_alt_text.set(String::new());
-                        set_position.set("0".to_string());
+                        set_position.set(String::new());
                         set_show_add.set(false);
                         on_mutated.run(product_id_val);
                     }
-                    Err(err) => set_error.set(Some(err.to_string())),
+                    Err(err) => {
+                        set_error.set(Some(err.to_string()));
+                        set_busy.set(false);
+                    }
                 }
-                set_busy.set(false);
             });
         }
     };
@@ -2257,8 +2269,8 @@ fn ProductMediaPanel(
                         />
                         <input
                             type="number"
-                            class=move || if parse_product_admin_quantity_input(&position.get()).is_ok() { "rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground outline-none transition focus:border-primary" } else { "rounded-xl border border-rose-400 bg-background px-3 py-2 text-sm text-foreground outline-none transition focus:border-rose-400" }
-                            placeholder="Position"
+                            class=move || if (position.get().trim().is_empty() || parse_product_admin_quantity_input(&position.get()).is_ok()) { "rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground outline-none transition focus:border-primary" } else { "rounded-xl border border-rose-400 bg-background px-3 py-2 text-sm text-foreground outline-none transition focus:border-rose-400" }
+                            placeholder="Position (empty = append)"
                             prop:value=move || position.get()
                             on:input=move |ev| set_position.set(event_target_value(&ev))
                         />
@@ -2274,7 +2286,7 @@ fn ProductMediaPanel(
                         <button
                             type="submit"
                             class="rounded-lg bg-primary px-4 py-1.5 text-xs font-medium text-primary-foreground transition hover:bg-primary/90 disabled:opacity-50"
-                            disabled=move || busy.get() || parse_product_admin_quantity_input(&position.get()).is_err()
+                            disabled=move || busy.get() || (!position.get().trim().is_empty() && parse_product_admin_quantity_input(&position.get()).is_err())
                         >
                             "Add image"
                         </button>
@@ -2320,6 +2332,7 @@ fn ProductMediaPanel(
                                     let id = image_id.clone();
                                     let p_id = product_id_for_update.clone();
                                     move |_| {
+                                        if busy.get_untracked() || !before_begin.run(()) { return; }
                                         let Some(bootstrap) = bootstrap.get_untracked() else {
                                             return;
                                         };
@@ -2350,14 +2363,17 @@ fn ProductMediaPanel(
                                                     set_editing_image_id.set(None);
                                                     on_mutated_update.run(prod_id);
                                                 }
-                                                Err(err) => set_error.set(Some(err.to_string())),
+                                                Err(err) => {
+                                                    set_error.set(Some(err.to_string()));
+                                                    set_busy.set(false);
+                                                }
                                             }
-                                            set_busy.set(false);
                                         });
                                     }
                                 };
 
                                 let on_remove = move |_| {
+                                    if busy.get_untracked() || !before_begin.run(()) { return; }
                                     let Some(bootstrap) = bootstrap.get_untracked() else {
                                         return;
                                     };
@@ -2377,10 +2393,16 @@ fn ProductMediaPanel(
                                             prod_id.clone(),
                                             img_id,
                                         ).await {
-                                            Ok(_) => on_mutated_del.run(prod_id),
-                                            Err(err) => set_error.set(Some(err.to_string())),
+                                            Ok(true) => on_mutated_del.run(prod_id),
+                                            Ok(false) => {
+                                                set_error.set(Some("Image operation was not confirmed.".into()));
+                                                set_busy.set(false);
+                                            }
+                                            Err(err) => {
+                                                set_error.set(Some(err.to_string()));
+                                                set_busy.set(false);
+                                            }
                                         }
-                                        set_busy.set(false);
                                     });
                                 };
 
@@ -2388,7 +2410,7 @@ fn ProductMediaPanel(
                                     let current_ids = current_ids.clone();
                                     let prod_id = product_id_for_reorder.clone();
                                     move |_| {
-                                        if idx == 0 { return; }
+                                        if idx == 0 || busy.get_untracked() || !before_begin.run(()) { return; }
                                         let Some(bootstrap) = bootstrap.get_untracked() else {
                                             return;
                                         };
@@ -2409,10 +2431,16 @@ fn ProductMediaPanel(
                                                 p_id.clone(),
                                                 new_ids,
                                             ).await {
-                                                Ok(_) => on_mutated_reorder.run(p_id),
-                                                Err(err) => set_error.set(Some(err.to_string())),
+                                                Ok(true) => on_mutated_reorder.run(p_id),
+                                                Ok(false) => {
+                                                    set_error.set(Some("Image operation was not confirmed.".into()));
+                                                    set_busy.set(false);
+                                                }
+                                                Err(err) => {
+                                                    set_error.set(Some(err.to_string()));
+                                                    set_busy.set(false);
+                                                }
                                             }
-                                            set_busy.set(false);
                                         });
                                     }
                                 };
@@ -2421,7 +2449,7 @@ fn ProductMediaPanel(
                                     let current_ids = current_ids.clone();
                                     let prod_id = product_id_for_reorder.clone();
                                     move |_| {
-                                        if idx + 1 >= current_ids.len() { return; }
+                                        if idx + 1 >= current_ids.len() || busy.get_untracked() || !before_begin.run(()) { return; }
                                         let Some(bootstrap) = bootstrap.get_untracked() else {
                                             return;
                                         };
@@ -2442,10 +2470,16 @@ fn ProductMediaPanel(
                                                 p_id.clone(),
                                                 new_ids,
                                             ).await {
-                                                Ok(_) => on_mutated_reorder.run(p_id),
-                                                Err(err) => set_error.set(Some(err.to_string())),
+                                                Ok(true) => on_mutated_reorder.run(p_id),
+                                                Ok(false) => {
+                                                    set_error.set(Some("Image operation was not confirmed.".into()));
+                                                    set_busy.set(false);
+                                                }
+                                                Err(err) => {
+                                                    set_error.set(Some(err.to_string()));
+                                                    set_busy.set(false);
+                                                }
                                             }
-                                            set_busy.set(false);
                                         });
                                     }
                                 };
