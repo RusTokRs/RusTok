@@ -236,9 +236,21 @@ fn validate_variant_prices(prices: &[PriceInput]) -> CommerceResult<()> {
 }
 
 fn validate_variant_weight(weight: Option<&rust_decimal::Decimal>) -> CommerceResult<()> {
-    if weight.is_some_and(|value| *value < rust_decimal::Decimal::ZERO) {
+    let Some(weight) = weight else {
+        return Ok(());
+    };
+    if *weight < rust_decimal::Decimal::ZERO {
         return Err(CommerceError::Validation(
             "Product variant weight cannot be negative".to_owned(),
+        ));
+    }
+    // PostgreSQL NUMERIC(20,6) permits 14 integral and 6 fractional digits.
+    // Reject values that storage would round or overflow; trailing zeroes are exact.
+    if *weight >= rust_decimal::Decimal::from(100_000_000_000_000_i64)
+        || weight.normalize().scale() > 6
+    {
+        return Err(CommerceError::Validation(
+            "Product variant weight must fit NUMERIC(20,6) without rounding".to_owned(),
         ));
     }
     Ok(())
@@ -2974,6 +2986,11 @@ fn validate_product_image_input(
             "Product image position cannot be negative".to_owned(),
         ));
     }
+    if alt_text.is_some_and(|alt_text| alt_text.contains('\0')) {
+        return Err(CommerceError::Validation(
+            "Product image alt text must not contain NUL".to_owned(),
+        ));
+    }
     if alt_text.is_some_and(|alt_text| alt_text.chars().count() > 255) {
         return Err(CommerceError::Validation(
             "Product image alt text must contain at most 255 characters".to_owned(),
@@ -3714,6 +3731,24 @@ mod tests {
             validate_variant_weight(Some(&Decimal::new(-1, 2))),
             Err(CommerceError::Validation(_))
         ));
+    }
+
+    #[test]
+    fn image_alt_text_rejects_nul_before_media_io() {
+        assert!(validate_product_image_input(Some(0), Some("front\0view")).is_err());
+        assert!(validate_product_image_input(Some(0), Some("front view")).is_ok());
+    }
+
+    #[test]
+    fn variant_weight_must_fit_storage_without_rounding() {
+        for weight in ["0", "0.000001", "1.123456000", "99999999999999.999999"] {
+            let weight = weight.parse::<Decimal>().expect("decimal fixture");
+            assert!(validate_variant_weight(Some(&weight)).is_ok(), "{weight}");
+        }
+        for weight in ["0.0000001", "1.1234567", "100000000000000"] {
+            let weight = weight.parse::<Decimal>().expect("decimal fixture");
+            assert!(validate_variant_weight(Some(&weight)).is_err(), "{weight}");
+        }
     }
 
     #[test]

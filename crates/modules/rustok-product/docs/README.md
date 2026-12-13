@@ -275,7 +275,13 @@ Source implementation is not Rust/database/live transport certification.
 
 The target-schema migration removes unused compatibility fields from product,
 translation, option, image, and variant storage and aligns
-`product_variants.weight` with the owner ORM's `NUMERIC(20,6)` type. Inventory
+`product_variants.weight` with the owner ORM's `NUMERIC(20,6)` type. Product create, SKU create and SKU update
+reject negative, out-of-range or inexact weights before storage; trailing
+fractional zeroes do not count against the six-digit scale. Catalog creation,
+translation and nullable text patches, price channel slugs, shipping-profile
+admission and image alt text reject embedded NUL rather than passing it to
+PostgreSQL or owner collaborators. Source regressions have not been executed.
+Inventory
 management and quantity fields remain while current owner-port consumers use
 them. The globally visible storefront page path is backed by a partial
 tenant/status/published ordering index whose live plans are checked at 10k,
