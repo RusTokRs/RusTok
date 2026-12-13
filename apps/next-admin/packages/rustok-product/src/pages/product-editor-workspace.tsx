@@ -16,13 +16,22 @@ import { fetchSiteLanguageSelection } from '@/shared/api/site-languages-api';
 import { useAdminQuery } from '@/shared/hooks/use-admin-query';
 import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import { useEnabledModulesContext } from '@/shared/lib/enabled-modules-context';
-import { fetchProductDetail, fetchProductAttributeValues } from '../api/products';
+import {
+  fetchProductDetail,
+  fetchProductAttributeValues
+} from '../api/products';
 import { fetchProductRelations } from '@rustok/product-relations-admin/api';
 import { fetchProductBundles } from '@rustok/product-bundles-admin/api';
-import { listCatalogCategories, getCategoryEffectiveForm } from '../api/categories';
+import {
+  listCatalogCategories,
+  getCategoryEffectiveForm
+} from '../api/categories';
 import { listBrands } from '@rustok/brand-admin/api';
 import { isProductEditorIntent } from '../write-journal';
-import { productEditorCommands, type ProductSession } from '../transport/editor-commands';
+import {
+  productEditorCommands,
+  type ProductSession
+} from '../transport/editor-commands';
 import type { ProductMediaLibraryItem } from '../components/products/product-media-card';
 import { ProductEditorPage } from './product-editor-page';
 
@@ -31,7 +40,9 @@ interface WorkspaceProps {
   editorIntent?: string | string[];
   variantIntent?: string | string[];
   locale: string;
-  loadMediaLibrary?: (session: ProductSession) => Promise<ProductMediaLibraryItem[]>;
+  loadMediaLibrary?: (
+    session: ProductSession
+  ) => Promise<ProductMediaLibraryItem[]>;
 }
 
 interface CatalogOwnerAvailability {
@@ -47,35 +58,60 @@ async function loadEditor(
 ) {
   const { locale } = session;
   const isNew = productId === 'new';
-  const [categoriesResult, brandsResult, productResult, languagesResult] = await Promise.allSettled([
-    listCatalogCategories(session, locale),
-    availability.brand ? listBrands(session, undefined, locale) : null,
-    isNew ? null : fetchProductDetail(session, productId, locale),
-    fetchSiteLanguageSelection(session)
-  ]);
-  const categories = categoriesResult.status === 'fulfilled' ? categoriesResult.value : [];
-  const brands = brandsResult.status === 'fulfilled' ? brandsResult.value?.items : undefined;
-  const product = productResult.status === 'fulfilled' ? productResult.value : null;
+  const [categoriesResult, brandsResult, productResult, languagesResult] =
+    await Promise.allSettled([
+      listCatalogCategories(session, locale),
+      availability.brand ? listBrands(session, undefined, locale) : null,
+      isNew ? null : fetchProductDetail(session, productId, locale),
+      fetchSiteLanguageSelection(session)
+    ]);
+  const categories =
+    categoriesResult.status === 'fulfilled' ? categoriesResult.value : [];
+  const brands =
+    brandsResult.status === 'fulfilled' ? brandsResult.value?.items : undefined;
+  const product =
+    productResult.status === 'fulfilled' ? productResult.value : null;
   const warnings: string[] = [];
-  if (categoriesResult.status === 'rejected') warnings.push('Product categories could not be loaded.');
-  if (brandsResult.status === 'rejected') warnings.push('The brand directory could not be loaded.');
-  if (productResult.status === 'rejected') warnings.push('Product data could not be loaded.');
+  if (categoriesResult.status === 'rejected')
+    warnings.push('Product categories could not be loaded.');
+  if (brandsResult.status === 'rejected')
+    warnings.push('The brand directory could not be loaded.');
+  if (productResult.status === 'rejected')
+    warnings.push('Product data could not be loaded.');
 
   const [effectiveForm, attributeValues, relations, bundles] = product
     ? await Promise.allSettled([
-      product.primaryCategoryId ? getCategoryEffectiveForm(session, product.primaryCategoryId, locale) : null,
-      fetchProductAttributeValues(session, productId, locale),
-      availability.relations ? fetchProductRelations(session, productId) : null,
-      availability.bundles ? fetchProductBundles(session, productId, locale) : null
-    ])
+        product.primaryCategoryId
+          ? getCategoryEffectiveForm(session, product.primaryCategoryId, locale)
+          : null,
+        fetchProductAttributeValues(session, productId, locale),
+        availability.relations
+          ? fetchProductRelations(session, productId)
+          : null,
+        availability.bundles
+          ? fetchProductBundles(session, productId, locale)
+          : null
+      ])
     : [];
-  if (effectiveForm?.status === 'rejected') warnings.push('The category form could not be loaded.');
-  if (attributeValues?.status === 'rejected') warnings.push('Attribute values could not be loaded.');
-  if (relations?.status === 'rejected') warnings.push('Product relations could not be loaded.');
-  if (bundles?.status === 'rejected') warnings.push('Product bundles could not be loaded.');
+  if (effectiveForm?.status === 'rejected')
+    warnings.push('The category form could not be loaded.');
+  if (attributeValues?.status === 'rejected')
+    warnings.push('Attribute values could not be loaded.');
+  if (relations?.status === 'rejected')
+    warnings.push('Product relations could not be loaded.');
+  if (bundles?.status === 'rejected')
+    warnings.push('Product bundles could not be loaded.');
   return {
-    categories, brands, product, effectiveForm, attributeValues, relations, bundles, warnings,
-    languageSelection: languagesResult.status === 'fulfilled' ? languagesResult.value : null,
+    categories,
+    brands,
+    product,
+    effectiveForm,
+    attributeValues,
+    relations,
+    bundles,
+    warnings,
+    languageSelection:
+      languagesResult.status === 'fulfilled' ? languagesResult.value : null,
     productReadFailed: productResult.status === 'rejected'
   };
 }
@@ -89,35 +125,65 @@ export function ProductEditorWorkspace({
 }: WorkspaceProps) {
   const { scope, graphqlScope, loading } = useDashboardSessionScope();
   const { enabledModules } = useEnabledModulesContext();
-  const availability = useMemo(() => ({
-    brand: enabledModules.includes('brand'),
-    bundles: enabledModules.includes('product_bundles'),
-    relations: enabledModules.includes('product_relations')
-  }), [enabledModules]);
-  const session = useMemo(() => scope && graphqlScope
-    ? { ...graphqlScope, actorId: scope.actorId, locale }
-    : null, [scope, graphqlScope, locale]);
+  const availability = useMemo(
+    () => ({
+      brand: enabledModules.includes('brand'),
+      bundles: enabledModules.includes('product_bundles'),
+      relations: enabledModules.includes('product_relations')
+    }),
+    [enabledModules]
+  );
+  const session = useMemo(
+    () =>
+      scope && graphqlScope
+        ? { ...graphqlScope, actorId: scope.actorId, locale }
+        : null,
+    [scope, graphqlScope, locale]
+  );
   const load = useCallback(async () => {
     if (!session) throw new Error('Sign in to manage products.');
     return loadEditor(session, productId, availability);
   }, [session, productId, availability]);
   const { result, reload } = useAdminQuery(load);
-  const commands = useMemo(() => session ? productEditorCommands(session, reload) : null, [session, reload]);
+  const commands = useMemo(
+    () => (session ? productEditorCommands(session, reload) : null),
+    [session, reload]
+  );
   const handleListMedia = useCallback(
-    () => (loadMediaLibrary && session ? loadMediaLibrary(session) : Promise.resolve([])),
+    () =>
+      loadMediaLibrary && session
+        ? loadMediaLibrary(session)
+        : Promise.resolve([]),
     [loadMediaLibrary, session]
   );
-  if (loading || result.status === 'loading') return <p role='status'>Loading product…</p>;
+  if (loading || result.status === 'loading')
+    return <p role='status'>Loading product…</p>;
   if (result.status === 'error') return <p role='alert'>{result.message}</p>;
   if (!session || !commands) return null;
   const isNew = productId === 'new';
   const hasProductRecovery = isProductEditorIntent(editorIntent);
   const hasVariantRecovery = isProductEditorIntent(variantIntent);
   const writeScope = { tenantId: session.tenantId, actorId: session.actorId };
-  const editorKey = JSON.stringify([session.expectedSessionId, productId, editorIntent ?? null, variantIntent ?? null]);
-  const { categories, brands, product, productReadFailed, warnings, languageSelection } = result.data;
+  const editorKey = JSON.stringify([
+    session.expectedSessionId,
+    productId,
+    editorIntent ?? null,
+    variantIntent ?? null
+  ]);
+  const {
+    categories,
+    brands,
+    product,
+    productReadFailed,
+    warnings,
+    languageSelection
+  } = result.data;
   if (!languageSelection && (isNew || product)) {
-    return <p role='alert'>Site languages could not be loaded. Product editing is unavailable.</p>;
+    return (
+      <p role='alert'>
+        Site languages could not be loaded. Product editing is unavailable.
+      </p>
+    );
   }
   const {
     saveProductAction,
@@ -174,13 +240,21 @@ export function ProductEditorWorkspace({
 
   if (!product) {
     if (!hasProductRecovery && !hasVariantRecovery) {
-      return <p role='alert'>{productReadFailed ? 'Product data could not be loaded.' : 'Product not found.'}</p>;
+      return (
+        <p role='alert'>
+          {productReadFailed
+            ? 'Product data could not be loaded.'
+            : 'Product not found.'}
+        </p>
+      );
     }
     // A delete may have committed before its response was lost. Do not hide the
     // caller's durable recovery behind a read-side 404; no editable draft here.
     return (
       <PageContainer pageTitle='Recover Product operation'>
-        {productReadFailed && <p role='alert'>Product data could not be loaded.</p>}
+        {productReadFailed && (
+          <p role='alert'>Product data could not be loaded.</p>
+        )}
         <ProductEditorPage
           key={editorKey}
           resourceId={productId}
@@ -205,17 +279,30 @@ export function ProductEditorWorkspace({
     );
   }
 
-  const effectiveForm = result.data.effectiveForm?.status === 'fulfilled' ? result.data.effectiveForm.value : null;
-  const attributeValuesLoaded = result.data.attributeValues?.status === 'fulfilled';
-  const attributeValues = result.data.attributeValues?.status === 'fulfilled' ? result.data.attributeValues.value : [];
-  const relations = availability.relations && result.data.relations?.status === 'fulfilled'
-    ? result.data.relations.value ?? undefined : undefined;
-  const bundles = availability.bundles && result.data.bundles?.status === 'fulfilled'
-    ? result.data.bundles.value ?? undefined : undefined;
+  const effectiveForm =
+    result.data.effectiveForm?.status === 'fulfilled'
+      ? result.data.effectiveForm.value
+      : null;
+  const attributeValuesLoaded =
+    result.data.attributeValues?.status === 'fulfilled';
+  const attributeValues =
+    result.data.attributeValues?.status === 'fulfilled'
+      ? result.data.attributeValues.value
+      : [];
+  const relations =
+    availability.relations && result.data.relations?.status === 'fulfilled'
+      ? (result.data.relations.value ?? undefined)
+      : undefined;
+  const bundles =
+    availability.bundles && result.data.bundles?.status === 'fulfilled'
+      ? (result.data.bundles.value ?? undefined)
+      : undefined;
 
   const primaryTranslation =
     product.translations.find((item) => item.locale === locale) ??
-    product.translations.find((item) => item.locale === languageSelection?.defaultLocale) ??
+    product.translations.find(
+      (item) => item.locale === languageSelection?.defaultLocale
+    ) ??
     null;
 
   return (

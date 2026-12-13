@@ -131,9 +131,7 @@ test('parent category picker searches the category list', async ({
     const missTerm = `${fragment}-no-such-parent`;
 
     await page.locator('#cat-parent').click();
-    await page
-      .getByPlaceholder('Search parent category...')
-      .fill(fragment);
+    await page.getByPlaceholder('Search parent category...').fill(fragment);
     await expect(
       page.getByRole('option', { name: fragment }).first()
     ).toBeVisible();

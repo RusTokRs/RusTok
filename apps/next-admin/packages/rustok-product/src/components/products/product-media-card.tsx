@@ -89,9 +89,8 @@ export function ProductMediaCard({
     ProductMediaLibraryItem[] | null
   >(null);
   const [mediaLoading, setMediaLoading] = React.useState(false);
-  const [selectedMedia, setSelectedMedia] = React.useState<
-    ProductMediaLibraryItem | null
-  >(null);
+  const [selectedMedia, setSelectedMedia] =
+    React.useState<ProductMediaLibraryItem | null>(null);
 
   const openAddDialog = () => {
     setDialogOpen(true);
@@ -126,10 +125,10 @@ export function ProductMediaCard({
     }
     setIsEditing(true);
     try {
-      await onUpdateImage(
-        editingImageId,
-        { altText: editAltInput.trim(), locale: editLocale }
-      );
+      await onUpdateImage(editingImageId, {
+        altText: editAltInput.trim(),
+        locale: editLocale
+      });
       setEditDialogOpen(false);
       setEditingImageId(null);
     } catch (err) {

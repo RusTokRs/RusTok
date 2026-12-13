@@ -99,10 +99,21 @@ test('parseAddresses handles empty strings, commas, newlines, and whitespace', (
 });
 
 test('configured settings only report readiness after runtime activation', () => {
-  const configured = { configured: true, activeMode: 'inactive', restartRequired: false };
+  const configured = {
+    configured: true,
+    activeMode: 'inactive',
+    restartRequired: false
+  };
   assert.equal(readinessKey(configured), 'inactive');
   assert.equal(readinessKey({ ...configured, activeMode: 'bundled' }), 'ready');
-  assert.equal(readinessKey({ ...configured, activeMode: 'external', restartRequired: true }), 'restart.required');
+  assert.equal(
+    readinessKey({
+      ...configured,
+      activeMode: 'external',
+      restartRequired: true
+    }),
+    'restart.required'
+  );
   assert.equal(saveOutcomeKey('inactive', false), 'saved.inactive');
   assert.equal(saveOutcomeKey('external', true), 'saved.restart');
 });
@@ -114,7 +125,10 @@ test('a profile requires the selected connector mode and saved external settings
   assert.equal(isReadyForProfile(bundled, 'external', false), false);
   assert.equal(isReadyForProfile(external, 'external', true), false);
   assert.equal(isReadyForProfile(external, 'external', false), true);
-  assert.equal(isReadyForProfile({ ...external, configured: false }, 'external', false), false);
+  assert.equal(
+    isReadyForProfile({ ...external, configured: false }, 'external', false),
+    false
+  );
 });
 
 test('local broker distinguishes a missing artifact, disabled runtime and activation', () => {
@@ -125,14 +139,38 @@ test('local broker distinguishes a missing artifact, disabled runtime and activa
     desiredMode: 'bundled',
     restartRequired: false
   };
-  assert.equal(bundledState({ ...configuration, bundledSupported: false }), 'unsupported');
-  assert.equal(bundledState({ ...configuration, bundledAvailable: false }), 'missing');
+  assert.equal(
+    bundledState({ ...configuration, bundledSupported: false }),
+    'unsupported'
+  );
+  assert.equal(
+    bundledState({ ...configuration, bundledAvailable: false }),
+    'missing'
+  );
   assert.equal(bundledState(configuration), 'disabled');
-  assert.equal(bundledState({ ...configuration, activeMode: 'external', restartRequired: true }), 'pending');
-  assert.equal(bundledState({ ...configuration, activeMode: 'bundled' }), 'enabled');
-  const pendingExternal = { ...configuration, activeMode: 'bundled', desiredMode: 'external', restartRequired: true };
+  assert.equal(
+    bundledState({
+      ...configuration,
+      activeMode: 'external',
+      restartRequired: true
+    }),
+    'pending'
+  );
+  assert.equal(
+    bundledState({ ...configuration, activeMode: 'bundled' }),
+    'enabled'
+  );
+  const pendingExternal = {
+    ...configuration,
+    activeMode: 'bundled',
+    desiredMode: 'external',
+    restartRequired: true
+  };
   assert.equal(bundledState(pendingExternal), 'enabled');
-  assert.equal(canEnableBundled(pendingExternal, bundledState(pendingExternal)), true);
+  assert.equal(
+    canEnableBundled(pendingExternal, bundledState(pendingExternal)),
+    true
+  );
   assert.equal(canEnableBundled(configuration, 'missing'), false);
   assert.equal(bundledInput().mode, 'bundled');
   assert.equal(bundledInput().passwordKey, '');

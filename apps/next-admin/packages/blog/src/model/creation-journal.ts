@@ -64,7 +64,10 @@ type Scope = z.infer<typeof scopeSchema>;
 
 export class PostJournalError extends Error {}
 
-function ownerScope(actorId: string, tenantId: string | null | undefined): Scope {
+function ownerScope(
+  actorId: string,
+  tenantId: string | null | undefined
+): Scope {
   return scopeSchema.parse({
     actor_id: actorId.toLowerCase(),
     tenant_id: tenantId?.toLowerCase()
@@ -143,7 +146,11 @@ class RetainedPostJournal<T extends { commandId: string }> {
 }
 
 export class PostCreationJournal extends RetainedPostJournal<CreatePostInput> {
-  constructor(storage: JournalStorage, actorId: string, tenantId: string | null | undefined) {
+  constructor(
+    storage: JournalStorage,
+    actorId: string,
+    tenantId: string | null | undefined
+  ) {
     const scope = ownerScope(actorId, tenantId);
     super(
       storage,
@@ -151,7 +158,8 @@ export class PostCreationJournal extends RetainedPostJournal<CreatePostInput> {
       creationInputSchema,
       (raw) => {
         const record = creationRecordSchema.parse(JSON.parse(raw));
-        if (!sameScope(record.scope, scope)) throw new PostJournalError('Creation journal scope changed');
+        if (!sameScope(record.scope, scope))
+          throw new PostJournalError('Creation journal scope changed');
         return record.input;
       },
       (input) => JSON.stringify({ version: 1, scope, input })
@@ -160,7 +168,12 @@ export class PostCreationJournal extends RetainedPostJournal<CreatePostInput> {
 }
 
 export class PostEditJournal extends RetainedPostJournal<UpdatePostInput> {
-  constructor(storage: JournalStorage, actorId: string, tenantId: string | null | undefined, postId: string) {
+  constructor(
+    storage: JournalStorage,
+    actorId: string,
+    tenantId: string | null | undefined,
+    postId: string
+  ) {
     const scope = ownerScope(actorId, tenantId);
     const post_id = id.parse(postId.toLowerCase());
     super(
@@ -182,7 +195,10 @@ export class PostEditJournal extends RetainedPostJournal<UpdatePostInput> {
 const moderationInputSchema = z.strictObject({
   id,
   commandId: id,
-  expectedRevision: z.string().regex(/^[1-9][0-9]{0,18}$/).refine((value) => value.length < 19 || value <= '9223372036854775807'),
+  expectedRevision: z
+    .string()
+    .regex(/^[1-9][0-9]{0,18}$/)
+    .refine((value) => value.length < 19 || value <= '9223372036854775807'),
   status: z.enum(['APPROVED', 'SPAM', 'TRASH']),
   locale: z.string().min(1)
 });
@@ -195,7 +211,11 @@ const moderationRecordSchema = z.strictObject({
 /** Durable storage must serialize comparison and mutation in one transaction. */
 export interface ModerationStorage {
   read(key: string): Promise<string | null>;
-  compareExchange(key: string, expected: string | null, replacement: string | null): Promise<boolean>;
+  compareExchange(
+    key: string,
+    expected: string | null,
+    replacement: string | null
+  ): Promise<boolean>;
 }
 
 const moderationDatabase = 'rustok-retained-commands';
@@ -207,7 +227,8 @@ function openModerationDatabase(): Promise<IDBDatabase> {
     let blocked = false;
     request.onupgradeneeded = () => {
       const db = request.result;
-      if (!db.objectStoreNames.contains(moderationStore)) db.createObjectStore(moderationStore);
+      if (!db.objectStoreNames.contains(moderationStore))
+        db.createObjectStore(moderationStore);
     };
     request.onblocked = () => {
       blocked = true;
@@ -216,7 +237,10 @@ function openModerationDatabase(): Promise<IDBDatabase> {
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
       const db = request.result;
-      if (blocked) { db.close(); return; }
+      if (blocked) {
+        db.close();
+        return;
+      }
       db.onversionchange = () => db.close();
       resolve(db);
     };
@@ -236,12 +260,19 @@ async function moderationTransaction(
       const store = tx.objectStore(moderationStore);
       let result: string | null | boolean = null;
       tx.oncomplete = () => resolve(result);
-      tx.onabort = () => reject(tx.error ?? new PostJournalError('Moderation transaction aborted'));
-      tx.onerror = () => reject(tx.error ?? new PostJournalError('Moderation transaction failed'));
+      tx.onabort = () =>
+        reject(
+          tx.error ?? new PostJournalError('Moderation transaction aborted')
+        );
+      tx.onerror = () =>
+        reject(
+          tx.error ?? new PostJournalError('Moderation transaction failed')
+        );
       const request = store.get(key);
       request.onsuccess = () => {
         try {
-          const current: unknown = request.result === undefined ? null : request.result;
+          const current: unknown =
+            request.result === undefined ? null : request.result;
           if (current !== null && typeof current !== 'string') {
             tx.abort();
             return;
@@ -255,7 +286,11 @@ async function moderationTransaction(
           if (operation.replacement === null) store.delete(key);
           else store.put(operation.replacement, key);
         } catch (error) {
-          try { tx.abort(); } finally { reject(error); }
+          try {
+            tx.abort();
+          } finally {
+            reject(error);
+          }
         }
       };
     });
@@ -286,7 +321,12 @@ export class ModerationJournal {
   private raw: string | null = null;
   private pending: ModerationInput | undefined;
 
-  private constructor(storage: ModerationStorage, key: string, scope: Scope, postId: string) {
+  private constructor(
+    storage: ModerationStorage,
+    key: string,
+    scope: Scope,
+    postId: string
+  ) {
     this.storage = storage;
     this.key = key;
     this.scope = scope;
@@ -310,7 +350,10 @@ export class ModerationJournal {
     if (legacy !== null) {
       journal.decode(legacy);
       if (raw === null) {
-        if (!await storage.compareExchange(key, null, legacy) && await storage.read(key) !== legacy) {
+        if (
+          !(await storage.compareExchange(key, null, legacy)) &&
+          (await storage.read(key)) !== legacy
+        ) {
           throw new PostJournalError('Moderation journal predecessor changed');
         }
         raw = legacy;
@@ -321,7 +364,8 @@ export class ModerationJournal {
       }
       // A parallel hydration attempt can already have removed this exact source.
       if (source !== null) legacyStorage.removeItem(key);
-      if (legacyStorage.getItem(key) !== null) throw new PostJournalError('Moderation migration cleanup failed');
+      if (legacyStorage.getItem(key) !== null)
+        throw new PostJournalError('Moderation migration cleanup failed');
       raw = await storage.read(key);
     }
     journal.raw = raw;
@@ -333,15 +377,26 @@ export class ModerationJournal {
     return this.pending && structuredClone(this.pending);
   }
 
-  async prepare(input: Omit<ModerationInput, 'commandId'>, allocate: () => string): Promise<ModerationInput> {
+  async prepare(
+    input: Omit<ModerationInput, 'commandId'>,
+    allocate: () => string
+  ): Promise<ModerationInput> {
     if (this.pending) {
       // Recheck the durable predecessor, including an acknowledgement by another tab.
-      if (await this.storage.read(this.key) !== this.raw) throw new PostJournalError('Moderation journal predecessor changed');
+      if ((await this.storage.read(this.key)) !== this.raw)
+        throw new PostJournalError('Moderation journal predecessor changed');
       return structuredClone(this.pending);
     }
-    const pending = moderationInputSchema.parse({ ...structuredClone(input), commandId: allocate() });
-    const raw = JSON.stringify({ scope: this.scope, post_id: this.postId, input: pending });
-    if (!await this.storage.compareExchange(this.key, null, raw)) {
+    const pending = moderationInputSchema.parse({
+      ...structuredClone(input),
+      commandId: allocate()
+    });
+    const raw = JSON.stringify({
+      scope: this.scope,
+      post_id: this.postId,
+      input: pending
+    });
+    if (!(await this.storage.compareExchange(this.key, null, raw))) {
       throw new PostJournalError('Moderation journal predecessor changed');
     }
     this.raw = raw;
@@ -350,14 +405,19 @@ export class ModerationJournal {
   }
 
   async clear(): Promise<void> {
-    if (this.raw === null || !await this.storage.compareExchange(this.key, this.raw, null)) {
+    if (
+      this.raw === null ||
+      !(await this.storage.compareExchange(this.key, this.raw, null))
+    ) {
       throw new PostJournalError('Moderation journal predecessor changed');
     }
     this.raw = null;
     this.pending = undefined;
   }
 
-  async acknowledgeIfCurrent(current: ModerationJournal | null): Promise<boolean> {
+  async acknowledgeIfCurrent(
+    current: ModerationJournal | null
+  ): Promise<boolean> {
     if (current !== this) return false;
     await this.clear();
     return true;
@@ -365,7 +425,10 @@ export class ModerationJournal {
 
   private decode(raw: string): ModerationInput {
     const record = moderationRecordSchema.parse(JSON.parse(raw));
-    if (!sameScope(record.scope, this.scope) || record.post_id !== this.postId) {
+    if (
+      !sameScope(record.scope, this.scope) ||
+      record.post_id !== this.postId
+    ) {
       throw new PostJournalError('Moderation journal scope changed');
     }
     return record.input;

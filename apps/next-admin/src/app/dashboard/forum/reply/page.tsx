@@ -1,5 +1,8 @@
 import type { SearchParams } from 'nuqs/server';
-import { listRouteQueryEntries, readRouteSelection } from '@/shared/lib/route-selection';
+import {
+  listRouteQueryEntries,
+  readRouteSelection
+} from '@/shared/lib/route-selection';
 import { ForumReplyComposer } from '@rustok/forum-admin';
 
 export const metadata = {
@@ -12,8 +15,10 @@ type PageProps = {
 
 export default async function Page({ searchParams }: PageProps) {
   const params = await searchParams;
-  return <ForumReplyComposer
-    requestedTopicId={readRouteSelection(params, 'topic_id')}
-    preservedQueryEntries={listRouteQueryEntries(params, ['topic_id'])}
-  />;
+  return (
+    <ForumReplyComposer
+      requestedTopicId={readRouteSelection(params, 'topic_id')}
+      preservedQueryEntries={listRouteQueryEntries(params, ['topic_id'])}
+    />
+  );
 }

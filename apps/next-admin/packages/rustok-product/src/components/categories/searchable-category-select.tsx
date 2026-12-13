@@ -9,8 +9,10 @@ export interface SearchableCategoryOption {
   label: string;
 }
 
-export interface SearchableCategorySelectProps
-  extends Omit<SearchableSelectProps, 'options' | 'value'> {
+export interface SearchableCategorySelectProps extends Omit<
+  SearchableSelectProps,
+  'options' | 'value'
+> {
   options: SearchableCategoryOption[];
   /** Current selection; the sentinel `emptyValue` represents "no category". */
   value: string;

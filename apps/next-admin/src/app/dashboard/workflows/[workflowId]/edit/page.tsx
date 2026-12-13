@@ -13,7 +13,6 @@ interface PageProps {
 export default async function Page({ params }: PageProps) {
   const { workflowId } = await params;
 
-
   return (
     <PageContainer scrollable pageTitle='Edit Workflow'>
       <Suspense fallback={<div>Loading...</div>}>

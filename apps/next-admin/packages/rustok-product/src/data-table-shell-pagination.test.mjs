@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 const shellSource = await readFile(
-  new URL('../../../src/widgets/data-table/data-table-shell.tsx', import.meta.url),
+  new URL(
+    '../../../src/widgets/data-table/data-table-shell.tsx',
+    import.meta.url
+  ),
   'utf8'
 );
 const hookSource = await readFile(
@@ -11,7 +14,10 @@ const hookSource = await readFile(
   'utf8'
 );
 const paginationSource = await readFile(
-  new URL('../../../src/widgets/data-table/data-table-pagination.tsx', import.meta.url),
+  new URL(
+    '../../../src/widgets/data-table/data-table-pagination.tsx',
+    import.meta.url
+  ),
   'utf8'
 );
 
@@ -25,7 +31,10 @@ test('server data table forwards its resolved page size into useDataTable defaul
 });
 
 test('server pagination passes the owner total to the localized counter', () => {
-  assert.match(shellSource, /rowCount: clientPagination \? undefined : rowCount/);
+  assert.match(
+    shellSource,
+    /rowCount: clientPagination \? undefined : rowCount/
+  );
   assert.match(paginationSource, /const total = table\.getRowCount\(\)/);
   assert.match(paginationSource, /t\('total', \{ total \}\)/);
   assert.match(paginationSource, /t\('selection', \{ selected, total \}\)/);
@@ -34,8 +43,14 @@ test('server pagination passes the owner total to the localized counter', () => 
 test('server page navigation retains the owner default size when it only changes pages', () => {
   assert.match(shellSource, /resolvedPagination\?\.pageSize \?\? pageSize/);
   assert.match(shellSource, /serverPagination: resolvedPagination/);
-  assert.match(hookSource, /serverPagination \?\? \{ pageIndex: page - 1, pageSize: perPage \}/);
-  assert.match(hookSource, /if \(next\.pageSize !== pagination\.pageSize\) void setPerPage\(next\.pageSize\)/);
+  assert.match(
+    hookSource,
+    /serverPagination \?\? \{ pageIndex: page - 1, pageSize: perPage \}/
+  );
+  assert.match(
+    hookSource,
+    /if \(next\.pageSize !== pagination\.pageSize\) void setPerPage\(next\.pageSize\)/
+  );
 });
 
 test('text filter values restored from the URL remain scalar strings', () => {
@@ -44,18 +59,27 @@ test('text filter values restored from the URL remain scalar strings', () => {
 });
 
 const productTableSource = await readFile(
-  new URL('./components/products/product-table/product-table.tsx', import.meta.url),
+  new URL(
+    './components/products/product-table/product-table.tsx',
+    import.meta.url
+  ),
   'utf8'
 );
 const catalogFilterSource = await readFile(
-  new URL('./components/products/product-table/product-catalog-filters.tsx', import.meta.url),
+  new URL(
+    './components/products/product-table/product-catalog-filters.tsx',
+    import.meta.url
+  ),
   'utf8'
 );
 
 test('product catalog page selection is keyed by canonical product identity', () => {
   assert.match(productTableSource, /getRowId=\{\(product\) => product\.id\}/);
   assert.match(productTableSource, /defaultPageSize=\{perPage\}/);
-  assert.match(shellSource, /getRowId\?: \(row: TData, index: number\) => string/);
+  assert.match(
+    shellSource,
+    /getRowId\?: \(row: TData, index: number\) => string/
+  );
   assert.match(shellSource, /getRowId,\s*routeQuery,\s*pageCount,/);
 });
 
@@ -75,22 +99,39 @@ test('overlapping local filter navigations and browser history cannot replay sta
     hookSource,
     /pendingLocalRouteSignatures\.current\.indexOf\(currentRouteSignature\)/
   );
-  assert.match(hookSource, /const pendingRouteWrites = pendingLocalRouteSignatures\.current/);
-  assert.match(hookSource, /pendingRouteWrites\.push\(expectedRouteSignature\)/);
+  assert.match(
+    hookSource,
+    /const pendingRouteWrites = pendingLocalRouteSignatures\.current/
+  );
+  assert.match(
+    hookSource,
+    /pendingRouteWrites\.push\(expectedRouteSignature\)/
+  );
   assert.match(hookSource, /pendingRouteWrites\.length > 0/);
   assert.match(
     hookSource,
     /pendingRouteWrites\[pendingRouteWrites\.length - 1\] !==\s+expectedRouteSignature/
   );
-  assert.match(hookSource, /pendingLocalColumnFilterSignature = React\.useRef<string \| null>\(null\)/);
-  assert.match(hookSource, /pendingLocalColumnFilterSignature\.current\s*=\s*columnFiltersSignature\(next\)/);
-  assert.match(hookSource, /pendingLocalColumnFilterSignature\.current !== null/);
+  assert.match(
+    hookSource,
+    /pendingLocalColumnFilterSignature = React\.useRef<string \| null>\(null\)/
+  );
+  assert.match(
+    hookSource,
+    /pendingLocalColumnFilterSignature\.current\s*=\s*columnFiltersSignature\(next\)/
+  );
+  assert.match(
+    hookSource,
+    /pendingLocalColumnFilterSignature\.current !== null/
+  );
   assert.match(
     hookSource,
     /pendingLocalColumnFilterSignature\.current ===\s*columnFiltersSignature\(initialColumnFilters\)/
   );
-  assert.match(hookSource, /no-op URL write has no route response to acknowledge it/);
-
+  assert.match(
+    hookSource,
+    /no-op URL write has no route response to acknowledge it/
+  );
 
   assert.match(
     hookSource,
@@ -124,8 +165,14 @@ test('overlapping local filter navigations and browser history cannot replay sta
   assert.match(hookSource, /filterValues,\s*page,\s*perPage/);
   assert.match(hookSource, /currentRouteQuery = routeQuery/);
 
-  assert.match(hookSource, /pendingLocalRouteSignatures\.current\.indexOf\(currentRouteSignature\)/);
-  assert.match(hookSource, /Object\.prototype\.hasOwnProperty\.call\(expectedQuery, PAGE_KEY\)/);
+  assert.match(
+    hookSource,
+    /pendingLocalRouteSignatures\.current\.indexOf\(currentRouteSignature\)/
+  );
+  assert.match(
+    hookSource,
+    /Object\.prototype\.hasOwnProperty\.call\(expectedQuery, PAGE_KEY\)/
+  );
 });
 
 test('Product table passes non-table facet state into navigation reconciliation', () => {

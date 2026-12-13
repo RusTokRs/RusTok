@@ -30,7 +30,8 @@ type DashboardProfileContext = {
 };
 
 const ProfileContext = createContext<DashboardProfileContext | null>(null);
-export const DASHBOARD_PROFILE_QUERY = 'query AdminProfile { me { id email name role } }';
+export const DASHBOARD_PROFILE_QUERY =
+  'query AdminProfile { me { id email name role } }';
 
 function observedProfile(
   value: unknown,

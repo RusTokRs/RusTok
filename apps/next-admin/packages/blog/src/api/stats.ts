@@ -44,13 +44,10 @@ export async function fetchBlogStats(
   const data = await graphqlRequest<
     { tenantId: string },
     BlogStatsQueryResponse
-  >(
-    BLOG_STATS_QUERY,
-    { tenantId: opts.tenantId },
-    undefined,
-    opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
-  );
+  >(BLOG_STATS_QUERY, { tenantId: opts.tenantId }, undefined, opts.tenantSlug, {
+    tenantId: opts.tenantId,
+    expectedSessionId: opts.expectedSessionId
+  });
 
   return data.blogStats;
 }

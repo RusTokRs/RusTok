@@ -24,12 +24,21 @@ type PageProps = {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
 
-export default async function ProductDetailPage({ params, searchParams }: PageProps) {
-  const [{ productId }, query, locale] = await Promise.all([params, searchParams, getLocale()]);
-  return <ProductEditorClient
-    productId={productId}
-    editorIntent={query[PRODUCT_EDITOR_INTENT_QUERY_KEY]}
-    variantIntent={query[PRODUCT_VARIANT_INTENT_QUERY_KEY]}
-    locale={locale}
-  />;
+export default async function ProductDetailPage({
+  params,
+  searchParams
+}: PageProps) {
+  const [{ productId }, query, locale] = await Promise.all([
+    params,
+    searchParams,
+    getLocale()
+  ]);
+  return (
+    <ProductEditorClient
+      productId={productId}
+      editorIntent={query[PRODUCT_EDITOR_INTENT_QUERY_KEY]}
+      variantIntent={query[PRODUCT_VARIANT_INTENT_QUERY_KEY]}
+      locale={locale}
+    />
+  );
 }

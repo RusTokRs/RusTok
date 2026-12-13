@@ -131,7 +131,11 @@ export async function listProductAttributes(
   opts: GqlOpts,
   locale = 'en'
 ): Promise<ProductAttributeSummary[]> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     return [];
   }
 
@@ -144,7 +148,11 @@ export async function listProductAttributes(
     { tenantId: opts.tenantId, locale },
     opts.token,
     opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale }
+    {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale
+    }
   );
 
   return data.productAttributes.items;
@@ -155,7 +163,11 @@ export async function createProductAttribute(
   payload: CreateProductAttributePayload,
   locale = 'en'
 ): Promise<boolean> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to create product attribute.');
   }
 
@@ -187,10 +199,17 @@ export async function createProductAttribute(
     { idempotencyKey, locale, input },
     opts.token,
     opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale }
+    {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale
+    }
   );
 
-  return requireOwnerWriteConfirmation(data.createProductAttribute, 'Product schema write');
+  return requireOwnerWriteConfirmation(
+    data.createProductAttribute,
+    'Product schema write'
+  );
 }
 
 export async function createProductAttributeOption(
@@ -198,7 +217,11 @@ export async function createProductAttributeOption(
   payload: CreateProductAttributeOptionPayload,
   locale = 'en'
 ): Promise<boolean> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to create attribute option.');
   }
 
@@ -224,17 +247,28 @@ export async function createProductAttributeOption(
     { idempotencyKey, locale, input },
     opts.token,
     opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale }
+    {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale
+    }
   );
 
-  return requireOwnerWriteConfirmation(data.createProductAttributeOption, 'Product schema write');
+  return requireOwnerWriteConfirmation(
+    data.createProductAttributeOption,
+    'Product schema write'
+  );
 }
 
 export async function listProductAttributeSchemas(
   opts: GqlOpts,
   locale = 'en'
 ): Promise<ProductAttributeSchemaSummary[]> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     return [];
   }
 
@@ -247,7 +281,11 @@ export async function listProductAttributeSchemas(
     { tenantId: opts.tenantId, locale },
     opts.token,
     opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale }
+    {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale
+    }
   );
 
   return data.productAttributeSchemas.items;
@@ -258,7 +296,11 @@ export async function createProductAttributeSchema(
   payload: CreateProductAttributeSchemaPayload,
   locale = 'en'
 ): Promise<boolean> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to create attribute schema.');
   }
 
@@ -283,17 +325,28 @@ export async function createProductAttributeSchema(
     { idempotencyKey, locale, input },
     opts.token,
     opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale }
+    {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale
+    }
   );
 
-  return requireOwnerWriteConfirmation(data.createProductAttributeSchema, 'Product schema write');
+  return requireOwnerWriteConfirmation(
+    data.createProductAttributeSchema,
+    'Product schema write'
+  );
 }
 
 export async function bindSchemaAttribute(
   opts: GqlOpts,
   payload: BindSchemaAttributePayload
 ): Promise<boolean> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to bind schema attribute.');
   }
 
@@ -326,10 +379,17 @@ export async function bindSchemaAttribute(
     { idempotencyKey, input },
     opts.token,
     opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale: opts.locale }
+    {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale: opts.locale
+    }
   );
 
-  return requireOwnerWriteConfirmation(data.bindProductAttributeSchemaAttribute, 'Product schema write');
+  return requireOwnerWriteConfirmation(
+    data.bindProductAttributeSchemaAttribute,
+    'Product schema write'
+  );
 }
 
 export async function createProductAttributeSchemaGroup(
@@ -337,7 +397,11 @@ export async function createProductAttributeSchemaGroup(
   payload: CreateProductAttributeSchemaGroupPayload,
   locale = 'en'
 ): Promise<boolean> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to create schema attribute group.');
   }
 
@@ -363,8 +427,15 @@ export async function createProductAttributeSchemaGroup(
     { idempotencyKey, locale, input },
     opts.token,
     opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale }
+    {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale
+    }
   );
 
-  return requireOwnerWriteConfirmation(data.createProductAttributeSchemaGroup, 'Product schema write');
+  return requireOwnerWriteConfirmation(
+    data.createProductAttributeSchemaGroup,
+    'Product schema write'
+  );
 }

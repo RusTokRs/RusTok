@@ -10,10 +10,14 @@ export function EventsPage({ errorMessage }: { errorMessage: string }) {
   const { graphqlScope: opts } = useDashboardSessionScope();
   const load = useCallback(async () => {
     if (!opts) throw new Error('Sign in to continue.');
-    return Promise.all([getEventsStatus(opts), getEventDeliveryConfiguration(opts)]);
+    return Promise.all([
+      getEventsStatus(opts),
+      getEventDeliveryConfiguration(opts)
+    ]);
   }, [opts]);
   const { result, reload } = useAdminQuery(load);
-  if (result.status === 'loading') return <p role='status'>Loading event configuration…</p>;
+  if (result.status === 'loading')
+    return <p role='status'>Loading event configuration…</p>;
   if (result.status === 'error') return <p role='alert'>{errorMessage}</p>;
   if (!opts) return null;
   const [status, configuration] = result.data;

@@ -376,7 +376,9 @@ test('stale save conflict preserves optimistic state and refreshed retry advance
     const adapter = (
       globalThis as typeof globalThis & {
         FlyBrowser?: {
-          mount?: (root: Element) => { draftSession?: unknown; stop?: () => unknown } | null;
+          mount?: (
+            root: Element
+          ) => { draftSession?: unknown; stop?: () => unknown } | null;
         };
       }
     ).FlyBrowser?.mount?.(root as Element);

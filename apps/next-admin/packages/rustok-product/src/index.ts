@@ -255,7 +255,11 @@ export async function listProducts(
   filter: ListProductsFilter = {},
   locale?: string
 ) {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to manage products.');
   }
 
@@ -292,14 +296,22 @@ export async function listProducts(
     },
     opts.token,
     opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale }
+    {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale
+    }
   );
 
   return data.adminProductCatalog;
 }
 
 export async function getProduct(opts: GqlOpts, id: string, locale?: string) {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to manage products.');
   }
 
@@ -312,7 +324,11 @@ export async function getProduct(opts: GqlOpts, id: string, locale?: string) {
     { tenantId: opts.tenantId, id, locale },
     opts.token,
     opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale: opts.locale }
+    {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale: opts.locale
+    }
   );
 
   return data.product;
@@ -322,7 +338,11 @@ export async function listCatalogCategorySearchOptions(
   opts: GqlOpts,
   locale: string
 ): Promise<ProductCatalogSearchOption[]> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     return [];
   }
 
@@ -350,7 +370,11 @@ export async function listCatalogAttributeSearchOptions(
   opts: GqlOpts,
   locale: string
 ): Promise<ProductCatalogSearchOption[]> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     return [];
   }
 
@@ -406,7 +430,11 @@ export async function listAdminCatalogFacets(
   facetCodes: string[],
   locale: string
 ): Promise<ProductCatalogFacet[]> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     return [];
   }
 
@@ -448,7 +476,11 @@ export async function listAdminCatalogFacets(
     },
     opts.token,
     opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale }
+    {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale
+    }
   );
 
   return data.adminProductCatalogFacets ?? [];
@@ -506,7 +538,11 @@ export async function createProduct(
   payload: CreateProductPayload,
   idempotencyKey: string = crypto.randomUUID()
 ): Promise<{ id: string; revision: number }> {
-  if ((!opts.token && !opts.expectedSessionId) || !opts.tenantSlug || !opts.tenantId) {
+  if (
+    (!opts.token && !opts.expectedSessionId) ||
+    !opts.tenantSlug ||
+    !opts.tenantId
+  ) {
     throw new Error('Sign in again to create products.');
   }
 
@@ -583,7 +619,11 @@ export async function createProduct(
     { idempotencyKey, input },
     opts.token,
     opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale: opts.locale }
+    {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale: opts.locale
+    }
   );
 
   return data.createProduct;

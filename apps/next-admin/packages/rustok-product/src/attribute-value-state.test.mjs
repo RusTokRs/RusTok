@@ -40,10 +40,7 @@ test('localized edits remain in their own locale while shared edits appear once'
     { locale: 'en', patches: [textPatch('title', 'Chair')] },
     {
       locale: 'ru',
-      patches: [
-        textPatch('material', 'Wool'),
-        textPatch('title', 'Стул')
-      ]
+      patches: [textPatch('material', 'Wool'), textPatch('title', 'Стул')]
     }
   ]);
 });
@@ -162,7 +159,6 @@ test('server value records map to editable patches without detached metadata', (
     }
   });
 });
-
 
 test('unset GraphQL value records become explicit CLEAR mutation patches', () => {
   const values = toProductAttributeValueMap([

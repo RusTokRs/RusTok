@@ -139,10 +139,31 @@ export default function PostsPage({
       throw new Error('Sign in to view blog posts.');
     }
     return listPosts(
-      { after, perPage, status, title, slug, locale, authorId, sortBy, sortOrder },
+      {
+        after,
+        perPage,
+        status,
+        title,
+        slug,
+        locale,
+        authorId,
+        sortBy,
+        sortOrder
+      },
       opts
     );
-  }, [after, perPage, status, title, slug, locale, authorId, sortBy, sortOrder, opts]);
+  }, [
+    after,
+    perPage,
+    status,
+    title,
+    slug,
+    locale,
+    authorId,
+    sortBy,
+    sortOrder,
+    opts
+  ]);
   const { result, reload } = useAdminQuery(load);
   if (result.status === 'loading') {
     return <DataTableSkeleton columnCount={6} rowCount={8} filterCount={2} />;
@@ -185,5 +206,7 @@ export default function PostsPage({
       : null
   };
 
-  return <PostTable data={posts} pager={pager} gqlOpts={opts} onChanged={reload} />;
+  return (
+    <PostTable data={posts} pager={pager} gqlOpts={opts} onChanged={reload} />
+  );
 }

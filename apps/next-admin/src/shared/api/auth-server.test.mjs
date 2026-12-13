@@ -22,7 +22,8 @@ const scope = [
 function upstream(fetch, platform = {}) {
   const bindings = { ...session, fetch, ...platform };
   return compileFunction(
-    source + '\nreturn { createRustokSession, refreshRustokSession, revokeRustokSession, persistRustokSessionCookies };',
+    source +
+      '\nreturn { createRustokSession, refreshRustokSession, revokeRustokSession, persistRustokSessionCookies };',
     Object.keys(bindings)
   )(...Object.values(bindings));
 }
@@ -58,19 +59,26 @@ test('login and registration do not consume provisional session receipts', async
 });
 
 test('credential requests distinguish owner refusal from an interrupted receipt without replay', async () => {
-  for (const [status, outcome] of [[401, 'rejected'], [429, 'rejected'], [499, 'unknown']]) {
+  for (const [status, outcome] of [
+    [401, 'rejected'],
+    [429, 'rejected'],
+    [499, 'unknown']
+  ]) {
     let calls = 0;
     const owner = upstream(async () => {
       calls++;
       return new Response(null, { status });
     });
-    await assert.rejects(owner.createRustokSession({
-      action: 'login',
-      email: 'person@example.test',
-      password: 'test-only',
-      tenantSlug: scope[0],
-      request: new Request('https://admin.example.test')
-    }), { status, outcome });
+    await assert.rejects(
+      owner.createRustokSession({
+        action: 'login',
+        email: 'person@example.test',
+        password: 'test-only',
+        tenantSlug: scope[0],
+        request: new Request('https://admin.example.test')
+      }),
+      { status, outcome }
+    );
     assert.equal(calls, 1);
   }
 });
@@ -112,10 +120,18 @@ test('a provisional logout receipt cannot start browser cookie cleanup', async (
     }),
     {
       async readIdentity() {
-        return { tenantSlug: scope[0], sessionId: scope[1], tenantId: scope[2] };
+        return {
+          tenantSlug: scope[0],
+          sessionId: scope[1],
+          tenantId: scope[2]
+        };
       },
       async readCookies() {
-        return { accessToken: null, refreshCredential: credential, invalid: false };
+        return {
+          accessToken: null,
+          refreshCredential: credential,
+          invalid: false
+        };
       },
       revoke: owner.revokeRustokSession,
       async prepareCookieCleanup() {
@@ -132,31 +148,38 @@ test('a provisional logout receipt cannot start browser cookie cleanup', async (
 const subject = 'a3333333-3333-4333-8333-333333333333';
 
 function sessionReceipt(exp, expiresIn, refreshExpiresAtMs = 3_700_000) {
-  const base64 = Buffer.from(JSON.stringify({
-    grant_type: 'direct',
-    session_id: scope[1],
-    tenant_id: scope[2],
-    sub: subject,
-    exp
-  })).toString('base64url');
-  return Response.json({
-    access_token: 'header.' + base64 + '.signature',
-    expires_in: expiresIn,
-    user: {
-      id: subject,
-      email: 'person@example.test',
-      name: null,
-      role: 'member',
-      status: 'active',
-      email_verification_required: false
+  const base64 = Buffer.from(
+    JSON.stringify({
+      grant_type: 'direct',
+      session_id: scope[1],
+      tenant_id: scope[2],
+      sub: subject,
+      exp
+    })
+  ).toString('base64url');
+  return Response.json(
+    {
+      access_token: 'header.' + base64 + '.signature',
+      expires_in: expiresIn,
+      user: {
+        id: subject,
+        email: 'person@example.test',
+        name: null,
+        role: 'member',
+        status: 'active',
+        email_verification_required: false
+      }
+    },
+    {
+      headers: {
+        'set-cookie':
+          'rustok-session=' +
+          session.encodeRustokRefreshCredential(credential) +
+          '; Path=/api/auth/session; HttpOnly; Expires=' +
+          new Date(refreshExpiresAtMs).toUTCString()
+      }
     }
-  }, {
-    headers: {
-      'set-cookie': 'rustok-session=' +
-        session.encodeRustokRefreshCredential(credential) +
-        '; Path=/api/auth/session; HttpOnly; Expires=' + new Date(refreshExpiresAtMs).toUTCString()
-    }
-  });
+  );
 }
 
 function issueSession(owner) {
@@ -172,24 +195,29 @@ function issueSession(owner) {
 test('session cookies keep their receipt deadlines through decoding and publication delays', async () => {
   let nowMs = 100_000;
   const writes = [];
-  const owner = upstream(async () => {
-    const response = sessionReceipt(220, 900);
-    nowMs = 102_000;
-    const decode = response.json.bind(response);
-    response.json = async () => {
-      nowMs = 105_000;
-      return decode();
-    };
-    return response;
-  }, {
-    Date: class extends Date {
-      static now() { return nowMs; }
+  const owner = upstream(
+    async () => {
+      const response = sessionReceipt(220, 900);
+      nowMs = 102_000;
+      const decode = response.json.bind(response);
+      response.json = async () => {
+        nowMs = 105_000;
+        return decode();
+      };
+      return response;
     },
-    async cookies() {
-      nowMs = 110_000;
-      return { set: (...write) => writes.push(write) };
+    {
+      Date: class extends Date {
+        static now() {
+          return nowMs;
+        }
+      },
+      async cookies() {
+        nowMs = 110_000;
+        return { set: (...write) => writes.push(write) };
+      }
     }
-  });
+  );
   const issued = await issueSession(owner);
   assert.equal(issued.accessExpiresAtMs, 220_000);
   assert.equal(issued.refreshExpiresAtMs, 3_700_000);
@@ -208,7 +236,9 @@ test('invalid access expiry or expiry during publication cannot write cookies', 
   const writes = [];
   const platform = {
     Date: class extends Date {
-      static now() { return nowMs; }
+      static now() {
+        return nowMs;
+      }
     },
     async cookies() {
       nowMs = 130_000;
@@ -220,7 +250,9 @@ test('invalid access expiry or expiry during publication cannot write cookies', 
     { status: 502, outcome: 'unknown' }
   );
   await assert.rejects(
-    issueSession(upstream(async () => sessionReceipt(undefined, 900), platform)),
+    issueSession(
+      upstream(async () => sessionReceipt(undefined, 900), platform)
+    ),
     { status: 502, outcome: 'unknown' }
   );
   const owner = upstream(async () => sessionReceipt(220, 30), platform);
@@ -238,7 +270,9 @@ test('expired refresh lifetime cannot publish an otherwise usable access cookie'
   const writes = [];
   const owner = upstream(async () => sessionReceipt(220, 900, 130_000), {
     Date: class extends Date {
-      static now() { return nowMs; }
+      static now() {
+        return nowMs;
+      }
     },
     async cookies() {
       nowMs = 130_000;

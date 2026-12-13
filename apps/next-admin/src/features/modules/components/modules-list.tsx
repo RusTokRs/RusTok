@@ -234,10 +234,7 @@ type PendingCompositionPreview = {
 };
 
 function hasDependencyBlockers(plan: ModuleDependencyPreview): boolean {
-  return (
-    plan.blockingDependents.length > 0 ||
-    plan.blockedReason !== null
-  );
+  return plan.blockingDependents.length > 0 || plan.blockedReason !== null;
 }
 
 export function ModulesList({
@@ -393,10 +390,12 @@ export function ModulesList({
     installedModules.map((module) => [module.slug, module])
   );
   const coreModules = modules.filter(
-    (module) => installedMap.get(module.moduleSlug)?.required ?? (module.kind === 'core')
+    (module) =>
+      installedMap.get(module.moduleSlug)?.required ?? module.kind === 'core'
   );
   const optionalModules = modules.filter(
-    (module) => !(installedMap.get(module.moduleSlug)?.required ?? (module.kind === 'core'))
+    (module) =>
+      !(installedMap.get(module.moduleSlug)?.required ?? module.kind === 'core')
   );
   const catalogMap = new Map(
     marketplaceCatalog.map((module) => [module.slug, module])
@@ -1085,11 +1084,22 @@ export function ModulesList({
         header: 'Type',
         sortable: true,
         cell: (module) => {
-          const systemModule = installedMap.get(module.moduleSlug)?.required ?? (module.kind === 'core');
+          const systemModule =
+            installedMap.get(module.moduleSlug)?.required ??
+            module.kind === 'core';
           return (
-            <Badge variant={systemModule ? 'secondary' : 'outline'} className='gap-1 text-xs whitespace-nowrap'>
-              {systemModule && <IconShieldLock className='h-3 w-3' aria-hidden='true' />}
-              {systemModule ? t('badge.core') : module.kind === 'core' ? t('badge.extension') : 'Optional'}
+            <Badge
+              variant={systemModule ? 'secondary' : 'outline'}
+              className='gap-1 text-xs whitespace-nowrap'
+            >
+              {systemModule && (
+                <IconShieldLock className='h-3 w-3' aria-hidden='true' />
+              )}
+              {systemModule
+                ? t('badge.core')
+                : module.kind === 'core'
+                  ? t('badge.extension')
+                  : 'Optional'}
             </Badge>
           );
         }

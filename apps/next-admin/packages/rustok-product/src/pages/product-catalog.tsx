@@ -20,7 +20,12 @@ type CatalogFilter = Omit<ListProductsFilter, 'page' | 'perPage'> & {
   perPage: number;
 };
 
-export function ProductCatalog({ filter, locale, routeQuery, currentQuery }: {
+export function ProductCatalog({
+  filter,
+  locale,
+  routeQuery,
+  currentQuery
+}: {
   filter: CatalogFilter;
   locale: string;
   routeQuery: Record<string, string>;
@@ -28,18 +33,24 @@ export function ProductCatalog({ filter, locale, routeQuery, currentQuery }: {
 }) {
   const { graphqlScope, loading } = useDashboardSessionScope();
   const router = useRouter();
-  const { page, perPage, categoryId, attributeFilters, sortBy, sortDirection } = filter;
+  const { page, perPage, categoryId, attributeFilters, sortBy, sortDirection } =
+    filter;
   const load = useCallback(async () => {
     if (!graphqlScope) throw new Error('Sign in again to manage products.');
     const result = await listProducts(graphqlScope, filter, locale);
-    const normalizedPage = normalizeProductAdminPageForTotal(page, result.total, perPage);
+    const normalizedPage = normalizeProductAdminPageForTotal(
+      page,
+      result.total,
+      perPage
+    );
     if (normalizedPage !== page) return { normalizedPage, result };
 
     const [categories, attributes] = await Promise.allSettled([
       listCatalogCategorySearchOptions(graphqlScope, locale),
       listCatalogAttributeSearchOptions(graphqlScope, locale)
     ]);
-    const attributeOptions = attributes.status === 'fulfilled' ? attributes.value : [];
+    const attributeOptions =
+      attributes.status === 'fulfilled' ? attributes.value : [];
     const selectedCodes = new Set(
       (attributeFilters ?? [])
         .filter((entry) => entry.includes('='))
@@ -47,8 +58,12 @@ export function ProductCatalog({ filter, locale, routeQuery, currentQuery }: {
     );
     // Keep active facet choices visible when the owner caps the number of counted facets.
     const codes = [
-      ...attributeOptions.filter(({ value }) => selectedCodes.has(value.toLowerCase())),
-      ...attributeOptions.filter(({ value }) => !selectedCodes.has(value.toLowerCase()))
+      ...attributeOptions.filter(({ value }) =>
+        selectedCodes.has(value.toLowerCase())
+      ),
+      ...attributeOptions.filter(
+        ({ value }) => !selectedCodes.has(value.toLowerCase())
+      )
     ].map(({ value }) => value);
     const [facets] = await Promise.allSettled([
       listAdminCatalogFacets(graphqlScope, filter, codes, locale)
@@ -56,7 +71,8 @@ export function ProductCatalog({ filter, locale, routeQuery, currentQuery }: {
     return { normalizedPage, result, categories, attributes, facets };
   }, [graphqlScope, filter, locale, page, perPage, attributeFilters]);
   const { result } = useAdminQuery(load);
-  const normalizedPage = result.status === 'ready' ? result.data.normalizedPage : page;
+  const normalizedPage =
+    result.status === 'ready' ? result.data.normalizedPage : page;
 
   useEffect(() => {
     if (normalizedPage === page) return;
@@ -73,21 +89,31 @@ export function ProductCatalog({ filter, locale, routeQuery, currentQuery }: {
     return (
       <Card className='border-destructive/50'>
         <CardContent className='text-destructive py-6 text-sm' role='alert'>
-          {graphqlScope ? 'Product catalog is temporarily unavailable.' : 'Sign in again to manage products.'}
+          {graphqlScope
+            ? 'Product catalog is temporarily unavailable.'
+            : 'Sign in again to manage products.'}
         </CardContent>
       </Card>
     );
   }
   const { result: products, categories, attributes, facets } = result.data;
-  const filtersUnavailable = [categories, attributes, facets].some((state) => state?.status === 'rejected');
+  const filtersUnavailable = [categories, attributes, facets].some(
+    (state) => state?.status === 'rejected'
+  );
   return (
     <>
-      {filtersUnavailable && <p role='alert'>Some catalog filters could not be loaded.</p>}
+      {filtersUnavailable && (
+        <p role='alert'>Some catalog filters could not be loaded.</p>
+      )}
       <ProductTable
         data={products.items}
         totalItems={products.total}
-        categoryOptions={categories?.status === 'fulfilled' ? categories.value : []}
-        attributeOptions={attributes?.status === 'fulfilled' ? attributes.value : []}
+        categoryOptions={
+          categories?.status === 'fulfilled' ? categories.value : []
+        }
+        attributeOptions={
+          attributes?.status === 'fulfilled' ? attributes.value : []
+        }
         facets={facets?.status === 'fulfilled' ? facets.value : []}
         categoryId={categoryId ?? undefined}
         attributeFilters={attributeFilters ?? []}

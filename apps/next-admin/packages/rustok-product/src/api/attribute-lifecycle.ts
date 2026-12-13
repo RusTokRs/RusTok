@@ -52,7 +52,11 @@ export async function readAttributeLifecycle(
     { tenantId: opts.tenantId, locale, ...request },
     opts.token,
     opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale }
+    {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale
+    }
   );
   const value = data.productAttributeLifecycle;
   if (
@@ -92,7 +96,8 @@ export async function updateAttributeDefinition(
     (!opts.token && !opts.expectedSessionId) ||
     !opts.tenantSlug ||
     opts.tenantId !== request.scope.tenantId ||
-    (opts.expectedSessionId != null && opts.actorId !== request.scope.actorId) ||
+    (opts.expectedSessionId != null &&
+      opts.actorId !== request.scope.actorId) ||
     !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
       key
     )
@@ -115,7 +120,11 @@ export async function updateAttributeDefinition(
       },
       opts.token,
       opts.tenantSlug,
-      { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale: input.locale }
+      {
+        tenantId: opts.tenantId,
+        expectedSessionId: opts.expectedSessionId,
+        locale: input.locale
+      }
     );
     const result = data.updateProductAttributeDefinition;
     if (!isAttributeDefinitionResult(result, request.input)) return unknown();

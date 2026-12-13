@@ -51,7 +51,8 @@ test('direct routes use the same owner policy snapshot as the sidebar', async ()
   );
   const denied = await loadModuleGuard([]);
   assert.equal(
-    denied({ slug: 'forum', children: 'private', fallback: 'unavailable' }).props.children,
+    denied({ slug: 'forum', children: 'private', fallback: 'unavailable' })
+      .props.children,
     'unavailable'
   );
   assert.throws(
@@ -60,40 +61,74 @@ test('direct routes use the same owner policy snapshot as the sidebar', async ()
   );
 });
 
-
 test('dashboard module policy is loaded through cookie BFF and cannot reuse a previous observation', async () => {
-  const wrapper = await readFile(new URL('./enabled-modules-provider.tsx', import.meta.url), 'utf8');
-  const source = await readFile(new URL('./enabled-modules-loader.tsx', import.meta.url), 'utf8');
+  const wrapper = await readFile(
+    new URL('./enabled-modules-provider.tsx', import.meta.url),
+    'utf8'
+  );
+  const source = await readFile(
+    new URL('./enabled-modules-loader.tsx', import.meta.url),
+    'utf8'
+  );
   assert.doesNotMatch(wrapper, /rustokToken|fetchEnabledModules/);
   assert.match(wrapper, /observationKey=\{crypto.randomUUID\(\)\}/);
   assert.match(source, /expectedSessionId: request.scope.sessionId/);
   assert.match(source, /observation\?\.request !== request/);
   assert.match(source, /subscribeAdminSessionState\(documentSessionId,/);
-  assert.match(source, /previous === ADMIN_SESSION_CHANGED \? previous : state/);
-  assert.ok(
-    source.indexOf('if (requiresReload) return <DashboardSignInRequired sessionChanged') <
-      source.indexOf('observation?.request !== request')
+  assert.match(
+    source,
+    /previous === ADMIN_SESSION_CHANGED \? previous : state/
   );
-  assert.match(source, /if \(!request \|\| requiresSignIn\) return <DashboardSignInRequired/);
   assert.ok(
-    source.indexOf('if (!request || requiresSignIn) return <DashboardSignInRequired') <
-      source.indexOf('observation?.request !== request')
+    source.indexOf(
+      'if (requiresReload) return <DashboardSignInRequired sessionChanged'
+    ) < source.indexOf('observation?.request !== request')
+  );
+  assert.match(
+    source,
+    /if \(!request \|\| requiresSignIn\) return <DashboardSignInRequired/
+  );
+  assert.ok(
+    source.indexOf(
+      'if (!request || requiresSignIn) return <DashboardSignInRequired'
+    ) < source.indexOf('observation?.request !== request')
   );
   assert.match(source, /error instanceof AdminSignInRequiredError/);
   assert.ok(
     source.indexOf('observation?.request !== request') <
       source.indexOf("observation.result.kind === 'sign-in-required'")
   );
-  assert.match(source, /observation.result.kind !== 'ready'\)\s*\{?\s*return <ModulePolicyError/);
+  assert.match(
+    source,
+    /observation.result.kind !== 'ready'\)\s*\{?\s*return <ModulePolicyError/
+  );
   assert.doesNotMatch(source, /initialModules=\{\[\]\}/);
 });
 
 test('a document keeps its original dashboard scope and only reload admits a new login', async () => {
-  const root = await readFile(new URL('../../widgets/app-shell/providers.tsx', import.meta.url), 'utf8');
-  const scope = await readFile(new URL('../../shared/hooks/use-dashboard-session-scope.ts', import.meta.url), 'utf8');
-  const prompt = await readFile(new URL('./dashboard-sign-in-required.tsx', import.meta.url), 'utf8');
-  assert.match(root, /useState\(\(\) => dashboardSessionScope\(session\?\.user\)\)/);
+  const root = await readFile(
+    new URL('../../widgets/app-shell/providers.tsx', import.meta.url),
+    'utf8'
+  );
+  const scope = await readFile(
+    new URL(
+      '../../shared/hooks/use-dashboard-session-scope.ts',
+      import.meta.url
+    ),
+    'utf8'
+  );
+  const prompt = await readFile(
+    new URL('./dashboard-sign-in-required.tsx', import.meta.url),
+    'utf8'
+  );
+  assert.match(
+    root,
+    /useState\(\(\) => dashboardSessionScope\(session\?\.user\)\)/
+  );
   assert.match(scope, /observed\.key !== documentScope\?\.key/);
   assert.match(scope, /!sessionChanged \? documentScope : null/);
-  assert.match(prompt, /if \(sessionChanged\) \{\s*\/\/.*\n\s*window\.location\.reload\(\);/);
+  assert.match(
+    prompt,
+    /if \(sessionChanged\) \{\s*\/\/.*\n\s*window\.location\.reload\(\);/
+  );
 });

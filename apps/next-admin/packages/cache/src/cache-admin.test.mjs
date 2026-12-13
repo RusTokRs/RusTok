@@ -118,7 +118,10 @@ test('getCacheHealth propagates session scope and tenantSlug and returns health 
     assert.match(query, /cacheHealth/);
     assert.deepEqual(vars, {});
     assert.equal(bearer, undefined);
-    assert.equal(options.expectedSessionId, '11111111-1111-4111-8111-111111111111');
+    assert.equal(
+      options.expectedSessionId,
+      '11111111-1111-4111-8111-111111111111'
+    );
     assert.equal(tenant, 'tenant-alpha');
     return { cacheHealth: mockHealth };
   });
@@ -135,7 +138,10 @@ test('getCacheSettings parses valid JSON and merges with defaults', async () => 
     assert.match(query, /platformSettings/);
     assert.deepEqual(vars, { category: 'cache' });
     assert.equal(bearer, undefined);
-    assert.equal(options.expectedSessionId, '11111111-1111-4111-8111-111111111111');
+    assert.equal(
+      options.expectedSessionId,
+      '11111111-1111-4111-8111-111111111111'
+    );
     assert.equal(tenant, 'my-tenant');
     return {
       platformSettings: {
@@ -210,7 +216,10 @@ test('updateCacheSettings serializes payload and returns merged settings', async
   const updated = await api.updateCacheSettings(
     { mode: 'hybrid', redis_host: 'redis.internal', redis_db: 2 },
     8,
-    { expectedSessionId: '11111111-1111-4111-8111-111111111111', tenantSlug: 'tenant-beta' }
+    {
+      expectedSessionId: '11111111-1111-4111-8111-111111111111',
+      tenantSlug: 'tenant-beta'
+    }
   );
 
   assert.equal(updated.schemaVersion, 9);

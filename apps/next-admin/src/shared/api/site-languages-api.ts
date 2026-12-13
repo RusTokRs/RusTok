@@ -29,10 +29,22 @@ export async function fetchSiteLanguageSelection(
   const result = await request<
     undefined,
     { currentTenant: { siteLanguageSelection: SiteLanguageSelection } }
-  >(SITE_LANGUAGES_QUERY, undefined, options.token, options.tenantSlug, options);
+  >(
+    SITE_LANGUAGES_QUERY,
+    undefined,
+    options.token,
+    options.tenantSlug,
+    options
+  );
   const policy = result.currentTenant.siteLanguageSelection;
-  if (!policy.enabledLanguages.some((entry) => entry.locale === policy.defaultLocale)) {
-    throw new Error('The site language policy has no enabled default language.');
+  if (
+    !policy.enabledLanguages.some(
+      (entry) => entry.locale === policy.defaultLocale
+    )
+  ) {
+    throw new Error(
+      'The site language policy has no enabled default language.'
+    );
   }
   return policy;
 }

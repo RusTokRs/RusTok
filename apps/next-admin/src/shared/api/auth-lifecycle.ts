@@ -20,10 +20,7 @@ export class AuthConfirmationUnconfirmedError extends Error {
 }
 
 type AuthConfirmationRejection =
-  | 'unusable-token'
-  | 'input'
-  | 'rate-limited'
-  | 'request';
+  'unusable-token' | 'input' | 'rate-limited' | 'request';
 
 export class AuthConfirmationRejectedError extends Error {
   readonly reason: AuthConfirmationRejection;
@@ -36,9 +33,13 @@ export class AuthConfirmationRejectedError extends Error {
     );
     this.name = 'AuthConfirmationRejectedError';
     this.reason =
-      status === 401 ? 'unusable-token' :
-      status === 400 || status === 422 ? 'input' :
-      status === 429 ? 'rate-limited' : 'request';
+      status === 401
+        ? 'unusable-token'
+        : status === 400 || status === 422
+          ? 'input'
+          : status === 429
+            ? 'rate-limited'
+            : 'request';
   }
 }
 
@@ -162,5 +163,11 @@ export function acceptInvite(
   password: string,
   name?: string
 ): Promise<void> {
-  return postLifecycle({ action: 'accept-invite', tenantSlug, token, password, name });
+  return postLifecycle({
+    action: 'accept-invite',
+    tenantSlug,
+    token,
+    password,
+    name
+  });
 }

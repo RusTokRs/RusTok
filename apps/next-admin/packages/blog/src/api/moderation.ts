@@ -88,21 +88,23 @@ export async function moderateBlogComment(
         locale: string;
       },
       { moderateComment: boolean }
-    >(
-      MODERATE_COMMENT_MUTATION,
-      input,
-      undefined,
-      opts.tenantSlug,
-      { expectedSessionId: opts.expectedSessionId, locale: opts.locale }
-    );
+    >(MODERATE_COMMENT_MUTATION, input, undefined, opts.tenantSlug, {
+      expectedSessionId: opts.expectedSessionId,
+      locale: opts.locale
+    });
     if (response.moderateComment !== true) {
       throw new Error('Blog comment moderation outcome is unknown');
     }
     return 'applied';
   } catch (error) {
     if (isDurablePostRejection(error)) {
-      if (typeof error === 'object' && error !== null && 'code' in error &&
-          error.code === 'comments.moderation_stale_revision') return 'stale_revision';
+      if (
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        error.code === 'comments.moderation_stale_revision'
+      )
+        return 'stale_revision';
       return 'rejected';
     }
     throw error;

@@ -64,7 +64,8 @@ function storefrontBaseUrl(): string | null {
       url.password ||
       url.search ||
       url.hash
-    ) return null;
+    )
+      return null;
     return url.toString().replace(/\/+$/, '');
   } catch {
     return null;
@@ -129,10 +130,13 @@ export function PreviewTokenModal({
     }
   }, [isOpen, postId]);
 
-  useEffect(() => () => {
-    requestGeneration.current += 1;
-    activeRequestGeneration.current = null;
-  }, []);
+  useEffect(
+    () => () => {
+      requestGeneration.current += 1;
+      activeRequestGeneration.current = null;
+    },
+    []
+  );
 
   const onGenerate = async () => {
     if (activeRequestGeneration.current !== null) return;

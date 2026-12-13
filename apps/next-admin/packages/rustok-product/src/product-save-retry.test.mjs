@@ -33,8 +33,7 @@ const outcomes = readFileSync(
 const productWriteOutcome = vm.runInNewContext(
   stripTypeScriptTypes(
     outcomes.slice(outcomes.indexOf('const definitiveRefusals:'))
-  ).replace(/^export /gm, '') +
-    '\nproductWriteOutcome;',
+  ).replace(/^export /gm, '') + '\nproductWriteOutcome;',
   { GraphqlError, UNKNOWN_PRODUCT_WRITE }
 );
 const confirmed = {
@@ -86,7 +85,9 @@ function saveHandler(send) {
     selectedCategoryId: 'category',
     effectiveForm: {
       categoryId: 'category',
-      attributes: [{ attributeId: 'material', scope: 'product', isDisabled: false }],
+      attributes: [
+        { attributeId: 'material', scope: 'product', isDisabled: false }
+      ],
       detachedAttributeIds: []
     },
     initialAxes: [],
@@ -192,7 +193,10 @@ test('actual save handler retries the original complete request after an unknown
   assert.equal(calls[0].key, calls[1].key);
   assert.deepEqual(calls[0].request, calls[1].request);
   assert.equal(calls[1].request.translations[0].title, 'Chair');
-  assert.equal(calls[1].request.attributeValueBatches[0].patches[0].text, 'cotton');
+  assert.equal(
+    calls[1].request.attributeValueBatches[0].patches[0].text,
+    'cotton'
+  );
   assert.equal(calls[1].request.revision, 7);
   assert.deepEqual(calls[1].request.scope, scope);
   assert.equal(state.dirtyCleared, 0);
@@ -248,7 +252,9 @@ test('the document editor retries the original brand bindings without display da
   context.isNew = false;
   context.initialProduct = { id };
   context.writeAttempt.current = new ProductWriteAttempt(memoryJournal(id));
-  context.productBrands = [{ ...brands[0], brand: { name: 'Displayed brand' } }];
+  context.productBrands = [
+    { ...brands[0], brand: { name: 'Displayed brand' } }
+  ];
 
   await run();
   assert.equal(state.pending, 'save');
@@ -269,9 +275,13 @@ test('a fresh save leaves persisted brand bindings untouched while Brand is unav
   });
   context.isNew = false;
   context.initialProduct = { id: 'product' };
-  context.writeAttempt.current = new ProductWriteAttempt(memoryJournal('product'));
+  context.writeAttempt.current = new ProductWriteAttempt(
+    memoryJournal('product')
+  );
   context.brands = undefined;
-  context.productBrands = [{ brandId: 'old-brand', role: 'manufacturer', isPrimary: true, position: 0 }];
+  context.productBrands = [
+    { brandId: 'old-brand', role: 'manufacturer', isPrimary: true, position: 0 }
+  ];
 
   await run();
   assert.equal(calls.length, 1);
@@ -396,8 +406,11 @@ test('Server Action owner/network exceptions are serialized, not thrown through 
 
 test('captured scope is compared with the single authenticated session before owner IO', async () => {
   const session = {
-    actorId: 'actor', tenantId: 'tenant', tenantSlug: 'tenant',
-    expectedSessionId: '11111111-1111-4111-8111-111111111111', locale: 'en'
+    actorId: 'actor',
+    tenantId: 'tenant',
+    tenantSlug: 'tenant',
+    expectedSessionId: '11111111-1111-4111-8111-111111111111',
+    locale: 'en'
   };
   const source = actions.slice(
     actions.indexOf('async function getAuthOpts('),
@@ -414,8 +427,14 @@ test('captured scope is compared with the single authenticated session before ow
   const options = await getOpts(scope, key);
   assert.equal(options.expectedSessionId, session.expectedSessionId);
   assert.equal(options.token, undefined);
-  await assert.rejects(getOpts({ ...scope, tenantId: 'other-tenant' }, key), /context changed/);
-  await assert.rejects(getOpts({ ...scope, actorId: 'other-actor' }, key), /context changed/);
+  await assert.rejects(
+    getOpts({ ...scope, tenantId: 'other-tenant' }, key),
+    /context changed/
+  );
+  await assert.rejects(
+    getOpts({ ...scope, actorId: 'other-actor' }, key),
+    /context changed/
+  );
   await assert.rejects(getOpts(undefined, key), /context is missing/);
   await assert.rejects(
     getOpts(scope, undefined),

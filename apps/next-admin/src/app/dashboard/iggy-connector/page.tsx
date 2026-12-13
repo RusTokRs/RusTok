@@ -2,7 +2,6 @@ import { PageContainer } from '@/widgets/app-shell';
 import { IggyConnectorPage } from '@rustok/iggy-connector-admin';
 
 export default function Page() {
-
   return (
     <PageContainer
       scrollable

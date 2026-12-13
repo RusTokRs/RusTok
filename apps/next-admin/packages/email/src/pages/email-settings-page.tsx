@@ -13,7 +13,8 @@ export function EmailSettingsPage() {
     return getEmailSettings(opts);
   }, [opts]);
   const { result } = useAdminQuery(load);
-  if (result.status === 'loading') return <p role='status'>Loading email settings…</p>;
+  if (result.status === 'loading')
+    return <p role='status'>Loading email settings…</p>;
   if (result.status === 'error') return <p role='alert'>{result.message}</p>;
   if (!opts) return null;
   const snapshot = result.data;

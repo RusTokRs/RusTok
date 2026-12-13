@@ -5,7 +5,10 @@ import type {
   OAuthApp,
   UpdateOAuthAppInput
 } from './model';
-import { graphqlRequest, type GraphqlRequestOptions } from '@/shared/api/graphql';
+import {
+  graphqlRequest,
+  type GraphqlRequestOptions
+} from '@/shared/api/graphql';
 
 const OAUTH_APP_FIELDS = `
   id
@@ -177,7 +180,9 @@ function mapOAuthApp(app: OAuthAppGraphql): OAuthApp {
   };
 }
 
-export type OAuthAppSession = Required<Pick<GraphqlRequestOptions, 'tenantId' | 'expectedSessionId'>> & {
+export type OAuthAppSession = Required<
+  Pick<GraphqlRequestOptions, 'tenantId' | 'expectedSessionId'>
+> & {
   tenantSlug: string;
 };
 

@@ -88,10 +88,20 @@ import type {
   ProductAttributeValueItem
 } from '../api/types';
 import type { BrandSummary } from '@rustok/brand-admin/api';
-import type { ProductRelation, ProductRelationType, AddProductRelationInput } from '@rustok/product-relations-admin/api';
-import type { ProductBundle, CreateBundleInput, UpdateBundleInput, AddBundleItemInput } from '@rustok/product-bundles-admin/api';
+import type {
+  ProductRelation,
+  ProductRelationType,
+  AddProductRelationInput
+} from '@rustok/product-relations-admin/api';
+import type {
+  ProductBundle,
+  CreateBundleInput,
+  UpdateBundleInput,
+  AddBundleItemInput
+} from '@rustok/product-bundles-admin/api';
 
-type SiteLanguageSelection = import('@/shared/api/site-languages-api').SiteLanguageSelection;
+type SiteLanguageSelection =
+  import('@/shared/api/site-languages-api').SiteLanguageSelection;
 
 export interface ProductEditorPageProps {
   languageSelection: SiteLanguageSelection | null;
@@ -262,19 +272,27 @@ export function ProductEditorPage({
   const [documentRevision, setDocumentRevision] = React.useState<number | null>(
     initialProduct?.revision ?? null
   );
-  const [requestedLocale, setActiveLocale] = React.useState<string | null>(null);
+  const [requestedLocale, setActiveLocale] = React.useState<string | null>(
+    null
+  );
   const enabledLanguages = languageSelection?.enabledLanguages ?? [];
-  const activeLocale = requestedLocale && enabledLanguages.some((entry) => entry.locale === requestedLocale)
-    ? requestedLocale
-    : languageSelection?.defaultLocale ?? '';
+  const activeLocale =
+    requestedLocale &&
+    enabledLanguages.some((entry) => entry.locale === requestedLocale)
+      ? requestedLocale
+      : (languageSelection?.defaultLocale ?? '');
   const [isSaving, setIsSaving] = React.useState(false);
   const writeAttempt = React.useRef<ProductWriteAttempt | null>(null);
   const variantWriteAttempt = React.useRef<ProductWriteAttempt | null>(null);
   const [variantRecoveryReady, setVariantRecoveryReady] = React.useState(false);
-  const [variantRecoveryError, setVariantRecoveryError] = React.useState<string | null>(null);
-  const [pendingVariantOperation, setPendingVariantOperation] = React.useState<
-    Extract<ProductWriteOperation, 'variant_update' | 'variant_delete'> | null
+  const [variantRecoveryError, setVariantRecoveryError] = React.useState<
+    string | null
   >(null);
+  const [pendingVariantOperation, setPendingVariantOperation] =
+    React.useState<Extract<
+      ProductWriteOperation,
+      'variant_update' | 'variant_delete'
+    > | null>(null);
   const [pendingVariantRequest, setPendingVariantRequest] = React.useState<
     ProductVariantUpdateRequest | ProductVariantDeleteRequest | null
   >(null);
@@ -374,8 +392,7 @@ export function ProductEditorPage({
       setPendingVariantRequest(
         record?.phase === 'pending'
           ? (record.attempt.request as
-              | ProductVariantUpdateRequest
-              | ProductVariantDeleteRequest)
+              ProductVariantUpdateRequest | ProductVariantDeleteRequest)
           : null
       );
       setVariantRecoveryError(null);
@@ -464,8 +481,9 @@ export function ProductEditorPage({
   const [loadedAttributeLocales, setLoadedAttributeLocales] = React.useState<
     Set<string>
   >(() => new Set(initialAttributeValuesLoaded ? ['en'] : []));
-  const [loadingAttributeLocale, setLoadingAttributeLocale] =
-    React.useState<string | null>(null);
+  const [loadingAttributeLocale, setLoadingAttributeLocale] = React.useState<
+    string | null
+  >(null);
   const [attributeValuesLoadErrors, setAttributeValuesLoadErrors] =
     React.useState<Record<string, string>>({});
   const [attributeValuesRetryVersion, setAttributeValuesRetryVersion] =
@@ -706,9 +724,7 @@ export function ProductEditorPage({
       ...prev,
       [attributeId]: nextValue
     }));
-    setDirtyNonLocalizedAttributeIds((prev) =>
-      new Set(prev).add(attributeId)
-    );
+    setDirtyNonLocalizedAttributeIds((prev) => new Set(prev).add(attributeId));
   };
 
   const syncVariantRecoveryState = () => {
@@ -725,8 +741,7 @@ export function ProductEditorPage({
     setPendingVariantRequest(
       record?.phase === 'pending'
         ? (record.attempt.request as
-            | ProductVariantUpdateRequest
-            | ProductVariantDeleteRequest)
+            ProductVariantUpdateRequest | ProductVariantDeleteRequest)
         : null
     );
     setVariantRecoveryError(writer?.recoveryError ?? null);
@@ -957,8 +972,7 @@ export function ProductEditorPage({
     if (!writer || !variantRecoveryReady || variantRecoveryError)
       throw new Error(PRODUCT_RECOVERY_UNAVAILABLE);
     const record = writer.restore();
-    if (record?.phase === 'pending')
-      throw new Error(UNKNOWN_PRODUCT_WRITE);
+    if (record?.phase === 'pending') throw new Error(UNKNOWN_PRODUCT_WRITE);
     if (record?.phase === 'settled') {
       writer = new ProductWriteAttempt(
         browserProductVariantWriteJournal(writeScope, resourceId, true)
@@ -1035,9 +1049,7 @@ export function ProductEditorPage({
       // Variant membership advances the owning Product revision exactly once. Only a
       // confirmed receipt advances this local predecessor; concurrent external writes
       // still leave it stale and are rejected by the Product owner on the next save.
-      setDocumentRevision((current) =>
-        current === null ? null : current + 1
-      );
+      setDocumentRevision((current) => (current === null ? null : current + 1));
       router.refresh();
     } finally {
       syncVariantRecoveryState();
@@ -1114,7 +1126,10 @@ export function ProductEditorPage({
       // Preserve every edited locale and emit shared fields only once.
       const writableAttributeIds = new Set(
         (effectiveForm?.attributes ?? [])
-          .filter((attribute) => !attribute.isDisabled && attribute.scope !== 'variant')
+          .filter(
+            (attribute) =>
+              !attribute.isDisabled && attribute.scope !== 'variant'
+          )
           .map((attribute) => attribute.attributeId)
       );
       const attributeValueBatches = buildProductAttributeValueBatches(
@@ -1141,16 +1156,17 @@ export function ProductEditorPage({
           shippingProfileSlug: shippingProfileSlug.trim() || undefined,
           primaryCategoryId: selectedCategoryId || null,
           tags,
-          ...(!isNew && brands !== undefined && {
-            brands: productBrands.map(
-              ({ brandId, isPrimary, role, position }) => ({
-                brandId,
-                isPrimary,
-                role,
-                position
-              })
-            )
-          }),
+          ...(!isNew &&
+            brands !== undefined && {
+              brands: productBrands.map(
+                ({ brandId, isPrimary, role, position }) => ({
+                  brandId,
+                  isPrimary,
+                  role,
+                  position
+                })
+              )
+            }),
           status,
           revision: documentRevision,
           ...(isNew
@@ -1312,7 +1328,7 @@ export function ProductEditorPage({
     }
   };
 
-  const executeImageWrite = async <K extends ProductImageWriteOperation,>(
+  const executeImageWrite = async <K extends ProductImageWriteOperation>(
     operation: K,
     request: ProductWriteRequests[K],
     send: ProductWriteHandlers[K]
@@ -1374,7 +1390,12 @@ export function ProductEditorPage({
       {pendingVariantOperation && (
         <Alert>
           <AlertDescription>
-            The previous variant {pendingVariantOperation === 'variant_update' ? 'update' : 'deletion'} has an unconfirmed outcome. Its exact request and idempotency key are saved in this browser.
+            The previous variant{' '}
+            {pendingVariantOperation === 'variant_update'
+              ? 'update'
+              : 'deletion'}{' '}
+            has an unconfirmed outcome. Its exact request and idempotency key
+            are saved in this browser.
             {pendingVariantRequest ? (
               <details className='mt-2 text-xs'>
                 <summary>Saved variant request</summary>
@@ -1609,7 +1630,9 @@ export function ProductEditorPage({
                   onTagsChange={setTags}
                   brands={brands}
                   productBrands={productBrands}
-                  onProductBrandsChange={brands === undefined ? undefined : setProductBrands}
+                  onProductBrandsChange={
+                    brands === undefined ? undefined : setProductBrands
+                  }
                   canManageBrands={!isNew && !recoveryOnly}
                   disabled={isSaving || pendingOperation !== null}
                 />
@@ -1806,112 +1829,116 @@ export function ProductEditorPage({
                 )}
 
                 {/* Product Relations (Cross-sell, Up-sell, Accessories, Alternatives) */}
-                {!isNew && initialProduct?.id && initialRelations !== undefined && (
-                  <ProductRelationsCard
-                    productId={initialProduct.id}
-                    relations={relations}
-                    onAddRelation={
-                      onAddRelation
-                        ? async (input, idempotencyKey) => {
-                            assertEditorialWriteResolved();
-                            await onAddRelation(input, idempotencyKey);
-                            router.refresh();
-                          }
-                        : undefined
-                    }
-                    onRemoveRelation={
-                      onRemoveRelation
-                        ? async (id) => {
-                            assertEditorialWriteResolved();
-                            await onRemoveRelation(id);
-                            setRelations((prev) =>
-                              prev.filter((r) => r.id !== id)
-                            );
-                            router.refresh();
-                          }
-                        : undefined
-                    }
-                    onReorderRelations={
-                      onReorderRelations
-                        ? async (pId, type, orderedIds) => {
-                            assertEditorialWriteResolved();
-                            await onReorderRelations(pId, type, orderedIds);
-                            router.refresh();
-                          }
-                        : undefined
-                    }
-                    onSearchProducts={onSearchProducts}
-                    disabled={isSaving || pendingOperation !== null}
-                  />
-                )}
+                {!isNew &&
+                  initialProduct?.id &&
+                  initialRelations !== undefined && (
+                    <ProductRelationsCard
+                      productId={initialProduct.id}
+                      relations={relations}
+                      onAddRelation={
+                        onAddRelation
+                          ? async (input, idempotencyKey) => {
+                              assertEditorialWriteResolved();
+                              await onAddRelation(input, idempotencyKey);
+                              router.refresh();
+                            }
+                          : undefined
+                      }
+                      onRemoveRelation={
+                        onRemoveRelation
+                          ? async (id) => {
+                              assertEditorialWriteResolved();
+                              await onRemoveRelation(id);
+                              setRelations((prev) =>
+                                prev.filter((r) => r.id !== id)
+                              );
+                              router.refresh();
+                            }
+                          : undefined
+                      }
+                      onReorderRelations={
+                        onReorderRelations
+                          ? async (pId, type, orderedIds) => {
+                              assertEditorialWriteResolved();
+                              await onReorderRelations(pId, type, orderedIds);
+                              router.refresh();
+                            }
+                          : undefined
+                      }
+                      onSearchProducts={onSearchProducts}
+                      disabled={isSaving || pendingOperation !== null}
+                    />
+                  )}
 
                 {/* Product Bundle & Kit Composition */}
-                {!isNew && initialProduct?.id && initialBundles !== undefined && (
-                  <ProductBundleCard
-                    productId={initialProduct.id}
-                    productTitle={translations[activeLocale]?.title || ''}
-                    productHandle={translations[activeLocale]?.handle || ''}
-                    bundle={
-                      bundles.find(
-                        (b) => b.bundleProductId === initialProduct.id
-                      ) ||
-                      bundles[0] ||
-                      null
-                    }
-                    onCreateBundle={
-                      onCreateBundle
-                        ? async (input, idempotencyKey) => {
-                            assertEditorialWriteResolved();
-                            await onCreateBundle(input, idempotencyKey);
-                            router.refresh();
-                          }
-                        : undefined
-                    }
-                    onUpdateBundle={
-                      onUpdateBundle
-                        ? async (bundleId, input) => {
-                            assertEditorialWriteResolved();
-                            await onUpdateBundle(bundleId, input);
-                            router.refresh();
-                          }
-                        : undefined
-                    }
-                    onAddBundleItem={
-                      onAddBundleItem
-                        ? async (input, idempotencyKey) => {
-                            assertEditorialWriteResolved();
-                            await onAddBundleItem(input, idempotencyKey);
-                            router.refresh();
-                          }
-                        : undefined
-                    }
-                    onRemoveBundleItem={
-                      onRemoveBundleItem
-                        ? async (bundleId, itemId) => {
-                            assertEditorialWriteResolved();
-                            await onRemoveBundleItem(bundleId, itemId);
-                            router.refresh();
-                          }
-                        : undefined
-                    }
-                    onSearchProducts={
-                      onSearchProducts
-                        ? async (q) => {
-                            const items = await onSearchProducts(q);
-                            return items.map((p) => ({
-                              id: p.id,
-                              title: p.title,
-                              handle: p.handle,
-                              sku: undefined,
-                              thumbnail: undefined,
-                              price: undefined
-                            }));
-                          }
-                        : undefined
-                    }
-                    disabled={isSaving || pendingOperation !== null}
-                  />
-                )}
+                {!isNew &&
+                  initialProduct?.id &&
+                  initialBundles !== undefined && (
+                    <ProductBundleCard
+                      productId={initialProduct.id}
+                      productTitle={translations[activeLocale]?.title || ''}
+                      productHandle={translations[activeLocale]?.handle || ''}
+                      bundle={
+                        bundles.find(
+                          (b) => b.bundleProductId === initialProduct.id
+                        ) ||
+                        bundles[0] ||
+                        null
+                      }
+                      onCreateBundle={
+                        onCreateBundle
+                          ? async (input, idempotencyKey) => {
+                              assertEditorialWriteResolved();
+                              await onCreateBundle(input, idempotencyKey);
+                              router.refresh();
+                            }
+                          : undefined
+                      }
+                      onUpdateBundle={
+                        onUpdateBundle
+                          ? async (bundleId, input) => {
+                              assertEditorialWriteResolved();
+                              await onUpdateBundle(bundleId, input);
+                              router.refresh();
+                            }
+                          : undefined
+                      }
+                      onAddBundleItem={
+                        onAddBundleItem
+                          ? async (input, idempotencyKey) => {
+                              assertEditorialWriteResolved();
+                              await onAddBundleItem(input, idempotencyKey);
+                              router.refresh();
+                            }
+                          : undefined
+                      }
+                      onRemoveBundleItem={
+                        onRemoveBundleItem
+                          ? async (bundleId, itemId) => {
+                              assertEditorialWriteResolved();
+                              await onRemoveBundleItem(bundleId, itemId);
+                              router.refresh();
+                            }
+                          : undefined
+                      }
+                      onSearchProducts={
+                        onSearchProducts
+                          ? async (q) => {
+                              const items = await onSearchProducts(q);
+                              return items.map((p) => ({
+                                id: p.id,
+                                title: p.title,
+                                handle: p.handle,
+                                sku: undefined,
+                                thumbnail: undefined,
+                                price: undefined
+                              }));
+                            }
+                          : undefined
+                      }
+                      disabled={isSaving || pendingOperation !== null}
+                    />
+                  )}
               </div>
 
               {/* Right (Sidebar) Column - 1 Col */}

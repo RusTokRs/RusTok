@@ -380,7 +380,6 @@ test('a picked full tuple can be appended when the unfiltered Cartesian space ex
   assert.equal(configured[0].allowedOptionIds.length, 256);
 });
 
-
 test('variant edits emit only explicitly changed fields, not stale Inventory or Pricing snapshots', () => {
   const current = {
     revision: '1',
@@ -426,15 +425,27 @@ test('variant edits patch only an explicitly changed shipping profile and can cl
   };
 
   assert.deepEqual(
-    clone(buildVariantUpdatePatch(current, { ...base, shippingProfileSlug: 'parcel' })),
+    clone(
+      buildVariantUpdatePatch(current, {
+        ...base,
+        shippingProfileSlug: 'parcel'
+      })
+    ),
     {}
   );
   assert.deepEqual(
-    clone(buildVariantUpdatePatch(current, { ...base, shippingProfileSlug: 'express' })),
+    clone(
+      buildVariantUpdatePatch(current, {
+        ...base,
+        shippingProfileSlug: 'express'
+      })
+    ),
     { shippingProfileSlug: 'express', expectedRevision: '1' }
   );
   assert.deepEqual(
-    clone(buildVariantUpdatePatch(current, { ...base, shippingProfileSlug: '  ' })),
+    clone(
+      buildVariantUpdatePatch(current, { ...base, shippingProfileSlug: '  ' })
+    ),
     { shippingProfileSlug: null, expectedRevision: '1' }
   );
 });
@@ -455,7 +466,9 @@ test('unchanged variant forms produce no write and preserve owner snapshots', ()
         barcode: 'BAR-1',
         inventoryQuantity: 8,
         inventoryPolicy: 'deny',
-        prices: [{ currencyCode: 'USD', amount: '12.50', compareAtAmount: null }]
+        prices: [
+          { currencyCode: 'USD', amount: '12.50', compareAtAmount: null }
+        ]
       })
     ),
     {}
@@ -481,10 +494,14 @@ test('explicit price clearing remains an empty replacement and quantity is patch
         prices: []
       })
     ),
-    { inventoryQuantity: 9, expectedInventoryQuantity: 8, prices: [], expectedRevision: '1' }
+    {
+      inventoryQuantity: 9,
+      expectedInventoryQuantity: 8,
+      prices: [],
+      expectedRevision: '1'
+    }
   );
 });
-
 
 test('changing one currency price preserves every other currency in the replacement set', () => {
   const current = {

@@ -13,7 +13,10 @@ import type { GqlOpts } from '@/lib/graphql';
 import { useLocale } from '@rustok/next-fluent/client';
 import { useAdminQuery } from '@/shared/hooks/use-admin-query';
 import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
-import { listCatalogCategories, type CatalogCategorySummary } from '@rustok/product-admin';
+import {
+  listCatalogCategories,
+  type CatalogCategorySummary
+} from '@rustok/product-admin';
 import { MediaImagePicker } from '@rustok/media-admin';
 import { useEnabledModulesContext } from '@/shared/lib/enabled-modules-context';
 import {
@@ -31,19 +34,27 @@ import {
   SelectTrigger,
   SelectValue
 } from '@/shared/ui/shadcn/select';
-import { listBrands, createBrand, updateBrand, deleteBrand } from '../api/brands';
-import type {
-  BrandSummary,
-  CreateBrandPayload,
-} from '../api/types';
+import {
+  listBrands,
+  createBrand,
+  updateBrand,
+  deleteBrand
+} from '../api/brands';
+import type { BrandSummary, CreateBrandPayload } from '../api/types';
 import { BrandsTable } from '../components/brands/brands-table';
-import { BrandCreateDialog, type BrandLogoPickerRenderer } from '../components/brands/brand-create-dialog';
+import {
+  BrandCreateDialog,
+  type BrandLogoPickerRenderer
+} from '../components/brands/brand-create-dialog';
 
 export function BrandsPage() {
   const { enabledModules } = useEnabledModulesContext();
-  const renderLogoPicker: BrandLogoPickerRenderer | undefined = enabledModules.includes('media')
-    ? (onPick, disabled) => <MediaImagePicker onPick={onPick} disabled={disabled} />
-    : undefined;
+  const renderLogoPicker: BrandLogoPickerRenderer | undefined =
+    enabledModules.includes('media')
+      ? (onPick, disabled) => (
+          <MediaImagePicker onPick={onPick} disabled={disabled} />
+        )
+      : undefined;
   const { scope, graphqlScope, loading } = useDashboardSessionScope();
   const locale = useLocale();
   const load = React.useCallback(async () => {
@@ -51,11 +62,14 @@ export function BrandsPage() {
     return listCatalogCategories(graphqlScope, locale);
   }, [graphqlScope, locale]);
   const { result } = useAdminQuery(load);
-  if (loading || result.status === 'loading') return <p role='status'>Loading brands…</p>;
+  if (loading || result.status === 'loading')
+    return <p role='status'>Loading brands…</p>;
   if (!graphqlScope) return <p role='alert'>Sign in to manage brands.</p>;
   return (
     <>
-      {result.status === 'error' && <p role='alert'>Brand categories could not be loaded.</p>}
+      {result.status === 'error' && (
+        <p role='alert'>Brand categories could not be loaded.</p>
+      )}
       <BrandDirectory
         key={JSON.stringify([scope?.key, locale])}
         scope={graphqlScope}
@@ -67,31 +81,47 @@ export function BrandsPage() {
   );
 }
 
-function BrandDirectory({ scope, locale, categories, renderLogoPicker }: {
-  scope: NonNullable<ReturnType<typeof useDashboardSessionScope>['graphqlScope']>;
+function BrandDirectory({
+  scope,
+  locale,
+  categories,
+  renderLogoPicker
+}: {
+  scope: NonNullable<
+    ReturnType<typeof useDashboardSessionScope>['graphqlScope']
+  >;
   locale: string;
   categories: CatalogCategorySummary[];
   renderLogoPicker?: BrandLogoPickerRenderer;
 }) {
-  const opts: GqlOpts = React.useMemo(() => ({ ...scope, locale }), [scope, locale]);
+  const opts: GqlOpts = React.useMemo(
+    () => ({ ...scope, locale }),
+    [scope, locale]
+  );
 
   const [search, setSearch] = React.useState('');
   const [selectedCategoryId, setSelectedCategoryId] =
     React.useState<string>('all');
   const [statusFilter, setStatusFilter] = React.useState<string>('all');
 
-  const fetchBrands = React.useCallback(() =>
-    listBrands(opts, {
-      search: search.trim() || null,
-      categoryId: selectedCategoryId !== 'all' ? selectedCategoryId : null,
-      isActive: statusFilter === 'all' ? null : statusFilter === 'active',
-      page: 1,
-      perPage: 100
-    }, locale),
+  const fetchBrands = React.useCallback(
+    () =>
+      listBrands(
+        opts,
+        {
+          search: search.trim() || null,
+          categoryId: selectedCategoryId !== 'all' ? selectedCategoryId : null,
+          isActive: statusFilter === 'all' ? null : statusFilter === 'active',
+          page: 1,
+          perPage: 100
+        },
+        locale
+      ),
     [opts, search, selectedCategoryId, statusFilter, locale]
   );
   const { result, reload } = useAdminQuery(fetchBrands);
-  const brands: BrandSummary[] = result.status === 'ready' ? result.data.items : [];
+  const brands: BrandSummary[] =
+    result.status === 'ready' ? result.data.items : [];
   const error = result.status === 'error' ? result.message : null;
   const loading = result.status === 'loading';
 
@@ -117,7 +147,10 @@ function BrandDirectory({ scope, locale, categories, renderLogoPicker }: {
             brand catalogs.
           </p>
         </div>
-        <BrandCreateDialog onCreateBrand={handleCreateBrand} renderLogoPicker={renderLogoPicker} />
+        <BrandCreateDialog
+          onCreateBrand={handleCreateBrand}
+          renderLogoPicker={renderLogoPicker}
+        />
       </div>
 
       {/* Filter and Category Scoping Bar */}

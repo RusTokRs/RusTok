@@ -8,7 +8,8 @@ export function clearFinishedConfirmationLink(
   if (
     url.pathname !== originalPath ||
     url.searchParams.get('token') !== originalToken
-  ) return;
+  )
+    return;
 
   url.searchParams.delete('token');
   url.searchParams.delete('email');

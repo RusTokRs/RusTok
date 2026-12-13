@@ -37,10 +37,7 @@ export default auth((req) => {
     }
     if (!isAuthenticated) {
       return NextResponse.redirect(
-        new URL(
-          adminSignInHref(nextUrl.pathname + nextUrl.search),
-          req.url
-        )
+        new URL(adminSignInHref(nextUrl.pathname + nextUrl.search), req.url)
       );
     }
   }

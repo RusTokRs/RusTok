@@ -23,9 +23,12 @@ export function EnabledModulesLoader({
   observationKey: string;
   children: React.ReactNode;
 }) {
-  const { scope, loading, sessionChanged, documentSessionId } = useDashboardSessionScope();
-  const [blockedState, setBlockedState] = React.useState<AdminSessionState | null>(null);
-  const requiresReload = sessionChanged || blockedState === ADMIN_SESSION_CHANGED;
+  const { scope, loading, sessionChanged, documentSessionId } =
+    useDashboardSessionScope();
+  const [blockedState, setBlockedState] =
+    React.useState<AdminSessionState | null>(null);
+  const requiresReload =
+    sessionChanged || blockedState === ADMIN_SESSION_CHANGED;
   const requiresSignIn = blockedState === ADMIN_SESSION_SIGN_IN_REQUIRED;
 
   if (sessionChanged && blockedState !== ADMIN_SESSION_CHANGED) {
@@ -39,7 +42,9 @@ export function EnabledModulesLoader({
     return subscribeAdminSessionState(documentSessionId, (state) => {
       // A late refusal for the previous session cannot turn a confirmed
       // account switch into a sign-in prompt.
-      setBlockedState((previous) => previous === ADMIN_SESSION_CHANGED ? previous : state);
+      setBlockedState((previous) =>
+        previous === ADMIN_SESSION_CHANGED ? previous : state
+      );
     });
   }, [documentSessionId]);
 

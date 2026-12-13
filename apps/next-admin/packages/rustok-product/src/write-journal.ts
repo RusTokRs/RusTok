@@ -39,9 +39,7 @@ export const ATTRIBUTE_DEFINITION_INTENT_QUERY_KEY =
   'attribute_recovery' as const;
 export const PRODUCT_VARIANT_INTENT_QUERY_KEY = 'variant_intent' as const;
 type CatalogJournalKind =
-  | 'product'
-  | 'attribute_definition'
-  | 'product_variant';
+  'product' | 'attribute_definition' | 'product_variant';
 const journalPrefix = (kind: CatalogJournalKind) =>
   kind === 'product'
     ? 'rustok.product.editor_attempt'
@@ -154,8 +152,8 @@ const productAttributeValuePatchValid = (patch: unknown): boolean =>
   ]) &&
   typeof patch.attributeId === 'string' &&
   typeof patch.kind === 'string' &&
-  ['text', 'decimal', 'date', 'datetime', 'optionId', 'json'].every(
-    (key) => optionalText(patch[key])
+  ['text', 'decimal', 'date', 'datetime', 'optionId', 'json'].every((key) =>
+    optionalText(patch[key])
   ) &&
   (patch.integer === undefined ||
     patch.integer === null ||
@@ -337,7 +335,12 @@ export class ProductWriteJournal {
         new Set(value.imageIds).size === value.imageIds.length
       );
     }
-    if (operation === 'definition' || operation === 'variant_update' || operation === 'variant_delete') return false;
+    if (
+      operation === 'definition' ||
+      operation === 'variant_update' ||
+      operation === 'variant_delete'
+    )
+      return false;
     if (operation === 'variant') {
       return (
         this.resource !== 'new' &&
@@ -815,7 +818,12 @@ export function browserProductVariantWriteJournal(
   resource: string,
   newIntent = false
 ): ProductWriteJournal {
-  return browserCatalogWriteJournal(scope, resource, newIntent, 'product_variant');
+  return browserCatalogWriteJournal(
+    scope,
+    resource,
+    newIntent,
+    'product_variant'
+  );
 }
 function attributeDocumentOption(
   url: URL,

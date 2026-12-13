@@ -7,7 +7,12 @@ import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-s
 import { Button } from '@/shared/ui/shadcn/button';
 import { DataTablePaginationBar, DataTableStatic } from '@/widgets/data-table';
 import type { GqlOpts } from '../api/media';
-import { deleteMedia, formatBytes, loadMediaPage, mediaUsage } from '../api/media';
+import {
+  deleteMedia,
+  formatBytes,
+  loadMediaPage,
+  mediaUsage
+} from '../api/media';
 import { MediaActions } from '../components/media-actions';
 import { isMediaPublicUrl } from '../components/media-image-candidates';
 
@@ -32,8 +37,13 @@ export default function MediaPage({
 }: MediaPageProps) {
   const { scope, graphqlScope, loading } = useDashboardSessionScope();
   if (loading) return <p role='status'>Loading media…</p>;
-  if (!scope || !graphqlScope || expectedSessionId !== scope.sessionId
-    || tenantSlug !== scope.tenantSlug || tenantId !== scope.tenantId) {
+  if (
+    !scope ||
+    !graphqlScope ||
+    expectedSessionId !== scope.sessionId ||
+    tenantSlug !== scope.tenantSlug ||
+    tenantId !== scope.tenantId
+  ) {
     return <p role='alert'>Sign in to view the media library.</p>;
   }
   return <MediaLibrary key={scope.key} opts={graphqlScope} />;
@@ -51,18 +61,33 @@ function MediaLibrary({ opts }: { opts: GqlOpts }) {
     if (!opts.expectedSessionId || !opts.tenantSlug || !opts.tenantId) {
       throw new Error('Sign in to view the media library.');
     }
-    return Promise.all([loadMediaPage(opts, { page, perPage: PAGE_SIZE }), mediaUsage(opts)]);
+    return Promise.all([
+      loadMediaPage(opts, { page, perPage: PAGE_SIZE }),
+      mediaUsage(opts)
+    ]);
   }, [opts, page]);
-  const { result, reload } = useAdminQuery(load, { retainResultOnReload: false });
+  const { result, reload } = useAdminQuery(load, {
+    retainResultOnReload: false
+  });
   if (result.status === 'loading') return <p role='status'>Loading media…</p>;
   if (result.status === 'error') {
-    return <div>
-      <p role='alert'>Media could not be loaded: {result.message}</p>
-      {deleteError && <p role='alert'>{deleteError}</p>}
-      <Button type='button' variant='outline' onClick={reload}>{mediaT('picker.retry')}</Button>
-    </div>;
+    return (
+      <div>
+        <p role='alert'>Media could not be loaded: {result.message}</p>
+        {deleteError && <p role='alert'>{deleteError}</p>}
+        <Button type='button' variant='outline' onClick={reload}>
+          {mediaT('picker.retry')}
+        </Button>
+      </div>
+    );
   }
-  const [{ page: displayedPage, library: { items, total } }, usage] = result.data;
+  const [
+    {
+      page: displayedPage,
+      library: { items, total }
+    },
+    usage
+  ] = result.data;
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const handleDelete = async (mediaId: string) => {
     if (deleteGate.current) return;
@@ -121,8 +146,12 @@ function MediaLibrary({ opts }: { opts: GqlOpts }) {
             id: 'dimensions',
             header: 'Dimensions',
             cell: (item) =>
-              item.width != null && item.height != null && item.width > 0 && item.height > 0
-                ? `${item.width}×${item.height}` : '—'
+              item.width != null &&
+              item.height != null &&
+              item.width > 0 &&
+              item.height > 0
+                ? `${item.width}×${item.height}`
+                : '—'
           },
           {
             id: 'owner',

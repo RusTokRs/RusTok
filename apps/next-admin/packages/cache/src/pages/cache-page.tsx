@@ -12,10 +12,7 @@ import {
   CardHeader,
   CardTitle
 } from '@/shared/ui/shadcn/card';
-import {
-  getCacheHealth,
-  getCacheSettings
-} from '../api/cache';
+import { getCacheHealth, getCacheSettings } from '../api/cache';
 import { CacheSettingsForm } from '../components/cache-settings-form';
 
 export function CacheAdminPage() {
@@ -26,7 +23,8 @@ export function CacheAdminPage() {
     return Promise.all([getCacheHealth(opts), getCacheSettings(opts)]);
   }, [opts]);
   const { result } = useAdminQuery(load);
-  if (result.status === 'loading') return <p role='status'>Loading cache status…</p>;
+  if (result.status === 'loading')
+    return <p role='status'>Loading cache status…</p>;
   if (result.status === 'error') return <p role='alert'>{result.message}</p>;
   if (!opts) return null;
   const [health, settings] = result.data;

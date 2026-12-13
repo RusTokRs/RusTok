@@ -6,6 +6,7 @@ type RemoveBlogScope<Key extends ScopedBlogKey> =
 
 export type BlogMessageKey = RemoveBlogScope<ScopedBlogKey>;
 export type BlogMessageArgs = {
-  [Key in Extract<keyof AppMessageArgs, ScopedBlogKey> as RemoveBlogScope<Key>]:
-    AppMessageArgs[Key];
+  [
+    Key in Extract<keyof AppMessageArgs, ScopedBlogKey> as RemoveBlogScope<Key>
+  ]: AppMessageArgs[Key];
 };

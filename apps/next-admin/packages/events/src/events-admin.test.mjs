@@ -73,9 +73,15 @@ test('eventsNavItems specifies admin access and correct dashboard route', () => 
 });
 
 test('the selector offers standalone routes and labels the transition profile', () => {
-  assert.deepEqual(deliveryProfiles.map(({ value }) => value), ['outbox', 'iggy']);
+  assert.deepEqual(
+    deliveryProfiles.map(({ value }) => value),
+    ['outbox', 'iggy']
+  );
   assert.equal(deliveryProfile('outbox').route, 'transport.outboxRoute');
-  assert.equal(deliveryProfile('outbox_iggy').route, 'transport.outboxIggyRoute');
+  assert.equal(
+    deliveryProfile('outbox_iggy').route,
+    'transport.outboxIggyRoute'
+  );
   assert.equal(deliveryProfile('iggy').route, 'transport.iggyRoute');
 });
 
@@ -200,7 +206,10 @@ test('getEventsStatus propagates session scope and tenantSlug to gateway', async
   const api = createApiModule(async (query, vars, bearer, tenant, options) => {
     assert.match(query, /eventsStatus/);
     assert.equal(bearer, undefined);
-    assert.equal(options.expectedSessionId, '11111111-1111-4111-8111-111111111111');
+    assert.equal(
+      options.expectedSessionId,
+      '11111111-1111-4111-8111-111111111111'
+    );
     assert.equal(tenant, 'my-tenant');
     return { eventsStatus: mockStatus };
   });

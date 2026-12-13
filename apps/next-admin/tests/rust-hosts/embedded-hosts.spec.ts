@@ -119,10 +119,14 @@ test('embedded login updates its copy when toggling the interface language', asy
   const select = page.getByRole('combobox', { name: 'Language' });
   const email = page.locator('#signin-email');
 
-  await expect(page.getByRole('heading', { name: 'Sign in to admin' })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: 'Sign in to admin' })
+  ).toBeVisible();
   await email.fill('translator@example.invalid');
   await select.selectOption('ru');
-  await expect(page.getByRole('heading', { name: 'Вход в админ-панель' })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: 'Вход в админ-панель' })
+  ).toBeVisible();
   await expect(page.getByRole('button', { name: 'Продолжить' })).toBeVisible();
   await expect(email).toHaveValue('translator@example.invalid');
 
@@ -142,6 +146,8 @@ test('embedded storefront serves the two initially enabled interface catalogs', 
   ]) {
     const response = await page.goto(`/${locale}`);
     expect(response?.status()).toBe(200);
-    await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: title, exact: true })
+    ).toBeVisible();
   }
 });

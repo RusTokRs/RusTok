@@ -215,9 +215,10 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
       // projection on that same session instead of fabricating a profile or
       // signing out after the one-time token has already been consumed.
       try {
-        const { me } = await request<undefined, { me: DashboardProfile | null }>(
-          DASHBOARD_PROFILE_QUERY
-        );
+        const { me } = await request<
+          undefined,
+          { me: DashboardProfile | null }
+        >(DASHBOARD_PROFILE_QUERY);
         if (!mounted.current) return;
         if (me?.email === email && accept(me)) {
           toast.success(t('emailChangeConfirmed'));
@@ -313,9 +314,7 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
       <Card>
         <CardHeader>
           <CardTitle>{t('emailChangeTitle')}</CardTitle>
-          <CardDescription>
-            {t('emailChangeHint')}
-          </CardDescription>
+          <CardDescription>{t('emailChangeHint')}</CardDescription>
         </CardHeader>
         <CardContent className='space-y-5'>
           <form onSubmit={handleRequestEmailChange} className='space-y-4'>
@@ -332,7 +331,9 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
               />
             </div>
             <div>
-              <Label htmlFor='email-change-password'>{t('emailChangePasswordLabel')}</Label>
+              <Label htmlFor='email-change-password'>
+                {t('emailChangePasswordLabel')}
+              </Label>
               <Input
                 id='email-change-password'
                 type='password'
@@ -354,7 +355,9 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
             className='space-y-4 border-t pt-4'
           >
             <div>
-              <Label htmlFor='email-change-token'>{t('emailChangeTokenLabel')}</Label>
+              <Label htmlFor='email-change-token'>
+                {t('emailChangeTokenLabel')}
+              </Label>
               <Input
                 id='email-change-token'
                 value={emailChangeToken}
@@ -376,14 +379,14 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
       <Card>
         <CardHeader>
           <CardTitle>{securityT('passwordTitle')}</CardTitle>
-          <CardDescription>
-            {securityT('passwordSubtitle')}
-          </CardDescription>
+          <CardDescription>{securityT('passwordSubtitle')}</CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleChangePassword} className='space-y-4'>
             <div>
-              <Label htmlFor='current-password'>{securityT('currentPasswordLabel')}</Label>
+              <Label htmlFor='current-password'>
+                {securityT('currentPasswordLabel')}
+              </Label>
               <Input
                 id='current-password'
                 type='password'
@@ -395,7 +398,9 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
               />
             </div>
             <div>
-              <Label htmlFor='new-password'>{securityT('newPasswordLabel')}</Label>
+              <Label htmlFor='new-password'>
+                {securityT('newPasswordLabel')}
+              </Label>
               <Input
                 id='new-password'
                 type='password'

@@ -9,7 +9,10 @@ import { PageContainer } from '@/widgets/app-shell';
 import { ForumReplyEditor } from '../components/forum-reply-editor';
 import { getForumTopic, listForumTopics } from '../api/forum';
 
-export function ForumReplyComposer({ requestedTopicId, preservedQueryEntries }: {
+export function ForumReplyComposer({
+  requestedTopicId,
+  preservedQueryEntries
+}: {
   requestedTopicId?: string | null;
   preservedQueryEntries: [string, string][];
 }) {
@@ -30,7 +33,8 @@ export function ForumReplyComposer({ requestedTopicId, preservedQueryEntries }: 
     return { topics, selectedTopicSummary, selectedTopic };
   }, [gqlOpts, requestedTopicId]);
   const { result } = useAdminQuery(load);
-  if (loading || result.status === 'loading') return <p role='status'>Loading forum…</p>;
+  if (loading || result.status === 'loading')
+    return <p role='status'>Loading forum…</p>;
   if (result.status === 'error') return <p role='alert'>{result.message}</p>;
   if (!gqlOpts) return null;
   const { topics, selectedTopicSummary, selectedTopic } = result.data;
@@ -60,15 +64,15 @@ export function ForumReplyComposer({ requestedTopicId, preservedQueryEntries }: 
           >
             {!selectedTopicSummary && <option value=''>Select a topic</option>}
             {topics.map((topic) => (
-                <option
-                  key={topic.id}
-                  value={topic.id}
-                  lang={topic.effectiveLocale}
-                  dir='auto'
-                >
-                  {topic.title}
-                </option>
-              ))}
+              <option
+                key={topic.id}
+                value={topic.id}
+                lang={topic.effectiveLocale}
+                dir='auto'
+              >
+                {topic.title}
+              </option>
+            ))}
           </select>
           <button
             className={cn(buttonVariants({ variant: 'outline' }), 'h-9')}
@@ -88,7 +92,9 @@ export function ForumReplyComposer({ requestedTopicId, preservedQueryEntries }: 
         />
       ) : (
         <div className='text-muted-foreground rounded-md border border-dashed p-6 text-sm'>
-          {requestedTopicId ? 'The selected forum topic is unavailable.' : 'Select a topic to compose a reply.'}
+          {requestedTopicId
+            ? 'The selected forum topic is unavailable.'
+            : 'Select a topic to compose a reply.'}
         </div>
       )}
     </PageContainer>

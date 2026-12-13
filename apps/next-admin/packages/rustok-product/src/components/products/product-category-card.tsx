@@ -81,8 +81,7 @@ export function ProductCategoryCard({
       .filter((category) => category.kind === 'structural')
       .map((category) => ({
         id: category.id,
-        label:
-          labelById.get(category.id) ?? (category.name || category.code)
+        label: labelById.get(category.id) ?? (category.name || category.code)
       }));
     if (
       selectedCategoryId &&
@@ -92,8 +91,7 @@ export function ProductCategoryCard({
         (category) => category.id === selectedCategoryId
       );
       if (legacy) {
-        const label =
-          labelById.get(legacy.id) ?? (legacy.name || legacy.code);
+        const label = labelById.get(legacy.id) ?? (legacy.name || legacy.code);
         structural.push({
           id: legacy.id,
           label: `${label} (${legacy.kind} — not selectable as primary)`

@@ -1,9 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { requireOwnerResult, requireOwnerWriteConfirmation } from '../../../src/shared/api/owner-write-confirmation.ts';
+import {
+  requireOwnerResult,
+  requireOwnerWriteConfirmation
+} from '../../../src/shared/api/owner-write-confirmation.ts';
 
 test('schema writes require an explicit positive owner acknowledgement', () => {
-  assert.equal(requireOwnerWriteConfirmation(true, 'Product schema write'), true);
+  assert.equal(
+    requireOwnerWriteConfirmation(true, 'Product schema write'),
+    true
+  );
   for (const value of [false, null, undefined]) {
     assert.throws(
       () => requireOwnerWriteConfirmation(value, 'Product schema write'),

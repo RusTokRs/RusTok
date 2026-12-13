@@ -601,11 +601,23 @@ test('browser lifecycle SDK forwards the frozen scope and rejects another actor 
       return { updateProductAttributeDefinition: decision(original.input) };
     }
   };
-  assert.equal((await api.updateAttributeDefinition(opts, original, id(8))).status, 'confirmed');
+  assert.equal(
+    (await api.updateAttributeDefinition(opts, original, id(8))).status,
+    'confirmed'
+  );
   assert.equal(calls[0][1].idempotencyKey, id(8));
   assert.equal(calls[0][2], undefined);
   assert.equal(calls[0][4].expectedSessionId, opts.expectedSessionId);
-  assert.equal((await api.updateAttributeDefinition({ ...opts, actorId: id(99) }, original, id(8))).status, 'unknown');
+  assert.equal(
+    (
+      await api.updateAttributeDefinition(
+        { ...opts, actorId: id(99) },
+        original,
+        id(8)
+      )
+    ).status,
+    'unknown'
+  );
   assert.equal(calls.length, 1);
 });
 

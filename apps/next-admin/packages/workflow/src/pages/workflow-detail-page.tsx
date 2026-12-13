@@ -26,7 +26,8 @@ export default function WorkflowDetailPage({ id }: { id: string }) {
     return { workflow, executions, versions };
   }, [id, opts]);
   const { result } = useAdminQuery(load);
-  if (result.status === 'loading') return <p role='status'>Loading workflow…</p>;
+  if (result.status === 'loading')
+    return <p role='status'>Loading workflow…</p>;
   if (result.status === 'error') return <p role='alert'>{result.message}</p>;
   const details = result.data;
 

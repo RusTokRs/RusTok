@@ -106,7 +106,10 @@ test('getEmailSettings parses valid JSON, merges with defaults, and propagates a
     assert.match(query, /platformSettings/);
     assert.deepEqual(vars, { category: 'email' });
     assert.equal(bearer, undefined);
-    assert.equal(options.expectedSessionId, '11111111-1111-4111-8111-111111111111');
+    assert.equal(
+      options.expectedSessionId,
+      '11111111-1111-4111-8111-111111111111'
+    );
     assert.equal(tenant, 'tenant-slug');
     return {
       platformSettings: {
@@ -183,7 +186,10 @@ test('updateEmailSettings serializes payload and returns merged settings', async
   const updated = await api.updateEmailSettings(
     { enabled: true, from: 'admin@rustok.io', smtpHost: 'smtp.rustok.io' },
     8,
-    { expectedSessionId: '11111111-1111-4111-8111-111111111111', tenantSlug: 'tenant-prod' }
+    {
+      expectedSessionId: '11111111-1111-4111-8111-111111111111',
+      tenantSlug: 'tenant-prod'
+    }
   );
 
   assert.equal(updated.schemaVersion, 9);

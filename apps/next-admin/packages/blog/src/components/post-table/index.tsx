@@ -24,7 +24,12 @@ interface PostTableParams {
   onChanged: () => void;
 }
 
-export function PostTable({ data, pager, gqlOpts, onChanged }: PostTableParams) {
+export function PostTable({
+  data,
+  pager,
+  gqlOpts,
+  onChanged
+}: PostTableParams) {
   const t = useTranslations('blog');
   const columns = useMemo(
     () => createColumns(gqlOpts, t, onChanged),

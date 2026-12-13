@@ -7,6 +7,14 @@ import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-s
 export function AiAdminClient({ section }: Pick<AiAdminPageProps, 'section'>) {
   const { graphqlScope, scope, loading } = useDashboardSessionScope();
   if (loading) return <p role='status'>Loading AI workspace…</p>;
-  if (!graphqlScope) return <p role='alert'>Sign in to open the AI workspace.</p>;
-  return <AiAdminPage key={scope?.key} {...graphqlScope} section={section} graphql={graphqlRequest} />;
+  if (!graphqlScope)
+    return <p role='alert'>Sign in to open the AI workspace.</p>;
+  return (
+    <AiAdminPage
+      key={scope?.key}
+      {...graphqlScope}
+      section={section}
+      graphql={graphqlRequest}
+    />
+  );
 }

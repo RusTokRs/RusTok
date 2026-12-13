@@ -4,7 +4,9 @@
     "paths": {
       "@/*": ["../../src/*"],
       "@iu/StaticGrid": ["../../../../UI/next/components/StaticGrid.tsx"],
-      "@rustok/next-fluent/utils": ["../../node_modules/@rustok/next-fluent/dist/utils.js"],
+      "@rustok/next-fluent/utils": [
+        "../../node_modules/@rustok/next-fluent/dist/utils.js"
+      ],
       "@rustok/ui-grid": ["../../../../packages/rustok-ui-grid/src/index.ts"],
       "react": ["../../node_modules/react"],
       "react/*": ["../../node_modules/react/*"],

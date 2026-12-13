@@ -218,7 +218,11 @@ export function CreateRoleDialog({
             />
           </div>
 
-          {draftBlocked && <p role='status' className='text-sm'>{t('reopen-draft')}</p>}
+          {draftBlocked && (
+            <p role='status' className='text-sm'>
+              {t('reopen-draft')}
+            </p>
+          )}
           <DialogFooter className='border-t pt-3'>
             <Button
               type='button'
@@ -233,7 +237,11 @@ export function CreateRoleDialog({
             >
               {t('btn-cancel')}
             </Button>
-            <Button type='submit' disabled={submitting || writeBlocked} className='text-xs'>
+            <Button
+              type='submit'
+              disabled={submitting || writeBlocked}
+              className='text-xs'
+            >
               {submitting ? t('btn-saving') : t('btn-create')}
             </Button>
           </DialogFooter>

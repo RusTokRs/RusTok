@@ -24,7 +24,11 @@ import { toast } from 'sonner';
 import { roleMutationFailureDetail } from '../api/mutation-error';
 import { useAdminSubmission } from '@/shared/hooks/use-admin-submission';
 import { useAdminQuery } from '@/shared/hooks/use-admin-query';
-import { assignUserRole, listAssignableUserRoles, type AssignUserRolePayload } from '../api/roles';
+import {
+  assignUserRole,
+  listAssignableUserRoles,
+  type AssignUserRolePayload
+} from '../api/roles';
 
 interface AssignRoleDialogProps {
   open: boolean;
@@ -44,8 +48,11 @@ const UUID_REGEX =
 export function AssignRoleDialog(props: AssignRoleDialogProps) {
   if (!props.open) return null;
   const draftKey = JSON.stringify([
-    props.tenantSlug, props.tenantId, props.expectedSessionId,
-    props.defaultUserId, props.defaultRoleId
+    props.tenantSlug,
+    props.tenantId,
+    props.expectedSessionId,
+    props.defaultUserId,
+    props.defaultRoleId
   ]);
   return <AssignRoleForm key={draftKey} {...props} />;
 }
@@ -64,20 +71,38 @@ function AssignRoleForm({
   const t = useTranslations('rbac');
   const [userId, setUserId] = React.useState(defaultUserId);
   const [draftRoleId, setRoleId] = React.useState<string>();
-  const { submitting: isSubmitting, pending, mounted, submit } = useAdminSubmission();
+  const {
+    submitting: isSubmitting,
+    pending,
+    mounted,
+    submit
+  } = useAdminSubmission();
 
   const targetId = userId.trim().toLowerCase();
-  const validUser = UUID_REGEX.test(targetId) && targetId !== '00000000-0000-0000-0000-000000000000';
+  const validUser =
+    UUID_REGEX.test(targetId) &&
+    targetId !== '00000000-0000-0000-0000-000000000000';
   const loadRoles = React.useCallback(
-    () => validUser
-      ? listAssignableUserRoles(targetId, { token, tenantSlug, tenantId, expectedSessionId })
-      : Promise.resolve([]),
+    () =>
+      validUser
+        ? listAssignableUserRoles(targetId, {
+            token,
+            tenantSlug,
+            tenantId,
+            expectedSessionId
+          })
+        : Promise.resolve([]),
     [validUser, targetId, token, tenantSlug, tenantId, expectedSessionId]
   );
-  const { result, reload } = useAdminQuery(loadRoles, { retainResultOnReload: false });
+  const { result, reload } = useAdminQuery(loadRoles, {
+    retainResultOnReload: false
+  });
   const catalogStatus = validUser ? result.status : 'idle';
-  const eligibleRoles = validUser && result.status === 'ready' ? result.data : [];
-  const selectedRole = eligibleRoles.find((role) => role.id === (draftRoleId ?? defaultRoleId));
+  const eligibleRoles =
+    validUser && result.status === 'ready' ? result.data : [];
+  const selectedRole = eligibleRoles.find(
+    (role) => role.id === (draftRoleId ?? defaultRoleId)
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -99,7 +124,11 @@ function AssignRoleForm({
     await submit(async () => {
       try {
         const receipt = await assignUserRole(
-          { userId: targetId, roleId: selectedRole.id, roleSlug: selectedRole.slug },
+          {
+            userId: targetId,
+            roleId: selectedRole.id,
+            roleSlug: selectedRole.slug
+          },
           { token, tenantSlug, tenantId, expectedSessionId }
         );
         if (!mounted.current) return;
@@ -122,7 +151,12 @@ function AssignRoleForm({
   };
 
   return (
-    <Dialog open={open} onOpenChange={(next) => { if (!pending.current) onOpenChange(next); }}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!pending.current) onOpenChange(next);
+      }}
+    >
       <DialogContent className='sm:max-w-[440px]'>
         <form onSubmit={handleSubmit}>
           <DialogHeader>
@@ -152,7 +186,11 @@ function AssignRoleForm({
               <Select
                 value={selectedRole?.id ?? ''}
                 onValueChange={setRoleId}
-                disabled={isSubmitting || catalogStatus !== 'ready' || eligibleRoles.length === 0}
+                disabled={
+                  isSubmitting ||
+                  catalogStatus !== 'ready' ||
+                  eligibleRoles.length === 0
+                }
               >
                 <SelectTrigger id='role-select'>
                   <SelectValue
@@ -171,21 +209,34 @@ function AssignRoleForm({
                 </SelectContent>
               </Select>
               {catalogStatus === 'idle' && (
-                <p className='text-muted-foreground text-xs'>{t('assign.catalog.target')}</p>
+                <p className='text-muted-foreground text-xs'>
+                  {t('assign.catalog.target')}
+                </p>
               )}
               {catalogStatus === 'loading' && (
-                <p role='status' className='text-muted-foreground text-xs'>{t('assign.catalog.loading')}</p>
+                <p role='status' className='text-muted-foreground text-xs'>
+                  {t('assign.catalog.loading')}
+                </p>
               )}
               {catalogStatus === 'error' && (
                 <div className='flex items-center gap-3'>
-                  <p role='alert' className='text-destructive text-xs'>{t('assign.catalog.error')}</p>
-                  <Button type='button' size='sm' variant='outline' onClick={reload}>
+                  <p role='alert' className='text-destructive text-xs'>
+                    {t('assign.catalog.error')}
+                  </p>
+                  <Button
+                    type='button'
+                    size='sm'
+                    variant='outline'
+                    onClick={reload}
+                  >
                     {t('btn-retry')}
                   </Button>
                 </div>
               )}
               {catalogStatus === 'ready' && eligibleRoles.length === 0 && (
-                <p role='status' className='text-muted-foreground text-xs'>{t('assign.catalog.empty')}</p>
+                <p role='status' className='text-muted-foreground text-xs'>
+                  {t('assign.catalog.empty')}
+                </p>
               )}
             </div>
           </div>
@@ -194,12 +245,19 @@ function AssignRoleForm({
             <Button
               type='button'
               variant='outline'
-              onClick={() => { if (!pending.current) onOpenChange(false); }}
+              onClick={() => {
+                if (!pending.current) onOpenChange(false);
+              }}
               disabled={isSubmitting}
             >
               {t('btn-cancel')}
             </Button>
-            <Button type='submit' disabled={isSubmitting || catalogStatus !== 'ready' || !selectedRole}>
+            <Button
+              type='submit'
+              disabled={
+                isSubmitting || catalogStatus !== 'ready' || !selectedRole
+              }
+            >
               {isSubmitting
                 ? t('assign.btn.submitting')
                 : t('assign.btn.submit')}

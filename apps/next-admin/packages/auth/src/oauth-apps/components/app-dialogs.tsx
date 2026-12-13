@@ -76,7 +76,9 @@ function parseGrantedPermissions(
 ): string[] {
   const permissions = normalizeMultiline(grantedPermissionsText);
   if (grantTypes.includes('client_credentials') && permissions.length === 0) {
-    throw new Error('Client credentials require at least one granted permission.');
+    throw new Error(
+      'Client credentials require at least one granted permission.'
+    );
   }
   return permissions;
 }
@@ -105,7 +107,10 @@ function parseCreateInput(
     redirectUris: redirectUris.length > 0 ? redirectUris : undefined,
     scopes,
     grantTypes,
-    grantedPermissions: parseGrantedPermissions(grantTypes, grantedPermissionsText)
+    grantedPermissions: parseGrantedPermissions(
+      grantTypes,
+      grantedPermissionsText
+    )
   };
 }
 
@@ -126,7 +131,10 @@ function parseUpdateInput(
     redirectUris: normalizeMultiline(redirectUrisText),
     scopes: normalizeMultiline(scopesText),
     grantTypes,
-    grantedPermissions: parseGrantedPermissions(grantTypes, grantedPermissionsText)
+    grantedPermissions: parseGrantedPermissions(
+      grantTypes,
+      grantedPermissionsText
+    )
   };
 }
 
@@ -310,13 +318,17 @@ function AppFields({
       </div>
 
       <div className='grid gap-2'>
-        <Label htmlFor='oauth-app-granted-permissions'>Granted Permissions</Label>
+        <Label htmlFor='oauth-app-granted-permissions'>
+          Granted Permissions
+        </Label>
         <Textarea
           id='oauth-app-granted-permissions'
           value={grantedPermissionsText}
           onChange={(event) => onGrantedPermissionsChange(event.target.value)}
           placeholder='One permission per line (resource:action)'
-          required={normalizeMultiline(grantTypesText).includes('client_credentials')}
+          required={normalizeMultiline(grantTypesText).includes(
+            'client_credentials'
+          )}
           rows={3}
         />
         <p className='text-muted-foreground text-sm'>
@@ -742,7 +754,6 @@ export function RevokeAppDialog({
   };
 
   const handleRevoke = async () => {
-
     setLoading(true);
     setError(null);
 

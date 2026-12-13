@@ -1,7 +1,11 @@
 'use client';
 
 import { useCallback } from 'react';
-import { useFormatter, useLocale, useTranslations } from '@rustok/next-fluent/client';
+import {
+  useFormatter,
+  useLocale,
+  useTranslations
+} from '@rustok/next-fluent/client';
 import { useAdminQuery } from '@/shared/hooks/use-admin-query';
 import { getPost } from '../api/posts';
 import { Badge } from '@/components/ui/badge';

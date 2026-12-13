@@ -4,7 +4,10 @@ import { readFileSync } from 'node:fs';
 
 const index = readFileSync(new URL('./index.ts', import.meta.url), 'utf8');
 const filters = readFileSync(
-  new URL('./components/products/product-table/product-catalog-filters.tsx', import.meta.url),
+  new URL(
+    './components/products/product-table/product-catalog-filters.tsx',
+    import.meta.url
+  ),
   'utf8'
 );
 const page = readFileSync(
@@ -29,7 +32,9 @@ test('attribute search options require filterable Product or Both scope', () => 
 
 test('facet counts share non-pagination catalog filters', () => {
   const facetFunction =
-    index.match(/export async function listAdminCatalogFacets[\s\S]*?\n\}/)?.[0] ?? '';
+    index.match(
+      /export async function listAdminCatalogFacets[\s\S]*?\n\}/
+    )?.[0] ?? '';
   assert.match(facetFunction, /vendor: filter\.vendor/);
   assert.match(facetFunction, /categoryId: filter\.categoryId/);
   assert.match(facetFunction, /attributeFilters:/);
@@ -42,7 +47,10 @@ test('facet navigation resets the page and preserves page size and other filters
   assert.match(filters, /query\.set\('perPage', String\(perPage\)\)/);
 });
 
-const catalog = readFileSync(new URL('./pages/product-catalog.tsx', import.meta.url), 'utf8');
+const catalog = readFileSync(
+  new URL('./pages/product-catalog.tsx', import.meta.url),
+  'utf8'
+);
 
 test('the catalog loads category options, attribute options, and facets', () => {
   assert.match(catalog, /listCatalogCategorySearchOptions/);

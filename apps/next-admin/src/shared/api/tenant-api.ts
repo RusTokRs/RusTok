@@ -15,10 +15,12 @@ export async function fetchCurrentTenant(
   tenantSlug: string
 ): Promise<Tenant | null> {
   try {
-    const data = await graphqlRequest<
+    const data = await graphqlRequest<undefined, CurrentTenantResponse>(
+      CURRENT_TENANT_QUERY,
       undefined,
-      CurrentTenantResponse
-    >(CURRENT_TENANT_QUERY, undefined, token, tenantSlug);
+      token,
+      tenantSlug
+    );
     return data.currentTenant;
   } catch {
     return null;

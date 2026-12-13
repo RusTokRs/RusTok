@@ -5,7 +5,11 @@ import { adminSignInHref } from '@/shared/api/auth-session';
 import { Alert, AlertDescription, AlertTitle } from '@/shared/ui/shadcn/alert';
 import { Button } from '@/shared/ui/shadcn/button';
 
-export function DashboardSignInRequired({ sessionChanged = false }: { sessionChanged?: boolean }) {
+export function DashboardSignInRequired({
+  sessionChanged = false
+}: {
+  sessionChanged?: boolean;
+}) {
   const t = useTranslations('auth');
 
   function continueInNewDocument() {
@@ -21,12 +25,18 @@ export function DashboardSignInRequired({ sessionChanged = false }: { sessionCha
   }
 
   return (
-    <div className="mx-auto w-full max-w-lg space-y-4 p-6">
+    <div className='mx-auto w-full max-w-lg space-y-4 p-6'>
       <Alert>
-        <AlertTitle>{t(sessionChanged ? 'sessionChangedTitle' : 'resumeTitle')}</AlertTitle>
-        <AlertDescription>{t(sessionChanged ? 'sessionChangedDescription' : 'resumeDescription')}</AlertDescription>
+        <AlertTitle>
+          {t(sessionChanged ? 'sessionChangedTitle' : 'resumeTitle')}
+        </AlertTitle>
+        <AlertDescription>
+          {t(
+            sessionChanged ? 'sessionChangedDescription' : 'resumeDescription'
+          )}
+        </AlertDescription>
       </Alert>
-      <Button type="button" onClick={continueInNewDocument}>
+      <Button type='button' onClick={continueInNewDocument}>
         {t(sessionChanged ? 'sessionChangedAction' : 'resumeAction')}
       </Button>
     </div>

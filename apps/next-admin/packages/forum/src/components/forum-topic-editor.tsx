@@ -56,17 +56,25 @@ const formSchema = z.object({
 
 type FormValues = z.infer<typeof formSchema>;
 
-type HistoricalPreviewState = { kind: 'loading' | 'unavailable' } |
-  { kind: 'ready'; snapshot: ForumHistoricalQuote } | null;
+type HistoricalPreviewState =
+  | { kind: 'loading' | 'unavailable' }
+  | { kind: 'ready'; snapshot: ForumHistoricalQuote }
+  | null;
 
-function HistoricalQuotePreview({ reference, gqlOpts }: {
+function HistoricalQuotePreview({
+  reference,
+  gqlOpts
+}: {
   reference: ForumSavedQuoteReference;
   gqlOpts: GqlOpts;
 }) {
   const [state, setState] = useState<HistoricalPreviewState>(null);
   const generation = useRef(0);
   useEffect(() => {
-    const clear = () => { generation.current += 1; setState(null); };
+    const clear = () => {
+      generation.current += 1;
+      setState(null);
+    };
     window.addEventListener('blur', clear);
     document.addEventListener('visibilitychange', clear);
     return () => {
@@ -87,7 +95,9 @@ function HistoricalQuotePreview({ reference, gqlOpts }: {
       const result = await fetchForumHistoricalQuote(reference, gqlOpts);
       const snapshot = verifiedHistoricalQuote(reference, result);
       if (request === generation.current) {
-        setState(snapshot ? { kind: 'ready', snapshot } : { kind: 'unavailable' });
+        setState(
+          snapshot ? { kind: 'ready', snapshot } : { kind: 'unavailable' }
+        );
       }
     } catch {
       if (request === generation.current) setState({ kind: 'unavailable' });
@@ -96,16 +106,37 @@ function HistoricalQuotePreview({ reference, gqlOpts }: {
 
   return (
     <div className='space-y-2'>
-      <Button type='button' variant='outline' size='sm' aria-expanded={state !== null}
-        onClick={() => void toggle()}>
+      <Button
+        type='button'
+        variant='outline'
+        size='sm'
+        aria-expanded={state !== null}
+        onClick={() => void toggle()}
+      >
         {state === null ? 'Open historical quote' : 'Close historical quote'}
       </Button>
-      {state?.kind === 'loading' && <p role='status' className='text-xs text-muted-foreground'>Loading historical quote…</p>}
-      {state?.kind === 'unavailable' && <p role='status' className='text-xs text-muted-foreground'>Historical quote unavailable.</p>}
+      {state?.kind === 'loading' && (
+        <p role='status' className='text-muted-foreground text-xs'>
+          Loading historical quote…
+        </p>
+      )}
+      {state?.kind === 'unavailable' && (
+        <p role='status' className='text-muted-foreground text-xs'>
+          Historical quote unavailable.
+        </p>
+      )}
       {state?.kind === 'ready' && (
-        <div className='rounded-md border p-3 text-sm' lang={state.snapshot.locale} dir='auto'>
-          {state.snapshot.title !== null && <p className='font-semibold'>{state.snapshot.title}</p>}
-          <p className='whitespace-pre-wrap break-words'>{state.snapshot.contentPlainText}</p>
+        <div
+          className='rounded-md border p-3 text-sm'
+          lang={state.snapshot.locale}
+          dir='auto'
+        >
+          {state.snapshot.title !== null && (
+            <p className='font-semibold'>{state.snapshot.title}</p>
+          )}
+          <p className='break-words whitespace-pre-wrap'>
+            {state.snapshot.contentPlainText}
+          </p>
         </div>
       )}
     </div>
@@ -126,7 +157,11 @@ export function ForumTopicEditor({
   const router = useRouter();
   const hostLocale = useLocale();
   const [seed, setSeed] = useState(() =>
-    topicEditorSeed(initialData, initialData?.requestedLocale ?? hostLocale, categories[0]?.id ?? '')
+    topicEditorSeed(
+      initialData,
+      initialData?.requestedLocale ?? hostLocale,
+      categories[0]?.id ?? ''
+    )
   );
   const [body, setBody] = useState<RichTextDocument>(seed.body);
   const [removedQuoteIds, setRemovedQuoteIds] = useState<string[]>([]);
@@ -136,7 +171,9 @@ export function ForumTopicEditor({
   const [switchingLocale, setSwitchingLocale] = useState(false);
   useEffect(() => {
     mountedRef.current = true;
-    return () => { mountedRef.current = false; };
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
 
   function updateBody(document: RichTextDocument) {
@@ -157,7 +194,8 @@ export function ForumTopicEditor({
   const contentLocale = seed.fields.locale;
   const isEditing = initialData !== null;
   const pendingLocale = topicContentLocale(localeCandidate) !== contentLocale;
-  const editorBusy = switchingLocale || moderationBusy || form.formState.isSubmitting;
+  const editorBusy =
+    switchingLocale || moderationBusy || form.formState.isSubmitting;
 
   async function switchContentLocale() {
     if (operationRef.current || editorBusy || !mountedRef.current) return;
@@ -171,10 +209,19 @@ export function ForumTopicEditor({
       form.setValue('locale', contentLocale);
       return;
     }
-    const dirty = () => topicEditorIsDirty(seed, form.getValues(), documentRef.current, isEditing, removedQuoteIds);
+    const dirty = () =>
+      topicEditorIsDirty(
+        seed,
+        form.getValues(),
+        documentRef.current,
+        isEditing,
+        removedQuoteIds
+      );
     if (dirty()) {
       form.setValue('locale', contentLocale);
-      toast.error('Save or reset unsaved changes before switching content locale.');
+      toast.error(
+        'Save or reset unsaved changes before switching content locale.'
+      );
       return;
     }
     operationRef.current = true;
@@ -188,8 +235,15 @@ export function ForumTopicEditor({
         throw new Error('Forum topic is unavailable.');
       }
       // A late rich-text frame change must not be discarded by the read.
-      if (dirty()) throw new Error('Save or reset unsaved changes before switching content locale.');
-      const next = topicEditorSeed(detail, requested, form.getValues('categoryId'));
+      if (dirty())
+        throw new Error(
+          'Save or reset unsaved changes before switching content locale.'
+        );
+      const next = topicEditorSeed(
+        detail,
+        requested,
+        form.getValues('categoryId')
+      );
       setSeed(next);
       setRemovedQuoteIds([]);
       form.reset(next.fields);
@@ -197,7 +251,11 @@ export function ForumTopicEditor({
     } catch (error) {
       if (!mountedRef.current) return;
       form.setValue('locale', contentLocale);
-      toast.error(error instanceof Error ? error.message : 'Failed to switch content locale.');
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : 'Failed to switch content locale.'
+      );
     } finally {
       operationRef.current = false;
       if (mountedRef.current) setSwitchingLocale(false);
@@ -205,7 +263,13 @@ export function ForumTopicEditor({
   }
 
   async function handleTogglePin() {
-    if (!initialData || operationRef.current || editorBusy || !mountedRef.current) return;
+    if (
+      !initialData ||
+      operationRef.current ||
+      editorBusy ||
+      !mountedRef.current
+    )
+      return;
     operationRef.current = true;
     setModerationBusy(true);
     try {
@@ -224,7 +288,13 @@ export function ForumTopicEditor({
   }
 
   async function handleToggleLock() {
-    if (!initialData || operationRef.current || editorBusy || !mountedRef.current) return;
+    if (
+      !initialData ||
+      operationRef.current ||
+      editorBusy ||
+      !mountedRef.current
+    )
+      return;
     operationRef.current = true;
     setModerationBusy(true);
     try {
@@ -243,7 +313,13 @@ export function ForumTopicEditor({
   }
 
   async function handleApproveTopic() {
-    if (!initialData || operationRef.current || editorBusy || !mountedRef.current) return;
+    if (
+      !initialData ||
+      operationRef.current ||
+      editorBusy ||
+      !mountedRef.current
+    )
+      return;
     operationRef.current = true;
     setModerationBusy(true);
     try {
@@ -261,7 +337,13 @@ export function ForumTopicEditor({
   }
 
   async function handleToggleClose() {
-    if (!initialData || operationRef.current || editorBusy || !mountedRef.current) return;
+    if (
+      !initialData ||
+      operationRef.current ||
+      editorBusy ||
+      !mountedRef.current
+    )
+      return;
     operationRef.current = true;
     setModerationBusy(true);
     try {
@@ -286,7 +368,13 @@ export function ForumTopicEditor({
   }
 
   async function handleToggleDelete() {
-    if (!initialData || operationRef.current || editorBusy || !mountedRef.current) return;
+    if (
+      !initialData ||
+      operationRef.current ||
+      editorBusy ||
+      !mountedRef.current
+    )
+      return;
     operationRef.current = true;
     setModerationBusy(true);
     try {
@@ -319,7 +407,9 @@ export function ForumTopicEditor({
     }
     const expectedSourceRevisionId = seed.expectedSourceRevisionId;
     if (initialData && expectedSourceRevisionId === null) {
-      toast.error('The source revision is unavailable. Reopen the topic before saving.');
+      toast.error(
+        'The source revision is unavailable. Reopen the topic before saving.'
+      );
       return;
     }
     const submittedBody = documentRef.current;
@@ -335,30 +425,33 @@ export function ForumTopicEditor({
     const tags = topicEditorTags(values.tags);
     operationRef.current = true;
     try {
-      const topic = initialData && expectedSourceRevisionId !== null
-        ? await updateForumTopic(
-            initialData.id,
-            {
-              locale: contentLocale,
-              expectedSourceRevisionId,
-              removeQuoteRevisionIds: removedQuoteIds.length ? removedQuoteIds : undefined,
-              title: values.title,
-              body: submittedBody,
-              tags: topicEditorTagsPatch(seed, values.tags)
-            },
-            gqlOpts
-          )
-        : await createForumTopic(
-            {
-              locale: contentLocale,
-              categoryId: values.categoryId,
-              title: values.title,
-              slug: values.slug || undefined,
-              body: submittedBody,
-              tags
-            },
-            gqlOpts
-          );
+      const topic =
+        initialData && expectedSourceRevisionId !== null
+          ? await updateForumTopic(
+              initialData.id,
+              {
+                locale: contentLocale,
+                expectedSourceRevisionId,
+                removeQuoteRevisionIds: removedQuoteIds.length
+                  ? removedQuoteIds
+                  : undefined,
+                title: values.title,
+                body: submittedBody,
+                tags: topicEditorTagsPatch(seed, values.tags)
+              },
+              gqlOpts
+            )
+          : await createForumTopic(
+              {
+                locale: contentLocale,
+                categoryId: values.categoryId,
+                title: values.title,
+                slug: values.slug || undefined,
+                body: submittedBody,
+                tags
+              },
+              gqlOpts
+            );
 
       if (!mountedRef.current) return;
       if (initialData) {
@@ -366,7 +459,9 @@ export function ForumTopicEditor({
         setSeed(next);
         setRemovedQuoteIds([]);
         form.reset(next.fields);
-        if (JSON.stringify(documentRef.current) === JSON.stringify(submittedBody)) {
+        if (
+          JSON.stringify(documentRef.current) === JSON.stringify(submittedBody)
+        ) {
           updateBody(next.body);
         }
       } else {
@@ -580,24 +675,56 @@ export function ForumTopicEditor({
           />
 
           {seed.savedQuotes.length > 0 && (
-            <fieldset className='space-y-2 rounded-lg border p-3' disabled={editorBusy || !seed.expectedSourceRevisionId || seed.expectedSourceRevisionId === '0'}>
+            <fieldset
+              className='space-y-2 rounded-lg border p-3'
+              disabled={
+                editorBusy ||
+                !seed.expectedSourceRevisionId ||
+                seed.expectedSourceRevisionId === '0'
+              }
+            >
               <legend className='px-1 text-sm font-medium'>Saved quotes</legend>
-              <p className='text-muted-foreground text-xs'>Select references to remove when you save. Historical revisions are not deleted.</p>
+              <p className='text-muted-foreground text-xs'>
+                Select references to remove when you save. Historical revisions
+                are not deleted.
+              </p>
               {seed.savedQuotes.map((quote) => (
                 <div key={quote.revisionId} className='space-y-2'>
-                <label className='flex items-start gap-2 text-sm'>
-                  <input type='checkbox' className='mt-1' checked={removedQuoteIds.includes(quote.revisionId)}
-                    onChange={() => {
-                      if (!operationRef.current) setRemovedQuoteIds((ids) => toggleTopicQuoteRemoval(seed, ids, quote.revisionId));
-                    }} />
-                  <span className='min-w-0 break-all' dir='auto'>
-                    {quote.targetKind} · {quote.locale} · #{quote.revisionId}
-                  </span>
-                </label>
-                {!editorBusy && !removedQuoteIds.includes(quote.revisionId) && (
-                  <HistoricalQuotePreview key={JSON.stringify([gqlOpts.tenantId, gqlOpts.tenantSlug, gqlOpts.expectedSessionId, initialData?.id, contentLocale, seed.expectedSourceRevisionId, quote.targetKind, quote.targetId, quote.revisionId, quote.locale])}
-                    reference={quote} gqlOpts={gqlOpts} />
-                )}
+                  <label className='flex items-start gap-2 text-sm'>
+                    <input
+                      type='checkbox'
+                      className='mt-1'
+                      checked={removedQuoteIds.includes(quote.revisionId)}
+                      onChange={() => {
+                        if (!operationRef.current)
+                          setRemovedQuoteIds((ids) =>
+                            toggleTopicQuoteRemoval(seed, ids, quote.revisionId)
+                          );
+                      }}
+                    />
+                    <span className='min-w-0 break-all' dir='auto'>
+                      {quote.targetKind} · {quote.locale} · #{quote.revisionId}
+                    </span>
+                  </label>
+                  {!editorBusy &&
+                    !removedQuoteIds.includes(quote.revisionId) && (
+                      <HistoricalQuotePreview
+                        key={JSON.stringify([
+                          gqlOpts.tenantId,
+                          gqlOpts.tenantSlug,
+                          gqlOpts.expectedSessionId,
+                          initialData?.id,
+                          contentLocale,
+                          seed.expectedSourceRevisionId,
+                          quote.targetKind,
+                          quote.targetId,
+                          quote.revisionId,
+                          quote.locale
+                        ])}
+                        reference={quote}
+                        gqlOpts={gqlOpts}
+                      />
+                    )}
                 </div>
               ))}
             </fieldset>
@@ -606,7 +733,8 @@ export function ForumTopicEditor({
           <Button
             type='submit'
             disabled={
-              editorBusy || pendingLocale ||
+              editorBusy ||
+              pendingLocale ||
               (!isEditing && categories.length === 0)
             }
           >

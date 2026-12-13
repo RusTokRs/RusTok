@@ -67,7 +67,8 @@ export default function DesignSystemPage() {
   const [saveSuccess, setSaveSuccess] = React.useState(false);
 
   // RichText Sandbox state
-  const [rtProfile, setRtProfile] = React.useState<RichTextProfileId>('article');
+  const [rtProfile, setRtProfile] =
+    React.useState<RichTextProfileId>('article');
   const [rtLocale, setRtLocale] = React.useState('en');
   const [rtDisabled, setRtDisabled] = React.useState(false);
   const [rtDoc, setRtDoc] = React.useState<RichTextDocument>(() =>
@@ -591,19 +592,24 @@ export default function DesignSystemPage() {
               <div>
                 <CardTitle className='text-base'>Interactive Editor</CardTitle>
                 <CardDescription>
-                  Sandboxed iframe editor communicating via MessageChannel with heartbeat and autosave.
+                  Sandboxed iframe editor communicating via MessageChannel with
+                  heartbeat and autosave.
                 </CardDescription>
               </div>
               <div className='flex flex-wrap items-center gap-3'>
                 <div className='flex items-center gap-1.5'>
-                  <span className='text-muted-foreground text-xs font-medium'>Profile:</span>
-                  {(['article', 'discussion', 'comment'] as RichTextProfileId[]).map((p) => (
+                  <span className='text-muted-foreground text-xs font-medium'>
+                    Profile:
+                  </span>
+                  {(
+                    ['article', 'discussion', 'comment'] as RichTextProfileId[]
+                  ).map((p) => (
                     <Button
                       key={p}
                       variant={rtProfile === p ? 'default' : 'outline'}
                       size='sm'
                       onClick={() => setRtProfile(p)}
-                      className='capitalize h-7 px-2.5 text-xs'
+                      className='h-7 px-2.5 text-xs capitalize'
                     >
                       {p}
                     </Button>
@@ -611,21 +617,23 @@ export default function DesignSystemPage() {
                 </div>
                 <Separator orientation='vertical' className='h-4' />
                 <div className='flex items-center gap-1.5'>
-                  <span className='text-muted-foreground text-xs font-medium'>Locale:</span>
+                  <span className='text-muted-foreground text-xs font-medium'>
+                    Locale:
+                  </span>
                   {['en', 'ru'].map((loc) => (
                     <Button
                       key={loc}
                       variant={rtLocale === loc ? 'default' : 'outline'}
                       size='sm'
                       onClick={() => setRtLocale(loc)}
-                      className='uppercase h-7 px-2.5 text-xs'
+                      className='h-7 px-2.5 text-xs uppercase'
                     >
                       {loc}
                     </Button>
                   ))}
                 </div>
                 <Separator orientation='vertical' className='h-4' />
-                <label className='flex items-center gap-1.5 text-xs font-medium cursor-pointer'>
+                <label className='flex cursor-pointer items-center gap-1.5 text-xs font-medium'>
                   <Switch
                     checked={rtDisabled}
                     onCheckedChange={setRtDisabled}
@@ -636,7 +644,7 @@ export default function DesignSystemPage() {
             </div>
           </CardHeader>
           <CardContent className='space-y-4'>
-            <div className='rounded-md border p-4 bg-background'>
+            <div className='bg-background rounded-md border p-4'>
               <RichTextEditor
                 label={`RichText Document (${rtProfile})`}
                 value={rtDoc}
@@ -646,9 +654,11 @@ export default function DesignSystemPage() {
                 onChange={setRtDoc}
               />
             </div>
-            <div className='rounded-md bg-muted/50 p-3'>
-              <div className='text-xs font-medium text-muted-foreground mb-1'>Document JSON State:</div>
-              <pre className='text-[10px] font-mono overflow-auto max-h-36 p-2 bg-background rounded border text-foreground'>
+            <div className='bg-muted/50 rounded-md p-3'>
+              <div className='text-muted-foreground mb-1 text-xs font-medium'>
+                Document JSON State:
+              </div>
+              <pre className='bg-background text-foreground max-h-36 overflow-auto rounded border p-2 font-mono text-[10px]'>
                 {JSON.stringify(rtDoc, null, 2)}
               </pre>
             </div>

@@ -42,11 +42,7 @@ const { handlers, signIn, auth } = NextAuth({
       },
       authorize: async (credentials, request) => {
         const rawAction = asString(credentials?.action);
-        if (
-          rawAction &&
-          rawAction !== 'login' &&
-          rawAction !== 'register'
-        ) {
+        if (rawAction && rawAction !== 'login' && rawAction !== 'register') {
           return null;
         }
 
@@ -58,12 +54,12 @@ const { handlers, signIn, auth } = NextAuth({
 
         if (!email || !password || !tenantSlug) return null;
         const attempt = credentials?.credentialAttemptId;
-        if (attempt !== undefined && !isCanonicalSessionId(attempt)) return null;
+        if (attempt !== undefined && !isCanonicalSessionId(attempt))
+          return null;
         const credentialAttemptId = attempt ?? null;
 
-        let issued: Awaited<
-          ReturnType<typeof createRustokSession>
-        > | null = null;
+        let issued: Awaited<ReturnType<typeof createRustokSession>> | null =
+          null;
 
         try {
           issued = await createRustokSession({
@@ -102,14 +98,23 @@ const { handlers, signIn, auth } = NextAuth({
             credentialAttemptId
           };
         } catch (error) {
-          if (!issued && error instanceof RustokSessionError && error.outcome === 'rejected') {
+          if (
+            !issued &&
+            error instanceof RustokSessionError &&
+            error.outcome === 'rejected'
+          ) {
             if (error.status === 429) throw new CredentialRateLimited();
             return null;
           }
 
           if (issued) {
             try {
-              await revokeRustokSession(issued.refreshCredential, tenantSlug, issued.sessionId, issued.tenantId);
+              await revokeRustokSession(
+                issued.refreshCredential,
+                tenantSlug,
+                issued.sessionId,
+                issued.tenantId
+              );
             } catch {
               console.warn(
                 'Rustok session cleanup failed after credential establishment'
@@ -129,35 +134,48 @@ const { handlers, signIn, auth } = NextAuth({
     jwt({ token, user }) {
       if (user) {
         token.id = user.id ?? '';
-        token.credentialAttemptId = isCanonicalSessionId(user.credentialAttemptId)
-          ? user.credentialAttemptId : null;
+        token.credentialAttemptId = isCanonicalSessionId(
+          user.credentialAttemptId
+        )
+          ? user.credentialAttemptId
+          : null;
         token.role = String(user.role ?? '');
         token.status = String(user.status ?? '');
-        token.emailVerificationRequired = user.emailVerificationRequired === true;
+        token.emailVerificationRequired =
+          user.emailVerificationRequired === true;
         token.tenantSlug =
           typeof user.tenantSlug === 'string' ? user.tenantSlug : null;
         token.tenantId =
           typeof user.tenantId === 'string' ? user.tenantId : null;
-        token.rustokSessionId = typeof user.rustokSessionId === 'string' ? user.rustokSessionId : null;
+        token.rustokSessionId =
+          typeof user.rustokSessionId === 'string'
+            ? user.rustokSessionId
+            : null;
       }
 
       return token;
     },
     session({ session, token }) {
       session.user.id = String(token.id ?? '');
-      session.user.credentialAttemptId = isCanonicalSessionId(token.credentialAttemptId)
-        ? token.credentialAttemptId : null;
+      session.user.credentialAttemptId = isCanonicalSessionId(
+        token.credentialAttemptId
+      )
+        ? token.credentialAttemptId
+        : null;
       session.user.role = String(token.role ?? '');
       session.user.status = String(token.status ?? '');
       // A legacy JWT without an explicit verification claim must not be
       // promoted to a verified session. Require a fresh credential sign-in.
-      session.user.emailVerificationRequired = token.emailVerificationRequired !== false;
+      session.user.emailVerificationRequired =
+        token.emailVerificationRequired !== false;
       session.user.tenantSlug =
         typeof token.tenantSlug === 'string' ? token.tenantSlug : null;
       session.user.tenantId =
         typeof token.tenantId === 'string' ? token.tenantId : null;
       session.user.rustokSessionId =
-        typeof token.rustokSessionId === 'string' ? token.rustokSessionId : null;
+        typeof token.rustokSessionId === 'string'
+          ? token.rustokSessionId
+          : null;
       if (typeof token.name === 'string') {
         session.user.name = token.name;
       }
@@ -179,16 +197,21 @@ export async function confirmedSignOut(request: Request): Promise<Response> {
   return handleConfirmedLogout(request, {
     async readIdentity() {
       const session = await auth();
-      return session?.user ? {
-        sessionId: session.user.rustokSessionId,
-        tenantId: session.user.tenantId,
-        tenantSlug: session.user.tenantSlug
-      } : null;
+      return session?.user
+        ? {
+            sessionId: session.user.rustokSessionId,
+            tenantId: session.user.tenantId,
+            tenantSlug: session.user.tenantSlug
+          }
+        : null;
     },
     readCookies: readRustokSessionCookies,
     revoke: revokeRustokSession,
     async prepareCookieCleanup() {
-      const authJsExpirations = await prepareAuthJsLogoutCookies(request, handlers);
+      const authJsExpirations = await prepareAuthJsLogoutCookies(
+        request,
+        handlers
+      );
       return [...authJsExpirations, ...prepareRustokLogoutCookies()];
     }
   });

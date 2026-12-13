@@ -118,9 +118,7 @@ test('catalog list renders the seeded product row', async ({ browser }) => {
   }
 });
 
-test('catalog title search narrows the product table', async ({
-  browser
-}) => {
+test('catalog title search narrows the product table', async ({ browser }) => {
   const { page, close } = await authenticatedAdminPage(browser);
   try {
     const fragment = seededTitle.slice(0, Math.min(4, seededTitle.length));
@@ -136,9 +134,7 @@ test('catalog title search narrows the product table', async ({
     await page.goto(
       `${baseUrl}/dashboard/product?title=${encodeURIComponent(missTerm)}`
     );
-    await expect(
-      page.getByText(seededTitle, { exact: false })
-    ).toHaveCount(0);
+    await expect(page.getByText(seededTitle, { exact: false })).toHaveCount(0);
   } finally {
     await close();
   }
@@ -166,7 +162,9 @@ test('product editor renders pricing, variants, and media sections', async ({
     ).toBeVisible();
 
     if (seededSku) {
-      await expect(page.getByText(seededSku, { exact: true }).first()).toBeVisible();
+      await expect(
+        page.getByText(seededSku, { exact: true }).first()
+      ).toBeVisible();
     }
   } finally {
     await close();

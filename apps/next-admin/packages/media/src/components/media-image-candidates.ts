@@ -14,11 +14,17 @@ type MediaImageCandidate = {
 /** Listing is only a selection hint. The receiving owner validates assignments. */
 export function mediaImageCandidates<T extends MediaImageCandidate>(
   items: readonly T[],
-  tenantId: string,
+  tenantId: string
 ): T[] {
   return items.filter((item) => {
-    if (!item || typeof item.id !== 'string' || typeof item.tenantId !== 'string' ||
-      typeof item.publicUrl !== 'string' || typeof item.mimeType !== 'string') return false;
+    if (
+      !item ||
+      typeof item.id !== 'string' ||
+      typeof item.tenantId !== 'string' ||
+      typeof item.publicUrl !== 'string' ||
+      typeof item.mimeType !== 'string'
+    )
+      return false;
     const url = item.publicUrl;
     return (
       item.tenantId.toLowerCase() === tenantId.toLowerCase() &&
@@ -30,11 +36,15 @@ export function mediaImageCandidates<T extends MediaImageCandidate>(
   });
 }
 
-
 /** Owner delivery URLs only; empty/private keys and unsafe schemes are not links. */
 export function isMediaPublicUrl(url: string): boolean {
-  if (typeof url !== 'string' || !url || /[\s\\]/.test(url) ||
-    Array.from(url).some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)) return false;
+  if (
+    typeof url !== 'string' ||
+    !url ||
+    /[\s\\]/.test(url) ||
+    Array.from(url).some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)
+  )
+    return false;
   if (url.startsWith('/')) return !url.startsWith('//');
   if (!/^https?:\/\//.test(url)) return false;
   try {

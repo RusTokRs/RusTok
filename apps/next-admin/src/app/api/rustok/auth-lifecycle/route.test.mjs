@@ -26,18 +26,17 @@ function lifecyclePost(fetch) {
     'readBoundedBody',
     'RUSTOK_API_BASE_URL',
     'fetch'
-  ])(
-    isSameOriginRequest,
-    (request) => request.text(),
-    api,
-    fetch
-  );
+  ])(isSameOriginRequest, (request) => request.text(), api, fetch);
 }
 
 async function confirm(ownerResponse, operation = 'reset') {
   const calls = [];
   const post = lifecyclePost(async (url, init) => {
-    calls.push({ url, headers: new Headers(init.headers), body: JSON.parse(init.body) });
+    calls.push({
+      url,
+      headers: new Headers(init.headers),
+      body: JSON.parse(init.body)
+    });
     return ownerResponse();
   });
 
@@ -58,9 +57,18 @@ async function confirm(ownerResponse, operation = 'reset') {
     if (operation === 'verify') {
       await confirmEmailVerification('demo', 'synthetic-token');
     } else if (operation === 'invite') {
-      await acceptInvite('demo', 'synthetic-token', 'synthetic-password', ' Invited Person ');
+      await acceptInvite(
+        'demo',
+        'synthetic-token',
+        'synthetic-password',
+        ' Invited Person '
+      );
     } else {
-      await confirmPasswordReset('demo', 'synthetic-token', 'synthetic-password');
+      await confirmPasswordReset(
+        'demo',
+        'synthetic-token',
+        'synthetic-password'
+      );
     }
   } catch (caught) {
     error = caught;
@@ -69,8 +77,12 @@ async function confirm(ownerResponse, operation = 'reset') {
   }
 
   assert.equal(calls.length, 1, 'not automatically replayed');
-  assert.equal(calls[0].url, api + '/api/auth/' +
-    (operation === 'invite' ? 'invite/accept' : operation + '/confirm'));
+  assert.equal(
+    calls[0].url,
+    api +
+      '/api/auth/' +
+      (operation === 'invite' ? 'invite/accept' : operation + '/confirm')
+  );
   assert.equal(calls[0].headers.get('cookie'), null);
   assert.equal(gateway.headers.get('cache-control'), 'no-store');
   assert.deepEqual(gateway.headers.getSetCookie(), []);
@@ -152,7 +164,10 @@ test('public lifecycle operations require an exact HTTP 200 acknowledgement', as
     { action: 'request-password-reset', email: 'person@example.test' }
   ];
   for (const operation of operations) {
-    for (const [ownerStatus, expectedStatus] of [[200, 200], [202, 502]]) {
+    for (const [ownerStatus, expectedStatus] of [
+      [200, 200],
+      [202, 502]
+    ]) {
       const post = lifecyclePost(async () =>
         Response.json({ status: 'ok' }, { status: ownerStatus })
       );
@@ -175,20 +190,24 @@ test('public lifecycle operations require an exact HTTP 200 acknowledgement', as
   }
 });
 
-
 test('password reset exposes terminal token rejection and retryable rate limits separately', async () => {
-  for (const [status, reason] of [[401, 'unusable-token'], [429, 'rate-limited']]) {
+  for (const [status, reason] of [
+    [401, 'unusable-token'],
+    [429, 'rate-limited']
+  ]) {
     const { error } = await confirm(() => Response.json({}, { status }));
     assert.ok(error instanceof AuthConfirmationRejectedError);
     assert.equal(error.reason, reason);
   }
 });
 
-
 test('verification confirms only an exact owner acknowledgement', async () => {
   const ok = await confirm(() => Response.json({ status: 'ok' }), 'verify');
   assert.equal(ok.error, undefined);
-  const rejected = await confirm(() => new Response(null, { status: 401 }), 'verify');
+  const rejected = await confirm(
+    () => new Response(null, { status: 401 }),
+    'verify'
+  );
   assert.ok(rejected.error instanceof AuthConfirmationRejectedError);
   assert.equal(rejected.error.reason, 'unusable-token');
 
@@ -198,7 +217,9 @@ test('verification confirms only an exact owner acknowledgement', async () => {
     () => new Response(null, { status: 499 }),
     () => new Response(null, { status: 503 }),
     () => Response.json({ status: 'pending' }),
-    () => { throw new Error('connection lost'); }
+    () => {
+      throw new Error('connection lost');
+    }
   ]) {
     const { gateway, error } = await confirm(owner, 'verify');
     assert.ok(error instanceof AuthConfirmationUnconfirmedError);
@@ -210,17 +231,28 @@ test('verification confirms only an exact owner acknowledgement', async () => {
 });
 
 test('invite acceptance projects only a positive receipt, never credentials or role data', async () => {
-  const { gateway, error, calls } = await confirm(() => Response.json({
-    status: 'ok', email: 'invited@example.test', role: 'member'
-  }, {
-    headers: { 'set-cookie': 'owner-cookie=not-for-the-browser' }
-  }), 'invite');
+  const { gateway, error, calls } = await confirm(
+    () =>
+      Response.json(
+        {
+          status: 'ok',
+          email: 'invited@example.test',
+          role: 'member'
+        },
+        {
+          headers: { 'set-cookie': 'owner-cookie=not-for-the-browser' }
+        }
+      ),
+    'invite'
+  );
   assert.equal(error, undefined);
   assert.equal(gateway.status, 200);
   assert.deepEqual(await gateway.json(), { status: 'ok' });
   assert.equal(calls[0].headers.get('authorization'), null);
   assert.deepEqual(calls[0].body, {
-    token: 'synthetic-token', password: 'synthetic-password', name: 'Invited Person'
+    token: 'synthetic-token',
+    password: 'synthetic-password',
+    name: 'Invited Person'
   });
 });
 
@@ -228,21 +260,35 @@ test('missing, incomplete or lost invite receipts do not confirm or replay accep
   for (const owner of [
     () => Response.json({ status: 'ok' }),
     () => Response.json({ status: 'ok', email: '  ' }),
-    () => Response.json({ status: 'ok', email: 'invited@example.test' }, { status: 202 }),
+    () =>
+      Response.json(
+        { status: 'ok', email: 'invited@example.test' },
+        { status: 202 }
+      ),
     () => new Response(null, { status: 499 }),
-    () => { throw new TypeError('connection closed'); }
+    () => {
+      throw new TypeError('connection closed');
+    }
   ]) {
     const { gateway, error } = await confirm(owner, 'invite');
     assert.ok(error instanceof AuthConfirmationUnconfirmedError);
     assert.deepEqual(await gateway.json(), {
-      status: 'unconfirmed', code: 'INVITE_ACCEPTANCE_UNCONFIRMED'
+      status: 'unconfirmed',
+      code: 'INVITE_ACCEPTANCE_UNCONFIRMED'
     });
   }
 });
 
 test('an unusable invite is distinct from input or quota rejection', async () => {
-  for (const [status, reason] of [[401, 'unusable-token'], [422, 'input'], [429, 'rate-limited']]) {
-    const { error } = await confirm(() => new Response(null, { status }), 'invite');
+  for (const [status, reason] of [
+    [401, 'unusable-token'],
+    [422, 'input'],
+    [429, 'rate-limited']
+  ]) {
+    const { error } = await confirm(
+      () => new Response(null, { status }),
+      'invite'
+    );
     assert.ok(error instanceof AuthConfirmationRejectedError);
     assert.equal(error.reason, reason);
   }

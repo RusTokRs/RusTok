@@ -21,7 +21,8 @@ export function IggyConnectorSettings({
     return getIggyConnectorConfiguration(opts);
   }, [opts]);
   const { result, reload } = useAdminQuery(load);
-  if (result.status === 'loading') return <p role='status'>Loading Iggy connector…</p>;
+  if (result.status === 'loading')
+    return <p role='status'>Loading Iggy connector…</p>;
   if (result.status === 'error') return <p role='alert'>{result.message}</p>;
   if (!opts) return null;
 

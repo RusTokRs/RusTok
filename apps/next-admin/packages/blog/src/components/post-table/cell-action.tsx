@@ -61,7 +61,11 @@ export const CellAction: React.FC<CellActionProps> = (props) => (
   />
 );
 
-const ScopedCellAction: React.FC<CellActionProps> = ({ data, gqlOpts, onChanged }) => {
+const ScopedCellAction: React.FC<CellActionProps> = ({
+  data,
+  gqlOpts,
+  onChanged
+}) => {
   const t = useTranslations('blog');
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState(false);
@@ -232,7 +236,10 @@ const ScopedCellAction: React.FC<CellActionProps> = ({ data, gqlOpts, onChanged 
           {canDelete && (
             <>
               <DropdownMenuSeparator />
-              <DropdownMenuItem disabled={loading} onClick={() => setOpen(true)}>
+              <DropdownMenuItem
+                disabled={loading}
+                onClick={() => setOpen(true)}
+              >
                 <IconTrash className='mr-2 h-4 w-4' />
                 {t('table.delete')}
               </DropdownMenuItem>

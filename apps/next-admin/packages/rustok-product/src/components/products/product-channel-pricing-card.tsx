@@ -43,11 +43,19 @@ export interface ProductChannelPricingCardProps {
   ) => Promise<void>;
   onPreviewDiscount?: (
     variantId: string,
-    input: { currencyCode: string; discountPercent: string; priceListId?: string | null }
+    input: {
+      currencyCode: string;
+      discountPercent: string;
+      priceListId?: string | null;
+    }
   ) => Promise<PricingAdjustmentPreview>;
   onApplyDiscount?: (
     variantId: string,
-    input: { currencyCode: string; discountPercent: string; priceListId?: string | null }
+    input: {
+      currencyCode: string;
+      discountPercent: string;
+      priceListId?: string | null;
+    }
   ) => Promise<void>;
   disabled?: boolean;
 }
@@ -271,7 +279,7 @@ export function ProductChannelPricingCard({
 
         {variantId && (
           <>
-            <div className='grid gap-3 border-border/40 border-t pt-4 md:grid-cols-4'>
+            <div className='border-border/40 grid gap-3 border-t pt-4 md:grid-cols-4'>
               <div className='space-y-1.5'>
                 <Label htmlFor='pricing-currency'>Currency</Label>
                 <Input
@@ -345,7 +353,7 @@ export function ProductChannelPricingCard({
               </Button>
             </div>
 
-            <div className='grid gap-3 border-border/40 border-t pt-4 md:grid-cols-4'>
+            <div className='border-border/40 grid gap-3 border-t pt-4 md:grid-cols-4'>
               <div className='space-y-1.5'>
                 <Label htmlFor='pricing-discount'>Discount %</Label>
                 <Input

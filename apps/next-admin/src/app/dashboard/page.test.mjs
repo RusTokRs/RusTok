@@ -16,14 +16,25 @@ async function dashboard({ enabledModules = [], error, profile = null } = {}) {
   const mocks = {
     'next/link': { default: component },
     react: { default: React, useCallback: (fn) => fn },
-    'next-auth/react': { useSession: () => ({
-      data: { user: { name: 'Old sign-in name', email: 'admin@example.test' } }
-    }) },
+    'next-auth/react': {
+      useSession: () => ({
+        data: {
+          user: { name: 'Old sign-in name', email: 'admin@example.test' }
+        }
+      })
+    },
     '@/entities/user/dashboard-profile': {
       useDashboardProfile: () => ({ observation: { profile } })
     },
     '@/shared/hooks/use-dashboard-session-scope': {
-      useDashboardSessionScope: () => ({ scope: { key: 'key', tenantSlug: 'tenant', tenantId: 'tenant-id', sessionId: 'session-id' } })
+      useDashboardSessionScope: () => ({
+        scope: {
+          key: 'key',
+          tenantSlug: 'tenant',
+          tenantId: 'tenant-id',
+          sessionId: 'session-id'
+        }
+      })
     },
     '@/shared/hooks/use-admin-query': {
       useAdminQuery: (load) => {
@@ -68,10 +79,15 @@ async function dashboard({ enabledModules = [], error, profile = null } = {}) {
     filename: 'page.tsx',
     configFile: false,
     babelrc: false,
-    presets: [[require('next/babel'), {
-      'preset-env': { modules: 'commonjs', targets: { node: 'current' } },
-      'preset-react': { runtime: 'automatic' }
-    }]]
+    presets: [
+      [
+        require('next/babel'),
+        {
+          'preset-env': { modules: 'commonjs', targets: { node: 'current' } },
+          'preset-react': { runtime: 'automatic' }
+        }
+      ]
+    ]
   }).code;
   const loaded = { exports: {} };
   new Function('module', 'exports', 'require', code)(
@@ -106,7 +122,9 @@ function text(element) {
 }
 
 test('dashboard shows overview failures instead of fabricated zero statistics', async () => {
-  const { page, calls } = await dashboard({ error: new Error('data unavailable') });
+  const { page, calls } = await dashboard({
+    error: new Error('data unavailable')
+  });
   const content = text(await page());
   assert.match(content, /Dashboard data is unavailable/);
   assert.match(content, /data unavailable/);
@@ -132,15 +150,20 @@ test('dashboard renders the validated enabled module count', async () => {
   assert.match(content, /blog/);
 });
 
-
 test('dashboard greeting uses the observed profile instead of the sign-in name', async () => {
   const { page } = await dashboard({
     profile: { name: 'Current profile name', email: 'owner@example.test' }
   });
-  assert.equal((await page()).props.pageTitle, 'Welcome back, Current profile name');
+  assert.equal(
+    (await page()).props.pageTitle,
+    'Welcome back, Current profile name'
+  );
 });
 
 test('dashboard falls back to email while the profile has not been observed', async () => {
   const { page } = await dashboard();
-  assert.equal((await page()).props.pageTitle, 'Welcome back, admin@example.test');
+  assert.equal(
+    (await page()).props.pageTitle,
+    'Welcome back, admin@example.test'
+  );
 });

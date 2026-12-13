@@ -672,7 +672,6 @@ test('missing pending storage cannot mint a new caller key on a reloaded browser
   assert.equal(writer.recovery.attempt.key, key);
 });
 
-
 test('the variant lifecycle journal has its own URL intent and retains exact pending mutations', async (t) => {
   const { win, records } = browser(t);
   const variantId = '00000000-0000-4000-8000-000000000123';
@@ -695,7 +694,10 @@ test('the variant lifecycle journal has its own URL intent and retains exact pen
   );
   const writer = new ProductWriteAttempt(journal);
   await writer.execute('variant_update', request, async () => unknown);
-  assert.equal(JSON.parse(records.get(journal.storageKey)).record.phase, 'pending');
+  assert.equal(
+    JSON.parse(records.get(journal.storageKey)).record.phase,
+    'pending'
+  );
   const reloaded = new ProductWriteAttempt(
     browserProductVariantWriteJournal(testScope, productId)
   );

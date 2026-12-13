@@ -116,8 +116,10 @@ test('authentication refusal preserves retry advice without claiming an owner ou
   });
   await assert.rejects(
     executor.graphqlRequest('mutation Test { test }'),
-    (error) => error.code === 'UNAUTHORIZED' &&
-      error.retryable === false && error.outcome === undefined
+    (error) =>
+      error.code === 'UNAUTHORIZED' &&
+      error.retryable === false &&
+      error.outcome === undefined
   );
 });
 

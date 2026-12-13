@@ -31,7 +31,9 @@ type GatewayFailure = {
 };
 
 function rejectGatewaySession(
-  code: string, message: string, status: number,
+  code: string,
+  message: string,
+  status: number,
   retryable = false
 ): { error: GatewayFailure } {
   return { error: { code, message, status, retryable } };
@@ -42,20 +44,41 @@ export async function gatewaySessionHeaders(
   { requireSession = false } = {}
 ): Promise<{ headers: Headers } | { error: GatewayFailure }> {
   const session = await auth();
-  const requestedSessionId = request.headers.get(RUSTOK_EXPECTED_SESSION_ID_HEADER);
+  const requestedSessionId = request.headers.get(
+    RUSTOK_EXPECTED_SESSION_ID_HEADER
+  );
   if (requireSession && requestedSessionId === null) {
-    return rejectGatewaySession('SESSION_LINEAGE_MISMATCH', 'Expected session identity is required.', 409);
+    return rejectGatewaySession(
+      'SESSION_LINEAGE_MISMATCH',
+      'Expected session identity is required.',
+      409
+    );
   }
-  if (!matchesExpectedRustokSession(
-    requestedSessionId,
-    session?.user?.rustokSessionId
-  )) {
-    if (isAdminSessionReplacement(requestedSessionId, session?.user?.rustokSessionId)) {
+  if (
+    !matchesExpectedRustokSession(
+      requestedSessionId,
+      session?.user?.rustokSessionId
+    )
+  ) {
+    if (
+      isAdminSessionReplacement(
+        requestedSessionId,
+        session?.user?.rustokSessionId
+      )
+    ) {
       // A different signed Auth.js projection is evidence that this
       // document is stale, not that its previous owner session was revoked.
-      return rejectGatewaySession(ADMIN_SESSION_REPLACED_CODE, 'The browser session changed. Reload this page.', 409);
+      return rejectGatewaySession(
+        ADMIN_SESSION_REPLACED_CODE,
+        'The browser session changed. Reload this page.',
+        409
+      );
     }
-    return rejectGatewaySession('SESSION_LINEAGE_MISMATCH', 'Session identity does not match. Reopen the operation.', 409);
+    return rejectGatewaySession(
+      'SESSION_LINEAGE_MISMATCH',
+      'Session identity does not match. Reopen the operation.',
+      409
+    );
   }
   const stored = await readRustokSessionCookies();
   if (stored.invalid) {
@@ -73,16 +96,22 @@ export async function gatewaySessionHeaders(
     const tenantSlug = session.user.tenantSlug;
     const tenantId = session.user.tenantId;
     const expectedSessionId = session.user.rustokSessionId;
-    if (!isCanonicalSessionId(expectedSessionId) || !isCanonicalSessionId(tenantId)) {
-      return rejectGatewaySession('UNAUTHORIZED', 'Session identity is unavailable. Sign in again.', 401);
+    if (
+      !isCanonicalSessionId(expectedSessionId) ||
+      !isCanonicalSessionId(tenantId)
+    ) {
+      return rejectGatewaySession(
+        'UNAUTHORIZED',
+        'Session identity is unavailable. Sign in again.',
+        401
+      );
     }
     const requestedTenantSlug = request.headers.get('x-tenant-slug');
     const requestedTenantId = request.headers.get('x-tenant-id');
 
     if (
       !tenantSlug ||
-      (requestedTenantSlug !== null &&
-        requestedTenantSlug !== tenantSlug)
+      (requestedTenantSlug !== null && requestedTenantSlug !== tenantSlug)
     ) {
       return rejectGatewaySession(
         'FORBIDDEN',
@@ -112,8 +141,20 @@ export async function gatewaySessionHeaders(
     }
 
     let accessToken = stored.accessToken;
-    if (accessToken && !matchesRustokDirectSession(accessToken, expectedSessionId, session.user.id, tenantId)) {
-      return rejectGatewaySession('SESSION_LINEAGE_MISMATCH', 'Session identity does not match. Sign in again.', 409);
+    if (
+      accessToken &&
+      !matchesRustokDirectSession(
+        accessToken,
+        expectedSessionId,
+        session.user.id,
+        tenantId
+      )
+    ) {
+      return rejectGatewaySession(
+        'SESSION_LINEAGE_MISMATCH',
+        'Session identity does not match. Sign in again.',
+        409
+      );
     }
     if (!accessToken || isRustokAccessTokenExpiring(accessToken)) {
       if (!stored.refreshCredential) {
@@ -132,10 +173,21 @@ export async function gatewaySessionHeaders(
           tenantId,
           request.headers
         );
-        if (refreshed.user.id !== session.user.id ||
-          !matchesRustokDirectSession(refreshed.accessToken, expectedSessionId, session.user.id, tenantId)) {
+        if (
+          refreshed.user.id !== session.user.id ||
+          !matchesRustokDirectSession(
+            refreshed.accessToken,
+            expectedSessionId,
+            session.user.id,
+            tenantId
+          )
+        ) {
           // Do not attach another subject's credential to this Auth.js identity.
-          return rejectGatewaySession('FORBIDDEN', 'Session identity does not match', 403);
+          return rejectGatewaySession(
+            'FORBIDDEN',
+            'Session identity does not match',
+            403
+          );
         }
         await persistRustokSessionCookies(refreshed);
         accessToken = refreshed.accessToken;
@@ -149,10 +201,7 @@ export async function gatewaySessionHeaders(
             409
           );
         }
-        if (
-          error instanceof RustokSessionError &&
-          error.status === 401
-        ) {
+        if (error instanceof RustokSessionError && error.status === 401) {
           return rejectGatewaySession(
             'UNAUTHORIZED',
             'Rustok session could not be refreshed. Sign in again.',
@@ -160,7 +209,10 @@ export async function gatewaySessionHeaders(
           );
         }
 
-        if (error instanceof RustokSessionError && error.outcome === 'rejected') {
+        if (
+          error instanceof RustokSessionError &&
+          error.outcome === 'rejected'
+        ) {
           return rejectGatewaySession(
             error.status === 429 ? 'RATE_LIMITED' : 'SESSION_REFRESH_REJECTED',
             'Session refresh was rejected; the operation was not forwarded.',
@@ -196,10 +248,7 @@ export async function gatewaySessionHeaders(
     if (tenantSlug) upstreamHeaders.set('x-tenant-slug', tenantSlug);
   }
 
-  for (const name of [
-    'x-rustok-effective-locale',
-    'accept-language'
-  ]) {
+  for (const name of ['x-rustok-effective-locale', 'accept-language']) {
     const value = request.headers.get(name);
     if (value) upstreamHeaders.set(name, value);
   }
@@ -209,7 +258,9 @@ export async function gatewaySessionHeaders(
 
 export const MAX_BODY_BYTES = 1024 * 1024;
 
-export async function readBoundedBody(request: Request): Promise<string | null> {
+export async function readBoundedBody(
+  request: Request
+): Promise<string | null> {
   const bytes = await readBoundedBytes(request, MAX_BODY_BYTES);
   return bytes === null ? null : new TextDecoder().decode(bytes);
 }
@@ -243,4 +294,3 @@ export async function readBoundedBytes(request: Request, limit: number) {
   }
   return bytes;
 }
-

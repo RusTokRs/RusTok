@@ -204,7 +204,9 @@ export function ModuleCard({
           </div>
           {isCore ? (
             <span className='text-muted-foreground text-xs'>
-              {systemModule ? 'Built into the platform manifest' : t('badge.extension')}
+              {systemModule
+                ? 'Built into the platform manifest'
+                : t('badge.extension')}
             </span>
           ) : (
             <div className='flex items-center gap-2'>

@@ -13,11 +13,7 @@ import { Badge } from '@/shared/ui/shadcn/badge';
 import { AdminGraphqlGatewayError } from '@/shared/api/graphql';
 import { isCanonicalSessionId } from '@/shared/api/auth-session';
 import { useFormatter, useTranslations } from '@rustok/next-fluent/client';
-import {
-  IconRefresh,
-  IconShieldLock,
-  IconTrash
-} from '@tabler/icons-react';
+import { IconRefresh, IconShieldLock, IconTrash } from '@tabler/icons-react';
 import { toast } from 'sonner';
 
 export interface SessionRecord {
@@ -87,13 +83,15 @@ type SessionList =
 function isSessionRecord(value: unknown): value is SessionRecord {
   if (typeof value !== 'object' || value === null) return false;
   const row = value as Record<keyof SessionRecord, unknown>;
-  return isCanonicalSessionId(row.id) &&
+  return (
+    isCanonicalSessionId(row.id) &&
     typeof row.current === 'boolean' &&
     typeof row.createdAt === 'string' &&
     typeof row.expiresAt === 'string' &&
     [row.ipAddress, row.userAgent, row.lastUsedAt].every(
       (field) => field === null || typeof field === 'string'
-    );
+    )
+  );
 }
 
 function observeSessions(
@@ -106,22 +104,25 @@ function observeSessions(
     value.length === 0 ||
     value.length > SESSION_DISPLAY_LIMIT + 1 ||
     !value.every(isSessionRecord)
-  ) return null;
+  )
+    return null;
 
   if (
     !value[0].current ||
     value[0].id !== expectedSessionId ||
     value.slice(1).some((row) => row.current || row.id === after) ||
     new Set(value.map((row) => row.id)).size !== value.length
-  ) return null;
+  )
+    return null;
 
   return {
     kind: 'ready',
     sessions: value.slice(0, SESSION_DISPLAY_LIMIT),
     after,
-    nextAfter: value.length > SESSION_DISPLAY_LIMIT
-      ? value[SESSION_DISPLAY_LIMIT - 1].id
-      : null
+    nextAfter:
+      value.length > SESSION_DISPLAY_LIMIT
+        ? value[SESSION_DISPLAY_LIMIT - 1].id
+        : null
   };
 }
 
@@ -144,7 +145,9 @@ export function SessionsCard({
   const formatter = useFormatter();
   function sessionTime(value: string | null): string {
     if (value === null) return securityT('sessionNotRecorded');
-    const millis = SESSION_INSTANT_PATTERN.test(value) ? Date.parse(value) : NaN;
+    const millis = SESSION_INSTANT_PATTERN.test(value)
+      ? Date.parse(value)
+      : NaN;
     if (!Number.isFinite(millis)) return securityT('sessionTimeUnavailable');
     return formatter.dateTime(millis, {
       dateStyle: 'medium',
@@ -168,25 +171,32 @@ export function SessionsCard({
     };
   }, []);
 
-  const fetchSessions = React.useCallback(async (after: string | null = null) => {
-    const currentLease = lease.current;
-    if (!currentLease || inFlight.current) return;
-    inFlight.current = true;
-    setList({ kind: 'loading' });
-    try {
-      const data = await request<{ limit: number; after: string | null }, SessionsResponse>(
-        SESSIONS_QUERY,
-        { limit: SESSION_DISPLAY_LIMIT + 1, after }
-      );
-      if (lease.current !== currentLease) return;
-      const observation = observeSessions(data.sessions?.sessions, expectedSessionId, after);
-      setList(observation ?? { kind: 'failed' });
-    } catch {
-      if (lease.current === currentLease) setList({ kind: 'failed' });
-    } finally {
-      if (lease.current === currentLease) inFlight.current = false;
-    }
-  }, [expectedSessionId, request]);
+  const fetchSessions = React.useCallback(
+    async (after: string | null = null) => {
+      const currentLease = lease.current;
+      if (!currentLease || inFlight.current) return;
+      inFlight.current = true;
+      setList({ kind: 'loading' });
+      try {
+        const data = await request<
+          { limit: number; after: string | null },
+          SessionsResponse
+        >(SESSIONS_QUERY, { limit: SESSION_DISPLAY_LIMIT + 1, after });
+        if (lease.current !== currentLease) return;
+        const observation = observeSessions(
+          data.sessions?.sessions,
+          expectedSessionId,
+          after
+        );
+        setList(observation ?? { kind: 'failed' });
+      } catch {
+        if (lease.current === currentLease) setList({ kind: 'failed' });
+      } finally {
+        if (lease.current === currentLease) inFlight.current = false;
+      }
+    },
+    [expectedSessionId, request]
+  );
 
   React.useEffect(() => {
     void fetchSessions();
@@ -290,11 +300,11 @@ export function SessionsCard({
           <CardTitle className='flex items-center gap-2 text-base font-semibold'>
             <IconShieldLock className='text-primary h-4 w-4' />
             {securityT('sessionsTitle')}
-            {list.kind === 'ready' && !list.after && !list.nextAfter ? ` (${sessions.length})` : ''}
+            {list.kind === 'ready' && !list.after && !list.nextAfter
+              ? ` (${sessions.length})`
+              : ''}
           </CardTitle>
-          <CardDescription>
-            {securityT('sessionsSubtitle')}
-          </CardDescription>
+          <CardDescription>{securityT('sessionsSubtitle')}</CardDescription>
         </div>
         <div className='flex items-center gap-2'>
           <Button
@@ -363,23 +373,40 @@ export function SessionsCard({
                     <dl className='text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 text-xs'>
                       <div>
                         <dt className='inline'>{securityT('sessionIp')}: </dt>
-                        <dd className='inline'>{session.ipAddress?.trim() || securityT('sessionNotRecorded')}</dd>
+                        <dd className='inline'>
+                          {session.ipAddress?.trim() ||
+                            securityT('sessionNotRecorded')}
+                        </dd>
                       </div>
                       <div>
-                        <dt className='inline'>{securityT('sessionCreatedUtc')}: </dt>
-                        <dd className='inline'>{sessionTime(session.createdAt)}</dd>
+                        <dt className='inline'>
+                          {securityT('sessionCreatedUtc')}:{' '}
+                        </dt>
+                        <dd className='inline'>
+                          {sessionTime(session.createdAt)}
+                        </dd>
                       </div>
                       <div>
-                        <dt className='inline'>{securityT('sessionRefreshedUtc')}: </dt>
-                        <dd className='inline'>{sessionTime(session.lastUsedAt)}</dd>
+                        <dt className='inline'>
+                          {securityT('sessionRefreshedUtc')}:{' '}
+                        </dt>
+                        <dd className='inline'>
+                          {sessionTime(session.lastUsedAt)}
+                        </dd>
                       </div>
                       <div>
-                        <dt className='inline'>{securityT('sessionExpiresUtc')}: </dt>
-                        <dd className='inline'>{sessionTime(session.expiresAt)}</dd>
+                        <dt className='inline'>
+                          {securityT('sessionExpiresUtc')}:{' '}
+                        </dt>
+                        <dd className='inline'>
+                          {sessionTime(session.expiresAt)}
+                        </dd>
                       </div>
                     </dl>
                     <details className='text-muted-foreground text-xs'>
-                      <summary className='cursor-pointer'>{securityT('sessionReportedClient')}</summary>
+                      <summary className='cursor-pointer'>
+                        {securityT('sessionReportedClient')}
+                      </summary>
                       <p className='break-all'>
                         {session.userAgent?.trim()
                           ? session.userAgent
@@ -397,7 +424,9 @@ export function SessionsCard({
                         disabled={actionsDisabled}
                         className='text-destructive hover:bg-destructive/10 h-8 px-2.5 text-xs'
                       >
-                        {isRevoking ? securityT('sessionRevoking') : securityT('sessionRevoke')}
+                        {isRevoking
+                          ? securityT('sessionRevoking')
+                          : securityT('sessionRevoke')}
                       </Button>
                     ) : null}
                   </div>
@@ -409,12 +438,22 @@ export function SessionsCard({
         {list.kind === 'ready' && (list.after || list.nextAfter) && (
           <div className='mt-3 flex flex-wrap justify-end gap-2'>
             {list.after && (
-              <Button variant='outline' size='sm' disabled={actionsDisabled} onClick={() => void fetchSessions()}>
+              <Button
+                variant='outline'
+                size='sm'
+                disabled={actionsDisabled}
+                onClick={() => void fetchSessions()}
+              >
                 {securityT('sessionsFirst')}
               </Button>
             )}
             {list.nextAfter && (
-              <Button variant='outline' size='sm' disabled={actionsDisabled} onClick={() => void fetchSessions(list.nextAfter)}>
+              <Button
+                variant='outline'
+                size='sm'
+                disabled={actionsDisabled}
+                onClick={() => void fetchSessions(list.nextAfter)}
+              >
                 {securityT('sessionsNext')}
               </Button>
             )}

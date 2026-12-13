@@ -17,7 +17,12 @@ interface UsersTableProps {
   onRoleAssigned: () => void;
 }
 
-export function UsersTable({ data, totalItems, pagination, onRoleAssigned }: UsersTableProps) {
+export function UsersTable({
+  data,
+  totalItems,
+  pagination,
+  onRoleAssigned
+}: UsersTableProps) {
   const t = useTranslations('users');
   const roleFilterLabel = t('filters.role.slug');
   const statusFilterLabel = t('table.status.header');
@@ -32,7 +37,14 @@ export function UsersTable({ data, totalItems, pagination, onRoleAssigned }: Use
       statusFilterLabel,
       USER_DIRECTORY_STATUSES.map((value) => ({ value, label: labels[value] }))
     );
-  }, [onRoleAssigned, roleFilterLabel, statusFilterLabel, active, inactive, banned]);
+  }, [
+    onRoleAssigned,
+    roleFilterLabel,
+    statusFilterLabel,
+    active,
+    inactive,
+    banned
+  ]);
   return (
     <DataTableShell
       data={data}

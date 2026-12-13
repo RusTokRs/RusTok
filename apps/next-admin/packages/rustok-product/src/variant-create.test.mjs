@@ -88,7 +88,10 @@ test('Next SKU controls and Product owner share one bounded variant capacity', (
   assert.equal(MAX_PRODUCT_VARIANTS, 256);
   assert.equal(MAX_INVENTORY_QUANTITY, 2_147_483_647);
   assert.equal(MAX_COMBINATION_MEMBERS, MAX_PRODUCT_VARIANTS);
-  assert.match(productVariantLimits, /pub const MAX_PRODUCT_VARIANTS: usize = 256/);
+  assert.match(
+    productVariantLimits,
+    /pub const MAX_PRODUCT_VARIANTS: usize = 256/
+  );
   assert.match(
     productVariantAxisLimits,
     /MAX_VARIANT_AXIS_RECONFIGURATION_VARIANTS: usize = MAX_PRODUCT_VARIANTS/
@@ -460,16 +463,13 @@ test('the actual server action binds scope/key and does not rewrite the body or 
   assert.equal(calls.length, 1);
 });
 
-
 test('sparse variant update journal input accepts only bounded owner fields', () => {
   const valid = {
     sku: 'SKU-NEW',
     inventoryQuantity: 0,
     expectedRevision: '1',
     expectedInventoryQuantity: 0,
-    prices: [
-      { currencyCode: 'USD', amount: '0', compareAtAmount: null }
-    ]
+    prices: [{ currencyCode: 'USD', amount: '0', compareAtAmount: null }]
   };
   assert.equal(isVariantUpdateInput(valid), true);
   assert.equal(isVariantUpdateInput({}), false);
@@ -477,21 +477,43 @@ test('sparse variant update journal input accepts only bounded owner fields', ()
     { sku: 'SKU-NEW' },
     { sku: 'SKU-NEW', expectedRevision: '1', unexpected: true },
     { inventoryQuantity: 0, expectedRevision: '1' },
-    { inventoryQuantity: -1, expectedRevision: '1', expectedInventoryQuantity: 0 },
-    { inventoryQuantity: 2147483648, expectedRevision: '1', expectedInventoryQuantity: 0 },
+    {
+      inventoryQuantity: -1,
+      expectedRevision: '1',
+      expectedInventoryQuantity: 0
+    },
+    {
+      inventoryQuantity: 2147483648,
+      expectedRevision: '1',
+      expectedInventoryQuantity: 0
+    },
     { inventoryPolicy: 'backorder', expectedRevision: '1' },
-    { axisValues: [{ attributeId: 'bad', optionId: id(3) }], expectedRevision: '1' },
-    { axisValues: [{ attributeId: id(2), optionId: id(3) }, { attributeId: id(2), optionId: id(4) }], expectedRevision: '1' },
+    {
+      axisValues: [{ attributeId: 'bad', optionId: id(3) }],
+      expectedRevision: '1'
+    },
+    {
+      axisValues: [
+        { attributeId: id(2), optionId: id(3) },
+        { attributeId: id(2), optionId: id(4) }
+      ],
+      expectedRevision: '1'
+    },
     { prices: [{ currencyCode: 'US', amount: '1' }], expectedRevision: '1' },
-    { prices: [{ currencyCode: 'USD', amount: 'not-money' }], expectedRevision: '1' }
+    {
+      prices: [{ currencyCode: 'USD', amount: 'not-money' }],
+      expectedRevision: '1'
+    }
   ]) {
     assert.equal(isVariantUpdateInput(invalid), false);
   }
   assert.equal(isVariantLifecycleRefusalCode('DUPLICATE_SKU'), true);
-  assert.equal(isVariantLifecycleRefusalCode('IDEMPOTENCY_KEY_CONFLICT'), false);
+  assert.equal(
+    isVariantLifecycleRefusalCode('IDEMPOTENCY_KEY_CONFLICT'),
+    false
+  );
   assert.equal(isVariantLifecycleRefusalCode('UNAUTHORIZED'), false);
 });
-
 
 test('variant lifecycle refusal allowlist mirrors only terminal Product owner decisions', () => {
   for (const code of [

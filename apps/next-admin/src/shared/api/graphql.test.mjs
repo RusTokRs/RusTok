@@ -405,7 +405,8 @@ test('browser GraphQL separates gateway dispatch, sign-in and owner outcomes', a
     assert.deepEqual(notices, [currentId]);
 
     const hostHeader = { 'x-rustok-host-token': 'operator-ingress-test-token' };
-    ownerReply = () => Response.json({ data: { eventDeliveryConfiguration: {} } });
+    ownerReply = () =>
+      Response.json({ data: { eventDeliveryConfiguration: {} } });
     const operatorResponse = await gatewayResponse(hostHeader);
     assert.equal(forwardedHostToken, hostHeader['x-rustok-host-token']);
     assert.equal(operatorResponse.headers.has('x-rustok-host-token'), false);
@@ -415,7 +416,10 @@ test('browser GraphQL separates gateway dispatch, sign-in and owner outcomes', a
     assert.equal(forwardedHostToken, null);
 
     const beforeCrossOrigin = forwards;
-    const crossOrigin = await gatewayResponse({ ...hostHeader, origin: 'https://other.example.test' });
+    const crossOrigin = await gatewayResponse({
+      ...hostHeader,
+      origin: 'https://other.example.test'
+    });
     assert.equal(crossOrigin.status, 403);
     assert.equal(forwards, beforeCrossOrigin);
 
@@ -444,9 +448,10 @@ test('browser GraphQL separates gateway dispatch, sign-in and owner outcomes', a
     assert.deepEqual(notices, [currentId, currentId]);
 
     const changes = [];
-    const subscribeChanges = (id) => subscribeAdminSessionState(id, (state) => {
-      if (state === ADMIN_SESSION_CHANGED) changes.push(id);
-    });
+    const subscribeChanges = (id) =>
+      subscribeAdminSessionState(id, (state) => {
+        if (state === ADMIN_SESSION_CHANGED) changes.push(id);
+      });
     const stopCurrent = subscribeChanges(currentId);
     const stopOther = subscribeChanges(otherId);
     try {
@@ -461,14 +466,26 @@ test('browser GraphQL separates gateway dispatch, sign-in and owner outcomes', a
         }
       });
       response = await gatewayResponse();
-      assert.equal(response.headers.get(ADMIN_SESSION_STATE_HEADER), ADMIN_SESSION_CHANGED);
+      assert.equal(
+        response.headers.get(ADMIN_SESSION_STATE_HEADER),
+        ADMIN_SESSION_CHANGED
+      );
       assert.equal(forwards, beforeReplacement);
       const oldOptions = { expectedSessionId: currentId };
-      const rejected = graphqlRequest(query, { slug: 'x' }, undefined, 'tenant-a', oldOptions);
+      const rejected = graphqlRequest(
+        query,
+        { slug: 'x' },
+        undefined,
+        'tenant-a',
+        oldOptions
+      );
       oldOptions.expectedSessionId = otherId;
       await assert.rejects(
         rejected,
-        (e) => e instanceof AdminGraphqlGatewayError && e.code === 'SESSION_REPLACED' && !e.retryable
+        (e) =>
+          e instanceof AdminGraphqlGatewayError &&
+          e.code === 'SESSION_REPLACED' &&
+          !e.retryable
       );
       assert.deepEqual(changes, [currentId]);
       for (const [status, redirected, dispatch] of [
@@ -476,7 +493,12 @@ test('browser GraphQL separates gateway dispatch, sign-in and owner outcomes', a
         [409, false, 'unknown'],
         [503, false, 'not-forwarded']
       ]) {
-        response = errorResponse(status, ADMIN_SESSION_CHANGED, redirected, dispatch);
+        response = errorResponse(
+          status,
+          ADMIN_SESSION_CHANGED,
+          redirected,
+          dispatch
+        );
         await assert.rejects(request(currentId));
       }
       assert.deepEqual(changes, [currentId]);

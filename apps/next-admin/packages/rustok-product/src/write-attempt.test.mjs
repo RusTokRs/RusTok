@@ -229,10 +229,7 @@ test('image mutations retain their exact request/key through reload recovery', a
       'image_reorder',
       {
         id: productId,
-        imageIds: [
-          imageId,
-          '00000000-0000-4000-8000-000000000004'
-        ],
+        imageIds: [imageId, '00000000-0000-4000-8000-000000000004'],
         scope: testScope
       }
     ]
@@ -244,10 +241,14 @@ test('image mutations retain their exact request/key through reload recovery', a
       memoryJournal(productId, storage, testScope)
     );
     let original;
-    const pending = await first.execute(operation, request, async (snapshot, key) => {
-      original = { snapshot, key };
-      return unknown;
-    });
+    const pending = await first.execute(
+      operation,
+      request,
+      async (snapshot, key) => {
+        original = { snapshot, key };
+        return unknown;
+      }
+    );
     assert.equal(pending.outcome.status, 'unknown');
     assert.equal(JSON.parse(storage.text).record.attempt.operation, operation);
 
@@ -284,7 +285,6 @@ test('unknown retries retain their original actor/tenant scope', async () => {
   });
 });
 
-
 test('variant update and delete preserve their exact request/key through reload recovery', async () => {
   const variantId = '00000000-0000-4000-8000-000000000123';
   const updateRequest = {
@@ -306,18 +306,34 @@ test('variant update and delete preserve their exact request/key through reload 
   ]) {
     const storage = { text: null, locked: false };
     const first = new ProductWriteAttempt(
-      memoryJournal(request.id, storage, testScope, undefined, 'product_variant')
+      memoryJournal(
+        request.id,
+        storage,
+        testScope,
+        undefined,
+        'product_variant'
+      )
     );
     let original;
-    const pending = await first.execute(operation, request, async (snapshot, key) => {
-      original = { snapshot, key };
-      return unknown;
-    });
+    const pending = await first.execute(
+      operation,
+      request,
+      async (snapshot, key) => {
+        original = { snapshot, key };
+        return unknown;
+      }
+    );
     assert.equal(pending.outcome.status, 'unknown');
     assert.equal(JSON.parse(storage.text).record.attempt.operation, operation);
 
     const reloaded = new ProductWriteAttempt(
-      memoryJournal(request.id, storage, testScope, undefined, 'product_variant')
+      memoryJournal(
+        request.id,
+        storage,
+        testScope,
+        undefined,
+        'product_variant'
+      )
     );
     const handlers = {
       variant_update: async (snapshot, key) => {

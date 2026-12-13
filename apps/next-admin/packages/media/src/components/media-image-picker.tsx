@@ -58,7 +58,10 @@ export function MediaImagePicker({ onPick, disabled }: MediaImagePickerProps) {
 }
 
 function MediaImagePickerPage({
-  session, tenantId, onPick, disabled,
+  session,
+  tenantId,
+  onPick,
+  disabled
 }: MediaImagePickerProps & { session: GqlOpts; tenantId: string }) {
   const t = useTranslations('media');
   const [draftSearch, setDraftSearch] = useState('');
@@ -66,10 +69,15 @@ function MediaImagePickerPage({
   const { page, filenameSearch } = query;
   const load = useCallback(async () => {
     return loadMediaPage(session, {
-      page, perPage: PAGE_SIZE, publicImagesOnly: true, filenameSearch,
+      page,
+      perPage: PAGE_SIZE,
+      publicImagesOnly: true,
+      filenameSearch
     });
   }, [session, page, filenameSearch]);
-  const { result, reload } = useAdminQuery(load, { retainResultOnReload: false });
+  const { result, reload } = useAdminQuery(load, {
+    retainResultOnReload: false
+  });
   const applySearch = () => {
     if (disabled) return;
     const term = draftSearch.trim();
@@ -96,18 +104,35 @@ function MediaImagePickerPage({
         }}
         className='min-w-0 flex-1'
       />
-      <Button type='button' variant='outline' size='sm' disabled={disabled} onClick={applySearch}>
+      <Button
+        type='button'
+        variant='outline'
+        size='sm'
+        disabled={disabled}
+        onClick={applySearch}
+      >
         {t('picker.search')}
       </Button>
     </div>
   );
-  if (result.status === 'loading') return <div className='space-y-2'>{search}<p role='status'>{t('picker.loading')}</p></div>;
+  if (result.status === 'loading')
+    return (
+      <div className='space-y-2'>
+        {search}
+        <p role='status'>{t('picker.loading')}</p>
+      </div>
+    );
   if (result.status === 'error') {
     return (
       <div className='space-y-2'>
         {search}
         <p role='alert'>{t('picker.unavailable')}</p>
-        <Button type='button' variant='link' disabled={disabled} onClick={reload}>
+        <Button
+          type='button'
+          variant='link'
+          disabled={disabled}
+          onClick={reload}
+        >
           {t('picker.retry')}
         </Button>
       </div>
@@ -128,22 +153,47 @@ function MediaImagePickerPage({
       <ul className='grid max-h-56 grid-cols-2 gap-2 overflow-auto sm:grid-cols-3'>
         {images.map((image) => (
           <li key={image.id} className='min-w-0'>
-            <button type='button' disabled={disabled} onClick={() => onPick(image.id)}
-              className='hover:bg-accent w-full rounded-md border p-2 text-left text-xs'>
+            <button
+              type='button'
+              disabled={disabled}
+              onClick={() => onPick(image.id)}
+              className='hover:bg-accent w-full rounded-md border p-2 text-left text-xs'
+            >
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={image.publicUrl} alt='' loading='lazy' referrerPolicy='no-referrer'
-                className='h-14 w-full object-contain' />
-              <span className='block break-words'>{image.originalName || image.filename}</span>
+              <img
+                src={image.publicUrl}
+                alt=''
+                loading='lazy'
+                referrerPolicy='no-referrer'
+                className='h-14 w-full object-contain'
+              />
+              <span className='block break-words'>
+                {image.originalName || image.filename}
+              </span>
             </button>
           </li>
         ))}
       </ul>
       <div className='flex items-center gap-2'>
-        <Button type='button' size='sm' variant='outline' disabled={disabled || displayedPage === 1}
-          onClick={() => changePage(Math.max(1, displayedPage - 1))}>{t('picker.previous')}</Button>
+        <Button
+          type='button'
+          size='sm'
+          variant='outline'
+          disabled={disabled || displayedPage === 1}
+          onClick={() => changePage(Math.max(1, displayedPage - 1))}
+        >
+          {t('picker.previous')}
+        </Button>
         <span className='text-sm'>{displayedPage}</span>
-        <Button type='button' size='sm' variant='outline' disabled={disabled || displayedPage * PAGE_SIZE >= library.total}
-          onClick={() => changePage(displayedPage + 1)}>{t('picker.next')}</Button>
+        <Button
+          type='button'
+          size='sm'
+          variant='outline'
+          disabled={disabled || displayedPage * PAGE_SIZE >= library.total}
+          onClick={() => changePage(displayedPage + 1)}
+        >
+          {t('picker.next')}
+        </Button>
       </div>
     </div>
   );

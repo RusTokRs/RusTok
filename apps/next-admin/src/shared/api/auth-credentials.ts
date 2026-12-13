@@ -1,7 +1,10 @@
 import type { Session } from 'next-auth';
 import { getSession, signIn } from 'next-auth/react';
 import { v4 as newUuid } from 'uuid';
-import { ADMIN_CREDENTIAL_RATE_LIMITED, isCanonicalSessionId } from './auth-session.ts';
+import {
+  ADMIN_CREDENTIAL_RATE_LIMITED,
+  isCanonicalSessionId
+} from './auth-session.ts';
 
 type CredentialInput = {
   action: 'login' | 'register';
@@ -65,7 +68,8 @@ export async function submitAdminCredentials(
     if (result.error) {
       if (result.error === 'CredentialsSignin') {
         if (result.code === 'credentials') return { kind: 'rejected' };
-        if (result.code === ADMIN_CREDENTIAL_RATE_LIMITED) return { kind: 'rate-limited' };
+        if (result.code === ADMIN_CREDENTIAL_RATE_LIMITED)
+          return { kind: 'rate-limited' };
       }
       return { kind: 'unconfirmed' };
     }
