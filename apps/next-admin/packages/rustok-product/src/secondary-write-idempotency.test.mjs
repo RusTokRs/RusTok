@@ -481,3 +481,16 @@ test('media gallery follows refreshed owner props and rejects nil asset IDs', ()
   assert.match(card, /setMediaIdInput\(''\);\s*setSelectedMedia\(null\)/);
   assert.match(card, /if \(onListMedia && !mediaLoading\)/);
 });
+
+
+test('image alt editing uses exact locale data and never submits a position', () => {
+  const editor = read('./pages/product-editor-page.tsx');
+  const card = read('./components/products/product-media-card.tsx');
+  const api = read('./api/products.ts');
+  assert.match(editor, /activeLocale=\{activeLocale\}/);
+  assert.match(card, /image\.translations\.find\(\(entry\) => entry\.locale === activeLocale\)/);
+  assert.match(card, /setEditLocale\(activeLocale\)/);
+  assert.match(card, /\{ altText: editAltInput\.trim\(\), locale: editLocale \}/);
+  assert.doesNotMatch(card, /setEditLocale\('en'\)/);
+  assert.match(api, /images \{[\s\S]*?translations \{\s*locale\s*altText/);
+});

@@ -55,6 +55,7 @@ const MEDIA_UUID_PATTERN =
 
 interface ProductMediaCardProps {
   images: ProductImage[];
+  activeLocale: string;
   onAddImage?: (input: {
     mediaId: string;
     altText?: string;
@@ -74,6 +75,7 @@ interface ProductMediaCardProps {
 
 export function ProductMediaCard({
   images,
+  activeLocale,
   onAddImage,
   onDeleteImage,
   onReorderImages,
@@ -113,19 +115,25 @@ export function ProductMediaCard({
     null
   );
   const [editAltInput, setEditAltInput] = React.useState('');
-  const [editLocale, setEditLocale] = React.useState('en');
+  const [editLocale, setEditLocale] = React.useState('');
   const [isEditing, setIsEditing] = React.useState(false);
-  const openEditDialog = (imageId: string, currentAlt: string | null) => {
-    setEditingImageId(imageId);
-    setEditAltInput(currentAlt ?? '');
-    setEditLocale('en');
+  const openEditDialog = (image: ProductImage) => {
+    if (!activeLocale || !image.translations) {
+      toast.error('The exact image translations are unavailable.');
+      return;
+    }
+    setEditingImageId(image.id);
+    setEditAltInput(
+      image.translations.find((entry) => entry.locale === activeLocale)?.altText ?? ''
+    );
+    setEditLocale(activeLocale);
     setEditDialogOpen(true);
   };
 
   const handleUpdateAlt = async () => {
-    if (!onUpdateImage || !editingImageId) return;
-    if (!editAltInput.trim()) {
-      toast.error('Alt text cannot be empty.');
+    if (!onUpdateImage || !editingImageId || !editLocale || disabled || isEditing) return;
+    if (Array.from(editAltInput).length > 255 || editAltInput.includes('\0')) {
+      toast.error('Alt text must contain at most 255 characters and no NUL.');
       return;
     }
     setIsEditing(true);
@@ -146,7 +154,9 @@ export function ProductMediaCard({
   };
 
   const sortedImages = React.useMemo(() => {
-    return [...images].sort((a, b) => a.position - b.position);
+    return [...images].sort((a, b) =>
+      a.position - b.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+    );
   }, [images]);
 
   const handleAddImage = async () => {
@@ -312,7 +322,7 @@ export function ProductMediaCard({
                         variant='ghost'
                         size='icon'
                         disabled={disabled}
-                        onClick={() => openEditDialog(img.id, img.altText)}
+                        onClick={() => openEditDialog(img)}
                         className='text-muted-foreground hover:text-foreground h-6 w-6 rounded'
                         title='Edit alt text'
                       >
@@ -454,16 +464,10 @@ export function ProductMediaCard({
           <div className='space-y-3'>
             <div className='space-y-1.5'>
               <Label htmlFor='edit-image-locale'>Locale</Label>
-              <select
-                id='edit-image-locale'
-                value={editLocale}
-                onChange={(e) => setEditLocale(e.target.value)}
-                disabled={disabled || isEditing}
-                className='border-input bg-background focus-visible:ring-ring h-9 w-full rounded-md border px-3 py-1 text-sm focus-visible:ring-1 focus-visible:outline-none disabled:opacity-50'
-              >
-                <option value='en'>English (EN)</option>
-                <option value='ru'>Русский (RU)</option>
-              </select>
+              <Input id='edit-image-locale' value={editLocale} readOnly />
+              <p className='text-xs text-muted-foreground'>
+                Change the product language before opening this editor to edit another translation.
+              </p>
             </div>
             <div className='space-y-1.5'>
               <Label htmlFor='edit-image-alt'>Alt text</Label>
@@ -489,7 +493,7 @@ export function ProductMediaCard({
             <Button
               type='button'
               onClick={handleUpdateAlt}
-              disabled={disabled || isEditing || !editAltInput.trim()}
+              disabled={disabled || isEditing || !editLocale}
               className='h-9 rounded-xl text-xs font-semibold'
             >
               {isEditing ? 'Saving...' : 'Save Alt Text'}

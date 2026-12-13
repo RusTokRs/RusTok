@@ -237,3 +237,13 @@ Rust/source regression coverage is authored but not executed.
 Both Leptos image-add forms now share the core non-nil UUID parser. Invalid input
 is rejected before transport or retry identity creation; URLs are never converted
 to random asset IDs. Upload remains owned by Media. Source regression is unrun.
+
+### Exact image alt-text editing (2026-12-13; source only)
+
+Product detail GraphQL now requests images and their exact translation rows;
+image mutations retain the same projection. The shared Media panel initializes
+edits from the exact locale, omits position from alt-only changes, and forwards
+an explicit empty string instead of treating it as an omitted patch. Next Admin
+uses its active Product language and the same exact rows. The standalone mounted
+Leptos editor still needs update/reorder wiring and durable Media write recovery.
+Tests and compilation were not executed.

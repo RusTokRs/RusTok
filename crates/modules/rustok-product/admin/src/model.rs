@@ -267,6 +267,15 @@ pub struct ProductImage {
     #[serde(rename = "altText")]
     pub alt_text: Option<String>,
     pub position: i32,
+    #[serde(default)]
+    pub translations: Vec<ProductImageTranslation>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ProductImageTranslation {
+    pub locale: String,
+    #[serde(rename = "altText")]
+    pub alt_text: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]

@@ -25,6 +25,7 @@ use crate::core::{
     build_product_attribute_form_copy, build_product_attribute_values_section_copy,
     build_product_detached_attribute_value_view_models, build_product_image_view_models,
     build_product_media_panel_copy, build_product_variants_panel_copy, build_save_command,
+    exact_product_image_alt_text,
     build_selected_product_summary_view_model, build_status_command,
     build_status_result_view_model, build_variant_row_update_draft_with_price_clear,
     build_variant_row_view_models, empty_product_admin_editor_form_state,
@@ -2291,7 +2292,6 @@ fn ProductMediaPanel(
                         <div class="grid gap-3 sm:grid-cols-2 md:grid-cols-3">
                             {image_models.into_iter().enumerate().map(|(idx, item)| {
                                 let image_id = item.id.clone();
-                                let img_pos = item.position;
                                 let product_id_for_del = product_id.clone();
                                 let product_id_for_update = product_id.clone();
                                 let product_id_for_reorder = product_id.clone();
@@ -2309,7 +2309,7 @@ fn ProductMediaPanel(
 
                                 let on_start_edit = {
                                     let id = image_id.clone();
-                                    let alt = item.alt_text.clone();
+                                    let alt = exact_product_image_alt_text(&product, &id, locale.as_deref());
                                     move |_| {
                                         set_edit_alt_text.set(alt.clone());
                                         set_editing_image_id.set(Some(id.clone()));
@@ -2329,8 +2329,8 @@ fn ProductMediaPanel(
                                         let prod_id = p_id.clone();
 
                                         let draft = UpdateProductImageDraft {
-                                            position: Some(img_pos),
-                                            alt_text: text_or_none(edit_alt_text.get_untracked()),
+                                            position: None,
+                                            alt_text: Some(edit_alt_text.get_untracked().trim().to_string()),
                                             locale: locale_for_update.clone(),
                                         };
 

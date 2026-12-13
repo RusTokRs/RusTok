@@ -1919,6 +1919,7 @@ export function ProductEditorPage({
                 {/* Media Gallery */}
                 <ProductMediaCard
                   images={images}
+                  activeLocale={activeLocale}
                   onAddImage={
                     initialProduct?.id && onAddImage
                       ? (img) =>

@@ -2190,6 +2190,21 @@ pub(crate) struct ProductImageViewModel {
     pub is_last: bool,
 }
 
+/// Exact translation only: the display fallback is never an edit source.
+pub(crate) fn exact_product_image_alt_text(
+    product: &ProductDetail,
+    image_id: &str,
+    locale: Option<&str>,
+) -> String {
+    let locale = locale.unwrap_or(rustok_api::PLATFORM_FALLBACK_LOCALE);
+    product.images.iter()
+        .find(|image| image.id == image_id)
+        .and_then(|image| image.translations.iter()
+            .find(|translation| translation.locale == locale))
+        .and_then(|translation| translation.alt_text.clone())
+        .unwrap_or_default()
+}
+
 pub(crate) fn build_product_image_view_models(
     product: &ProductDetail,
 ) -> Vec<ProductImageViewModel> {
@@ -4496,6 +4511,10 @@ mod tests {
                 url: "https://example.com/1.jpg".to_string(),
                 alt_text: Some("Front view".to_string()),
                 position: 0,
+                translations: vec![crate::model::ProductImageTranslation {
+                    locale: "en".into(),
+                    alt_text: Some("Exact English".into()),
+                }],
             },
             crate::model::ProductImage {
                 id: "img-2".to_string(),
@@ -4503,9 +4522,12 @@ mod tests {
                 url: "https://example.com/2.jpg".to_string(),
                 alt_text: None,
                 position: 1,
+                translations: vec![],
             },
         ];
 
+        assert_eq!(exact_product_image_alt_text(&product, "img-1", Some("en")), "Exact English");
+        assert_eq!(exact_product_image_alt_text(&product, "img-1", Some("ru")), "");
         let models = build_product_image_view_models(&product);
         assert_eq!(models.len(), 2);
         assert!(models[0].is_first);
