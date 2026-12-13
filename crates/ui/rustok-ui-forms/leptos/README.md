@@ -17,9 +17,23 @@ Features:
 - **Browser-Safe File Uploads**: `<FormFileInput>` prevents `InvalidStateError` DOM exceptions by avoiding JavaScript `prop:value` bindings on file inputs.
 - **Rich Input Controls**: Includes `FormInput`, `FormPasswordInput`, `FormNumberInput`, `FormSearchInput`, `FormColorInput`, `FormRangeInput`, `FormOtpInput`, `FormHiddenInput`, `FormTextarea`, `FormSelect`, `FormCheckbox`, `FormSwitch`, `FormRadioGroup`, and `FormFileInput`.
 
+## Delivery modes
+
+`Form` is interactive: it intercepts submission, disables native constraint validation,
+and requires its caller to finish the asynchronous lifecycle. SSR markup alone does not
+make its callback executable without hydration. `DocumentForm` is the explicit native
+HTML alternative for scriptless SSR and ordinary browser navigation. It renders a typed
+`DocumentFormMethod::Get` or `Post`, a supplied mounted action and optional read-only
+`FormState`; it does not intercept submit/reset or set `novalidate`. Native constraint
+validation remains enabled. POST authorization, CSRF, duplicate-write protection,
+validation and post/redirect/error recovery belong to the owner HTTP contract, not this UI crate.
+`FormInput` emits initial non-secret values and accepts an optional native datalist ID.
+Do not use document GET for secrets or mutations. Interactive reset cannot unlock a pending submit.
+
 ## Components
 
 ### Structural Layout & Feedback
+- `<DocumentForm method=DocumentFormMethod::Get action=...>`: Native HTML delivery with shared field components; optional read-only state for server-rendered errors.
 - `<Form state=... on_submit=... [dirty_tracker=...] [auto_submitting=true] [on_reset=...] [method=...] [action=...] [id=...] [class=...]>`: Top-level form providing reactive `FormContext`.
 - `<FormField name="fieldName" [id=...] [class=...]>`: Scope provider injecting `FieldContext` for its children.
 - `<FormLabel [html_for=...] [required=true] [class=...]>`: Label that automatically turns `text-destructive` when the field is invalid and displays a red `*` with `aria-hidden="true"` when required.

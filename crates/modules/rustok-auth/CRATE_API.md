@@ -7,6 +7,8 @@ excluded from this public count.
 
 ## Public Modules
 
+`recovery_email`: trusted Auth admission, purpose-specific TTL constants and typed admission failure. The host injects the selected `TransactionalEventBus`; the owner commits or rolls back the intent and opaque event together.
+
 `admin_mutations`, `backfill`, `bootstrap`, `config`, `credentials`, `error`, `graphql`, `jwt`, `lifecycle`, `migrations`, `module`, `oauth_app_translation`, `rest`, `tenant_admission`.
 
 ## Platform Capability Bindings
@@ -152,3 +154,29 @@ SecretRef DTOs only, never nested inline tokens. The optional mounted resolver u
 `RUSTOK_WORKER_SERVICE_SECRET_MOUNT_ROOT`. Each read budget is 1 ms–30 seconds; token material is
 at most 16 KiB. Configuration validation and context tests are uncompiled/unrun; actual OAuth,
 module-availability, secret rotation/revocation and deployment evidence remain pending.
+
+### Recovery email dispatch (source only)
+
+`claim_recovery_email_attempt` returns an exclusive in-process attempt capability
+only after the owner transaction commits. Duplicate wakeups report missing,
+waiting, in-flight or closed state. The capability has immutable tenant, user,
+intent, revision, locale, purpose, deadline and ordinal; it is not Clone or a
+transport DTO. `settle_recovery_email_attempt` consumes it and checks the exact
+retained fence. Unknown results quarantine; only proven temporary refusals
+schedule a bounded retry. A consumer still must check live account and signing
+authority just before SMTP, and must classify Email outcomes conservatively.
+
+The candidate `RecoveryEmailListener` implements the existing acknowledged
+`EventHandler` contract. `AuthModule` registers it only when a host explicitly
+supplies `RecoveryEmailListenerBinding`. The `RecoveryEmailDelivery` adapter
+is trusted in-process, not a public port DTO. `RecoveryEmailAttempt::is_current`
+corroborates time and observes the retained tenant/user/ordinal fence. No
+transaction spans SMTP. Missing or waiting work refuses acknowledgement;
+settled unknown outcomes acknowledge only after quarantine commits.
+
+`RecoveryEmailListener::recover_one` is the bounded owner recovery entrypoint.
+Its `RecoveryEmailRecoveryCursor` is only an in-memory keyset scan position.
+The listener ACKs confirmed pending retry/in-flight observations and settled
+results; it must be installed together with the supervised owner recovery
+pass. Recovery does not depend on Outbox/Iggy failure counters or journal
+retention. Missing/unconfirmed state remains a delivery failure.

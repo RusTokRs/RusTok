@@ -68,3 +68,10 @@
 ### Errors / Failure Codes
 - `EmailError` variants: `Disabled`, `Template`, `InvalidAddress`, `Build`, `SmtpConfig`, `SmtpTemporaryRefusal`, `SmtpPermanentRefusal`, `Send`.
 - `email.deadline_before_send` is retryable because SMTP dispatch has not begun. `email.smtp_outcome_unknown` is a nonretryable conflict. It covers ambiguous SMTP transport errors and expiration during the exchange, with a stable message suitable for diagnostics. `email.smtp_temporary_refusal` reports an explicit SMTP 4xx refusal and is retryable; `email.smtp_permanent_refusal` reports an explicit 5xx refusal and is terminal. These codes never contain recipient addresses or raw SMTP replies. A caller may retry only after durable admission and fresh policy checks, not merely because an arbitrary port error is marked retryable.
+
+`EmailService::send_transactional_email_with_admission` uses the same port
+validation, template preparation, correlation and SMTP path as
+`EmailDeliveryPort`. A trusted awaited callback runs after preparation and
+before SMTP; its time counts against the original port deadline. The ordinary
+port delegates with an empty admission callback. Deadline before send and
+SMTP timeout remain distinct; no external delivery is permitted in the callback.

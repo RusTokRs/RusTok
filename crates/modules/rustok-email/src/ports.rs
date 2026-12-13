@@ -83,6 +83,26 @@ impl EmailDeliveryPort for crate::EmailService {
         context: PortContext,
         request: EmailDeliveryRequest,
     ) -> Result<EmailDeliveryReceipt, PortError> {
+        self.send_transactional_email_with_admission(context, request, || async { Ok(()) })
+            .await
+    }
+}
+
+impl crate::EmailService {
+    /// The same transactional port implementation with a trusted, awaited
+    /// final admission check. The callback runs after message preparation
+    /// and before any SMTP future is polled. It must not perform delivery or
+    /// hold domain locks across the return. Its errors prove no SMTP effect.
+    pub async fn send_transactional_email_with_admission<F, Fut>(
+        &self,
+        context: PortContext,
+        request: EmailDeliveryRequest,
+        admit: F,
+    ) -> Result<EmailDeliveryReceipt, PortError>
+    where
+        F: FnOnce() -> Fut + Send,
+        Fut: Future<Output = Result<(), PortError>> + Send,
+    {
         let started = Instant::now();
         require_email_delivery_policy(&context)?;
         validate_delivery_request(&request)?;
@@ -100,6 +120,7 @@ impl EmailDeliveryPort for crate::EmailService {
                     )
                     .map_err(map_email_error)?;
                 let budget = Duration::from_millis(context.deadline_ms.unwrap_or_default());
+                admit_with_budget(started, budget, admit).await?;
                 send_with_budget(started, budget, sender.send_message(message)).await?;
                 EmailProviderMode::Smtp
             }
@@ -123,6 +144,30 @@ fn delivery_message_id(context: &PortContext) -> Result<String, PortError> {
     Ok(format!("<{identity}@delivery.rustok.invalid>"))
 }
 
+async fn admit_with_budget<F, Fut>(
+    started: Instant,
+    budget: Duration,
+    admit: F,
+) -> Result<(), PortError>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Result<(), PortError>>,
+{
+    let remaining = budget.saturating_sub(started.elapsed());
+    if remaining.is_zero() {
+        return Err(before_send_deadline());
+    }
+    tokio::time::timeout(remaining, async { admit().await })
+        .await.map_err(|_| before_send_deadline())?
+}
+
+fn before_send_deadline() -> PortError {
+    PortError::timeout(
+        "email.deadline_before_send",
+        "email deadline expired before SMTP dispatch",
+    )
+}
+
 async fn send_with_budget(
     started: Instant,
     budget: Duration,
@@ -130,10 +175,7 @@ async fn send_with_budget(
 ) -> Result<(), PortError> {
     let remaining = budget.saturating_sub(started.elapsed());
     if remaining.is_zero() {
-        return Err(PortError::timeout(
-            "email.deadline_before_send",
-            "email deadline expired before SMTP dispatch",
-        ));
+        return Err(before_send_deadline());
     }
     tokio::time::timeout(remaining, send)
         .await
@@ -316,6 +358,22 @@ mod tests {
             .expect_err("expired delivery must fail before SMTP");
         assert_eq!(error.code, "email.deadline_before_send");
         assert!(error.retryable);
+    }
+
+    #[tokio::test]
+    async fn admission_budget_expiry_never_polls_smtp_and_is_not_unknown() {
+        let denied = admit_with_budget(Instant::now(), Duration::ZERO, || async {
+            panic!("expired budget invoked admission");
+        }).await.unwrap_err();
+        assert_eq!(denied.code, "email.deadline_before_send");
+        let stalled = admit_with_budget(Instant::now(), Duration::from_millis(5), || async {
+            std::future::pending::<Result<(), PortError>>().await
+        }).await.unwrap_err();
+        assert_eq!(stalled.code, "email.deadline_before_send");
+        let refused = admit_with_budget(Instant::now(), Duration::from_secs(1), || async {
+            Err(PortError::conflict("test.fence_denied", "not admitted"))
+        }).await.unwrap_err();
+        assert_eq!(refused.code, "test.fence_denied");
     }
 
     #[tokio::test]

@@ -1063,5 +1063,85 @@ admission, and keep signed tokens, opaque challenges and recipient data out of
 transport events. The opaque email-change challenge is stored as a digest;
 it must not be reconstructed or replaced by a replay worker. See the
 [Email implementation plan](../../rustok-email/docs/implementation-plan.md#auth-durable-delivery-staged-cutover-requirements)
-for the proposed staged requirements. No new event or credential storage
-contract is implemented by this note.
+for the staged requirements. The accepted ADR now defines the opaque event
+and Auth storage contract; the additive migration establishes the ledger
+shape. Auth-owned admission and sealed Events publication are source-wired,
+but no production caller, consumer or reconciliation path is active. Complete subject hard-delete/retention integration before selecting
+admission, regenerate the Events digest with the canonical generator, and
+verify the PostgreSQL transaction and real SMTP boundary. The existing
+sender is unchanged; source migration and SQLite regression are unrun.
+
+Admission regression sources exercise rollback after a transactional publisher
+writes then refuses, exact persisted event identity and original deadline,
+foreign tenant, changed revision, expired request and already-verified mailbox.
+The SQLite fixture is not real Outbox/Iggy or PostgreSQL evidence; tests remain unrun.
+
+## Recovery email dispatch state (source only)
+
+Auth owns the scoped claim and settlement CAS with a monotonic attempt ordinal.
+Tenant and current user eligibility are checked before claim, followed by
+retained-row and deadline checks. No transaction spans SMTP; an unconfirmed
+claim commit releases no attempt capability. Pending/retryable work cancels
+on ineligibility or expiry. In-flight duplicates wait; after 60 seconds or
+expiry an admitted attempt is parked for reconciliation, not retried. Accepted
+SMTP evidence may settle even after expiry or deactivation. Late/stale
+settlement cannot overwrite a new/closed fence. Source regressions cover
+scope, duplicate wakeups, retry boundaries, uncertainty and changed account
+state; tests and compilation are unrun. Consumer signing/SMTP classification,
+operator recovery, retention and real multi-connection runtime checks remain
+open. No production cutover.
+
+The additive attempt guard migration protects the same transition graph in
+both databases, including non-null-safe comparisons, exact backoff, rejection
+of identity replacement in SQLite and deletion/truncation of unresolved work.
+The guard deliberately has no transition out of reconciliation_required until
+operator evidence is implemented. Terminal deletion is possible for future
+owner retention, not yet scheduled. SQL cannot independently prove SMTP
+outcomes. The migration rollback refuses a populated ledger. SQLite source
+regression is authored; PostgreSQL/SQLite execution remains unverified.
+
+## Recovery email consumer candidate (source only)
+
+Auth owns the acknowledged sealed-event listener and its claim/settlement
+sequence. Registration is conditional on an explicit host extension binding;
+the server supplies a candidate factory but does not install it. The host
+adapter uses the existing cached SMTP sender and EmailDeliveryPort, current
+account and Auth JWT signing gates, bounded original expiry and the existing
+localized templates. Unknown receipt/error stays unknown, disabled is not
+acceptance, and only named proven SMTP refusals permit automatic retry.
+
+**Original activation blocker (addressed in source by the retry ownership refinement below):** standard Outbox retries (five, base one second) can
+exhaust before a 30/60/120/240-second Auth retry is due; the 30-second relay
+publish timeout also bounds the listener. Waiting/in-flight currently refuse
+ACK, not a durable defer operation. Existing Events deferral/recovery must
+be admitted for both profiles before registration, with no new queue or
+republishing. Retention, hard delete, reconciliation, canonical digest and
+runtime evidence also remain open. No claim of atomic SMTP or provider
+exactly-once delivery. Source tests authored and unrun.
+
+Last-mile admission is now invoked inside the shared Email port path after
+message preparation and before SMTP polling, within the original monotonic
+budget. The attempt age and exclusive expiry are rechecked; no remote atomicity
+is claimed. Callback deadline/refusal and SMTP uncertainty remain distinct.
+
+### Events retry ownership refinement (2026-12-13)
+
+The earlier relay-only retry activation blocker is addressed in source by an
+owner recovery pass over the existing intent table (no new queue, republish
+or transport changes). Acknowledged Events delivery remains the initial
+wakeup. Confirmed owner retry/in-flight observations and settlements now ACK;
+owner recovery revisits due retryable, abandoned and aged pending rows. The
+same CAS and bounded send path serves both. Host startup conditionally starts
+the recovery worker alongside the listener binding; readiness and shutdown
+track the worker. The default production binding remains absent. The fallback
+scan is bounded to one candidate per one-second tick with a rotating keyset;
+30-second pending grace is a deployment design choice, not a credential TTL.
+PostgreSQL query-plan, concurrency, throughput and crash evidence remain
+pending; no additional index without evidence. Source regressions cover
+transport ACK not burning the owner retry budget and recovering an aged
+pending intent without republishing; compilation and tests remain unrun.
+
+The restart regression additionally seeds a due explicit refusal and an
+abandoned admitted attempt. The recovery pass increments only the due refusal's
+ordinal and quarantines the abandoned attempt without invoking SMTP. Candidate
+readiness and startup tolerate absent runtime extensions (unbound hosts).

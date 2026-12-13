@@ -23,6 +23,12 @@ Local documentation for `apps/storefront` as the Leptos SSR-host storefront appl
 
 FFA classification: `apps/storefront` is an `FFA-compatible composition host`, not a module-owned UI package. Its FFA responsibility is to maintain storefront shell/routing/context composition and not move module-specific storefront workflows from owner packages into the host.
 
+The responsive header renders registered navigation contributions once, in a
+native checkbox-controlled panel below the desktop breakpoint. Fallback links
+use the same panel; search and owner action controls wrap independently.
+No new navigation binding or authorization policy is inferred by the host.
+Browser and CSS build verification remain pending.
+
 The first host-level FFA slice has already been applied to the storefront header: route/link policy lives in
 `src/widgets/header/core.rs` without Leptos dependencies, while `header/mod.rs` remains the Leptos
 render adapter. This split is enforced by the fast verifier `npm run verify:frontend:host-ffa-contract`.

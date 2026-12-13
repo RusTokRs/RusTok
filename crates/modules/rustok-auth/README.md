@@ -590,3 +590,30 @@ scope includes session history, invitation audit links, pending mailbox
 changes and OAuth credentials/translations; it does not change soft account
 deletion or OAuth revocation. SQLite retains its serialized writer. Runtime
 checks and tenant-wide/other-owner cascades remain open.
+
+### Durable recovery email intent (storage foundation)
+
+The [accepted Auth recovery delivery ADR](../../../DECISIONS/2026-12-13-auth-recovery-email-delivery.md)
+selects Auth-owned `auth_recovery_email_intents` and an opaque typed event through
+existing Events runtime. The additive migration enforces tenant-composite subject
+scope, immutable original expiry and bounded state shape; it stores no token or
+recipient. Auth's admission service now inserts the intent and publishes the sealed
+write-once event in one transaction. No production caller or consumer is
+selected yet. Parent deletion/retention,
+schema-digest release, fenced dispatch and SMTP reconciliation
+must be implemented and verified before cutover. The current host sender remains
+best-effort. Migration and test source are unrun.
+
+The Auth recovery dispatch state service now claims one ordinal under the
+owner transaction and settles only that exact admitted fence. Duplicate
+wakeups cannot dispatch again; abandoned attempts are quarantined after the
+60-second observation horizon or original expiry, never taken over. Explicit
+refusals use the bounded original-deadline retry schedule. The SMTP consumer,
+last-mile signing gate, operator reconciliation and retention remain pending.
+
+An additive PostgreSQL/SQLite attempt-guard migration rejects direct state
+reset, skipped or premature attempts, noncanonical backoff, deletion of open
+or uncertain evidence, and SQLite replacement of an existing identity.
+SQL protects progression but cannot prove SMTP acceptance. Terminal cleanup
+remains owner-policy work, not a general delete API. The operator transition
+out of reconciliation requires a separate evidence-bearing contract.

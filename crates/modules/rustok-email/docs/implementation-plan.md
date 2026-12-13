@@ -104,13 +104,13 @@ admission now has a five-second budget and fails closed before the sender is
 invoked; SMTP has its separate exchange ceiling. These limits do not make an
 accepted request restart-safe.
 
-The proposed [Auth recovery email delivery ADR](../../../../DECISIONS/2026-12-13-auth-recovery-email-delivery.md)
+The accepted [Auth recovery email delivery ADR](../../../../DECISIONS/2026-12-13-auth-recovery-email-delivery.md)
 records the owner and dispatch boundaries. Bounded purpose-specific JWT issuance
 is implemented in source: the original password-reset request clock caps its
 signed expiry, and both reset and verification signing APIs support an absolute
 deadline. No durable consumer or new persistence/event contract is active yet.
 
-The proposed next slice must follow the accepted
+The next slice must follow the accepted
 [durable side-effect recovery](../../../../DECISIONS/2026-11-12-durable-side-effect-recovery.md)
 and [owner-local operations](../../../../DECISIONS/2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md)
 decisions. No separate generic Email queue or direct Outbox/Iggy implementation
@@ -241,3 +241,23 @@ draft PR #2490 is historical evidence, not an integration target.
 - Evidence: `PR #2490 at SHA 53f84914b37d61b7b5078a3cba42caf65c96a65a; owner port/service/template sources; server auth/email/settings and GraphQL callers; admin native adapter; platform settings migration and migration-source registry; CI run 30519187116 had not started jobs; earlier smoke stopped before compilation on an unlocked Athanor dependency and advisory validation found two expired exceptions`
 - Next action: `resume PR #2490 when targeted runners are available, fix email-specific failures, then implement one durable owner delivery path and remove the auth/settings bypasses before closing-gate completion`
 - Resume command: `cargo xtask module validate email && cargo xtask module test email && cargo test -p rustok-email ports::tests`
+
+The candidate Auth recovery consumer reuses EmailDeliveryPort and the existing
+host-rendered Auth templates over the cached sender. Its stable idempotency
+key is the tenant-scoped intent identity; Message-ID is correlation only.
+Disabled noop is cancellation, not SMTP acceptance. Only explicit SMTP
+refusals (or the port's proven before-send timeout) authorize retry; generic
+errors remain uncertain. Host listener binding is not installed pending
+Events retry scheduling, Auth retention/reconciliation and runtime checks.
+
+The candidate consumer's final Auth/Events admission runs after template
+preparation via the existing Email service's shared port implementation.
+Callback timeout is a proven before-send refusal; SMTP timeout is unknown.
+The same monotonic budget bounds both. The callback does not hold a domain
+transaction across SMTP and is not a remote provider fence.
+
+The Auth owner recovery pass now owns due retry wakeups from the same intent
+row, independent of Outbox/Iggy failure budgets. The transport ACK confirms
+owner handoff/settlement, not SMTP success. No additional Email queue or
+transport retry configuration is introduced. Candidate listener and recovery
+worker must be selected together after the remaining activation gates.

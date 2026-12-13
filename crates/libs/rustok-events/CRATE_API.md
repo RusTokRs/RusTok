@@ -16,6 +16,7 @@ event additionally requires canonical identity.
 - `pub use crate::{EventSchema, FieldSchema, EventValidationError, ValidateEvent}`
 - `pub use crate::{EventContract, ContractEventPayload, ContractEventEnvelope, EventContractEnvelopeError}`
 - `pub use crate::{BlogCommentsDelegationScheduleAuditEvent, BLOG_COMMENTS_SCHEDULE_AUDIT_EVENT_SCHEMAS}`
+- `pub use crate::{AuthRecoveryEmailEvent, AUTH_RECOVERY_EMAIL_EVENT_SCHEMA, AUTH_RECOVERY_EMAIL_REQUESTED_EVENT_TYPE}`: opaque admission, exact intent/envelope/correlation identity, no actor or causation, mandatory module acknowledgement.
 - `pub use crate::{ForumMentionEvent, FORUM_MENTION_EVENT_SCHEMAS}`
 - `pub use crate::{ForumSearchProjectionEvent, FORUM_SEARCH_PROJECTION_EVENT_SCHEMAS}`
 - `pub use crate::{MarketplaceListingEvent, MARKETPLACE_LISTING_EVENT_SCHEMAS}`

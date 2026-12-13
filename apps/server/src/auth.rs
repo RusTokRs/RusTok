@@ -252,8 +252,17 @@ pub fn encode_email_verification_token(
     user: &crate::models::users::Model,
     ttl_seconds: u64,
 ) -> Result<String> {
+    encode_email_verification_token_bounded(config, user, ttl_seconds, None)
+}
+
+pub(crate) fn encode_email_verification_token_bounded(
+    config: &AuthConfig,
+    user: &crate::models::users::Model,
+    ttl_seconds: u64,
+    deadline: Option<chrono::DateTime<chrono::Utc>>,
+) -> Result<String> {
     let subject = recovery_subject(user)?;
-    rustok_auth::encode_email_verification_token(config, user.tenant_id, &subject, ttl_seconds)
+    rustok_auth::issue_email_verification_token(config, user.tenant_id, &subject, ttl_seconds, deadline)
         .map_err(auth_err)
 }
 

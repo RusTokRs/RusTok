@@ -36,6 +36,7 @@ pub mod lifecycle;
 pub mod migrations;
 pub mod module;
 pub mod oauth_app_translation;
+pub mod recovery_email;
 pub mod rest;
 pub mod retention;
 pub mod tenant_admission;

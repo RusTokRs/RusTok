@@ -1,5 +1,9 @@
 # RusToK Storefront (Leptos)
 
+The responsive header exposes the same registered navigation on small screens
+through a native checkbox, without requiring hydration. Search, language and
+owner action controls remain available. Browser verification is pending.
+
 ## Purpose
 
 `apps/storefront` owns the Leptos-based storefront application for RusToK.

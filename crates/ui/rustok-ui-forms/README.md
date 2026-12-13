@@ -85,6 +85,10 @@ It acts as the single canonical source of truth for:
 - [`rustok-forms-leptos`](./leptos): Leptos 0.8 SSR-first component adapter with WAI-ARIA and RusToK styling tokens.
 - [`rustok-forms-dioxus`](./dioxus): Dioxus 0.7 component adapter with WAI-ARIA and RusToK styling tokens.
 
+The Leptos adapter distinguishes interactive `Form` from native HTML `DocumentForm`.
+Document delivery is not a new business module or transport; it composes shared controls
+with the caller's existing HTTP contract. Native POST must enforce owner-side protections.
+
 ## Known Limitations / Pending Implementation
 
 Dynamic forms submit `DynamicFormPayload`: `values` contains scalar strings and `selections`
