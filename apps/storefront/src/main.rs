@@ -22,6 +22,20 @@ fn main() {
     invalidate_pending_projection();
 
     let (locale, route_segment, query_params) = browser_route_context();
+    let query_params = match query_params {
+        Ok(params) => params,
+        Err(_) => {
+            let (title, description) =
+                rustok_storefront::shared::local::invalid_query_strings(&locale);
+            mount_to_body(move || view! {
+                <main role="alert" class="container-app px-4 py-16">
+                    <h1 class="text-3xl font-bold">{title.clone()}</h1>
+                    <p class="mt-3 text-muted-foreground">{description.clone()}</p>
+                </main>
+            });
+            return;
+        }
+    };
     let Some(tenant_slug) = configured_tenant_slug() else {
         mount_to_body(move || view! { <ModulePolicyReadError locale=locale.clone() /> });
         return;
@@ -64,7 +78,7 @@ fn main() {
 fn browser_route_context() -> (
     String,
     Option<String>,
-    std::collections::HashMap<String, String>,
+    Result<std::collections::HashMap<String, String>, &'static str>,
 ) {
     // INVARIANT: web_sys::window() is guaranteed in CSR browser runtime
     let location = web_sys::window()
@@ -98,10 +112,11 @@ fn browser_route_context() -> (
 }
 
 #[cfg(feature = "csr")]
-fn parse_query_params(search: &str) -> std::collections::HashMap<String, String> {
-    // Match Axum's SSR query parsing: decode percent-encoded Unicode and '+'
-    // before the module passes category, tag and slug filters to GraphQL.
-    serde_urlencoded::from_str(search.trim_start_matches('?')).unwrap_or_default()
+fn parse_query_params(
+    search: &str,
+) -> Result<std::collections::HashMap<String, String>, &'static str> {
+    rustok_ui_core::decode_single_value_ui_query(search.strip_prefix('?').unwrap_or(search))
+        .map(|values| values.into_iter().collect())
 }
 
 #[cfg(feature = "csr")]
@@ -167,9 +182,25 @@ mod csr_query_parity_tests {
     }
 
     #[test]
+    fn rejects_ambiguous_and_unbounded_queries_without_repairing_selectors() {
+        assert!(parse_query_params("?quantity=1&quantity=2").is_err());
+        assert!(parse_query_params("?quantity=1&%71uantity=2").is_err());
+        assert!(parse_query_params(&format!("?q={}", "x".repeat(16 * 1024))).is_err());
+        let too_many = (0..257)
+            .map(|index| format!("k{index}=1"))
+            .collect::<Vec<_>>()
+            .join("&");
+        assert!(parse_query_params(&too_many).is_err());
+        let values = parse_query_params("?quantity=&?campaign=live").unwrap();
+        assert_eq!(values.get("quantity").map(String::as_str), Some(""));
+        assert_eq!(values.get("?campaign").map(String::as_str), Some("live"));
+    }
+
+    #[test]
     fn decodes_unicode_and_form_encoded_query_values() {
         let query =
-            parse_query_params("?tag=%D0%BD%D0%BE%D0%B2%D0%BE%D1%81%D1%82%D0%B8&q=hello+world");
+            parse_query_params("?tag=%D0%BD%D0%BE%D0%B2%D0%BE%D1%81%D1%82%D0%B8&q=hello+world")
+                .unwrap();
         assert_eq!(query.get("tag").map(String::as_str), Some("новости"));
         assert_eq!(query.get("q").map(String::as_str), Some("hello world"));
     }

@@ -1606,6 +1606,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn home_without_owner_modules_does_not_fabricate_catalog_or_status() {
+        let html = render_shell_with_modules("en", HashMap::new(), Vec::new(), None).await;
+        for fake in [
+            "RusTok Pro Sound",
+            "50k+",
+            "All Systems Operational",
+            "0 pending / synced",
+            "Subscribe",
+            "images.unsplash.com",
+            "href=\"#catalog\"",
+        ] {
+            assert!(!html.contains(fake), "{fake}");
+        }
+        assert!(html.contains("RusToK Storefront"));
+    }
+
+    #[tokio::test]
     async fn home_slot_receives_the_request_nonce_and_is_not_cached() {
         use crate::modules::{StorefrontComponentRegistration, StorefrontSlot, register_component};
         use leptos::prelude::*;
