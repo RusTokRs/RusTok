@@ -5331,6 +5331,20 @@ be mounted in every workspace. Detect with
 Category: client scope; dimensions: identity, concurrency and transport feedback.
 Source regressions authored, unrun; cross-card coordination remains open.
 
+### P-CHANNEL-GENERATION-WRITE-FENCE
+
+A trigger that updates a singleton generation row can succeed with zero
+affected rows when the authority is absent. This commits a routing mutation
+without any durable invalidation and may reuse a stale replica baseline after
+repair. Require a valid, incrementable generation and exactly one affected
+row in the existing PostgreSQL/SQLite triggers; abort the mutation otherwise.
+Never reconstruct the authority as a write side effect. Upgrade installed
+schemas with a separate reversible migration; verify the old generation is
+retained and that a failed trigger rolls back the changed row.
+Detect with `rg -n 'Channel resolution generation unavailable|guard_resolution_generation' crates/modules/rustok-channel`.
+Category: durable authority; dimensions: transactional integrity and cache freshness.
+Source regressions authored, unrun.
+
 ### P-CHANNEL-WORKSPACE-COMMAND-ADMISSION
 
 Per-card busy flags allowed overlapping writes and releasing them before a
