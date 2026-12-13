@@ -62,6 +62,8 @@ settings:
       trusted_auth_dimensions: true
     email:
       enabled: true
+      # Enable across all Auth-serving and recovery-worker hosts only after ADR acceptance.
+      durable_auth_recovery_enabled: false
       provider: smtp
       from: no-reply@example.com
       reset_base_url: https://admin.example.com/reset-password

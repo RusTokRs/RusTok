@@ -525,6 +525,29 @@ pub fn build_shared_runtime_extensions(
     Ok(Arc::new(extensions))
 }
 
+/// Select both sides of the recovery contract from one immutable deployment
+/// setting. Registry-only hosts never serve Auth or own its consumer.
+fn install_configured_recovery_email_binding(
+    ctx: &ServerRuntimeContext,
+    registry: &ModuleRegistry,
+    extensions: &mut ModuleRuntimeExtensions,
+    auth_config: &AuthConfig,
+) -> Result<()> {
+    if !ctx.settings().email.durable_auth_recovery_enabled || ctx.settings().runtime.is_registry_only() {
+        return Ok(());
+    }
+    if !registry.contains("auth") {
+        return Err(Error::Message(
+            "Configured Auth recovery email requires the Auth module".into(),
+        ));
+    }
+    validate_recovery_email_admission_prerequisites(ctx)?;
+    extensions.insert(crate::services::email::recovery_email_listener_binding(
+        ctx, auth_config.clone(),
+    ));
+    Ok(())
+}
+
 pub fn build_shared_runtime_extensions_with_host_providers(
     registry: &ModuleRegistry,
     settings: &RustokSettings,
@@ -538,6 +561,7 @@ pub fn build_shared_runtime_extensions_with_host_providers(
                 .to_string(),
         )
     })?;
+    install_configured_recovery_email_binding(&runtime_ctx, registry, &mut extensions, &auth_config)?;
     let db = runtime_ctx.db_clone();
     const CHANNEL_STOCK_ENV: &str = "RUSTOK_CHANNEL_STOCK_INDEX_SCOPES_JSON";
     match std::env::var(CHANNEL_STOCK_ENV) {
@@ -1162,6 +1186,37 @@ mod tests {
     use rustok_core::{EventBus, ModuleRegistry};
     use rustok_index::IndexModule;
     use rustok_search::SearchModule;
+
+    #[tokio::test]
+    async fn configured_recovery_binding_is_off_by_default_and_rejects_missing_owner() {
+        use crate::common::settings::RuntimeHostMode;
+        use crate::services::server_runtime_context::ServerRuntimeContext;
+        use rustok_auth::recovery_email::RecoveryEmailListenerBinding;
+        use rustok_core::ModuleRuntimeExtensions;
+
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let config = crate::auth::test_auth_config("recovery-composition-test".to_string());
+        let registry = ModuleRegistry::new();
+        for mode in [RuntimeHostMode::Full, RuntimeHostMode::Api, RuntimeHostMode::Worker,
+                     RuntimeHostMode::AdminSsr, RuntimeHostMode::StorefrontSsr, RuntimeHostMode::RegistryOnly] {
+            let mut settings = RustokSettings::default();
+            settings.runtime.host_mode = mode;
+            let ctx = ServerRuntimeContext::new(db.clone(), settings.clone());
+            let mut extensions = ModuleRuntimeExtensions::default();
+            super::install_configured_recovery_email_binding(&ctx, &registry, &mut extensions, &config).unwrap();
+            assert!(extensions.get::<RecoveryEmailListenerBinding>().is_none());
+
+            settings.email.durable_auth_recovery_enabled = true;
+            let ctx = ServerRuntimeContext::new(db.clone(), settings);
+            let result = super::install_configured_recovery_email_binding(&ctx, &registry, &mut extensions, &config);
+            if mode == RuntimeHostMode::RegistryOnly {
+                result.unwrap();
+            } else {
+                assert!(result.unwrap_err().to_string().contains("requires the Auth module"));
+            }
+            assert!(extensions.get::<RecoveryEmailListenerBinding>().is_none());
+        }
+    }
 
     #[tokio::test]
     async fn recovery_email_runtime_selection_refuses_sqlite_even_with_outbox() {

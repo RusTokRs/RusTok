@@ -1196,3 +1196,12 @@ the locked owner claim repeats eligibility before cancelling. No SMTP is
 performed for those rows. Added SQLite source regressions exercising actual
 storage guards, old and recent reconciliation, unresolved evidence, early
 terminal deletion and successful physical deletion only after retention.
+
+## Recovery email deployment selection (source only)
+
+The host deployment switch `rustok.email.durable_auth_recovery_enabled`
+(default false) elects the Auth listener binding and durable request route
+for non-registry hosts. Full/Worker own recovery; API/SSR admit only.
+The [Email cutover rehearsal and acceptance](../../rustok-email/docs/implementation-plan.md#deployment-cutover-rehearsal-and-acceptance-source-only)
+records coordinated deployment, evidence and failure-handling requirements.
+The existing ADR production gate is unchanged; runtime evidence remains pending.

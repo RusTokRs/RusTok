@@ -305,3 +305,43 @@ cover the broker-only false positive and SQLite selection refusal. This is
 local preflight, not cross-host deployment attestation or write-once runtime
 evidence. The default production composition remains unchanged pending the ADR
 gates; no new configuration flag or implicit activation is introduced.
+
+## Deployment cutover rehearsal and acceptance (source only)
+
+`rustok.email.durable_auth_recovery_enabled` defaults to false; the strict
+`RUSTOK_EMAIL_DURABLE_AUTH_RECOVERY_ENABLED` environment override is supported.
+Non-registry host composition selects the candidate binding from this same
+immutable setting, requires the Auth module and existing PostgreSQL,
+transactional Events and Auth retention prerequisites. API/SSR profiles admit
+intents but never run local recovery workers; Full/Worker profiles own the
+listener and recovery pass. Registry-only ignores the flag. No tenant setting
+or hot reload can change this choice. Initial SMTP verification is still an
+operator gate, not a startup claim; an intentionally disabled sender cancels
+rather than fabricating acceptance.
+
+Before production selection, run the canonical Events digest generator, review
+its output, compile the affected crates and execute the scoped Auth/Email/server
+regressions on the exact revision. On isolated PostgreSQL with real controlled
+SMTP, rehearse both Full and split API+Worker using the same database, Events
+writer authority, Auth keyring/signing leases, SMTP configuration and switch.
+Verify request acceptance with the worker stopped, restart delivery, duplicate
+wakeup, explicit temporary/permanent refusal, unknown acceptance after process
+loss, revision/expiry cancellation, disabled provider, operator reconciliation,
+retention and sanitized logs. Confirm the owner/event pair commits atomically;
+inspect only opaque identifiers and status metadata, never tokens or message
+bodies. Record exact revision, profiles, migration/contract versions and observed
+results. Repeat on each Events profile intended for deployment.
+
+Stop or drain all legacy Auth request producers and their detached email tasks
+before enabling the switch on the coordinated fleet; start the compatible
+worker before reopening request producers. Never mix legacy and durable request
+producers against one deployment. A local startup check is not proof of remote
+worker configuration. If activation fails, keep request producers quiesced;
+retain the durable worker and unresolved intents for owner recovery/operator
+settlement. Do not roll back migrations, erase evidence or replay ambiguous
+SMTP effects. Do not disable the switch on live producers as an automatic
+fallback. Delete the legacy paths only after the acceptance record is reviewed.
+
+The switch is not enabled in checked-in deployment examples. Source tests for
+defaults, override and host selection are authored but unrun. No runtime,
+PostgreSQL, SMTP or fleet verification is claimed.
