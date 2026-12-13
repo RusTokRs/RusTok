@@ -13,7 +13,9 @@ use crate::entities::module::{
 };
 use crate::features::modules::transport;
 #[cfg(target_arch = "wasm32")]
-use crate::shared::api as shared_api;
+use crate::features::modules::transport::build_progress_socket::{
+    BuildProgressSocket, SocketMaintenance, build_poll_due,
+};
 use crate::shared::ui::ui_success_message as UiSuccessMessage;
 use crate::use_admin_locale;
 use leptos::prelude::*;
@@ -27,10 +29,6 @@ use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
 use rustok_ui_forms::FormState;
 use rustok_ui_leptos::{Icon, IconName};
 use std::collections::{HashMap, HashSet};
-#[cfg(target_arch = "wasm32")]
-use wasm_bindgen::{JsCast, closure::Closure};
-#[cfg(target_arch = "wasm32")]
-use web_sys::{CloseEvent, ErrorEvent, Event, MessageEvent, WebSocket};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ModulesTab {
@@ -258,6 +256,14 @@ fn should_reset_settings_draft(
     !dirty || !matches!((previous, next), (Some(old), Some(new)) if old.0 == new.0)
 }
 
+fn accepts_module_refresh_response(
+    requested_sequence: u64,
+    current_sequence: Option<u64>,
+    scope_current: bool,
+) -> bool {
+    scope_current && current_sequence == Some(requested_sequence)
+}
+
 fn accepts_module_detail_response(
     requested_slug: &str,
     selected_slug: Option<&str>,
@@ -267,10 +273,11 @@ fn accepts_module_detail_response(
     expected_scope_generation: u64,
     current_scope_generation: u64,
 ) -> bool {
-    scope_ready
-        && expected_scope_generation == current_scope_generation
-        && requested_sequence == current_sequence
-        && selected_slug == Some(requested_slug)
+    accepts_module_refresh_response(
+        requested_sequence,
+        Some(current_sequence),
+        scope_ready && expected_scope_generation == current_scope_generation,
+    ) && selected_slug == Some(requested_slug)
 }
 
 fn settings_expected_revision(
@@ -411,22 +418,6 @@ fn is_build_active(build: &BuildJob) -> bool {
     )
 }
 
-#[cfg(target_arch = "wasm32")]
-fn is_build_terminal_status(status: &str) -> bool {
-    matches!(status, "SUCCESS" | "FAILED" | "CANCELLED")
-}
-
-#[cfg(target_arch = "wasm32")]
-fn apply_build_progress_to_job(job: &mut BuildJob, event: &transport::BuildProgressEvent) {
-    let (Ok(status), Ok(stage)) = (event.status.parse(), event.stage.parse()) else {
-        return;
-    };
-    job.status = status;
-    job.stage = stage;
-    job.progress = event.progress;
-    job.error_message = event.error_message.clone();
-}
-
 fn recovery_plan_action_label(plan: &ModuleOperationRecoveryPlan) -> &'static str {
     match plan.recommended_action.as_str() {
         "retry_post_hook" => "Retry post-hook",
@@ -459,44 +450,6 @@ fn normalize_catalog_filters(filters: &CatalogFilters) -> transport::Marketplace
         only_compatible: filters.only_compatible.then_some(true),
         installed_only: filters.installed_only.then_some(true),
     }
-}
-
-#[cfg(target_arch = "wasm32")]
-#[derive(serde::Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-enum BuildProgressSubscriptionMessage {
-    ConnectionAck,
-    Next {
-        payload: BuildProgressSubscriptionPayload,
-    },
-    Error {
-        payload: Vec<BuildProgressSubscriptionError>,
-    },
-    Complete,
-    Ping {
-        payload: Option<serde_json::Value>,
-    },
-    Pong,
-}
-
-#[cfg(target_arch = "wasm32")]
-#[derive(serde::Deserialize)]
-struct BuildProgressSubscriptionPayload {
-    data: Option<BuildProgressSubscriptionData>,
-    errors: Option<Vec<BuildProgressSubscriptionError>>,
-}
-
-#[cfg(target_arch = "wasm32")]
-#[derive(serde::Deserialize)]
-struct BuildProgressSubscriptionData {
-    #[serde(rename = "buildProgress")]
-    build_progress: Option<transport::BuildProgressEvent>,
-}
-
-#[cfg(target_arch = "wasm32")]
-#[derive(Clone, serde::Deserialize)]
-struct BuildProgressSubscriptionError {
-    message: String,
 }
 
 #[component]
@@ -579,8 +532,6 @@ pub fn ModulesList(
     let (recovery_refreshing, set_recovery_refreshing) = signal(false);
     let (recovery_action_operation_id, set_recovery_action_operation_id) =
         signal::<Option<String>>(None);
-    #[cfg_attr(not(target_arch = "wasm32"), allow(unused_variables))]
-    let (live_subscription_connected, set_live_subscription_connected) = signal(false);
     let token = use_token();
     let tenant = use_tenant();
     let auth = use_auth();
@@ -589,6 +540,16 @@ pub fn ModulesList(
     let auth_for_save = auth.clone();
     let auth_for_reload = auth.clone();
     let auth_for_detail = auth.clone();
+    let auth_for_refresh = auth.clone();
+    let refresh_scope = Signal::derive(move || auth_for_refresh.client_scope());
+    let refresh_scope_current = move |token_value: &Option<String>, tenant_value: &Option<String>| {
+        refresh_scope.try_get_untracked().is_some_and(|scope| {
+            scope.is_ready() && scope.generation == initial_scope_generation
+        }) && token_value.as_deref().is_some_and(|value| !value.is_empty())
+            && tenant_value.as_deref().is_some_and(|value| !value.is_empty())
+            && token.try_get_untracked().as_ref() == Some(token_value)
+            && tenant.try_get_untracked().as_ref() == Some(tenant_value)
+    };
     let navigate = use_navigate();
     let query = use_query_map();
     let enabled_modules = StoredValue::new(use_enabled_modules_context());
@@ -696,21 +657,51 @@ pub fn ModulesList(
         });
     };
 
+    let (catalog_request, set_catalog_request) = signal(0_u64);
+    let catalog_pending = RwSignal::new(false);
     let refresh_marketplace_catalog = move |token_value: Option<String>,
                                             tenant_value: Option<String>,
                                             filters: CatalogFilters,
                                             silent: bool| {
+        if !refresh_scope_current(&token_value, &tenant_value)
+            || applied_catalog_filters.try_get_untracked().as_ref() != Some(&filters)
+        {
+            return;
+        }
+        let Some(request) = catalog_request
+            .try_get_untracked()
+            .and_then(|sequence| sequence.checked_add(1))
+        else {
+            set_form_state.set(FormState::with_form_error(
+                "Catalog refresh limit reached. Reload the page.".to_string(),
+            ));
+            return;
+        };
+        set_catalog_request.set(request);
+        catalog_pending.set(true);
         if !silent {
             set_catalog_refreshing.set(true);
         }
         spawn_local(async move {
-            let filters = normalize_catalog_filters(&filters);
+            let response_is_current = || {
+                accepts_module_refresh_response(
+                    request,
+                    catalog_request.try_get_untracked(),
+                    refresh_scope_current(&token_value, &tenant_value),
+                ) && applied_catalog_filters.try_get_untracked().as_ref() == Some(&filters)
+            };
+            if !response_is_current() {
+                return;
+            }
             let result = transport::fetch_marketplace_modules(
                 token_value.clone(),
                 tenant_value.clone(),
-                filters,
+                normalize_catalog_filters(&filters),
             )
             .await;
+            if !response_is_current() {
+                return;
+            }
             if let Ok(marketplace) = result {
                 set_known_categories.update(|categories| {
                     for category in marketplace
@@ -752,127 +743,147 @@ pub fn ModulesList(
                     sources.dedup();
                 });
                 set_marketplace_catalog.set(marketplace);
+            } else if !silent || catalog_refreshing.try_get_untracked() == Some(true) {
+                set_form_state.set(FormState::with_form_error(
+                    "Failed to refresh Marketplace catalog.".to_string(),
+                ));
             }
-            if let Ok(freshness) =
-                transport::fetch_marketplace_registry_freshness(token_value, tenant_value).await
-            {
+            let freshness = transport::fetch_marketplace_registry_freshness(
+                token_value.clone(),
+                tenant_value.clone(),
+            )
+            .await;
+            if !response_is_current() {
+                return;
+            }
+            if let Ok(freshness) = freshness {
                 set_registry_freshness.set(freshness);
             }
-            if !silent {
-                set_catalog_refreshing.set(false);
-            }
+            catalog_pending.set(false);
+            set_catalog_refreshing.set(false);
         });
     };
     let (orchestration_request, set_orchestration_request) = signal(0_u64);
-    // `EnabledModulesContext` is `Clone`, not `Copy`: it carries memos and a signal rather than
-    // plain cells. The refresh below is called from several handlers, so it clones the handle
-    // instead of taking the captured one, which would make this closure `FnOnce`.
+    let orchestration_pending = RwSignal::new(false);
+    // The catalog has one publisher, shared by polling and explicit filter changes.
     let refresh_orchestration_state =
         move |token_value: Option<String>,
               tenant_value: Option<String>,
-              filters: CatalogFilters| {
-            let request = orchestration_request.get_untracked().wrapping_add(1);
+              filters: CatalogFilters,
+              refresh_catalog: bool| {
+            if !refresh_scope_current(&token_value, &tenant_value) {
+                return;
+            }
+            let Some(request) = orchestration_request
+                .try_get_untracked()
+                .and_then(|sequence| sequence.checked_add(1))
+            else {
+                set_form_state.set(FormState::with_form_error(
+                    "Module refresh limit reached. Reload the page.".to_string(),
+                ));
+                return;
+            };
             set_orchestration_request.set(request);
+            orchestration_pending.set(true);
+            if refresh_catalog {
+                refresh_marketplace_catalog(token_value.clone(), tenant_value.clone(), filters, true);
+            }
             let enabled_modules_for_refresh = enabled_modules.get_value();
             spawn_local(async move {
+                let response_is_current = || {
+                    accepts_module_refresh_response(
+                        request,
+                        orchestration_request.try_get_untracked(),
+                        refresh_scope_current(&token_value, &tenant_value),
+                    )
+                };
+                if !response_is_current() {
+                    return;
+                }
                 enabled_modules_for_refresh.refresh();
-                if let Ok(modules) =
-                    transport::fetch_modules(token_value.clone(), tenant_value.clone()).await
-                {
+                let modules =
+                    transport::fetch_modules(token_value.clone(), tenant_value.clone()).await;
+                if !response_is_current() {
+                    return;
+                }
+                if let Ok(modules) = modules {
                     set_module_list.set(modules);
                 }
                 let installed_result =
                     transport::fetch_installed_modules(token_value.clone(), tenant_value.clone())
                         .await;
-                if orchestration_request.get_untracked() == request
-                    && token.get_untracked() == token_value
-                    && tenant.get_untracked() == tenant_value
-                {
-                    match installed_result {
-                        Ok(modules) => set_installed_module_list.set(modules),
-                        Err(error) => set_form_state.set(FormState::with_form_error(format!(
-                            "Failed to refresh installed modules: {error}"
-                        ))),
-                    }
+                if !response_is_current() {
+                    return;
                 }
-                if let Ok(snapshot) = transport::fetch_module_composition_snapshot(
+                match installed_result {
+                    Ok(modules) => set_installed_module_list.set(modules),
+                    Err(error) => set_form_state.set(FormState::with_form_error(format!(
+                        "Failed to refresh installed modules: {error}"
+                    ))),
+                }
+                let snapshot = transport::fetch_module_composition_snapshot(
                     token_value.clone(),
                     tenant_value.clone(),
                 )
-                .await
-                {
-                    set_composition_revision.set(Some(snapshot.revision));
+                .await;
+                if !response_is_current() {
+                    return;
                 }
-                if let Ok(build) =
-                    transport::fetch_active_build(token_value.clone(), tenant_value.clone()).await
-                {
+                match snapshot {
+                    Ok(snapshot) => set_composition_revision.set(Some(snapshot.revision)),
+                    Err(_) => set_composition_revision.set(None),
+                }
+                let build =
+                    transport::fetch_active_build(token_value.clone(), tenant_value.clone()).await;
+                if !response_is_current() {
+                    return;
+                }
+                if let Ok(build) = build {
                     set_active_build_state.set(build);
                 }
-                if let Ok(history) =
+                let history =
                     transport::fetch_build_history(token_value.clone(), tenant_value.clone(), 10, 0)
-                        .await
-                {
+                        .await;
+                if !response_is_current() {
+                    return;
+                }
+                if let Ok(history) = history {
                     set_build_history_state.set(history);
                 }
-                let filters = normalize_catalog_filters(&filters);
-                if let Ok(marketplace) =
-                    transport::fetch_marketplace_modules(token_value, tenant_value, filters).await
-                {
-                    set_known_categories.update(|categories| {
-                        for category in marketplace
-                            .iter()
-                            .map(|module| module.category.clone())
-                            .filter(|category| !category.is_empty())
-                        {
-                            if !categories.contains(&category) {
-                                categories.push(category);
-                            }
-                        }
-                        categories.sort();
-                        categories.dedup();
-                    });
-                    set_known_tags.update(|tags| {
-                        for tag in marketplace
-                            .iter()
-                            .flat_map(|module| module.tags.iter().cloned())
-                            .filter(|tag| !tag.is_empty())
-                        {
-                            if !tags.contains(&tag) {
-                                tags.push(tag);
-                            }
-                        }
-                        tags.sort();
-                        tags.dedup();
-                    });
-                    set_known_sources.update(|sources| {
-                        for source in marketplace
-                            .iter()
-                            .map(|module| module.source.clone())
-                            .filter(|source| !source.is_empty())
-                        {
-                            if !sources.contains(&source) {
-                                sources.push(source);
-                            }
-                        }
-                        sources.sort();
-                        sources.dedup();
-                    });
-                    set_marketplace_catalog.set(marketplace);
-                }
+                orchestration_pending.set(false);
             });
         };
+
+    let recovery_request = RwSignal::new(0_u64);
     let refresh_module_recovery_plans =
         move |token_value: Option<String>, tenant_value: Option<String>| {
+            if !refresh_scope_current(&token_value, &tenant_value) {
+                return;
+            }
+            let Some(request) = recovery_request
+                .try_get_untracked()
+                .and_then(|value| value.checked_add(1))
+            else {
+                return;
+            };
+            recovery_request.set(request);
             set_recovery_refreshing.set(true);
             spawn_local(async move {
-                match transport::failed_module_operation_recovery_plans(
+                let result = transport::failed_module_operation_recovery_plans(
                     None,
                     Some(10),
-                    token_value,
-                    tenant_value,
+                    token_value.clone(),
+                    tenant_value.clone(),
                 )
-                .await
-                {
+                .await;
+                if !accepts_module_refresh_response(
+                    request,
+                    recovery_request.try_get_untracked(),
+                    refresh_scope_current(&token_value, &tenant_value),
+                ) {
+                    return;
+                }
+                match result {
                     Ok(plans) => set_failed_recovery_plans.set(plans),
                     Err(err) => set_form_state.set(FormState::with_form_error(format!("{}", err))),
                 }
@@ -881,53 +892,101 @@ pub fn ModulesList(
         };
 
     #[cfg(target_arch = "wasm32")]
-    let refresh_live_state = move || {
-        let token_value = token.get();
-        let tenant_value = tenant.get();
-        refresh_orchestration_state(
-            token_value.clone(),
-            tenant_value.clone(),
-            applied_catalog_filters.get(),
-        );
-        refresh_module_recovery_plans(token_value, tenant_value);
-    };
-    #[cfg(target_arch = "wasm32")]
-    let live_polling = use_interval_fn(refresh_live_state, 5000);
-    #[cfg(target_arch = "wasm32")]
-    (live_polling.pause)();
-    #[cfg(target_arch = "wasm32")]
-    let pause_live_polling = live_polling.pause.clone();
-    #[cfg(target_arch = "wasm32")]
-    let resume_live_polling = live_polling.resume.clone();
-    #[cfg(target_arch = "wasm32")]
-    let apply_build_progress_event =
-        move |event: transport::BuildProgressEvent,
-              token_value: Option<String>,
-              tenant_value: Option<String>| {
-            let mut matched_active_build = false;
-            set_active_build_state.update(|active_build| {
-                if let Some(build) = active_build.as_mut() {
-                    if build.id == event.build_id {
-                        apply_build_progress_to_job(build, &event);
-                        matched_active_build = true;
-                    }
+    {
+        let socket = StoredValue::new_local(None::<BuildProgressSocket>);
+        let retry_allowed = StoredValue::new(true);
+        let ticks = StoredValue::new(0_u8);
+        let hint_pending = StoredValue::new(false);
+        // Coalesce any number of hints into the next polling tick. Broadcast
+        // payloads never overwrite owner-issued state or multiply API calls.
+        let connect =
+            move |token_value: Option<String>, tenant_value: Option<String>, locale: &str| {
+                if !refresh_scope_current(&token_value, &tenant_value) {
+                    return None;
                 }
-            });
-
-            set_build_history_state.update(|history| {
-                if let Some(build) = history.iter_mut().find(|build| build.id == event.build_id) {
-                    apply_build_progress_to_job(build, &event);
-                }
-            });
-
-            if !matched_active_build || is_build_terminal_status(&event.status) {
-                refresh_orchestration_state(
-                    token_value,
-                    tenant_value,
-                    applied_catalog_filters.get_untracked(),
-                );
+                let token = token_value.clone()?;
+                let tenant = tenant_value.clone()?;
+                BuildProgressSocket::connect(
+                    &token,
+                    &tenant,
+                    locale,
+                    move || refresh_scope_current(&token_value, &tenant_value),
+                    move || hint_pending.set_value(true),
+                )
+            };
+        // Scope replacement and component cleanup both release handlers before
+        // dropping closures. Locale is taken from the host's current context.
+        Effect::new(move |_| {
+            let scope = refresh_scope.get();
+            let token_value = token.get();
+            let tenant_value = tenant.get();
+            let locale = i18n.current().as_str();
+            socket.set_value(None);
+            ticks.set_value(0);
+            hint_pending.set_value(false);
+            retry_allowed.set_value(true);
+            if scope.is_ready() && scope.generation == initial_scope_generation {
+                socket.set_value(connect(token_value, tenant_value, locale));
             }
-        };
+        });
+
+        // leptos-use owns and clears the interval on component cleanup.
+        use_interval_fn(move || {
+            let token_value = token.get_untracked();
+            let tenant_value = tenant.get_untracked();
+            if !refresh_scope_current(&token_value, &tenant_value) {
+                socket.set_value(None);
+                return;
+            }
+            let tick = (ticks.get_value() + 1) % 6;
+            ticks.set_value(tick);
+            socket.update_value(|slot| {
+                let maintenance = slot.as_mut().map(BuildProgressSocket::maintenance);
+                match maintenance {
+                    Some(SocketMaintenance::Stop) => {
+                        retry_allowed.set_value(false);
+                        *slot = None;
+                    }
+                    Some(SocketMaintenance::Retry) => *slot = None,
+                    _ => {}
+                }
+            });
+            // Bounded reconnect (at most once per 30 seconds), no retry for
+            // explicit rejection/completion until a new mounted scope.
+            if tick == 0 && retry_allowed.get_value() && socket.with_value(Option::is_none) {
+                socket.set_value(connect(
+                    token_value.clone(),
+                    tenant_value.clone(),
+                    i18n.current().as_str(),
+                ));
+            }
+            // Broadcast streams are lossy and ACK is not a subscription receipt.
+            // Always reconcile active builds; also discover external builds while idle.
+            let active = active_build_state
+                .try_get_untracked()
+                .flatten()
+                .as_ref()
+                .is_some_and(is_build_active);
+            if build_poll_due(
+                active,
+                hint_pending.get_value(),
+                tick == 0,
+                orchestration_pending.try_get_untracked() != Some(false),
+            ) {
+                hint_pending.set_value(false);
+                refresh_orchestration_state(
+                    token_value.clone(),
+                    tenant_value.clone(),
+                    applied_catalog_filters.get_untracked(),
+                    catalog_pending.try_get_untracked() == Some(false),
+                );
+                if active && recovery_refreshing.try_get_untracked() == Some(false) {
+                    refresh_module_recovery_plans(token_value, tenant_value);
+                }
+            }
+        }, 5000);
+        on_cleanup(move || socket.set_value(None));
+    }
 
     Effect::new(move |_| {
         let current_query = query.get();
@@ -940,172 +999,6 @@ pub fn ModulesList(
                 set_selected_module_detail.set(None);
                 set_module_detail_loading.set(false);
             }
-        }
-    });
-
-    #[cfg(target_arch = "wasm32")]
-    Effect::new(move |_| {
-        if active_build_state
-            .get()
-            .as_ref()
-            .is_some_and(is_build_active)
-        {
-            if live_subscription_connected.get() {
-                pause_live_polling();
-            } else {
-                refresh_live_state();
-                resume_live_polling();
-            }
-        } else {
-            pause_live_polling();
-        }
-    });
-
-    Effect::new(move |_| {
-        let token_value = token.get();
-        let tenant_value = tenant.get();
-
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = (token_value, tenant_value);
-            set_live_subscription_connected.set(false);
-        }
-
-        #[cfg(target_arch = "wasm32")]
-        {
-            let Some(token_value) = token_value else {
-                set_live_subscription_connected.set(false);
-                return;
-            };
-            let Some(tenant_value) = tenant_value else {
-                set_live_subscription_connected.set(false);
-                return;
-            };
-
-            set_live_subscription_connected.set(false);
-
-            let ws = match WebSocket::new_with_str(
-                &shared_api::get_graphql_ws_url(),
-                "graphql-transport-ws",
-            ) {
-                Ok(ws) => ws,
-                Err(_) => return,
-            };
-
-            let init_message = serde_json::json!({
-                "type": "connection_init",
-                "payload": {
-                    "token": token_value.clone(),
-                    "tenantSlug": tenant_value.clone(),
-                    "locale": shared_api::get_stored_locale(),
-                }
-            })
-            .to_string();
-            let subscribe_message = serde_json::json!({
-                "id": "modules-build-progress",
-                "type": "subscribe",
-                "payload": {
-                    "query": transport::BUILD_PROGRESS_SUBSCRIPTION,
-                }
-            })
-            .to_string();
-
-            let subscribed = std::rc::Rc::new(std::cell::Cell::new(false));
-
-            let ws_for_open = ws.clone();
-            let on_open = Closure::<dyn FnMut(Event)>::new(move |_| {
-                if let Err(error) = ws_for_open.send_with_str(&init_message) {
-                    tracing::warn!(?error, "failed to send graphql-ws connection_init");
-                }
-            });
-
-            let ws_for_message = ws.clone();
-            let subscribed_for_message = subscribed.clone();
-            let token_for_message = token_value.clone();
-            let tenant_for_message = tenant_value.clone();
-            let on_message = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
-                let Some(text) = event.data().as_string() else {
-                    return;
-                };
-
-                let Ok(message) = serde_json::from_str::<BuildProgressSubscriptionMessage>(&text)
-                else {
-                    return;
-                };
-
-                match message {
-                    BuildProgressSubscriptionMessage::ConnectionAck => {
-                        set_live_subscription_connected.set(true);
-                        if !subscribed_for_message.get() {
-                            subscribed_for_message.set(true);
-                            if let Err(error) = ws_for_message.send_with_str(&subscribe_message) {
-                                tracing::warn!(
-                                    ?error,
-                                    "failed to send graphql-ws subscribe message"
-                                );
-                            }
-                        }
-                    }
-                    BuildProgressSubscriptionMessage::Next { payload } => {
-                        if let Some(errors) = payload.errors {
-                            if !errors.is_empty() {
-                                set_live_subscription_connected.set(false);
-                                refresh_orchestration_state(
-                                    Some(token_for_message.clone()),
-                                    Some(tenant_for_message.clone()),
-                                    applied_catalog_filters.get_untracked(),
-                                );
-                                return;
-                            }
-                        }
-
-                        if let Some(build_progress) =
-                            payload.data.and_then(|data| data.build_progress)
-                        {
-                            apply_build_progress_event(
-                                build_progress,
-                                Some(token_for_message.clone()),
-                                Some(tenant_for_message.clone()),
-                            );
-                        }
-                    }
-                    BuildProgressSubscriptionMessage::Error { payload } => {
-                        if payload.iter().any(|error| !error.message.trim().is_empty()) {
-                            set_live_subscription_connected.set(false);
-                        }
-                    }
-                    BuildProgressSubscriptionMessage::Ping { payload } => {
-                        let pong = serde_json::json!({
-                            "type": "pong",
-                            "payload": payload,
-                        })
-                        .to_string();
-                        if let Err(error) = ws_for_message.send_with_str(&pong) {
-                            tracing::warn!(?error, "failed to send graphql-ws pong message");
-                        }
-                    }
-                    BuildProgressSubscriptionMessage::Complete
-                    | BuildProgressSubscriptionMessage::Pong => {}
-                }
-            });
-
-            let on_error = Closure::<dyn FnMut(ErrorEvent)>::new(move |_| {
-                set_live_subscription_connected.set(false);
-            });
-
-            let on_close = Closure::<dyn FnMut(CloseEvent)>::new(move |_| {
-                set_live_subscription_connected.set(false);
-            });
-
-            ws.set_onopen(Some(on_open.as_ref().unchecked_ref()));
-            ws.set_onmessage(Some(on_message.as_ref().unchecked_ref()));
-            ws.set_onerror(Some(on_error.as_ref().unchecked_ref()));
-            ws.set_onclose(Some(on_close.as_ref().unchecked_ref()));
-
-            on_open.forget();
-            on_message.forget();
-            on_error.forget();
-            on_close.forget();
         }
     });
 
@@ -1163,6 +1056,7 @@ pub fn ModulesList(
                         token_val,
                         tenant_val,
                         applied_catalog_filters.get(),
+                        true,
                     );
                     let status = if result.enabled {
                         i18n.translate("modules.toast.enabled")
@@ -1308,6 +1202,7 @@ pub fn ModulesList(
                         token_val.clone(),
                         tenant_val.clone(),
                         applied_catalog_filters.get(),
+                        true,
                     );
                     set_success_message.set(Some(format!(
                         "Compensation applied for {}",
@@ -1360,6 +1255,7 @@ pub fn ModulesList(
                             refresh_token,
                             refresh_tenant,
                             applied_catalog_filters.get(),
+                            true,
                         );
                     }
                     Err(err) => set_form_state.set(FormState::with_form_error(format!("{}", err))),
@@ -1404,6 +1300,7 @@ pub fn ModulesList(
                         refresh_token,
                         refresh_tenant,
                         applied_catalog_filters.get(),
+                        true,
                     );
                 }
                 Err(err) => set_form_state.set(FormState::with_form_error(format!("{}", err))),
@@ -1518,6 +1415,7 @@ pub fn ModulesList(
                         refresh_token,
                         refresh_tenant,
                         applied_catalog_filters.get(),
+                        true,
                     );
                 }
                 Err(err) => set_form_state.set(FormState::with_form_error(format!("{}", err))),
@@ -2634,6 +2532,14 @@ pub fn ModulesList(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refresh_publication_requires_current_request_and_ready_auth_scope() {
+        assert!(accepts_module_refresh_response(7, Some(7), true));
+        assert!(!accepts_module_refresh_response(7, Some(8), true));
+        assert!(!accepts_module_refresh_response(7, None, true));
+        assert!(!accepts_module_refresh_response(7, Some(7), false));
+    }
 
     fn numeric_field(key: &str, value_type: &str) -> ModuleSettingField {
         ModuleSettingField {

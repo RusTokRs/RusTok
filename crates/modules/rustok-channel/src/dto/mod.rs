@@ -108,6 +108,40 @@ pub struct UpdateChannelTargetInput {
     pub settings: Option<Value>,
 }
 
+/// Exact target state observed by an editor before submitting a write.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TargetEditState {
+    pub id: Uuid,
+    pub target_type: String,
+    pub value: String,
+    pub is_primary: bool,
+    pub settings: Value,
+}
+
+/// A creation observes no edited target; an update must observe that target.
+/// Promotion additionally checks the observed primary identity (including none).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TargetWriteExpectation {
+    pub target: Option<TargetEditState>,
+    pub primary_id: Option<Uuid>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CreateChannelTargetRequest {
+    #[serde(flatten)]
+    pub input: CreateChannelTargetInput,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected: Option<TargetWriteExpectation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UpdateChannelTargetRequest {
+    #[serde(flatten)]
+    pub input: UpdateChannelTargetInput,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected: Option<TargetWriteExpectation>,
+}
+
 /// Observed binding identity and state, compared under the owner write fence.
 /// Missing is create-only; Existing cannot recreate a deleted association.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -551,6 +585,41 @@ mod tests {
     };
     use crate::{ResolutionPredicate, TargetSurface};
     use uuid::Uuid;
+
+    #[test]
+    fn target_request_wire_accepts_legacy_and_observed_state() {
+        use super::{CreateChannelTargetRequest, TargetEditState, TargetWriteExpectation, UpdateChannelTargetRequest};
+        use serde_json::json;
+
+        let legacy: CreateChannelTargetRequest = serde_json::from_value(json!({
+            "target_type": "web_domain", "value": "shop.example.test", "is_primary": true
+        })).unwrap();
+        assert!(legacy.expected.is_none());
+
+        let create: CreateChannelTargetRequest = serde_json::from_value(json!({
+            "target_type": "web_domain", "value": "shop.example.test", "is_primary": true,
+            "expected": {"target": null, "primary_id": null}
+        })).unwrap();
+        assert_eq!(create.expected, Some(TargetWriteExpectation {
+            target: None, primary_id: None,
+        }));
+        let id = Uuid::from_u128(1);
+        let primary_id = Uuid::from_u128(2);
+        let edit: UpdateChannelTargetRequest = serde_json::from_value(json!({
+            "target_type": "web_domain", "value": "new.example.test", "is_primary": true,
+            "expected": {"primary_id": primary_id, "target": {
+                "id": id, "target_type": "web_domain", "value": "old.example.test",
+                "is_primary": false, "settings": {"key": "value"}
+            }}
+        })).unwrap();
+        assert_eq!(edit.expected, Some(TargetWriteExpectation {
+            target: Some(TargetEditState {
+                id, target_type: "web_domain".into(), value: "old.example.test".into(),
+                is_primary: false, settings: json!({"key": "value"}),
+            }),
+            primary_id: Some(primary_id),
+        }));
+    }
 
     #[test]
     fn binding_request_wire_accepts_legacy_and_observed_state() {

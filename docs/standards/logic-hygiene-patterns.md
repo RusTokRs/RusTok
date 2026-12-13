@@ -5248,3 +5248,49 @@ unconditional upsert remains explicit compatibility behavior. Detect with
 `rg -n 'bind_(module|oauth_app)_checked|BindingExpectation' crates/modules/rustok-channel apps/server/src/controllers/channel.rs`.
 Category: concurrent writes; dimensions: identity, stale state and invalidation.
 Regression sources authored, unrun.
+
+### P-HOST-QUERY-OUTPUT-ADMISSION — Revalidate composed URL selectors before writing history
+
+- **Category:** UI routing. **Dimensions:** bounds and side-effect ordering.
+- **Failure:** the Leptos storefront Product and Cart history writers admitted their inputs but could merge or re-encode them into a query exceeding the SSR/CSR host limits. Reloading the resulting URL then failed admission.
+- **Correction:** reuse the canonical decoder on the final encoded query before calling the history adapter: `decode_single_value_ui_query(&query).ok()?;`. Refuse the write rather than dropping unrelated host selectors or truncating values.
+- **Detection:** `rg -n 'selection_target|reference_target|decode_single_value_ui_query' apps/storefront/src/cart_buyer_route.rs apps/storefront/src/cart_buyer_client.rs`.
+- **Evidence:** [host route composition and regressions](../../apps/storefront/src/cart_buyer_route.rs), [browser history caller](../../apps/storefront/src/cart_buyer_client.rs). Regression source authored, not executed.
+
+
+### P-CHANNEL-PRIMARY-TARGET-OBSERVATION
+
+An editor promoting a non-primary target may displace a newer primary chosen
+by another operator even when the edited row itself is unchanged. Compare the
+observed primary identity (including absence) under the same parent fence as
+the promotion, as well as the exact edited row for updates. Do not reject a
+non-promoting edit solely because an unrelated primary changed. No-op and
+conflict decisions precede any primary-clearing DML. Detect with
+`rg -n 'require_primary_target|TargetWriteExpectation' crates/modules/rustok-channel`.
+Category: concurrent writes; dimensions: target selection, stale state and invalidation.
+Regression sources authored, unrun.
+
+### P-HOST-MODULE-REFRESH-PUBLICATION — Fence each operator refresh publication
+
+- **Category:** UI lifecycle. **Dimensions:** concurrency, state transitions and scope integrity.
+- **Failure:** the Leptos module workspace fenced only its installed-list response; slower registry, composition, build and marketplace reads could overwrite newer snapshots. Manual and polling catalog requests also wrote the same state independently.
+- **Correction:** bind each publication to the active request sequence and ready Auth generation, verify after every await, and use one catalog publisher for the current applied filters. Refuse disposed or stale readers; a failed composition read cannot supply a write revision.
+- **Detection:** `rg -n 'refresh_orchestration_state|refresh_marketplace_catalog|accepts_module_refresh_response' apps/admin/src/features/modules/components/modules_list.rs`.
+- **Evidence:** [Leptos workspace and regression](../../apps/admin/src/features/modules/components/modules_list.rs), [Next workspace](../../apps/next-admin/src/features/modules/components/modules-list.tsx), [Next regression](../../apps/next-admin/src/features/modules/components/module-refresh.test.mjs). Regression sources authored, not executed.
+
+### P-HOST-BUILD-SUBSCRIPTION-LIFECYCLE — Scope and release live build subscriptions
+
+- **Category:** UI lifecycle. **Dimensions:** ownership, cleanup, stale response and recovery.
+- **Failure:** leaked browser WebSocket closures survived route/session changes; connection acknowledgement prematurely disabled polling, subscription completion did not restore it, and broadcast payloads could overwrite newer owner state.
+- **Correction:** one mounted Auth/tenant scope owns the socket and detaches its handlers before closing; accept only matching subscribed operation frames; bound handshake/reconnect and stop retrying protocol/operation denials. Treat broadcast events as hints coalesced into the next polling tick and retain periodic owner reconciliation, including while idle. Fence recovery reads as well.
+- **Detection:** `rg -n 'BuildProgressSocket|SocketMaintenance|refresh_live_state' apps/admin/src/features/modules`.
+- **Evidence:** [browser adapter and protocol regression](../../apps/admin/src/features/modules/transport/build_progress_socket.rs), [Leptos workspace](../../apps/admin/src/features/modules/components/modules_list.rs), [Next polling](../../apps/next-admin/src/features/modules/components/modules-list.tsx). Regression source authored, not executed.
+
+
+### P-CHANNEL-TARGET-IDENTITY-SCOPE
+
+Web hosts are tenant-exclusive; opaque non-web identities are channel-local
+and case-sensitive. Enforce the appropriate uniqueness in storage, classify
+conflicts with the same scope, and refuse ambiguous existing data instead of
+merging settings. Category: persistence; dimensions: identity, concurrency,
+migration and invalidation. Regression sources authored, unrun.

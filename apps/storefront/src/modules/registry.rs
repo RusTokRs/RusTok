@@ -46,36 +46,40 @@ fn page_registry() -> &'static RwLock<Vec<StorefrontPageRegistration>> {
 }
 
 pub fn register_component(component: StorefrontComponentRegistration) {
-    if let Ok(mut components) = registry().write() {
-        components.push(component);
+    let mut entries = registry().write().expect("Storefront component registry poisoned");
+    if entries.iter().any(|entry| entry.id == component.id) {
+        drop(entries);
+        panic!("duplicate storefront component id '{}'", component.id);
     }
+    entries.push(component);
 }
 
 pub fn register_page(page: StorefrontPageRegistration) {
-    if let Ok(mut pages) = page_registry().write() {
-        pages.push(page);
+    let mut entries = page_registry().write().expect("Storefront page registry poisoned");
+    if entries.iter().any(|entry| entry.route_segment == page.route_segment) {
+        drop(entries);
+        panic!("duplicate storefront route segment '{}'", page.route_segment);
     }
+    entries.push(page);
 }
 
 pub fn components_for_slot(
     slot: StorefrontSlot,
     enabled_modules: Option<&HashSet<String>>,
 ) -> Vec<StorefrontComponentRegistration> {
+    super::init_modules();
     let components = registry()
         .read()
-        .map(|guard| {
-            guard
-                .iter()
-                .filter(|component| component.slot == slot)
-                .filter(|component| match (component.module_slug, enabled_modules) {
-                    (Some(module_slug), Some(enabled)) => enabled.contains(module_slug),
-                    (Some(_), None) => false,
-                    (None, _) => true,
-                })
-                .cloned()
-                .collect::<Vec<_>>()
+        .expect("Storefront component registry poisoned")
+        .iter()
+        .filter(|component| component.slot == slot)
+        .filter(|component| match (component.module_slug, enabled_modules) {
+            (Some(module_slug), Some(enabled)) => enabled.contains(module_slug),
+            (Some(_), None) => false,
+            (None, _) => true,
         })
-        .unwrap_or_default();
+        .cloned()
+        .collect::<Vec<_>>();
 
     let mut sorted = components;
     sorted.sort_by(|left, right| {
@@ -96,12 +100,13 @@ pub fn page_for_route_segment(
     route_segment: &str,
     enabled_modules: Option<&HashSet<String>>,
 ) -> StorefrontPageLookup {
-    let page = page_registry().read().ok().and_then(|guard| {
-        guard
-            .iter()
-            .find(|page| page.route_segment == route_segment)
-            .cloned()
-    });
+    super::init_modules();
+    let page = page_registry()
+        .read()
+        .expect("Storefront page registry poisoned")
+        .iter()
+        .find(|page| page.route_segment == route_segment)
+        .cloned();
 
     let Some(page) = page else {
         return StorefrontPageLookup::Missing;
@@ -136,28 +141,28 @@ mod tests {
     #[test]
     fn page_lookup_distinguishes_found_disabled_and_missing() {
         register_page(StorefrontPageRegistration {
-            module_slug: "blog",
-            route_segment: "blog",
+            module_slug: "registry-page-test",
+            route_segment: "registry-page-test",
             title: "Blog",
             full_width: false,
             render: render_stub,
         });
 
-        let enabled = HashSet::from(["blog".to_string()]);
+        let enabled = HashSet::from(["registry-page-test".to_string()]);
         assert!(matches!(
-            page_for_route_segment("blog", Some(&enabled)),
+            page_for_route_segment("registry-page-test", Some(&enabled)),
             StorefrontPageLookup::Found(_)
         ));
 
         let disabled = HashSet::from(["forum".to_string()]);
         assert!(matches!(
-            page_for_route_segment("blog", Some(&disabled)),
+            page_for_route_segment("registry-page-test", Some(&disabled)),
             StorefrontPageLookup::Disabled
         ));
 
         // When enabled_modules is None (fail closed), existing page is Disabled
         assert!(matches!(
-            page_for_route_segment("blog", None),
+            page_for_route_segment("registry-page-test", None),
             StorefrontPageLookup::Disabled
         ));
 
@@ -171,7 +176,7 @@ mod tests {
     fn components_for_slot_fails_closed_when_enabled_modules_is_none() {
         register_component(StorefrontComponentRegistration {
             id: "blog_banner",
-            module_slug: Some("blog"),
+            module_slug: Some("registry-slot-test"),
             slot: StorefrontSlot::HomeAfterHero,
             order: 10,
             render: render_stub,
@@ -184,13 +189,61 @@ mod tests {
             render: render_stub,
         });
 
-        let enabled = HashSet::from(["blog".to_string()]);
+        let enabled = HashSet::from(["registry-slot-test".to_string()]);
         let active = components_for_slot(StorefrontSlot::HomeAfterHero, Some(&enabled));
-        assert_eq!(active.len(), 2);
+        assert!(active.iter().any(|entry| entry.id == "blog_banner"));
+        assert!(active.iter().any(|entry| entry.id == "core_banner"));
 
         // When None is passed, only core component without module_slug is returned
         let without_policy = components_for_slot(StorefrontSlot::HomeAfterHero, None);
-        assert_eq!(without_policy.len(), 1);
-        assert_eq!(without_policy[0].id, "core_banner");
+        assert!(without_policy.iter().all(|entry| entry.module_slug.is_none()));
+        assert!(without_policy.iter().any(|entry| entry.id == "core_banner"));
+    }
+
+    #[test]
+    fn duplicate_page_registration_is_rejected_without_replacing_owner() {
+        use super::{StorefrontPageRegistration, register_page};
+        let page = StorefrontPageRegistration {
+            module_slug: "registry-duplicate-test",
+            route_segment: "registry-duplicate-test",
+            title: "Original",
+            full_width: false,
+            render: || ().into_any(),
+        };
+        register_page(page.clone());
+        let mut duplicate = page;
+        duplicate.module_slug = "different-owner";
+        assert!(std::panic::catch_unwind(|| register_page(duplicate)).is_err());
+        let enabled = std::collections::HashSet::from(["registry-duplicate-test".to_string()]);
+        let result = super::page_for_route_segment(
+            "registry-duplicate-test", Some(&enabled)
+        );
+        assert!(matches!(
+            result, super::StorefrontPageLookup::Found(page) if page.module_slug == "registry-duplicate-test"
+        ));
+    }
+
+    #[test]
+    fn duplicate_component_registration_preserves_original_owner() {
+        use super::{StorefrontComponentRegistration, StorefrontSlot, register_component, components_for_slot};
+        let component = StorefrontComponentRegistration {
+            id: "registry-duplicate-component-test",
+            module_slug: Some("registry-original-owner"),
+            slot: StorefrontSlot::HeaderActions,
+            order: 10,
+            render: || ().into_any(),
+        };
+        register_component(component.clone());
+        let mut duplicate = component;
+        duplicate.module_slug = Some("registry-other-owner");
+        assert!(std::panic::catch_unwind(|| register_component(duplicate)).is_err());
+        let enabled = std::collections::HashSet::from([
+            "registry-original-owner".to_string(),
+            "registry-other-owner".to_string(),
+        ]);
+        let registered = components_for_slot(StorefrontSlot::HeaderActions, Some(&enabled));
+        let matching = registered.iter().filter(|entry| entry.id == "registry-duplicate-component-test").collect::<Vec<_>>();
+        assert_eq!(matching.len(), 1);
+        assert_eq!(matching[0].module_slug, Some("registry-original-owner"));
     }
 }

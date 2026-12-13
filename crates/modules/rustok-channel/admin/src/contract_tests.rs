@@ -221,10 +221,18 @@ fn payload_dto_serde_roundtrips() {
         value: "b2b.example.com".to_string(),
         is_primary: true,
         settings: None,
+        expected: Some(crate::model::TargetWriteExpectation {
+            target: None,
+            primary_id: None,
+        }),
     };
     let s = serde_json::to_string(&target_payload).unwrap();
     let d: CreateChannelTargetPayload = serde_json::from_str(&s).unwrap();
     assert_eq!(target_payload, d);
+    assert_eq!(
+        serde_json::to_value(&target_payload).unwrap()["expected"],
+        json!({"target": null, "primary_id": null})
+    );
 
     let module_payload = BindChannelModulePayload {
         module_slug: "pricing".to_string(),

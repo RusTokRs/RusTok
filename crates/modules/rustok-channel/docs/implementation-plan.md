@@ -121,14 +121,28 @@ evidence before it can be called verified:
   to non-primary, and editing retains the stored flag. The card uses confirmed
   create/delete responses to keep its draft default current until the catalog
   reloads. Explicit primary promotion still uses the existing owner transaction.
-  Core regression authored; browser and Rust verification are pending.
+  The admin sends the observed target state and primary identity in both
+  transports. Under the lifecycle fence, stale edits and promotions fail
+  with a reloadable conflict before any write or generation advance. A
+  non-primary edit is not blocked by an unrelated primary change. Legacy
+  requests without the optional precondition retain their existing semantics.
+  Delete commands are unchanged; state comparisons do not detect identical
+  ABA. SQLite/PostgreSQL and wire regression sources authored; execution
+  and mounted browser verification are pending.
 - **A target conflict is classified from state, not from the driver message.**
   `classify_target_conflict` decides between a real duplicate
-  (`uq_channel_targets_tenant_host` → `TargetAlreadyExists`) and a lost primary
-  slot (`uq_channel_targets_channel_primary` → retryable `Conflict`) by querying
-  the tenant-scoped state after the rollback (excluding the row being edited),
+  (tenant-wide web host or channel-local non-web identity → `TargetAlreadyExists`)
+  and a lost primary slot (`uq_channel_targets_channel_primary` → retryable
+  `Conflict`) by querying the appropriate scope after rollback
+  (excluding the row being edited),
   because SQLite names columns while
   PostgreSQL names the index in its unique-violation message.
+- **Non-web identity is channel-local.** Migration 000018 adds a partial
+  unique index for (channel, type, value), preserving tenant-wide web-host
+  claims and case-sensitive opaque identifiers. Duplicate legacy rows stop
+  migration without deletion. SQLite and PostgreSQL regression sources cover
+  rejection and down/refused-up/repair/up; SQLite owner coverage includes
+  promotion rollback and cross-channel reuse. Execution is pending.
 - **Binding writes recheck the channel under lifecycle admission.** Bind and
   unbind serialize with channel deletion; removals lock the row used in the
   response. Both upserts keep their read-back inside the write transaction.

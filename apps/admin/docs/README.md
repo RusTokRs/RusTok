@@ -190,7 +190,7 @@ call a native adapter directly.
   including a pricing-owned selector for active price lists, and also performs base-price
   variant updates via module-owned server-function transport.
 - `apps/admin` is not considered a CSR-first host. CSR remains a mandatory standalone debug profile, but the architectural target for Leptos admin is an SSR-first host with headless GraphQL/REST parity.
-- WebSocket transport `/api/graphql/ws` remains an active path for live update scenarios, including build/progress and subscription-based surfaces.
+- WebSocket transport `/api/graphql/ws` remains an active path for live update scenarios. In the Leptos module workspace, build progress is a refresh hint coalesced into the next polling tick, not an authoritative snapshot: the scoped owner reads still run every five seconds while active and every thirty seconds while idle. One mounted scope owns one socket; cleanup detaches handlers and closes it. Missing acknowledgement is bounded by three polling ticks, transient failure retries at most every thirty seconds, and operation error/completion stops reconnects for the current mount. The exact subscription ID and current Auth/tenant scope must match before a hint can trigger a read. Mounted browser lifecycle verification remains pending.
 - Build/release native and GraphQL reads deserialize the same browser-safe
   `rustok-api` snapshots. The admin does not define a parallel build/release
   DTO or map owner persistence models.
@@ -234,6 +234,7 @@ call a native adapter directly.
   owner-issued check set, including an optional owner-supplied explanation; it
   neither parses raw governance-event JSON nor substitutes an empty placeholder
   when validation evidence exists.
+- Marketplace filter changes and background module refreshes share one catalog publisher. Only the latest request for the current ready Auth generation, tenant and applied filters may publish results or clear its loading state. Periodic polling does not supersede an in-flight catalog read, but explicit reconciliation after a lifecycle operation does. Orchestration responses recheck their request and auth scope after every await; failed composition-revision reads invalidate the revision rather than retaining an old write precondition. Periodic polling does not supersede an in-flight orchestration read.
 - The Marketplace tab renders owner-projected freshness for each configured
   federated registry. Its native and GraphQL transports require
   `modules.manage` and expose only logical registry ID, typed status, last
@@ -384,3 +385,12 @@ inside the Auth-owned adapter before upstream IO.
 Old bare-cookie sessions require coordinated revocation and reauthentication.
 Mounted SSR/hydration, response-loss and out-of-order cookie tests are pending.
 See [Auth UI](../../../crates/modules/rustok-auth/ui/README.md).
+
+### Admin registry admission
+
+The host build rejects missing local package manifests, mismatched module slugs,
+missing selected surface Cargo dependencies, simultaneous surface/support declarations,
+invalid or duplicate route segments and duplicate component IDs. Invalid admin slots and duplicate child paths are errors, not silently omitted navigation.
+Runtime registry registration rejects duplicate ownership rather than selecting the
+first registered route. Installed build selection and tenant availability remain
+separate; this does not convert hardwired packages to removable Cargo features.

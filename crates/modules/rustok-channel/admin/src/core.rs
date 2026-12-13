@@ -318,6 +318,31 @@ pub(crate) fn binding_form_key(
         .then(|| key.to_owned())
 }
 
+pub(crate) fn target_write_expectation(
+    editing: Option<&str>,
+    targets: &[crate::model::ChannelTargetRecord],
+) -> Option<crate::model::TargetWriteExpectation> {
+    use crate::model::{TargetEditState, TargetWriteExpectation};
+    let primary_id = match targets.iter().find(|row| row.is_primary) {
+        Some(row) => Some(uuid::Uuid::parse_str(&row.id).ok()?),
+        None => None,
+    };
+    let target = match editing {
+        Some(id) => {
+            let row = targets.iter().find(|row| row.id == id)?;
+            Some(TargetEditState {
+                id: uuid::Uuid::parse_str(&row.id).ok()?,
+                target_type: row.target_type.clone(),
+                value: row.value.clone(),
+                is_primary: row.is_primary,
+                settings: row.settings.clone(),
+            })
+        }
+        None => None,
+    };
+    Some(TargetWriteExpectation { target, primary_id })
+}
+
 /// Suggest a primary target only for the first attachment. Adding another
 /// surface must not implicitly replace the existing primary.
 pub(crate) fn new_target_defaults_to_primary(target_count: usize) -> bool {
@@ -626,6 +651,42 @@ mod tests {
             binding_form_options(&available, &[], None),
             available
         );
+    }
+
+    #[test]
+    fn target_write_expectation_preserves_exact_observed_state() {
+        use crate::model::{ChannelTargetRecord, TargetEditState, TargetWriteExpectation};
+        use serde_json::json;
+        let id = uuid::Uuid::from_u128(1);
+        let primary = uuid::Uuid::from_u128(2);
+        let row = |id: uuid::Uuid, is_primary| ChannelTargetRecord {
+            id: id.to_string(),
+            channel_id: uuid::Uuid::from_u128(3).to_string(),
+            target_type: "mobile_app".into(),
+            value: "App.Example".into(),
+            is_primary,
+            settings: json!({"owner": "value"}),
+            created_at: String::new(),
+            updated_at: String::new(),
+        };
+        let targets = vec![row(id, false), row(primary, true)];
+        assert_eq!(target_write_expectation(None, &targets), Some(TargetWriteExpectation {
+            target: None, primary_id: Some(primary),
+        }));
+        assert_eq!(
+            target_write_expectation(Some(&id.to_string()), &targets),
+            Some(TargetWriteExpectation {
+                target: Some(TargetEditState {
+                    id, target_type: "mobile_app".into(), value: "App.Example".into(),
+                    is_primary: false, settings: json!({"owner": "value"}),
+                }),
+                primary_id: Some(primary),
+            })
+        );
+        assert!(target_write_expectation(Some("missing"), &targets).is_none());
+        assert_eq!(target_write_expectation(None, &[]), Some(TargetWriteExpectation {
+            target: None, primary_id: None,
+        }));
     }
 
     #[test]

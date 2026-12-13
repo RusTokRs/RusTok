@@ -141,8 +141,11 @@ Target and binding mutations share the tenant lifecycle transaction with
 channel deletion. PostgreSQL takes the tenant advisory lock, then locks
 the parent and the edited target before changing the primary pointer. SQLite
 reserves the writer before the first transaction read. If channel deletion wins,
-a queued target write reports the missing channel; a duplicate web-host claim
-rolls back any primary demotion. An unchanged target patch preserves the row
+a queued target write reports the missing channel; a duplicate target claim
+rolls back any primary demotion. Web hosts are tenant-exclusive; non-web
+targets have unique (channel, type, value) identities. Trimmed non-web
+identifiers remain case-sensitive and may repeat across channels.
+Migration 000018 refuses existing duplicates instead of deleting settings. An unchanged target patch preserves the row
 and durable generation, and an already-primary target needs no demotion write.
 Explicit default selection reads its localized response in the lifecycle
 transaction before commit. A failed projection rolls back both default flags
@@ -151,6 +154,11 @@ another command's result. A new or updated OAuth binding requires an
 active app in the channel's tenant. The owner checks that FK parent inside
 the write transaction, so an unavailable, inactive or foreign app is treated
 as not found. Unbinding remains available even after app deactivation.
+Target create/update requests may supply the observed target state and primary
+identity. A stale target edit or promotion returns a conflict before DML;
+non-primary edits do not require an unchanged primary. Requests without the
+precondition retain their prior behavior. Target deletion remains unchanged.
+
 Binding writes accept optional observed-state preconditions: missing for a
 create-only operation, or existing binding ID and exact state for an edit.
 The owner checks these inside the same lifecycle transaction before the

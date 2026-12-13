@@ -161,34 +161,33 @@ fn generate_storefront_module_codegen() -> Result<(), Box<dyn Error>> {
     let host_cargo: toml::Value = toml::from_str(&storefront_cargo_toml)?;
     let mut entries = Vec::new();
 
-    for spec in modules.modules.into_values() {
+    for (manifest_slug, spec) in modules.modules {
         let Some(module_root) = spec.path.map(|value| workspace_root().join(value)) else {
             continue;
         };
         let package_manifest_path = module_root.join("rustok-module.toml");
-        if !package_manifest_path.exists() {
-            continue;
+        println!("cargo::rerun-if-changed={}", package_manifest_path.display());
+        if !package_manifest_path.is_file() {
+            return Err(format!(
+                "module '{manifest_slug}' is missing {}",
+                package_manifest_path.display()
+            ).into());
         }
-        println!(
-            "cargo::rerun-if-changed={}",
-            package_manifest_path.display()
-        );
-
         let package_manifest: ModulePackageManifest =
             toml::from_str(&fs::read_to_string(&package_manifest_path)?)?;
+        if package_manifest.module.slug != manifest_slug {
+            return Err(format!(
+                "module '{manifest_slug}' has mismatched package slug '{}'",
+                package_manifest.module.slug
+            ).into());
+        }
         validate_storefront_ui_wiring(&module_root, &package_manifest)?;
         let Some(storefront_ui) = package_manifest.provides.storefront_ui else {
             continue;
         };
-        let Some(leptos_crate) = storefront_ui.leptos_crate.as_deref() else {
-            continue;
-        };
-
-        if !storefront_cargo_toml.contains(&format!("{} =", leptos_crate))
-            && !storefront_cargo_toml.contains(&format!("\"{}\"", leptos_crate))
-        {
-            continue;
-        }
+        let leptos_crate = storefront_ui.leptos_crate.as_deref()
+            .filter(|name| !name.trim().is_empty())
+            .ok_or_else(|| format!("module '{manifest_slug}' storefront surface has no Leptos crate"))?;
 
         let slug = package_manifest.module.slug.clone();
         let feature = format!("ui-{}", slug.replace('_', "-"));
@@ -201,6 +200,9 @@ fn generate_storefront_module_codegen() -> Result<(), Box<dyn Error>> {
         );
         if declared_feature.is_some() && std::env::var_os(cargo_feature_env).is_none() {
             continue;
+        }
+        if host_cargo.get("dependencies").and_then(|deps| deps.get(leptos_crate)).is_none() {
+            return Err(format!("module '{slug}' storefront UI dependency '{leptos_crate}' is missing from host Cargo.toml").into());
         }
         let name = package_manifest
             .module
@@ -236,7 +238,10 @@ fn generate_storefront_module_codegen() -> Result<(), Box<dyn Error>> {
                 Ok(StorefrontUiComponentEntry {
                     id,
                     component_name,
-                    slot: storefront_slot_from_manifest(Some(component.slot.as_str()))?,
+                    slot: storefront_slot_from_manifest(Some(required_manifest_value(
+                        component.slot,
+                        format!("module '{slug}' storefront component slot"),
+                    )?.as_str()))?,
                     order: component.order.unwrap_or(1_000 + index),
                 })
             })
@@ -257,6 +262,24 @@ fn generate_storefront_module_codegen() -> Result<(), Box<dyn Error>> {
         });
     }
 
+    let mut routes = std::collections::HashSet::from(["pages-authoring"]);
+    let mut ids = std::collections::HashSet::from(["storefront-module-spotlight".to_string()]);
+    for entry in &entries {
+        if entry.route_segment.is_empty()
+            || !entry.route_segment.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+            || !routes.insert(entry.route_segment.as_str())
+        {
+            return Err(format!("invalid or duplicate storefront route '{}' from module '{}'", entry.route_segment, entry.slug).into());
+        }
+        if entry.slot.is_some() && !ids.insert(format!("{}-slot", entry.slug)) {
+            return Err(format!("duplicate storefront slot id from module '{}'", entry.slug).into());
+        }
+        for component in &entry.components {
+            if !ids.insert(component.id.clone()) {
+                return Err(format!("duplicate storefront component id '{}' from module '{}'", component.id, entry.slug).into());
+            }
+        }
+    }
     let out_dir = PathBuf::from(std::env::var("OUT_DIR")?);
     fs::write(
         out_dir.join("module_ui_codegen.rs"),
@@ -275,6 +298,14 @@ fn validate_storefront_ui_wiring(
     package_manifest: &ModulePackageManifest,
 ) -> Result<(), Box<dyn Error>> {
     let ui_manifest_path = module_root.join("storefront").join("Cargo.toml");
+    if ui_manifest_path.is_file() {
+        println!("cargo::rerun-if-changed={}", ui_manifest_path.display());
+    }
+    if package_manifest.provides.storefront_ui.is_some()
+        && package_manifest.provides.storefront_support.is_some()
+    {
+        return Err(format!("module '{}' declares both storefront surface and support", package_manifest.module.slug).into());
+    }
     // The storefront/ sub-crate is declared either as a UI surface
     // ([provides.storefront_ui]) or as a support crate
     // ([provides.storefront_support]) whose components are composed into
@@ -336,7 +367,7 @@ fn render_storefront_codegen(entries: &[StorefrontUiEntry]) -> String {
         ));
         }
         out.push_str(&format!(
-            "    register_page(StorefrontPageRegistration {{ module_slug: \"{slug}\", route_segment: \"{route_segment}\", title: {title:?}, full_width: {full_width}, render: {fn_name} }});\n",
+            "    register_page(StorefrontPageRegistration {{ module_slug: {slug:?}, route_segment: {route_segment:?}, title: {title:?}, full_width: {full_width}, render: {fn_name} }});\n",
             slug = entry.slug,
             route_segment = entry.route_segment,
             title = entry.page_title,
@@ -345,7 +376,7 @@ fn render_storefront_codegen(entries: &[StorefrontUiEntry]) -> String {
         ));
         for component in &entry.components {
             out.push_str(&format!(
-                "    register_component(StorefrontComponentRegistration {{ id: \"{id}\", module_slug: Some(\"{slug}\"), slot: {slot_expr}, order: {order}, render: {fn_name} }});\n",
+                "    register_component(StorefrontComponentRegistration {{ id: {id:?}, module_slug: Some({slug:?}), slot: {slot_expr}, order: {order}, render: {fn_name} }});\n",
                 id = component.id,
                 slug = entry.slug,
                 slot_expr = storefront_slot_expr(component.slot),

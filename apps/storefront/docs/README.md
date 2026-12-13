@@ -250,3 +250,12 @@ same tenant resolver, owner services, module policy, and transaction
 capabilities as the rest of the server. The storefront package does not
 open the database or resolve an Events publisher at startup. Its separate
 binary is for browser-only CSR development against the server's APIs.
+
+### Storefront registry admission
+
+The host build rejects missing local package manifests, mismatched module slugs,
+missing selected surface Cargo dependencies, simultaneous surface/support declarations,
+invalid or duplicate route segments and duplicate component IDs. The reserved host component and Pages authoring route cannot be claimed by generated surfaces.
+Runtime registry registration rejects duplicate ownership rather than selecting the
+first registered route. Installed build selection and tenant availability remain
+separate; this does not convert hardwired packages to removable Cargo features.

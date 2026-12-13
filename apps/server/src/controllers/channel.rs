@@ -9,9 +9,9 @@ use rustok_api::{Permission, has_effective_permission};
 use rustok_channel::{
     AvailableChannelModuleItem, AvailableChannelOauthAppItem, BindChannelModuleRequest,
     BindChannelOauthAppRequest, ChannelBootstrapRequest, ChannelBootstrapResponse, ChannelResponse,
-    ChannelService, ChannelTargetResponse, CreateChannelRequest, CreateChannelTargetInput,
+    ChannelService, ChannelTargetResponse, CreateChannelRequest, CreateChannelTargetRequest,
     ReorderChannelResolutionRulesInput, ReorderResolutionRulesRequest, SetChannelActiveRequest,
-    UpdateChannelRequest, UpdateChannelTargetInput, create_channel_input,
+    UpdateChannelRequest, UpdateChannelTargetRequest, create_channel_input,
     create_resolution_policy_set_input, create_resolution_rule_input, update_resolution_rule_input,
 };
 use rustok_core::ModuleRegistry;
@@ -282,8 +282,9 @@ async fn create_target(
     CurrentTenant(tenant): CurrentTenant,
     current: CurrentUser,
     Path(channel_id): Path<Uuid>,
-    Json(mut input): Json<CreateChannelTargetInput>,
+    Json(request): Json<CreateChannelTargetRequest>,
 ) -> Result<Response> {
+    let mut input = request.input;
     tracing::debug!(
         tenant_id = %tenant.id,
         user_id = %current.user.id,
@@ -305,7 +306,7 @@ async fn create_target(
 
     let service = ChannelService::new(ctx.db_clone());
     let target: ChannelTargetResponse = service
-        .add_target(channel_id, input)
+        .add_target_checked(channel_id, input, request.expected)
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
@@ -348,8 +349,9 @@ async fn update_target(
     CurrentTenant(tenant): CurrentTenant,
     current: CurrentUser,
     Path((channel_id, target_id)): Path<(Uuid, Uuid)>,
-    Json(mut input): Json<UpdateChannelTargetInput>,
+    Json(request): Json<UpdateChannelTargetRequest>,
 ) -> Result<Response> {
+    let mut input = request.input;
     tracing::debug!(
         tenant_id = %tenant.id,
         user_id = %current.user.id,
@@ -371,7 +373,7 @@ async fn update_target(
 
     let service = ChannelService::new(ctx.db_clone());
     let target: ChannelTargetResponse = service
-        .update_target(channel_id, target_id, input)
+        .update_target_checked(channel_id, target_id, input, request.expected)
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
@@ -863,6 +865,11 @@ fn map_channel_error(error: rustok_channel::ChannelError) -> Error {
             "channel_name_edit_stale",
             error.to_string(),
         )),
+        ref error if error.is_stale_target_edit() => http_error(rustok_web::HttpError::new(
+            StatusCode::CONFLICT,
+            "channel_target_edit_stale",
+            error.to_string(),
+        )),
         ref error if error.is_stale_binding_edit() => http_error(rustok_web::HttpError::new(
             StatusCode::CONFLICT,
             "channel_binding_edit_stale",
@@ -1077,6 +1084,12 @@ mod tests {
             "default".to_string(),
         ))
         .into_response();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+    }
+
+    #[test]
+    fn maps_stale_target_edits_to_conflict() {
+        let response = map_channel_error(ChannelError::stale_target_edit()).into_response();
         assert_eq!(response.status(), StatusCode::CONFLICT);
     }
 

@@ -35,10 +35,11 @@ pub use dto::{
     ChannelResolutionPolicySetResponse, ChannelResolutionRuleResponse, ChannelResponse,
     ChannelRuleFieldEdit, ChannelTargetResponse, CreateChannelInput, CreateChannelRequest,
     CreateChannelResolutionPolicySetInput, CreateChannelResolutionRuleInput,
-    CreateChannelTargetInput, CreateResolutionPolicySetRequest, CreateResolutionRuleRequest,
+    CreateChannelTargetInput, CreateChannelTargetRequest, CreateResolutionPolicySetRequest,
+    CreateResolutionRuleRequest, TargetEditState, TargetWriteExpectation,
     RenameResolutionPolicySetRequest, ReorderChannelResolutionRulesInput,
     ReorderResolutionRulesRequest, SetChannelActiveRequest, UpdateChannelInput,
-    UpdateChannelRequest, UpdateChannelResolutionRuleInput, UpdateChannelTargetInput,
+    UpdateChannelRequest, UpdateChannelResolutionRuleInput, UpdateChannelTargetInput, UpdateChannelTargetRequest,
     UpdateResolutionRuleRequest, create_channel_input, create_resolution_policy_set_input,
     create_resolution_rule_input, update_resolution_rule_input,
 };

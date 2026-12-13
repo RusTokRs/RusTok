@@ -46,6 +46,9 @@ Leptos admin UI package for the `rustok-channel` module.
 - The target creation form suggests Primary only for a channel's first
   target. Additional targets default to non-primary; an operator can explicitly
   promote one. Editing preserves the selected target's stored flag.
+  Both transports send the exact observed target and primary identity. The
+  owner rejects stale target edits and primary promotions under its existing
+  transaction fence; non-primary edits do not require an unchanged primary.
 - Binding creation offers only unbound module/app identities from the loaded
   catalog. Editing is a separate explicit selection, preserving the existing
   key even if its descriptor is absent. The form rejects empty or stale local
