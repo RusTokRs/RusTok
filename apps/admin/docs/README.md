@@ -140,7 +140,7 @@ The host-owned cache health operator page keeps its read model in
 `src/features/cache/transport/`. The page renders the transport result and does not own a raw
 GraphQL request or server-function call.
 
-Dashboard reads and header search respect the host-selected transport (GraphQL for standalone SSR, native for the embedded server). Dashboard resource payloads are scoped to the current verified Auth generation and redact upstream failure text. Header search is mounted only when its registered module page is enabled; selection rechecks module availability and uses the target owner's typed UUID selector (product, blog post, page, forum category/topic), otherwise it opens the search playground with the encoded query. Header search invalidates on every edit/close and accepts results only for the current request, raw query and verified scope; retired owners and late replies cannot publish stale suggestions. Each rendered result action carries the response generation, Auth scope and original query and checks them again before navigation. Result rows are buttons rather than independent links so a retired action cannot bypass the check through default link navigation. Module navigation validates a complete page with the canonical slug grammar before adding it to the accumulated snapshot. Mounted browser verification remains pending.
+Dashboard reads and header search respect the host-selected transport (GraphQL for standalone SSR, native for the embedded server). Dashboard resource payloads are scoped to the current verified Auth generation and redact upstream failure text. Interactive header search is mounted only when its registered module page is enabled and the verified operator has the owner's effective settings:read permission; standalone scriptless SSR exposes a link to the Search workspace instead of a nonfunctional autocomplete control. In interactive profiles, selection rechecks module availability and uses the target owner's typed UUID selector (product, blog post, page, forum category/topic), otherwise it opens the search playground with the encoded query. Header search invalidates on every edit/close and accepts results only for the current request, raw query and verified scope; retired owners and late replies cannot publish stale suggestions. Each rendered result action carries the response generation, Auth scope and original query and checks them again before navigation. Result rows are buttons rather than independent links so a retired action cannot bypass the check through default link navigation. Module navigation validates a complete page with the canonical slug grammar before adding it to the accumulated snapshot. Mounted browser verification remains pending.
 
 Query-only navigation and Admin route sanitization use the shared Leptos URL builder,
 preserving the existing mount path and fragment when selectors are replaced or removed.
@@ -394,6 +394,9 @@ forwarding metadata. All cookie-bearing responses are private/no-store; local HT
 development does not force `Secure` and never removes an existing attribute.
 Explicit Page Builder preview/intents and cookie-consuming native POST calls
 retain snapshot admission; explicit bearer requests never exchange the cookie.
+The `/api/fn/admin/graphql` relay uses only its explicit request-body token and tenant,
+never exchanges the ambient refresh cookie, and returns private/no-store responses
+without validators even when the upstream response is anonymous.
 Cookie-consuming POST requests must have exactly one `Sec-Fetch-Site: same-origin`
 before the middleware exchanges a refresh credential. Missing, foreign or duplicate
 metadata cannot trigger rotation; handler-specific CSRF validation is still required.

@@ -60,8 +60,17 @@ fn auth_function_owns_cookie(path: &str) -> bool {
     path.starts_with("/api/fn/auth/")
 }
 
+/// The GraphQL relay forwards the explicit token and tenant in its request body.
+/// It never reads the browser session snapshot, including for anonymous calls.
+fn is_explicit_graphql_relay(path: &str) -> bool {
+    path == "/api/fn/admin/graphql"
+}
+
 fn request_needs_snapshot(method: &Method, path: &str, headers: &HeaderMap) -> bool {
-    if auth_function_owns_cookie(path) || headers.contains_key(header::AUTHORIZATION) {
+    if auth_function_owns_cookie(path)
+        || is_explicit_graphql_relay(path)
+        || headers.contains_key(header::AUTHORIZATION)
+    {
         return false;
     }
     if matches!(path, "/health" | "/install" | "/favicon.ico")
@@ -133,6 +142,7 @@ pub async fn verify_auth_snapshot(mut request: Request<Body>, next: Next) -> Res
             .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
         return response;
     }
+    let explicit_relay = is_explicit_graphql_relay(request.uri().path());
     let needs_snapshot =
         request_needs_snapshot(request.method(), request.uri().path(), request.headers());
     let credential_request = request.headers().contains_key(header::COOKIE)
@@ -144,7 +154,8 @@ pub async fn verify_auth_snapshot(mut request: Request<Body>, next: Next) -> Res
     };
     request.extensions_mut().insert(snapshot);
     let mut response = next.run(request).await;
-    if needs_snapshot
+    if explicit_relay
+        || needs_snapshot
         || (credential_request
             && response
                 .headers()
@@ -397,6 +408,38 @@ mod tests {
             headers.append("sec-fetch-site", HeaderValue::from_static("same-origin"));
             assert!(!request_needs_snapshot(&Method::POST, path, &headers), "{path}");
         }
+    }
+
+    #[test]
+    fn explicit_graphql_relay_never_consumes_the_browser_refresh_cookie() {
+        let mut headers = HeaderMap::new();
+        headers.insert("sec-fetch-site", HeaderValue::from_static("same-origin"));
+        headers.insert(header::COOKIE, HeaderValue::from_static("rustok-admin-refresh-v1=opaque"));
+        assert!(!request_needs_snapshot(&Method::POST, "/api/fn/admin/graphql", &headers));
+        assert!(request_needs_snapshot(&Method::POST, "/api/fn/admin/graphql-other", &headers));
+        assert!(request_needs_snapshot(&Method::POST, "/api/fn/module/write", &headers));
+    }
+
+    #[tokio::test]
+    async fn explicit_graphql_relay_is_private_without_a_snapshot() {
+        use axum::{Extension, Router, middleware, response::IntoResponse, routing::post};
+        use tower::ServiceExt;
+
+        let app = Router::new()
+            .route("/api/fn/admin/graphql", post(|Extension(snapshot): Extension<ServerAuthSnapshot>| async move {
+                assert_eq!(snapshot, ServerAuthSnapshot::default());
+                ([(header::ETAG, "\"stale\""), (header::CACHE_CONTROL, "public, max-age=60")], "relay").into_response()
+            }))
+            .layer(middleware::from_fn(verify_auth_snapshot));
+        let response = app.oneshot(Request::builder()
+            .method(Method::POST)
+            .uri("/api/fn/admin/graphql")
+            .header("sec-fetch-site", "same-origin")
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), axum::http::StatusCode::OK);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "private, no-store");
+        assert!(!response.headers().contains_key(header::ETAG));
+        assert!(!response.headers().contains_key(header::SET_COOKIE));
     }
 
     #[tokio::test]

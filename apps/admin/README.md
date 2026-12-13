@@ -101,3 +101,13 @@ The Auth manifest declares the Users shell audience with
 route use the verified Auth permission projection; the server still
 authorizes each read and write. A create-only operator does not receive the
 directory list. Other management links keep their existing admission rules.
+
+## Known Limitations / Pending Implementation
+
+Standalone SSR deliberately has no whole-page hydration. The header exposes
+an admitted Search workspace link, not an inert autocomplete field. Interactive
+search preview submission in the Search owner package still requires a browser
+runtime; native document search execution and the remaining script-dependent
+shell/account controls need their own verified delivery paths. Embedded hydration
+and CSR keep interactive header search. See the local implementation plan and
+[host documentation](./docs/README.md).

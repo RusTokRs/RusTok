@@ -135,6 +135,11 @@ display text or lifecycle correlation.
 
 ## Open Improvement Areas
 
+- Complete standalone SSR delivery of native Search document execution and
+  remaining script-dependent shell/account controls, with owner permission,
+  tenant and real browser verification. The header currently links to the Search
+  workspace rather than advertising unavailable interactive autocomplete.
+
 - Add route-level and action-level permission checks where a host screen still
   relies only on backend rejection.
 - Add UX flow metrics for critical admin actions, failures and latency.

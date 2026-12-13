@@ -7,7 +7,7 @@ use leptos_router::hooks::{use_location, use_navigate};
 use leptos_ui_routing::{mounted_href, unmounted_path};
 use leptos_use::use_debounce_fn;
 use rustok_auth_ui::model::ClientAuthScope;
-use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
+use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_current_user, use_tenant, use_token};
 use rustok_ui_transport::UiTransportPath;
 use serde::{Deserialize, Serialize};
 
@@ -83,6 +83,12 @@ pub fn Header(
     let location = use_location();
 
     let enabled_modules = use_enabled_modules();
+    let current_user = use_current_user();
+    let auth = use_auth();
+    // The standalone SSR host uses GraphQL and serves no hydration scripts.
+    // Keep the interactive autocomplete for CSR and embedded hydration.
+    let scriptless = cfg!(feature = "ssr")
+        && use_context::<UiTransportPath>() == Some(UiTransportPath::Graphql);
     let breadcrumbs = Memo::new(move |_| {
         resolve_breadcrumbs(
             unmounted_path(&location.pathname.get()),
@@ -147,8 +153,24 @@ pub fn Header(
             </div>
 
             <div class="flex shrink-0 items-center gap-2">
-                <Show when=move || search_route_available(&enabled_modules.get())>
-                    <HeaderGlobalSearch />
+                <Show when=move || {
+                    auth.client_scope().is_ready()
+                        && current_user.with(|user| user.as_ref().is_some_and(|user| {
+                            search_permission_granted(&user.permissions)
+                        }))
+                        && search_route_available(&enabled_modules.get())
+                }>
+                    {if scriptless {
+                        view! {
+                            <A href=mounted_href("/modules/search")
+                                attr:class="text-sm font-medium text-primary underline"
+                                attr:title=move || i18n.translate("app.search.standaloneUnavailable")>
+                                {move || i18n.translate("app.search.workspace")}
+                            </A>
+                        }.into_any()
+                    } else {
+                        view! { <HeaderGlobalSearch /> }.into_any()
+                    }}
                 </Show>
                 <LanguageToggle />
                 <ThemeModeToggle />
@@ -549,6 +571,15 @@ fn resolve_breadcrumbs(
     }]
 }
 
+fn search_permission_granted(permission_keys: &[String]) -> bool {
+    use rustok_api::{Permission, has_effective_permission};
+    let permissions = permission_keys
+        .iter()
+        .filter_map(|key| key.parse::<Permission>().ok())
+        .collect::<Vec<_>>();
+    has_effective_permission(&permissions, &Permission::SETTINGS_READ)
+}
+
 fn search_route_available(enabled: &std::collections::HashSet<String>) -> bool {
     matches!(
         lookup_page_for_route_segment("search", Some(enabled)),
@@ -638,6 +669,14 @@ mod search_lifecycle_tests {
             url: None,
             payload: String::new(),
         }
+    }
+
+    #[test]
+    fn global_search_requires_the_owner_read_permission() {
+        assert!(!search_permission_granted(&[]));
+        assert!(!search_permission_granted(&["users:read".into(), "invalid".into()]));
+        assert!(search_permission_granted(&["settings:read".into()]));
+        assert!(search_permission_granted(&["settings:manage".into()]));
     }
 
     #[test]
